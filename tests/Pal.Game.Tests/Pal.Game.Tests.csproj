@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="Tests/Fixtures/BattleContextTestFixture.cs" />
+    <Compile Include="../Fixtures/SyntheticWorldBundle.cs" Link="Tests/Fixtures/SyntheticWorldBundle.cs" />
     <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" />
     <PackageReference Include="gdUnit4.api" Version="5.1.0-rc7" />
     <PackageReference Include="gdUnit4.test.adapter" Version="3.2.0" />
