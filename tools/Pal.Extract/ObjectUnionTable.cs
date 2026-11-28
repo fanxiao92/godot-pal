@@ -34,6 +34,15 @@ public sealed record ObjectViewEvidence(
     IReadOnlySet<int> EnemyObjectIndices,
     IReadOnlySet<int> PoisonObjectIndices);
 
+public sealed record ObjectScriptEntry(
+    string Id,
+    int ObjectId,
+    string View,
+    string Slot,
+    string Kind,
+    int SourceAddress,
+    string? Target);
+
 // object.json - SSS.MKF chunk 2, the OBJECT union (global.h tagOBJECT), 14 bytes
 // (7 WORD, WIN95) or 12 bytes (6 WORD, DOS) per record. #81 registers the player and
 // item views; #82 completes the union with the magic/enemy/poison views and their
@@ -56,6 +65,16 @@ public static class ObjectUnionTable
     public const int EnemyEvidenceChunk = 1;
     public const int EnemyTeamEvidenceChunk = 2;
     public const int PlayerRolesEvidenceChunk = 3;
+    public const int ScriptEvidenceChunk = 4;
+
+    private const int ScriptRecordBytes = 8;
+    private const int ScriptWordsPerRecord = 4;
+    private const int OpcodeApplyPoisonToEnemy = 0x0028;
+    private const int OpcodeApplyPoisonToPlayer = 0x0029;
+    private const int OpcodeCurePoisonByObjectIdForEnemy = 0x002A;
+    private const int OpcodeCurePoisonByObjectIdForPlayer = 0x002B;
+    private const int OpcodePlayerLacksPoisonJump = 0x005D;
+    private const int OpcodeEnemyLacksPoisonJump = 0x005E;
 
     private const int StoreRecordBytes = 18;
     private const int StoreItemWords = 9;
@@ -119,7 +138,12 @@ public static class ObjectUnionTable
     /// script-reloaded enemies (script.c:2919/2969) come from run-time operands.
     /// Poison view: no extraction-time source (see ObjectViewEvidence); the set is
     /// returned empty and poison-region records stay undetermined.
-    public static ObjectViewEvidence ReadViewEvidence(byte[] storeChunk, byte[] enemyChunk, byte[] enemyTeamChunk, byte[] playerRolesChunk)
+    public static ObjectViewEvidence ReadViewEvidence(byte[] storeChunk, byte[] enemyChunk, byte[] enemyTeamChunk, byte[] playerRolesChunk) =>
+        ReadViewEvidence(storeChunk, enemyChunk, enemyTeamChunk, playerRolesChunk, scriptChunk: null);
+
+    /// Collects view evidence from DATA.MKF chunks plus optional SSS.MKF chunk 4 script
+    /// poison references (0x0028/0x0029/0x002A/0x002B operand 1, 0x005D/0x005E operand 0).
+    public static ObjectViewEvidence ReadViewEvidence(byte[] storeChunk, byte[] enemyChunk, byte[] enemyTeamChunk, byte[] playerRolesChunk, byte[]? scriptChunk)
     {
         if (storeChunk.Length == 0 || storeChunk.Length % StoreRecordBytes != 0)
             throw new InvalidDataException($"DATA.MKF: chunk {StoreEvidenceChunk}: byte length {storeChunk.Length} is not a positive multiple of the {StoreRecordBytes}-byte STORE record size required for object.json view evidence.");
@@ -129,11 +153,14 @@ public static class ObjectUnionTable
             throw new InvalidDataException($"DATA.MKF: chunk {EnemyTeamEvidenceChunk}: byte length {enemyTeamChunk.Length} is not a positive multiple of the {EnemyTeamRecordBytes}-byte ENEMYTEAM record size required for object.json view evidence.");
         if (playerRolesChunk.Length == 0 || playerRolesChunk.Length % PlayerRolesRecordBytes != 0)
             throw new InvalidDataException($"DATA.MKF: chunk {PlayerRolesEvidenceChunk}: byte length {playerRolesChunk.Length} is not a positive multiple of the {PlayerRolesRecordBytes}-byte PLAYERROLES record size required for object.json view evidence.");
+        if (scriptChunk is not null && scriptChunk.Length % ScriptRecordBytes != 0)
+            throw new InvalidDataException($"{Archive}: chunk {ScriptEvidenceChunk}: byte length {scriptChunk.Length} is not a multiple of the {ScriptRecordBytes}-byte SCRIPTENTRY record size required for object.json poison view evidence.");
 
         var players = new HashSet<int>();
         var items = new HashSet<int>();
         var magic = new HashSet<int>();
         var enemies = new HashSet<int>();
+        var poisons = new HashSet<int>();
         for (int role = 0; role < MaxPlayerRoles; role++)
             players.Add(WordAt(playerRolesChunk, PlayerRolesNameWord + role));
         for (int record = 0; record < storeChunk.Length / StoreRecordBytes; record++)
@@ -172,11 +199,28 @@ public static class ObjectUnionTable
                 int enemy = WordAt(enemyTeamChunk, record * EnemyTeamWordsPerRecord + slot);
                 if (enemy != 0 && enemy != EnemyTeamSkip) enemies.Add(enemy);
             }
+        if (scriptChunk is not null)
+        {
+            for (int record = 0; record < scriptChunk.Length / ScriptRecordBytes; record++)
+            {
+                int baseWord = record * ScriptWordsPerRecord;
+                int opcode = WordAt(scriptChunk, baseWord);
+                int poisonId = opcode switch
+                {
+                    OpcodeApplyPoisonToEnemy or OpcodeApplyPoisonToPlayer
+                        or OpcodeCurePoisonByObjectIdForEnemy or OpcodeCurePoisonByObjectIdForPlayer => WordAt(scriptChunk, baseWord + 2),
+                    OpcodePlayerLacksPoisonJump or OpcodeEnemyLacksPoisonJump => WordAt(scriptChunk, baseWord + 1),
+                    _ => 0,
+                };
+                if (poisonId != 0) poisons.Add(poisonId);
+            }
+        }
         RejectConflicts(("player", players, $"DATA.MKF chunk {PlayerRolesEvidenceChunk} name"),
             ("item", items, $"DATA.MKF chunks {StoreEvidenceChunk}/{EnemyEvidenceChunk}/{PlayerRolesEvidenceChunk} item references"),
             ("magic", magic, $"DATA.MKF chunks {EnemyEvidenceChunk}/{PlayerRolesEvidenceChunk} magic references"),
-            ("enemy", enemies, $"DATA.MKF chunk {EnemyTeamEvidenceChunk} enemy-team references"));
-        return new ObjectViewEvidence(players, items, magic, enemies, new HashSet<int>());
+            ("enemy", enemies, $"DATA.MKF chunk {EnemyTeamEvidenceChunk} enemy-team references"),
+            ("poison", poisons, $"{Archive} chunk {ScriptEvidenceChunk} poison references"));
+        return new ObjectViewEvidence(players, items, magic, enemies, poisons);
     }
 
     /// Fails with the source located when one object index is referenced as two
@@ -232,6 +276,104 @@ public static class ObjectUnionTable
             ["profile"] = "faithful",
             ["fileId"] = FileId,
             ["records"] = records,
+        };
+    }
+
+    /// Extracts all rgObject script entry slots (player/item/magic/enemy/poison) from
+    /// SSS.MKF chunk 2 using resolved view evidence. Slot names and trigger/auto kinds
+    /// match Pal.Core.Events.TriggerEventCollection.ValidSlot.
+    public static IReadOnlyList<ObjectScriptEntry> ExtractScriptEntries(
+        byte[] chunk,
+        ObjectViewEvidence evidence,
+        int? scriptInstructionCount = null)
+    {
+        ObjectUnionVariant variant = DetectVariant(chunk.Length);
+        int wordsPerRecord = (int)variant;
+        int recordCount = chunk.Length / (wordsPerRecord * 2);
+        RejectViewEvidenceOutsideTable(recordCount,
+            ("player", evidence.PlayerObjectIndices),
+            ("item", evidence.ItemObjectIndices),
+            ("magic", evidence.MagicObjectIndices),
+            ("enemy", evidence.EnemyObjectIndices),
+            ("poison", evidence.PoisonObjectIndices));
+        var entries = new List<ObjectScriptEntry>();
+        void Add(int objectId, string view, string suffix, string slot, string kind, int address)
+        {
+            string id = $"object-{objectId}-{view}-{suffix}";
+            if (scriptInstructionCount is int count && address != 0 && address >= count)
+                throw new InvalidDataException($"{id}: entry address {address:X4} is outside chunk 4.");
+            entries.Add(new ObjectScriptEntry(
+                id,
+                objectId,
+                view,
+                slot,
+                kind,
+                address,
+                address == 0 ? null : OpcodeRegistry.LabelAt(address)));
+        }
+        for (int index = 0; index < recordCount; index++)
+        {
+            int baseWord = index * wordsPerRecord;
+            if (evidence.PlayerObjectIndices.Contains(index))
+            {
+                Add(index, "player", "friend-death", "player.wScriptOnFriendDeath", "trigger", WordAt(chunk, baseWord + 2));
+                Add(index, "player", "dying", "player.wScriptOnDying", "trigger", WordAt(chunk, baseWord + 3));
+            }
+            else if (evidence.ItemObjectIndices.Contains(index))
+            {
+                Add(index, "item", "use", "item.wScriptOnUse", "trigger", WordAt(chunk, baseWord + 2));
+                Add(index, "item", "equip", "item.wScriptOnEquip", "trigger", WordAt(chunk, baseWord + 3));
+                Add(index, "item", "throw", "item.wScriptOnThrow", "trigger", WordAt(chunk, baseWord + 4));
+                if (variant == ObjectUnionVariant.Win95)
+                    Add(index, "item", "desc", "item.wScriptDesc", "auto", WordAt(chunk, baseWord + 5));
+            }
+            else if (evidence.MagicObjectIndices.Contains(index))
+            {
+                Add(index, "magic", "success", "magic.wScriptOnSuccess", "trigger", WordAt(chunk, baseWord + 2));
+                Add(index, "magic", "use", "magic.wScriptOnUse", "trigger", WordAt(chunk, baseWord + 3));
+                if (variant == ObjectUnionVariant.Win95)
+                    Add(index, "magic", "desc", "magic.wScriptDesc", "auto", WordAt(chunk, baseWord + 4));
+            }
+            else if (evidence.EnemyObjectIndices.Contains(index))
+            {
+                Add(index, "enemy", "turn-start", "enemy.wScriptOnTurnStart", "trigger", WordAt(chunk, baseWord + 2));
+                Add(index, "enemy", "battle-end", "enemy.wScriptOnBattleEnd", "trigger", WordAt(chunk, baseWord + 3));
+                Add(index, "enemy", "ready", "enemy.wScriptOnReady", "trigger", WordAt(chunk, baseWord + 4));
+            }
+            else if (evidence.PoisonObjectIndices.Contains(index))
+            {
+                Add(index, "poison", "player", "poison.wPlayerScript", "trigger", WordAt(chunk, baseWord + 2));
+                Add(index, "poison", "enemy", "poison.wEnemyScript", "trigger", WordAt(chunk, baseWord + 4));
+            }
+        }
+        return entries;
+    }
+
+    public static JsonObject ExportScriptEntriesDocument(
+        byte[] chunk,
+        ObjectViewEvidence evidence,
+        int? scriptInstructionCount = null)
+    {
+        var entries = new JsonArray();
+        foreach (ObjectScriptEntry entry in ExtractScriptEntries(chunk, evidence, scriptInstructionCount))
+        {
+            entries.Add(new JsonObject
+            {
+                ["id"] = entry.Id,
+                ["owner"] = new JsonObject { ["type"] = "object", ["id"] = entry.ObjectId },
+                ["view"] = entry.View,
+                ["slot"] = entry.Slot,
+                ["kind"] = entry.Kind,
+                ["target"] = entry.Target,
+                ["sourceAddress"] = entry.SourceAddress,
+            });
+        }
+        return new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["profile"] = "faithful",
+            ["fileId"] = "object-scripts",
+            ["entries"] = entries,
         };
     }
 
