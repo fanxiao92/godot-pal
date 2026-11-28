@@ -705,9 +705,18 @@ public class TriggerEventCollectionTests
     }
 
     private static void AssertContentOnlyLiteral(int opcode, string semanticJson)
-        => AssertNamedLiteral(opcode, semanticJson, "content-only");
+    {
+        if (!TriggerScriptSession.SupportedOpcodes.ContainsKey(opcode))
+        {
+            AssertNamedLiteral(opcode, semanticJson, "content-only");
+            return;
+        }
+        // Promoted runtime opcode: keep full literal retention & strict-shape regressions.
+        bool isWorldIndependentStub = opcode is 0x0045 or 0x0047 or 0x0077 or 0x0092 or 0x00A3;
+        AssertNamedLiteral(opcode, semanticJson, isWorldIndependentStub ? null : "unsupported");
+    }
 
-    private static void AssertNamedLiteral(int opcode, string semanticJson, string rejection)
+    private static void AssertNamedLiteral(int opcode, string semanticJson, string? rejection)
     {
         var fixture = new EventFixture();
         var semantic = JsonNode.Parse(semanticJson)!.AsObject();
@@ -722,13 +731,24 @@ public class TriggerEventCollectionTests
             Assert.Equal(field.Value?.ToJsonString() ?? "null", retained.GetProperty(field.Key).GetRawText());
         Assert.Equal(new[] { 123, 456, 789 }, collection.GetSource(1).Operands);
         var script = new TriggerScriptSession(collection, TriggerScriptSessionTests.Language());
-        var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 60));
-        Assert.Contains(rejection, error.Message);
-        Assert.Contains(semantic["op"]!.GetValue<string>(), error.Message);
-        Assert.Contains("@0001", error.Message);
-        if (rejection == "content-only") Assert.Contains("trigger context", error.Message);
-        Assert.Equal(TriggerScriptPhase.Ready, script.Phase);
-        Assert.Null(script.CurrentPosition);
+        if (rejection is not null)
+        {
+            var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 60));
+            Assert.Contains(rejection, error.Message);
+            Assert.Contains(semantic["op"]!.GetValue<string>(), error.Message);
+            Assert.Contains("@0001", error.Message);
+            if (rejection == "content-only") Assert.Contains("trigger context", error.Message);
+            if (rejection != "unsupported")
+            {
+                Assert.Equal(TriggerScriptPhase.Ready, script.Phase);
+                Assert.Null(script.CurrentPosition);
+            }
+        }
+        else
+        {
+            script.Start("shared", "npc", 60);
+            Assert.NotEqual(TriggerScriptPhase.Ready, script.Phase);
+        }
 
         // Reusable strict-shape regressions for every literal descriptor row.
         foreach (var field in semantic.Where(field => field.Key != "op"))

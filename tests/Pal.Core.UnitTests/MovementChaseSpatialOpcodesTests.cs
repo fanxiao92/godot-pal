@@ -1,0 +1,347 @@
+using System.Text.Json.Nodes;
+using Pal.Core.Battle;
+using Pal.Core.Dialogue;
+using Pal.Core.Events;
+using Pal.Core.Exploration;
+using Pal.Core.State;
+using Xunit;
+
+namespace Pal.Core.UnitTests;
+
+public sealed class MovementChaseSpatialOpcodesTests
+{
+    private sealed class FixedRandom(int value = 0) : IBattleRandom
+    {
+        public int NextInclusive(int from, int to) => Math.Clamp(value, from, to);
+        public float NextInclusive(float from, float to) => from;
+    }
+
+    private static SceneSprite MinimalSprite(int spriteId = 1) =>
+        new(spriteId, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 16, 24)));
+
+    private static SceneMap MinimalMap(int mapId, params (int X, int Y, int H)[] blockedTiles)
+    {
+        var cells = new uint[64 * 128 * 2];
+        foreach (var (x, y, h) in blockedTiles)
+            cells[(y * 64 + x) * 2 + h] = 0x2000u;
+        return new SceneMap(mapId, cells, [new SceneFrame(0, 32, 15)]);
+    }
+
+    private static DialogueLanguagePackage MinimalLanguage() =>
+        new("en", [new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("Hi")])]);
+
+    private static BattleRoleSnapshot MakeRole(int roleId) =>
+        new(roleId, 1, 100, 100, 50, 50,
+            new BattleExperienceSnapshot(0, 1, 0),
+            new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal),
+            [0, 0, 0, 0, 0, 0], [], [0, 0, 0, 0, 0, 0, 0, 0, 0], 0);
+
+    private static TriggerEventCollection BuildEvents(int count, Action<JsonArray> configure)
+    {
+        var commands = new JsonArray();
+        for (int i = 0; i < count; i++)
+        {
+            string? next = i == count - 1 ? null : $"L{i + 1:D4}";
+            var cmd = i == 0
+                ? JsonNode.Parse($$$"""{"label":"L0000","op":"raw","next":"{{{next}}}","source":{"index":0,"opcode":134,"operands":[0,65535,8]}}""")!
+                : JsonNode.Parse($$$"""{"label":"L{{{i:D4}}}","op":"end","mode":"keep","next":{{{(next is null ? "null" : $"\"{next}\"")}}},"source":{"index":{{{i}}},"opcode":0,"operands":[0,0,0]}}""")!;
+            commands.Add(cmd);
+        }
+        configure(commands);
+        var file = new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["profile"] = "faithful",
+            ["fileId"] = "scene",
+            ["entries"] = new JsonArray(),
+            ["commands"] = commands
+        };
+        var index = new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["profile"] = "faithful",
+            ["source"] = new JsonObject
+            {
+                ["archive"] = "SSS.MKF",
+                ["chunk"] = 4,
+                ["byteOrder"] = "little",
+                ["instructionCount"] = count,
+                ["byteLength"] = count * 8,
+                ["sha256"] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            ["files"] = new JsonArray("scene")
+        };
+        return TriggerEventCollection.Parse(index.ToJsonString(), new Dictionary<string, string> { ["scene"] = file.ToJsonString() });
+    }
+
+    private static void SetCmd(JsonArray commands, int index, int opcode, string bodyJson, int totalCount)
+    {
+        var node = JsonNode.Parse(bodyJson)!.AsObject();
+        node["label"] = $"L{index:D4}";
+        node["next"] = index == totalCount - 1 ? null : $"L{index + 1:D4}";
+        node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+        commands[index] = node;
+    }
+
+    private static NewGameWorldBundle MakeWorld(SceneObject[] objects, SceneMap? map = null, CampaignSceneDefinition[]? scenes = null)
+    {
+        var sprite = MinimalSprite(10);
+        var m = map ?? MinimalMap(101);
+        var s = scenes ??
+        [
+            new CampaignSceneDefinition(1, 101, 0, 0, 0, objects.Length)
+        ];
+        var scene1Objs = objects.Where(o => o.Id > s[0].EventObjectStartIndex && o.Id <= s[0].EventObjectEndIndex).ToArray();
+        var rules = new StaticSceneRules(m, scene1Objs);
+        var bundle = DynamicEventWorld.CreateNewGame(new CampaignWorldDefinition(
+            s, objects, Enumerable.Range(0, 6).Select(MakeRole).ToArray(), sprite, rules));
+        bundle.World.EnteringScene = false;
+        return bundle;
+    }
+
+    [Fact]
+    public void WalkToSlow_0x0011_and_WalkToFast_0x007C_obey_dwFrameNum_parity_gate_while_WalkToFastest_0x0082_does_not()
+    {
+        // Obj 1 (odd ID) at (160, 112), target tile (6, 8, 0) = (192, 128) => dx=32, dy=16.
+        // FrameNumber=0: (1 & 1) ^ (0 & 1) = 1 -> gate PASSES on frame 0, FAILS on frame 1!
+        var events = BuildEvents(5, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0011, """{"op":"walkToSlow","x":6,"y":8,"h":0}""", 5);
+            SetCmd(cmds, 2, 0x007C, """{"op":"walkToFast","x":7,"y":9,"h":0}""", 5);
+            SetCmd(cmds, 3, 0x0082, """{"op":"walkToFastest","x":8,"y":10,"h":0}""", 5);
+        });
+        var npc = new SceneObject(1, 160, 112, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42));
+        var bundle = MakeWorld([npc]);
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World);
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal(TriggerScriptPhase.WaitingForMovement, trigger.Phase);
+        Assert.True(trigger.PendingMovement!.UseFrameParity);
+        Assert.Equal(2, trigger.PendingMovement.Speed);
+
+        // Tick 0 (FrameNumber=0, odd^even=1): moves +4,+2 -> (164, 114)
+        bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(164, bundle.World.Objects[0].X);
+        Assert.Equal(114, bundle.World.Objects[0].Y);
+        Assert.Equal(1u, bundle.World.FrameNumber);
+
+        // Tick 1 (FrameNumber=1, odd^odd=0): parity gate stalls -> no movement!
+        bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(164, bundle.World.Objects[0].X);
+        Assert.Equal(114, bundle.World.Objects[0].Y);
+        Assert.Equal(2u, bundle.World.FrameNumber);
+
+        // Run until 0x0011 arrives -> transitions to 0x007C (speed 4, parity true)
+        int guard = 0;
+        while (trigger.PendingMovement?.Speed == 2 && guard++ < 50)
+            bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(192, bundle.World.Objects[0].X);
+        Assert.Equal(128, bundle.World.Objects[0].Y);
+        Assert.Equal(4, trigger.PendingMovement!.Speed);
+        Assert.True(trigger.PendingMovement.UseFrameParity);
+
+        // Run until 0x007C arrives -> transitions to 0x0082 (speed 8, parity false)
+        guard = 0;
+        while (trigger.PendingMovement?.Speed == 4 && guard++ < 50)
+            bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(224, bundle.World.Objects[0].X);
+        Assert.Equal(144, bundle.World.Objects[0].Y);
+        Assert.Equal(8, trigger.PendingMovement!.Speed);
+        Assert.False(trigger.PendingMovement.UseFrameParity);
+
+        // 0x0082 steps every tick without parity stall: (224,144) -> (256,160) in 2 ticks at speed 8 (+16,+8)
+        bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(240, bundle.World.Objects[0].X);
+        Assert.Equal(152, bundle.World.Objects[0].Y);
+        bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(256, bundle.World.Objects[0].X);
+        Assert.Equal(160, bundle.World.Objects[0].Y);
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+    }
+
+    [Fact]
+    public void Object_manipulation_opcodes_0x0012_0x0016_0x006C_0x007D_0x007E_0x0087_0x006F_0x004B_mutate_world_faithfully()
+    {
+        // Leader at (160, 112).
+        // L0001: 0x0012 setObjectPositionRelativeToParty obj=1, xOffset=0xFF80 (-128 unsigned wrap -> 32), yOffset=16 (-> 128)
+        // L0002: 0x0016 setObjectFacing obj=1, dir=2, frame=1
+        // L0003: 0x0016 setObjectFacing obj=0, dir=3, frame=2 (gated on obj!=0 -> skipped!)
+        // L0004: 0x006C walkNpcStep obj=1, xOffset=-4, yOffset=2 (pos=(28,130), frame 1->2)
+        // L0005: 0x007D moveObject obj=1, xOffset=10, yOffset=-5 (pos=(38,125), frame stays 2)
+        // L0006: 0x007E setObjectLayer obj=1, layer=-10
+        // L0007: 0x0087 animateObject obj=1 (frame 2->3)
+        // L0008: 0x006F syncState obj=2, state=5 (obj2.State==5 -> caller obj1.State=5)
+        // L0009: 0x004B nullifyObject (caller obj1.VanishTime=-15)
+        // L0010: end keep
+        var events = BuildEvents(11, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0012, """{"op":"setObjectPositionRelativeToParty","eventObjectId":1,"xOffset":65408,"yOffset":16}""", 11);
+            SetCmd(cmds, 2, 0x0016, """{"op":"setObjectFacing","eventObjectId":1,"direction":2,"frame":1}""", 11);
+            SetCmd(cmds, 3, 0x0016, """{"op":"setObjectFacing","eventObjectId":0,"direction":3,"frame":2}""", 11);
+            SetCmd(cmds, 4, 0x006C, """{"op":"walkNpcStep","eventObjectId":1,"xOffset":-4,"yOffset":2}""", 11);
+            SetCmd(cmds, 5, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":10,"yOffset":-5}""", 11);
+            SetCmd(cmds, 6, 0x007E, """{"op":"setObjectLayer","eventObjectId":1,"layer":-10}""", 11);
+            SetCmd(cmds, 7, 0x0087, """{"op":"animateObject","eventObjectId":1}""", 11);
+            SetCmd(cmds, 8, 0x006F, """{"op":"syncState","eventObjectId":2,"state":5}""", 11);
+            SetCmd(cmds, 9, 0x004B, """{"op":"nullifyObject"}""", 11);
+        });
+        var s = MinimalSprite(42);
+        var bundle = MakeWorld([
+            new SceneObject(1, 0, 0, 1, 0, 0, 42, 3, 0, 0, s),
+            new SceneObject(2, 0, 0, 5, 0, 0, 42, 3, 0, 0, s)
+        ]);
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World);
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        var o1 = bundle.World.Objects.Single(o => o.Id == 1);
+        Assert.Equal(38, o1.X);
+        Assert.Equal(125, o1.Y);
+        Assert.Equal(2, o1.Direction);
+        Assert.Equal(3, o1.CurrentFrame);
+        Assert.Equal(-10, o1.Layer);
+        Assert.Equal(5, o1.State);
+        Assert.Equal(-15, o1.VanishTime);
+    }
+
+    [Fact]
+    public void Party_move_walk_ride_gather_viewport_follower_and_playerSprite_opcodes_work_faithfully()
+    {
+        // L0001: 0x006E moveParty xOffset=16, yOffset=8, layerUnits=2 (Leader (160,112)->(176,120), Layer=16, Trail[0]=(160,112,0))
+        // L0002: 0x007A partyWalkTo (6, 8, 0) = (192, 128) at speed 4 (dx=16, dy=8 -> 2 ticks at +8,+4)
+        // L0003: 0x0044 rideEventObject (7, 9, 0) = (224, 144) at speed 4 (moves Leader AND caller obj 1 by +32,+16)
+        // L0004: 0x00A1 gatherParty (all 5 trail slots == (224, 144, 3), StepPhase == 0)
+        // L0005: 0x007F moveViewport xOffset=10, yOffset=5, frames=65535 (absolute snap to (10*32-160, 5*16-112)=(160,-32))
+        // L0006: 0x007F moveViewport xOffset=0, yOffset=0, frames=65535 (reset PartyOffset to (160,112), no transition)
+        // L0007: 0x0098 setFollower spriteNum0=82, spriteNum1=83
+        // L0008: 0x0065 setPlayerSprite playerRole=0, spriteNum=55, reload=65535
+        // L0009: end keep
+        var events = BuildEvents(10, cmds =>
+        {
+            SetCmd(cmds, 1, 0x006E, """{"op":"moveParty","xOffset":16,"yOffset":8,"layerUnits":2}""", 10);
+            SetCmd(cmds, 2, 0x007A, """{"op":"partyWalkTo","x":6,"y":8,"h":0}""", 10);
+            SetCmd(cmds, 3, 0x0044, """{"op":"rideEventObject","x":7,"y":9,"h":0}""", 10);
+            SetCmd(cmds, 4, 0x00A1, """{"op":"gatherParty"}""", 10);
+            SetCmd(cmds, 5, 0x007F, """{"op":"moveViewport","xOffset":10,"yOffset":5,"frames":65535}""", 10);
+            SetCmd(cmds, 6, 0x007F, """{"op":"moveViewport","xOffset":0,"yOffset":0,"frames":65535}""", 10);
+            SetCmd(cmds, 7, 0x0098, """{"op":"setFollower","spriteNum0":82,"spriteNum1":83}""", 10);
+            SetCmd(cmds, 8, 0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":55,"reload":65535}""", 10);
+        });
+        var s = MinimalSprite(42);
+        var bundle = MakeWorld([new SceneObject(1, 100, 100, 1, 0, 0, 42, 3, 0, 0, s)]);
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World);
+        trigger.StartAtAddress(1, 1);
+
+        // Parked on 0x007A partyWalkTo
+        Assert.Equal(TriggerScriptPhase.WaitingForMovement, trigger.Phase);
+        Assert.Equal(TriggerMovementKind.PartyWalk, trigger.PendingMovement!.Kind);
+        Assert.Equal(16, bundle.World.Leader.Layer);
+        Assert.Equal(new PartyTrailSlot(160, 112, 0), bundle.World.PartyTrail[0]);
+
+        // Advance partyWalkTo (2 ticks) -> moves to 0x0044 rideEventObject
+        bundle.World.AdvanceTriggerTick(trigger);
+        bundle.World.AdvanceTriggerTick(trigger);
+        Assert.Equal(192, bundle.World.Leader.X);
+        Assert.Equal(128, bundle.World.Leader.Y);
+        Assert.Equal(TriggerMovementKind.RideEventObject, trigger.PendingMovement!.Kind);
+
+        // Advance rideEventObject (4 ticks of +8,+4) -> completes rest of script
+        for (int i = 0; i < 4; i++) bundle.World.AdvanceTriggerTick(trigger);
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.Equal(224, bundle.World.Leader.X);
+        Assert.Equal(144, bundle.World.Leader.Y);
+        Assert.Equal(132, bundle.World.Objects[0].X); // 100 + 32
+        Assert.Equal(116, bundle.World.Objects[0].Y); // 100 + 16
+        Assert.All(bundle.World.PartyTrail, slot => Assert.Equal(new PartyTrailSlot(224, 144, 3), slot));
+        Assert.Equal(160, bundle.World.PartyOffsetX);
+        Assert.Equal(112, bundle.World.PartyOffsetY);
+        Assert.Equal([82, 83], bundle.World.Followers);
+        Assert.Equal(55, bundle.World.PlayerSpriteNumbers[0]);
+        Assert.True(bundle.World.PendingPlayerSpriteReload);
+        Assert.True(bundle.World.AcknowledgePlayerSpriteReload());
+    }
+
+    [Fact]
+    public void ChasePlayer_0x004C_and_Pause_SpeedUp_0x0062_0x0063_with_cycle_countdown()
+    {
+        // L0001: 0x0062 pauseEnemyChasing cycles=2 (ChaseRange=0)
+        // L0002: 0x004C chasePlayer range=0(->8), speed=0(->4), floating=1
+        // L0003: 0x0063 speedUpEnemyChasing cycles=3 (ChaseRange=3)
+        // L0004: 0x004C chasePlayer range=8, speed=4, floating=1
+        // L0005: end keep
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0062, """{"op":"pauseEnemyChasing","cycles":2}""", 6);
+            SetCmd(cmds, 2, 0x004C, """{"op":"chasePlayer","chaseRange":0,"speed":0,"floating":1}""", 6);
+            SetCmd(cmds, 3, 0x0063, """{"op":"speedUpEnemyChasing","cycles":3}""", 6);
+            SetCmd(cmds, 4, 0x004C, """{"op":"chasePlayer","chaseRange":8,"speed":4,"floating":1}""", 6);
+        });
+        var s = MinimalSprite(42);
+        var bundle = MakeWorld([new SceneObject(1, 100, 100, 1, 0, 0, 42, 3, 0, 0, s)]);
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World, random: new FixedRandom());
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.Equal(3, bundle.World.ChaseRange);
+        Assert.Equal(3, bundle.World.ChaseSpeedChangeCycles);
+        // Monster at (100,100) chasing leader at (160,112) at speed 4 -> direction 3 (SE: +2*4=+8, +1*4=+4) -> (108, 104)
+        Assert.Equal(108, bundle.World.Objects[0].X);
+        Assert.Equal(104, bundle.World.Objects[0].Y);
+        Assert.Equal(3, bundle.World.Objects[0].Direction);
+    }
+
+    [Fact]
+    public void Spatial_and_condition_jumps_0x0084_0x0081_0x0083_0x0094_0x0095_route_positive_and_negative_branches()
+    {
+        // Leader at (160, 112), Direction = 0 (South -> 1 step in front is (144, 120)).
+        // Obj 1 at (144, 120), State=2 (in scene 1, directly in front of party).
+        // Obj 2 at (144, 120), State=0 (in scene 1, hidden).
+        // Obj 3 in scene 2 (out of scene 1).
+        var events = BuildEvents(12, cmds =>
+        {
+            // L0001: 0x0081 notFacingObjectJump obj=1, zoneUnits=1, to=L0010 (PASSES, sets TriggerMode=6)
+            SetCmd(cmds, 1, 0x0081, """{"op":"notFacingObjectJump","eventObjectId":1,"zoneUnits":1,"to":"L0010"}""", 12);
+            // L0002: 0x0083 objectOutOfZoneJump obj=2, zoneUnits=1, to=L0010 (PASSES, obj1 & obj2 at same pos)
+            SetCmd(cmds, 2, 0x0083, """{"op":"objectOutOfZoneJump","eventObjectId":2,"zoneUnits":1,"to":"L0010"}""", 12);
+            // L0003: 0x0084 placeUsedItem obj=2, state=2, to=L0010 (PASSES, places obj2 at (144,120), State=2)
+            SetCmd(cmds, 3, 0x0084, """{"op":"placeUsedItem","eventObjectId":2,"state":2,"to":"L0010"}""", 12);
+            // L0004: 0x0094 stateMatchJump obj=2, state=2, to=L0006 (JUMPS to L0006!)
+            SetCmd(cmds, 4, 0x0094, """{"op":"stateMatchJump","eventObjectId":2,"state":2,"to":"L0006"}""", 12);
+            // L0005: setMusic 99 (skipped)
+            SetCmd(cmds, 5, 0x0043, """{"op":"setMusic","musicId":99,"mode":0}""", 12);
+            // L0006: 0x0095 sceneMatchJump sceneId=1, to=L0008 (JUMPS to L0008!)
+            SetCmd(cmds, 6, 0x0095, """{"op":"sceneMatchJump","sceneId":1,"to":"L0008"}""", 12);
+            // L0007: setMusic 88 (skipped)
+            SetCmd(cmds, 7, 0x0043, """{"op":"setMusic","musicId":88,"mode":0}""", 12);
+            // L0008: 0x0084 placeUsedItem obj=3 (out of scene 1 -> FAILS, marksFailed, jumps to L0010)
+            SetCmd(cmds, 8, 0x0084, """{"op":"placeUsedItem","eventObjectId":3,"state":2,"to":"L0010"}""", 12);
+            SetCmd(cmds, 9, 0x0000, """{"op":"end","mode":"keep"}""", 12);
+            // L0010: setMusic 42
+            SetCmd(cmds, 10, 0x0043, """{"op":"setMusic","musicId":42,"mode":0}""", 12);
+            SetCmd(cmds, 11, 0x0000, """{"op":"end","mode":"keep"}""", 12);
+        });
+        var s = MinimalSprite(42);
+        var scenes = new[]
+        {
+            new CampaignSceneDefinition(1, 101, 0, 0, 0, 2),
+            new CampaignSceneDefinition(2, 102, 0, 0, 2, 3)
+        };
+        var bundle = MakeWorld([
+            new SceneObject(1, 144, 120, 2, 0, 0, 42, 3, 0, 0, s),
+            new SceneObject(2, 144, 120, 0, 0, 0, 42, 3, 0, 0, s),
+            new SceneObject(3, 144, 120, 0, 0, 0, 42, 3, 0, 0, s)
+        ], scenes: scenes);
+
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World);
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.False(trigger.ScriptSuccess); // failed at L0008 (obj 3 out of scene 1)
+        Assert.Equal(42, trigger.Music?.MusicId);
+        Assert.Equal(6, bundle.World.Objects.Single(o => o.Id == 1).TriggerMode); // 5 + zoneUnits(1)
+        Assert.Equal(2, bundle.World.Objects.Single(o => o.Id == 2).State);
+        Assert.Equal(144, bundle.World.Objects.Single(o => o.Id == 2).X);
+        Assert.Equal(120, bundle.World.Objects.Single(o => o.Id == 2).Y);
+    }
+}

@@ -21,7 +21,7 @@ public sealed class TriggerScriptSession
 
     private static IReadOnlyDictionary<int, OpcodeCapability> BuildSupportedOpcodes()
     {
-        OpcodeCapability[] items =
+        OpcodeCapability[] triggerSpecific =
         [
             new(0x0000, "end", OpcodeSupportLevel.Full),
             new(0x0001, "end", OpcodeSupportLevel.Full),
@@ -34,24 +34,9 @@ public sealed class TriggerScriptSession
             new(0x0008, "advanceEntry", OpcodeSupportLevel.Full),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full, "World"),
             new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
-            new(0x000B, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000C, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000D, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000E, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000F, "face", OpcodeSupportLevel.Full, "World"),
-            new(0x0010, "walkTo", OpcodeSupportLevel.Full, "World"),
-            new(0x0013, "setObjectPosition", OpcodeSupportLevel.Full, "World"),
-            new(0x0014, "setObjectGesture", OpcodeSupportLevel.Full, "World"),
-            new(0x0015, "setPartyFacing", OpcodeSupportLevel.Full, "World"),
             new(0x001B, "changeHp", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
             new(0x001C, "changeMp", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
-            new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "World"),
-            new(0x001E, "changeCash", OpcodeSupportLevel.Full, "Cash"),
-            new(0x001F, "addItem", OpcodeSupportLevel.Full, "Inv"),
             new(0x0020, "removeItem", OpcodeSupportLevel.Partial, "需完整Owner,非战中"),
-            new(0x0022, "revivePlayer", OpcodeSupportLevel.Partial, "仅HP,无解毒"),
-            new(0x0024, "setAutoEntry", OpcodeSupportLevel.Full, "World"),
-            new(0x0025, "setTriggerEntry", OpcodeSupportLevel.Full, "World"),
             new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x0030, "boostStat", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
@@ -59,31 +44,10 @@ public sealed class TriggerScriptSession
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
-            new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
-            new(0x0041, "markFailed", OpcodeSupportLevel.Full),
-            new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
-            new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
-            new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
-            new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
-            new(0x004D, "waitForAnyKey", OpcodeSupportLevel.Full),
-            new(0x004E, "requestReload", OpcodeSupportLevel.Full),
-            new(0x004F, "fadeToRed", OpcodeSupportLevel.Full),
-            new(0x0050, "fadeOut", OpcodeSupportLevel.Full, "World"),
-            new(0x0052, "hide", OpcodeSupportLevel.Full, "World"),
-            new(0x0058, "itemShortageJump", OpcodeSupportLevel.Full, "Inv"),
-            new(0x006D, "setSceneScripts", OpcodeSupportLevel.Full, "World"),
-            new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
-            new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
-            new(0x0078, "noop", OpcodeSupportLevel.Full),
-            new(0x0085, "delay", OpcodeSupportLevel.Full),
-            new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
-            new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
-            new(0x009A, "setStateRange", OpcodeSupportLevel.Full, "World"),
-            new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
-            items.ToDictionary(item => item.Opcode));
+            triggerSpecific.Concat(SharedScriptInterpreter.SharedCapabilities).ToDictionary(item => item.Opcode));
     }
 
     private readonly TriggerEventCollection _events;
@@ -462,10 +426,13 @@ public sealed class TriggerScriptSession
     {
         if (Phase != TriggerScriptPhase.WaitingForMovement || PendingMovement is not { } request || request.Id != requestId)
             return false;
-        // Premature receipts are rejected against the world itself: only an object actually at
+        // Premature receipts are rejected against the world itself: only an object/party actually at
         // the target words completes the movement, never a claimed arrival.
-        if (!arrived || _world?.Find(request.ObjectId) is not { } obj || obj.X != request.TargetX || obj.Y != request.TargetY)
-            return false;
+        if (!arrived || _world is null) return false;
+        bool atTarget = request.Kind == TriggerMovementKind.NpcWalk
+            ? _world.Find(request.ObjectId) is { } obj && obj.X == request.TargetX && obj.Y == request.TargetY
+            : _world.Leader.X == request.TargetX && _world.Leader.Y == request.TargetY;
+        if (!atTarget) return false;
         _address = request.NextAddress;
         PendingMovement = null;
         Continue();
@@ -883,14 +850,37 @@ public sealed class TriggerScriptSession
             else if (command.Op is "walkStep" or "face" or "setState" or "hide" or "setTriggerMode"
                 or "setSceneScripts" or "setPartyPos" or "setPartyFacing"
                 or "waitUpdate" or "redraw" or "fadeScene" or "markFailed" or "walkTo"
-                or "setObjectPosition" or "setObjectGesture" or "changeHpMp" or "revivePlayer"
-                or "setAutoEntry" or "setTriggerEntry" or "setBattlefield" or "fadeOut" or "setParty"
-                or "noop" or "setStateRange")
+                or "walkToSlow" or "walkToFast" or "walkToFastest"
+                or "partyWalkToSlow" or "partyWalkTo" or "partyWalkToFast"
+                or "rideEventObjectSlow" or "rideEventObject" or "rideEventObjectFast"
+                or "setObjectPosition" or "setObjectPositionRelativeToParty" or "setObjectFacing"
+                or "walkNpcStep" or "moveObject" or "setObjectLayer" or "animateObject" or "syncState" or "nullifyObject"
+                or "moveParty" or "gatherParty" or "moveViewport" or "setFollower" or "chasePlayer"
+                or "pauseEnemyChasing" or "speedUpEnemyChasing" or "setPlayerSprite"
+                or "setObjectGesture" or "changeHpMp" or "revivePlayer"
+                or "setAutoEntry" or "setTriggerEntry" or "setBattlefield" or "fadeOut" or "fadeIn" or "setParty"
+                or "noop" or "setStateRange" or "changeScene" or "changeSceneMap" or "sceneFade" or "fadeToScene"
+                or "setBattleMusic" or "playSound" or "stopMusic" or "playCdMusic" or "showMagicCastAnimation")
             {
-                // #52 dynamic-story verbs: they are never branch points; execution applies them
-                // through the dynamic world (or parks the call). No-world sessions reject them at
-                // execution, keeping the structural walk shared.
+                // #52 / M8-3 dynamic-story verbs: non-branching word writes/transitions/movements.
                 pending.Push(item with { Address = Next(command) });
+            }
+            else if (command.Op is "placeUsedItem" or "notFacingObjectJump" or "objectOutOfZoneJump" or "stateMatchJump" or "sceneMatchJump")
+            {
+                pending.Push(item with { Address = Next(command) });
+                pending.Push(item with { Address = command.TargetAddress!.Value });
+            }
+            else if (command.Op == "teleportParty")
+            {
+                pending.Push(item with { Address = Next(command) });
+                pending.Push(item with { Address = command.TargetAddress!.Value });
+                if (world is not null)
+                {
+                    int onTeleport = world.GetSceneOnTeleport(world.EffectiveSceneId);
+                    if (onTeleport != 0)
+                        pending.Push(new WalkState(onTeleport, TriggerScriptContext.Event, item.Last, item.Last,
+                            new WalkFrame(Next(command), item.Caller, item.Frames), item.EndSlot));
+                }
             }
             else if (command.Op == "requestReload")
             {
@@ -1212,6 +1202,26 @@ public sealed class TriggerScriptSession
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForShop;
                     return;
+                case "teleportParty" when _world is not null:
+                {
+                    // script.c 0x0038: synchronously invoke current scene's onTeleport (caller 0xFFFF);
+                    // if in battle or no onTeleport script, markFailed and jump to operand[0].
+                    int onTeleport = _world.GetSceneOnTeleport(_world.EffectiveSceneId);
+                    if (PendingBattle is null && onTeleport != 0)
+                    {
+                        _callFrames.Push(new CallFrame(Next(command), Caller));
+                        Caller = _lastCaller;
+                        ScriptSuccess = true;
+                        Context = Context with { DelayMilliseconds = 24 };
+                        _address = onTeleport;
+                    }
+                    else
+                    {
+                        ScriptSuccess = false;
+                        _address = command.TargetAddress!.Value;
+                    }
+                    break;
+                }
                 default:
                 {
                     var ctx = new SharedExecutionContext
@@ -1368,9 +1378,12 @@ public sealed class TriggerSceneWaitRequest(Guid id, TriggerPosition position, i
     public bool RunTriggers { get; } = runTriggers;
     public bool UpdateGestures { get; } = updateGestures;
 }
-/// <summary>The parked 0x0010 counted movement: world tile target in PAL coordinates; the world's
-/// update owner advances one PAL_NPCWalkTo step per due tick until the object arrives.</summary>
-public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, int ObjectId, int TargetX, int TargetY, int NextAddress);
+public enum TriggerMovementKind { NpcWalk, PartyWalk, RideEventObject }
+
+/// <summary>The parked 0x0010/0x0011/0x007C/0x0082/partyWalk/ride counted movement: world tile target in PAL coordinates;
+/// the world's update owner advances one step per due tick until arrival.</summary>
+public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, int ObjectId, int TargetX, int TargetY, int NextAddress,
+    int Speed = 3, bool UseFrameParity = false, TriggerMovementKind Kind = TriggerMovementKind.NpcWalk);
 /// <summary>The parked 0x0005 redraw (delay in milliseconds) or 0x0073 scene fade (mode word).</summary>
 public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter);
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
