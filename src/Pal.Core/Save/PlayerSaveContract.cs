@@ -6,17 +6,17 @@ using Pal.Core.Events;
 
 namespace Pal.Core.Save;
 
-/// <summary>Frozen M6-C v1 player-save contract identity and defensive limits (#221; parent #148).
-/// A modern, versioned save snapshot over the A/B live owners: five manual slots (D3=A), strict
+/// <summary>M8-5 (#289; evolved from M6-C #221) v2 player-save contract identity and defensive limits.
+/// A modern, versioned save snapshot over the live owners: five manual slots (D3=A), strict
 /// fail-closed construction-time validation, no clamping and no silent repair. Limits mirror the
 /// fixed SDLPal reference (palcommon.h) and the live owners' single-source constants. This file
 /// freezes data shapes and validation only — it owns no FileAccess, menu, capture or restore
-/// wiring; see docs/milestones/m6/m6c-save-matrix.md for the per-domain retain/clear/rebuild matrix.</summary>
+/// wiring; see docs/milestones/m6/m6c-save-matrix.md and #280/#283 for the per-domain matrix.</summary>
 public static class PlayerSaveContract
 {
-    /// <summary>The only supported format version; missing or unknown versions reject, never
-    /// migrate (a later migration needs its own approved contract).</summary>
-    public const int CurrentVersion = 1;
+    /// <summary>The only supported format version; missing, v1 or any non-2 version rejects
+    /// immediately at root parse without migration.</summary>
+    public const int CurrentVersion = 2;
 
     /// <summary>D3=A: five manual save slots numbered 1..5 (reference PAL_SaveSlotMenu rows).
     /// The slot number maps to an app-controlled user:// name; payload never chooses paths.</summary>
@@ -26,9 +26,9 @@ public static class PlayerSaveContract
     public const int InventoryCapacity = InventoryLiveState.Capacity;
 
     /// <summary>palcommon.h MAX_POISONS; single-sourced from the live owner. Poison columns are
-    /// never stored in v1 — the reference clears them on load (global.c PAL_LoadGame_Common
+    /// never stored — the reference clears them on load (global.c PAL_LoadGame_Common
     /// memset rgPoisonStatus) — but the cleared restore shape (16 id/script WORD pairs per party
-    /// row) is frozen here for the restore ticket.</summary>
+    /// row) is frozen here for the restore plan.</summary>
     public const int PoisonCapacity = PartyPoisonState.Capacity;
 
     /// <summary>palcommon.h MAX_PLAYER_ROLES; single-sourced from the equipment owner.</summary>
@@ -38,7 +38,7 @@ public static class PlayerSaveContract
     public const int EquipmentSlotCount = BattleEquipmentState.SlotCount;
 
     /// <summary>global.h kStatusAll; single-sourced from the equipment owner. Status words are
-    /// never stored in v1: the restore clears them (global.c PAL_InitGameData memset
+    /// never stored: the restore clears them (global.c PAL_InitGameData memset
     /// rgPlayerStatus) and replays the persistent equipment overlay (PAL_UpdateEquipments).</summary>
     public const int RoleStatusCount = BattleEquipmentState.StatusCount;
 
@@ -49,22 +49,26 @@ public static class PlayerSaveContract
     /// accepts up to five rows, but the saved exploration party is three).</summary>
     public const int MaxPartyMembers = 3;
 
+    /// <summary>script.c 0x0098 maximum follower count (0..2 MGO sprite IDs).</summary>
+    public const int MaxFollowers = 2;
+
+    /// <summary>global.h rgTrail[5] fixed party movement trail length.</summary>
+    public const int TrailLength = 5;
+
     /// <summary>ALLEXPERIENCE hidden tracks: health, magic, attack, magicPower, defense,
     /// dexterity, flee (the authored growth content carries all seven).</summary>
     public const int MaxHiddenExperienceTracks = 7;
 
-    /// <summary>The only hidden track names a v1 snapshot may carry — exactly the seven
-    /// ALLEXPERIENCE tracks every live-state validator (FirstMandatoryBattleProfile,
-    /// ClassicBattleLifecycleSession, ModernBattleContentValidation) requires, Ordinal. A key
-    /// outside this set can never correspond to a real capture or restore and rejects at
-    /// construction.</summary>
+    /// <summary>The only hidden track names a snapshot may carry — exactly the seven
+    /// ALLEXPERIENCE tracks every live-state validator requires, Ordinal. A key outside this
+    /// set can never correspond to a real capture or restore and rejects at construction.</summary>
     public static IReadOnlySet<string> HiddenExperienceTrackNames { get; } = new HashSet<string>(
         new[] { "health", "magic", "attack", "magicPower", "defense", "dexterity", "flee" }, StringComparer.Ordinal);
 
     /// <summary>palcommon.h MAX_PLAYER_MAGICS (rgwMagic rows per role).</summary>
     public const int MaxLearnedMagics = 32;
 
-    /// <summary>palcommon.h MAX_EVENT_OBJECTS (per-scene event-object domain bound).</summary>
+    /// <summary>palcommon.h MAX_EVENT_OBJECTS (global campaign event-object domain bound).</summary>
     public const int MaxEventObjects = 5500;
 
     /// <summary>palcommon.h MAX_SCENES (rgScene rows, incl. cross-scene recorded changes).</summary>
@@ -77,9 +81,8 @@ public static class PlayerSaveContract
     /// <summary>Longest accepted gameplay content-identity reference string.</summary>
     public const int MaxContentIdentityChars = 256;
 
-    /// <summary>Frozen pre-decode byte-length cap (#148 Decision 20). The bounded v1 worst case
-    /// (six roles, 256 inventory rows, 5500 objects, 300 scene and 3600 object script slots as
-    /// JSON numbers) stays under 1 MiB with headroom; longer files reject before any decode.</summary>
+    /// <summary>Frozen pre-decode byte-length cap (#148 Decision 20). Sparse delta objects keep
+    /// typical saves small and bounded worst cases under 1 MiB; longer files reject before decode.</summary>
     public const int MaxFileBytes = 1024 * 1024;
 }
 
@@ -200,8 +203,7 @@ public sealed class PlayerSaveInventorySlot
 }
 
 /// <summary>The party leader words the saved scene needs to continue exploration: position,
-/// direction, layer and walk phase. The walking mid-step flag and the built plan are not stored —
-/// capture happens at a stable boundary and the plan is rebuilt after restore.</summary>
+/// direction, layer (the sole truth for global wLayer) and walk phase.</summary>
 public sealed class PlayerSaveLeader
 {
     public short X { get; }
@@ -226,11 +228,30 @@ public sealed class PlayerSaveLeader
     public override int GetHashCode() => HashCode.Combine(X, Y, Direction, Layer, StepPhase);
 }
 
+/// <summary>One slot of gpGlobals->rgTrail[5] (global.h TRAIL): signed coordinate pair and
+/// facing direction 0..3.</summary>
+public sealed class PlayerSaveTrailSlot
+{
+    public short X { get; }
+    public short Y { get; }
+    public int Direction { get; }
+
+    public PlayerSaveTrailSlot(short x, short y, int direction)
+    {
+        if (direction is < 0 or > 3)
+            throw new InvalidDataException("$.world.trail.direction: expected 0..3.");
+        (X, Y, Direction) = (x, y, direction);
+    }
+
+    public override bool Equals(object? obj) => obj is PlayerSaveTrailSlot other
+        && X == other.X && Y == other.Y && Direction == other.Direction;
+    public override int GetHashCode() => HashCode.Combine(X, Y, Direction);
+}
+
 /// <summary>One event object's dynamic words (DynamicEventObject / reference EVENTOBJECT):
 /// position, facing, frame, state (negative = hidden by 0x0052), vanish countdown, trigger mode,
 /// trigger/auto script entries, the shared auto idle counter and the owner's trigger idle counter.
-/// Sprite identity and frame counts are static content, rebuilt from the prepared scene — never
-/// stored here.</summary>
+/// In V2, <c>$.world.objects</c> carries only the sparse delta relative to the static baseline.</summary>
 public sealed class PlayerSaveObject
 {
     public int ObjectId { get; }
@@ -287,27 +308,30 @@ public sealed class PlayerSaveObject
         HashCode.Combine(VanishTime, TriggerMode, TriggerEntry, AutoEntry, AutoIdleCount, TriggerIdleCount));
 }
 
-/// <summary>One scene's retained enter/teleport script slots (reference SCENE wScriptOnEnter/
-/// wScriptOnTeleport; script.c 0x006D writes). Scenes other than the current one keep their
-/// recorded changes — saving never truncates to the visible nodes.</summary>
+/// <summary>One scene's retained map and enter/teleport script slots (reference SCENE wMapNum /
+/// wScriptOnEnter / wScriptOnTeleport; script.c 0x006D and 0x0099 writes).</summary>
 public sealed class PlayerSaveSceneScript
 {
     public int SceneId { get; }
+    public int MapId { get; }
     public int OnEnterEntry { get; }
     public int OnTeleportEntry { get; }
 
-    public PlayerSaveSceneScript(int sceneId, int onEnterEntry, int onTeleportEntry)
+    public PlayerSaveSceneScript(int sceneId, int mapId, int onEnterEntry, int onTeleportEntry)
     {
         if (sceneId is < 0 or > 65535)
             throw new InvalidDataException("$.world.sceneScripts.sceneId: expected a WORD (0..65535).");
+        if (mapId is < 0 or > 65535)
+            throw new InvalidDataException("$.world.sceneScripts.mapId: expected a WORD (0..65535).");
         if (onEnterEntry is < 0 or > 65535 || onTeleportEntry is < 0 or > 65535)
             throw new InvalidDataException("$.world.sceneScripts: onEnter/onTeleport must be WORDs (0..65535).");
-        (SceneId, OnEnterEntry, OnTeleportEntry) = (sceneId, onEnterEntry, onTeleportEntry);
+        (SceneId, MapId, OnEnterEntry, OnTeleportEntry) = (sceneId, mapId, onEnterEntry, onTeleportEntry);
     }
 
     public override bool Equals(object? obj) => obj is PlayerSaveSceneScript other
-        && SceneId == other.SceneId && OnEnterEntry == other.OnEnterEntry && OnTeleportEntry == other.OnTeleportEntry;
-    public override int GetHashCode() => HashCode.Combine(SceneId, OnEnterEntry, OnTeleportEntry);
+        && SceneId == other.SceneId && MapId == other.MapId
+        && OnEnterEntry == other.OnEnterEntry && OnTeleportEntry == other.OnTeleportEntry;
+    public override int GetHashCode() => HashCode.Combine(SceneId, MapId, OnEnterEntry, OnTeleportEntry);
 }
 
 /// <summary>One retained object script-slot write (script.c 0x0090 rgwData[2+slot], plus the
@@ -353,8 +377,11 @@ public sealed class PlayerSaveMusic
     public override int GetHashCode() => HashCode.Combine(MusicId, Mode);
 }
 
-/// <summary>The saved world domain: current scene identity, the leader words, every event
-/// object's dynamic words, retained scene/object script slots, and the battlefield control word.</summary>
+/// <summary>The saved V2 world domain: current scene identity, leader words, sparse-delta
+/// cross-scene event objects, retained scene/object script slots (including mutable mapId),
+/// control words (battlefield, battleMusic, collectValue, screenWave, chaseRange,
+/// chaseSpeedChangeCycles, nightPalette, optional music), followers (0..2) and trail[5].
+/// Classic rules explicitly exclude bBattleSpeed; sWaveProgression is transient and zeroed on load.</summary>
 public sealed class PlayerSaveWorld
 {
     public int SceneId { get; }
@@ -364,10 +391,20 @@ public sealed class PlayerSaveWorld
     public IReadOnlyList<PlayerSaveObjectScript> ObjectScripts { get; }
     public int Battlefield { get; }
     public PlayerSaveMusic? Music { get; }
+    public int BattleMusic { get; }
+    public int CollectValue { get; }
+    public int ScreenWave { get; }
+    public int ChaseRange { get; }
+    public int ChaseSpeedChangeCycles { get; }
+    public bool NightPalette { get; }
+    public IReadOnlyList<int> Followers { get; }
+    public IReadOnlyList<PlayerSaveTrailSlot> Trail { get; }
 
     public PlayerSaveWorld(int sceneId, PlayerSaveLeader leader, IReadOnlyList<PlayerSaveObject> objects,
         IReadOnlyList<PlayerSaveSceneScript> sceneScripts, IReadOnlyList<PlayerSaveObjectScript> objectScripts,
-        int battlefield, PlayerSaveMusic? music)
+        int battlefield, PlayerSaveMusic? music,
+        int battleMusic, int collectValue, int screenWave, int chaseRange, int chaseSpeedChangeCycles,
+        bool nightPalette, IReadOnlyList<int> followers, IReadOnlyList<PlayerSaveTrailSlot> trail)
     {
         if (sceneId is < 0 or > 65535)
             throw new InvalidDataException("$.world.sceneId: expected a WORD (0..65535).");
@@ -387,6 +424,20 @@ public sealed class PlayerSaveWorld
             throw new InvalidDataException("$.world.objectScripts: (objectId, slotIndex) keys must be unique.");
         if (battlefield is < 0 or > 65535)
             throw new InvalidDataException("$.world.battlefield: expected a WORD (0..65535).");
+        if (battleMusic is < 0 or > 65535)
+            throw new InvalidDataException("$.world.battleMusic: expected a WORD (0..65535).");
+        if (collectValue is < 0 or > 65535)
+            throw new InvalidDataException("$.world.collectValue: expected a WORD (0..65535).");
+        if (screenWave is < 0 or > 65535)
+            throw new InvalidDataException("$.world.screenWave: expected a WORD (0..65535).");
+        if (chaseRange is < 0 or > 65535)
+            throw new InvalidDataException("$.world.chaseRange: expected a WORD (0..65535).");
+        if (chaseSpeedChangeCycles is < 0 or > 65535)
+            throw new InvalidDataException("$.world.chaseSpeedChangeCycles: expected a WORD (0..65535).");
+        if (followers is null || followers.Count > PlayerSaveContract.MaxFollowers || followers.Any(id => id is < 1 or > 65535))
+            throw new InvalidDataException($"$.world.followers: expected 0..{PlayerSaveContract.MaxFollowers} nonzero WORDs (1..65535).");
+        if (trail is null || trail.Count != PlayerSaveContract.TrailLength || trail.Any(slot => slot is null))
+            throw new InvalidDataException($"$.world.trail: expected exactly {PlayerSaveContract.TrailLength} non-null trail slots.");
         SceneId = sceneId;
         Leader = leader;
         Objects = Array.AsReadOnly(objects.ToArray());
@@ -394,13 +445,21 @@ public sealed class PlayerSaveWorld
         ObjectScripts = Array.AsReadOnly(objectScripts.ToArray());
         Battlefield = battlefield;
         Music = music;
+        BattleMusic = battleMusic;
+        CollectValue = collectValue;
+        ScreenWave = screenWave;
+        ChaseRange = chaseRange;
+        ChaseSpeedChangeCycles = chaseSpeedChangeCycles;
+        NightPalette = nightPalette;
+        Followers = Array.AsReadOnly(followers.ToArray());
+        Trail = Array.AsReadOnly(trail.ToArray());
     }
 }
 
-/// <summary>The frozen v1 player-save snapshot root. Fail-closed: every domain violation rejects
-/// at construction with a field-locatable diagnostic — no clamping, no silent repair, no default
-/// versioning. This is an immutable data view, not a second live-state engine.</summary>
-public sealed class PlayerSaveV1
+/// <summary>The M8-5 v2 player-save snapshot root. Fail-closed: formatVersion != 2 (including v1)
+/// and every domain violation reject at construction with a field-locatable diagnostic — no
+/// clamping, no silent repair, no auto-migration. Immutable data view, never a live-state engine.</summary>
+public sealed class PlayerSaveV2
 {
     public int FormatVersion { get; }
     public int SaveSlot { get; }
@@ -412,12 +471,12 @@ public sealed class PlayerSaveV1
     public uint Cash { get; }
     public PlayerSaveWorld World { get; }
 
-    public PlayerSaveV1(int formatVersion, int saveSlot, int savedTimes, string contentIdentity,
+    public PlayerSaveV2(int formatVersion, int saveSlot, int savedTimes, string contentIdentity,
         IReadOnlyList<PlayerSaveRole> roles, IReadOnlyList<int> partyRoleIds,
         IReadOnlyList<PlayerSaveInventorySlot> inventory, uint cash, PlayerSaveWorld world)
     {
         if (formatVersion != PlayerSaveContract.CurrentVersion)
-            throw new InvalidDataException($"$.formatVersion: expected exactly {PlayerSaveContract.CurrentVersion}; unknown versions reject without migration.");
+            throw new InvalidDataException($"$.formatVersion: expected exactly {PlayerSaveContract.CurrentVersion}; version {formatVersion} is unsupported and never migrates.");
         if (saveSlot is < PlayerSaveContract.FirstSlot or > PlayerSaveContract.LastSlot)
             throw new InvalidDataException($"$.saveSlot: expected {PlayerSaveContract.FirstSlot}..{PlayerSaveContract.LastSlot} (five manual slots).");
         if (savedTimes is < 0 or > 65535)

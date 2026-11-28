@@ -3,27 +3,21 @@ using System.Text.Unicode;
 
 namespace Pal.Core.Save;
 
-/// <summary>M6-C leaf #223 (parent #148 Decision 18–20): the versioned, fail-closed v1
-/// player-save JSON codec over the frozen #221 snapshot contract (docs/milestones/m6/
-/// m6c-save-matrix.md storage domains). <see cref="EncodeToUtf8"/> writes the snapshot as
-/// deterministic compact UTF-8 JSON — frozen field order, Ordinal-sorted hidden experience
-/// tracks, no BOM, an absent setMusic word omitted. <see cref="Decode"/> is fail-closed and
-/// applies nothing partially: it enforces the 1 MiB pre-decode byte cap and strict UTF-8
-/// before parsing, rejects nesting beyond <see cref="MaxJsonDepth"/>, duplicate keys,
-/// unknown/missing fields, wrong types, wrong dimensions and over-cap collections at the
-/// decode stage, requires <c>$.formatVersion</c> to be exactly 1 (unknown versions never
-/// migrate), binds the save to the prepared gameplay content identity with an Ordinal exact
-/// comparison, then constructs <see cref="PlayerSaveV1"/> whose frozen constructor re-validates
-/// every value domain. The codec stays pure bytes/text: no FileAccess, no file system, no
-/// menu or restore wiring — the c4 platform adapter owns <c>user://</c> I/O. The content
-/// identity references gameplay content only (matrix D1, Decision 15): language packages are
-/// never part of the identity, so a different display language never misjudges gameplay
-/// identity.</summary>
+/// <summary>M8-5 (#289; evolved from M6-C #223): the versioned, fail-closed v2 player-save JSON
+/// codec over <see cref="PlayerSaveV2"/>. <see cref="EncodeToUtf8"/> writes deterministic compact
+/// UTF-8 JSON (no BOM, frozen field order, Ordinal-sorted hidden experience tracks, absent music
+/// omitted). <see cref="Decode"/> is fail-closed and applies nothing partially: it enforces the
+/// 1 MiB pre-decode byte cap and strict UTF-8, rejects nesting beyond <see cref="MaxJsonDepth"/>,
+/// validates <c>$.formatVersion == 2</c> FIRST on the root object (immediately rejecting v1 or any
+/// non-2 version without migration), rejects duplicate keys and unknown/missing fields (explicitly
+/// excluding Classic-excluded <c>bBattleSpeed</c> and transient <c>sWaveProgression</c>), binds the
+/// save to <paramref name="expectedContentIdentity"/> with an Ordinal exact comparison, and builds
+/// <see cref="PlayerSaveV2"/> whose constructor re-validates every value domain.</summary>
 public static class PlayerSaveJson
 {
-    /// <summary>The frozen maximum JSON nesting depth of a legal v1 save. The deepest legal
+    /// <summary>The frozen maximum JSON nesting depth of a legal v2 save. The deepest legal
     /// path is <c>$.roles[i].hiddenExperience.&lt;track&gt;</c> = five nested containers;
-    /// deeper files reject during parse (#148 Decision 20) with no unbounded allocation.</summary>
+    /// deeper files reject during parse with no unbounded allocation.</summary>
     public const int MaxJsonDepth = 5;
 
     private static readonly JsonDocumentOptions DocumentOptions = new() { MaxDepth = MaxJsonDepth };
@@ -38,22 +32,27 @@ public static class PlayerSaveJson
     private static readonly string[] ExperienceFields = { "value", "level", "count" };
     private static readonly string[] InventorySlotFields = { "itemId", "amount", "amountInUse" };
     private static readonly string[] LeaderFields = { "x", "y", "direction", "layer", "stepPhase" };
+    private static readonly string[] TrailSlotFields = { "x", "y", "direction" };
     private static readonly string[] ObjectFields =
     {
         "objectId", "x", "y", "direction", "currentFrame", "state", "vanishTime",
         "triggerMode", "triggerEntry", "autoEntry", "autoIdleCount", "triggerIdleCount",
     };
-    private static readonly string[] SceneScriptFields = { "sceneId", "onEnterEntry", "onTeleportEntry" };
+    private static readonly string[] SceneScriptFields = { "sceneId", "mapId", "onEnterEntry", "onTeleportEntry" };
     private static readonly string[] ObjectScriptFields = { "objectId", "slotIndex", "entry" };
     private static readonly string[] MusicFields = { "musicId", "mode" };
-    private static readonly string[] WorldFields = { "sceneId", "leader", "objects", "sceneScripts", "objectScripts", "battlefield" };
+    private static readonly string[] WorldFields =
+    {
+        "sceneId", "leader", "objects", "sceneScripts", "objectScripts", "battlefield",
+        "battleMusic", "collectValue", "screenWave", "chaseRange", "chaseSpeedChangeCycles",
+        "nightPalette", "followers", "trail",
+    };
     private static readonly string[] WorldOptionalFields = { "music" };
 
-    /// <summary>Encodes the frozen snapshot as deterministic compact UTF-8 JSON (no BOM) in the
-    /// frozen field order; hidden experience tracks are written in Ordinal key order so two
-    /// equal snapshots always produce identical bytes. The snapshot is already validated at
-    /// construction, so encoding never fails on domain values.</summary>
-    public static byte[] EncodeToUtf8(PlayerSaveV1 save)
+    /// <summary>Encodes the frozen v2 snapshot as deterministic compact UTF-8 JSON (no BOM) in the
+    /// frozen field order; hidden experience tracks are written in Ordinal key order so two equal
+    /// snapshots always produce identical bytes.</summary>
+    public static byte[] EncodeToUtf8(PlayerSaveV2 save)
     {
         ArgumentNullException.ThrowIfNull(save);
         using var buffer = new MemoryStream();
@@ -141,6 +140,7 @@ public static class PlayerSaveJson
             {
                 writer.WriteStartObject();
                 writer.WriteNumber("sceneId", sceneScript.SceneId);
+                writer.WriteNumber("mapId", sceneScript.MapId);
                 writer.WriteNumber("onEnterEntry", sceneScript.OnEnterEntry);
                 writer.WriteNumber("onTeleportEntry", sceneScript.OnTeleportEntry);
                 writer.WriteEndObject();
@@ -157,6 +157,25 @@ public static class PlayerSaveJson
             }
             writer.WriteEndArray();
             writer.WriteNumber("battlefield", save.World.Battlefield);
+            writer.WriteNumber("battleMusic", save.World.BattleMusic);
+            writer.WriteNumber("collectValue", save.World.CollectValue);
+            writer.WriteNumber("screenWave", save.World.ScreenWave);
+            writer.WriteNumber("chaseRange", save.World.ChaseRange);
+            writer.WriteNumber("chaseSpeedChangeCycles", save.World.ChaseSpeedChangeCycles);
+            writer.WriteBoolean("nightPalette", save.World.NightPalette);
+            writer.WriteStartArray("followers");
+            foreach (int follower in save.World.Followers) writer.WriteNumberValue(follower);
+            writer.WriteEndArray();
+            writer.WriteStartArray("trail");
+            foreach (PlayerSaveTrailSlot trailSlot in save.World.Trail)
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("x", trailSlot.X);
+                writer.WriteNumber("y", trailSlot.Y);
+                writer.WriteNumber("direction", trailSlot.Direction);
+                writer.WriteEndObject();
+            }
+            writer.WriteEndArray();
             if (save.World.Music is { } music)
             {
                 writer.WriteStartObject("music");
@@ -170,11 +189,11 @@ public static class PlayerSaveJson
         return buffer.ToArray();
     }
 
-    /// <summary>Strictly decodes and validates a v1 save from its UTF-8 bytes against the
-    /// prepared gameplay <paramref name="expectedContentIdentity"/>. Every violation rejects
-    /// whole-file with a <c>$.</c>-locatable <see cref="InvalidDataException"/>: nothing is
-    /// partially applied, no version is migrated or defaulted and no value is clamped.</summary>
-    public static PlayerSaveV1 Decode(ReadOnlyMemory<byte> utf8Bytes, string expectedContentIdentity)
+    /// <summary>Strictly decodes and validates a v2 save from its UTF-8 bytes against the
+    /// prepared gameplay <paramref name="expectedContentIdentity"/>. Validates
+    /// <c>$.formatVersion == 2</c> FIRST on the root object so v1 or any non-2 payload rejects
+    /// immediately without migration, partial application, or fallback.</summary>
+    public static PlayerSaveV2 Decode(ReadOnlyMemory<byte> utf8Bytes, string expectedContentIdentity)
     {
         if (utf8Bytes.Length > PlayerSaveContract.MaxFileBytes)
             throw new InvalidDataException(
@@ -202,14 +221,14 @@ public static class PlayerSaveJson
             if (root.ValueKind != JsonValueKind.Object)
                 throw new InvalidDataException("$ : the save root must be a JSON object.");
 
-            // Header first (#148 Decision 18; matrix restore step 1): a missing or unknown
-            // version rejects before any field validation and never migrates.
+            // First-priority root version gate (#289 / #283 3A): $.formatVersion MUST be exactly 2;
+            // v1 or any non-2 value rejects immediately before any other field validation.
             if (!root.TryGetProperty("formatVersion", out JsonElement versionElement))
                 throw new InvalidDataException("$.formatVersion: the field is required; a missing version never migrates.");
             int formatVersion = Integer(versionElement, "$.formatVersion");
             if (formatVersion != PlayerSaveContract.CurrentVersion)
                 throw new InvalidDataException(
-                    $"$.formatVersion: expected exactly {PlayerSaveContract.CurrentVersion}; version {formatVersion} is unknown and never migrates.");
+                    $"$.formatVersion: expected exactly {PlayerSaveContract.CurrentVersion}; version {formatVersion} is unsupported and never migrates.");
             RejectDuplicateKeys(root, "$");
             Keys(root, "$", RootFields);
 
@@ -249,7 +268,7 @@ public static class PlayerSaveJson
                 || cash is < 0 or > uint.MaxValue)
                 throw new InvalidDataException("$.cash: expected an integer in 0..4294967295 (DWORD).");
 
-            return new PlayerSaveV1(formatVersion, saveSlot, savedTimes, contentIdentity, roles, partyRoleIds,
+            return new PlayerSaveV2(formatVersion, saveSlot, savedTimes, contentIdentity, roles, partyRoleIds,
                 inventory, (uint)cash, World(root.GetProperty("world")));
         }
     }
@@ -283,8 +302,6 @@ public static class PlayerSaveJson
         }
     }
 
-    /// <summary>Rejects unknown fields and missing required fields; for this self-produced
-    /// format an unknown key is corruption or a foreign version, never a comment.</summary>
     private static void Keys(JsonElement element, string context, string[] required, string[]? optional = null)
     {
         if (element.ValueKind != JsonValueKind.Object)
@@ -302,6 +319,14 @@ public static class PlayerSaveJson
         element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out int value)
             ? value
             : throw new InvalidDataException($"{path}: expected an integer.");
+
+    private static bool Boolean(JsonElement element, string path) =>
+        element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new InvalidDataException($"{path}: expected a boolean."),
+        };
 
     private static string Text(JsonElement element, string path) =>
         element.ValueKind == JsonValueKind.String
@@ -322,8 +347,6 @@ public static class PlayerSaveJson
         return element;
     }
 
-    /// <summary>Bounded array field: over-cap collections reject here, at the decode stage,
-    /// so an oversized file never turns into an unbounded build (#148 Decision 20).</summary>
     private static JsonElement ArrayField(JsonElement parent, string name, string parentPath, int maxCount)
     {
         string path = parentPath + "." + name;
@@ -429,6 +452,7 @@ public static class PlayerSaveJson
             Keys(sceneScriptElement, path, SceneScriptFields);
             sceneScripts.Add(new PlayerSaveSceneScript(
                 Integer(sceneScriptElement.GetProperty("sceneId"), path + ".sceneId"),
+                Integer(sceneScriptElement.GetProperty("mapId"), path + ".mapId"),
                 Integer(sceneScriptElement.GetProperty("onEnterEntry"), path + ".onEnterEntry"),
                 Integer(sceneScriptElement.GetProperty("onTeleportEntry"), path + ".onTeleportEntry")));
         }
@@ -444,6 +468,24 @@ public static class PlayerSaveJson
                 Integer(objectScriptElement.GetProperty("objectId"), path + ".objectId"),
                 Integer(objectScriptElement.GetProperty("slotIndex"), path + ".slotIndex"),
                 Integer(objectScriptElement.GetProperty("entry"), path + ".entry")));
+        }
+
+        int[] followers = WordArrayField(element, "followers", "$.world", 0, PlayerSaveContract.MaxFollowers);
+
+        JsonElement trailElement = ArrayField(element, "trail", "$.world", PlayerSaveContract.TrailLength);
+        if (trailElement.GetArrayLength() != PlayerSaveContract.TrailLength)
+            throw new InvalidDataException(
+                $"$.world.trail: expected exactly {PlayerSaveContract.TrailLength} entries, found {trailElement.GetArrayLength()}.");
+        var trail = new List<PlayerSaveTrailSlot>(PlayerSaveContract.TrailLength);
+        int trailIndex = 0;
+        foreach (JsonElement slotElement in trailElement.EnumerateArray())
+        {
+            string path = $"$.world.trail[{trailIndex++}]";
+            Keys(slotElement, path, TrailSlotFields);
+            trail.Add(new PlayerSaveTrailSlot(
+                Short(slotElement.GetProperty("x"), path + ".x"),
+                Short(slotElement.GetProperty("y"), path + ".y"),
+                Integer(slotElement.GetProperty("direction"), path + ".direction")));
         }
 
         PlayerSaveMusic? music = null;
@@ -466,6 +508,13 @@ public static class PlayerSaveJson
                 Integer(leaderElement.GetProperty("layer"), "$.world.leader.layer"),
                 Integer(leaderElement.GetProperty("stepPhase"), "$.world.leader.stepPhase")),
             objects, sceneScripts, objectScripts,
-            Integer(element.GetProperty("battlefield"), "$.world.battlefield"), music);
+            Integer(element.GetProperty("battlefield"), "$.world.battlefield"), music,
+            Integer(element.GetProperty("battleMusic"), "$.world.battleMusic"),
+            Integer(element.GetProperty("collectValue"), "$.world.collectValue"),
+            Integer(element.GetProperty("screenWave"), "$.world.screenWave"),
+            Integer(element.GetProperty("chaseRange"), "$.world.chaseRange"),
+            Integer(element.GetProperty("chaseSpeedChangeCycles"), "$.world.chaseSpeedChangeCycles"),
+            Boolean(element.GetProperty("nightPalette"), "$.world.nightPalette"),
+            followers, trail);
     }
 }

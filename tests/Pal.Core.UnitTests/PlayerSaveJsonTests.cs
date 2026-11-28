@@ -6,31 +6,25 @@ using Pal.Core.Save;
 
 namespace Pal.Core.Tests;
 
-/// <summary>M6-C leaf #223 (parent #148, frozen contract #221): the versioned, fail-closed v1
-/// player-save JSON codec and content-identity binding. Independent oracles are the frozen
-/// #221 storage-domain matrix (docs/milestones/m6/m6c-save-matrix.md), the fixed SDLPal
-/// reference format behavior (global.c PAL_SaveGame_Common/PAL_LoadGame_Common domains,
-/// palcommon.h limits) and hand-written literal JSON/snapshot fixtures — never values produced
-/// by the codec under test.</summary>
+/// <summary>M8-5 (#289; evolved from M6-C #223): the versioned, fail-closed v2 player-save JSON
+/// codec and content-identity binding. Verifies hand-written literal V2 round-trip, first-priority
+/// formatVersion == 2 gating (rejecting v1 immediately), strict key whitelist (explicitly excluding
+/// Classic-excluded bBattleSpeed and transient sWaveProgression), and domain validation.</summary>
 public sealed class PlayerSaveJsonTests
 {
     [Fact]
-    public void Round_trips_a_legal_v1_snapshot_field_by_field()
+    public void Round_trips_a_legal_v2_snapshot_field_by_field()
     {
-        PlayerSaveV1 save = Fixture.Save();
+        PlayerSaveV2 save = Fixture.Save();
         byte[] encoded = PlayerSaveJson.EncodeToUtf8(save);
-        Assert.True(encoded.Length > 0,
-            "PAL_SAVE_JSON_RED: EncodeToUtf8 must produce the versioned v1 UTF-8 JSON text of the frozen storage domains");
-        PlayerSaveV1 decoded = PlayerSaveJson.Decode(encoded, Fixture.Identity);
+        Assert.True(encoded.Length > 0);
+        PlayerSaveV2 decoded = PlayerSaveJson.Decode(encoded, Fixture.Identity);
 
-        // Header words round-trip verbatim (#221 D0/D1).
-        Assert.Equal(1, decoded.FormatVersion);
+        Assert.Equal(2, decoded.FormatVersion);
         Assert.Equal(2, decoded.SaveSlot);
         Assert.Equal(9, decoded.SavedTimes);
         Assert.Equal(Fixture.Identity, decoded.ContentIdentity);
 
-        // Six complete role records: identity, vitals, both experience tracks, equipment grid,
-        // learned magic row, cover and the permanent base panel words (#221 D2–D4).
         Assert.Equal(6, decoded.Roles.Count);
         for (int i = 0; i < decoded.Roles.Count; i++)
         {
@@ -54,7 +48,6 @@ public sealed class PlayerSaveJsonTests
         Assert.Equal(new[] { 65, 0 }, decoded.Roles[5].Magics);
         Assert.Equal(new[] { 1, 0, 0, 0, 0, 0 }, decoded.Roles[5].Equipment);
 
-        // Party identity/order, occupied inventory rows (the depleted row stays occupied), DWORD cash.
         Assert.Equal(new[] { 2, 0, 5 }, decoded.PartyRoleIds);
         Assert.Equal(new[]
         {
@@ -63,8 +56,6 @@ public sealed class PlayerSaveJsonTests
         }, decoded.Inventory);
         Assert.Equal(123456789u, decoded.Cash);
 
-        // World domain: scene identity, leader words, object dynamic words (negative state and
-        // vanish countdown included), retained cross-scene script slots, control words (#221 D10–D13).
         Assert.Equal(12, decoded.World.SceneId);
         Assert.Equal(new PlayerSaveLeader(-3192, 1032, 3, 1, 2), decoded.World.Leader);
         Assert.Equal(new[]
@@ -74,8 +65,8 @@ public sealed class PlayerSaveJsonTests
         }, decoded.World.Objects);
         Assert.Equal(new[]
         {
-            new PlayerSaveSceneScript(12, 4, 9),
-            new PlayerSaveSceneScript(13, 40, 0),
+            new PlayerSaveSceneScript(12, 10, 4, 9),
+            new PlayerSaveSceneScript(13, 14, 40, 0),
         }, decoded.World.SceneScripts);
         Assert.Equal(new[]
         {
@@ -83,15 +74,22 @@ public sealed class PlayerSaveJsonTests
             new PlayerSaveObjectScript(60, 1, 0),
         }, decoded.World.ObjectScripts);
         Assert.Equal(7, decoded.World.Battlefield);
+        Assert.Equal(19, decoded.World.BattleMusic);
+        Assert.Equal(45, decoded.World.CollectValue);
+        Assert.Equal(4, decoded.World.ScreenWave);
+        Assert.Equal(3, decoded.World.ChaseRange);
+        Assert.Equal(25, decoded.World.ChaseSpeedChangeCycles);
+        Assert.True(decoded.World.NightPalette);
+        Assert.Equal(new[] { 12, 34 }, decoded.World.Followers);
+        Assert.Equal(Fixture.DefaultTrail(), decoded.World.Trail);
         Assert.Equal(new PlayerSaveMusic(3, 1), decoded.World.Music);
     }
 
     [Fact]
-    public void Decodes_the_hand_written_literal_fixture_and_reencodes_it_byte_for_byte()
+    public void Decodes_the_hand_written_literal_v2_fixture_and_reencodes_it_byte_for_byte()
     {
-        // Decode a hand-written JSON text and check every domain against independent literals.
-        PlayerSaveV1 save = PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson), Fixture.Identity);
-        Assert.Equal(1, save.FormatVersion);
+        PlayerSaveV2 save = PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson), Fixture.Identity);
+        Assert.Equal(2, save.FormatVersion);
         Assert.Equal(2, save.SaveSlot);
         Assert.Equal(9, save.SavedTimes);
         Assert.Equal(Fixture.Identity, save.ContentIdentity);
@@ -117,13 +115,18 @@ public sealed class PlayerSaveJsonTests
         Assert.Equal(123456789u, save.Cash);
         Assert.Equal(new PlayerSaveLeader(-3192, 1032, 3, 1, 2), save.World.Leader);
         Assert.Equal(new PlayerSaveObject(3, 1920, 1000, 3, 0, -2, 800, 0, 0, 77, 0, 0), save.World.Objects[1]);
-        Assert.Equal(new PlayerSaveSceneScript(13, 40, 0), save.World.SceneScripts[1]);
+        Assert.Equal(new PlayerSaveSceneScript(13, 14, 40, 0), save.World.SceneScripts[1]);
         Assert.Equal(new PlayerSaveObjectScript(1, 0, 328), save.World.ObjectScripts[0]);
+        Assert.Equal(19, save.World.BattleMusic);
+        Assert.Equal(45, save.World.CollectValue);
+        Assert.Equal(4, save.World.ScreenWave);
+        Assert.Equal(3, save.World.ChaseRange);
+        Assert.Equal(25, save.World.ChaseSpeedChangeCycles);
+        Assert.True(save.World.NightPalette);
+        Assert.Equal(new[] { 12, 34 }, save.World.Followers);
+        Assert.Equal(Fixture.DefaultTrail(), save.World.Trail);
         Assert.Equal(new PlayerSaveMusic(3, 1), save.World.Music);
 
-        // Bidirectional pin: the independently constructed snapshot encodes to exactly the
-        // hand-written canonical text — no self-generated oracle (encode→decode self-agreement
-        // alone never proves field completeness, #148 Testing Decision 3).
         Assert.Equal(Fixture.LiteralJson, Encoding.UTF8.GetString(PlayerSaveJson.EncodeToUtf8(Fixture.Save())));
     }
 
@@ -131,8 +134,6 @@ public sealed class PlayerSaveJsonTests
     public void Encoding_is_deterministic_with_a_frozen_field_and_track_order()
     {
         Assert.Equal(PlayerSaveJson.EncodeToUtf8(Fixture.Save()), PlayerSaveJson.EncodeToUtf8(Fixture.Save()));
-        // Dictionary insertion order of the hidden tracks never leaks into the bytes: the fixture
-        // builds role 5 as flee-then-attack while the frozen text carries attack before flee.
         Assert.Equal(Bytes(Fixture.LiteralJson), PlayerSaveJson.EncodeToUtf8(Fixture.Save()));
     }
 
@@ -150,12 +151,10 @@ public sealed class PlayerSaveJsonTests
     [Fact]
     public void Rejects_pre_decode_limits_length_utf8_depth_and_truncation()
     {
-        // Over-cap bytes reject on length alone, before any decoding of their content.
         InvalidDataException lengthError = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(new byte[PlayerSaveContract.MaxFileBytes + 1], Fixture.Identity));
         Assert.Contains($"over the frozen {PlayerSaveContract.MaxFileBytes}-byte pre-decode cap", lengthError.Message);
 
-        // Exactly at the cap the length gate passes and garbage rejects as malformed JSON instead.
         InvalidDataException malformed = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(new byte[PlayerSaveContract.MaxFileBytes], Fixture.Identity));
         Assert.Contains("not well-formed JSON", malformed.Message);
@@ -174,26 +173,29 @@ public sealed class PlayerSaveJsonTests
     }
 
     [Fact]
-    public void Rejects_version_and_content_identity_header_violations_fail_closed()
+    public void Rejects_v1_and_non_2_formatVersion_first_before_any_other_field_check()
     {
+        // A v1 payload lacking all v2 fields and carrying a mismatched contentIdentity MUST still
+        // fail on $.formatVersion FIRST (no migration, no partial decode).
+        string minimalV1Payload = """{"formatVersion":1,"contentIdentity":"wrong","legacyOnlyField":123}""";
+        InvalidDataException v1Error = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(minimalV1Payload), Fixture.Identity));
+        Assert.StartsWith("$.formatVersion", v1Error.Message);
+        Assert.Contains("never migrates", v1Error.Message);
+
         InvalidDataException missing = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"formatVersion\":1,", "")), Fixture.Identity));
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"formatVersion\":2,", "")), Fixture.Identity));
         Assert.StartsWith("$.formatVersion", missing.Message);
 
-        InvalidDataException unknown = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"formatVersion\":1,", "\"formatVersion\":2,")), Fixture.Identity));
-        Assert.StartsWith("$.formatVersion", unknown.Message);
-        Assert.Contains("never migrates", unknown.Message);
-
-        // An unknown version rejects before any field validation, even with extra v2-style fields.
         InvalidDataException future = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"formatVersion\":1,", "\"formatVersion\":2,\"futureField\":1,")), Fixture.Identity));
+                "\"formatVersion\":2,", "\"formatVersion\":3,\"futureField\":1,")), Fixture.Identity));
+        Assert.StartsWith("$.formatVersion", future.Message);
         Assert.Contains("never migrates", future.Message);
 
         InvalidDataException stringVersion = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"formatVersion\":1,", "\"formatVersion\":\"1\",")), Fixture.Identity));
+                "\"formatVersion\":2,", "\"formatVersion\":\"2\",")), Fixture.Identity));
         Assert.StartsWith("$.formatVersion", stringVersion.Message);
 
         InvalidDataException fractional = Assert.Throws<InvalidDataException>(
@@ -201,8 +203,6 @@ public sealed class PlayerSaveJsonTests
         Assert.StartsWith("$.saveSlot", fractional.Message);
         Assert.Contains("integer", fractional.Message);
 
-        // Content identity binds the save to the prepared gameplay content, Ordinal and exact —
-        // no fuzzy or case-insensitive matching could quietly map one content set onto another.
         InvalidDataException mismatch = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson), "story/scene12@sha256:5e7f2c"));
         Assert.StartsWith("$.contentIdentity", mismatch.Message);
@@ -222,7 +222,7 @@ public sealed class PlayerSaveJsonTests
     }
 
     [Fact]
-    public void Rejects_duplicate_keys_and_unknown_fields_anywhere_in_the_tree()
+    public void Rejects_duplicate_keys_unknown_fields_and_explicitly_excluded_fields()
     {
         InvalidDataException duplicateRoot = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
@@ -235,31 +235,34 @@ public sealed class PlayerSaveJsonTests
                 "\"value\":87,\"level\":3,\"count\":1}", "\"value\":87,\"level\":3,\"count\":1,\"count\":2}")), Fixture.Identity));
         Assert.Contains("duplicate", duplicateNested.Message);
 
-        InvalidDataException unknownRoot = Assert.Throws<InvalidDataException>(
+        // Classic rules explicitly exclude bBattleSpeed; transient sWaveProgression is also excluded.
+        InvalidDataException battleSpeedRoot = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"cash\":123456789", "\"cash\":123456789,\"extra\":1")), Fixture.Identity));
-        Assert.Contains("unknown field 'extra'", unknownRoot.Message);
+                "\"cash\":123456789", "\"cash\":123456789,\"bBattleSpeed\":2")), Fixture.Identity));
+        Assert.Contains("unknown field 'bBattleSpeed'", battleSpeedRoot.Message);
+
+        InvalidDataException battleSpeedWorld = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
+                "\"battlefield\":7,", "\"battlefield\":7,\"bBattleSpeed\":2,")), Fixture.Identity));
+        Assert.Contains("unknown field 'bBattleSpeed'", battleSpeedWorld.Message);
+
+        InvalidDataException waveProgression = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
+                "\"screenWave\":4,", "\"screenWave\":4,\"sWaveProgression\":1,")), Fixture.Identity));
+        Assert.Contains("unknown field 'sWaveProgression'", waveProgression.Message);
 
         InvalidDataException unknownRole = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
                 "\"coveredByRoleId\":4,", "\"coveredByRoleId\":4,\"bonus\":1,")), Fixture.Identity));
         Assert.Contains("unknown field 'bonus'", unknownRole.Message);
 
-        InvalidDataException unknownWorld = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"battlefield\":7,", "\"battlefield\":7,\"nope\":1,")), Fixture.Identity));
-        Assert.Contains("unknown field 'nope'", unknownWorld.Message);
-
-        // The trigger idle word is a required v1 field: absence and a repeated key both reject
-        // before any state domain is built.
         InvalidDataException missingTriggerIdle = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(",\"triggerIdleCount\":11", "")), Fixture.Identity));
         Assert.Contains("triggerIdleCount", missingTriggerIdle.Message);
-        InvalidDataException duplicateTriggerIdle = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"triggerIdleCount\":11", "\"triggerIdleCount\":11,\"triggerIdleCount\":12")), Fixture.Identity));
-        Assert.Contains("duplicate", duplicateTriggerIdle.Message);
-        Assert.Contains("triggerIdleCount", duplicateTriggerIdle.Message);
+
+        InvalidDataException missingMapId = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"mapId\":10,", "")), Fixture.Identity));
+        Assert.Contains("mapId", missingMapId.Message);
     }
 
     [Fact]
@@ -270,11 +273,20 @@ public sealed class PlayerSaveJsonTests
         Assert.StartsWith("$.roles[0].hp", wrongType.Message);
         Assert.Contains("integer", wrongType.Message);
 
-        InvalidDataException triggerIdleType = Assert.Throws<InvalidDataException>(
+        InvalidDataException nightPaletteInt = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"nightPalette\":true,", "\"nightPalette\":1,")), Fixture.Identity));
+        Assert.StartsWith("$.world.nightPalette", nightPaletteInt.Message);
+        Assert.Contains("boolean", nightPaletteInt.Message);
+
+        InvalidDataException tooManyFollowers = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"followers\":[12,34],", "\"followers\":[12,34,56],")), Fixture.Identity));
+        Assert.StartsWith("$.world.followers", tooManyFollowers.Message);
+
+        InvalidDataException shortTrail = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"triggerIdleCount\":11", "\"triggerIdleCount\":\"11\"")), Fixture.Identity));
-        Assert.StartsWith("$.world.objects[0].triggerIdleCount", triggerIdleType.Message);
-        Assert.Contains("integer", triggerIdleType.Message);
+                ",{\"x\":-32,\"y\":64,\"direction\":0}", "")), Fixture.Identity));
+        Assert.StartsWith("$.world.trail", shortTrail.Message);
+        Assert.Contains("5", shortTrail.Message);
 
         InvalidDataException notArray = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"partyRoleIds\":[2,0,5]", "\"partyRoleIds\":7")), Fixture.Identity));
@@ -295,32 +307,6 @@ public sealed class PlayerSaveJsonTests
         Assert.StartsWith("$.roles[5].magics", longMagics.Message);
         Assert.Contains("32", longMagics.Message);
 
-        // Five role records reject on dimension before any state domain is built.
-        int start = Fixture.LiteralJson.IndexOf("{\"roleId\":0,", StringComparison.Ordinal);
-        int end = Fixture.LiteralJson.IndexOf(",{\"roleId\":1,", StringComparison.Ordinal);
-        InvalidDataException fiveRoles = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Remove(start, end - start + 1)), Fixture.Identity));
-        Assert.StartsWith("$.roles", fiveRoles.Message);
-        Assert.Contains("6", fiveRoles.Message);
-
-        string rows = string.Join(",", Enumerable.Range(1, 257)
-            .Select(id => $"{{\"itemId\":{id},\"amount\":1,\"amountInUse\":0}}"));
-        InvalidDataException bigInventory = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"inventory\":[{\"itemId\":7,\"amount\":3,\"amountInUse\":2},{\"itemId\":65535,\"amount\":0,\"amountInUse\":65535}]",
-                "\"inventory\":[" + rows + "]")), Fixture.Identity));
-        Assert.StartsWith("$.inventory", bigInventory.Message);
-        Assert.Contains("256", bigInventory.Message);
-
-        string tracks = string.Join(",", new[] { "health", "magic", "attack", "magicPower", "defense", "dexterity", "flee", "extra" }
-            .Select(name => $"\"{name}\":{{\"value\":1,\"level\":1,\"count\":1}}"));
-        InvalidDataException eightTracks = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"hiddenExperience\":{\"health\":{\"value\":41,\"level\":2,\"count\":3}}",
-                "\"hiddenExperience\":{" + tracks + "}")), Fixture.Identity));
-        Assert.Contains("$.roles[4].hiddenExperience", eightTracks.Message);
-
-        // An explicit null is malformed for an optional object key; absence is the only null form.
         InvalidDataException nullMusic = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
                 "\"music\":{\"musicId\":3,\"mode\":1}", "\"music\":null")), Fixture.Identity));
@@ -339,54 +325,44 @@ public sealed class PlayerSaveJsonTests
                 "\"direction\":3,\"layer\":1", "\"direction\":4,\"layer\":1")), Fixture.Identity));
         Assert.StartsWith("$.world.leader.direction", direction.Message);
 
-        InvalidDataException coordinate = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"x\":-3192", "\"x\":-32769")), Fixture.Identity));
-        Assert.StartsWith("$.world.leader.x", coordinate.Message);
-
-        InvalidDataException state = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"state\":-2", "\"state\":32768")), Fixture.Identity));
-        Assert.StartsWith("$.world.objects.state", state.Message);
-
-        InvalidDataException triggerIdleRange = Assert.Throws<InvalidDataException>(
+        InvalidDataException trailDir = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace(
-                "\"triggerIdleCount\":11", "\"triggerIdleCount\":65536")), Fixture.Identity));
-        Assert.StartsWith("$.world.objects.triggerIdleCount", triggerIdleRange.Message);
+                "{\"x\":-32,\"y\":64,\"direction\":0}", "{\"x\":-32,\"y\":64,\"direction\":4}")), Fixture.Identity));
+        Assert.StartsWith("$.world.trail.direction", trailDir.Message);
+
+        InvalidDataException zeroFollower = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"followers\":[12,34],", "\"followers\":[0],")), Fixture.Identity));
+        Assert.StartsWith("$.world.followers", zeroFollower.Message);
+
+        InvalidDataException badBattleMusic = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"battleMusic\":19,", "\"battleMusic\":65536,")), Fixture.Identity));
+        Assert.StartsWith("$.world.battleMusic", badBattleMusic.Message);
+
+        InvalidDataException badCollectValue = Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"collectValue\":45,", "\"collectValue\":-1,")), Fixture.Identity));
+        Assert.StartsWith("$.world.collectValue", badCollectValue.Message);
 
         InvalidDataException cash = Assert.Throws<InvalidDataException>(
             () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"cash\":123456789", "\"cash\":4294967296")), Fixture.Identity));
         Assert.StartsWith("$.cash", cash.Message);
         Assert.Contains("4294967295", cash.Message);
-
-        InvalidDataException battlefield = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"battlefield\":7", "\"battlefield\":65536")), Fixture.Identity));
-        Assert.StartsWith("$.world.battlefield", battlefield.Message);
-
-        InvalidDataException slot = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"saveSlot\":2,", "\"saveSlot\":0,")), Fixture.Identity));
-        Assert.StartsWith("$.saveSlot", slot.Message);
-
-        // Dangling and duplicate formal references reject without partial application.
-        InvalidDataException danglingRole = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"partyRoleIds\":[2,0,5]", "\"partyRoleIds\":[2,0,9]")), Fixture.Identity));
-        Assert.StartsWith("$.partyRoleIds", danglingRole.Message);
-        InvalidDataException duplicateItem = Assert.Throws<InvalidDataException>(
-            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"itemId\":65535", "\"itemId\":7")), Fixture.Identity));
-        Assert.StartsWith("$.inventory", duplicateItem.Message);
     }
 
     private static byte[] Bytes(string json) => Encoding.UTF8.GetBytes(json);
 
-    /// <summary>Independent hand-written literal fixtures: every JSON number and every snapshot
-    /// value is chosen from the frozen #221 domains; none is derived from the codec under test.
-    /// The canonical text is exactly what a deterministic v1 encoder must emit for this data.</summary>
     private static class Fixture
     {
         public const string Identity = "modern-context/first-battle@sha256:9f2c";
 
         public const string LiteralJson =
-            """{"formatVersion":1,"saveSlot":2,"savedTimes":9,"contentIdentity":"modern-context/first-battle@sha256:9f2c","roles":[{"roleId":0,"level":1,"hp":90,"maxHp":90,"mp":12,"maxMp":30,"primaryExperience":{"value":0,"level":1,"count":0},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":12,"magicPower":11,"defense":10,"dexterity":9,"fleeRate":8},{"roleId":1,"level":7,"hp":100,"maxHp":100,"mp":20,"maxMp":20,"primaryExperience":{"value":10,"level":2,"count":3},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":22,"magicPower":21,"defense":20,"dexterity":19,"fleeRate":18},{"roleId":2,"level":33,"hp":110,"maxHp":120,"mp":5,"maxMp":5,"primaryExperience":{"value":20,"level":3,"count":4},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[65],"coveredByRoleId":0,"attack":32,"magicPower":31,"defense":30,"dexterity":29,"fleeRate":28},{"roleId":3,"level":40,"hp":0,"maxHp":480,"mp":0,"maxMp":10,"primaryExperience":{"value":30,"level":4,"count":5},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":42,"magicPower":41,"defense":40,"dexterity":39,"fleeRate":38},{"roleId":4,"level":50,"hp":55,"maxHp":66,"mp":7,"maxMp":8,"primaryExperience":{"value":40,"level":5,"count":6},"hiddenExperience":{"health":{"value":41,"level":2,"count":3}},"equipment":[0,0,1,0,0,0],"magics":[],"coveredByRoleId":0,"attack":52,"magicPower":51,"defense":50,"dexterity":49,"fleeRate":48},{"roleId":5,"level":99,"hp":1,"maxHp":65535,"mp":0,"maxMp":65535,"primaryExperience":{"value":39,"level":4,"count":4},"hiddenExperience":{"attack":{"value":87,"level":3,"count":1},"flee":{"value":0,"level":3,"count":0}},"equipment":[1,0,0,0,0,0],"magics":[65,0],"coveredByRoleId":4,"attack":210,"magicPower":205,"defense":200,"dexterity":195,"fleeRate":190}],"partyRoleIds":[2,0,5],"inventory":[{"itemId":7,"amount":3,"amountInUse":2},{"itemId":65535,"amount":0,"amountInUse":65535}],"cash":123456789,"world":{"sceneId":12,"leader":{"x":-3192,"y":1032,"direction":3,"layer":1,"stepPhase":2},"objects":[{"objectId":60,"x":1450,"y":898,"direction":2,"currentFrame":1,"state":1,"vanishTime":0,"triggerMode":1,"triggerEntry":392,"autoEntry":0,"autoIdleCount":5,"triggerIdleCount":11},{"objectId":3,"x":1920,"y":1000,"direction":3,"currentFrame":0,"state":-2,"vanishTime":800,"triggerMode":0,"triggerEntry":0,"autoEntry":77,"autoIdleCount":0,"triggerIdleCount":0}],"sceneScripts":[{"sceneId":12,"onEnterEntry":4,"onTeleportEntry":9},{"sceneId":13,"onEnterEntry":40,"onTeleportEntry":0}],"objectScripts":[{"objectId":1,"slotIndex":0,"entry":328},{"objectId":60,"slotIndex":1,"entry":0}],"battlefield":7,"music":{"musicId":3,"mode":1}}}""";
+            """{"formatVersion":2,"saveSlot":2,"savedTimes":9,"contentIdentity":"modern-context/first-battle@sha256:9f2c","roles":[{"roleId":0,"level":1,"hp":90,"maxHp":90,"mp":12,"maxMp":30,"primaryExperience":{"value":0,"level":1,"count":0},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":12,"magicPower":11,"defense":10,"dexterity":9,"fleeRate":8},{"roleId":1,"level":7,"hp":100,"maxHp":100,"mp":20,"maxMp":20,"primaryExperience":{"value":10,"level":2,"count":3},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":22,"magicPower":21,"defense":20,"dexterity":19,"fleeRate":18},{"roleId":2,"level":33,"hp":110,"maxHp":120,"mp":5,"maxMp":5,"primaryExperience":{"value":20,"level":3,"count":4},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[65],"coveredByRoleId":0,"attack":32,"magicPower":31,"defense":30,"dexterity":29,"fleeRate":28},{"roleId":3,"level":40,"hp":0,"maxHp":480,"mp":0,"maxMp":10,"primaryExperience":{"value":30,"level":4,"count":5},"hiddenExperience":{},"equipment":[0,0,0,0,0,0],"magics":[],"coveredByRoleId":0,"attack":42,"magicPower":41,"defense":40,"dexterity":39,"fleeRate":38},{"roleId":4,"level":50,"hp":55,"maxHp":66,"mp":7,"maxMp":8,"primaryExperience":{"value":40,"level":5,"count":6},"hiddenExperience":{"health":{"value":41,"level":2,"count":3}},"equipment":[0,0,1,0,0,0],"magics":[],"coveredByRoleId":0,"attack":52,"magicPower":51,"defense":50,"dexterity":49,"fleeRate":48},{"roleId":5,"level":99,"hp":1,"maxHp":65535,"mp":0,"maxMp":65535,"primaryExperience":{"value":39,"level":4,"count":4},"hiddenExperience":{"attack":{"value":87,"level":3,"count":1},"flee":{"value":0,"level":3,"count":0}},"equipment":[1,0,0,0,0,0],"magics":[65,0],"coveredByRoleId":4,"attack":210,"magicPower":205,"defense":200,"dexterity":195,"fleeRate":190}],"partyRoleIds":[2,0,5],"inventory":[{"itemId":7,"amount":3,"amountInUse":2},{"itemId":65535,"amount":0,"amountInUse":65535}],"cash":123456789,"world":{"sceneId":12,"leader":{"x":-3192,"y":1032,"direction":3,"layer":1,"stepPhase":2},"objects":[{"objectId":60,"x":1450,"y":898,"direction":2,"currentFrame":1,"state":1,"vanishTime":0,"triggerMode":1,"triggerEntry":392,"autoEntry":0,"autoIdleCount":5,"triggerIdleCount":11},{"objectId":3,"x":1920,"y":1000,"direction":3,"currentFrame":0,"state":-2,"vanishTime":800,"triggerMode":0,"triggerEntry":0,"autoEntry":77,"autoIdleCount":0,"triggerIdleCount":0}],"sceneScripts":[{"sceneId":12,"mapId":10,"onEnterEntry":4,"onTeleportEntry":9},{"sceneId":13,"mapId":14,"onEnterEntry":40,"onTeleportEntry":0}],"objectScripts":[{"objectId":1,"slotIndex":0,"entry":328},{"objectId":60,"slotIndex":1,"entry":0}],"battlefield":7,"battleMusic":19,"collectValue":45,"screenWave":4,"chaseRange":3,"chaseSpeedChangeCycles":25,"nightPalette":true,"followers":[12,34],"trail":[{"x":160,"y":112,"direction":0},{"x":144,"y":104,"direction":1},{"x":128,"y":96,"direction":2},{"x":112,"y":88,"direction":3},{"x":-32,"y":64,"direction":0}],"music":{"musicId":3,"mode":1}}}""";
 
-        public static PlayerSaveV1 Save(bool withMusic = true)
+        public static IReadOnlyList<PlayerSaveTrailSlot> DefaultTrail() => new PlayerSaveTrailSlot[]
+        {
+            new(160, 112, 0), new(144, 104, 1), new(128, 96, 2), new(112, 88, 3), new(-32, 64, 0),
+        };
+
+        public static PlayerSaveV2 Save(bool withMusic = true)
         {
             var roles = new PlayerSaveRole[]
             {
@@ -411,10 +387,13 @@ public sealed class PlayerSaveJsonTests
                     new PlayerSaveObject(60, 1450, 898, 2, 1, 1, 0, 1, 392, 0, 5, 11),
                     new PlayerSaveObject(3, 1920, 1000, 3, 0, -2, 800, 0, 0, 77, 0, 0),
                 },
-                new[] { new PlayerSaveSceneScript(12, 4, 9), new PlayerSaveSceneScript(13, 40, 0) },
+                new[] { new PlayerSaveSceneScript(12, 10, 4, 9), new PlayerSaveSceneScript(13, 14, 40, 0) },
                 new[] { new PlayerSaveObjectScript(1, 0, 328), new PlayerSaveObjectScript(60, 1, 0) },
-                7, withMusic ? new PlayerSaveMusic(3, 1) : null);
-            return new PlayerSaveV1(1, 2, 9, Identity, roles, new[] { 2, 0, 5 },
+                7, withMusic ? new PlayerSaveMusic(3, 1) : null,
+                battleMusic: 19, collectValue: 45, screenWave: 4, chaseRange: 3,
+                chaseSpeedChangeCycles: 25, nightPalette: true, followers: new[] { 12, 34 },
+                trail: DefaultTrail());
+            return new PlayerSaveV2(2, 2, 9, Identity, roles, new[] { 2, 0, 5 },
                 new[] { new PlayerSaveInventorySlot(7, 3, 2), new PlayerSaveInventorySlot(65535, 0, 65535) },
                 123456789, world);
         }

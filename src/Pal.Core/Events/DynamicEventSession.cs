@@ -40,7 +40,7 @@ public sealed class DynamicEventWorld
 {
     private const int MaxScenes = 300;
     private static readonly string[] HiddenExperienceKeys =
-        ["health", "magic", "attack", "magicPower", "defense", "dexterity", "fleeRate"];
+        ["health", "magic", "attack", "magicPower", "defense", "dexterity", "flee"];
 
     private readonly IReadOnlyList<DynamicEventObject> allObjects;
     private readonly Dictionary<int, DynamicEventObject> objectById;
@@ -88,6 +88,8 @@ public sealed class DynamicEventWorld
     public int CollectValue { get; set; }
     /// <summary>global.h wScreenWave (default 0).</summary>
     public int ScreenWave { get; internal set; }
+    /// <summary>global.h sWaveProgression (transient runtime phase; never persisted, zeroed on load).</summary>
+    public int ScreenWaveProgression { get; internal set; }
     /// <summary>global.h fNightPalette (default false).</summary>
     public bool NightPalette { get; internal set; }
     /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x0093&gt;=0).</summary>
@@ -160,6 +162,7 @@ public sealed class DynamicEventWorld
         BattleMusic = source.BattleMusic;
         CollectValue = source.CollectValue;
         ScreenWave = source.ScreenWave;
+        ScreenWaveProgression = source.ScreenWaveProgression;
         NightPalette = source.NightPalette;
         NeedToFadeIn = source.NeedToFadeIn;
         ChaseRange = source.ChaseRange;
@@ -231,6 +234,7 @@ public sealed class DynamicEventWorld
             Battlefield = 0,
             CollectValue = 0,
             ScreenWave = 0,
+            ScreenWaveProgression = 0,
             NightPalette = false,
             NeedToFadeIn = false
         };
@@ -268,6 +272,46 @@ public sealed class DynamicEventWorld
             foreach (var (roleId, spriteNum) in initialPlayerSprites)
                 playerSpriteNumbers[roleId] = spriteNum;
         activeObjects = ResolveActiveObjects();
+    }
+
+    /// <summary>Internal campaign-world restore factory used by PlayerSaveWorldRestorePlan:
+    /// seeds the full multi-scene static baseline before sparse-delta and script overlays.</summary>
+    internal static DynamicEventWorld ForCampaignRestore(
+        IReadOnlyList<CampaignSceneDefinition> campaignScenes,
+        IReadOnlyList<SceneObject> campaignObjects,
+        StaticLeader leader,
+        int sceneId,
+        RoleLiveState roleLiveState,
+        IReadOnlyList<int> partyRoleIds,
+        StaticSceneRules activeRules,
+        IReadOnlyDictionary<int, int>? playerSpriteNumbers = null) =>
+        new(campaignScenes, campaignObjects, leader, sceneId, roleLiveState, activeRules, playerSpriteNumbers)
+        {
+            PartyRoles = Array.AsReadOnly(partyRoleIds.ToArray()),
+            EnteringScene = false,
+            ScreenWaveProgression = 0,
+        };
+
+    /// <summary>Exact restore write for a scene row's mapId/onEnter/onTeleport (no 0x006D zero-keep).</summary>
+    internal void RestoreSceneRow(int sceneId, int mapId, int onEnter, int onTeleport)
+    {
+        if (sceneId == 0) return;
+        sceneScripts[sceneId] = System.Tuple.Create(onEnter, onTeleport);
+        if (scenes.TryGetValue(sceneId, out var entry))
+        {
+            entry.MapId = mapId;
+            entry.OnEnter = onEnter;
+            entry.OnTeleport = onTeleport;
+        }
+    }
+
+    /// <summary>Exact restore write for gpGlobals->rgTrail[5].</summary>
+    internal void RestorePartyTrail(IReadOnlyList<PartyTrailSlot> trail)
+    {
+        if (trail.Count != partyTrail.Length)
+            throw new InvalidDataException($"Party trail requires exactly {partyTrail.Length} slots.");
+        for (int i = 0; i < partyTrail.Length; i++)
+            partyTrail[i] = trail[i];
     }
 
     private IReadOnlyList<DynamicEventObject> ResolveActiveObjects()

@@ -50,21 +50,18 @@ public enum ExplorationSaveRejection
     MenuLayerNotSavable,
 }
 
-/// <summary>The one-shot result: either the frozen v1 snapshot, or exactly one rejection reason
+/// <summary>The one-shot result: either the frozen v2 snapshot, or exactly one rejection reason
 /// and never a snapshot. Rejection and capture both leave every owner and session untouched.</summary>
-public sealed record ExplorationSaveOutcome(ExplorationSaveRejection Rejection, PlayerSaveV1? Save)
+public sealed record ExplorationSaveOutcome(ExplorationSaveRejection Rejection, PlayerSaveV2? Save)
 {
     public bool Captured => Rejection == ExplorationSaveRejection.None && Save is not null;
 }
 
-/// <summary>M6-C leaf #222 (parent #148): the stable-exploration save gate. Judges whether the
-/// current moment is a rebuildable stable exploration boundary — no active battle, trigger,
-/// dialogue, NPC interaction, movement wait or transition, the exploration menu at its
-/// system-menu save layer, and the current production update committed — and captures the
-/// complete immutable <see cref="PlayerSaveV1"/> view from the A/B live owners in that one
-/// boundary. Capture and preflight never advance scripts, never run a world tick, never draw
-/// gameplay randomness and never mutate an owner (#148 Decision 7). The snapshot is a read-only
-/// view over the single live owners, never a second live-state engine (#148 Decision 5).</summary>
+/// <summary>M6-C #222 / M8-5 #289: the stable-exploration save gate. Judges whether the current
+/// moment is a rebuildable stable exploration boundary and captures the complete immutable
+/// <see cref="PlayerSaveV2"/> view from the live owners in that one boundary — including
+/// cross-scene sparse-delta <c>objects</c> (only entries modified relative to their static
+/// baseline), <c>sceneScripts[*].mapId</c>, and all M8 control/follower/trail domains.</summary>
 public sealed class ExplorationSaveGate
 {
     private readonly RoleLiveState roles;
@@ -73,7 +70,7 @@ public sealed class ExplorationSaveGate
     private readonly DynamicEventWorld world;
     private long boundary;
 
-    /// <summary>Binds the shared live owners the v1 snapshot is captured over. The host owns
+    /// <summary>Binds the shared live owners the v2 snapshot is captured over. The host owns
     /// their lifetime; this gate never re-seeds, replaces or mutates them.</summary>
     public ExplorationSaveGate(RoleLiveState roles, InventoryLiveState inventory, CashLiveState cash,
         DynamicEventWorld world)
@@ -105,19 +102,12 @@ public sealed class ExplorationSaveGate
     }
 
     /// <summary>One-shot eligibility judgment plus snapshot capture at the request's update
-    /// boundary. Rejections are fail-closed, locatable and carry no state side effects; a
-    /// captured snapshot validates every domain at PlayerSaveV1 construction (malformed owner
-    /// state rejects with the contract's field-located diagnostics instead of clamping or
-    /// partial capture). The checks read public session state only (#148 Decision 6: an open
-    /// menu alone never means a stable boundary, and recorded-but-unexecuted auto entries never
-    /// block one — only half-executed states do).</summary>
+    /// boundary. Rejections are fail-closed, locatable and carry no state side effects.</summary>
     public ExplorationSaveOutcome TryCapture(ExplorationSaveRequest request, ExplorationSaveActivity activity,
         int saveSlot, int savedTimes, string contentIdentity)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(activity);
-        // Decision 7: the stability check, the snapshot content and the request identity must
-        // belong to the same actual update boundary; anything else is explicitly rejected.
         if (!HasCommittedProductionUpdate)
             return new(ExplorationSaveRejection.UncommittedUpdate, null);
         if (request.Boundary != boundary)
@@ -128,14 +118,10 @@ public sealed class ExplorationSaveGate
         {
             return trigger.Phase switch
             {
-                // A parked startBattle is a battle in flight exactly like the host's lifecycle.
                 TriggerScriptPhase.WaitingForBattle => new(ExplorationSaveRejection.BattleActive, null),
-                // 0x0010 counted movements and 0x0009 scene-updating waits are half-executed
-                // world state: the boundary must not straddle their advancing ticks.
                 TriggerScriptPhase.WaitingForMovement or TriggerScriptPhase.WaitingForSceneWait
                     => new(ExplorationSaveRejection.MovementWaitPending, null),
                 TriggerScriptPhase.WaitingForTransition => new(ExplorationSaveRejection.TransitionPending, null),
-                // Display (dialogue), lost-reload (0x004E) and shop parks keep the call active.
                 _ => new(ExplorationSaveRejection.TriggerActive, null),
             };
         }
@@ -148,11 +134,10 @@ public sealed class ExplorationSaveGate
         return new(ExplorationSaveRejection.None, Capture(saveSlot, savedTimes, contentIdentity, activity.Trigger));
     }
 
-    /// <summary>Reads every snapshot domain from the bound owners in one pass (#221 matrix D2–D13):
-    /// no script runs, no world tick, no randomness draw, no owner write. Dictionary domains are
-    /// copied in stable order so the frozen view is deterministic; the resting trigger session
-    /// contributes only its last setMusic words (D13 owner TriggerScriptSession.Music).</summary>
-    private PlayerSaveV1 Capture(int saveSlot, int savedTimes, string contentIdentity, TriggerScriptSession? trigger)
+    /// <summary>Reads every v2 snapshot domain from the bound owners in one pass: no script runs,
+    /// no world tick, no randomness draw, no owner write. <c>$.world.objects</c> emits only the
+    /// sparse delta of objects whose dynamic words differ from their static baseline.</summary>
+    private PlayerSaveV2 Capture(int saveSlot, int savedTimes, string contentIdentity, TriggerScriptSession? trigger)
     {
         var roleRows = roles.Roles.Keys.Order().Select(roleId =>
         {
@@ -164,23 +149,58 @@ public sealed class ExplorationSaveGate
                 role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate);
         }).ToArray();
         var inventoryRows = inventory.Slots
-            .Where(slot => slot.ItemId != 0) // occupied rows only; depleted rows stay occupied (D6)
+            .Where(slot => slot.ItemId != 0)
             .Select(slot => new PlayerSaveInventorySlot(slot.ItemId, slot.Amount, slot.AmountInUse))
+            .ToArray();
+        var deltaObjects = world.AllObjects
+            .Where(IsModifiedObject)
+            .OrderBy(obj => obj.Id)
+            .Select(obj => new PlayerSaveObject(obj.Id, obj.X, obj.Y, obj.Direction, obj.CurrentFrame,
+                obj.State, obj.VanishTime, obj.TriggerMode, obj.TriggerEntry, obj.AutoEntry, obj.AutoIdleCount,
+                obj.TriggerIdleCount))
+            .ToArray();
+        var sceneScriptRows = world.Scenes.Keys.Union(world.SceneScripts.Keys).Order().Select(sceneId =>
+        {
+            if (world.Scenes.TryGetValue(sceneId, out var entry))
+                return new PlayerSaveSceneScript(sceneId, entry.MapId, entry.OnEnter, entry.OnTeleport);
+            var pair = world.SceneScripts[sceneId];
+            return new PlayerSaveSceneScript(sceneId, 0, pair.Item1, pair.Item2);
+        }).ToArray();
+        var trailRows = world.PartyTrail
+            .Select(slot => new PlayerSaveTrailSlot((short)slot.X, (short)slot.Y, slot.Direction))
             .ToArray();
         var worldSnapshot = new PlayerSaveWorld(world.SceneId,
             new PlayerSaveLeader(world.Leader.X, world.Leader.Y, world.Leader.Direction, world.Leader.Layer, world.Leader.StepPhase),
-            world.Objects.Select(obj => new PlayerSaveObject(obj.Id, obj.X, obj.Y, obj.Direction, obj.CurrentFrame,
-                obj.State, obj.VanishTime, obj.TriggerMode, obj.TriggerEntry, obj.AutoEntry, obj.AutoIdleCount,
-                obj.TriggerIdleCount)).ToArray(),
-            world.SceneScripts.Keys.Order().Select(sceneId =>
-                new PlayerSaveSceneScript(sceneId, world.SceneScripts[sceneId].Item1, world.SceneScripts[sceneId].Item2)).ToArray(),
+            deltaObjects,
+            sceneScriptRows,
             world.ObjectScripts.Keys.OrderBy(key => key.ObjectId).ThenBy(key => key.SlotIndex)
                 .Select(key => new PlayerSaveObjectScript(key.ObjectId, key.SlotIndex, world.ObjectScripts[key])).ToArray(),
             world.Battlefield,
-            trigger?.Music is { } music ? new PlayerSaveMusic(music.MusicId, music.Mode) : null);
+            trigger?.Music is { } music ? new PlayerSaveMusic(music.MusicId, music.Mode) : null,
+            world.BattleMusic,
+            world.CollectValue,
+            world.ScreenWave,
+            world.ChaseRange,
+            world.ChaseSpeedChangeCycles,
+            world.NightPalette,
+            world.Followers,
+            trailRows);
         return new(PlayerSaveContract.CurrentVersion, saveSlot, savedTimes, contentIdentity,
             roleRows, world.PartyRoles, inventoryRows, cash.Cash, worldSnapshot);
     }
+
+    private static bool IsModifiedObject(DynamicEventObject obj) =>
+        obj.X != obj.Initial.X
+        || obj.Y != obj.Initial.Y
+        || obj.Direction != obj.Initial.Direction
+        || obj.CurrentFrame != obj.Initial.CurrentFrame
+        || obj.State != obj.Initial.State
+        || obj.VanishTime != obj.Initial.VanishTime
+        || obj.TriggerMode != obj.Initial.TriggerMode
+        || obj.TriggerEntry != obj.Initial.TriggerEntry
+        || obj.AutoEntry != obj.Initial.AutoEntry
+        || obj.AutoIdleCount != 0
+        || obj.TriggerIdleCount != 0;
 
     private static PlayerSaveExperience Experience(BattleExperienceSnapshot track) =>
         new(track.Value, track.Level, track.Count);
