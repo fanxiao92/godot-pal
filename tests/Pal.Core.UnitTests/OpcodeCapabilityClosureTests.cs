@@ -89,9 +89,12 @@ public sealed class OpcodeCapabilityClosureTests
             [0x000E] = """{"label":"L0001","op":"walkStep","direction":3,"next":"L0002","source":{"index":1,"opcode":14,"operands":[0,0,0]}}""",
             [0x000F] = """{"label":"L0001","op":"face","direction":0,"frame":0,"next":"L0002","source":{"index":1,"opcode":15,"operands":[0,0,0]}}""",
             [0x0010] = """{"label":"L0001","op":"walkTo","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":16,"operands":[5,5,0]}}""",
+            [0x0011] = """{"label":"L0001","op":"walkToSlow","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":17,"operands":[5,5,0]}}""",
+            [0x0012] = """{"label":"L0001","op":"setObjectPositionRelativeToParty","eventObjectId":0,"xOffset":0,"yOffset":0,"next":"L0002","source":{"index":1,"opcode":18,"operands":[0,0,0]}}""",
             [0x0013] = """{"label":"L0001","op":"setObjectPosition","eventObjectId":0,"x":10,"y":10,"next":"L0002","source":{"index":1,"opcode":19,"operands":[0,10,10]}}""",
             [0x0014] = """{"label":"L0001","op":"setObjectGesture","frame":0,"next":"L0002","source":{"index":1,"opcode":20,"operands":[0,0,0]}}""",
             [0x0015] = """{"label":"L0001","op":"setPartyFacing","direction":0,"gesture":0,"memberIndex":0,"next":"L0002","source":{"index":1,"opcode":21,"operands":[0,0,0]}}""",
+            [0x0016] = """{"label":"L0001","op":"setObjectFacing","eventObjectId":5,"direction":0,"frame":0,"next":"L0002","source":{"index":1,"opcode":22,"operands":[5,0,0]}}""",
             [0x0017] = """{"label":"L0001","op":"setExtraAttr","equipPartWord":11,"field":17,"value":5,"next":"L0002","source":{"index":1,"opcode":23,"operands":[11,17,5]}}""",
             [0x0018] = """{"label":"L0001","op":"equipItem","equipPartWord":11,"itemId":1,"next":"L0002","source":{"index":1,"opcode":24,"operands":[11,1,0]}}""",
             [0x0019] = """{"label":"L0001","op":"incPlayerAttr","field":17,"delta":5,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":25,"operands":[17,5,1]}}""",
@@ -112,37 +115,75 @@ public sealed class OpcodeCapabilityClosureTests
             [0x002D] = """{"label":"L0001","op":"setStatusPlayer","status":5,"rounds":3,"next":"L0002","source":{"index":1,"opcode":45,"operands":[5,3,0]}}""",
             [0x002F] = """{"label":"L0001","op":"clearPlayerStatus","status":5,"next":"L0002","source":{"index":1,"opcode":47,"operands":[5,0,0]}}""",
             [0x0034] = """{"label":"L0001","op":"transformCollectedEnemies","to":"L0002","next":"L0002","source":{"index":1,"opcode":52,"operands":[2,0,0]}}""",
+            [0x0038] = """{"label":"L0001","op":"teleportParty","to":"L0002","next":"L0002","source":{"index":1,"opcode":56,"operands":[2,0,0]}}""",
+            [0x003F] = """{"label":"L0001","op":"rideEventObjectSlow","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":63,"operands":[5,5,0]}}""",
             [0x0040] = """{"label":"L0001","op":"setTriggerMode","eventObjectId":0,"mode":1,"next":"L0002","source":{"index":1,"opcode":64,"operands":[0,1,0]}}""",
             [0x0041] = """{"label":"L0001","op":"markFailed","next":"L0002","source":{"index":1,"opcode":65,"operands":[0,0,0]}}""",
             [0x0043] = """{"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}}""",
+            [0x0044] = """{"label":"L0001","op":"rideEventObject","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":68,"operands":[5,5,0]}}""",
+            [0x0045] = """{"label":"L0001","op":"setBattleMusic","battleMusicId":1,"next":"L0002","source":{"index":1,"opcode":69,"operands":[1,0,0]}}""",
             [0x0046] = """{"label":"L0001","op":"setPartyPos","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":70,"operands":[5,5,0]}}""",
+            [0x0047] = """{"label":"L0001","op":"playSound","soundId":1,"next":"L0002","source":{"index":1,"opcode":71,"operands":[1,0,0]}}""",
             [0x0049] = """{"label":"L0001","op":"setState","eventObjectId":0,"state":1,"next":"L0002","source":{"index":1,"opcode":73,"operands":[0,1,0]}}""",
             [0x004A] = """{"label":"L0001","op":"setBattlefield","battlefieldId":1,"next":"L0002","source":{"index":1,"opcode":74,"operands":[1,0,0]}}""",
+            [0x004B] = """{"label":"L0001","op":"nullifyObject","next":"L0002","source":{"index":1,"opcode":75,"operands":[0,0,0]}}""",
+            [0x004C] = """{"label":"L0001","op":"chasePlayer","chaseRange":8,"speed":4,"floating":0,"next":"L0002","source":{"index":1,"opcode":76,"operands":[8,4,0]}}""",
             [0x004D] = """{"label":"L0001","op":"waitForAnyKey","next":"L0002","source":{"index":1,"opcode":77,"operands":[0,0,0]}}""",
             [0x004E] = """{"label":"L0001","op":"requestReload","next":"L0002","source":{"index":1,"opcode":78,"operands":[0,0,0]}}""",
             [0x004F] = """{"label":"L0001","op":"fadeToRed","next":"L0002","source":{"index":1,"opcode":79,"operands":[0,0,0]}}""",
             [0x0050] = """{"label":"L0001","op":"fadeOut","delay":1,"next":"L0002","source":{"index":1,"opcode":80,"operands":[1,0,0]}}""",
+            [0x0051] = """{"label":"L0001","op":"fadeIn","delay":1,"next":"L0002","source":{"index":1,"opcode":81,"operands":[1,0,0]}}""",
             [0x0052] = """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}""",
             [0x0055] = """{"label":"L0001","op":"addMagic","magicId":301,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":85,"operands":[301,1,0]}}""",
             [0x0056] = """{"label":"L0001","op":"removeMagic","magicId":301,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":86,"operands":[301,1,0]}}""",
             [0x0058] = """{"label":"L0001","op":"itemShortageJump","itemId":1,"count":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":88,"operands":[1,1,2]}}""",
+            [0x0059] = """{"label":"L0001","op":"changeScene","sceneId":2,"next":"L0002","source":{"index":1,"opcode":89,"operands":[2,0,0]}}""",
             [0x005A] = """{"label":"L0001","op":"halveHp","next":"L0002","source":{"index":1,"opcode":90,"operands":[0,0,0]}}""",
             [0x005D] = """{"label":"L0001","op":"playerLacksPoisonJump","objectId":10,"to":"L0002","next":"L0002","source":{"index":1,"opcode":93,"operands":[10,2,0]}}""",
             [0x005F] = """{"label":"L0001","op":"killPlayer","next":"L0002","source":{"index":1,"opcode":95,"operands":[0,0,0]}}""",
             [0x0061] = """{"label":"L0001","op":"notPoisonedJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":97,"operands":[2,0,0]}}""",
+            [0x0062] = """{"label":"L0001","op":"pauseEnemyChasing","cycles":5,"next":"L0002","source":{"index":1,"opcode":98,"operands":[5,0,0]}}""",
+            [0x0063] = """{"label":"L0001","op":"speedUpEnemyChasing","cycles":5,"next":"L0002","source":{"index":1,"opcode":99,"operands":[5,0,0]}}""",
+            [0x0065] = """{"label":"L0001","op":"setPlayerSprite","playerRole":0,"spriteNum":2,"reload":0,"next":"L0002","source":{"index":1,"opcode":101,"operands":[0,2,0]}}""",
+            [0x006C] = """{"label":"L0001","op":"walkNpcStep","eventObjectId":0,"xOffset":0,"yOffset":0,"next":"L0002","source":{"index":1,"opcode":108,"operands":[0,0,0]}}""",
             [0x006D] = """{"label":"L0001","op":"setSceneScripts","sceneId":1,"onEnter":0,"onTeleport":0,"next":"L0002","source":{"index":1,"opcode":109,"operands":[1,0,0]}}""",
+            [0x006E] = """{"label":"L0001","op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":0,"next":"L0002","source":{"index":1,"opcode":110,"operands":[0,0,0]}}""",
+            [0x006F] = """{"label":"L0001","op":"syncState","eventObjectId":5,"state":1,"next":"L0002","source":{"index":1,"opcode":111,"operands":[5,1,0]}}""",
+            [0x0070] = """{"label":"L0001","op":"partyWalkToSlow","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":112,"operands":[5,5,0]}}""",
             [0x0073] = """{"label":"L0001","op":"fadeScene","speed":1,"next":"L0002","source":{"index":1,"opcode":115,"operands":[1,0,0]}}""",
             [0x0074] = """{"label":"L0001","op":"partyHpNotFullJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":116,"operands":[2,0,0]}}""",
             [0x0075] = """{"label":"L0001","op":"setParty","roleId0":1,"roleId1":0,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,0,0]}}""",
+            [0x0077] = """{"label":"L0001","op":"stopMusic","fadeUnits":0,"next":"L0002","source":{"index":1,"opcode":119,"operands":[0,0,0]}}""",
             [0x0078] = """{"label":"L0001","op":"noop","next":"L0002","source":{"index":1,"opcode":120,"operands":[0,0,0]}}""",
             [0x0079] = """{"label":"L0001","op":"roleInPartyJump","roleNameWord":36,"to":"L0002","next":"L0002","source":{"index":1,"opcode":121,"operands":[36,2,0]}}""",
+            [0x007A] = """{"label":"L0001","op":"partyWalkTo","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":122,"operands":[5,5,0]}}""",
+            [0x007B] = """{"label":"L0001","op":"partyWalkToFast","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":123,"operands":[5,5,0]}}""",
+            [0x007C] = """{"label":"L0001","op":"walkToFast","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":124,"operands":[5,5,0]}}""",
+            [0x007D] = """{"label":"L0001","op":"moveObject","eventObjectId":0,"xOffset":0,"yOffset":0,"next":"L0002","source":{"index":1,"opcode":125,"operands":[0,0,0]}}""",
+            [0x007E] = """{"label":"L0001","op":"setObjectLayer","eventObjectId":0,"layer":0,"next":"L0002","source":{"index":1,"opcode":126,"operands":[0,0,0]}}""",
+            [0x007F] = """{"label":"L0001","op":"moveViewport","xOffset":0,"yOffset":0,"frames":0,"next":"L0002","source":{"index":1,"opcode":127,"operands":[0,0,0]}}""",
+            [0x0081] = """{"label":"L0001","op":"notFacingObjectJump","eventObjectId":5,"zoneUnits":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":129,"operands":[5,1,2]}}""",
+            [0x0082] = """{"label":"L0001","op":"walkToFastest","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":130,"operands":[5,5,0]}}""",
+            [0x0083] = """{"label":"L0001","op":"objectOutOfZoneJump","eventObjectId":5,"zoneUnits":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":131,"operands":[5,1,2]}}""",
+            [0x0084] = """{"label":"L0001","op":"placeUsedItem","eventObjectId":5,"state":2,"to":"L0002","next":"L0002","source":{"index":1,"opcode":132,"operands":[5,2,2]}}""",
             [0x0085] = """{"label":"L0001","op":"delay","delayUnits":1,"next":"L0002","source":{"index":1,"opcode":133,"operands":[1,0,0]}}""",
             [0x0086] = """{"label":"L0001","op":"itemNotEquippedJump","itemId":1,"count":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":134,"operands":[1,1,2]}}""",
+            [0x0087] = """{"label":"L0001","op":"animateObject","eventObjectId":0,"next":"L0002","source":{"index":1,"opcode":135,"operands":[0,0,0]}}""",
             [0x008D] = """{"label":"L0001","op":"increaseLevel","levels":1,"next":"L0002","source":{"index":1,"opcode":141,"operands":[1,0,0]}}""",
             [0x008F] = """{"label":"L0001","op":"halveCash","next":"L0002","source":{"index":1,"opcode":143,"operands":[0,0,0]}}""",
             [0x0090] = """{"label":"L0001","op":"setObjectScript","objectId":1,"value":0,"slotIndex":0,"next":"L0002","source":{"index":1,"opcode":144,"operands":[1,0,0]}}""",
+            [0x0092] = """{"label":"L0001","op":"showMagicCastAnimation","playerOperand":0,"next":"L0002","source":{"index":1,"opcode":146,"operands":[0,0,0]}}""",
+            [0x0093] = """{"label":"L0001","op":"sceneFade","step":1,"next":"L0002","source":{"index":1,"opcode":147,"operands":[1,0,0]}}""",
+            [0x0094] = """{"label":"L0001","op":"stateMatchJump","eventObjectId":5,"state":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":148,"operands":[5,1,2]}}""",
+            [0x0095] = """{"label":"L0001","op":"sceneMatchJump","sceneId":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":149,"operands":[1,2,0]}}""",
+            [0x0097] = """{"label":"L0001","op":"rideEventObjectFast","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":151,"operands":[5,5,0]}}""",
+            [0x0098] = """{"label":"L0001","op":"setFollower","spriteNum0":0,"spriteNum1":0,"next":"L0002","source":{"index":1,"opcode":152,"operands":[0,0,0]}}""",
+            [0x0099] = """{"label":"L0001","op":"changeSceneMap","sceneId":1,"mapNum":2,"next":"L0002","source":{"index":1,"opcode":153,"operands":[1,2,0]}}""",
             [0x009A] = """{"label":"L0001","op":"setStateRange","fromEventObjectId":5,"toEventObjectId":5,"state":1,"next":"L0002","source":{"index":1,"opcode":154,"operands":[5,5,1]}}""",
+            [0x009B] = """{"label":"L0001","op":"fadeToScene","next":"L0002","source":{"index":1,"opcode":155,"operands":[0,0,0]}}""",
+            [0x00A1] = """{"label":"L0001","op":"gatherParty","next":"L0002","source":{"index":1,"opcode":161,"operands":[0,0,0]}}""",
             [0x00A2] = """{"label":"L0001","op":"randomBranch","count":1,"next":"L0002","source":{"index":1,"opcode":162,"operands":[1,0,0]}}""",
+            [0x00A3] = """{"label":"L0001","op":"playCdMusic","track":2,"musicId":14,"next":"L0002","source":{"index":1,"opcode":163,"operands":[2,14,0]}}""",
             [0x00A7] = """{"label":"L0001","op":"advanceEntry","next":"L0002","source":{"index":1,"opcode":167,"operands":[0,0,0]}}""",
             [0xFFFF] = """{"label":"L0001","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[61,0,0]}}"""
         };
@@ -177,13 +218,18 @@ public sealed class OpcodeCapabilityClosureTests
     public void TriggerScriptSession_SupportedOpcodes_matches_real_ValidateCapabilityClosure_bidirectionally()
     {
         var supported = TriggerScriptSession.SupportedOpcodes;
-        Assert.Equal(79, supported.Count);
+        Assert.Equal(120, supported.Count);
         Assert.Contains(0x000A, supported.Keys);
         Assert.Contains(0x004D, supported.Keys);
         Assert.Contains(0x0085, supported.Keys);
         Assert.Contains(0x00A2, supported.Keys);
         Assert.DoesNotContain(0x00A7, supported.Keys);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x003E].Level);
+        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0045].Level);
+        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0047].Level);
+        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0077].Level);
+        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0092].Level);
+        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x00A3].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x001B].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x001C].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x0020].Level);
@@ -247,19 +293,29 @@ public sealed class OpcodeCapabilityClosureTests
         var expectedVerbs = new HashSet<string>(StringComparer.Ordinal)
         {
             "end", "goto", "call", "redraw", "randomJump", "startBattle", "advanceEntry",
-            "waitUpdate", "confirmNoJump", "walkStep", "face", "walkTo", "setObjectPosition",
-            "setObjectGesture", "setPartyFacing", "setExtraAttr", "equipItem", "incPlayerAttr",
+            "waitUpdate", "confirmNoJump", "walkStep", "face", "walkTo", "walkToSlow",
+            "setObjectPositionRelativeToParty", "setObjectPosition", "setObjectGesture",
+            "setPartyFacing", "setObjectFacing", "setExtraAttr", "equipItem", "incPlayerAttr",
             "setPlayerStat", "changeHp", "changeMp", "changeHpMp", "changeCash", "addItem",
             "removeItem", "revivePlayer", "removeEquipment", "setAutoEntry", "setTriggerEntry",
             "showBuyMenu", "showSellMenu", "applyPoisonToPlayer", "curePoisonByObjectIdForPlayer",
             "curePoisonsByLevel", "setStatusPlayer", "clearPlayerStatus", "boostStat",
-            "transformCollectedEnemies", "setDialog", "setTriggerMode", "markFailed", "setMusic",
-            "setPartyPos", "setState", "setBattlefield", "waitForAnyKey", "requestReload",
-            "fadeToRed", "fadeOut", "hide", "addMagic", "removeMagic", "itemShortageJump",
-            "halveHp", "playerLacksPoisonJump", "killPlayer", "notPoisonedJump", "setSceneScripts",
-            "fadeScene", "partyHpNotFullJump", "setParty", "noop", "roleInPartyJump", "delay",
-            "itemNotEquippedJump", "increaseLevel", "halveCash", "setObjectScript", "setStateRange",
-            "randomBranch", "showDialog"
+            "transformCollectedEnemies", "teleportParty", "setDialog", "rideEventObjectSlow",
+            "setTriggerMode", "markFailed", "setMusic", "rideEventObject", "setBattleMusic",
+            "setPartyPos", "playSound", "setState", "setBattlefield", "nullifyObject",
+            "chasePlayer", "waitForAnyKey", "requestReload", "fadeToRed", "fadeOut", "fadeIn",
+            "hide", "addMagic", "removeMagic", "itemShortageJump", "changeScene", "halveHp",
+            "playerLacksPoisonJump", "killPlayer", "notPoisonedJump", "pauseEnemyChasing",
+            "speedUpEnemyChasing", "setPlayerSprite", "walkNpcStep", "setSceneScripts",
+            "moveParty", "syncState", "partyWalkToSlow", "fadeScene", "partyHpNotFullJump",
+            "setParty", "stopMusic", "noop", "roleInPartyJump", "partyWalkTo", "partyWalkToFast",
+            "walkToFast", "moveObject", "setObjectLayer", "moveViewport", "notFacingObjectJump",
+            "walkToFastest", "objectOutOfZoneJump", "placeUsedItem", "delay",
+            "itemNotEquippedJump", "animateObject", "increaseLevel", "halveCash",
+            "setObjectScript", "showMagicCastAnimation", "sceneFade", "stateMatchJump",
+            "sceneMatchJump", "rideEventObjectFast", "setFollower", "changeSceneMap",
+            "setStateRange", "fadeToScene", "gatherParty", "randomBranch", "playCdMusic",
+            "showDialog"
         };
         var declaredVerbs = supported.Values.Select(c => c.Verb).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expectedVerbs, declaredVerbs);

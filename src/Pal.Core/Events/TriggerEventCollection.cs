@@ -98,12 +98,14 @@ public sealed class TriggerEventCollection
             if (command.TargetReference is not null)
             {
                 int target = collection.Resolve(command.TargetReference, command.Position.FileId,
-                    command.Op is "changeCash" or "itemShortageJump" or "confirmNoJump"
+                    command.Op is "changeCash" or "itemShortageJump" or "confirmNoJump" or "teleportParty"
+                        or "placeUsedItem" or "notFacingObjectJump" or "objectOutOfZoneJump" or "stateMatchJump" or "sceneMatchJump"
                         or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
                         or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump"
                         ? $"{command.Position} {command.Op}.to"
                         : command.Op == "removeItem" ? $"{command.Position} removeItem.shortageTarget" : command.Position.ToString());
                 if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem" or "confirmNoJump"
+                    or "teleportParty" or "placeUsedItem" or "notFacingObjectJump" or "objectOutOfZoneJump" or "stateMatchJump" or "sceneMatchJump"
                     or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
                     or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump")
                     command.TargetAddress = target;
@@ -223,6 +225,38 @@ public sealed class TriggerEventCollection
                 "redraw" => ["delayUnits", "updateGestures"],
                 "fadeScene" => ["speed"],
                 "markFailed" => [],
+                "changeScene" => ["sceneId"],
+                "changeSceneMap" => ["sceneId", "mapNum"],
+                "teleportParty" => ["to"],
+                "fadeIn" => ["delay"],
+                "sceneFade" => ["step"],
+                "fadeToScene" => [],
+                // M8-3 movement / viewport / chase / follow / spatial jump opcodes.
+                "walkToSlow" or "walkToFast" or "walkToFastest"
+                    or "partyWalkToSlow" or "partyWalkTo" or "partyWalkToFast"
+                    or "rideEventObjectSlow" or "rideEventObject" or "rideEventObjectFast" => ["x", "y", "h"],
+                "setObjectPositionRelativeToParty" => ["eventObjectId", "xOffset", "yOffset"],
+                "setObjectFacing" => ["eventObjectId", "direction", "frame"],
+                "walkNpcStep" or "moveObject" => ["eventObjectId", "xOffset", "yOffset"],
+                "setObjectLayer" => ["eventObjectId", "layer"],
+                "animateObject" => ["eventObjectId"],
+                "syncState" => ["eventObjectId", "state"],
+                "nullifyObject" or "gatherParty" => [],
+                "placeUsedItem" or "stateMatchJump" => ["eventObjectId", "state", "to"],
+                "moveParty" => ["xOffset", "yOffset", "layerUnits"],
+                "moveViewport" => ["xOffset", "yOffset", "frames"],
+                "setFollower" => ["spriteNum0", "spriteNum1"],
+                "chasePlayer" => ["chaseRange", "speed", "floating"],
+                "pauseEnemyChasing" or "speedUpEnemyChasing" => ["cycles"],
+                "setPlayerSprite" => ["playerRole", "spriteNum", "reload"],
+                "notFacingObjectJump" or "objectOutOfZoneJump" => ["eventObjectId", "zoneUnits", "to"],
+                "sceneMatchJump" => ["sceneId", "to"],
+                // M8-ObservableStub opcodes (explicit state/event pass-through, Partial).
+                "setBattleMusic" => ["battleMusicId"],
+                "playSound" => ["soundId"],
+                "stopMusic" => ["fadeUnits"],
+                "playCdMusic" => ["track", "musicId"],
+                "showMagicCastAnimation" => ["playerOperand"],
                 _ => TriggerNamedContentProfile.Fields(op, opcode)
             };
             EventJson.Keys(node, context, ["label", "op", "next", "source", ..fields]);
@@ -565,6 +599,204 @@ public sealed class TriggerEventCollection
                     // script.c 0x0041: g_fScriptSuccess = FALSE.
                     if (opcode != 0x41) throw new InvalidDataException("Invalid markFailed mapping.");
                     break;
+                case "changeScene":
+                    // script.c 0x0059: change to 1-based sceneId (1..300).
+                    if (opcode != 0x59) throw new InvalidDataException("Invalid changeScene mapping.");
+                    command.SceneId = EventJson.Word(node, "sceneId");
+                    break;
+                case "changeSceneMap":
+                    // script.c 0x0099: change wMapNum for 1-based sceneId (or 0xFFFF = current scene hot reload).
+                    if (opcode != 0x99) throw new InvalidDataException("Invalid changeSceneMap mapping.");
+                    command.SceneId = EventJson.Word(node, "sceneId");
+                    command.Value = EventJson.Word(node, "mapNum");
+                    break;
+                case "teleportParty":
+                    // script.c 0x0038: run current scene wScriptOnTeleport or markFailed + jump to operand0.
+                    if (opcode != 0x38) throw new InvalidDataException("Invalid teleportParty mapping.");
+                    command.TargetReference = EventJson.Reference(node, "to")
+                        ?? throw new InvalidDataException("teleportParty.to must be a reference, including address zero.");
+                    break;
+                case "fadeIn":
+                    // script.c 0x0051: screen fade in; ((SHORT)delay > 0) ? delay : 1; clears fNeedToFadeIn.
+                    if (opcode != 0x51) throw new InvalidDataException("Invalid fadeIn mapping.");
+                    command.FadeOutDelay = EventJson.Word(node, "delay");
+                    break;
+                case "sceneFade":
+                    // script.c 0x0093: PAL_SceneFade with signed step (0 -> 1); fNeedToFadeIn = step < 0.
+                    if (opcode != 0x93) throw new InvalidDataException("Invalid sceneFade mapping.");
+                    command.Amount = EventJson.Number(node, "step");
+                    if (command.Amount is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("sceneFade.step must be a signed WORD.");
+                    break;
+                case "fadeToScene":
+                    // script.c 0x009B: fade to current scene at fixed speed 2.
+                    if (opcode != 0x9B) throw new InvalidDataException("Invalid fadeToScene mapping.");
+                    break;
+                case "walkToSlow":
+                case "walkToFast":
+                case "walkToFastest":
+                case "partyWalkToSlow":
+                case "partyWalkTo":
+                case "partyWalkToFast":
+                case "rideEventObjectSlow":
+                case "rideEventObject":
+                case "rideEventObjectFast":
+                {
+                    int expectedOpcode = op switch
+                    {
+                        "walkToSlow" => 0x0011,
+                        "walkToFast" => 0x007C,
+                        "walkToFastest" => 0x0082,
+                        "partyWalkToSlow" => 0x0070,
+                        "partyWalkTo" => 0x007A,
+                        "partyWalkToFast" => 0x007B,
+                        "rideEventObjectSlow" => 0x003F,
+                        "rideEventObject" => 0x0044,
+                        "rideEventObjectFast" => 0x0097,
+                        _ => -1
+                    };
+                    if (opcode != expectedOpcode) throw new InvalidDataException($"Invalid {op} mapping.");
+                    command.TileX = EventJson.Word(node, "x");
+                    command.TileY = EventJson.Word(node, "y");
+                    command.Layer = EventJson.Word(node, "h");
+                    break;
+                }
+                case "setObjectPositionRelativeToParty":
+                    if (opcode != 0x0012) throw new InvalidDataException("Invalid setObjectPositionRelativeToParty mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.OffsetX = EventJson.Word(node, "xOffset");
+                    command.OffsetY = EventJson.Word(node, "yOffset");
+                    break;
+                case "setObjectFacing":
+                    if (opcode != 0x0016) throw new InvalidDataException("Invalid setObjectFacing mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.Direction = EventJson.Word(node, "direction");
+                    command.Frame = EventJson.Word(node, "frame");
+                    break;
+                case "walkNpcStep":
+                case "moveObject":
+                    if (opcode != (op == "walkNpcStep" ? 0x006C : 0x007D)) throw new InvalidDataException($"Invalid {op} mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.OffsetX = EventJson.Number(node, "xOffset");
+                    if (command.OffsetX is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException($"{op}.xOffset must be a signed WORD.");
+                    command.OffsetY = EventJson.Number(node, "yOffset");
+                    if (command.OffsetY is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException($"{op}.yOffset must be a signed WORD.");
+                    break;
+                case "setObjectLayer":
+                    if (opcode != 0x007E) throw new InvalidDataException("Invalid setObjectLayer mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.State = EventJson.Number(node, "layer");
+                    if (command.State is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("setObjectLayer.layer must be a signed WORD.");
+                    break;
+                case "animateObject":
+                    if (opcode != 0x0087) throw new InvalidDataException("Invalid animateObject mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    break;
+                case "syncState":
+                    if (opcode != 0x006F) throw new InvalidDataException("Invalid syncState mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.State = EventJson.Number(node, "state");
+                    if (command.State is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("syncState.state must be a signed WORD.");
+                    break;
+                case "nullifyObject":
+                    if (opcode != 0x004B) throw new InvalidDataException("Invalid nullifyObject mapping.");
+                    break;
+                case "gatherParty":
+                    if (opcode != 0x00A1) throw new InvalidDataException("Invalid gatherParty mapping.");
+                    break;
+                case "placeUsedItem":
+                case "stateMatchJump":
+                    if (opcode != (op == "placeUsedItem" ? 0x0084 : 0x0094)) throw new InvalidDataException($"Invalid {op} mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.State = EventJson.Number(node, "state");
+                    if (command.State is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException($"{op}.state must be a signed WORD.");
+                    command.TargetReference = EventJson.Reference(node, "to")
+                        ?? throw new InvalidDataException($"{op}.to must be a reference, including address zero.");
+                    break;
+                case "moveParty":
+                    if (opcode != 0x006E) throw new InvalidDataException("Invalid moveParty mapping.");
+                    command.OffsetX = EventJson.Number(node, "xOffset");
+                    if (command.OffsetX is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("moveParty.xOffset must be a signed WORD.");
+                    command.OffsetY = EventJson.Number(node, "yOffset");
+                    if (command.OffsetY is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("moveParty.yOffset must be a signed WORD.");
+                    command.Layer = EventJson.Word(node, "layerUnits");
+                    break;
+                case "moveViewport":
+                    if (opcode != 0x007F) throw new InvalidDataException("Invalid moveViewport mapping.");
+                    command.OffsetX = EventJson.Number(node, "xOffset");
+                    if (command.OffsetX is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("moveViewport.xOffset must be a signed WORD.");
+                    command.OffsetY = EventJson.Number(node, "yOffset");
+                    if (command.OffsetY is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("moveViewport.yOffset must be a signed WORD.");
+                    command.Frames = EventJson.Word(node, "frames");
+                    break;
+                case "setFollower":
+                    if (opcode != 0x0098) throw new InvalidDataException("Invalid setFollower mapping.");
+                    command.Role0 = EventJson.Word(node, "spriteNum0");
+                    command.Role1 = EventJson.Word(node, "spriteNum1");
+                    break;
+                case "chasePlayer":
+                    if (opcode != 0x004C) throw new InvalidDataException("Invalid chasePlayer mapping.");
+                    command.ZoneUnits = EventJson.Word(node, "chaseRange");
+                    command.Speed = EventJson.Word(node, "speed");
+                    command.Floating = EventJson.Word(node, "floating");
+                    break;
+                case "pauseEnemyChasing":
+                case "speedUpEnemyChasing":
+                    if (opcode != (op == "pauseEnemyChasing" ? 0x0062 : 0x0063)) throw new InvalidDataException($"Invalid {op} mapping.");
+                    command.Frames = EventJson.Word(node, "cycles");
+                    break;
+                case "setPlayerSprite":
+                    if (opcode != 0x0065) throw new InvalidDataException("Invalid setPlayerSprite mapping.");
+                    command.Role0 = EventJson.Word(node, "playerRole");
+                    command.Value = EventJson.Word(node, "spriteNum");
+                    command.RunTriggers = EventJson.Word(node, "reload");
+                    break;
+                case "notFacingObjectJump":
+                case "objectOutOfZoneJump":
+                    if (opcode != (op == "notFacingObjectJump" ? 0x0081 : 0x0083)) throw new InvalidDataException($"Invalid {op} mapping.");
+                    command.EventObjectId = EventJson.Word(node, "eventObjectId");
+                    command.ZoneUnits = EventJson.Word(node, "zoneUnits");
+                    command.TargetReference = EventJson.Reference(node, "to")
+                        ?? throw new InvalidDataException($"{op}.to must be a reference, including address zero.");
+                    break;
+                case "sceneMatchJump":
+                    if (opcode != 0x0095) throw new InvalidDataException("Invalid sceneMatchJump mapping.");
+                    command.SceneId = EventJson.Word(node, "sceneId");
+                    command.TargetReference = EventJson.Reference(node, "to")
+                        ?? throw new InvalidDataException("sceneMatchJump.to must be a reference, including address zero.");
+                    break;
+                case "setBattleMusic":
+                    if (opcode != 0x0045) throw new InvalidDataException("Invalid setBattleMusic mapping.");
+                    command.MusicId = EventJson.Word(node, "battleMusicId");
+                    break;
+                case "playSound":
+                    if (opcode != 0x0047) throw new InvalidDataException("Invalid playSound mapping.");
+                    command.Value = EventJson.Word(node, "soundId");
+                    break;
+                case "stopMusic":
+                    if (opcode != 0x0077) throw new InvalidDataException("Invalid stopMusic mapping.");
+                    command.Frames = EventJson.Word(node, "fadeUnits");
+                    break;
+                case "playCdMusic":
+                    if (opcode != 0x00A3) throw new InvalidDataException("Invalid playCdMusic mapping.");
+                    command.Amount = EventJson.Number(node, "track");
+                    if (command.Amount is < short.MinValue or > short.MaxValue)
+                        throw new InvalidDataException("playCdMusic.track must be a signed WORD.");
+                    command.MusicId = EventJson.Word(node, "musicId");
+                    break;
+                case "showMagicCastAnimation":
+                    if (opcode != 0x0092) throw new InvalidDataException("Invalid showMagicCastAnimation mapping.");
+                    command.RoleOperand = EventJson.Word(node, "playerOperand");
+                    break;
                 case "setExtraAttr":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
                     command.EquipPartWord = EventJson.Word(node, "equipPartWord");
@@ -735,6 +967,12 @@ internal sealed class TriggerCommand(TriggerCommandSource source, string op, str
     internal int UpdateGestures { get; set; }
     // #217 script.c 0x0026 showBuyMenu's store-table row word (lprgStore index).
     internal int StoreId { get; set; }
+    // M8-3 movement / viewport / chase / spatial fields.
+    internal int OffsetX { get; set; }
+    internal int OffsetY { get; set; }
+    internal int ZoneUnits { get; set; }
+    internal int Speed { get; set; }
+    internal int Floating { get; set; }
     // M8-4 script.c 0x0017/0x0018/0x0023 equip part word.
     internal int EquipPartWord { get; set; }
 }

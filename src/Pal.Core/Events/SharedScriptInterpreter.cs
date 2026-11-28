@@ -61,9 +61,12 @@ internal static class SharedScriptInterpreter
         new(0x000E, "walkStep", OpcodeSupportLevel.Full, "World"),
         new(0x000F, "face", OpcodeSupportLevel.Full, "World"),
         new(0x0010, "walkTo", OpcodeSupportLevel.Full, "World"),
+        new(0x0011, "walkToSlow", OpcodeSupportLevel.Full, "World"),
+        new(0x0012, "setObjectPositionRelativeToParty", OpcodeSupportLevel.Full, "World"),
         new(0x0013, "setObjectPosition", OpcodeSupportLevel.Full, "World"),
         new(0x0014, "setObjectGesture", OpcodeSupportLevel.Full, "World"),
         new(0x0015, "setPartyFacing", OpcodeSupportLevel.Full, "World"),
+        new(0x0016, "setObjectFacing", OpcodeSupportLevel.Full, "World"),
         new(0x0017, "setExtraAttr", OpcodeSupportLevel.Full, "Equip"),
         new(0x0018, "equipItem", OpcodeSupportLevel.Full, "Role/Equip/Inv"),
         new(0x0019, "incPlayerAttr", OpcodeSupportLevel.Full, "Role"),
@@ -84,37 +87,75 @@ internal static class SharedScriptInterpreter
         new(0x002D, "setStatusPlayer", OpcodeSupportLevel.Full, "Role"),
         new(0x002F, "clearPlayerStatus", OpcodeSupportLevel.Full, "Role"),
         new(0x0034, "transformCollectedEnemies", OpcodeSupportLevel.Full, "World/Inv/Rng"),
+        new(0x0038, "teleportParty", OpcodeSupportLevel.Full, "World"),
+        new(0x003F, "rideEventObjectSlow", OpcodeSupportLevel.Full, "World"),
         new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
         new(0x0041, "markFailed", OpcodeSupportLevel.Full),
         new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
+        new(0x0044, "rideEventObject", OpcodeSupportLevel.Full, "World"),
+        new(0x0045, "setBattleMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
         new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
+        new(0x0047, "playSound", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
         new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
         new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
+        new(0x004B, "nullifyObject", OpcodeSupportLevel.Full, "World"),
+        new(0x004C, "chasePlayer", OpcodeSupportLevel.Full, "World"),
         new(0x004D, "waitForAnyKey", OpcodeSupportLevel.Full),
         new(0x004E, "requestReload", OpcodeSupportLevel.Full),
         new(0x004F, "fadeToRed", OpcodeSupportLevel.Full),
         new(0x0050, "fadeOut", OpcodeSupportLevel.Full, "World"),
+        new(0x0051, "fadeIn", OpcodeSupportLevel.Full, "World"),
         new(0x0052, "hide", OpcodeSupportLevel.Full, "World"),
         new(0x0055, "addMagic", OpcodeSupportLevel.Full, "Role"),
         new(0x0056, "removeMagic", OpcodeSupportLevel.Full, "Role"),
         new(0x0058, "itemShortageJump", OpcodeSupportLevel.Full, "Inv"),
+        new(0x0059, "changeScene", OpcodeSupportLevel.Full, "World"),
         new(0x005A, "halveHp", OpcodeSupportLevel.Full, "Role"),
         new(0x005D, "playerLacksPoisonJump", OpcodeSupportLevel.Full, "Poison"),
         new(0x005F, "killPlayer", OpcodeSupportLevel.Full, "Role"),
         new(0x0061, "notPoisonedJump", OpcodeSupportLevel.Full, "Poison"),
+        new(0x0062, "pauseEnemyChasing", OpcodeSupportLevel.Full, "World"),
+        new(0x0063, "speedUpEnemyChasing", OpcodeSupportLevel.Full, "World"),
+        new(0x0065, "setPlayerSprite", OpcodeSupportLevel.Full, "World"),
+        new(0x006C, "walkNpcStep", OpcodeSupportLevel.Full, "World"),
         new(0x006D, "setSceneScripts", OpcodeSupportLevel.Full, "World"),
+        new(0x006E, "moveParty", OpcodeSupportLevel.Full, "World"),
+        new(0x006F, "syncState", OpcodeSupportLevel.Full, "World"),
+        new(0x0070, "partyWalkToSlow", OpcodeSupportLevel.Full, "World"),
         new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
         new(0x0074, "partyHpNotFullJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
+        new(0x0077, "stopMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
         new(0x0078, "noop", OpcodeSupportLevel.Full),
         new(0x0079, "roleInPartyJump", OpcodeSupportLevel.Full, "Role/World"),
+        new(0x007A, "partyWalkTo", OpcodeSupportLevel.Full, "World"),
+        new(0x007B, "partyWalkToFast", OpcodeSupportLevel.Full, "World"),
+        new(0x007C, "walkToFast", OpcodeSupportLevel.Full, "World"),
+        new(0x007D, "moveObject", OpcodeSupportLevel.Full, "World"),
+        new(0x007E, "setObjectLayer", OpcodeSupportLevel.Full, "World"),
+        new(0x007F, "moveViewport", OpcodeSupportLevel.Full, "World"),
+        new(0x0081, "notFacingObjectJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0082, "walkToFastest", OpcodeSupportLevel.Full, "World"),
+        new(0x0083, "objectOutOfZoneJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0084, "placeUsedItem", OpcodeSupportLevel.Full, "World"),
         new(0x0085, "delay", OpcodeSupportLevel.Full),
         new(0x0086, "itemNotEquippedJump", OpcodeSupportLevel.Full, "Role/Equip"),
+        new(0x0087, "animateObject", OpcodeSupportLevel.Full, "World"),
         new(0x008D, "increaseLevel", OpcodeSupportLevel.Full, "Role/Rng"),
         new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
+        new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
+        new(0x0093, "sceneFade", OpcodeSupportLevel.Full, "World"),
+        new(0x0094, "stateMatchJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0095, "sceneMatchJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0097, "rideEventObjectFast", OpcodeSupportLevel.Full, "World"),
+        new(0x0098, "setFollower", OpcodeSupportLevel.Full, "World"),
+        new(0x0099, "changeSceneMap", OpcodeSupportLevel.Full, "World"),
         new(0x009A, "setStateRange", OpcodeSupportLevel.Full, "World"),
-        new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng")
+        new(0x009B, "fadeToScene", OpcodeSupportLevel.Full, "World"),
+        new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
+        new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
+        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传")
     ];
 
     /// <summary>Validates a shared instruction in closure preflight and emits its successor addresses.
@@ -281,7 +322,51 @@ internal static class SharedScriptInterpreter
             case "noop":
             case "delay":
             case "setStateRange":
+            case "changeScene":
+            case "changeSceneMap":
+            case "fadeIn":
+            case "sceneFade":
+            case "fadeToScene":
+            case "walkToSlow":
+            case "walkToFast":
+            case "walkToFastest":
+            case "setObjectPositionRelativeToParty":
+            case "setObjectFacing":
+            case "walkNpcStep":
+            case "moveObject":
+            case "setObjectLayer":
+            case "animateObject":
+            case "syncState":
+            case "nullifyObject":
+            case "moveParty":
+            case "partyWalkToSlow":
+            case "partyWalkTo":
+            case "partyWalkToFast":
+            case "rideEventObjectSlow":
+            case "rideEventObject":
+            case "rideEventObjectFast":
+            case "gatherParty":
+            case "moveViewport":
+            case "setFollower":
+            case "chasePlayer":
+            case "pauseEnemyChasing":
+            case "speedUpEnemyChasing":
+            case "setPlayerSprite":
+            case "setBattleMusic":
+            case "playSound":
+            case "stopMusic":
+            case "playCdMusic":
+            case "showMagicCastAnimation":
                 pushSuccessor(Next(command));
+                return true;
+            case "teleportParty":
+            case "placeUsedItem":
+            case "notFacingObjectJump":
+            case "objectOutOfZoneJump":
+            case "stateMatchJump":
+            case "sceneMatchJump":
+                pushSuccessor(Next(command));
+                pushSuccessor(command.TargetAddress!.Value);
                 return true;
             default:
                 return false;
@@ -724,8 +809,23 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "fadeOut" when world is not null:
+                world.NeedToFadeIn = true;
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
                     Guid.NewGuid(), command.Position, "fadeOut", command.FadeOutDelay == 0 ? 1 : command.FadeOutDelay));
+                return true;
+            case "fadeIn" when world is not null:
+                world.NeedToFadeIn = false;
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "fadeIn", (short)command.FadeOutDelay > 0 ? command.FadeOutDelay : 1));
+                return true;
+            case "sceneFade" when world is not null:
+                world.NeedToFadeIn = command.Amount < 0;
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "sceneFade", command.Amount == 0 ? 1 : command.Amount));
+                return true;
+            case "fadeToScene" when world is not null:
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "fadeToScene", 2));
                 return true;
             case "setParty" when world is not null:
                 world.SetParty(command.Role0, command.Role1, command.Role2);
@@ -769,6 +869,210 @@ internal static class SharedScriptInterpreter
             case "fadeScene" when world is not null:
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
                     Guid.NewGuid(), command.Position, "fadeScene", command.FadeSpeed));
+                return true;
+            case "changeScene" when world is not null:
+                world.RequestSceneChange(command.SceneId);
+                outcome = new(Next(command));
+                return true;
+            case "changeSceneMap" when world is not null:
+                world.ChangeSceneMap(command.SceneId, command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "walkToSlow" when world is not null:
+            case "walkToFast" when world is not null:
+            case "walkToFastest" when world is not null:
+            {
+                int targetX = command.TileX * 32 + command.Layer * 16;
+                int targetY = command.TileY * 16 + command.Layer * 8;
+                int speed = command.Op switch { "walkToSlow" => 2, "walkToFast" => 4, _ => 8 };
+                bool useParity = command.Op != "walkToFastest";
+                if (ctx.IsTrigger)
+                {
+                    outcome = new(command.Position.SourceAddress,
+                        Movement: new TriggerMovementRequest(Guid.NewGuid(), command.Position, caller, targetX, targetY, Next(command), speed, useParity, TriggerMovementKind.NpcWalk));
+                    return true;
+                }
+                bool arrived = (!useParity || world.CanStepWithFrameParity(caller))
+                    && world.WalkTowards(caller, targetX, targetY, speed);
+                outcome = new(arrived ? Next(command) : command.Position.SourceAddress);
+                return true;
+            }
+            case "partyWalkToSlow" when world is not null:
+            case "partyWalkTo" when world is not null:
+            case "partyWalkToFast" when world is not null:
+            {
+                int targetX = command.TileX * 32 + command.Layer * 16;
+                int targetY = command.TileY * 16 + command.Layer * 8;
+                int speed = command.Op switch { "partyWalkToSlow" => 2, "partyWalkTo" => 4, _ => 8 };
+                if (ctx.IsTrigger)
+                {
+                    if (world.Leader.X == targetX && world.Leader.Y == targetY)
+                    {
+                        world.StepPartyWalkTowards(targetX, targetY, speed);
+                        outcome = new(Next(command));
+                        return true;
+                    }
+                    outcome = new(command.Position.SourceAddress,
+                        Movement: new TriggerMovementRequest(Guid.NewGuid(), command.Position, 0, targetX, targetY, Next(command), speed, false, TriggerMovementKind.PartyWalk));
+                    return true;
+                }
+                bool arrived = world.StepPartyWalkTowards(targetX, targetY, speed);
+                outcome = new(arrived ? Next(command) : command.Position.SourceAddress);
+                return true;
+            }
+            case "rideEventObjectSlow" when world is not null:
+            case "rideEventObject" when world is not null:
+            case "rideEventObjectFast" when world is not null:
+            {
+                int targetX = command.TileX * 32 + command.Layer * 16;
+                int targetY = command.TileY * 16 + command.Layer * 8;
+                int speed = command.Op switch { "rideEventObjectSlow" => 2, "rideEventObject" => 4, _ => 8 };
+                if (ctx.IsTrigger)
+                {
+                    if (world.Leader.X == targetX && world.Leader.Y == targetY)
+                    {
+                        outcome = new(Next(command));
+                        return true;
+                    }
+                    outcome = new(command.Position.SourceAddress,
+                        Movement: new TriggerMovementRequest(Guid.NewGuid(), command.Position, caller, targetX, targetY, Next(command), speed, false, TriggerMovementKind.RideEventObject));
+                    return true;
+                }
+                bool arrived = world.StepPartyRideTowards(caller, targetX, targetY, speed);
+                outcome = new(arrived ? Next(command) : command.Position.SourceAddress);
+                return true;
+            }
+            case "setObjectPositionRelativeToParty" when world is not null:
+                world.SetObjectPositionRelativeToParty(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.OffsetX, command.OffsetY, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "setObjectFacing" when world is not null:
+                if (command.EventObjectId != 0)
+                    world.SetObjectFacing(command.EventObjectId == 0xffff ? caller : command.EventObjectId,
+                        command.Direction, command.Frame, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "walkNpcStep" when world is not null:
+                world.WalkNpcStep(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.OffsetX, command.OffsetY, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "moveObject" when world is not null:
+                world.MoveObject(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.OffsetX, command.OffsetY, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "setObjectLayer" when world is not null:
+                world.SetObjectLayer(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.State, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "animateObject" when world is not null:
+                world.AnimateObject(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId);
+                outcome = new(Next(command));
+                return true;
+            case "syncState" when world is not null:
+                world.SyncState(caller, command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.State, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "nullifyObject" when world is not null:
+                world.NullifyObject(caller, command.Position);
+                outcome = new(Next(command));
+                return true;
+            case "placeUsedItem" when world is not null:
+                if (world.TryPlaceUsedItem(command.EventObjectId, command.State, command.Position))
+                {
+                    outcome = new(Next(command));
+                    return true;
+                }
+                ctx.MarkFailed();
+                outcome = new(command.TargetAddress!.Value);
+                return true;
+            case "moveParty" when world is not null:
+                world.MoveParty(command.OffsetX, command.OffsetY, command.Layer);
+                outcome = new(Next(command));
+                return true;
+            case "gatherParty" when world is not null:
+                world.GatherParty();
+                outcome = new(Next(command));
+                return true;
+            case "moveViewport" when world is not null:
+            {
+                int? transitionParam = world.MoveViewport(command.OffsetX, command.OffsetY, command.Frames);
+                outcome = transitionParam is int param
+                    ? new(Next(command), Transition: new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "moveViewport", param))
+                    : new(Next(command));
+                return true;
+            }
+            case "setFollower" when world is not null:
+                world.SetFollowers(command.Role0, command.Role1);
+                outcome = new(Next(command));
+                return true;
+            case "chasePlayer" when world is not null:
+                world.ChasePlayer(caller, command.ZoneUnits, command.Speed, command.Floating != 0, ctx.Random);
+                outcome = new(Next(command));
+                return true;
+            case "pauseEnemyChasing" when world is not null:
+                world.SetChaseSpeedChange(command.Frames, 0);
+                outcome = new(Next(command));
+                return true;
+            case "speedUpEnemyChasing" when world is not null:
+                world.SetChaseSpeedChange(command.Frames, 3);
+                outcome = new(Next(command));
+                return true;
+            case "setPlayerSprite" when world is not null:
+                world.SetPlayerSprite(command.Role0, command.Value, command.RunTriggers != 0);
+                outcome = new(Next(command));
+                return true;
+            case "notFacingObjectJump" when world is not null:
+                if (world.CheckFacingObject(command.EventObjectId, command.ZoneUnits, command.Position))
+                {
+                    outcome = new(Next(command));
+                    return true;
+                }
+                ctx.MarkFailed();
+                outcome = new(command.TargetAddress!.Value);
+                return true;
+            case "objectOutOfZoneJump" when world is not null:
+                if (world.IsObjectInZone(caller, command.EventObjectId, command.ZoneUnits, command.Position))
+                {
+                    outcome = new(Next(command));
+                    return true;
+                }
+                ctx.MarkFailed();
+                outcome = new(command.TargetAddress!.Value);
+                return true;
+            case "stateMatchJump" when world is not null:
+                outcome = new(world.DoesObjectStateMatch(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                    command.State, command.Position) ? command.TargetAddress!.Value : Next(command));
+                return true;
+            case "sceneMatchJump" when world is not null:
+                outcome = new(world.EffectiveSceneId == command.SceneId ? command.TargetAddress!.Value : Next(command));
+                return true;
+            // M8-ObservableStub (explicit state/event pass-through, marked Partial).
+            case "setBattleMusic":
+                world?.SetBattleMusic(command.MusicId);
+                outcome = new(Next(command));
+                return true;
+            case "playSound":
+                world?.RecordSound(command.Position, command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "stopMusic":
+                ctx.SetMusic(new TriggerMusicState(0, 0));
+                world?.RecordStopMusic(command.Position, command.Frames == 0 ? 2 : command.Frames * 3);
+                outcome = new(Next(command));
+                return true;
+            case "playCdMusic":
+                ctx.SetMusic(new TriggerMusicState(command.MusicId, 0));
+                world?.RecordCdMusic(command.Position, command.Amount, command.MusicId);
+                outcome = new(Next(command));
+                return true;
+            case "showMagicCastAnimation":
+                world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
+                outcome = new(Next(command));
                 return true;
             default:
                 outcome = default;
