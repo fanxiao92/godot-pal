@@ -1029,10 +1029,10 @@ public class TriggerScriptControlFlowTests
         if (fault == "battle")
             Set(fixture, 12, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 15);
         else
-            Set(fixture, 12, 0x30, """{"op":"boostStat","field":17,"percent":5,"roleOperand":1}""", 15);
+            Set(fixture, 12, 0x30, """{"op":"boostStat","field":99,"percent":5,"roleOperand":1}""", 15);
         var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")), HookContent(60, dyingScript: 8), HookRandom());
         var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 28));
-        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "boostStat must target the role hook's caller", error.Message);
+        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "temporary stat boost field 99 is not a supported panel word", error.Message);
         Assert.Equal(TriggerScriptPhase.Ready, script.Phase);
         Assert.Null(script.PendingBattle);
     }
@@ -1542,7 +1542,7 @@ public class TriggerScriptControlFlowTests
             Set(fixture, 8, 48, """{"op":"boostStat","field":17,"percent":10,"roleOperand":0}""", 11);
         var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")), EndContent(8), new WinRandom());
         var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 28));
-        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "boostStat is only supported inside a battle role hook", error.Message);
+        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "boostStat requires explicit live-role and equipment owners", error.Message);
         Assert.Equal(TriggerScriptPhase.Ready, script.Phase);
         Assert.Null(script.PendingBattle);
     }

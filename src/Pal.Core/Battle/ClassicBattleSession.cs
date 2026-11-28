@@ -1,20 +1,38 @@
+using Pal.Core.Events;
+using Pal.Core.State;
+
 namespace Pal.Core.Battle;
 
 /// <summary>Classic physical combat. The host owns advancement; no presentation clock is consulted.</summary>
-public sealed class ClassicBattleSession
+public sealed partial class ClassicBattleSession
 {
+    private const int MaxEnemies = 5;
+    private const int MaxEnemyPoisons = 16;
     private const int StatusConfused = 0, StatusDisabled = 1, StatusSleep = 2, StatusBravery = 5, StatusProtect = 6,
         StatusHaste = 7, StatusDualAttack = 8;
     private readonly ClassicBattlePlayer[] players;
-    private readonly ClassicBattleEnemy[] enemies;
+    private readonly ClassicBattleEnemy[] enemies = new ClassicBattleEnemy[MaxEnemies];
+    private int enemyCount;
     private readonly int[][] playerStatuses;
     private readonly int[] playerHp;
-    private readonly int[] enemyHp;
+    private readonly int[] enemyHp = new int[MaxEnemies];
+    private readonly int[] enemyMaxHp = new int[MaxEnemies];
+    private readonly int[] enemyObjectIds = new int[MaxEnemies];
+    private readonly int[][] enemyStatuses = Enumerable.Range(0, MaxEnemies).Select(_ => new int[BattleEquipmentState.StatusCount]).ToArray();
+    private readonly PoisonSlot[][] enemyPoisons = Enumerable.Range(0, MaxEnemies).Select(_ => Enumerable.Repeat(new PoisonSlot(0, 0), MaxEnemyPoisons).ToArray()).ToArray();
+    private readonly int[] enemyMagicIds = new int[MaxEnemies];
+    private readonly int[] enemyMagicRates = new int[MaxEnemies];
+    private readonly int[] enemyStealItems = new int[MaxEnemies];
+    private readonly int[] enemyStealCounts = new int[MaxEnemies];
+    private readonly int[] enemyTurnStartScripts = new int[MaxEnemies];
+    private readonly int[] enemyReadyScripts = new int[MaxEnemies];
+    private readonly int[] enemyBattleEndScripts = new int[MaxEnemies];
     private readonly ClassicBattleCounts[] counts;
     private readonly int?[] targets;
     private ClassicBattleQueueEntry[] queue = [];
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
+    private Func<int, int, int>? runEnemyScript;
     private int actionIndex;
     private bool pendingSecondStrike;
     // fight.c 595: per-action HP backup read by the post-action role-hook checks.
@@ -22,7 +40,19 @@ public sealed class ClassicBattleSession
     private ClassicBattleRoleHook? pendingRoleHook;
     // script.c 0x0030 writes the kBodyPartExtra register; these are that register's combat fields.
     private readonly int[] boostAttack, boostMagicPower, boostDefense, boostDexterity, boostFlee;
+    // script.c 0x0031 temporary battle sprite override (kBodyPartExtra.rgwSpriteNumInBattle).
+    private readonly int[] battleSpriteOverride;
     private readonly ClassicBattlePlayer[] basePlayers;
+    // M8-9 combat script globals (battle.h / script.c).
+    private int hidingTime;
+    private int blowOffset;
+    private bool autoBattle;
+    private bool isEnemyMoving;
+    private int movingPlayerIndex;
+    private int? scriptBattleResult;
+    private BattleSimulatedMagicEvent? lastSimulatedMagic;
+    private BattleStealResult? lastStealResult;
+    public int CollectValueDelta { get; private set; }
     // fight.c 1965-1978 (CLASSIC): a committed flee feeds kKeyFlee to every later member's menu.
     private readonly bool[] fleeing;
     // fight.c 4114 fDefending: the runtime defending flag of a performed defend action. The
@@ -50,20 +80,45 @@ public sealed class ClassicBattleSession
 
     public ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment = null,
         bool isBossBattle = false)
-        : this(definition, random, equipment, isBossBattle, null) { }
+        : this(definition, random, equipment, isBossBattle, null, false) { }
+
+    /// <summary>Creates a battle session with M8-9 combat-script support enabled (allows enemy
+    /// TurnStartScript, ReadyScript, MagicId, statuses, poisons, and dynamic summon/divide/transform).</summary>
+    public static ClassicBattleSession CreateWithCombatScripts(ClassicBattleDefinition definition, IBattleRandom random,
+        BattleEquipmentState? equipment = null, bool isBossBattle = false, Func<int, int, int>? runEnemyScript = null)
+    {
+        var session = new ClassicBattleSession(definition, random, equipment, isBossBattle, null, enableCombatScripts: true);
+        session.runEnemyScript = runEnemyScript;
+        return session;
+    }
 
     internal ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment,
-        bool isBossBattle, Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript)
+        bool isBossBattle, Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript,
+        bool enableCombatScripts = false)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(random);
-        Validate(definition, equipment);
+        Validate(definition, equipment, enableCombatScripts);
         this.random = random;
         this.isBossBattle = isBossBattle;
         this.readRoleHookScript = readRoleHookScript;
         players = definition.Players.ToArray();
         basePlayers = definition.Players.ToArray();
-        enemies = definition.Enemies.ToArray();
+        enemyCount = definition.Enemies.Count;
+        for (int i = 0; i < MaxEnemies; i++)
+        {
+            if (i < enemyCount)
+            {
+                InitEnemySlot(i, definition.Enemies[i]);
+            }
+            else
+            {
+                enemies[i] = EmptyEnemySlot();
+                enemyHp[i] = 0;
+                enemyMaxHp[i] = 0;
+                enemyObjectIds[i] = 0;
+            }
+        }
         // The declared equip-script closure is the formal execution semantics of the worn objects
         // (global.c PAL_UpdateEquipments re-runs the scripts): the session consumes the projected
         // effective panel and statuses, never the raw source opcodes.
@@ -81,13 +136,13 @@ public sealed class ClassicBattleSession
                 ? new int[BattleEquipmentState.StatusCount] : players[i].Statuses.ToArray();
         }
         playerHp = players.Select(p => p.Hp).ToArray();
-        enemyHp = enemies.Select(e => e.Hp).ToArray();
         previousPlayerHp = new int[playerHp.Length];
         boostAttack = new int[players.Length];
         boostMagicPower = new int[players.Length];
         boostDefense = new int[players.Length];
         boostDexterity = new int[players.Length];
         boostFlee = new int[players.Length];
+        battleSpriteOverride = new int[players.Length];
         fleeing = new bool[players.Length];
         defendingSelection = new bool[players.Length];
         defending = new bool[players.Length];
@@ -102,7 +157,7 @@ public sealed class ClassicBattleSession
     /// <summary>Legacy ID selection is unambiguous only for one player and one enemy.</summary>
     public void SelectAttack(int targetId)
     {
-        if (players.Length != 1 || enemies.Length != 1)
+        if (players.Length != 1 || enemyCount != 1)
             throw new InvalidOperationException("Party combat requires explicit party index and enemy slot.");
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (targetId != enemies[0].Id) throw new ArgumentOutOfRangeException(nameof(targetId));
@@ -113,7 +168,7 @@ public sealed class ClassicBattleSession
     {
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
-        if (enemySlot < 0 || enemySlot >= enemies.Length || enemyHp[enemySlot] == 0)
+        if (enemySlot < 0 || enemySlot >= enemyCount || enemyHp[enemySlot] == 0)
             throw new ArgumentOutOfRangeException(nameof(enemySlot));
         // PAL_BattlePlayerValidateAction (fight.c 3489-3494): an attack-all member's specific
         // target normalizes to the all-target selection; the classic UI never enters a single
@@ -212,7 +267,7 @@ public sealed class ClassicBattleSession
     {
         var entries = new List<ClassicBattleQueueEntry>();
         // fight.c 1462-1578: enemy slots first, then party indices; WORD before SHORT comparison.
-        for (int i = 0; i < enemies.Length; i++)
+        for (int i = 0; i < enemyCount; i++)
         {
             if (enemyHp[i] == 0) continue;
             var enemy = enemies[i];
@@ -258,6 +313,7 @@ public sealed class ClassicBattleSession
         var entry = queue[actionIndex];
         if (entry.Side == ClassicBattleSide.Player)
         {
+            movingPlayerIndex = entry.ActorIndex;
             if (playerHp[entry.ActorIndex] == 0)
             {
                 // fight.c 1730-1735: a member dead at its queue slot performs the reference's
@@ -303,13 +359,22 @@ public sealed class ClassicBattleSession
             }
         }        else
         {
-            if (enemyHp[entry.ActorIndex] > 0)
+            // fight.c 1716: while party is hidden (iHidingTime > 0), enemy ready scripts and actions are skipped.
+            if (hidingTime <= 0 && enemyHp[entry.ActorIndex] > 0)
             {
-                // PAL_BattleBackupStat (fight.c:595) snapshots party HP before the enemy action; only
-                // the post-action role-hook checks read it (PAL_BattlePostActionCheck fight.c:768-880,
-                // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
-                Array.Copy(playerHp, previousPlayerHp, playerHp.Length);
-                AttackPlayer(entry.ActorIndex);
+                if (runEnemyScript is not null && enemyReadyScripts[entry.ActorIndex] != 0)
+                    enemyReadyScripts[entry.ActorIndex] = runEnemyScript(enemyReadyScripts[entry.ActorIndex], entry.ActorIndex);
+                if (Completion is not null) { Publish(); return true; }
+                if (enemyHp[entry.ActorIndex] > 0 && hidingTime <= 0)
+                {
+                    // PAL_BattleBackupStat (fight.c:595) snapshots party HP before the enemy action; only
+                    // the post-action role-hook checks read it (PAL_BattlePostActionCheck fight.c:768-880,
+                    // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
+                    Array.Copy(playerHp, previousPlayerHp, playerHp.Length);
+                    isEnemyMoving = true;
+                    try { AttackPlayer(entry.ActorIndex); }
+                    finally { isEnemyMoving = false; }
+                }
             }
             actionIndex++;
             // fight.c 768-880: friend-death and dying role hooks pause the battle before outcome checks.
@@ -328,10 +393,25 @@ public sealed class ClassicBattleSession
 
     private void SettleRoundOrFinish()
     {
-        if (enemyHp.All(hp => hp == 0)) Finish(ClassicBattlePhase.Won);
+        if (Completion is not null) return;
+        if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) Finish(ClassicBattlePhase.Won);
         else if (playerHp.All(hp => hp == 0)) Finish(ClassicBattlePhase.Lost);
         else if (actionIndex == queue.Length)
         {
+            // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
+            if (hidingTime > 0) hidingTime--;
+            if (hidingTime == 0 && runEnemyScript is not null)
+            {
+                for (int i = 0; i < enemyCount; i++)
+                {
+                    if (enemyObjectIds[i] == 0 || enemyHp[i] == 0) continue;
+                    if (enemyTurnStartScripts[i] != 0)
+                        enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
+                    if (Completion is not null) return;
+                }
+            }
+            if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
+            if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
             Array.Clear(targets);
             Array.Clear(fleeing);
             Array.Clear(defendingSelection);
@@ -414,12 +494,33 @@ public sealed class ClassicBattleSession
                 { Attack = EffectivePanel(p.Attack, boostAttack[i]), Defense = EffectivePanel(p.Defense, boostDefense[i]),
                     Dexterity = EffectivePanel(p.Dexterity, boostDexterity[i]), BoostAttack = boostAttack[i], BoostMagicPower = boostMagicPower[i],
                     BoostDefense = boostDefense[i], BoostDexterity = boostDexterity[i], BoostFlee = boostFlee[i],
-                    CanAttackAll = canAttackAll[i], SelectedAttackAll = selected == AllTargets, IsDefending = defending[i] };
+                    CanAttackAll = canAttackAll[i], SelectedAttackAll = selected == AllTargets, IsDefending = defending[i],
+                    BattleSpriteOverride = battleSpriteOverride[i] };
             }).ToArray()),
-            Enemies = Array.AsReadOnly(enemies.Select((e, i) => new ClassicBattleEnemyView(i, e.Id, enemyHp[i]) { IsEmpty = e.IsEmpty }).ToArray()),
+            Enemies = Array.AsReadOnly(Enumerable.Range(0, enemyCount).Select(i => new ClassicBattleEnemyView(i, enemies[i].Id, enemyHp[i])
+            {
+                IsEmpty = enemies[i].IsEmpty,
+                ObjectId = enemies[i].ObjectId == 0 && enemyObjectIds[i] == enemies[i].Id ? 0 : enemyObjectIds[i],
+                Statuses = enemyStatuses[i].Any(s => s != 0)
+                    ? (IReadOnlyList<int>)Array.AsReadOnly(enemyStatuses[i].ToArray()) : Array.Empty<int>(),
+                PoisonIds = enemyPoisons[i].Any(s => s.PoisonId != 0)
+                    ? (IReadOnlyList<int>)Array.AsReadOnly(enemyPoisons[i].Where(s => s.PoisonId != 0).Select(s => s.PoisonId).ToArray()) : Array.Empty<int>(),
+                MagicId = enemyMagicIds[i],
+                MagicRate = enemyMagicRates[i],
+                StealItem = enemyStealItems[i],
+                StealItemCount = enemyStealCounts[i],
+            }).ToArray()),
             ActionQueue = Array.AsReadOnly(queue.ToArray()),
             SelectingPlayerIndex = Current.Phase == ClassicBattlePhase.Selecting
-                ? Enumerable.Range(0, players.Length).Where(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i]).Select(i => (int?)i).FirstOrDefault() : null
+                ? Enumerable.Range(0, players.Length).Where(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i]).Select(i => (int?)i).FirstOrDefault() : null,
+            HidingTime = hidingTime,
+            BlowOffset = blowOffset,
+            AutoBattle = autoBattle,
+            IsEnemyMoving = isEnemyMoving,
+            MovingPlayerIndex = movingPlayerIndex,
+            ScriptBattleResult = scriptBattleResult,
+            LastSimulatedMagic = lastSimulatedMagic,
+            LastStealResult = lastStealResult
         };
     }
 
@@ -440,7 +541,7 @@ public sealed class ClassicBattleSession
         // strike kills it (fight.c:3628-3673); HP is simply not reduced below zero again.
         if (!secondStrike)
         {
-            while (enemyHp[slot] == 0) slot = (slot + 1) % enemies.Length;
+            while (enemyHp[slot] == 0) slot = (slot + 1) % enemyCount;
             targets[partyIndex] = slot;
         }
         var enemy = enemies[slot];
@@ -485,7 +586,7 @@ public sealed class ClassicBattleSession
     {
         var player = players[partyIndex];
         pendingAttackAllTargets ??= new int[] { 2, 1, 0, 4, 3 }
-            .Where(slot => slot < enemies.Length && !enemies[slot].IsEmpty && enemyHp[slot] > 0).ToArray();
+            .Where(slot => slot < enemyCount && !enemies[slot].IsEmpty && enemyHp[slot] > 0).ToArray();
         bool critical = random.NextInclusive(0, 5) == 0 || playerStatuses[partyIndex][StatusBravery] > 0;
         bool dualAttack = playerStatuses[partyIndex][StatusDualAttack] > 0;
         var records = new List<ClassicBattleAction>();
@@ -525,7 +626,7 @@ public sealed class ClassicBattleSession
         // wraps at 65536 (the same WORD arithmetic as the attack defense sum below); only the
         // final (SHORT)def < 0 clamps to zero before the RandomLong(0, def) draw.
         int defense = 0;
-        for (int i = 0; i < enemies.Length; i++)
+        for (int i = 0; i < enemyCount; i++)
             if (enemyHp[i] > 0)
             {
                 defense = unchecked((ushort)(defense + enemies[i].Dexterity));
@@ -668,9 +769,9 @@ public sealed class ClassicBattleSession
         Publish();
     }
 
-    internal static void Validate(ClassicBattleDefinition definition) => Validate(definition, null);
+    internal static void Validate(ClassicBattleDefinition definition) => Validate(definition, null, false);
 
-    internal static void Validate(ClassicBattleDefinition definition, BattleEquipmentState? equipment)
+    internal static void Validate(ClassicBattleDefinition definition, BattleEquipmentState? equipment, bool enableCombatScripts = false)
     {
         if (definition.Players is not { Count: >= 1 and <= 3 } || definition.Enemies is not { Count: >= 1 and <= 5 }
             || definition.Players.Any(p => p is null) || definition.Enemies.Any(e => e is null)
@@ -678,7 +779,7 @@ public sealed class ClassicBattleSession
             || !definition.Enemies.Any(e => !e.IsEmpty))
             throw new InvalidDataException("Classic combat requires one to three living players with distinct roles and one to five enemy slots with at least one non-empty enemy.");
         foreach (var p in definition.Players) ValidatePlayer(p, equipment);
-        foreach (var e in definition.Enemies) ValidateEnemy(e);
+        foreach (var e in definition.Enemies) ValidateEnemy(e, enableCombatScripts);
     }
 
     private static void ValidatePlayer(ClassicBattlePlayer p, BattleEquipmentState? equipment)
@@ -710,7 +811,7 @@ public sealed class ClassicBattleSession
             }
     }
 
-    private static void ValidateEnemy(ClassicBattleEnemy e)
+    private static void ValidateEnemy(ClassicBattleEnemy e, bool enableCombatScripts = false)
     {
         // battle.c:1617-1717: a zero source row keeps wObjectID 0 as a real runtime slot; it never
         // reads the enemy table, so an empty slot admits exactly the canonical all-zero spelling.
@@ -727,8 +828,8 @@ public sealed class ClassicBattleSession
         if (e.Id is < 1 or > 65535 || !Word(e.Level) || e.Hp is < 1 or > 32767
             || !SignedWord(e.Attack) || !SignedWord(e.Defense) || !SignedWord(e.Dexterity) || !Word(e.PhysicalResistance))
             throw new InvalidDataException("Classic combat has invalid or unsupported numeric data (current HP must be 1..32767).");
-        if (!Zero(e.Statuses, 9) || !Zero(e.Poisons) || e.TurnStartScript != 0 || e.ReadyScript != 0
-            || e.MagicId != 0 || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0)
+        if (!enableCombatScripts && (!Zero(e.Statuses, 9) || !Zero(e.Poisons) || e.TurnStartScript != 0 || e.ReadyScript != 0
+            || e.MagicId != 0 || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0))
             throw new InvalidDataException("Classic combat does not yet support equipment, statuses, poisons, hooks, cover, attack-all, magic, dual moves or equivalent items.");
         // BattleEndScript is not consumed by combat: the lifecycle settles it as a post-victory
         // script step, so its gate lives in ClassicBattleLifecycleSession, not here.

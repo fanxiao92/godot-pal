@@ -712,8 +712,12 @@ public class TriggerEventCollectionTests
             return;
         }
         // Promoted runtime opcode: keep full literal retention & strict-shape regressions.
-        bool isWorldIndependentStub = opcode is 0x0045 or 0x0047 or 0x0077 or 0x0092 or 0x00A3;
-        AssertNamedLiteral(opcode, semanticJson, isWorldIndependentStub ? null : "unsupported");
+        bool acceptsWithoutExtraOwners = opcode is 0x0045 or 0x0047 or 0x0077 or 0x0092 or 0x00A3
+            or 0x0021 or 0x0028 or 0x002A or 0x002E or 0x0031 or 0x0033 or 0x0039 or 0x003A
+            or 0x0042 or 0x005B or 0x005C or 0x005E or 0x0060 or 0x0064 or 0x0066 or 0x0067
+            or 0x0068 or 0x0069 or 0x006A or 0x006B or 0x0089 or 0x008A or 0x0091 or 0x009C
+            or 0x009E or 0x009F;
+        AssertNamedLiteral(opcode, semanticJson, acceptsWithoutExtraOwners ? null : "unsupported");
     }
 
     private static void AssertNamedLiteral(int opcode, string semanticJson, string? rejection)

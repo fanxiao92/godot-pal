@@ -60,7 +60,7 @@ public partial class PalStoryBattleView : Node2D
     {
         foreach (var rune in text.EnumerateRunes()) if (rune.Value != ' ') _ = font.GetGlyph(rune.Value).IsSet(0, 0);
     }
-    internal void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
+    public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
     {
         this.story = story; this.visual = visual; team = visual.Teams[enemyTeamId];
         background = Texture(team.Background.Width, team.Background.Height, team.Background.PaletteIndices, team.Background.Alpha);
@@ -114,7 +114,7 @@ public partial class PalStoryBattleView : Node2D
         TextureOwned?.Invoke(enemySlot, result);
         return result;
     }
-    internal void Present(ClassicBattleView combat, StoryBattlePresentation mode, IReadOnlyList<StoryEnemyIdleState> enemyIdle,
+    public void Present(ClassicBattleView combat, StoryBattlePresentation mode, IReadOnlyList<StoryEnemyIdleState> enemyIdle,
         StoryEnemyAttackSnapshot? enemyPresentation = null, StoryPlayerAttackSnapshot? playerPresentation = null,
         IReadOnlyList<StoryNumberDigit>? numberDigits = null, int? feedbackWord = null, int highlightedEnemySlot = 0,
         string? settlementLine = null, StoryPlayerFleeSnapshot? fleePresentation = null,
@@ -187,10 +187,17 @@ public partial class PalStoryBattleView : Node2D
             pf = partyPlayers[0].Frame; player = partyPlayers[0].Position; playerShift = partyPlayers[0].ColorShift;
             ef = partyEnemies[0].Frame; enemy = partyEnemies[0].Position; enemyShift = partyEnemies[0].ColorShift;
         }
+        else if (combat.BlowOffset != 0)
+        {
+            enemy += new Vector2(combat.BlowOffset, combat.BlowOffset / 2);
+        }
         DrawSnapshot = new(pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, php, ehp, result, idleCounters[0])
         { EnemyIdleFrames = Array.AsReadOnly(idleFrames), EnemyIdleCounters = Array.AsReadOnly(idleCounters), NumberDigits = NumberDigits, FeedbackWord = FeedbackWord, PartyPlayers = partyPlayers, PartyEnemies = partyEnemies,
             SelectingPlayer = party ? combat.SelectingPlayerIndex : null,
             EnemyVisible = IsEnemyVisible(0),
+            PartyVisible = !combat.IsPartyHidden,
+            BlowOffset = combat.BlowOffset,
+            AutoBattle = combat.AutoBattle,
             PartyBoosts = BoostSums(combat), StruckEnemies = struckEnemies };
     }
 
@@ -254,25 +261,30 @@ public partial class PalStoryBattleView : Node2D
 
     private StoryActorDraw[] EnemyDraws(ClassicBattleAction? action)
     {
+        var blowShift = combat.BlowOffset != 0 ? new Vector2(combat.BlowOffset, combat.BlowOffset / 2) : Vector2.Zero;
         var draws = new StoryActorDraw[combat.Enemies.Count];
         for (int i = 0; i < draws.Length; i++)
         {
             var slot = combat.Enemies[i];
+            int idleFrame = i < idleFrames.Length ? idleFrames[i] : (idleFrames.Length > 0 ? idleFrames[0] : 0);
+            Vector2 basePos = i < team.EnemySlots.Count
+                ? team.EnemySlots[i].EnemyPosition
+                : team.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
             // fight.c 2173-2256: an all-target strike moves, shifts and reveals every struck
             // enemy together; the un-struck slots keep their idle gesture.
             if (playerPresentation is { StruckEnemies: { } struck } && struck.Any(x => x.Slot == i))
             {
                 var struckSlot = struck.Single(x => x.Slot == i);
-                draws[i] = new(idleFrames[i], struckSlot.Position, struckSlot.ColorShift, struckSlot.DisplayedHp);
+                draws[i] = new(idleFrame, struckSlot.Position + blowShift, struckSlot.ColorShift, struckSlot.DisplayedHp);
             }
             else if (action is { Attacker: ClassicBattleSide.Player, TargetIndex: var targeted } && targeted == i
                 && playerPresentation is { } strike)
-                draws[i] = new(idleFrames[i], strike.EnemyPosition, strike.EnemyColorShift, strike.DisplayedEnemyHp);
+                draws[i] = new(idleFrame, strike.EnemyPosition + blowShift, strike.EnemyColorShift, strike.DisplayedEnemyHp);
             else if (action is { Attacker: ClassicBattleSide.Enemy, ActorIndex: var mover } && mover == i
                 && EnemyPresentation is { } attacker)
-                draws[i] = new(attacker.EnemyFrame, attacker.EnemyPosition, 0, slot.Hp);
+                draws[i] = new(attacker.EnemyFrame, attacker.EnemyPosition + blowShift, 0, slot.Hp);
             else
-                draws[i] = new(idleFrames[i], team.EnemySlots[i].EnemyPosition, 0, slot.Hp);
+                draws[i] = new(idleFrame, basePos + blowShift, 0, slot.Hp);
             draws[i] = draws[i] with { Visible = IsEnemyVisible(i) };
         }
         return draws;
@@ -297,10 +309,13 @@ public partial class PalStoryBattleView : Node2D
                 var enemyDraw = shown.PartyEnemies[slot];
                 if (enemyDraw.Visible) Sprite(false, enemyDraw.Frame, enemyDraw.Position, enemyDraw.ColorShift, slot);
             }
-            for (int member = 0; member < shown.PartyPlayers.Count; member++)
+            if (shown.PartyVisible)
             {
-                var memberDraw = shown.PartyPlayers[member];
-                Sprite(true, memberDraw.Frame, memberDraw.Position, memberDraw.ColorShift, member);
+                for (int member = 0; member < shown.PartyPlayers.Count; member++)
+                {
+                    var memberDraw = shown.PartyPlayers[member];
+                    Sprite(true, memberDraw.Frame, memberDraw.Position, memberDraw.ColorShift, member);
+                }
             }
             // Demo selectors: palette caret under the selecting member and highlighted slot.
             if (mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
@@ -315,7 +330,7 @@ public partial class PalStoryBattleView : Node2D
         else
         {
             if (shown.EnemyVisible) Sprite(false, shown.EnemyFrame, shown.EnemyPosition, shown.EnemyColorShift);
-            Sprite(true, shown.PlayerFrame, shown.PlayerPosition, shown.PlayerColorShift);
+            if (shown.PartyVisible) Sprite(true, shown.PlayerFrame, shown.PlayerPosition, shown.PlayerColorShift);
         }
         if (shown.EffectFrame is { } effect)
         {
@@ -360,7 +375,10 @@ public partial class PalStoryBattleView : Node2D
     }
     private void Sprite(bool player, int frame, Vector2 bottomCenter, int shift = 0, int slot = 0)
     {
-        var texture = frames[(player, slot, frame, shift)];
+        if (!frames.TryGetValue((player, slot, frame, shift), out var texture)
+            && !frames.TryGetValue((player, 0, frame, shift), out texture)
+            && !frames.TryGetValue((player, 0, 0, 0), out texture))
+            return;
         DrawTexture(texture, bottomCenter - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
     }
     private void Text(string text, Vector2 position)
@@ -386,6 +404,9 @@ public readonly record struct StoryBattleDrawSnapshot(int PlayerFrame, int Enemy
     bool ResultVisible, int EnemyIdleCounter)
 {
     public bool EnemyVisible { get; init; }
+    public bool PartyVisible { get; init; } = true;
+    public int BlowOffset { get; init; }
+    public bool AutoBattle { get; init; }
     public IReadOnlyList<int> EnemyIdleFrames { get; init; } = Array.Empty<int>();
     public IReadOnlyList<int> EnemyIdleCounters { get; init; } = Array.Empty<int>();
     public IReadOnlyList<StoryNumberDigit> NumberDigits { get; init; } = Array.Empty<StoryNumberDigit>();
