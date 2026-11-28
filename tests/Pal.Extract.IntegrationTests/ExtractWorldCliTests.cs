@@ -1,0 +1,286 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace Pal.Extract.Tests;
+
+public sealed class ExtractWorldCliTests : IDisposable
+{
+    private readonly string directory = Path.Combine(Path.GetTempPath(), $"pal-world-test-{Guid.NewGuid():N}");
+    private readonly string input;
+    private readonly string output;
+    private readonly byte[] map = new byte[65536];
+    private static readonly byte[] Sprite = [2, 0, 0, 0, 2, 0, 2, 0, 2, 0, 1, 0x81, 1, 2];
+
+    public ExtractWorldCliTests()
+    {
+        input = Path.Combine(directory, "input");
+        output = Path.Combine(directory, "world");
+        Directory.CreateDirectory(input);
+        BuildDefaultFixture();
+    }
+
+    private void BuildDefaultFixture()
+    {
+        // 3 scenes + sentinel:
+        // Scene 1: mapId=1, objects [0..2) -> sprites 10, 11
+        // Scene 2: mapId=1 (shared map!), objects [2..3) -> sprite 10 (shared sprite!)
+        // Scene 3: mapId=2, objects [3..4) -> sprite 12
+        byte[] eventObjects =
+        [
+            .. EventObject(x: 100, y: 200, triggerScript: 1, autoScript: 0, state: 1, spriteNum: 10),
+            .. EventObject(x: 120, y: 220, triggerScript: 0, autoScript: 2, state: 2, spriteNum: 11),
+            .. EventObject(x: 140, y: 240, triggerScript: 1, autoScript: 0, state: 1, spriteNum: 10),
+            .. EventObject(x: 160, y: 260, triggerScript: 2, autoScript: 0, state: 1, spriteNum: 12),
+        ];
+        byte[] scenes = Words(
+            1, 1, 0, 0,    // scene 1: map 1, onEnter=1, range [0..2)
+            1, 2, 0, 2,    // scene 2: map 1 (duplicate), onEnter=2, range [2..3)
+            2, 0, 1, 3,    // scene 3: map 2, onTeleport=1, range [3..4)
+            0, 0, 0, 4);   // sentinel
+
+        // 7 WIN95 OBJECT records (98 bytes, divisible by 14 not 12):
+        // 0: player (nameWord=0), 1: item (store), 2: magic (rgwMagic), 3: enemy (enemyTeam),
+        // 4: poison (0x0029), 5..6: undetermined.
+        byte[] objectTable =
+        [
+            .. Words(0, 0, 1, 2, 0, 0, 0),       // player: friendDeath=1, dying=2
+            .. Words(197, 150, 1, 2, 0, 3, 7),   // item: use=1, equip=2, throw=0, desc=3
+            .. Words(47, 0, 2, 1, 3, 0, 18),     // magic: success=2, use=1, desc=3
+            .. Words(138, 5, 1, 2, 3, 0, 0),     // enemy: turnStart=1, battleEnd=2, ready=3
+            .. Words(2, 16, 1, 0, 2, 0, 0),      // poison: playerScript=1, enemyScript=2
+            .. Words(0, 0, 0, 0, 0, 0, 0),
+            .. Words(0, 0, 0, 0, 0, 0, 0),
+        ];
+
+        // Script chunk (4 instructions = 32 bytes):
+        // 0: end keep
+        // 1: applyPoisonToPlayer (objectId=4)
+        // 2: setFollower (spriteNum0=20, spriteNum1=21)
+        // 3: setPalette (paletteId=1)
+        byte[] script = Words(
+            0x0000, 0, 0, 0,
+            0x0029, 0, 4, 0,
+            0x0098, 20, 21, 0,
+            0x008B, 1, 0, 0);
+
+        // PLAYERROLES (450 WORDs = 900 bytes):
+        // All 6 roles have walk sprites [1, 2, 3, 4, 5, 6] and levels [1, 2, 3, 4, 5, 6].
+        var roleWords = new int[450];
+        for (int role = 0; role < 6; role++)
+        {
+            roleWords[12 + role] = role + 1;    // rgwSpriteNum: 1..6
+            roleWords[18 + role] = 0;           // rgwName: 0 (player evidence)
+            roleWords[36 + role] = role + 1;    // rgwLevel: 1..6
+            roleWords[42 + role] = 100 + role;  // rgwMaxHP
+            roleWords[48 + role] = 50 + role;   // rgwMaxMP
+            roleWords[54 + role] = 100 + role;  // rgwHP
+            roleWords[60 + role] = 50 + role;   // rgwMP
+            roleWords[384 + role] = 3;          // rgwWalkFrames
+        }
+        roleWords[192] = 2; // rgwMagic[0][0] = 2 (magic evidence)
+
+        byte[] store = Words(1, 0, 0, 0, 0, 0, 0, 0, 0); // item 1
+        byte[] enemy = new byte[70];
+        byte[] enemyTeam = Words(3, 0xFFFF, 0, 0, 0); // enemy 3
+
+        MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
+        MkfFixture.Write(input, "DATA.MKF", store, enemy, enemyTeam, Words(roleWords));
+
+        byte[] compressedMap = Compress(map);
+        MkfFixture.Write(input, "MAP.MKF", [], compressedMap, compressedMap);
+        MkfFixture.Write(input, "GOP.MKF", [], Sprite, Sprite);
+
+        // MGO chunks 0..21: populate 1..6 (party), 10..12 (scene objects), 20..21 (followers).
+        byte[] compressedSprite = Compress(Sprite);
+        var mgoChunks = new byte[22][];
+        for (int i = 0; i < mgoChunks.Length; i++) mgoChunks[i] = [];
+        foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21 })
+            mgoChunks[id] = compressedSprite;
+        MkfFixture.Write(input, "MGO.MKF", mgoChunks);
+
+        // PAT chunks 0 (day+night 1536 bytes) and 1 (day-only 768 bytes).
+        var pat0 = new byte[1536];
+        pat0[0] = 3; pat0[1] = 4; pat0[2] = 5;
+        pat0[768] = 1; pat0[769] = 2; pat0[770] = 3;
+        var pat1 = new byte[768];
+        pat1[0] = 10; pat1[1] = 20; pat1[2] = 30;
+        MkfFixture.Write(input, "PAT.MKF", pat0, pat1);
+    }
+
+    [Fact]
+    public async Task Extract_world_all_deduplicates_maps_sprites_and_palettes_and_exports_baseline_and_object_scripts()
+    {
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "all", "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        Assert.Empty(result.Stdout);
+        Assert.Empty(result.Stderr);
+
+        using var manifest = ReadJson("manifest.json");
+        var root = manifest.RootElement;
+        Assert.Equal(1, root.GetProperty("formatVersion").GetInt32());
+        Assert.Equal("extract-world", root.GetProperty("command").GetString());
+        Assert.Equal("all", root.GetProperty("parameters").GetProperty("scenes").GetString());
+        Assert.False(root.GetProperty("parameters").GetProperty("includePreview").GetBoolean());
+
+        // Deduplication: 3 scenes share map 1 -> unique maps [1, 2];
+        // sprites: roles 1..6 + scene objects 10,11,12 (10 deduplicated) + followers 20,21;
+        // palettes: default 0 + 0x008B palette 1.
+        var dedup = root.GetProperty("deduplication");
+        Assert.Equal(3, dedup.GetProperty("sceneCount").GetInt32());
+        Assert.Equal([1, 2], IntArray(dedup.GetProperty("uniqueMapIds")));
+        Assert.Equal([1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21], IntArray(dedup.GetProperty("uniqueSpriteIds")));
+        Assert.Equal([0, 1], IntArray(dedup.GetProperty("uniquePaletteIds")));
+
+        // --no-preview: no preview.png files exist and map.json preview is null.
+        Assert.DoesNotContain(Files(output), f => f.EndsWith("preview.png", StringComparison.Ordinal));
+        using var map1 = ReadJson("maps/1/map.json");
+        Assert.Equal(JsonValueKind.Null, map1.RootElement.GetProperty("preview").ValueKind);
+
+        // world-scenes.json has all 3 scenes, 6 party roles, and 2 followers.
+        using var worldScenes = ReadJson("world-scenes.json");
+        Assert.Equal(3, worldScenes.RootElement.GetProperty("totalSceneCount").GetInt32());
+        Assert.Equal([1, 2, 3], IntArray(worldScenes.RootElement.GetProperty("selectedSceneIds")));
+        Assert.Equal(6, worldScenes.RootElement.GetProperty("partyRoleSprites").GetArrayLength());
+        Assert.Equal([20, 21], worldScenes.RootElement.GetProperty("followerSprites").EnumerateArray().Select(f => f.GetProperty("wSpriteNum").GetInt32()).ToArray());
+
+        // event-object.json has all 4 EVENTOBJECT records.
+        using var eventObjects = ReadJson("event-object.json");
+        Assert.Equal(4, eventObjects.RootElement.GetProperty("records").GetArrayLength());
+
+        // object.json decodes poison view (object 4) from chunk 4 evidence.
+        using var objectDoc = ReadJson("object.json");
+        Assert.Equal("poison", objectDoc.RootElement.GetProperty("records")[4].GetProperty("view").GetString());
+
+        // object-scripts.json exports all 14 script slots for player/item/magic/enemy/poison.
+        using var objectScripts = ReadJson("object-scripts.json");
+        Assert.Equal(14, objectScripts.RootElement.GetProperty("entries").GetArrayLength());
+
+        // new-game-baseline.json reflects PAL_LoadDefaultGame initial state and 6 roles with 8 exp tracks.
+        using var baseline = ReadJson("new-game-baseline.json");
+        var initial = baseline.RootElement.GetProperty("initialState");
+        Assert.Equal(1, initial.GetProperty("sceneId").GetInt32());
+        Assert.True(initial.GetProperty("enteringScene").GetBoolean());
+        Assert.Equal(160, initial.GetProperty("partyOffsetX").GetInt32());
+        Assert.Equal(112, initial.GetProperty("partyOffsetY").GetInt32());
+        Assert.Equal(1, initial.GetProperty("chaseRange").GetInt32());
+        Assert.Equal(5, initial.GetProperty("trail").GetArrayLength());
+        var roles = baseline.RootElement.GetProperty("roles");
+        Assert.Equal(6, roles.GetArrayLength());
+        Assert.Equal(4, roles[3].GetProperty("experienceTracks").GetProperty("primary").GetProperty("level").GetInt32());
+        Assert.Equal(4, roles[3].GetProperty("experienceTracks").GetProperty("flee").GetProperty("level").GetInt32());
+
+        AssertArtifactIdentities(root);
+    }
+
+    [Fact]
+    public async Task Extract_world_scenes_subset_exports_only_selected_maps_and_sprites_while_keeping_full_tables()
+    {
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "1,2", "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+
+        using var manifest = ReadJson("manifest.json");
+        var dedup = manifest.RootElement.GetProperty("deduplication");
+        Assert.Equal(2, dedup.GetProperty("sceneCount").GetInt32());
+        // Scene 1 and 2 both use map 1 -> only map 1 exported (not map 2).
+        Assert.Equal([1], IntArray(dedup.GetProperty("uniqueMapIds")));
+        // Scene 3's sprite 12 is excluded; party roles 1..6, scene 1/2 objects 10/11, and followers 20/21 are included.
+        Assert.Equal([1, 2, 3, 4, 5, 6, 10, 11, 20, 21], IntArray(dedup.GetProperty("uniqueSpriteIds")));
+        Assert.False(File.Exists(Path.Combine(output, "maps", "2", "map.json")));
+        Assert.False(File.Exists(Path.Combine(output, "sprites", "12.json")));
+
+        // world-scenes.json still holds all 3 scene records, marking scene 3 as selected=false.
+        using var worldScenes = ReadJson("world-scenes.json");
+        var scenes = worldScenes.RootElement.GetProperty("scenes");
+        Assert.Equal(3, scenes.GetArrayLength());
+        Assert.True(scenes[0].GetProperty("selected").GetBoolean());
+        Assert.True(scenes[1].GetProperty("selected").GetBoolean());
+        Assert.False(scenes[2].GetProperty("selected").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Extract_world_without_no_preview_renders_preview_png_for_each_unique_map()
+    {
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "1,2");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+
+        Assert.True(File.Exists(Path.Combine(output, "maps", "1", "preview.png")));
+        using var manifest = ReadJson("manifest.json");
+        Assert.True(manifest.RootElement.GetProperty("parameters").GetProperty("includePreview").GetBoolean());
+        Assert.Equal("maps/1/preview.png", manifest.RootElement.GetProperty("resources").GetProperty("maps")[0].GetProperty("preview").GetString());
+    }
+
+    [Fact]
+    public async Task Extract_world_is_byte_deterministic_and_rejects_invalid_arguments_without_leaking_paths()
+    {
+        string first = Path.Combine(directory, "run1");
+        string second = Path.Combine(directory, "run2");
+        Assert.Equal(0, (await CliProcess.Run(directory, "extract-world", "--input", input, "--output", first, "--scenes", "1", "--no-preview")).ExitCode);
+        Assert.Equal(0, (await CliProcess.Run(directory, "extract-world", "--input", input, "--output", second, "--scenes", "1", "--no-preview")).ExitCode);
+        Assert.Equal(Files(first), Files(second));
+        foreach (string file in Files(first))
+            Assert.Equal(File.ReadAllBytes(Path.Combine(first, file)), File.ReadAllBytes(Path.Combine(second, file)));
+
+        var badArgs = await CliProcess.Run(directory, "extract-world", "--input", input, "--output", output, "--scenes", "0");
+        Assert.Equal(2, badArgs.ExitCode);
+        Assert.DoesNotContain(directory, badArgs.Stderr);
+        Assert.False(Directory.Exists(output));
+
+        var outOfRange = await CliProcess.Run(directory, "extract-world", "--input", input, "--output", output, "--scenes", "99", "--no-preview");
+        Assert.Equal(1, outOfRange.ExitCode);
+        Assert.Contains("scene 99", outOfRange.Stderr);
+        Assert.False(Directory.Exists(output));
+
+        var help = await CliProcess.Run(directory, "--help");
+        Assert.Equal(0, help.ExitCode);
+        Assert.Contains("extract-world --input", help.Stdout);
+        Assert.Contains("--no-preview", help.Stdout);
+    }
+
+    private void AssertArtifactIdentities(JsonElement manifest)
+    {
+        var artifacts = manifest.GetProperty("artifacts").EnumerateArray().ToArray();
+        Assert.Equal(Files(output).Where(p => p != "manifest.json"), artifacts.Select(a => a.GetProperty("path").GetString()));
+        var identity = new StringBuilder();
+        foreach (var artifact in artifacts)
+        {
+            string path = artifact.GetProperty("path").GetString()!;
+            string file = Path.Combine(output, path);
+            long length = new FileInfo(file).Length;
+            string hash = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));
+            Assert.Equal(length, artifact.GetProperty("byteLength").GetInt64());
+            Assert.Equal(hash, artifact.GetProperty("sha256").GetString());
+            identity.Append(FormattableString.Invariant($"{path}\t{length}\t{hash}\n"));
+        }
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))), manifest.GetProperty("bundleSha256").GetString());
+    }
+
+    private static int[] IntArray(JsonElement element) => element.EnumerateArray().Select(e => e.GetInt32()).ToArray();
+    private static string[] Files(string root) => Directory.GetFiles(root, "*", SearchOption.AllDirectories)
+        .Select(p => Path.GetRelativePath(root, p).Replace('\\', '/')).Order(StringComparer.Ordinal).ToArray();
+    private JsonDocument ReadJson(string name) => JsonDocument.Parse(File.ReadAllText(Path.Combine(output, name)));
+
+    private static byte[] EventObject(int x, int y, int triggerScript, int autoScript, int state, int spriteNum) =>
+        Words(0, x, y, 0, triggerScript, autoScript, state, 1, spriteNum, 1, 0, 0, 0, 0, 0, 0);
+
+    private static byte[] Compress(byte[] bytes)
+    {
+        var encoder = new Yj2TestData(bytes.Length);
+        foreach (byte value in bytes) encoder.Literal(value);
+        return encoder.End();
+    }
+
+    private static byte[] Words(params int[] values)
+    {
+        var bytes = new byte[values.Length * 2];
+        for (int i = 0; i < values.Length; i++) BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(i * 2), unchecked((ushort)values[i]));
+        return bytes;
+    }
+
+    public void Dispose() { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+}
