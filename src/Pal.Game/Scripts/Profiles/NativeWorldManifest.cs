@@ -269,7 +269,7 @@ public sealed class NativeWorldManifest
                 if (m != 0) magicObjects.Add(m);
             foreach (int eq in role.Equipment)
                 if (eq != 0 && !equipmentObjects.ContainsKey(eq))
-                    equipmentObjects[eq] = new BattleEquipmentObject(eq, []);
+                    equipmentObjects[eq] = new BattleEquipmentObject(eq, zeroEffects);
         }
         return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels);
     }

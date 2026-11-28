@@ -61,9 +61,9 @@
 
 - **能力账本核对（[`capabilities-ledger.md`](../../generated/capabilities-ledger.md)，`./pal.ps1 test check-ledger` 零漂移）**：
   - `Pal.Extract` 离线提取转写：`165 / 165`（`100.0%`）；
-  - `Pal.Core` `trigger` 执行器：`141` `✅` + `8` `⚠️` + `15` `❌`（适用总数 `164`，覆盖率 `90.9%`）；
+  - `Pal.Core` `trigger` 执行器：`140` `✅` + `9` `⚠️` + `15` `❌`（适用总数 `164`，覆盖率 `90.9%`）；
   - `Pal.Core` `auto` 执行器：`134` `✅` + `5` `⚠️` + `17` `❌`（适用总数 `156`，覆盖率 `89.1%`）；
-  - 6 条原 `⚠️` 指令（`0x001B`/`0x001C`/`0x0020`/`0x0022`/`0x003E`/`0x0030`）全部升级为 `✅`；5 条 `M8-ObservableStub`（`0x0045`/`0x0047`/`0x0077`/`0x0092`/`0x00A3`）以 `⚠️ M8桩:...` 显式透传；剩余 15 条 `❌`（音视频/调色板/RNG/FBP/结局/退出）与 3 条 `setDialog(RngWord!=0)` `⚠️` 明确划界至 M9。
+  - 6 条原 `⚠️` 指令（`0x001B`/`0x001C`/`0x0020`/`0x0022`/`0x003E`/`0x0030`）全部升级为 `✅`；5 条 `M8-ObservableStub`（`0x0045`/`0x0047`/`0x0077`/`0x0092`/`0x00A3`）以 `⚠️ M8桩:...` 显式透传；`0x008E`（`restoreScreen`）保留对话上下文重置并如实标 `⚠️`（不含帧缓冲恢复，M9 补齐 `0x00A6`/`0x008E` 屏缓冲）；剩余 15 条 `❌`（音视频/调色板/RNG/FBP/结局/退出）与 3 条 `setDialog(RngWord!=0)` `⚠️` 明确划界至 M9。
 - **T3 真实资源 GPU E2E 回归（缓存键 `raw:sha256-bf38e61fbd9ae5c3 + prepare:v2`）**：
   - 全部 6 个 YAML 场景（`boot-and-explore`、`real-dialogue-bilingual`、`battle-closure`、`save-load-restore`、`dynamic-scene`、`world-new-game-cross-scene`）共 8/8 分步与 19/19 金图关键帧全部通过（最大 Diff `0.0562%`，阈值 `≤ 1%`），无版权资产或本机私密路径入库。
 - **静态护栏与文档卫生**：`./pal.ps1 test check-arch`（含 PowerShell 语法、Unit 边界、`Test-RepoHygiene.ps1 -AllDocs`、映射自检、能力账本零漂移与编译期 `RS0030` + `PAL0001`–`PAL0003`）全绿通过。

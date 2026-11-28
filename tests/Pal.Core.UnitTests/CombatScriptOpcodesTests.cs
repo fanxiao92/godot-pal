@@ -468,4 +468,58 @@ public sealed class CombatScriptOpcodesTests
         Assert.True(battle.ResolveNextAction()); // enemy ready script + attack + round end turn-start script
         Assert.Equal(33, battle.Current.BlowOffset);
     }
+
+    [Fact]
+    public void Live_ClassicBattleLifecycleSession_runs_enemy_scripts_and_player_script_action_to_victory()
+    {
+        // L0001: enemy ReadyScript -> blowAwayEnemies 15 -> L0002 end keep
+        // L0003: enemy TurnStartScript -> blowAwayEnemies 27 -> L0004 end keep
+        // L0005: player throw/magic combat script -> killEnemy (slot 0) -> L0006 end keep
+        var events = BuildEvents(7, cmds =>
+        {
+            SetCmd(cmds, 1, 0x006B, """{"op":"blowAwayEnemies","strength":15}""", 7);
+            SetCmd(cmds, 2, 0x0000, """{"op":"end","mode":"keep"}""", 7);
+            SetCmd(cmds, 3, 0x006B, """{"op":"blowAwayEnemies","strength":27}""", 7);
+            SetCmd(cmds, 4, 0x0000, """{"op":"end","mode":"keep"}""", 7);
+            SetCmd(cmds, 5, 0x0060, """{"op":"killEnemy"}""", 7);
+            SetCmd(cmds, 6, 0x0000, """{"op":"end","mode":"keep"}""", 7);
+        });
+
+        var expTable = Enumerable.Range(0, 100).Select(i => i == 0 ? 0 : 1000).ToArray();
+        var hidden = new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal)
+        {
+            ["health"] = new(0, 5, 0), ["magic"] = new(0, 5, 0), ["attack"] = new(0, 5, 0),
+            ["magicPower"] = new(0, 5, 0), ["defense"] = new(0, 5, 0), ["dexterity"] = new(0, 5, 0), ["flee"] = new(0, 5, 0),
+        };
+        var role = new BattleRoleSnapshot(0, 5, 180, 200, 50, 100, new(0, 5, 0), hidden,
+            new int[6], new int[32], new int[9], 0, 40, 30, 20, 50, 15);
+        var player = new ClassicBattlePlayer(0, 180, 200, 40, 20, 50) { MagicPower = 30, FleeRate = 15 };
+        var enemy = MakeEnemy(10, hp: 500, exp: 120, cash: 75) with { ReadyScript = 1, TurnStartScript = 3 };
+        var growth = new Dictionary<int, ClassicBattleGrowthData> { [0] = new(expTable, []) };
+        var cash = new CashLiveState(100);
+        var scriptRunner = new TriggerScriptSession(events, Language(), random: new FixedRandom());
+
+        var lifecycle = ClassicBattleLifecycleSession.CreateWithCombatScripts(
+            [role], [player], [enemy], growth, new FixedRandom(intVal: 0),
+            runEnemyScript: (combat, addr, slot) => scriptRunner.RunBattleScript(addr, slot, combat),
+            cashLiveState: cash);
+
+        // Round 1: player defends; enemy ReadyScript (BlowOffset=15) + TurnStartScript (BlowOffset=27) execute via lifecycle.
+        lifecycle.SelectDefend(0);
+        Assert.True(lifecycle.ResolveNextAction()); // player defend
+        Assert.Equal(0, lifecycle.Current.Combat.BlowOffset);
+        Assert.True(lifecycle.ResolveNextAction()); // enemy ready script + attack + round-end turn-start script
+        Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
+        Assert.Equal(ClassicBattlePhase.Selecting, lifecycle.Current.Combat.Phase);
+
+        // Round 2: player commits a combat-script action (e.g. magic/item/throw) that executes L0005 (killEnemy) and settles Won.
+        lifecycle.SelectScriptAction(0, 0, (combat, _, targetSlot) => scriptRunner.RunBattleScript(5, targetSlot, combat));
+        Assert.True(lifecycle.ResolveNextAction());
+
+        Assert.NotNull(lifecycle.Completion);
+        Assert.Equal(ClassicBattlePhase.Won, lifecycle.Completion!.Outcome);
+        Assert.Equal(120, lifecycle.Completion.ExperienceGranted);
+        Assert.Equal(75, lifecycle.Completion.CashGranted);
+        Assert.Equal(175u, cash.Cash);
+    }
 }

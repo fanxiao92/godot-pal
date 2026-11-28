@@ -40,7 +40,7 @@ public sealed class TriggerScriptSession
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
-            new(0x008E, "restoreScreen", OpcodeSupportLevel.Full),
+            new(0x008E, "restoreScreen", OpcodeSupportLevel.Partial, "仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲）"),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(

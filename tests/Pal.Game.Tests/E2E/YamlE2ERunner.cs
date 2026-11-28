@@ -248,6 +248,9 @@ public static class YamlE2ERunner
                                 throw new TimeoutException($"advance_dialogue timed out: {diag}");
                             if (snap.DialogueActive && (snap.DialoguePhase == "WaitingForAdvance" || (ticks & 7) == 0))
                                 await TapKey(Key.Enter);
+                            else if (main.Dynamic?.Trigger?.PendingTransition?.Kind == "waitForAnyKey"
+                                     || main.Dynamic?.PendingAutoTransition?.Kind == "waitForAnyKey")
+                                await TapKey(Key.Enter);
                             else
                                 await AwaitFrame();
                             ticks++;

@@ -250,6 +250,72 @@ public class MultiSceneWorldHostTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task Non_equipable_starting_equipment_initializes_and_waitForAnyKey_blocks_until_key_press()
+    {
+        // Script program:
+        // L0000: end keep
+        // L0001: waitForAnyKey (0x004D) -> must stay parked until a key is pressed
+        // L0002: delay delayUnits=1 (0x0085 -> 80ms)
+        // L0003: setState obj=2, state=0 (0x0049)
+        // L0004: end keep
+        var cmds = new JsonArray();
+        void Add(int index, int opcode, string body, int total)
+        {
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+            cmds.Add(node);
+        }
+        Add(0, 0x0000, """{"op":"end","mode":"keep"}""", 5);
+        Add(1, 0x004D, """{"op":"waitForAnyKey"}""", 5);
+        Add(2, 0x0085, """{"op":"delay","delayUnits":1}""", 5);
+        Add(3, 0x0049, """{"op":"setState","eventObjectId":2,"state":0}""", 5);
+        Add(4, 0x0000, """{"op":"end","mode":"keep"}""", 5);
+
+        // Role 0 starts with equipment ID 99 which is NOT marked IsEquipable in ObjectTable.
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 0, scene1OnTeleport: 0,
+            scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0,
+            obj1Trigger: 1, obj4Trigger: 0,
+            commandsJson: cmds.ToJsonString(),
+            role0StartingEquipment: [99, 0, 0, 0, 0, 0]);
+
+        string saveRoot = "user://m8-world-equip-waitkey-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--story-language", "en",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+            // Trigger Object 1 -> parks on 0x004D waitForAnyKey
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic?.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+
+            // Advance several UpdateCompleted boundaries without pressing any key: must remain parked!
+            int updatesAtPark = host.Updates;
+            await host.Wait(() => host.Updates >= updatesAtPark + 6);
+            AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+            AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
+
+            // Press a key -> acknowledges waitForAnyKey, then completes 0x0085 delay (80ms) and sets Obj 2 state=0
+            host.Tap(Key.Space);
+            await host.Wait(() => host.Main.Dynamic!.Trigger is null
+                && host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State == 0);
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
     private static async Task SaveSlotViaMenu(WorldHost host, int slot)
     {
         var menu = host.Main.Menu!;
@@ -404,12 +470,15 @@ public class MultiSceneWorldHostTests
         internal WorldHost(GameSceneConfiguration selection)
         {
             Main.Configure(selection);
-            Main.Failed += msg => failure ??= msg;
-            Main.UpdateCompleted += () => Updates++;
+            Main.Failed += OnFailed;
+            Main.UpdateCompleted += OnUpdateCompleted;
             var container = new Node();
             container.AddChild(Main);
             runner = ISceneRunner.Load(container, autoFree: true);
         }
+
+        private void OnFailed(string msg) => failure ??= msg;
+        private void OnUpdateCompleted() => Updates++;
 
         internal void AssertHealthy()
         {
@@ -425,18 +494,35 @@ public class MultiSceneWorldHostTests
 
         internal async Task Wait(Func<bool> condition, int maxFrames = 240)
         {
-            for (int i = 0; i < maxFrames; i++)
+            int observed = Updates;
+            bool matched = false;
+            void Sample()
             {
-                AssertHealthy();
-                if (condition()) return;
-                await runner.AwaitIdleFrame();
+                if (condition()) matched = true;
             }
-            AssertHealthy();
+            Main.UpdateCompleted += Sample;
+            try
+            {
+                for (int i = 0; i < maxFrames; i++)
+                {
+                    AssertHealthy();
+                    if (matched || (Updates > observed && condition())) return;
+                    await runner.AwaitIdleFrame();
+                }
+                AssertHealthy();
+                if (matched || (Updates > observed && condition())) return;
+            }
+            finally
+            {
+                Main.UpdateCompleted -= Sample;
+            }
             throw new TimeoutException($"Condition was not reached within {maxFrames} frames (scene={Main.Dynamic?.World.SceneId}, updates={Updates}).");
         }
 
         public void Dispose()
         {
+            Main.Failed -= OnFailed;
+            Main.UpdateCompleted -= OnUpdateCompleted;
             runner.Dispose();
             AssertThat(GodotObject.IsInstanceValid(Main)).IsFalse();
         }
@@ -455,7 +541,8 @@ public class MultiSceneWorldHostTests
             int scene2OnEnter, int scene2OnTeleport,
             int scene3OnEnter, int scene3OnTeleport,
             int obj1Trigger, int obj4Trigger,
-            string commandsJson)
+            string commandsJson,
+            int[]? role0StartingEquipment = null)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -539,7 +626,7 @@ public class MultiSceneWorldHostTests
                     Hp = 100 + r * 10,
                     MaxMp = 50 + r * 5,
                     Mp = 50 + r * 5,
-                    Equipment = new int[6],
+                    Equipment = r == 0 && role0StartingEquipment is not null ? role0StartingEquipment : new int[6],
                     AttackStrength = 20 + r,
                     MagicStrength = 15 + r,
                     Defense = 10 + r,
