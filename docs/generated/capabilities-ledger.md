@@ -19,11 +19,11 @@
 
 | `sdlpal` 模块 | 职责 | `Pal.Extract` (离线) | `Pal.Core` (纯逻辑) | `Pal.Game` (宿主/表现) | 阶段状态 |
 |---|---|---|---|---|---|
-| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic` | ⚠️ 切片覆盖 (149/164 trigger, 139/156 auto) |
-| `battle.c` / `fight.c` | 回合战斗、公式、AI、结算 | `BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter` | `Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState` | `Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation` | ✅ M4/M6 经典战斗闭环（局部扩展中） |
-| `scene.c` / `map.c` | 瓦片地图、精灵绘制、碰撞 | `MapExporter`, `SceneExporter`, `SceneBundleExporter`, `SpriteDecoder` | `Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession` | `Resources/PalMapScene`, `Map/NativeSceneLoader`, `Map/NativeMapValidation` | ⚠️ 单场景渲染+碰撞（待全场景切换） |
-| `play.c` | 探索主循环、行走、NPC 交互 | — | `Exploration/ExplorationSession`, `Exploration/ExplorationInput`, `Events/NpcInteractionSession`, `Events/DynamicEventSession` | `Main`, `Main.Dynamic`, `Main.Story` | ⚠️ 探索+搜索触发（待全场景 touch/auto） |
-| `game.c` / `global.c` | 全局状态、数据表、存档 | `DataGameData`, `DataTables`, `ObjectUnionTable` | `State/RoleLiveState`, `State/InventoryLiveState`, `State/CashLiveState`, `Save/PlayerSaveContract`, `Save/PlayerSaveJson`, `Save/PlayerSaveRestorePlan`, `Save/PlayerSaveWorldRestorePlan`, `Save/ExplorationSaveGate` | `PlayerSaveStorage`, `Main.Story` | ⚠️ 核心域+5槽存档（待正常开局/全场景） |
+| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/SharedScriptInterpreter`, `Events/CampaignWorldTypes`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic`, `Main.World` | ✅ M8 脚本闭环 (149/164 trigger, 139/156 auto; 15 条 M9-Deferred) |
+| `battle.c` / `fight.c` | 回合战斗、公式、AI、结算 | `BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter` | `Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState` | `Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation` | ✅ M4/M6/M8 经典战斗与战斗内脚本闭环 |
+| `scene.c` / `map.c` | 瓦片地图、精灵绘制、碰撞 | `MapExporter`, `SceneExporter`, `SceneBundleExporter`, `WorldBundleExporter`, `SpriteDecoder` | `Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession`, `Events/CampaignWorldTypes` | `Resources/PalMapScene`, `Resources/PalWorldManifest`, `Map/NativeSceneLoader`, `Map/NativeMapValidation`, `Main.World` | ✅ M8 全场景世界索引、两阶段切换与确定性卸载 |
+| `play.c` | 探索主循环、行走、NPC 交互 | — | `Exploration/ExplorationSession`, `Exploration/ExplorationInput`, `Events/NpcInteractionSession`, `Events/DynamicEventSession` | `Main`, `Main.Dynamic`, `Main.Story`, `Main.World` | ✅ M8 全场景探索、Search/Touch 调度与 auto 巡逻 |
+| `game.c` / `global.c` | 全局状态、数据表、存档 | `DataGameData`, `DataTables`, `ObjectUnionTable`, `WorldBundleExporter` | `State/RoleLiveState`, `State/InventoryLiveState`, `State/CashLiveState`, `Events/CampaignWorldTypes`, `Save/PlayerSaveContract`, `Save/PlayerSaveJson`, `Save/PlayerSaveRestorePlan`, `Save/PlayerSaveWorldRestorePlan`, `Save/ExplorationSaveGate` | `PlayerSaveStorage`, `Main.Story`, `Main.World` | ✅ M8 正常新游戏、全局世界状态与 PlayerSaveV2 跨场景稀疏存档 |
 | `ui.c` / `uigame.c` / `itemmenu.c` / `magicmenu.c` | 探索菜单、状态、装备、物品、法术、商店 | `BallImageDecoder`, `DataTables` | `Menu/ExplorationMenuSession`, `Menu/ExplorationShopSession` | `UI/PalMenuView`, `UI/PalShopView` | ✅ 探索菜单/装备/物品/法术/商店/系统 |
 | `text.c` / `font.c` | 对话框、控制符、点阵字库 | `DialogueLanguageExporter`, `DialogueFontExporter`, `DialogueImageExporter` | `Dialogue/DialogueDisplaySession`, `Dialogue/DialogueTextTokenizer`, `Dialogue/DialogueLanguagePackage` | `Dialogue/PalDialogueDisplay`, `Dialogue/PalDialoguePaletteSurface` | ✅ 中/英双语对话与点阵渲染 |
 | `palette.c` / `video.c` | 调色板、淡入淡出、视口 | `PaletteDecoder`, `FbpImageDecoder` | `Events/TriggerScriptSession` (`fadeToRed`/`fadeOut`/`fadeScene`) | `Main.Story` (`StoryRedPalette`), `Dialogue/PalDialoguePaletteSurface` | ⚠️ 静态调色板+红淡/过场（待水火循环/震屏） |
@@ -120,7 +120,7 @@
 | `0x0056` | `removeMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0057` | `setMagicBaseDamageByMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/Magic) | ✅ (Role/Magic) | ✅ Core状态直通 |
 | `0x0058` | `itemShortageJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Inv) | ✅ (Inv) | ✅ Core状态直通 |
-| `0x0059` | `changeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0059` | `changeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (两阶段切场) |
 | `0x005A` | `halveHp` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x005B` | `halveEnemyHp` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x005C` | `setBattleHidingTime` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -177,7 +177,7 @@
 | `0x0095` | `sceneMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0097` | `rideEventObjectFast` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0098` | `setFollower` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (场景地图切换) |
 | `0x009A` | `setStateRange` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x009B` | `fadeToScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x009C` | `enemyDivide` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -283,7 +283,7 @@
 | `0x0056` | `removeMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0057` | `setMagicBaseDamageByMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/Magic) | ✅ (Role/Magic) | ✅ Core状态直通 |
 | `0x0058` | `itemShortageJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Inv) | ✅ (Inv) | ✅ Core状态直通 |
-| `0x0059` | `changeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0059` | `changeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (两阶段切场) |
 | `0x005A` | `halveHp` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x005B` | `halveEnemyHp` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x005C` | `setBattleHidingTime` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -346,7 +346,7 @@
 | `0x0096` | `showEndingAnimation` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x0097` | `rideEventObjectFast` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0098` | `setFollower` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (场景地图切换) |
 | `0x009A` | `setStateRange` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x009B` | `fadeToScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x009C` | `enemyDivide` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
