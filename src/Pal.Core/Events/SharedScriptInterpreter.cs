@@ -13,7 +13,8 @@ internal readonly record struct SharedValidationCapabilities(
     bool HasRoleOwner = false,
     bool HasEquipmentOwner = false,
     bool HasPoisonOwner = false,
-    bool HasCollectTransformItems = false);
+    bool HasCollectTransformItems = false,
+    bool HasBattle = false);
 
 /// <summary>Execution environment for one shared PAL_InterpretInstruction call.</summary>
 internal readonly struct SharedExecutionContext
@@ -37,8 +38,13 @@ internal readonly struct SharedExecutionContext
     public Func<int>? GetCurrentEquipPart { get; init; }
     public Action<int>? SetCurrentEquipPart { get; init; }
     public Func<int, int, int>? RunPoisonPlayerScript { get; init; }
+    public Func<int, int, int>? RunPoisonEnemyScript { get; init; }
     public Action<int>? RecordTransformedItem { get; init; }
     public Action? ReplayEquipments { get; init; }
+    public ClassicBattleSession? Battle { get; init; }
+    public BattleMagicTable? MagicTable { get; init; }
+    public BattleEnemyTemplateTable? EnemyTemplates { get; init; }
+    public IReadOnlyList<int>? BattlefieldMagicEffects { get; init; }
 }
 
 /// <summary>Result of executing one shared PAL_InterpretInstruction command.</summary>
@@ -77,20 +83,30 @@ internal static class SharedScriptInterpreter
         new(0x001E, "changeCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x001F, "addItem", OpcodeSupportLevel.Full, "Inv"),
         new(0x0020, "removeItem", OpcodeSupportLevel.Full, "Inv/Equip/Role/Poison"),
+        new(0x0021, "inflictDamageToEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x0022, "revivePlayer", OpcodeSupportLevel.Full, "Role/World/Poison"),
         new(0x0023, "removeEquipment", OpcodeSupportLevel.Full, "Role/Equip/Inv"),
         new(0x0024, "setAutoEntry", OpcodeSupportLevel.Full, "World"),
         new(0x0025, "setTriggerEntry", OpcodeSupportLevel.Full, "World"),
+        new(0x0028, "applyPoisonToEnemy", OpcodeSupportLevel.Full, "Battle/Rng"),
         new(0x0029, "applyPoisonToPlayer", OpcodeSupportLevel.Full, "Poison/Rng"),
+        new(0x002A, "curePoisonByObjectIdForEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x002B, "curePoisonByObjectIdForPlayer", OpcodeSupportLevel.Full, "Poison"),
         new(0x002C, "curePoisonsByLevel", OpcodeSupportLevel.Full, "Poison"),
         new(0x002D, "setStatusPlayer", OpcodeSupportLevel.Full, "Role"),
+        new(0x002E, "setStatusEnemy", OpcodeSupportLevel.Full, "Battle/Rng"),
         new(0x002F, "clearPlayerStatus", OpcodeSupportLevel.Full, "Role"),
+        new(0x0030, "boostStat", OpcodeSupportLevel.Full, "Battle/Equip"),
+        new(0x0031, "changeBattleSprite", OpcodeSupportLevel.Full, "Battle/Equip"),
+        new(0x0033, "collectEnemyForItems", OpcodeSupportLevel.Full, "Battle/World"),
         new(0x0034, "transformCollectedEnemies", OpcodeSupportLevel.Full, "World/Inv/Rng"),
         new(0x0038, "teleportParty", OpcodeSupportLevel.Full, "World"),
+        new(0x0039, "drainHpFromEnemy", OpcodeSupportLevel.Full, "Battle"),
+        new(0x003A, "playerFlee", OpcodeSupportLevel.Full, "Battle"),
         new(0x003F, "rideEventObjectSlow", OpcodeSupportLevel.Full, "World"),
         new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
         new(0x0041, "markFailed", OpcodeSupportLevel.Full),
+        new(0x0042, "simulateMagic", OpcodeSupportLevel.Full, "Battle"),
         new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
         new(0x0044, "rideEventObject", OpcodeSupportLevel.Full, "World"),
         new(0x0045, "setBattleMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
@@ -108,15 +124,27 @@ internal static class SharedScriptInterpreter
         new(0x0052, "hide", OpcodeSupportLevel.Full, "World"),
         new(0x0055, "addMagic", OpcodeSupportLevel.Full, "Role"),
         new(0x0056, "removeMagic", OpcodeSupportLevel.Full, "Role"),
+        new(0x0057, "setMagicBaseDamageByMp", OpcodeSupportLevel.Full, "Role/Magic"),
         new(0x0058, "itemShortageJump", OpcodeSupportLevel.Full, "Inv"),
         new(0x0059, "changeScene", OpcodeSupportLevel.Full, "World"),
         new(0x005A, "halveHp", OpcodeSupportLevel.Full, "Role"),
+        new(0x005B, "halveEnemyHp", OpcodeSupportLevel.Full, "Battle"),
+        new(0x005C, "setBattleHidingTime", OpcodeSupportLevel.Full, "Battle"),
         new(0x005D, "playerLacksPoisonJump", OpcodeSupportLevel.Full, "Poison"),
+        new(0x005E, "enemyLacksPoisonJump", OpcodeSupportLevel.Full, "Battle"),
         new(0x005F, "killPlayer", OpcodeSupportLevel.Full, "Role"),
+        new(0x0060, "killEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x0061, "notPoisonedJump", OpcodeSupportLevel.Full, "Poison"),
         new(0x0062, "pauseEnemyChasing", OpcodeSupportLevel.Full, "World"),
         new(0x0063, "speedUpEnemyChasing", OpcodeSupportLevel.Full, "World"),
+        new(0x0064, "enemyHpAboveJump", OpcodeSupportLevel.Full, "Battle"),
         new(0x0065, "setPlayerSprite", OpcodeSupportLevel.Full, "World"),
+        new(0x0066, "throwWeapon", OpcodeSupportLevel.Full, "Battle/Rng"),
+        new(0x0067, "enemyUseMagic", OpcodeSupportLevel.Full, "Battle"),
+        new(0x0068, "enemyTurnJump", OpcodeSupportLevel.Full, "Battle"),
+        new(0x0069, "enemyEscape", OpcodeSupportLevel.Full, "Battle"),
+        new(0x006A, "stealFromEnemy", OpcodeSupportLevel.Full, "Battle/Rng"),
+        new(0x006B, "blowAwayEnemies", OpcodeSupportLevel.Full, "Battle"),
         new(0x006C, "walkNpcStep", OpcodeSupportLevel.Full, "World"),
         new(0x006D, "setSceneScripts", OpcodeSupportLevel.Full, "World"),
         new(0x006E, "moveParty", OpcodeSupportLevel.Full, "World"),
@@ -141,9 +169,13 @@ internal static class SharedScriptInterpreter
         new(0x0085, "delay", OpcodeSupportLevel.Full),
         new(0x0086, "itemNotEquippedJump", OpcodeSupportLevel.Full, "Role/Equip"),
         new(0x0087, "animateObject", OpcodeSupportLevel.Full, "World"),
+        new(0x0088, "setMagicBaseDamageByCash", OpcodeSupportLevel.Full, "Cash/Magic"),
+        new(0x0089, "setBattleResult", OpcodeSupportLevel.Full, "Battle"),
+        new(0x008A, "enableAutoBattle", OpcodeSupportLevel.Full, "Battle/World"),
         new(0x008D, "increaseLevel", OpcodeSupportLevel.Full, "Role/Rng"),
         new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
+        new(0x0091, "notFirstOfKindJump", OpcodeSupportLevel.Full, "Battle"),
         new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
         new(0x0093, "sceneFade", OpcodeSupportLevel.Full, "World"),
         new(0x0094, "stateMatchJump", OpcodeSupportLevel.Full, "World"),
@@ -153,6 +185,9 @@ internal static class SharedScriptInterpreter
         new(0x0099, "changeSceneMap", OpcodeSupportLevel.Full, "World"),
         new(0x009A, "setStateRange", OpcodeSupportLevel.Full, "World"),
         new(0x009B, "fadeToScene", OpcodeSupportLevel.Full, "World"),
+        new(0x009C, "enemyDivide", OpcodeSupportLevel.Full, "Battle"),
+        new(0x009E, "enemySummon", OpcodeSupportLevel.Full, "Battle"),
+        new(0x009F, "enemyTransform", OpcodeSupportLevel.Full, "Battle"),
         new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
         new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
         new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传")
@@ -358,6 +393,57 @@ internal static class SharedScriptInterpreter
             case "playCdMusic":
             case "showMagicCastAnimation":
                 pushSuccessor(Next(command));
+                return true;
+            case "boostStat":
+                if (!caps.HasBattle && (!caps.HasRoleOwner || !caps.HasEquipmentOwner))
+                    throw new InvalidDataException($"{command.Position}: boostStat requires explicit live-role and equipment owners (or battle role hook) in {contextLabel}.");
+                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                    throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
+                pushSuccessor(Next(command));
+                return true;
+            case "setMagicBaseDamageByMp":
+                if (!caps.HasRoleOwner)
+                    throw new InvalidDataException($"{command.Position}: setMagicBaseDamageByMp requires an explicit live-role owner in {contextLabel}.");
+                pushSuccessor(Next(command));
+                return true;
+            case "setMagicBaseDamageByCash":
+                if (!caps.HasCashOwner)
+                    throw new InvalidDataException($"{command.Position}: setMagicBaseDamageByCash requires an explicit cash owner in {contextLabel}.");
+                pushSuccessor(Next(command));
+                return true;
+            case "inflictDamageToEnemy":
+            case "applyPoisonToEnemy":
+            case "curePoisonByObjectIdForEnemy":
+            case "changeBattleSprite":
+            case "drainHpFromEnemy":
+            case "simulateMagic":
+            case "halveEnemyHp":
+            case "setBattleHidingTime":
+            case "killEnemy":
+            case "throwWeapon":
+            case "enemyUseMagic":
+            case "enemyEscape":
+            case "stealFromEnemy":
+            case "blowAwayEnemies":
+            case "setBattleResult":
+            case "enableAutoBattle":
+            case "enemyTransform":
+                pushSuccessor(Next(command));
+                return true;
+            case "setStatusEnemy":
+            case "collectEnemyForItems":
+            case "playerFlee":
+            case "enemyLacksPoisonJump":
+            case "enemyHpAboveJump":
+            case "enemyTurnJump":
+            case "notFirstOfKindJump":
+                pushSuccessor(Next(command));
+                pushSuccessor(command.TargetAddress!.Value);
+                return true;
+            case "enemyDivide":
+            case "enemySummon":
+                pushSuccessor(Next(command));
+                if (command.TargetAddress is int failTarget) pushSuccessor(failTarget);
                 return true;
             case "teleportParty":
             case "placeUsedItem":
@@ -1072,6 +1158,156 @@ internal static class SharedScriptInterpreter
                 return true;
             case "showMagicCastAnimation":
                 world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
+                outcome = new(Next(command));
+                return true;
+            // M8-9 combat script opcodes (28 M8-Combat + 0x0030 boostStat Full upgrade).
+            case "boostStat":
+            {
+                int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;
+                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                    throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
+                ctx.Battle?.BoostPlayerStatByRole(roleId, command.StatField, command.Amount);
+                if (ctx.EquipmentState is not null && roles is not null && roleId is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(roleId))
+                {
+                    int baseVal = roles.GetField(roleId, command.StatField);
+                    int boostVal = unchecked((ushort)(baseVal * command.Amount / 100));
+                    ctx.EquipmentState.SetEffectRegisterField(roleId, BattleEquipmentState.SlotCount, command.StatField, boostVal);
+                }
+                outcome = new(Next(command));
+                return true;
+            }
+            case "changeBattleSprite":
+                if (ctx.EquipmentState is not null && caller is >= 0 and < BattleEquipmentState.RoleCount)
+                    ctx.EquipmentState.SetEffectRegisterField(caller, BattleEquipmentState.SlotCount, 1, command.Value);
+                ctx.Battle?.SetBattleSpriteOverrideByRole(caller, command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "playerFlee":
+                if (ctx.Battle is not null && !ctx.Battle.TryPlayerScriptFlee())
+                    outcome = new(command.TargetAddress!.Value);
+                else
+                    outcome = new(Next(command));
+                return true;
+            case "enableAutoBattle":
+                if (world is not null) world.AutoBattle = true;
+                ctx.Battle?.EnableAutoBattle();
+                outcome = new(Next(command));
+                return true;
+            case "setBattleResult":
+                ctx.Battle?.SetScriptBattleResult(command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "enemyTurnJump":
+                outcome = new(ctx.Battle is { IsEnemyMoving: true } ? command.TargetAddress!.Value : Next(command));
+                return true;
+            case "inflictDamageToEnemy":
+                ctx.Battle?.InflictDamageToEnemy(command.Scope, caller, command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "drainHpFromEnemy":
+                ctx.Battle?.DrainHpFromEnemy(caller, command.Amount, roles);
+                outcome = new(Next(command));
+                return true;
+            case "halveEnemyHp":
+                ctx.Battle?.HalveEnemyHp(caller, command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "killEnemy":
+                ctx.Battle?.KillEnemy(caller);
+                outcome = new(Next(command));
+                return true;
+            case "enemyHpAboveJump":
+                outcome = new(ctx.Battle is not null && ctx.Battle.IsEnemyHpAbovePercent(caller, command.Amount, ctx.ObjectTable, ctx.EnemyTemplates)
+                    ? command.TargetAddress!.Value : Next(command));
+                return true;
+            case "collectEnemyForItems":
+                outcome = new(ctx.Battle is not null && ctx.Battle.TryCollectEnemy(caller, world)
+                    ? Next(command) : command.TargetAddress!.Value);
+                return true;
+            case "stealFromEnemy":
+                ctx.Battle?.StealFromEnemy(caller, command.Amount, ctx.CashLiveState, ctx.InventoryLiveState);
+                outcome = new(Next(command));
+                return true;
+            case "applyPoisonToEnemy":
+                ctx.Battle?.ApplyPoisonToEnemy(command.Scope, caller, command.ObjectId, ctx.ObjectTable, world, ctx.RunPoisonEnemyScript);
+                outcome = new(Next(command));
+                return true;
+            case "curePoisonByObjectIdForEnemy":
+                ctx.Battle?.CurePoisonByObjectIdForEnemy(command.Scope, caller, command.ObjectId);
+                outcome = new(Next(command));
+                return true;
+            case "setStatusEnemy":
+                outcome = new(ctx.Battle is not null && ctx.Battle.TrySetEnemyStatus(caller, command.State, command.Amount, ctx.ObjectTable)
+                    ? Next(command) : command.TargetAddress!.Value);
+                return true;
+            case "enemyLacksPoisonJump":
+                outcome = new(ctx.Battle is null || !ctx.Battle.EnemyHasPoison(caller, command.ObjectId)
+                    ? command.TargetAddress!.Value : Next(command));
+                return true;
+            case "simulateMagic":
+            {
+                int target = command.RoleOperand - 1;
+                if (target < 0) target = caller;
+                ctx.Battle?.SimulateMagic(target, command.ObjectId, command.Amount, ctx.ObjectTable, ctx.MagicTable, ctx.BattlefieldMagicEffects);
+                outcome = new(Next(command));
+                return true;
+            }
+            case "throwWeapon":
+                ctx.Battle?.ThrowWeapon(caller, command.ObjectId, command.Amount, ctx.ObjectTable, ctx.MagicTable, ctx.BattlefieldMagicEffects);
+                outcome = new(Next(command));
+                return true;
+            case "setMagicBaseDamageByMp":
+            {
+                int mult = command.Amount == 0 ? 8 : command.Amount;
+                int magicNum = ctx.ObjectTable?.GetMagic(command.ObjectId)?.MagicId ?? command.ObjectId;
+                int mp = roles is not null && roles.Roles.TryGetValue(caller, out var r) ? r.Mp : 0;
+                if (ctx.MagicTable is not null)
+                    ctx.MagicTable.GetOrCreate(magicNum).BaseDamage = unchecked((ushort)(mp * mult));
+                if (roles is not null && roles.Roles.ContainsKey(caller))
+                    roles.SetField(caller, 10, 0);
+                outcome = new(Next(command));
+                return true;
+            }
+            case "setMagicBaseDamageByCash":
+            {
+                int spend = ctx.CashLiveState is not null ? (int)Math.Min(ctx.CashLiveState.Cash, 5000u) : 0;
+                if (spend > 0) ctx.CashLiveState!.TryChange(-spend);
+                int magicNum = ctx.ObjectTable?.GetMagic(command.ObjectId)?.MagicId ?? command.ObjectId;
+                if (ctx.MagicTable is not null)
+                    ctx.MagicTable.GetOrCreate(magicNum).BaseDamage = unchecked((ushort)(spend * 2 / 5));
+                outcome = new(Next(command));
+                return true;
+            }
+            case "enemyUseMagic":
+                ctx.Battle?.SetEnemyMagic(caller, command.ObjectId, command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "setBattleHidingTime":
+                ctx.Battle?.SetPendingHidingTime(command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "enemyEscape":
+                ctx.Battle?.EnemyEscape();
+                outcome = new(Next(command));
+                return true;
+            case "blowAwayEnemies":
+                ctx.Battle?.SetBlowOffset(command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "notFirstOfKindJump":
+                outcome = new(ctx.Battle is not null && ctx.Battle.IsEnemyNotFirstOfKind(caller)
+                    ? command.TargetAddress!.Value : Next(command));
+                return true;
+            case "enemyDivide":
+                outcome = new(ctx.Battle is not null && ctx.Battle.TryDivideEnemy(caller, command.Amount)
+                    ? Next(command) : (command.TargetAddress ?? Next(command)));
+                return true;
+            case "enemySummon":
+                outcome = new(ctx.Battle is not null && ctx.Battle.TrySummonEnemy(caller, command.ObjectId, command.Amount, ctx.ObjectTable, ctx.EnemyTemplates)
+                    ? Next(command) : (command.TargetAddress ?? Next(command)));
+                return true;
+            case "enemyTransform":
+                ctx.Battle?.TryTransformEnemy(caller, command.ObjectId, ctx.ObjectTable, ctx.EnemyTemplates);
                 outcome = new(Next(command));
                 return true;
             default:

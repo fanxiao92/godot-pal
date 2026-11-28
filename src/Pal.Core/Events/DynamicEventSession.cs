@@ -87,6 +87,8 @@ public sealed class DynamicEventWorld
     public int BattleMusic { get; internal set; }
     /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
     public int CollectValue { get; set; }
+    /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
+    public bool AutoBattle { get; set; }
     /// <summary>global.h wScreenWave (default 0).</summary>
     public int ScreenWave { get; internal set; }
     /// <summary>global.h sWaveProgression (transient runtime phase; never persisted, zeroed on load).</summary>

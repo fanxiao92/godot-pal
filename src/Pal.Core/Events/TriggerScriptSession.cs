@@ -36,7 +36,6 @@ public sealed class TriggerScriptSession
             new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
             new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
-            new(0x0030, "boostStat", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
             new(0x003B, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
@@ -148,6 +147,38 @@ public sealed class TriggerScriptSession
     public IReadOnlyList<int>? StoreZeroItems { get; private set; }
     /// <summary>Last item object ID granted by 0x0034 transformCollectedEnemies (null if none).</summary>
     public int? LastTransformedItemId { get; private set; }
+    /// <summary>Optional explicitly bound in-battle session (takes precedence alongside PendingBattle).</summary>
+    private ClassicBattleSession? _boundBattle;
+    public ClassicBattleSession? ActiveBattle => _boundBattle ?? PendingBattle?.Lifecycle.ActiveCombat;
+    /// <summary>Optional mutable lprgMagic table consumed by 0x0042/0x0057/0x0066/0x0088.</summary>
+    public BattleMagicTable? MagicTable { get; set; }
+    /// <summary>Optional lprgEnemy template table consumed by 0x0064/0x009E/0x009F.</summary>
+    public BattleEnemyTemplateTable? EnemyTemplates { get; set; }
+    /// <summary>Optional 5-element battlefield magic modifiers consumed by PAL_CalcMagicDamage.</summary>
+    public IReadOnlyList<int>? BattlefieldMagicEffects { get; set; }
+
+    /// <summary>Binds or clears an explicit ClassicBattleSession for in-battle script execution.</summary>
+    public void BindBattle(ClassicBattleSession? battle) => _boundBattle = battle;
+
+    /// <summary>Executes an in-battle trigger script (magic/item/throw/enemy turn-start or ready)
+    /// against the supplied ClassicBattleSession, returning wNextScriptEntry and activating any
+    /// pending 0x005C hiding effect (PAL_BattleCheckHidingEffect).</summary>
+    public int RunBattleScript(int scriptAddress, int caller, ClassicBattleSession battle)
+    {
+        ArgumentNullException.ThrowIfNull(battle);
+        var previous = _boundBattle;
+        _boundBattle = battle;
+        try
+        {
+            StartAtAddress(scriptAddress, caller);
+            battle.ActivatePendingHiding();
+            return ReturnEntry;
+        }
+        finally
+        {
+            _boundBattle = previous;
+        }
+    }
 
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
@@ -615,7 +646,8 @@ public sealed class TriggerScriptSession
             hasRoleOwner: (_roleLiveState ?? _world?.RoleLiveState) is not null,
             hasEquipmentOwner: EquipmentState is not null,
             hasPoisonOwner: PartyPoisons is not null,
-            hasCollectTransformItems: StoreZeroItems is { Count: > 0 });
+            hasCollectTransformItems: StoreZeroItems is { Count: > 0 },
+            hasBattle: ActiveBattle is not null);
 
     internal sealed class EntryRequirementsCollector
     {
@@ -645,7 +677,7 @@ public sealed class TriggerScriptSession
         BattleEquipmentState? equipmentState = null, bool hasRemovalOwners = false, bool removalPartyMatchesWorld = true,
         DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false,
         bool hasRoleOwner = false, bool hasEquipmentOwner = false, bool hasPoisonOwner = false,
-        bool hasCollectTransformItems = false)
+        bool hasCollectTransformItems = false, bool hasBattle = false)
     {
         bool rngAvailable = hasRandom || battleContent is not null;
         var sharedCaps = new SharedValidationCapabilities(
@@ -657,7 +689,8 @@ public sealed class TriggerScriptSession
             HasRoleOwner: hasRoleOwner,
             HasEquipmentOwner: hasEquipmentOwner || equipmentState is not null,
             HasPoisonOwner: hasPoisonOwner,
-            HasCollectTransformItems: hasCollectTransformItems);
+            HasCollectTransformItems: hasCollectTransformItems,
+            HasBattle: hasBattle);
         // The walk models both words a recursive invocation carries: wEventObjectID (the current
         // caller, which owns idle counters) and wLastEventObject (script.c 3163-3182). A 0x0004
         // operand 0xFFFF resolves the callee from the last event object, and a return restores only
@@ -979,12 +1012,8 @@ public sealed class TriggerScriptSession
                 // script.c 0x004E stops the whole script (return 0); nothing after it runs,
                 // so the walk does not continue past the reload boundary.
             }
-            else if (command.Op == "boostStat")
+            else if (command.Op == "boostStat" && item.Context == TriggerScriptContext.RoleHook)
             {
-                if (item.Context != TriggerScriptContext.RoleHook)
-                    throw new InvalidDataException($"{command.Position}: {command.Op} is only supported inside a battle role hook.");
-                if (command.RoleOperand != 0)
-                    throw new InvalidDataException($"{command.Position}: boostStat must target the role hook's caller.");
                 if (command.StatField is not (17 or 18 or 19 or 20 or 21))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 pending.Push(item with { Address = Next(command) });
@@ -1245,11 +1274,14 @@ public sealed class TriggerScriptSession
                     _address = Next(command);
                     break;
                 case "boostStat" when _battleHook is not null:
-                    if (command.RoleOperand != 0)
-                        throw new InvalidDataException($"{command.Position}: boostStat must target the role hook's caller.");
-                    PendingBattle!.Lifecycle.ApplyRoleHookStatBoost(HookPartyIndex(command), command.StatField, command.Amount);
+                {
+                    int targetPartyIndex = command.RoleOperand == 0
+                        ? HookPartyIndex(command)
+                        : PartyIndexForRole(command.RoleOperand - 1, command);
+                    PendingBattle!.Lifecycle.ApplyRoleHookStatBoost(targetPartyIndex, command.StatField, command.Amount);
                     _address = Next(command);
                     break;
+                }
                 case "startBattle" when _battleContent is not null:
                     var battleRoles = BattleRoles!;
                     var lifecycle = new ClassicBattleLifecycleSession(battleRoles.Values.ToArray(),
@@ -1351,8 +1383,13 @@ public sealed class TriggerScriptSession
                         GetCurrentEquipPart = () => _currentEquipPart,
                         SetCurrentEquipPart = part => _currentEquipPart = part,
                         RunPoisonPlayerScript = RunNestedPoisonPlayerScript,
+                        RunPoisonEnemyScript = RunNestedPoisonEnemyScript,
                         RecordTransformedItem = itemId => LastTransformedItemId = itemId,
-                        ReplayEquipments = ReplayAllEquipmentsIfBound
+                        ReplayEquipments = ReplayAllEquipmentsIfBound,
+                        Battle = ActiveBattle,
+                        MagicTable = MagicTable,
+                        EnemyTemplates = EnemyTemplates,
+                        BattlefieldMagicEffects = BattlefieldMagicEffects
                     };
                     if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
                         throw new InvalidDataException($"{command.Position}: unsupported trigger command/context '{command.Op}'.");
@@ -1419,7 +1456,27 @@ public sealed class TriggerScriptSession
                 _battleRandom, _roleLiveState ?? _world.RoleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
             : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
                 _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
+        nested.MagicTable = MagicTable;
+        nested.EnemyTemplates = EnemyTemplates;
+        nested.BattlefieldMagicEffects = BattlefieldMagicEffects;
+        nested.BindBattle(ActiveBattle);
         nested.StartAtAddress(scriptEntry, roleId);
+        return nested.ReturnEntry;
+    }
+
+    private int RunNestedPoisonEnemyScript(int scriptEntry, int enemySlot)
+    {
+        if (scriptEntry == 0) return 0;
+        var nested = _world is not null
+            ? new TriggerScriptSession(_events, _language, _world, Context.Color, CashLiveState, InventoryLiveState,
+                _battleRandom, _roleLiveState ?? _world.RoleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
+            : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
+                _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
+        nested.MagicTable = MagicTable;
+        nested.EnemyTemplates = EnemyTemplates;
+        nested.BattlefieldMagicEffects = BattlefieldMagicEffects;
+        nested.BindBattle(ActiveBattle);
+        nested.StartAtAddress(scriptEntry, enemySlot);
         return nested.ReturnEntry;
     }
 
@@ -1445,11 +1502,13 @@ public sealed class TriggerScriptSession
     /// <summary>script.c 0x001B/0x001C/0x0030 apply the single-role word to wEventObjectID, which
     /// the reference documents as the current player role; a callee's literal caller can therefore
     /// target another participant, and a non-participant caller is rejected before any effect.</summary>
-    private int HookPartyIndex(TriggerCommand command)
+    private int HookPartyIndex(TriggerCommand command) => PartyIndexForRole(Caller, command);
+
+    private int PartyIndexForRole(int roleId, TriggerCommand command)
     {
         foreach (var player in PendingBattle!.Lifecycle.Current.Combat.Players)
-            if (player.RoleId == Caller) return player.PartyIndex;
-        throw new InvalidDataException($"{command.Position}: role hook caller {Caller} is not a battle participant.");
+            if (player.RoleId == roleId) return player.PartyIndex;
+        throw new InvalidDataException($"{command.Position}: role hook caller {roleId} is not a battle participant.");
     }
 
     /// <summary>script.c 0x0002/0x0003 idle gate: zero is unconditional, otherwise the caller's

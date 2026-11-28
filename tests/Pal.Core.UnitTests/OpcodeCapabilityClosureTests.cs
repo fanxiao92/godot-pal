@@ -105,20 +105,30 @@ public sealed class OpcodeCapabilityClosureTests
             [0x001E] = """{"label":"L0001","op":"changeCash","amount":10,"to":"L0002","next":"L0002","source":{"index":1,"opcode":30,"operands":[10,2,0]}}""",
             [0x001F] = """{"label":"L0001","op":"addItem","itemId":1,"count":1,"next":"L0002","source":{"index":1,"opcode":31,"operands":[1,1,0]}}""",
             [0x0020] = """{"label":"L0001","op":"removeItem","itemId":1,"count":1,"shortageTarget":"L0002","next":"L0002","source":{"index":1,"opcode":32,"operands":[1,1,2]}}""",
+            [0x0021] = """{"label":"L0001","op":"inflictDamageToEnemy","scope":0,"damage":10,"next":"L0002","source":{"index":1,"opcode":33,"operands":[0,10,0]}}""",
             [0x0022] = """{"label":"L0001","op":"revivePlayer","scope":0,"healthTenths":5,"next":"L0002","source":{"index":1,"opcode":34,"operands":[0,5,0]}}""",
             [0x0023] = """{"label":"L0001","op":"removeEquipment","playerRole":0,"partWord":0,"next":"L0002","source":{"index":1,"opcode":35,"operands":[0,0,0]}}""",
             [0x0024] = """{"label":"L0001","op":"setAutoEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":36,"operands":[0,0,0]}}""",
             [0x0025] = """{"label":"L0001","op":"setTriggerEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":37,"operands":[0,0,0]}}""",
+            [0x0028] = """{"label":"L0001","op":"applyPoisonToEnemy","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":40,"operands":[0,10,0]}}""",
             [0x0029] = """{"label":"L0001","op":"applyPoisonToPlayer","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":41,"operands":[0,10,0]}}""",
+            [0x002A] = """{"label":"L0001","op":"curePoisonByObjectIdForEnemy","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":42,"operands":[0,10,0]}}""",
             [0x002B] = """{"label":"L0001","op":"curePoisonByObjectIdForPlayer","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":43,"operands":[0,10,0]}}""",
             [0x002C] = """{"label":"L0001","op":"curePoisonsByLevel","scope":0,"maxLevel":3,"next":"L0002","source":{"index":1,"opcode":44,"operands":[0,3,0]}}""",
             [0x002D] = """{"label":"L0001","op":"setStatusPlayer","status":5,"rounds":3,"next":"L0002","source":{"index":1,"opcode":45,"operands":[5,3,0]}}""",
+            [0x002E] = """{"label":"L0001","op":"setStatusEnemy","status":2,"rounds":3,"to":"L0002","next":"L0002","source":{"index":1,"opcode":46,"operands":[2,3,2]}}""",
             [0x002F] = """{"label":"L0001","op":"clearPlayerStatus","status":5,"next":"L0002","source":{"index":1,"opcode":47,"operands":[5,0,0]}}""",
+            [0x0030] = """{"label":"L0001","op":"boostStat","field":17,"percent":20,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":48,"operands":[17,20,1]}}""",
+            [0x0031] = """{"label":"L0001","op":"changeBattleSprite","battleSprite":2,"next":"L0002","source":{"index":1,"opcode":49,"operands":[2,0,0]}}""",
+            [0x0033] = """{"label":"L0001","op":"collectEnemyForItems","to":"L0002","next":"L0002","source":{"index":1,"opcode":51,"operands":[2,0,0]}}""",
             [0x0034] = """{"label":"L0001","op":"transformCollectedEnemies","to":"L0002","next":"L0002","source":{"index":1,"opcode":52,"operands":[2,0,0]}}""",
             [0x0038] = """{"label":"L0001","op":"teleportParty","to":"L0002","next":"L0002","source":{"index":1,"opcode":56,"operands":[2,0,0]}}""",
+            [0x0039] = """{"label":"L0001","op":"drainHpFromEnemy","amount":10,"next":"L0002","source":{"index":1,"opcode":57,"operands":[10,0,0]}}""",
+            [0x003A] = """{"label":"L0001","op":"playerFlee","to":"L0002","next":"L0002","source":{"index":1,"opcode":58,"operands":[2,0,0]}}""",
             [0x003F] = """{"label":"L0001","op":"rideEventObjectSlow","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":63,"operands":[5,5,0]}}""",
             [0x0040] = """{"label":"L0001","op":"setTriggerMode","eventObjectId":0,"mode":1,"next":"L0002","source":{"index":1,"opcode":64,"operands":[0,1,0]}}""",
             [0x0041] = """{"label":"L0001","op":"markFailed","next":"L0002","source":{"index":1,"opcode":65,"operands":[0,0,0]}}""",
+            [0x0042] = """{"label":"L0001","op":"simulateMagic","magicId":1,"baseDamage":10,"enemyOperand":0,"next":"L0002","source":{"index":1,"opcode":66,"operands":[1,10,0]}}""",
             [0x0043] = """{"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}}""",
             [0x0044] = """{"label":"L0001","op":"rideEventObject","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":68,"operands":[5,5,0]}}""",
             [0x0045] = """{"label":"L0001","op":"setBattleMusic","battleMusicId":1,"next":"L0002","source":{"index":1,"opcode":69,"operands":[1,0,0]}}""",
@@ -136,15 +146,27 @@ public sealed class OpcodeCapabilityClosureTests
             [0x0052] = """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}""",
             [0x0055] = """{"label":"L0001","op":"addMagic","magicId":301,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":85,"operands":[301,1,0]}}""",
             [0x0056] = """{"label":"L0001","op":"removeMagic","magicId":301,"roleOperand":1,"next":"L0002","source":{"index":1,"opcode":86,"operands":[301,1,0]}}""",
+            [0x0057] = """{"label":"L0001","op":"setMagicBaseDamageByMp","magicId":1,"mpMultiplier":8,"next":"L0002","source":{"index":1,"opcode":87,"operands":[1,8,0]}}""",
             [0x0058] = """{"label":"L0001","op":"itemShortageJump","itemId":1,"count":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":88,"operands":[1,1,2]}}""",
             [0x0059] = """{"label":"L0001","op":"changeScene","sceneId":2,"next":"L0002","source":{"index":1,"opcode":89,"operands":[2,0,0]}}""",
             [0x005A] = """{"label":"L0001","op":"halveHp","next":"L0002","source":{"index":1,"opcode":90,"operands":[0,0,0]}}""",
+            [0x005B] = """{"label":"L0001","op":"halveEnemyHp","maxDamage":100,"next":"L0002","source":{"index":1,"opcode":91,"operands":[100,0,0]}}""",
+            [0x005C] = """{"label":"L0001","op":"setBattleHidingTime","units":3,"next":"L0002","source":{"index":1,"opcode":92,"operands":[3,0,0]}}""",
             [0x005D] = """{"label":"L0001","op":"playerLacksPoisonJump","objectId":10,"to":"L0002","next":"L0002","source":{"index":1,"opcode":93,"operands":[10,2,0]}}""",
+            [0x005E] = """{"label":"L0001","op":"enemyLacksPoisonJump","objectId":10,"to":"L0002","next":"L0002","source":{"index":1,"opcode":94,"operands":[10,2,0]}}""",
             [0x005F] = """{"label":"L0001","op":"killPlayer","next":"L0002","source":{"index":1,"opcode":95,"operands":[0,0,0]}}""",
+            [0x0060] = """{"label":"L0001","op":"killEnemy","next":"L0002","source":{"index":1,"opcode":96,"operands":[0,0,0]}}""",
             [0x0061] = """{"label":"L0001","op":"notPoisonedJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":97,"operands":[2,0,0]}}""",
             [0x0062] = """{"label":"L0001","op":"pauseEnemyChasing","cycles":5,"next":"L0002","source":{"index":1,"opcode":98,"operands":[5,0,0]}}""",
             [0x0063] = """{"label":"L0001","op":"speedUpEnemyChasing","cycles":5,"next":"L0002","source":{"index":1,"opcode":99,"operands":[5,0,0]}}""",
+            [0x0064] = """{"label":"L0001","op":"enemyHpAboveJump","percent":50,"to":"L0002","next":"L0002","source":{"index":1,"opcode":100,"operands":[50,2,0]}}""",
             [0x0065] = """{"label":"L0001","op":"setPlayerSprite","playerRole":0,"spriteNum":2,"reload":0,"next":"L0002","source":{"index":1,"opcode":101,"operands":[0,2,0]}}""",
+            [0x0066] = """{"label":"L0001","op":"throwWeapon","magicId":1,"damageUnits":10,"next":"L0002","source":{"index":1,"opcode":102,"operands":[1,10,0]}}""",
+            [0x0067] = """{"label":"L0001","op":"enemyUseMagic","magicId":1,"magicRate":10,"next":"L0002","source":{"index":1,"opcode":103,"operands":[1,10,0]}}""",
+            [0x0068] = """{"label":"L0001","op":"enemyTurnJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":104,"operands":[2,0,0]}}""",
+            [0x0069] = """{"label":"L0001","op":"enemyEscape","next":"L0002","source":{"index":1,"opcode":105,"operands":[0,0,0]}}""",
+            [0x006A] = """{"label":"L0001","op":"stealFromEnemy","stealRate":5,"next":"L0002","source":{"index":1,"opcode":106,"operands":[5,0,0]}}""",
+            [0x006B] = """{"label":"L0001","op":"blowAwayEnemies","strength":10,"next":"L0002","source":{"index":1,"opcode":107,"operands":[10,0,0]}}""",
             [0x006C] = """{"label":"L0001","op":"walkNpcStep","eventObjectId":0,"xOffset":0,"yOffset":0,"next":"L0002","source":{"index":1,"opcode":108,"operands":[0,0,0]}}""",
             [0x006D] = """{"label":"L0001","op":"setSceneScripts","sceneId":1,"onEnter":0,"onTeleport":0,"next":"L0002","source":{"index":1,"opcode":109,"operands":[1,0,0]}}""",
             [0x006E] = """{"label":"L0001","op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":0,"next":"L0002","source":{"index":1,"opcode":110,"operands":[0,0,0]}}""",
@@ -169,9 +191,13 @@ public sealed class OpcodeCapabilityClosureTests
             [0x0085] = """{"label":"L0001","op":"delay","delayUnits":1,"next":"L0002","source":{"index":1,"opcode":133,"operands":[1,0,0]}}""",
             [0x0086] = """{"label":"L0001","op":"itemNotEquippedJump","itemId":1,"count":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":134,"operands":[1,1,2]}}""",
             [0x0087] = """{"label":"L0001","op":"animateObject","eventObjectId":0,"next":"L0002","source":{"index":1,"opcode":135,"operands":[0,0,0]}}""",
+            [0x0088] = """{"label":"L0001","op":"setMagicBaseDamageByCash","magicId":1,"next":"L0002","source":{"index":1,"opcode":136,"operands":[1,0,0]}}""",
+            [0x0089] = """{"label":"L0001","op":"setBattleResult","result":3,"next":"L0002","source":{"index":1,"opcode":137,"operands":[3,0,0]}}""",
+            [0x008A] = """{"label":"L0001","op":"enableAutoBattle","next":"L0002","source":{"index":1,"opcode":138,"operands":[0,0,0]}}""",
             [0x008D] = """{"label":"L0001","op":"increaseLevel","levels":1,"next":"L0002","source":{"index":1,"opcode":141,"operands":[1,0,0]}}""",
             [0x008F] = """{"label":"L0001","op":"halveCash","next":"L0002","source":{"index":1,"opcode":143,"operands":[0,0,0]}}""",
             [0x0090] = """{"label":"L0001","op":"setObjectScript","objectId":1,"value":0,"slotIndex":0,"next":"L0002","source":{"index":1,"opcode":144,"operands":[1,0,0]}}""",
+            [0x0091] = """{"label":"L0001","op":"notFirstOfKindJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":145,"operands":[2,0,0]}}""",
             [0x0092] = """{"label":"L0001","op":"showMagicCastAnimation","playerOperand":0,"next":"L0002","source":{"index":1,"opcode":146,"operands":[0,0,0]}}""",
             [0x0093] = """{"label":"L0001","op":"sceneFade","step":1,"next":"L0002","source":{"index":1,"opcode":147,"operands":[1,0,0]}}""",
             [0x0094] = """{"label":"L0001","op":"stateMatchJump","eventObjectId":5,"state":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":148,"operands":[5,1,2]}}""",
@@ -181,6 +207,9 @@ public sealed class OpcodeCapabilityClosureTests
             [0x0099] = """{"label":"L0001","op":"changeSceneMap","sceneId":1,"mapNum":2,"next":"L0002","source":{"index":1,"opcode":153,"operands":[1,2,0]}}""",
             [0x009A] = """{"label":"L0001","op":"setStateRange","fromEventObjectId":5,"toEventObjectId":5,"state":1,"next":"L0002","source":{"index":1,"opcode":154,"operands":[5,5,1]}}""",
             [0x009B] = """{"label":"L0001","op":"fadeToScene","next":"L0002","source":{"index":1,"opcode":155,"operands":[0,0,0]}}""",
+            [0x009C] = """{"label":"L0001","op":"enemyDivide","copies":1,"failTarget":"L0002","next":"L0002","source":{"index":1,"opcode":156,"operands":[1,2,0]}}""",
+            [0x009E] = """{"label":"L0001","op":"enemySummon","objectId":0,"count":1,"failTarget":"L0002","next":"L0002","source":{"index":1,"opcode":158,"operands":[0,1,2]}}""",
+            [0x009F] = """{"label":"L0001","op":"enemyTransform","objectId":1,"next":"L0002","source":{"index":1,"opcode":159,"operands":[1,0,0]}}""",
             [0x00A1] = """{"label":"L0001","op":"gatherParty","next":"L0002","source":{"index":1,"opcode":161,"operands":[0,0,0]}}""",
             [0x00A2] = """{"label":"L0001","op":"randomBranch","count":1,"next":"L0002","source":{"index":1,"opcode":162,"operands":[1,0,0]}}""",
             [0x00A3] = """{"label":"L0001","op":"playCdMusic","track":2,"musicId":14,"next":"L0002","source":{"index":1,"opcode":163,"operands":[2,14,0]}}""",
@@ -218,12 +247,13 @@ public sealed class OpcodeCapabilityClosureTests
     public void TriggerScriptSession_SupportedOpcodes_matches_real_ValidateCapabilityClosure_bidirectionally()
     {
         var supported = TriggerScriptSession.SupportedOpcodes;
-        Assert.Equal(120, supported.Count);
+        Assert.Equal(148, supported.Count);
         Assert.Contains(0x000A, supported.Keys);
         Assert.Contains(0x004D, supported.Keys);
         Assert.Contains(0x0085, supported.Keys);
         Assert.Contains(0x00A2, supported.Keys);
         Assert.DoesNotContain(0x00A7, supported.Keys);
+        Assert.Equal(OpcodeSupportLevel.Full, supported[0x0030].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x003E].Level);
         Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0045].Level);
         Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0047].Level);
@@ -315,7 +345,15 @@ public sealed class OpcodeCapabilityClosureTests
             "setObjectScript", "showMagicCastAnimation", "sceneFade", "stateMatchJump",
             "sceneMatchJump", "rideEventObjectFast", "setFollower", "changeSceneMap",
             "setStateRange", "fadeToScene", "gatherParty", "randomBranch", "playCdMusic",
-            "showDialog"
+            "showDialog",
+            // M8-9 combat script opcodes (28)
+            "inflictDamageToEnemy", "applyPoisonToEnemy", "curePoisonByObjectIdForEnemy",
+            "setStatusEnemy", "changeBattleSprite", "collectEnemyForItems", "drainHpFromEnemy",
+            "playerFlee", "simulateMagic", "setMagicBaseDamageByMp", "halveEnemyHp",
+            "setBattleHidingTime", "enemyLacksPoisonJump", "killEnemy", "enemyHpAboveJump",
+            "throwWeapon", "enemyUseMagic", "enemyTurnJump", "enemyEscape", "stealFromEnemy",
+            "blowAwayEnemies", "setMagicBaseDamageByCash", "setBattleResult", "enableAutoBattle",
+            "notFirstOfKindJump", "enemyDivide", "enemySummon", "enemyTransform"
         };
         var declaredVerbs = supported.Values.Select(c => c.Verb).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expectedVerbs, declaredVerbs);

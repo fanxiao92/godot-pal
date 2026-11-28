@@ -102,12 +102,19 @@ public sealed class TriggerEventCollection
                         or "placeUsedItem" or "notFacingObjectJump" or "objectOutOfZoneJump" or "stateMatchJump" or "sceneMatchJump"
                         or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
                         or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump"
+                        or "setStatusEnemy" or "collectEnemyForItems" or "playerFlee" or "enemyLacksPoisonJump"
+                        or "enemyHpAboveJump" or "enemyTurnJump" or "notFirstOfKindJump"
                         ? $"{command.Position} {command.Op}.to"
-                        : command.Op == "removeItem" ? $"{command.Position} removeItem.shortageTarget" : command.Position.ToString());
+                        : command.Op == "removeItem" ? $"{command.Position} removeItem.shortageTarget"
+                        : command.Op is "enemyDivide" or "enemySummon" ? $"{command.Position} {command.Op}.failTarget"
+                        : command.Position.ToString());
                 if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem" or "confirmNoJump"
                     or "teleportParty" or "placeUsedItem" or "notFacingObjectJump" or "objectOutOfZoneJump" or "stateMatchJump" or "sceneMatchJump"
                     or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
-                    or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump")
+                    or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump"
+                    or "setStatusEnemy" or "collectEnemyForItems" or "playerFlee" or "enemyLacksPoisonJump"
+                    or "enemyHpAboveJump" or "enemyTurnJump" or "notFirstOfKindJump"
+                    or "enemyDivide" or "enemySummon")
                     command.TargetAddress = target;
             }
             foreach (var reference in command.ContentReferences)
@@ -883,6 +890,114 @@ public sealed class TriggerEventCollection
                 case "increaseLevel":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
                     command.Amount = EventJson.Word(node, "levels");
+                    break;
+                // M8-9 combat script opcodes (28 M8-Combat verbs).
+                case "inflictDamageToEnemy":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Scope = EventJson.Word(node, "scope");
+                    command.Amount = EventJson.Word(node, "damage");
+                    break;
+                case "applyPoisonToEnemy":
+                case "curePoisonByObjectIdForEnemy":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Scope = EventJson.Word(node, "scope");
+                    command.ObjectId = EventJson.Word(node, "objectId");
+                    break;
+                case "setStatusEnemy":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.State = EventJson.Word(node, "status");
+                    command.Amount = EventJson.Word(node, "rounds");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "changeBattleSprite":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "battleSprite");
+                    break;
+                case "collectEnemyForItems":
+                case "playerFlee":
+                case "enemyTurnJump":
+                case "notFirstOfKindJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "drainHpFromEnemy":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "amount");
+                    break;
+                case "simulateMagic":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    command.Amount = EventJson.Word(node, "baseDamage");
+                    command.RoleOperand = EventJson.Number(node, "enemyOperand");
+                    break;
+                case "setMagicBaseDamageByMp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    command.Amount = EventJson.Word(node, "mpMultiplier");
+                    break;
+                case "halveEnemyHp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "maxDamage");
+                    break;
+                case "setBattleHidingTime":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "units");
+                    break;
+                case "enemyLacksPoisonJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "objectId");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "killEnemy":
+                case "enemyEscape":
+                case "enableAutoBattle":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    break;
+                case "enemyHpAboveJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "percent");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "throwWeapon":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    command.Amount = EventJson.Word(node, "damageUnits");
+                    break;
+                case "enemyUseMagic":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    command.Amount = EventJson.Word(node, "magicRate");
+                    break;
+                case "stealFromEnemy":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "stealRate");
+                    break;
+                case "blowAwayEnemies":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Number(node, "strength");
+                    break;
+                case "setMagicBaseDamageByCash":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    break;
+                case "setBattleResult":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "result");
+                    break;
+                case "enemyDivide":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "copies");
+                    command.TargetReference = EventJson.Reference(node, "failTarget");
+                    break;
+                case "enemySummon":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "objectId");
+                    command.Amount = EventJson.Number(node, "count");
+                    command.TargetReference = EventJson.Reference(node, "failTarget");
+                    break;
+                case "enemyTransform":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "objectId");
                     break;
                 default:
                     command.IsContentOnly = true;

@@ -3372,7 +3372,7 @@ public sealed class MidbattleRoleHookTests
         };
         var error = Assert.Throws<InvalidDataException>(() =>
             TriggerScriptSession.ValidateEntry(fixture.Load(), Language(), Content(60), "hooks", "npc"));
-        Assert.Contains("hooks.json#L0002 @0002: boostStat is only supported inside a battle role hook", error.Message);
+        Assert.Contains("hooks.json#L0002 @0002: boostStat requires explicit live-role and equipment owners", error.Message);
         var random = new ScriptedRandom([]);
         var script = new TriggerScriptSession(fixture.Load(), Language(), Content(60), random);
         Assert.Throws<InvalidDataException>(() => script.Start("hooks", "npc", 28));
@@ -3402,11 +3402,11 @@ public sealed class MidbattleRoleHookTests
         var req = TriggerScriptSession.ValidateEntry(fixture2.Load(), Language(), Content(60), "hooks", "npc");
         Assert.NotNull(req);
 
+        // M8-9: 0x0030 boostStat upgraded to Full (supports explicit roleOperand != 0 in RoleHook).
         var fixture3 = Fixture();
         fixture3.Commands[39]!["roleOperand"] = 1;
-        var foreignRole = Assert.Throws<InvalidDataException>(() =>
-            TriggerScriptSession.ValidateEntry(fixture3.Load(), Language(), Content(60), "hooks", "npc"));
-        Assert.Contains("boostStat must target the role hook's caller", foreignRole.Message);
+        var req3 = TriggerScriptSession.ValidateEntry(fixture3.Load(), Language(), Content(60), "hooks", "npc");
+        Assert.NotNull(req3);
     }
 
     [Fact]

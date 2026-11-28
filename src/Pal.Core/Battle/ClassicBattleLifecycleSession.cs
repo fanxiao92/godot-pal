@@ -16,6 +16,7 @@ public sealed class ClassicBattleLifecycleSession
     private readonly ClassicBattleEndScript[] battleEndScripts;
     private int battleEndScriptIndex = -1;
     private ClassicBattleSession? activeCombat;
+    internal ClassicBattleSession? ActiveCombat => activeCombat;
     private int experienceGranted, cashGranted;
     public ClassicBattleLifecycleView Current { get; private set; }
     public CompletionReceipt? Completion { get; private set; }
