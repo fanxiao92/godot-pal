@@ -16,6 +16,13 @@ internal static class NativeMapValidation
         Require(data.SceneId > 0 && data.SceneId <= ushort.MaxValue, "invalid SceneId");
         Require(map.MapId > 0 && map.MapId <= ushort.MaxValue && data.MapId == map.MapId
             && map.Tiles != null && map.Tiles.MapId == map.MapId, "scene/map/tiles MapId mismatch");
+        return MapTextures(map);
+    }
+
+    internal static Dictionary<int, Texture2D> MapTextures(PalMap map)
+    {
+        Require(map != null && map.MapId > 0 && map.MapId <= ushort.MaxValue
+            && map.Tiles != null && map.Tiles.MapId == map.MapId, "map/tiles MapId mismatch");
         Require(map.Width == 64 && map.Height == 128 && map.HalfRows == 2 && map.CellOrder == "[y,x,h]"
             && map.DecodedByteLength == 65536, "map must use fixed 64x128x2 [y,x,h] array structure");
         Require(map.RawCells.Length == 16384, "invalid RawCells array length");

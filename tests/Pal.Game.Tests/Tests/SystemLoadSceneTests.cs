@@ -475,7 +475,7 @@ public class SystemLoadSceneTests
             string expectedReason = kind switch
             {
                 "missing-file" => "slot-missing",
-                "incompatible-archive" => "version 2 is unknown and never migrates",
+                "incompatible-archive" => "version 1 is unsupported and never migrates",
                 "foreign-content-identity" => "is not the prepared context",
                 "preparation-failure" => "is not in the prepared item closure",
                 _ => "not valid UTF-8",

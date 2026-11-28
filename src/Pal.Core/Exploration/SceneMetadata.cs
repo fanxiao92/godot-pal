@@ -58,6 +58,10 @@ public sealed record SceneSearchMatch(ushort ObjectId, int SampleIndex);
 public sealed record StaticLeader(short X, short Y, int Direction, ushort Layer,
     int StepPhase, ushort WalkFramesWord, SceneSprite Sprite);
 
+/// <summary>An additional party member or follower rendered behind the leader using party trail slots.</summary>
+public sealed record PartyRenderActor(int SpriteId, SceneSprite Sprite, short X, short Y,
+    int Direction, ushort Layer, int FrameIndex);
+
 public enum SceneDrawSource { Background, Leader, Object, Cover }
 
 // Background/Cover ResourceId identifies the map tileset; Leader/Object identifies the sprite.

@@ -27,6 +27,7 @@ public sealed class DynamicEventObject(SceneObject initial)
     // counter; the trigger gate pre-increments while below the limit and resets on fall-through.
     // Owned by the event object (the reference's pEvtObj field) and therefore per caller.
     public int TriggerIdleCount { get; internal set; }
+    public SceneSprite? Sprite { get; internal set; } = initial.Sprite;
     internal SceneObject Initial { get; } = initial;
 }
 
@@ -350,19 +351,38 @@ public sealed class DynamicEventWorld
     }
 
     /// <summary>Host receipt for PendingSceneChange: switches SceneId, refreshes active object slice &amp;
-    /// ActiveRules, and keeps EnteringScene=true so the next tick runs the new scene's onEnter.</summary>
-    public bool CommitSceneChange(StaticSceneRules newSceneRules)
+    /// ActiveRules, attaches on-demand scene sprites (clearing unloaded scene sprites), and keeps
+    /// EnteringScene=true so the next tick runs the new scene's onEnter.</summary>
+    public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
         if (PendingSceneChange is not { } pending) return false;
+        if (activeSceneSprites is not null)
+        {
+            foreach (var obj in activeObjects)
+                obj.Sprite = null;
+        }
         SceneId = pending.TargetSceneId;
         PendingSceneChange = null;
         PendingMapReload = null;
         ActiveRules = newSceneRules;
         activeObjects = ResolveActiveObjects();
+        if (activeSceneSprites is not null)
+            AttachActiveSceneSprites(activeSceneSprites);
         EnteringScene = true;
         WorldChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>Binds on-demand loaded SceneSprite metadata to active scene objects.</summary>
+    public void AttachActiveSceneSprites(IReadOnlyDictionary<int, SceneSprite> activeSceneSprites)
+    {
+        ArgumentNullException.ThrowIfNull(activeSceneSprites);
+        foreach (var obj in activeObjects)
+        {
+            int spriteNum = obj.Initial.SpriteNumber;
+            obj.Sprite = spriteNum != 0 && activeSceneSprites.TryGetValue(spriteNum, out var sprite) ? sprite : null;
+        }
     }
 
     /// <summary>script.c 0x0099: change wMapNum for 1-based sceneId, or 0xFFFF for current-scene hot reload.</summary>
@@ -1272,7 +1292,9 @@ public sealed class DynamicEventSession
     /// <summary>Multi-scene world constructor: binds an existing campaign DynamicEventWorld (e.g. from CreateNewGame).</summary>
     public DynamicEventSession(DynamicEventWorld world, StaticSceneRules rules, TriggerEventCollection events,
         DialogueLanguagePackage language, IBattleRandom? random = null,
-        CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
+        CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null,
+        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(rules);
@@ -1283,6 +1305,11 @@ public sealed class DynamicEventSession
         this.random = random;
         this.cashLiveState = cashLiveState;
         this.inventoryLiveState = inventoryLiveState;
+        this.roleLiveState = world.RoleLiveState;
+        this.equipmentState = equipmentState;
+        this.partyPoisons = partyPoisons;
+        this.objectTable = objectTable;
+        this.storeZeroItems = storeZeroItems;
         this.world = world;
         this.world.ActiveRules = rules;
         exploration = new(rules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
@@ -1345,11 +1372,13 @@ public sealed class DynamicEventSession
     }
 
     /// <summary>Two-phase host receipt for 0x0059 PendingSceneChange: commits the new scene rules,
-    /// validates the new scene's auto scripts, and synchronizes exploration state.</summary>
-    public bool CommitSceneChange(StaticSceneRules newSceneRules)
+    /// binds on-demand scene sprites, validates the new scene's auto scripts, and synchronizes exploration state.</summary>
+    public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
-        if (!world.CommitSceneChange(newSceneRules)) return false;
+        if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
+        Phase = DynamicEventPhase.Exploring;
+        searchPressed = false;
         exploration.ReplaceRules(newSceneRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
         ValidateActiveSceneAutos();
         return true;
@@ -1554,7 +1583,9 @@ public sealed class DynamicEventSession
             {
                 onEnterRan = true;
                 var enterTrigger = new TriggerScriptSession(events, language, world,
-                    cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+                    cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                    roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                    objectTable: objectTable, storeZeroItems: storeZeroItems);
                 enterTrigger.StartAtAddress(onEnter, 0xFFFF);
                 if (enterTrigger.Phase == TriggerScriptPhase.Completed)
                 {
@@ -1743,7 +1774,9 @@ public sealed class DynamicEventSession
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
                         var trigger = new TriggerScriptSession(events, language, world,
-                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                            objectTable: objectTable, storeZeroItems: storeZeroItems);
                         trigger.StartAtAddress(target, calleeCaller);
                         if (trigger.Phase == TriggerScriptPhase.Completed)
                         {
@@ -1788,7 +1821,9 @@ public sealed class DynamicEventSession
                     if (onTeleport != 0)
                     {
                         var trigger = new TriggerScriptSession(events, language, world,
-                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                            objectTable: objectTable, storeZeroItems: storeZeroItems);
                         trigger.StartAtAddress(onTeleport, 0xFFFF);
                         if (trigger.Phase == TriggerScriptPhase.Completed)
                         {
@@ -1854,13 +1889,14 @@ public sealed class DynamicEventSession
 
     private StaticSceneRules BuildRules() => exploration.Rules.WithObjects(world.Objects.Select(ObjectView));
 
-    // #226: internal so the world restore plan reuses the exact projection the live dynamic
-    // session applies — the restored view and the live view can never drift apart.
-    internal static SceneObject ObjectView(DynamicEventObject obj) => obj.Initial with
+    // #226 / #291: public so restore plan and multi-scene host reuse the exact projection
+    // the live dynamic session applies — the restored/rendered view and live view never drift.
+    public static SceneObject ObjectView(DynamicEventObject obj) => obj.Initial with
     {
         X = (ushort)obj.X, Y = (ushort)obj.Y, Layer = (short)obj.Layer, Direction = (ushort)obj.Direction, CurrentFrame = (ushort)obj.CurrentFrame,
         State = (short)obj.State, VanishTime = (short)obj.VanishTime,
         TriggerMode = (ushort)obj.TriggerMode, TriggerEntry = (ushort)obj.TriggerEntry, AutoEntry = (ushort)obj.AutoEntry,
+        Sprite = obj.Sprite ?? obj.Initial.Sprite,
     };
 
     private void ApplyWorld() => exploration.ReplaceRules(BuildRules(), world.Leader);

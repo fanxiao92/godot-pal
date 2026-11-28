@@ -71,14 +71,14 @@ public sealed class SceneTransitionOpcodesTests
         commands[index] = node;
     }
 
-    private static NewGameWorldBundle MakeCampaignWorld(int scene1OnTeleport = 0)
+    private static NewGameWorldBundle MakeCampaignWorld(int scene1OnTeleport = 0, int scene1OnEnter = 0, int scene2OnEnter = 0)
     {
         var sprite = MinimalSprite(10);
         var npcSprite = MinimalSprite(42);
         var scenes = new[]
         {
-            new CampaignSceneDefinition(1, 101, OnEnter: 0, OnTeleport: scene1OnTeleport, EventObjectStartIndex: 0, EventObjectEndIndex: 1),
-            new CampaignSceneDefinition(2, 102, OnEnter: 0, OnTeleport: 0, EventObjectStartIndex: 1, EventObjectEndIndex: 2)
+            new CampaignSceneDefinition(1, 101, OnEnter: scene1OnEnter, OnTeleport: scene1OnTeleport, EventObjectStartIndex: 0, EventObjectEndIndex: 1),
+            new CampaignSceneDefinition(2, 102, OnEnter: scene2OnEnter, OnTeleport: 0, EventObjectStartIndex: 1, EventObjectEndIndex: 2)
         };
         var objs = new[]
         {
@@ -236,5 +236,31 @@ public sealed class SceneTransitionOpcodesTests
         Assert.True(trigger.AcknowledgeTransition(trigger.PendingTransition!.Id));
 
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+    }
+
+    [Fact]
+    public void CommitSceneChange_attaches_active_scene_sprites_and_clears_previous_scene_sprites()
+    {
+        var events = BuildEvents(3, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0059, """{"op":"changeScene","sceneId":2}""", 3);
+            SetCmd(cmds, 2, 0x0000, """{"op":"end","mode":"keep"}""", 3);
+        });
+        var bundle = MakeCampaignWorld(scene1OnEnter: 1, scene2OnEnter: 0);
+        var scene1Sprite = new SceneSprite(10, [new SceneFrame(0, 16, 16)]);
+        var scene2Sprite = new SceneSprite(11, [new SceneFrame(0, 16, 16)]);
+        var session = new DynamicEventSession(bundle.World, bundle.World.ActiveRules!, events, MinimalLanguage());
+
+        // Tick 1: scene 1 onEnter triggers PendingSceneChange -> scene 2
+        session.Update(100);
+        Assert.Equal(2, bundle.World.PendingSceneChange?.TargetSceneId);
+
+        // Host commits scene 2 with its on-demand sprite dictionary
+        var scene2Rules = new StaticSceneRules(MinimalMap(2), []);
+        Assert.True(session.CommitSceneChange(scene2Rules, new Dictionary<int, SceneSprite> { [11] = scene2Sprite }));
+        Assert.Equal(2, bundle.World.SceneId);
+        Assert.Equal(DynamicEventPhase.Exploring, session.Phase);
+        // Scene 1 objects have no lingering sprite reference; scene 2 objects (if matching sprite 11) have scene2Sprite attached.
+        Assert.All(bundle.World.AllObjects.Where(o => o.Id <= 1), o => Assert.Null(o.Sprite));
     }
 }

@@ -55,19 +55,36 @@ public sealed class StaticSceneRules
     public StaticScenePlan BuildPlan(StaticLeader leader) => BuildPlan(leader,
         unchecked((ushort)(leader.Direction * (leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord))));
 
-    public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex)
+    public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex) =>
+        BuildPlan(leader, leaderFrameIndex, extraPartyActors: null, anchorX: AnchorX, anchorY: AnchorY);
+
+    public StaticScenePlan BuildPlan(StaticLeader leader, int leaderFrameIndex,
+        IReadOnlyList<PartyRenderActor>? extraPartyActors, int anchorX = AnchorX, int anchorY = AnchorY)
     {
         if (leader.Direction is < 0 or > 3 || leader.StepPhase is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(leader), "Direction and step phase must be 0..3.");
-        int cameraX = unchecked((short)(leader.X - AnchorX));
-        int cameraY = unchecked((short)(leader.Y - AnchorY));
+        int cameraX = unchecked((short)(leader.X - anchorX));
+        int cameraY = unchecked((short)(leader.Y - anchorY));
         int frameIndex = leaderFrameIndex;
         var frame = leader.Sprite.Frames.TryGetValue(frameIndex, out var found) ? found
             : throw new InvalidOperationException($"Leader sprite {leader.Sprite.SpriteId} is missing frame {frameIndex}.");
         var sprites = new List<Pending>();
         AddSprite(sprites, new(SceneDrawSource.Leader, leader.Sprite.SpriteId, frame,
-            Pack(AnchorX - frame.Width / 2), Pack(AnchorY + leader.Layer + 10), leader.Layer + 6));
+            Pack(anchorX - frame.Width / 2), Pack(anchorY + leader.Layer + 10), leader.Layer + 6));
         AddCover(sprites, sprites[^1], cameraX, cameraY);
+        if (extraPartyActors is not null)
+        {
+            foreach (var actor in extraPartyActors)
+            {
+                if (!actor.Sprite.Frames.TryGetValue(actor.FrameIndex, out var actorFrame))
+                    throw new InvalidOperationException($"Party/follower sprite {actor.SpriteId} is missing frame {actor.FrameIndex}.");
+                int left = Pack(actor.X) - cameraX - actorFrame.Width / 2;
+                int sortY = Pack(actor.Y) - cameraY + actor.Layer + 10;
+                AddSprite(sprites, new(SceneDrawSource.Leader, actor.SpriteId, actorFrame,
+                    Pack(left), Pack(sortY), actor.Layer + 6));
+                AddCover(sprites, sprites[^1], cameraX, cameraY);
+            }
+        }
         foreach (var obj in Objects)
         {
             if (obj.State <= 0 || obj.VanishTime > 0 || obj.Sprite is null) continue;
