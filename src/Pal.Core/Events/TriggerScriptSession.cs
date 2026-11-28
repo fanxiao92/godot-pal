@@ -21,7 +21,7 @@ public sealed class TriggerScriptSession
 
     private static IReadOnlyDictionary<int, OpcodeCapability> BuildSupportedOpcodes()
     {
-        OpcodeCapability[] items =
+        OpcodeCapability[] triggerSwitchItems =
         [
             new(0x0000, "end", OpcodeSupportLevel.Full),
             new(0x0001, "end", OpcodeSupportLevel.Full),
@@ -34,24 +34,6 @@ public sealed class TriggerScriptSession
             new(0x0008, "advanceEntry", OpcodeSupportLevel.Full),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full, "World"),
             new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
-            new(0x000B, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000C, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000D, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000E, "walkStep", OpcodeSupportLevel.Full, "World"),
-            new(0x000F, "face", OpcodeSupportLevel.Full, "World"),
-            new(0x0010, "walkTo", OpcodeSupportLevel.Full, "World"),
-            new(0x0013, "setObjectPosition", OpcodeSupportLevel.Full, "World"),
-            new(0x0014, "setObjectGesture", OpcodeSupportLevel.Full, "World"),
-            new(0x0015, "setPartyFacing", OpcodeSupportLevel.Full, "World"),
-            new(0x001B, "changeHp", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
-            new(0x001C, "changeMp", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
-            new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "World"),
-            new(0x001E, "changeCash", OpcodeSupportLevel.Full, "Cash"),
-            new(0x001F, "addItem", OpcodeSupportLevel.Full, "Inv"),
-            new(0x0020, "removeItem", OpcodeSupportLevel.Partial, "需完整Owner,非战中"),
-            new(0x0022, "revivePlayer", OpcodeSupportLevel.Partial, "仅HP,无解毒"),
-            new(0x0024, "setAutoEntry", OpcodeSupportLevel.Full, "World"),
-            new(0x0025, "setTriggerEntry", OpcodeSupportLevel.Full, "World"),
             new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x0030, "boostStat", OpcodeSupportLevel.Partial, "仅RoleHook单体"),
@@ -59,31 +41,10 @@ public sealed class TriggerScriptSession
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
-            new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
-            new(0x0041, "markFailed", OpcodeSupportLevel.Full),
-            new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
-            new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
-            new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
-            new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
-            new(0x004D, "waitForAnyKey", OpcodeSupportLevel.Full),
-            new(0x004E, "requestReload", OpcodeSupportLevel.Full),
-            new(0x004F, "fadeToRed", OpcodeSupportLevel.Full),
-            new(0x0050, "fadeOut", OpcodeSupportLevel.Full, "World"),
-            new(0x0052, "hide", OpcodeSupportLevel.Full, "World"),
-            new(0x0058, "itemShortageJump", OpcodeSupportLevel.Full, "Inv"),
-            new(0x006D, "setSceneScripts", OpcodeSupportLevel.Full, "World"),
-            new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
-            new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
-            new(0x0078, "noop", OpcodeSupportLevel.Full),
-            new(0x0085, "delay", OpcodeSupportLevel.Full),
-            new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
-            new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
-            new(0x009A, "setStateRange", OpcodeSupportLevel.Full, "World"),
-            new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
-            items.ToDictionary(item => item.Opcode));
+            triggerSwitchItems.Concat(SharedScriptInterpreter.SharedCapabilities).ToDictionary(item => item.Opcode));
     }
 
     private readonly TriggerEventCollection _events;
@@ -115,6 +76,9 @@ public sealed class TriggerScriptSession
     // Keeping it apart from the public root ReturnEntry mirrors that per-invocation local word.
     private int _hookReturnEntry;
     private (int EnemyTeamId, bool IsBoss)? _lostBattleContext;
+    // script.c:28 g_iCurEquipPart: set by 0x0018 equipItem so subsequent 0x001A setPlayerStat
+    // writes into rgEquipmentEffect[g_iCurEquipPart]; reset to -1 on every PAL_RunTriggerScript exit.
+    private int _currentEquipPart = -1;
 
     // Metadata discovery for the host's selected interaction; does not start or preview a call.
     public IReadOnlyList<TriggerEventEntry> Entries => _events.Entries;
@@ -176,12 +140,21 @@ public sealed class TriggerScriptSession
     public InventoryLiveState? InventoryLiveState { get; }
     /// <summary>The explicit current equipment owner, bound only together with shared live roles.</summary>
     public BattleEquipmentState? EquipmentState { get; private set; }
-    /// <summary>The explicit fixed-party poison owner used by complete equipment removal.</summary>
+    /// <summary>The explicit fixed-party poison owner used by complete equipment removal and poison opcodes.</summary>
     public PartyPoisonState? PartyPoisons { get; private set; }
+    /// <summary>Optional read-only runtime rgObject union table (SSS.MKF chunk 2).</summary>
+    public RuntimeObjectUnionTable? ObjectTable { get; private set; }
+    /// <summary>Optional lprgStore[0].rgwItems table consumed by 0x0034 transformCollectedEnemies.</summary>
+    public IReadOnlyList<int>? StoreZeroItems { get; private set; }
+    /// <summary>Last item object ID granted by 0x0034 transformCollectedEnemies (null if none).</summary>
+    public int? LastTransformedItemId { get; private set; }
 
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
-        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null)
+        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
@@ -191,6 +164,11 @@ public sealed class TriggerScriptSession
         _battleRandom = random;
         CashLiveState = cashLiveState;
         InventoryLiveState = inventoryLiveState;
+        _roleLiveState = roleLiveState;
+        EquipmentState = equipmentState;
+        PartyPoisons = partyPoisons;
+        ObjectTable = objectTable;
+        StoreZeroItems = storeZeroItems;
         Context = new TriggerDialogueContext("upper", 0, inheritedColor, false, 24);
     }
 
@@ -228,7 +206,8 @@ public sealed class TriggerScriptSession
         TriggerBattleContent battleContent, IBattleRandom battleRandom, RoleLiveState roleLiveState,
         DynamicEventWorld? world = null, int inheritedColor = DialogueTextTokenizer.DefaultColor,
         CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
-        BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null)
+        BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null,
+        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null)
     {
         ArgumentNullException.ThrowIfNull(roleLiveState);
         if (world is not null && !ReferenceEquals(world.RoleLiveState, roleLiveState))
@@ -239,6 +218,8 @@ public sealed class TriggerScriptSession
         session.BindRoleLiveState(roleLiveState);
         session.EquipmentState = equipmentState;
         session.PartyPoisons = partyPoisons;
+        session.ObjectTable = objectTable;
+        session.StoreZeroItems = storeZeroItems;
         return session;
     }
 
@@ -271,11 +252,71 @@ public sealed class TriggerScriptSession
     /// the supplied world; startBattle stays an unsupported command in this session.</summary>
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         DynamicEventWorld world, int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
-        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null)
-        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState, random)
+        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
+        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState, random,
+            roleLiveState ?? world?.RoleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems)
     {
         ArgumentNullException.ThrowIfNull(world);
         _world = world;
+    }
+
+    /// <summary>global.c PAL_UpdateEquipments (lines 1333-1369): clears all equipment effect registers,
+    /// syncs equipped items from RoleLiveState, and replays item.wScriptOnEquip for every equipped slot
+    /// across all 6 roles. Suitable for startup, save restore, and post-0x0075 recalculation.</summary>
+    public static void UpdateAllEquipments(
+        TriggerEventCollection events,
+        DialogueLanguagePackage language,
+        RuntimeObjectUnionTable objectTable,
+        RoleLiveState roleLiveState,
+        BattleEquipmentState equipmentState,
+        InventoryLiveState? inventoryLiveState = null,
+        PartyPoisonState? partyPoisons = null,
+        DynamicEventWorld? world = null,
+        IBattleRandom? random = null)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(language);
+        ArgumentNullException.ThrowIfNull(objectTable);
+        ArgumentNullException.ThrowIfNull(roleLiveState);
+        ArgumentNullException.ThrowIfNull(equipmentState);
+
+        equipmentState.ClearAllEffectRegisters();
+        equipmentState.SyncFromRoles(roleLiveState);
+        var runner = world is not null
+            ? new TriggerScriptSession(events, language, world, inventoryLiveState: inventoryLiveState, random: random,
+                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable)
+            : new TriggerScriptSession(events, language, inventoryLiveState: inventoryLiveState, random: random,
+                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable);
+
+        for (int roleId = 0; roleId < BattleEquipmentState.RoleCount; roleId++)
+        {
+            if (!roleLiveState.Roles.TryGetValue(roleId, out var role)) continue;
+            for (int slot = 0; slot < Math.Min(BattleEquipmentState.SlotCount, role.Equipment.Count); slot++)
+            {
+                int itemId = role.Equipment[slot];
+                if (itemId == 0) continue;
+                int equipScript = objectTable.GetScriptSlot(itemId, 1, world?.ObjectScripts);
+                if (equipScript == 0) continue;
+                runner.StartAtAddress(equipScript, roleId);
+                if (world is not null)
+                    world.SetObjectScript(itemId, runner.ReturnEntry, 1);
+            }
+        }
+    }
+
+    /// <summary>Runs an exploration item's wScriptOnUse (resolved via RuntimeObjectUnionTable +
+    /// runtime ObjectScripts overrides) with the target role (or 0xFFFF for apply-to-all) and returns
+    /// whether the call completed synchronously. Inspect ScriptSuccess to decide item consumption.</summary>
+    public bool StartItemUse(int itemObjectId, int targetRoleId, Guid? sourceRequestId = null)
+    {
+        if (ObjectTable is null)
+            throw new InvalidOperationException("StartItemUse requires a bound RuntimeObjectUnionTable.");
+        int scriptEntry = ObjectTable.GetScriptSlot(itemObjectId, 0, _world?.ObjectScripts);
+        StartAtAddress(scriptEntry, targetRoleId, sourceRequestId);
+        return Phase == TriggerScriptPhase.Completed;
     }
 
     /// <summary>Pure selected-entry capability check against the content's initial role. Does not start a call,
@@ -359,6 +400,7 @@ public sealed class TriggerScriptSession
         StartedEntry = null;
         SourceRequestId = sourceRequestId;
         ScriptSuccess = true;
+        _currentEquipPart = -1;
         Caller = resolvedCaller;
         _lastCaller = Caller;
         ReturnEntry = _address = sourceAddress;
@@ -403,6 +445,7 @@ public sealed class TriggerScriptSession
         StartedEntry = entry;
         SourceRequestId = sourceRequestId;
         ScriptSuccess = true;
+        _currentEquipPart = -1;
         Caller = caller == 65535 ? _lastCaller : caller;
         _lastCaller = Caller;
         ReturnEntry = _address = entry.SourceAddress;
@@ -563,9 +606,13 @@ public sealed class TriggerScriptSession
             currentObjectScripts: _world?.ObjectScripts, rejectObjectScriptWithoutWorld: _world is null,
             hasCashOwner: CashLiveState is not null, hasInventoryOwner: InventoryLiveState is not null,
             equipmentState: EquipmentState,
-            hasRemovalOwners: InventoryLiveState is not null && EquipmentState is not null && _roleLiveState is not null && PartyPoisons is not null,
+            hasRemovalOwners: InventoryLiveState is not null && EquipmentState is not null && (_roleLiveState ?? _world?.RoleLiveState) is not null && PartyPoisons is not null,
             removalPartyMatchesWorld: _world is null || PartyPoisons is not null && PartyPoisons.PartyRoleIds.SequenceEqual(_world.PartyRoles),
-            world: _world, caller: caller, hasRandom: _battleRandom is not null || _battleContent is not null);
+            world: _world, caller: caller, hasRandom: _battleRandom is not null || _battleContent is not null,
+            hasRoleOwner: (_roleLiveState ?? _world?.RoleLiveState) is not null,
+            hasEquipmentOwner: EquipmentState is not null,
+            hasPoisonOwner: PartyPoisons is not null,
+            hasCollectTransformItems: StoreZeroItems is { Count: > 0 });
 
     internal sealed class EntryRequirementsCollector
     {
@@ -593,9 +640,21 @@ public sealed class TriggerScriptSession
         IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? currentObjectScripts = null,
         bool rejectObjectScriptWithoutWorld = false, bool hasCashOwner = false, bool hasInventoryOwner = false,
         BattleEquipmentState? equipmentState = null, bool hasRemovalOwners = false, bool removalPartyMatchesWorld = true,
-        DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false)
+        DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false,
+        bool hasRoleOwner = false, bool hasEquipmentOwner = false, bool hasPoisonOwner = false,
+        bool hasCollectTransformItems = false)
     {
         bool rngAvailable = hasRandom || battleContent is not null;
+        var sharedCaps = new SharedValidationCapabilities(
+            HasWorld: world is not null,
+            HasCashOwner: hasCashOwner,
+            HasInventoryOwner: hasInventoryOwner,
+            HasRandom: rngAvailable,
+            RejectObjectScriptWithoutWorld: rejectObjectScriptWithoutWorld,
+            HasRoleOwner: hasRoleOwner,
+            HasEquipmentOwner: hasEquipmentOwner || equipmentState is not null,
+            HasPoisonOwner: hasPoisonOwner,
+            HasCollectTransformItems: hasCollectTransformItems);
         // The walk models both words a recursive invocation carries: wEventObjectID (the current
         // caller, which owns idle counters) and wLastEventObject (script.c 3163-3182). A 0x0004
         // operand 0xFFFF resolves the callee from the last event object, and a return restores only
@@ -630,7 +689,6 @@ public sealed class TriggerScriptSession
         // fight.c 768-880 runs each hook with its member's RoleId; a counted gate inside a hook
         // resolves the counter owner from that caller word, not from the event caller.
         var hookCallers = new Dictionary<(int ObjectId, int SlotIndex), int>();
-        TriggerPosition? removalPosition = null, partyChangePosition = null;
         pending.Push(new WalkState(address, context, caller, caller, null, null));
         while (pending.TryPop(out var item) || ExpandPostBattle(out item))
         {
@@ -667,13 +725,11 @@ public sealed class TriggerScriptSession
                 throw new InvalidDataException($"{command.Position}: role hook caller {hookCaller} is not a battle participant.");
             if (command.Op == "removeItem")
             {
-                if (!hasRemovalOwners || item.Context != TriggerScriptContext.Event)
-                    throw new InvalidDataException($"{command.Position}: content-only command 'removeItem' is unsupported in trigger context {item.Context}. Explicit inventory, equipment, live-role and poison owners outside active battle scripts are required.");
+                if (!hasRemovalOwners)
+                    throw new InvalidDataException($"{command.Position}: content-only command 'removeItem' is unsupported in trigger context {item.Context}. Explicit inventory, equipment, live-role and poison owners are required.");
                 if (!removalPartyMatchesWorld)
                     throw new InvalidDataException($"{command.Position}: removeItem poison party must match the bound world's current party order.");
-                removalPosition ??= command.Position;
             }
-            if (command.Op == "setParty") partyChangePosition ??= command.Position;
             if (command.Op is "showBuyMenu" or "showSellMenu")
             {
                 // #217 script.c 0x0026/0x0027: the shop menus park the script while the host runs
@@ -897,16 +953,18 @@ public sealed class TriggerScriptSession
                 // script.c 0x004E stops the whole script (return 0); nothing after it runs,
                 // so the walk does not continue past the reload boundary.
             }
-            else if (command.Op is "changeHp" or "changeMp" or "boostStat")
+            else if (command.Op == "boostStat")
             {
                 if (item.Context != TriggerScriptContext.RoleHook)
                     throw new InvalidDataException($"{command.Position}: {command.Op} is only supported inside a battle role hook.");
-                if (command.Op != "boostStat" && command.Scope != 0)
-                    throw new InvalidDataException($"{command.Position}: party-wide {command.Op} is unsupported; the role hook applies to its caller.");
-                if (command.Op == "boostStat" && command.RoleOperand != 0)
+                if (command.RoleOperand != 0)
                     throw new InvalidDataException($"{command.Position}: boostStat must target the role hook's caller.");
-                if (command.Op == "boostStat" && command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
+                pending.Push(item with { Address = Next(command) });
+            }
+            else if (command.Op is "changeHp" or "changeMp" && item.Context == TriggerScriptContext.RoleHook)
+            {
                 pending.Push(item with { Address = Next(command) });
             }
             else if (command.Op == "showDialog")
@@ -927,13 +985,12 @@ public sealed class TriggerScriptSession
                 if (command.PortraitId != 0) requirements?.Portraits.Add(command.PortraitId);
                 pending.Push(item with { Address = Next(command) });
             }
+            else if (SharedScriptInterpreter.TryValidate(command, events, sharedCaps, $"trigger context {item.Context}",
+                nextAddr => pending.Push(item with { Address = nextAddr })))
+            {
+            }
             else throw new InvalidDataException($"{command.Position}: unsupported trigger command/context '{command.Op}'.");
         }
-
-        // This binding does not coordinate party poison reset with full equipment-script replay.
-        // Even a no-op setParty crosses that seam; reject the selected closure before writes.
-        if (removalPosition is not null && partyChangePosition is not null)
-            throw new InvalidDataException($"{removalPosition}: removeItem with setParty at {partyChangePosition} requires unsupported poison party migration.");
 
         void ValidateCountedGate(TriggerCommand command, int? caller)
         {
@@ -1138,14 +1195,27 @@ public sealed class TriggerScriptSession
                 case "changeHp" when _battleHook is not null:
                 case "changeMp" when _battleHook is not null:
                     if (command.Scope != 0)
-                        throw new InvalidDataException($"{command.Position}: party-wide {command.Op} is unsupported; the role hook applies to its caller.");
-                    // script.c 0x001B/0x001C: wEventObjectID names the player role, never the
-                    // hook that started the invocation, so a nested callee routes by its caller.
-                    int routedParty = HookPartyIndex(command);
-                    bool roleHookChanged = command.Op == "changeHp"
-                        ? PendingBattle!.Lifecycle.ApplyRoleHookHp(routedParty, command.Amount)
-                        : PendingBattle!.Lifecycle.ApplyRoleHookMp(routedParty, command.Amount);
-                    if (!roleHookChanged) ScriptSuccess = false;
+                    {
+                        bool anyChanged = false;
+                        foreach (var player in PendingBattle!.Lifecycle.Current.Combat.Players)
+                        {
+                            bool changed = command.Op == "changeHp"
+                                ? PendingBattle.Lifecycle.ApplyRoleHookHp(player.PartyIndex, command.Amount)
+                                : PendingBattle.Lifecycle.ApplyRoleHookMp(player.PartyIndex, command.Amount);
+                            if (changed) anyChanged = true;
+                        }
+                        if (command.Op == "changeHp") ScriptSuccess = anyChanged;
+                    }
+                    else
+                    {
+                        // script.c 0x001B/0x001C: wEventObjectID names the player role, never the
+                        // hook that started the invocation, so a nested callee routes by its caller.
+                        int routedParty = HookPartyIndex(command);
+                        bool roleHookChanged = command.Op == "changeHp"
+                            ? PendingBattle!.Lifecycle.ApplyRoleHookHp(routedParty, command.Amount)
+                            : PendingBattle!.Lifecycle.ApplyRoleHookMp(routedParty, command.Amount);
+                        if (!roleHookChanged) ScriptSuccess = false;
+                    }
                     _address = Next(command);
                     break;
                 case "boostStat" when _battleHook is not null:
@@ -1225,7 +1295,18 @@ public sealed class TriggerScriptSession
                         SetMusic = music => Music = music,
                         SetFadedToRed = () => FadedToRed = true,
                         MarkFailed = () => ScriptSuccess = false,
-                        LostBattleContext = _lostBattleContext
+                        SetScriptSuccess = ok => ScriptSuccess = ok,
+                        LostBattleContext = _lostBattleContext,
+                        RoleLiveState = _roleLiveState ?? _world?.RoleLiveState,
+                        EquipmentState = EquipmentState,
+                        PartyPoisons = PartyPoisons,
+                        ObjectTable = ObjectTable,
+                        StoreZeroItems = StoreZeroItems,
+                        GetCurrentEquipPart = () => _currentEquipPart,
+                        SetCurrentEquipPart = part => _currentEquipPart = part,
+                        RunPoisonPlayerScript = RunNestedPoisonPlayerScript,
+                        RecordTransformedItem = itemId => LastTransformedItemId = itemId,
+                        ReplayEquipments = ReplayAllEquipmentsIfBound
                     };
                     if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
                         throw new InvalidDataException($"{command.Position}: unsupported trigger command/context '{command.Op}'.");
@@ -1277,10 +1358,30 @@ public sealed class TriggerScriptSession
     private bool EndFrame()
     {
         if (_callFrames.Count == 0) return false;
+        _currentEquipPart = -1;
         var frame = _callFrames.Pop();
         Caller = frame.Caller;
         _address = frame.Continuation;
         return true;
+    }
+
+    private int RunNestedPoisonPlayerScript(int scriptEntry, int roleId)
+    {
+        if (scriptEntry == 0) return 0;
+        var nested = _world is not null
+            ? new TriggerScriptSession(_events, _language, _world, Context.Color, CashLiveState, InventoryLiveState,
+                _battleRandom, _roleLiveState ?? _world.RoleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
+            : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
+                _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
+        nested.StartAtAddress(scriptEntry, roleId);
+        return nested.ReturnEntry;
+    }
+
+    private void ReplayAllEquipmentsIfBound()
+    {
+        var roles = _roleLiveState ?? _world?.RoleLiveState;
+        if (ObjectTable is not null && roles is not null && EquipmentState is not null)
+            UpdateAllEquipments(_events, _language, ObjectTable, roles, EquipmentState, InventoryLiveState, PartyPoisons, _world, _battleRandom);
     }
 
     /// <summary>script.c's wNextScriptEntry is local to each PAL_RunTriggerScript invocation: a
@@ -1322,6 +1423,8 @@ public sealed class TriggerScriptSession
 
     private void Complete()
     {
+        // script.c:3478: g_iCurEquipPart = -1 on every PAL_RunTriggerScript exit.
+        _currentEquipPart = -1;
         // A finished role hook resumes its paused battle; a finished enemy post-victory script
         // advances the battle's settlement. The outer call stays parked on its startBattle
         // command and keeps the script's final dialog context (the reference dialog state is global).

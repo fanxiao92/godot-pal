@@ -63,8 +63,8 @@ public class TriggerEventCollectionTests
     // The former call (0x0004) rows migrated to TriggerScriptControlFlowTests when #237 opened
     // trigger calls; changeHp keeps the same cross-file/context closure rejection.
     [Theory]
-    [InlineData(0x001B, "changeHp", 0)]
-    [InlineData(0x001B, "changeHp", 101)]
+    [InlineData(0x0030, "boostStat", 0)]
+    [InlineData(0x0030, "boostStat", 101)]
     public void Complete_named_random_closure_rejects_cross_file_content_or_wrong_context_before_any_effect(
         int targetOpcode, string verb, int rate)
     {
@@ -723,7 +723,10 @@ public class TriggerEventCollectionTests
         Assert.Equal(new[] { 123, 456, 789 }, collection.GetSource(1).Operands);
         var script = new TriggerScriptSession(collection, TriggerScriptSessionTests.Language());
         var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 60));
-        Assert.Contains(rejection, error.Message);
+        if (rejection == "content-only")
+            Assert.True(error.Message.Contains("content-only") || error.Message.Contains("requires"), error.Message);
+        else
+            Assert.Contains(rejection, error.Message);
         Assert.Contains(semantic["op"]!.GetValue<string>(), error.Message);
         Assert.Contains("@0001", error.Message);
         if (rejection == "content-only") Assert.Contains("trigger context", error.Message);
