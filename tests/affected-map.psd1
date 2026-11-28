@@ -105,6 +105,11 @@
             Targets = @('core-unit', 'prepare', 'game:*')
         }
         @{
+            Name = 'linked-synthetic-world-fixture'
+            Paths = @('tests/Fixtures/SyntheticWorldBundle.cs')
+            Targets = @('prepare', 'game:*')
+        }
+        @{
             Name = 'linked-prepare-fixtures'
             Paths = @(
                 'tests/Fixtures/M1Bundle.cs',
