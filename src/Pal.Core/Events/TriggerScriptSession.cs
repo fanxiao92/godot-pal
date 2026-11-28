@@ -5,7 +5,7 @@ using Pal.Core.Battle;
 namespace Pal.Core.Events;
 
 public enum TriggerScriptPhase { Ready, WaitingForDisplay, Completed, WaitingForBattle, WaitingForLostReload,
-    WaitingForSceneWait, WaitingForMovement, WaitingForTransition, WaitingForShop }
+    WaitingForSceneWait, WaitingForMovement, WaitingForTransition, WaitingForShop, WaitingForConfirm }
 
 /// <summary>Which call frame a walked address belongs to: the outer event, a paused battle's role
 /// hook (fight.c 768-880) or an enemy post-victory script (battle.c 1334-1337).</summary>
@@ -33,6 +33,7 @@ public sealed class TriggerScriptSession
             new(0x0007, "startBattle", OpcodeSupportLevel.Full, "Battle"),
             new(0x0008, "advanceEntry", OpcodeSupportLevel.Full),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full, "World"),
+            new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
             new(0x000B, "walkStep", OpcodeSupportLevel.Full, "World"),
             new(0x000C, "walkStep", OpcodeSupportLevel.Full, "World"),
             new(0x000D, "walkStep", OpcodeSupportLevel.Full, "World"),
@@ -57,13 +58,14 @@ public sealed class TriggerScriptSession
             new(0x003B, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
-            new(0x003E, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
+            new(0x003E, "setDialog", OpcodeSupportLevel.Full),
             new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
             new(0x0041, "markFailed", OpcodeSupportLevel.Full),
             new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
             new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
             new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
             new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
+            new(0x004D, "waitForAnyKey", OpcodeSupportLevel.Full),
             new(0x004E, "requestReload", OpcodeSupportLevel.Full),
             new(0x004F, "fadeToRed", OpcodeSupportLevel.Full),
             new(0x0050, "fadeOut", OpcodeSupportLevel.Full, "World"),
@@ -73,9 +75,11 @@ public sealed class TriggerScriptSession
             new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
             new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
             new(0x0078, "noop", OpcodeSupportLevel.Full),
+            new(0x0085, "delay", OpcodeSupportLevel.Full),
             new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
             new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
             new(0x009A, "setStateRange", OpcodeSupportLevel.Full, "World"),
+            new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
@@ -118,7 +122,7 @@ public sealed class TriggerScriptSession
     public bool BlocksSceneUpdates => Phase is TriggerScriptPhase.WaitingForDisplay or TriggerScriptPhase.WaitingForBattle
         or TriggerScriptPhase.WaitingForLostReload or TriggerScriptPhase.WaitingForSceneWait
         or TriggerScriptPhase.WaitingForMovement or TriggerScriptPhase.WaitingForTransition
-        or TriggerScriptPhase.WaitingForShop;
+        or TriggerScriptPhase.WaitingForShop or TriggerScriptPhase.WaitingForConfirm;
     public Guid CallId { get; private set; }
     /// <summary>The interaction request which actually started this call; null for legacy callers.</summary>
     public Guid? SourceRequestId { get; private set; }
@@ -144,6 +148,9 @@ public sealed class TriggerScriptSession
     /// store row, or the sell menu over the player's bag; the host runs the shop over the shared
     /// cash/inventory owners and receipts exactly this request when the menu closes.</summary>
     public TriggerShopRequest? PendingShopRequest { get; private set; }
+    /// <summary>The parked 0x000A yes/no confirmation menu (script.c PAL_ConfirmMenu); the host
+    /// receipts exactly this request with confirmed=true (advance) or false (jump to NoAddress).</summary>
+    public TriggerConfirmRequest? PendingConfirm { get; private set; }
     /// <summary>script.c g_fScriptSuccess: true at each start; markFailed (0x0041) clears it and
     /// the completion receipt carries the flag so callers observe the saved result.</summary>
     public bool ScriptSuccess { get; private set; }
@@ -174,13 +181,14 @@ public sealed class TriggerScriptSession
 
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
-        InventoryLiveState? inventoryLiveState = null)
+        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
         if (inheritedColor is < 0 or > 255) throw new ArgumentOutOfRangeException(nameof(inheritedColor));
         _events = events;
         _language = language;
+        _battleRandom = random;
         CashLiveState = cashLiveState;
         InventoryLiveState = inventoryLiveState;
         Context = new TriggerDialogueContext("upper", 0, inheritedColor, false, 24);
@@ -263,8 +271,8 @@ public sealed class TriggerScriptSession
     /// the supplied world; startBattle stays an unsupported command in this session.</summary>
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         DynamicEventWorld world, int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
-        InventoryLiveState? inventoryLiveState = null)
-        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState)
+        InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null)
+        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState, random)
     {
         ArgumentNullException.ThrowIfNull(world);
         _world = world;
@@ -322,6 +330,59 @@ public sealed class TriggerScriptSession
         StartCall(fileId, entryId, caller, sourceRequestId);
     }
 
+    /// <summary>Starts a trigger invocation directly at a WORD script address (e.g. dynamic
+    /// scene Touch/Search after TriggerEntry mutations, auto 0x0004 call, or scene onEnter).</summary>
+    public void StartAtAddress(int sourceAddress, int caller, Guid? sourceRequestId = null)
+    {
+        if (BlocksSceneUpdates) throw new InvalidOperationException("A trigger call is already active.");
+        if (caller is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(caller));
+        if (sourceAddress < 0 || sourceAddress >= _events.InstructionCount) throw new ArgumentOutOfRangeException(nameof(sourceAddress));
+        if (sourceRequestId == Guid.Empty) throw new ArgumentException("A source request ID must be nonempty.", nameof(sourceRequestId));
+        int resolvedCaller = caller == 65535 ? _lastCaller : caller;
+        if (sourceAddress == 0)
+        {
+            CallId = Guid.NewGuid();
+            StartedEntry = null;
+            SourceRequestId = sourceRequestId;
+            ScriptSuccess = true;
+            Caller = resolvedCaller;
+            _lastCaller = Caller;
+            ReturnEntry = _address = 0;
+            Context = Context with { DelayMilliseconds = 24 };
+            Complete();
+            return;
+        }
+        var requirements = new EntryRequirementsCollector();
+        ValidateCapabilityClosure(sourceAddress, TriggerScriptContext.Event, requirements, resolvedCaller);
+        SeedBattleHookSlots(requirements);
+        CallId = Guid.NewGuid();
+        StartedEntry = null;
+        SourceRequestId = sourceRequestId;
+        ScriptSuccess = true;
+        Caller = resolvedCaller;
+        _lastCaller = Caller;
+        ReturnEntry = _address = sourceAddress;
+        Context = Context with { DelayMilliseconds = 24 };
+        Continue();
+    }
+
+    private void SeedBattleHookSlots(EntryRequirementsCollector requirements)
+    {
+        // Only a fully validated, structurally reached battle may initialize its Name-owned slots.
+        // Query/construction/no-battle calls never enter this write path; a stored zero stays zero.
+        if (_world is not null && _battleContent is not null && requirements.Teams.Count != 0)
+        {
+            foreach (var player in _battleContent.Players)
+            {
+                if (player.NameObjectId is not int nameObjectId) continue;
+                if (!_world.ObjectScripts.TryGetValue((nameObjectId, 0), out _))
+                    _world.SetObjectScript(nameObjectId, player.FriendDeathScript, 0);
+                if (!_world.ObjectScripts.TryGetValue((nameObjectId, 1), out _))
+                    _world.SetObjectScript(nameObjectId, player.DyingScript, 1);
+            }
+        }
+    }
+
     private TriggerEventEntry ValidateSelectedStart(string fileId, string entryId, int caller,
         EntryRequirementsCollector? requirements = null)
     {
@@ -337,19 +398,7 @@ public sealed class TriggerScriptSession
     {
         var requirements = new EntryRequirementsCollector();
         var entry = ValidateSelectedStart(fileId, entryId, caller, requirements);
-        // Only a fully validated, structurally reached battle may initialize its Name-owned slots.
-        // Query/construction/no-battle calls never enter this write path; a stored zero stays zero.
-        if (_world is not null && _battleContent is not null && requirements.Teams.Count != 0)
-        {
-            foreach (var player in _battleContent.Players)
-            {
-                if (player.NameObjectId is not int nameObjectId) continue;
-                if (!_world.ObjectScripts.TryGetValue((nameObjectId, 0), out _))
-                    _world.SetObjectScript(nameObjectId, player.FriendDeathScript, 0);
-                if (!_world.ObjectScripts.TryGetValue((nameObjectId, 1), out _))
-                    _world.SetObjectScript(nameObjectId, player.DyingScript, 1);
-            }
-        }
+        SeedBattleHookSlots(requirements);
         CallId = Guid.NewGuid();
         StartedEntry = entry;
         SourceRequestId = sourceRequestId;
@@ -445,6 +494,18 @@ public sealed class TriggerScriptSession
         return true;
     }
 
+    /// <summary>Receipts the host's PAL_ConfirmMenu (0x000A) result: confirmed=true advances to
+    /// YesAddress (next), confirmed=false jumps to NoAddress (operand[0]).</summary>
+    public bool AcknowledgeConfirm(Guid requestId, bool confirmed)
+    {
+        if (Phase != TriggerScriptPhase.WaitingForConfirm || PendingConfirm is not { } request || request.Id != requestId)
+            return false;
+        _address = confirmed ? request.YesAddress : request.NoAddress;
+        PendingConfirm = null;
+        Continue();
+        return true;
+    }
+
     /// <summary>Runs the paused battle's role-hook script with the formal caller semantics (the dying
     /// member's role, or the coverer's role for a friend death). The outer call stays parked on its
     /// startBattle command; preflight covers every random branch before any side effect.</summary>
@@ -504,9 +565,9 @@ public sealed class TriggerScriptSession
             equipmentState: EquipmentState,
             hasRemovalOwners: InventoryLiveState is not null && EquipmentState is not null && _roleLiveState is not null && PartyPoisons is not null,
             removalPartyMatchesWorld: _world is null || PartyPoisons is not null && PartyPoisons.PartyRoleIds.SequenceEqual(_world.PartyRoles),
-            world: _world, caller: caller);
+            world: _world, caller: caller, hasRandom: _battleRandom is not null || _battleContent is not null);
 
-    private sealed class EntryRequirementsCollector
+    internal sealed class EntryRequirementsCollector
     {
         internal readonly List<TriggerDisplayRequirement> Displays = new();
         internal readonly HashSet<int> Portraits = new();
@@ -525,15 +586,16 @@ public sealed class TriggerScriptSession
     private readonly record struct WalkState(int Address, TriggerScriptContext Context, int? Caller, int? Last,
         WalkFrame? Frames, int? EndSlot);
 
-    private static void ValidateCapabilityClosure(TriggerEventCollection events, DialogueLanguagePackage language,
+    internal static void ValidateCapabilityClosure(TriggerEventCollection events, DialogueLanguagePackage language,
         TriggerBattleContent? battleContent, IReadOnlyDictionary<int, BattleRoleSnapshot>? battleRoles, int color, int address,
         EntryRequirementsCollector? requirements = null, TriggerScriptContext context = TriggerScriptContext.Event,
         bool rejectMappedBattlesWithoutWorld = false, bool validateNameMappings = false,
         IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? currentObjectScripts = null,
         bool rejectObjectScriptWithoutWorld = false, bool hasCashOwner = false, bool hasInventoryOwner = false,
         BattleEquipmentState? equipmentState = null, bool hasRemovalOwners = false, bool removalPartyMatchesWorld = true,
-        DynamicEventWorld? world = null, int? caller = null)
+        DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false)
     {
+        bool rngAvailable = hasRandom || battleContent is not null;
         // The walk models both words a recursive invocation carries: wEventObjectID (the current
         // caller, which owns idle counters) and wLastEventObject (script.c 3163-3182). A 0x0004
         // operand 0xFFFF resolves the callee from the last event object, and a return restores only
@@ -765,11 +827,26 @@ public sealed class TriggerScriptSession
                 if (command.LossAddress is { } lossTarget) postBattleContinuations.Enqueue((lossTarget, item.Caller, item.Frames, null));
                 if (command.FleeAddress is { } fleeTarget) postBattleContinuations.Enqueue((fleeTarget, item.Caller, item.Frames, null));
             }
-            else if (command.Op == "randomJump" && battleContent is not null)
+            else if (command.Op == "confirmNoJump")
+            {
+                // script.c 0x000A: both Yes (next) and No (operand[0]) branches are reachable.
+                pending.Push(item with { Address = Next(command) });
+                pending.Push(item with { Address = command.TargetAddress!.Value });
+            }
+            else if (command.Op == "randomJump" && rngAvailable)
             {
                 // script.c 3301: both the rate-miss successor and the jump target are real branches.
                 pending.Push(item with { Address = Next(command) });
                 pending.Push(item with { Address = command.TargetAddress!.Value });
+            }
+            else if (command.Op == "randomBranch" && rngAvailable)
+            {
+                // script.c 0x00A2: jumps to addr + 1 + RandomLong(0, count - 1), covering all count successors.
+                int branchCount = Math.Max(1, command.Frames);
+                if (command.Position.SourceAddress + branchCount >= events.InstructionCount)
+                    throw new InvalidDataException($"{command.Position}: randomBranch count {command.Frames} exceeds instructionCount {events.InstructionCount}.");
+                for (int offset = 1; offset <= branchCount; offset++)
+                    pending.Push(item with { Address = command.Position.SourceAddress + offset });
             }
             else if (command.Op is "changeCash" or "itemShortageJump")
             {
@@ -785,7 +862,7 @@ public sealed class TriggerScriptSession
                 pending.Push(item with { Address = Next(command) });
                 if (command.TargetAddress is int shortage) pending.Push(item with { Address = shortage });
             }
-            else if (command.Op is "setMusic" or "fadeToRed" or "halveCash" or "addItem")
+            else if (command.Op is "setMusic" or "fadeToRed" or "halveCash" or "addItem" or "waitForAnyKey" or "delay")
             {
                 pending.Push(item with { Address = Next(command) });
             }
@@ -845,7 +922,7 @@ public sealed class TriggerScriptSession
                 requirements?.Displays.Add(new(content.Block, content.References));
                 pending.Push(item with { Address = address });
             }
-            else if (command.Op == "setDialog" && command.Box is "upper" or "lower" or "centerWindow" or "center" && command.RngWord == 0)
+            else if (command.Op == "setDialog" && (command.Box == "centerWindow" || (command.Box is "upper" or "lower" or "center" && command.RngWord == 0)))
             {
                 if (command.PortraitId != 0) requirements?.Portraits.Add(command.PortraitId);
                 pending.Push(item with { Address = Next(command) });
@@ -1038,6 +1115,11 @@ public sealed class TriggerScriptSession
                     _address = Next(command);
                     PublishReturn(_address);
                     break;
+                case "confirmNoJump":
+                    // script.c 0x000A: suspend for host PAL_ConfirmMenu; Yes advances, No jumps.
+                    PendingConfirm = new TriggerConfirmRequest(Guid.NewGuid(), command.Position, Next(command), command.TargetAddress!.Value);
+                    Phase = TriggerScriptPhase.WaitingForConfirm;
+                    return;
                 case "setDialog" when command.Box is "upper" or "lower" && command.RngWord == 0:
                     Context = Context with { Box = command.Box, PortraitId = command.PortraitId, Color = command.Color == 0 ? Context.Color : command.Color };
                     _address = Next(command);
@@ -1083,46 +1165,11 @@ public sealed class TriggerScriptSession
                         Next(command), command.LossAddress, command.FleeAddress, lifecycle);
                     Phase = TriggerScriptPhase.WaitingForBattle;
                     return;
-                case "addItem" when InventoryLiveState is not null:
-                    // script.c 0x001F ignores even a shortage/full return; no equipment fallback.
-                    InventoryLiveState.AddItem(command.ObjectId, command.Amount);
-                    _address = Next(command);
-                    break;
                 case "removeItem" when InventoryLiveState is not null && EquipmentState is not null && _roleLiveState is not null && PartyPoisons is not null:
                     // script.c 0x0020 does not write ScriptSuccess, even after allowed partial removal.
                     _address = EquipmentState.TryRemoveItem(command.ObjectId, command.Amount, command.TargetAddress is null,
                         InventoryLiveState, _roleLiveState, PartyPoisons) ? Next(command) : command.TargetAddress!.Value;
                     break;
-                case "itemShortageJump" when InventoryLiveState is not null:
-                    // script.c 0x0058 compares inventory-only quantity to the literal signed count.
-                    _address = InventoryLiveState.GetAmount(command.ObjectId) < command.Amount
-                        ? command.TargetAddress!.Value : Next(command);
-                    break;
-                case "changeCash" when CashLiveState is not null:
-                    // script.c 0x001E: shortage jumps without a debit or a ScriptSuccess write.
-                    _address = CashLiveState.TryChange(command.Amount) ? Next(command) : command.TargetAddress!.Value;
-                    break;
-                case "halveCash" when CashLiveState is not null:
-                    CashLiveState.Halve();
-                    _address = Next(command);
-                    break;
-                case "setMusic":
-                    Music = new(command.MusicId, command.MusicMode);
-                    _address = Next(command);
-                    break;
-                case "fadeToRed":
-                    FadedToRed = true;
-                    _address = Next(command);
-                    break;
-                case "requestReload":
-                    // #228: the completed failure story parks here (script.c 0x004E: the
-                    // PAL_FadeOut(1)/PAL_ReloadInNextTick pair); the host registers the request
-                    // and reloads the current recovery slot through the #227 chain at the next
-                    // production boundary. The parked call itself is never acknowledged — a
-                    // completed reload retires it together with its whole old session.
-                    PendingLostReload = new(command.Position, _lostBattleContext?.EnemyTeamId, _lostBattleContext?.IsBoss ?? false);
-                    Phase = TriggerScriptPhase.WaitingForLostReload;
-                    return;
                 case "showDialog":
                     var content = ReadDisplay(ref _address);
                     var display = new DialogueDisplaySession(content.Block, Context.Color, 0, Context.DelayMilliseconds);
@@ -1135,113 +1182,6 @@ public sealed class TriggerScriptSession
                     CurrentPosition = _events.CommandAt(_address).Position;
                     Phase = TriggerScriptPhase.WaitingForDisplay;
                     return;
-                case "walkStep" when _world is not null:
-                    // script.c 0x000B-0x000E: caller direction + one speed-2 step (scene.c PAL_NPCWalkOneStep).
-                    _world.WalkOneStep(Caller, command.Direction, 2);
-                    _address = Next(command);
-                    break;
-                case "face" when _world is not null:
-                    // script.c 0x000F: caller direction/gesture; 0xFFFF keeps the current word.
-                    _world.SetFacing(Caller, command.Direction, command.Frame);
-                    _address = Next(command);
-                    break;
-                case "setState" when _world is not null:
-                    // script.c 0x0049: operand 0/0xFFFF selects the caller, otherwise that object ID.
-                    if (command.EventObjectId != 0) _world.SetObjectState(command.EventObjectId == 0xffff ? Caller : command.EventObjectId, command.State, command.Position);
-                    _address = Next(command);
-                    break;
-                case "hide" when _world is not null:
-                    // script.c 0x0052: caller's state *= -1 and vanish time = frames (0 -> 800).
-                    _world.HideObject(Caller, command.Frames == 0 ? 800 : command.Frames);
-                    _address = Next(command);
-                    break;
-                case "setTriggerMode" when _world is not null:
-                    // script.c 0x0040: nonzero operand0 selects the target object.
-                    if (command.EventObjectId != 0) _world.SetTriggerMode(command.EventObjectId == 0xffff ? Caller : command.EventObjectId, command.TriggerModeWord, command.Position);
-                    _address = Next(command);
-                    break;
-                case "setSceneScripts" when _world is not null:
-                    _world.SetSceneScripts(command.SceneId, command.OnEnter, command.OnTeleport);
-                    _address = Next(command);
-                    break;
-                case "setObjectScript" when _world is not null:
-                    _world.SetObjectScript(command.ObjectId, command.Value, command.SlotIndex);
-                    _address = Next(command);
-                    break;
-                case "setPartyPos" when _world is not null:
-                    _world.SetPartyPosition(command.TileX, command.TileY, command.Layer);
-                    _address = Next(command);
-                    break;
-                case "setPartyFacing" when _world is not null:
-                    _world.SetPartyFacing(command.Direction, command.Frame, command.MemberIndex);
-                    _address = Next(command);
-                    break;
-                case "setObjectPosition" when _world is not null:
-                    // script.c 0x0013: operand 0/0xFFFF selects the caller, otherwise that object.
-                    _world.SetObjectPosition(command.EventObjectId is 0 or 0xffff ? Caller : command.EventObjectId,
-                        command.TileX, command.TileY, command.Position);
-                    _address = Next(command);
-                    break;
-                case "setObjectGesture" when _world is not null:
-                    // script.c 0x0014: the caller's frame word, direction forced south.
-                    _world.SetGesture(Caller, command.Frame);
-                    _address = Next(command);
-                    break;
-                case "setTriggerEntry" when _world is not null:
-                    // script.c 0x0025: skip when operand0 selects nothing.
-                    if (command.EventObjectId != 0)
-                        _world.SetObjectEntry(command.EventObjectId == 0xffff ? Caller : command.EventObjectId, command.Value, true, command.Position);
-                    _address = Next(command);
-                    break;
-                case "setAutoEntry" when _world is not null:
-                    // script.c 0x0024: same selection rule as the trigger entry write.
-                    if (command.EventObjectId != 0)
-                        _world.SetObjectEntry(command.EventObjectId == 0xffff ? Caller : command.EventObjectId, command.Value, false, command.Position);
-                    _address = Next(command);
-                    break;
-                case "setBattlefield" when _world is not null:
-                    // script.c 0x004A: wNumBattleField word.
-                    _world.SetBattlefield(command.Frames);
-                    _address = Next(command);
-                    break;
-                case "fadeOut" when _world is not null:
-                    // script.c 0x0050: fade out at the delay step unit (0 -> 1); the host fades back in after.
-                    PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "fadeOut",
-                        command.FadeOutDelay == 0 ? 1 : command.FadeOutDelay);
-                    _address = Next(command);
-                    Phase = TriggerScriptPhase.WaitingForTransition;
-                    return;
-                case "setParty" when _world is not null:
-                    // script.c 0x0075: operand+1 role words; the world keeps role0 when all empty.
-                    _world.SetParty(command.Role0, command.Role1, command.Role2);
-                    _address = Next(command);
-                    break;
-                case "setStateRange" when _world is not null:
-                    // script.c 0x009A: the same signed state for a contiguous object-ID range.
-                    _world.SetStateRange(command.EventObjectId, command.ToEventObjectId, command.State, command.Position);
-                    _address = Next(command);
-                    break;
-                case "changeHpMp" when _world is not null:
-                    // script.c 0x001D: only single-target failure clears the flag; the party
-                    // branch ignores PAL_IncreaseHPMP's result, preserving any earlier failure.
-                    bool changed = _world.ChangeHpMp(command.Scope, Caller, command.Amount, command.Position);
-                    if (command.Scope == 0 && !changed) ScriptSuccess = false;
-                    _address = Next(command);
-                    break;
-                case "revivePlayer" when _world is not null:
-                    // script.c 0x0022: dead roles return with maxHP * tenths / 10.
-                    _world.RevivePlayer(command.Scope, Caller, command.Amount, command.Position);
-                    _address = Next(command);
-                    break;
-                case "noop":
-                    // script.c 0x0078: the reference executes nothing for this opcode.
-                    _address = Next(command);
-                    break;
-                case "markFailed":
-                    // script.c 0x0041: g_fScriptSuccess = FALSE; carried by the completion receipt.
-                    ScriptSuccess = false;
-                    _address = Next(command);
-                    break;
                 case "waitUpdate" when _world is not null:
                     // script.c 0x0009: the real scene update advances once per due tick while the
                     // call parks; the world's update owner is the single advancing authority.
@@ -1250,22 +1190,10 @@ public sealed class TriggerScriptSession
                     _address = Next(command); // resume after the wait when its frames complete
                     Phase = TriggerScriptPhase.WaitingForSceneWait;
                     return;
-                case "walkTo" when _world is not null:
-                    // script.c 0x0010: counted movement to the tile; update-driven, no teleport.
-                    PendingMovement = new TriggerMovementRequest(Guid.NewGuid(), command.Position, Caller,
-                        command.TileX * 32 + command.Layer * 16, command.TileY * 16 + command.Layer * 8, Next(command));
-                    Phase = TriggerScriptPhase.WaitingForMovement;
-                    return;
                 case "redraw" when _world is not null:
                     // script.c 0x0005: redraw + delay 60ms units (0 -> 1); the world stays frozen.
                     PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "redraw",
                         (command.Frames == 0 ? 1 : command.Frames) * 60);
-                    _address = Next(command);
-                    Phase = TriggerScriptPhase.WaitingForTransition;
-                    return;
-                case "fadeScene" when _world is not null:
-                    // script.c 0x0073: backup screen, rebuild the scene, cross-fade at the speed word.
-                    PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "fadeScene", command.FadeSpeed);
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForTransition;
                     return;
@@ -1284,7 +1212,45 @@ public sealed class TriggerScriptSession
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForShop;
                     return;
-                default: throw new InvalidDataException($"{command.Position}: unsupported trigger command/context '{command.Op}'.");
+                default:
+                {
+                    var ctx = new SharedExecutionContext
+                    {
+                        IsTrigger = true,
+                        Caller = Caller,
+                        World = _world,
+                        CashLiveState = CashLiveState,
+                        InventoryLiveState = InventoryLiveState,
+                        Random = _battleRandom,
+                        SetMusic = music => Music = music,
+                        SetFadedToRed = () => FadedToRed = true,
+                        MarkFailed = () => ScriptSuccess = false,
+                        LostBattleContext = _lostBattleContext
+                    };
+                    if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
+                        throw new InvalidDataException($"{command.Position}: unsupported trigger command/context '{command.Op}'.");
+                    if (outcome.LostReload is { } reload)
+                    {
+                        PendingLostReload = reload;
+                        Phase = TriggerScriptPhase.WaitingForLostReload;
+                        return;
+                    }
+                    if (outcome.Transition is { } transition)
+                    {
+                        PendingTransition = transition;
+                        _address = outcome.NextAddress;
+                        Phase = TriggerScriptPhase.WaitingForTransition;
+                        return;
+                    }
+                    if (outcome.Movement is { } movement)
+                    {
+                        PendingMovement = movement;
+                        Phase = TriggerScriptPhase.WaitingForMovement;
+                        return;
+                    }
+                    _address = outcome.NextAddress;
+                    break;
+                }
             }
         }
     }
@@ -1410,6 +1376,8 @@ public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position,
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
 /// row (StoreId = lprgStore index), otherwise PAL_SellMenu over the player's bag (StoreId 0).</summary>
 public sealed record TriggerShopRequest(Guid Id, TriggerPosition Position, bool IsBuy, int StoreId);
+/// <summary>The parked 0x000A yes/no confirmation menu (script.c PAL_ConfirmMenu).</summary>
+public sealed record TriggerConfirmRequest(Guid Id, TriggerPosition Position, int YesAddress, int NoAddress);
 public sealed record TriggerMessageReference(TriggerPosition Position, int StartMessageId, int Span);
 public sealed record TriggerDialogueRequest(Guid Id, TriggerDialogueContext Context, IReadOnlyList<TriggerMessageReference> MessageReferences,
     DialogueMessageBlock Content, DialogueDisplaySession Display);

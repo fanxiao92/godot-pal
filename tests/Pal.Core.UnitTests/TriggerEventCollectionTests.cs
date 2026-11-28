@@ -120,8 +120,8 @@ public class TriggerEventCollectionTests
     }
 
     [Theory]
-    [InlineData(0x0004, "call", 0)]
-    [InlineData(0x0004, "call", 1)]
+    [InlineData(0x0008, "advanceEntry", 0)]
+    [InlineData(0x0008, "advanceEntry", 1)]
     [InlineData(0x003C, "setDialog", 0)]
     [InlineData(0x003C, "setDialog", 1)]
     public void Complete_named_auto_closure_rejects_both_cross_file_branches_before_construction_or_updates(
@@ -173,7 +173,6 @@ public class TriggerEventCollectionTests
 
     // Literal modern fields from events-schema and fixed script.c, not DecodeCommand/profile output.
     [Theory]
-    [InlineData(0x000A, "{\"op\":\"confirmNoJump\",\"to\":\"shared#L0000\"}")]
     [InlineData(0x0011, "{\"op\":\"walkToSlow\",\"x\":65535,\"y\":0,\"h\":65535}")]
     [InlineData(0x0012, "{\"op\":\"setObjectPositionRelativeToParty\",\"eventObjectId\":65535,\"xOffset\":65408,\"yOffset\":56}")]
     [InlineData(0x0016, "{\"op\":\"setObjectFacing\",\"eventObjectId\":0,\"direction\":4,\"frame\":27}")]
@@ -253,7 +252,6 @@ public class TriggerEventCollectionTests
     [InlineData(0x0047, "{\"op\":\"playSound\",\"soundId\":65535}")]
     [InlineData(0x004B, "{\"op\":\"nullifyObject\"}")]
     [InlineData(0x004C, "{\"op\":\"chasePlayer\",\"chaseRange\":0,\"speed\":0,\"floating\":65535}")]
-    [InlineData(0x004D, "{\"op\":\"waitForAnyKey\"}")]
     [InlineData(0x0051, "{\"op\":\"fadeIn\",\"delay\":65535}")]
     [InlineData(0x0051, "{\"op\":\"fadeIn\",\"delay\":0}")]
     [InlineData(0x0053, "{\"op\":\"useDayPalette\"}")]
@@ -379,7 +377,6 @@ public class TriggerEventCollectionTests
     [InlineData(0x0082, "{\"op\":\"walkToFastest\",\"x\":65535,\"y\":0,\"h\":65535}")]
     [InlineData(0x0083, "{\"op\":\"objectOutOfZoneJump\",\"eventObjectId\":0,\"zoneUnits\":65535,\"to\":\"L0004\"}")]
     [InlineData(0x0084, "{\"op\":\"placeUsedItem\",\"eventObjectId\":65535,\"state\":-32768,\"to\":\"shared#L0000\"}")]
-    [InlineData(0x0085, "{\"op\":\"delay\",\"delayUnits\":65535}")]
     [InlineData(0x0086, "{\"op\":\"itemNotEquippedJump\",\"itemId\":65535,\"count\":0,\"to\":\"L0004\"}")]
     [InlineData(0x0086, "{\"op\":\"itemNotEquippedJump\",\"itemId\":0,\"count\":65535,\"to\":\"shared#L0000\"}")]
     [InlineData(0x0087, "{\"op\":\"animateObject\",\"eventObjectId\":0}")]
@@ -529,8 +526,6 @@ public class TriggerEventCollectionTests
     [Theory]
     [InlineData(0x00A0, "{\"op\":\"quitGame\"}")]
     [InlineData(0x00A1, "{\"op\":\"gatherParty\"}")]
-    [InlineData(0x00A2, "{\"op\":\"randomBranch\",\"count\":65535}")]
-    [InlineData(0x00A2, "{\"op\":\"randomBranch\",\"count\":0}")]
     [InlineData(0x00A3, "{\"op\":\"playCdMusic\",\"track\":-1,\"musicId\":65535}")]
     [InlineData(0x00A4, "{\"op\":\"scrollFbp\",\"fbpId\":65535,\"speed\":0}")]
     [InlineData(0x00A5, "{\"op\":\"showFbpWithEffectSprite\",\"fbpId\":0,\"effectSprite\":65535,\"fade\":65535}")]
@@ -576,14 +571,25 @@ public class TriggerEventCollectionTests
         autoFixture.Commands[16] = autoCommand;
         var autoEvents = autoFixture.Load();
         var rules = autoFixture.Rules();
-        var autoError = Assert.Throws<InvalidDataException>(() => new DynamicEventSession(rules,
-            DynamicEventSessionTests.DynamicFixture.Leader(), autoEvents, TriggerScriptSessionTests.Language(),
-            autoEvents.GetEntry("scene", "npc"), 1, 0, 0));
-        // The auto executor still does not consume advanceEntry in either mapping.
-        Assert.Contains("unsupported auto-script command 'advanceEntry'", autoError.Message);
-        Assert.Contains("@0010", autoError.Message);
-        Assert.Equal(352, rules.Objects.Single(o => o.Id == 6).X);
-        Assert.Equal(15, rules.Objects.Single(o => o.Id == 6).AutoEntry);
+        if (opcode == 0x0008)
+        {
+            var autoError = Assert.Throws<InvalidDataException>(() => new DynamicEventSession(rules,
+                DynamicEventSessionTests.DynamicFixture.Leader(), autoEvents, TriggerScriptSessionTests.Language(),
+                autoEvents.GetEntry("scene", "npc"), 1, 0, 0));
+            // 0x0008 belongs to the trigger switch and is rejected by auto.
+            Assert.Contains("unsupported auto-script command 'advanceEntry'", autoError.Message);
+            Assert.Contains("@0010", autoError.Message);
+            Assert.Equal(352, rules.Objects.Single(o => o.Id == 6).X);
+            Assert.Equal(15, rules.Objects.Single(o => o.Id == 6).AutoEntry);
+        }
+        else
+        {
+            // M8-2 (#286): 0x00A7 belongs to the auto switch and is accepted by DynamicEventSession.
+            var autoSession = new DynamicEventSession(rules,
+                DynamicEventSessionTests.DynamicFixture.Leader(), autoEvents, TriggerScriptSessionTests.Language(),
+                autoEvents.GetEntry("scene", "npc"), 1, 0, 0);
+            Assert.NotNull(autoSession);
+        }
     }
 
     [Theory]

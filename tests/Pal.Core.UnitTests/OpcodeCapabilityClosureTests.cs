@@ -1,7 +1,8 @@
-using System.Text.Json.Nodes;
+using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
+using Pal.Core.State;
 using Pal.Core.Tests;
 using Xunit;
 
@@ -9,6 +10,12 @@ namespace Pal.Core.UnitTests;
 
 public sealed class OpcodeCapabilityClosureTests
 {
+    private sealed class FixedRandom : IBattleRandom
+    {
+        public int NextInclusive(int from, int to) => from;
+        public float NextInclusive(float from, float to) => from;
+    }
+
     private static DialogueLanguagePackage MinimalLanguage() =>
         new("en", [new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A")])]);
 
@@ -52,7 +59,8 @@ public sealed class OpcodeCapabilityClosureTests
             ]);
         var leader = DynamicEventSessionTests.DynamicFixture.Leader();
         var entry = events.GetEntry("shared", "testEntry");
-        return new DynamicEventSession(rules, leader, events, MinimalLanguage(), entry, 1, 0, 0);
+        return new DynamicEventSession(rules, leader, events, MinimalLanguage(), entry, 1, 0, 0,
+            random: new FixedRandom(), cashLiveState: new CashLiveState(100), inventoryLiveState: new InventoryLiveState([]));
     }
 
     [Fact]
@@ -65,6 +73,8 @@ public sealed class OpcodeCapabilityClosureTests
             [0x0001] = """{"label":"L0001","op":"end","mode":"advance","next":"L0002","source":{"index":1,"opcode":1,"operands":[0,0,0]}}""",
             [0x0002] = """{"label":"L0001","op":"end","mode":"redirect","to":"L0002","limit":0,"next":"L0002","source":{"index":1,"opcode":2,"operands":[2,0,0]}}""",
             [0x0003] = """{"label":"L0001","op":"goto","to":"L0002","limit":0,"next":"L0002","source":{"index":1,"opcode":3,"operands":[2,0,0]}}""",
+            [0x0004] = """{"label":"L0001","op":"call","to":"L0002","eventObjectId":0,"next":"L0002","source":{"index":1,"opcode":4,"operands":[2,0,0]}}""",
+            [0x0006] = """{"label":"L0001","op":"randomJump","rate":50,"to":"L0002","next":"L0002","source":{"index":1,"opcode":6,"operands":[50,2,0]}}""",
             [0x0009] = """{"label":"L0001","op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":0,"next":"L0002","source":{"index":1,"opcode":9,"operands":[1,0,0]}}""",
             [0x000B] = """{"label":"L0001","op":"walkStep","direction":0,"next":"L0002","source":{"index":1,"opcode":11,"operands":[0,0,0]}}""",
             [0x000C] = """{"label":"L0001","op":"walkStep","direction":1,"next":"L0002","source":{"index":1,"opcode":12,"operands":[0,0,0]}}""",
@@ -72,8 +82,38 @@ public sealed class OpcodeCapabilityClosureTests
             [0x000E] = """{"label":"L0001","op":"walkStep","direction":3,"next":"L0002","source":{"index":1,"opcode":14,"operands":[0,0,0]}}""",
             [0x000F] = """{"label":"L0001","op":"face","direction":0,"frame":0,"next":"L0002","source":{"index":1,"opcode":15,"operands":[0,0,0]}}""",
             [0x0010] = """{"label":"L0001","op":"walkTo","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":16,"operands":[5,5,0]}}""",
+            [0x0013] = """{"label":"L0001","op":"setObjectPosition","eventObjectId":0,"x":10,"y":10,"next":"L0002","source":{"index":1,"opcode":19,"operands":[0,10,10]}}""",
+            [0x0014] = """{"label":"L0001","op":"setObjectGesture","frame":0,"next":"L0002","source":{"index":1,"opcode":20,"operands":[0,0,0]}}""",
+            [0x0015] = """{"label":"L0001","op":"setPartyFacing","direction":0,"gesture":0,"memberIndex":0,"next":"L0002","source":{"index":1,"opcode":21,"operands":[0,0,0]}}""",
+            [0x001D] = """{"label":"L0001","op":"changeHpMp","scope":0,"amount":10,"next":"L0002","source":{"index":1,"opcode":29,"operands":[0,10,0]}}""",
+            [0x001E] = """{"label":"L0001","op":"changeCash","amount":10,"to":"L0002","next":"L0002","source":{"index":1,"opcode":30,"operands":[10,2,0]}}""",
+            [0x001F] = """{"label":"L0001","op":"addItem","itemId":1,"count":1,"next":"L0002","source":{"index":1,"opcode":31,"operands":[1,1,0]}}""",
+            [0x0022] = """{"label":"L0001","op":"revivePlayer","scope":0,"healthTenths":5,"next":"L0002","source":{"index":1,"opcode":34,"operands":[0,5,0]}}""",
+            [0x0024] = """{"label":"L0001","op":"setAutoEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":36,"operands":[0,0,0]}}""",
+            [0x0025] = """{"label":"L0001","op":"setTriggerEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":37,"operands":[0,0,0]}}""",
+            [0x0040] = """{"label":"L0001","op":"setTriggerMode","eventObjectId":0,"mode":1,"next":"L0002","source":{"index":1,"opcode":64,"operands":[0,1,0]}}""",
+            [0x0041] = """{"label":"L0001","op":"markFailed","next":"L0002","source":{"index":1,"opcode":65,"operands":[0,0,0]}}""",
+            [0x0043] = """{"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}}""",
+            [0x0046] = """{"label":"L0001","op":"setPartyPos","x":5,"y":5,"h":0,"next":"L0002","source":{"index":1,"opcode":70,"operands":[5,5,0]}}""",
             [0x0049] = """{"label":"L0001","op":"setState","eventObjectId":0,"state":1,"next":"L0002","source":{"index":1,"opcode":73,"operands":[0,1,0]}}""",
-            [0x0052] = """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}"""
+            [0x004A] = """{"label":"L0001","op":"setBattlefield","battlefieldId":1,"next":"L0002","source":{"index":1,"opcode":74,"operands":[1,0,0]}}""",
+            [0x004D] = """{"label":"L0001","op":"waitForAnyKey","next":"L0002","source":{"index":1,"opcode":77,"operands":[0,0,0]}}""",
+            [0x004E] = """{"label":"L0001","op":"requestReload","next":"L0002","source":{"index":1,"opcode":78,"operands":[0,0,0]}}""",
+            [0x004F] = """{"label":"L0001","op":"fadeToRed","next":"L0002","source":{"index":1,"opcode":79,"operands":[0,0,0]}}""",
+            [0x0050] = """{"label":"L0001","op":"fadeOut","delay":1,"next":"L0002","source":{"index":1,"opcode":80,"operands":[1,0,0]}}""",
+            [0x0052] = """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}""",
+            [0x0058] = """{"label":"L0001","op":"itemShortageJump","itemId":1,"count":1,"to":"L0002","next":"L0002","source":{"index":1,"opcode":88,"operands":[1,1,2]}}""",
+            [0x006D] = """{"label":"L0001","op":"setSceneScripts","sceneId":1,"onEnter":0,"onTeleport":0,"next":"L0002","source":{"index":1,"opcode":109,"operands":[1,0,0]}}""",
+            [0x0073] = """{"label":"L0001","op":"fadeScene","speed":1,"next":"L0002","source":{"index":1,"opcode":115,"operands":[1,0,0]}}""",
+            [0x0075] = """{"label":"L0001","op":"setParty","roleId0":1,"roleId1":0,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,0,0]}}""",
+            [0x0078] = """{"label":"L0001","op":"noop","next":"L0002","source":{"index":1,"opcode":120,"operands":[0,0,0]}}""",
+            [0x0085] = """{"label":"L0001","op":"delay","delayUnits":1,"next":"L0002","source":{"index":1,"opcode":133,"operands":[1,0,0]}}""",
+            [0x008F] = """{"label":"L0001","op":"halveCash","next":"L0002","source":{"index":1,"opcode":143,"operands":[0,0,0]}}""",
+            [0x0090] = """{"label":"L0001","op":"setObjectScript","objectId":1,"value":0,"slotIndex":0,"next":"L0002","source":{"index":1,"opcode":144,"operands":[1,0,0]}}""",
+            [0x009A] = """{"label":"L0001","op":"setStateRange","fromEventObjectId":5,"toEventObjectId":5,"state":1,"next":"L0002","source":{"index":1,"opcode":154,"operands":[5,5,1]}}""",
+            [0x00A2] = """{"label":"L0001","op":"randomBranch","count":1,"next":"L0002","source":{"index":1,"opcode":162,"operands":[1,0,0]}}""",
+            [0x00A7] = """{"label":"L0001","op":"advanceEntry","next":"L0002","source":{"index":1,"opcode":167,"operands":[0,0,0]}}""",
+            [0xFFFF] = """{"label":"L0001","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[61,0,0]}}"""
         };
 
         Assert.Equal(DynamicEventSession.SupportedOpcodes.Keys.Order().ToArray(), autoSamples.Keys.Order().ToArray());
@@ -85,21 +125,20 @@ public sealed class OpcodeCapabilityClosureTests
             Assert.Equal(code, DynamicEventSession.SupportedOpcodes[code].Opcode);
         }
 
-        // 2. Non-auto commands MUST be rejected by real ValidateAutoClosure.
+        // 2. TriggerSwitchOnly and unimplemented commands MUST be rejected by real ValidateAutoClosure.
         string[] rejectedInAuto =
         [
-            """{"label":"L0001","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[61,0,0]}}""",
-            """{"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}}""",
-            """{"label":"L0001","op":"noop","next":"L0002","source":{"index":1,"opcode":120,"operands":[0,0,0]}}""",
-            """{"label":"L0001","op":"markFailed","next":"L0002","source":{"index":1,"opcode":65,"operands":[0,0,0]}}""",
-            """{"label":"L0001","op":"fadeToRed","next":"L0002","source":{"index":1,"opcode":79,"operands":[0,0,0]}}""",
-            """{"label":"L0001","op":"requestReload","next":"L0002","source":{"index":1,"opcode":78,"operands":[0,0,0]}}"""
+            """{"label":"L0001","op":"advanceEntry","next":"L0002","source":{"index":1,"opcode":8,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"confirmNoJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":10,"operands":[2,0,0]}}""",
+            """{"label":"L0001","op":"redraw","delayUnits":1,"updateGestures":0,"next":"L0002","source":{"index":1,"opcode":5,"operands":[0,1,0]}}""",
+            """{"label":"L0001","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":0,"next":"L0002","source":{"index":1,"opcode":60,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"setPalette","paletteId":1,"next":"L0002","source":{"index":1,"opcode":139,"operands":[1,0,0]}}"""
         ];
         foreach (string cmdJson in rejectedInAuto)
         {
             var events = BuildSingleCommandCollection(cmdJson, isAutoEntry: true);
             var ex = Assert.Throws<InvalidDataException>(() => CreateAutoSession(events));
-            Assert.Contains("unsupported auto-script command", ex.Message);
+            Assert.Contains("auto", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -107,8 +146,13 @@ public sealed class OpcodeCapabilityClosureTests
     public void TriggerScriptSession_SupportedOpcodes_matches_real_ValidateCapabilityClosure_bidirectionally()
     {
         var supported = TriggerScriptSession.SupportedOpcodes;
-        Assert.Equal(54, supported.Count);
-        Assert.DoesNotContain(0x000A, supported.Keys);
+        Assert.Equal(58, supported.Count);
+        Assert.Contains(0x000A, supported.Keys);
+        Assert.Contains(0x004D, supported.Keys);
+        Assert.Contains(0x0085, supported.Keys);
+        Assert.Contains(0x00A2, supported.Keys);
+        Assert.DoesNotContain(0x00A7, supported.Keys);
+        Assert.Equal(OpcodeSupportLevel.Full, supported[0x003E].Level);
 
         foreach (var (code, cap) in supported)
         {
@@ -124,13 +168,18 @@ public sealed class OpcodeCapabilityClosureTests
             """{"label":"L0001","op":"goto","to":"L0002","limit":0,"next":"L0002","source":{"index":1,"opcode":3,"operands":[2,0,0]}}""",
             """{"label":"L0001","op":"call","to":"L0002","eventObjectId":0,"next":"L0002","source":{"index":1,"opcode":4,"operands":[2,0,0]}}""",
             """{"label":"L0001","op":"advanceEntry","next":"L0002","source":{"index":1,"opcode":8,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"confirmNoJump","to":"L0002","next":"L0002","source":{"index":1,"opcode":10,"operands":[2,0,0]}}""",
             """{"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}}""",
+            """{"label":"L0001","op":"waitForAnyKey","next":"L0002","source":{"index":1,"opcode":77,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"fadeToRed","next":"L0002","source":{"index":1,"opcode":79,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"requestReload","next":"L0002","source":{"index":1,"opcode":78,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"noop","next":"L0002","source":{"index":1,"opcode":120,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"delay","delayUnits":1,"next":"L0002","source":{"index":1,"opcode":133,"operands":[1,0,0]}}""",
+            """{"label":"L0001","op":"randomBranch","count":1,"next":"L0002","source":{"index":1,"opcode":162,"operands":[1,0,0]}}""",
             """{"label":"L0001","op":"markFailed","next":"L0002","source":{"index":1,"opcode":65,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[61,0,0]}}""",
             """{"label":"L0001","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":0,"next":"L0002","source":{"index":1,"opcode":60,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"setDialog","box":"centerWindow","color":0,"next":"L0002","source":{"index":1,"opcode":62,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"walkStep","direction":0,"next":"L0002","source":{"index":1,"opcode":11,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"setState","eventObjectId":0,"state":1,"next":"L0002","source":{"index":1,"opcode":73,"operands":[0,1,0]}}""",
             """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}"""
@@ -142,29 +191,35 @@ public sealed class OpcodeCapabilityClosureTests
             var events = BuildSingleCommandCollection(cmdJson);
             var world = new DynamicEventSession(baseFixture.Rules(), DynamicEventSessionTests.DynamicFixture.Leader(),
                 baseFixture.Load(), lang, baseFixture.Load().GetEntry("scene", "npc"), 1, 0, 0).World;
-            var session = new TriggerScriptSession(events, lang, world);
+            var session = new TriggerScriptSession(events, lang, world, random: new FixedRandom());
             session.Start("shared", "testEntry", 5);
             Assert.NotEqual(Guid.Empty, session.CallId);
         }
 
-        // 2. Verify real ValidateCapabilityClosure rejects an unsupported raw opcode before any state mutation.
+        // 2. Verify real ValidateCapabilityClosure rejects an unsupported raw opcode and 0x00A7 before any state mutation.
         var unsupportedRaw = BuildSingleCommandCollection(
             """{"label":"L0001","op":"raw","next":"L0002","source":{"index":1,"opcode":139,"operands":[0,0,0]}}""");
         var badSession = new TriggerScriptSession(unsupportedRaw, lang);
         var ex = Assert.Throws<InvalidDataException>(() => badSession.Start("shared", "testEntry", 5));
         Assert.Contains("unsupported", ex.Message, StringComparison.OrdinalIgnoreCase);
 
+        var autoOnlyA7 = BuildSingleCommandCollection(
+            """{"label":"L0001","op":"advanceEntry","next":"L0002","source":{"index":1,"opcode":167,"operands":[0,0,0]}}""");
+        var a7Session = new TriggerScriptSession(autoOnlyA7, lang);
+        Assert.Throws<InvalidDataException>(() => a7Session.Start("shared", "testEntry", 5));
+
         // 3. Verify exact verb set parity against SupportedOpcodes.
         var expectedVerbs = new HashSet<string>(StringComparer.Ordinal)
         {
             "end", "goto", "call", "redraw", "randomJump", "startBattle", "advanceEntry",
-            "waitUpdate", "walkStep", "face", "walkTo", "setObjectPosition", "setObjectGesture",
-            "setPartyFacing", "changeHp", "changeMp", "changeHpMp", "changeCash", "addItem",
-            "removeItem", "revivePlayer", "setAutoEntry", "setTriggerEntry", "showBuyMenu",
-            "showSellMenu", "boostStat", "setDialog", "setTriggerMode", "markFailed", "setMusic",
-            "setPartyPos", "setState", "setBattlefield", "requestReload", "fadeToRed", "fadeOut",
+            "waitUpdate", "confirmNoJump", "walkStep", "face", "walkTo", "setObjectPosition",
+            "setObjectGesture", "setPartyFacing", "changeHp", "changeMp", "changeHpMp",
+            "changeCash", "addItem", "removeItem", "revivePlayer", "setAutoEntry",
+            "setTriggerEntry", "showBuyMenu", "showSellMenu", "boostStat", "setDialog",
+            "setTriggerMode", "markFailed", "setMusic", "setPartyPos", "setState",
+            "setBattlefield", "waitForAnyKey", "requestReload", "fadeToRed", "fadeOut",
             "hide", "itemShortageJump", "setSceneScripts", "fadeScene", "setParty", "noop",
-            "halveCash", "setObjectScript", "setStateRange", "showDialog"
+            "delay", "halveCash", "setObjectScript", "setStateRange", "randomBranch", "showDialog"
         };
         var declaredVerbs = supported.Values.Select(c => c.Verb).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expectedVerbs, declaredVerbs);
