@@ -730,7 +730,7 @@ public partial class Main : Node2D
         try { bytes = storySaveStorage.ReadSlot(slot); }
         catch (InvalidDataException error) { LostReloadFailed(error.Message); return; }
         if (bytes is null) { LostReloadFailed("slot-missing"); return; }
-        PlayerSaveV1 save;
+        PlayerSaveV2 save;
         try { save = PlayerSaveJson.Decode(bytes, SaveContentIdentity!); }
         catch (InvalidDataException error) { LostReloadFailed(error.Message); return; }
         try { CommitLoadedSession(slot, save); }
