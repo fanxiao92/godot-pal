@@ -26,6 +26,9 @@ public sealed class GameSceneConfiguration
     /// <summary>The #291 M8 multi-scene runtime selection: a prepared PalWorldManifest.tres
     /// loaded directly with zero MKF and zero offline JSON.</summary>
     public string? WorldManifest { get; private init; }
+    /// <summary>Optional native dialogue package directory (e.g. res://Assets/T3Real/Dialogue/Dialogue)
+    /// for rendering bilingual dialogue in --world-manifest mode.</summary>
+    public string? WorldDialogueDirectory { get; private init; }
     internal ulong? BattleSeed { get; private init; }
     /// <summary>#224: the controlled user:// namespace the formal save chain writes its five
     /// manual slots into (default <c>user://saves</c>). A host-level directory selection like
@@ -43,7 +46,7 @@ public sealed class GameSceneConfiguration
     {
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal)))
         {
-            string? worldManifest = null, language = null, saveDirectory = null, seedText = null;
+            string? worldManifest = null, dialogueDirectory = null, language = null, saveDirectory = null, seedText = null;
             for (int i = 0; i < arguments.Length; i += 2)
             {
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -51,6 +54,7 @@ public sealed class GameSceneConfiguration
                 switch (arguments[i])
                 {
                     case "--world-manifest" when worldManifest is null: worldManifest = arguments[i + 1]; break;
+                    case "--dialogue-directory" when dialogueDirectory is null: dialogueDirectory = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
@@ -59,6 +63,7 @@ public sealed class GameSceneConfiguration
             }
             if (worldManifest is null) throw new InvalidDataException("World runtime requires --world-manifest");
             NativeExplorationProfile.ValidateUri(worldManifest);
+            if (dialogueDirectory is not null) NativeExplorationProfile.ValidateUri(dialogueDirectory);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -70,7 +75,12 @@ public sealed class GameSceneConfiguration
                 seed = value;
             }
             return new("", "", false, null, null, language ?? "zh-Hans")
-            { WorldManifest = worldManifest, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
+            {
+                WorldManifest = worldManifest,
+                WorldDialogueDirectory = dialogueDirectory,
+                BattleSeed = seed,
+                SaveDirectory = saveDirectory ?? "user://saves"
+            };
         }
         if (arguments.Any(a => a.StartsWith("--dynamic-", StringComparison.Ordinal)))
         {

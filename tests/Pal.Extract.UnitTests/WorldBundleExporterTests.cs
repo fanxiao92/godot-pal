@@ -63,4 +63,18 @@ public sealed class WorldBundleExporterTests
         Assert.Equal([0, 2], WorldBundleExporter.CollectScriptPaletteIds(script));
         Assert.Throws<InvalidDataException>(() => WorldBundleExporter.CollectScriptPaletteIds(new byte[5]));
     }
+
+    [Fact]
+    public void CollectPlayerOverrideSpriteIds_extracts_unique_nonzero_setPlayerSprite_operands()
+    {
+        byte[] script = Words(
+            0x0065, 0, 193, 0,
+            0x0065, 0, 627, 65535,
+            0x0065, 1, 0, 0,
+            0x0065, 0, 193, 0,
+            0x0098, 25, 0, 0);
+
+        Assert.Equal([193, 627], WorldBundleExporter.CollectPlayerOverrideSpriteIds(script));
+        Assert.Throws<InvalidDataException>(() => WorldBundleExporter.CollectPlayerOverrideSpriteIds(new byte[3]));
+    }
 }

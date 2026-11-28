@@ -299,6 +299,18 @@ try {
 
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
+    # Verify prepare:v2 / prepare:v2-full cache key isolation and --scope validation
+    Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
+    $defScope = Resolve-T3PrepareScope -Scope 'default'
+    Assert-Equal 'v2' $defScope.VersionTag 'default T3 prepare scope must use v2'
+    Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
+    $fullScope = Resolve-T3PrepareScope -Scope 'full'
+    Assert-Equal 'v2-full' $fullScope.VersionTag 'full T3 prepare scope must use v2-full'
+    Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
+    $badScopeOut = Join-Path $workDir 'assets-bad-scope-out'
+    $badScopeRes = Invoke-Pal @('assets', 'status', '--scope', 'bogus', '--out', $badScopeOut)
+    Assert-Equal 1 $badScopeRes.ExitCode 'assets status --scope bogus must exit 1'
+    Assert-True ($badScopeRes.StdErr -match 'Unsupported T3 assets scope') 'invalid --scope must report clear error'
     $t3Sum = [ordered]@{
         command = 'test e2e'
         status = 'passed'

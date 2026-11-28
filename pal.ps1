@@ -63,7 +63,8 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world
+  --scope <name>         assets prepare/status: default (E2E scenes, prepare:v2) or full (all scenes, prepare:v2-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -89,7 +90,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'input', 'output',
+        'out', 'platform', 'destination', 'kind', 'scope', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
@@ -480,7 +481,8 @@ function Resolve-E2EScenarioFiles {
         'real-dialogue-bilingual',
         'battle-closure',
         'save-load-restore',
-        'dynamic-scene'
+        'dynamic-scene',
+        'world-new-game-cross-scene'
     )
     if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
         $list = [Collections.Generic.List[string]]::new()
@@ -942,8 +944,9 @@ try {
             switch ($sub) {
                 'prepare' {
                     $kind = if ($parsed.Flags.ContainsKey('kind')) { [string]$parsed.Flags['kind'] } else { '' }
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     if (-not $kind) {
-                        $info = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt
+                        $info = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
                         Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
                         break
@@ -956,6 +959,7 @@ try {
                         'fire-effects'   = 'scripts/Prepare-FireEffects.ps1'
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
+                        'world'          = 'scripts/Prepare-World.ps1'
                     }
                     if (-not $scriptMap.ContainsKey($kind)) {
                         $state.Status = 'error'
@@ -981,7 +985,8 @@ try {
                     if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
                 }
                 'status' {
-                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
+                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot -Scope $scopeOpt
                     if (-not $info.Configured) {
                         Write-Output 'T3 shared asset cache: PAL_RAW_DATA_DIR not configured (set PAL_RAW_DATA_DIR to enable T3).'
                     } else {

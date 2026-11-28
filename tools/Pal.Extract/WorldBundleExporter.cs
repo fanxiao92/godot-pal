@@ -14,6 +14,7 @@ public static class WorldBundleExporter
     private static readonly string[] RequiredNames = ["data.mkf", "gop.mkf", "map.mkf", "mgo.mkf", "pat.mkf", "sss.mkf"];
     private const int MaximumChunkBytes = 64 * 1024 * 1024;
     private const int ScriptRecordBytes = 8;
+    private const int OpcodeSetPlayerSprite = 0x0065;
     private const int OpcodeSetPalette = 0x008B;
     private const int OpcodeSetFollower = 0x0098;
     private const int MaxPlayerRoles = 6;
@@ -59,6 +60,20 @@ public static class WorldBundleExporter
             int second = Word(scriptChunk, offset + 4);
             if (first != 0) ids.Add(first);
             if (second != 0) ids.Add(second);
+        }
+        return [.. ids];
+    }
+
+    public static IReadOnlyList<int> CollectPlayerOverrideSpriteIds(byte[] scriptChunk)
+    {
+        ValidateScriptChunk(scriptChunk);
+        var ids = new SortedSet<int>();
+        for (int i = 0; i < scriptChunk.Length / ScriptRecordBytes; i++)
+        {
+            int offset = i * ScriptRecordBytes;
+            if (Word(scriptChunk, offset) != OpcodeSetPlayerSprite) continue;
+            int spriteNum = Word(scriptChunk, offset + 4);
+            if (spriteNum != 0) ids.Add(spriteNum);
         }
         return [.. ids];
     }
@@ -223,6 +238,9 @@ public static class WorldBundleExporter
                 followerSprites.Add(new FollowerSpriteManifest(spriteNum, SceneExporter.SpriteReference(spriteNum)!));
             }
 
+            foreach (int spriteNum in CollectPlayerOverrideSpriteIds(scriptRaw))
+                uniqueSpriteIds.Add(spriteNum);
+
             // Deduplicated palettes: requested palette + any 0x008B setPalette references.
             var uniquePaletteIds = new SortedSet<int> { paletteId };
             foreach (int pid in CollectScriptPaletteIds(scriptRaw)) uniquePaletteIds.Add(pid);
@@ -261,7 +279,7 @@ public static class WorldBundleExporter
                 }
                 byte[] tileSprite = gopArchive.ReadChunk(mapId, 8 * 1024 * 1024);
                 SortedDictionary<int, IndexedImage> frames = DecodeResource("gop.mkf", mapId,
-                    () => MapExporter.DecodeTiles(tileSprite, cells));
+                    () => MapExporter.DecodeTiles(tileSprite, cells, allowTrailingData: true));
                 IndexedImage? preview = includePreview ? MapExporter.RenderPreview(cells, frames) : null;
                 decodedMaps.Add(mapId, new DecodedWorldMap(mapId, rawMap.Length, cells, frames, preview));
             }
@@ -273,7 +291,7 @@ public static class WorldBundleExporter
                 SceneSprite sprite = DecodeResource("mgo.mkf", spriteId, () =>
                 {
                     byte[] raw = Yj2Decoder.Decode(mgoArchive.ReadChunk(spriteId, 8 * 1024 * 1024), 8 * 1024 * 1024);
-                    int count = SpriteDecoder.GetFrameCount(raw);
+                    int count = SpriteDecoder.GetFrameCount(raw, strictOffsets: false);
                     if (count is < 1 or > 4096)
                         throw new InvalidDataException("Sprite frame count is empty or exceeds the resource limit.");
                     IEnumerable<int> selected = selectedFramesBySprite.TryGetValue(spriteId, out var extra) ? extra : [];
@@ -282,10 +300,14 @@ public static class WorldBundleExporter
                     var frames = new List<IndexedImage>();
                     foreach (int index in indices)
                     {
-                        var frame = DecodeResource("frame", index, () => SpriteDecoder.DecodeFrame(raw, index, remainingPixels));
+                        var frame = DecodeResource("frame", index, () =>
+                            SpriteDecoder.TryDecodeFrame(raw, index, out var decoded, remainingPixels, allowTrailingData: true) ? decoded : null);
+                        if (frame is null) continue;
                         remainingPixels -= frame.Pixels.Length;
                         frames.Add(frame);
                     }
+                    if (frames.Count == 0)
+                        throw new InvalidDataException("Sprite contains no decodable frames.");
                     return new SceneSprite(spriteId, raw.Length, count, frames);
                 });
                 decodedSprites.Add(spriteId, sprite);

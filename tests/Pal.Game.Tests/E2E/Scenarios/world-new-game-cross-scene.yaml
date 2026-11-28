@@ -1,0 +1,158 @@
+name: world-new-game-cross-scene
+version: "1"
+description: "M8-A representative real multi-scene storyline: Scene 1 normal New Game -> Scene 2 (Yuhang Inn 2F) onEnter + Aunt Li autoScript -> real cross-scene transition to Scene 4 (Inn 1F) -> PlayerSaveV2 cross-process restart restore & cross-scene event object state persistence."
+timeoutSeconds: 180
+tolerancePercent: 1.0
+phases:
+  - name: process-1-new-game-cross-scene-and-save
+    saveNamespace: "user://t3-e2e-world-cross-scene"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-world-cross-scene
+    steps:
+      - action: wait
+        condition: "updates >= 1"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 1"
+      # Advance Scene 1 opening dream dialogue -> automatic 0x0059 switch to Scene 2 (Yuhang Inn 2F)
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && world.sceneSwitches == 1"
+        timeoutMs: 45000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 2"
+          - "world.mapId == 12"
+          - "world.sceneSwitches == 1"
+      # Advance Scene 2 onEnter (Aunt Li wakes Li Xiaoyao) until exploration resumes
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+        timeoutMs: 90000
+      # Wait for Aunt Li's autoScript (obj 11) to walk out the bedroom door and enable obj 4 (state=1)
+      - action: wait
+        condition: "world.object.4.state == 1 && world.object.11.state == 0 && world.object.12.state == 0"
+        timeoutMs: 30000
+      - action: capture
+        name: "01-scene2-after-onenter"
+        settleFrames: 3
+      # Walk out Li Xiaoyao's bedroom door (obj 4 at 1152,384) -> real 0x0059 cross-scene switch to Scene 4 (Inn 1F, Map 10)
+      - action: key_hold
+        key: Down
+        condition: "leader.y >= 376"
+        timeoutMs: 15000
+      - action: key_hold
+        key: Left
+        condition: "world.sceneId == 4 && world.sceneSwitches == 2 && world.enteringScene == false"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "world.mapId == 10"
+          - "world.sceneSwitches == 2"
+          - "world.object.4.state == 1"
+          - "world.object.11.state == 0"
+          - "world.object.12.state == 0"
+      - action: capture
+        name: "02-scene4-inn-lobby"
+        settleFrames: 3
+      # Save PlayerSaveV2 to Slot 1 via formal System menu (Escape -> Down -> Enter -> Enter -> Enter)
+      - action: key_tap
+        key: Escape
+      - action: wait
+        condition: "menu.mode == MainMenu"
+      - action: key_tap
+        key: Down
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemItems"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemMenu"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "recoverySlot == 1 && slot1.exists == true"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "recoverySlot == 1"
+          - "slot1.exists == true"
+          - "world.sceneId == 4"
+  - name: process-2-restart-and-v2-restore
+    saveNamespace: "user://t3-e2e-world-cross-scene"
+    cleanupSaveBefore: false
+    cleanupSaveAfter: true
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-world-cross-scene
+    steps:
+      - action: wait
+        condition: "updates >= 1"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 1"
+          - "slot1.exists == true"
+          - "recoverySlot == null"
+      # Advance opening cutscenes to reach clean Exploring state where System menu can open
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+        timeoutMs: 90000
+      # Open System -> Load -> Slot 1 (PlayerSaveV2 cross-scene restore to Scene 4 / Map 10!)
+      - action: key_tap
+        key: Escape
+      - action: wait
+        condition: "menu.mode == MainMenu"
+      - action: key_tap
+        key: Down
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemItems"
+      - action: key_tap
+        key: Down
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemMenu && menu.systemIntent == Load"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == Closed && world.sceneId == 4 && world.mapId == 10"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.loadFailureTerminal == false"
+          - "recoverySlot == 1"
+          - "world.sceneId == 4"
+          - "world.mapId == 10"
+          # Cross-scene event object state persistence from Scene 2 restored via PlayerSaveV2 sparse delta!
+          - "world.object.4.state == 1"
+          - "world.object.11.state == 0"
+          - "world.object.12.state == 0"
+      - action: capture
+        name: "03-restored-scene4-v2"
+        settleFrames: 3

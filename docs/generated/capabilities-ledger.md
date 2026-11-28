@@ -10,7 +10,7 @@
 | 维度 | 已完整支持 (`✅`) | 受限/部分 (`⚠️`) | 未实现 (`❌`) | 适用总数 | 覆盖率 |
 |---|---:|---:|---:|---:|---:|
 | 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |
-| `Pal.Core` `trigger` 执行器 | 140 | 8 | 16 | 164 | 90.2% |
+| `Pal.Core` `trigger` 执行器 | 141 | 8 | 15 | 164 | 90.9% |
 | `Pal.Core` `auto` 执行器 | 134 | 5 | 17 | 156 | 89.1% |
 
 图例：`✅` 已实现 · `⚠️` 条件受限/部分实现（括号注明边界） · `❌` 未实现 · `—` 原版该执行器不适用（`TriggerSwitchOnly`/`AutoSwitchOnly`）。
@@ -19,7 +19,7 @@
 
 | `sdlpal` 模块 | 职责 | `Pal.Extract` (离线) | `Pal.Core` (纯逻辑) | `Pal.Game` (宿主/表现) | 阶段状态 |
 |---|---|---|---|---|---|
-| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic` | ⚠️ 切片覆盖 (148/164 trigger, 139/156 auto) |
+| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic` | ⚠️ 切片覆盖 (149/164 trigger, 139/156 auto) |
 | `battle.c` / `fight.c` | 回合战斗、公式、AI、结算 | `BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter` | `Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState` | `Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation` | ✅ M4/M6 经典战斗闭环（局部扩展中） |
 | `scene.c` / `map.c` | 瓦片地图、精灵绘制、碰撞 | `MapExporter`, `SceneExporter`, `SceneBundleExporter`, `SpriteDecoder` | `Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession` | `Resources/PalMapScene`, `Map/NativeSceneLoader`, `Map/NativeMapValidation` | ⚠️ 单场景渲染+碰撞（待全场景切换） |
 | `play.c` | 探索主循环、行走、NPC 交互 | — | `Exploration/ExplorationSession`, `Exploration/ExplorationInput`, `Events/NpcInteractionSession`, `Events/DynamicEventSession` | `Main`, `Main.Dynamic`, `Main.Story` | ⚠️ 探索+搜索触发（待全场景 touch/auto） |
@@ -32,9 +32,9 @@
 | `audio.c` / `sound.c` / `rixplay.cpp` | RIX 音乐、音效 | ❌ 未实现 | `Events/TriggerScriptSession` (`TriggerMusicState` 仅记录字) | ❌ 无音频播放 | ❌ 仅状态透传与存档 |
 | `ending.c` / `aviplay.c` / `rngplay.c` | RNG 过场动画、AVI、结局 | ❌ 未实现 | ❌ 未实现 | ❌ 未实现 | ❌ 未开工 |
 
-## 3. 已接入运行时 Opcode 速览（149 条）
+## 3. 已接入运行时 Opcode 速览（150 条）
 
-> Agent 规划运行时切片时先扫本节；未列出的 16 条具名指令均处于「离线已转写、运行时未实现（`❌`）」，明细见第 4 节。
+> Agent 规划运行时切片时先扫本节；未列出的 15 条具名指令均处于「离线已转写、运行时未实现（`❌`）」，明细见第 4 节。
 
 | Opcode | Op | Executor | Successor | `Pal.Extract` | `Core:trigger` | `Core:auto` | `Pal.Game` 宿主 |
 |---|---|---|---|---|---|---|---|
@@ -167,6 +167,7 @@
 | `0x0089` | `setBattleResult` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x008A` | `enableAutoBattle` | `Shared` | `Sequential` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ Core状态直通 |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -191,7 +192,7 @@
 ## 4. 全量 Opcode 明细（165 条，按地址升序）
 
 <details>
-<summary>展开查看全部 165 条具名指令（含 16 条尚未接入运行时的指令）</summary>
+<summary>展开查看全部 165 条具名指令（含 15 条尚未接入运行时的指令）</summary>
 
 | Opcode | Op | Executor | Successor | `Extract` | `Core:trigger` | `Core:auto` | `Pal.Game` |
 |---|---|---|---|---|---|---|---|
@@ -334,7 +335,7 @@
 | `0x008B` | `setPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x008C` | `colorFade` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
-| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ❌ | — | ❌ |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ Core状态直通 |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |

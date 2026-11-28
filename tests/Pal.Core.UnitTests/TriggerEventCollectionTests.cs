@@ -460,7 +460,6 @@ public class TriggerEventCollectionTests
     [InlineData(0x008B, "{\"op\":\"setPalette\",\"paletteId\":65535}")]
     [InlineData(0x008C, "{\"op\":\"colorFade\",\"color\":255,\"delay\":0,\"fromColor\":65535}")]
     [InlineData(0x008D, "{\"op\":\"increaseLevel\",\"levels\":65535}")]
-    [InlineData(0x008E, "{\"op\":\"restoreScreen\"}")]
     [InlineData(0x008F, "{\"op\":\"halveCash\"}")]
     [InlineData(0x0091, "{\"op\":\"notFirstOfKindJump\",\"to\":\"shared#L0000\"}")]
     [InlineData(0x0092, "{\"op\":\"showMagicCastAnimation\",\"playerOperand\":65535}")]
