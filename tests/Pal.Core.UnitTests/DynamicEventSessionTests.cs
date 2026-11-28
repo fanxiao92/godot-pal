@@ -282,17 +282,16 @@ public class DynamicEventSessionTests
     {
         var fixture = new DynamicFixture();
         fixture.Commands[16] = JsonNode.Parse("""
-            {"label":"L0016","op":"call","to":"scene#L0001","eventObjectId":65535,"next":"L0017",
-             "source":{"index":16,"opcode":4,"operands":[1,0,0]}}
+            {"label":"L0016","op":"setPalette","paletteId":1,"next":"L0017",
+             "source":{"index":16,"opcode":139,"operands":[1,0,0]}}
             """);
         var events = fixture.Load();
         var rules = fixture.Rules();
         var error = Assert.Throws<InvalidDataException>(() => new DynamicEventSession(rules, DynamicFixture.Leader(),
             events, Language(), events.GetEntry("scene", "npc"), 1, 0, 0));
-        // Trigger calls are supported since #237, but the auto switch still rejects them.
-        Assert.Contains("unsupported auto-script command", error.Message);
+        Assert.Contains("content-only command", error.Message);
         Assert.Contains("auto", error.Message);
-        Assert.Contains("call", error.Message);
+        Assert.Contains("setPalette", error.Message);
         Assert.Contains("scene.json#L0016 @0010", error.Message);
         Assert.Equal(352, rules.Objects.Single(o => o.Id == 6).X);
         Assert.Equal(15, rules.Objects.Single(o => o.Id == 6).AutoEntry);
@@ -305,10 +304,12 @@ public class DynamicEventSessionTests
         fixture.Commands[15] = Command(15, """{"op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":0}""");
         Assert.Throws<InvalidDataException>(() => NewSession(fixture));
 
+        // M8-2 (#286): touch-trigger objects (triggerMode >= 4) are now supported in DynamicEventSession.
         var touching = new DynamicFixture();
         var rules = touching.Rules(touchingObject: true);
-        Assert.Throws<InvalidDataException>(() => new DynamicEventSession(rules, DynamicFixture.Leader(),
-            touching.Load(), Language(), touching.Load().GetEntry("scene", "npc"), 1, 0, 0));
+        var session = new DynamicEventSession(rules, DynamicFixture.Leader(),
+            touching.Load(), Language(), touching.Load().GetEntry("scene", "npc"), 1, 0, 0);
+        Assert.Equal(6, session.World.Objects.Single(o => o.Id == 5).TriggerMode);
     }
 
     private static DynamicEventSession NewSession(DynamicFixture fixture) =>
