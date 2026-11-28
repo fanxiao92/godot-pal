@@ -296,5 +296,30 @@ public sealed class ObjectExportDataTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    [Fact]
+    public async Task Export_data_extracts_poison_view_records_from_script_chunk_evidence()
+    {
+        byte[] poisonRecord = Words(0, 16, 40862, 0, 40864, 0, 0);
+        // 3 records (42 bytes): 0 = player, 1 = item, 2 = poison (referenced by 0x0029 in chunk 4).
+        byte[] script = Words(
+            0x0029, 0, 2, 0,   // applyPoisonToPlayer objectId=2
+            0x005D, 2, 0, 0);  // playerLacksPoisonJump objectId=2
+        MkfFixture.Write(input, "SSS.MKF",
+            [.. EventObjectRecord1, .. EventObjectRecord2], [.. SceneRecord1, .. SceneRecord2],
+            [.. PlayerRecord, .. ItemRecordFlagsZero, .. poisonRecord], Array.Empty<byte>(), script);
+        WriteDataFixture(input, Words(1, 0, 0, 0, 0, 0, 0, 0, 0));
+        string output = Path.Combine(root, "data-poison");
+        var result = await CliProcess.Run(root, "export-data", "--input", input, "--output", output);
+        Assert.True(result.ExitCode == 0, result.Stderr);
+
+        using var table = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "object.json")));
+        var poison = table.RootElement.GetProperty("records")[2];
+        Assert.Equal("poison", poison.GetProperty("view").GetString());
+        Assert.Equal(0, poison.GetProperty("poisonLevel").GetInt32());
+        Assert.Equal(16, poison.GetProperty("color").GetInt32());
+        Assert.Equal(40862, poison.GetProperty("playerScript").GetInt32());
+        Assert.Equal(40864, poison.GetProperty("enemyScript").GetInt32());
+    }
+
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 }

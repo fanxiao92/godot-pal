@@ -60,13 +60,18 @@ internal static class DataGameData
             // PLAYERROLES record semantics, so the exported store.json/enemy.json/
             // enemy-team.json/player-roles.json and the evidence stay consistent.
             var dataArchive = archiveByName["DATA.MKF"];
+            var sssArchive = archiveByName[ObjectUnionTable.Archive];
             {
-                byte[] chunk = archiveByName[ObjectUnionTable.Archive].ReadChunk(ObjectUnionTable.Chunk, MaximumChunkBytes);
+                byte[] chunk = sssArchive.ReadChunk(ObjectUnionTable.Chunk, MaximumChunkBytes);
+                byte[]? scriptChunk = sssArchive.Chunks.Count > ObjectUnionTable.ScriptEvidenceChunk
+                    ? sssArchive.ReadChunk(ObjectUnionTable.ScriptEvidenceChunk, MaximumChunkBytes)
+                    : null;
                 var evidence = ObjectUnionTable.ReadViewEvidence(
                     dataArchive.ReadChunk(ObjectUnionTable.StoreEvidenceChunk, MaximumChunkBytes),
                     dataArchive.ReadChunk(ObjectUnionTable.EnemyEvidenceChunk, MaximumChunkBytes),
                     dataArchive.ReadChunk(ObjectUnionTable.EnemyTeamEvidenceChunk, MaximumChunkBytes),
-                    dataArchive.ReadChunk(ObjectUnionTable.PlayerRolesEvidenceChunk, MaximumChunkBytes));
+                    dataArchive.ReadChunk(ObjectUnionTable.PlayerRolesEvidenceChunk, MaximumChunkBytes),
+                    scriptChunk);
                 var document = ObjectUnionTable.DecodeTable(chunk, evidence);
                 ObjectUnionTable.ValidateDocument(chunk.Length, document);
                 entries.Add((ObjectUnionTable.FileId + ".json", ObjectUnionTable.DescribeIndexEntry(chunk)));

@@ -86,7 +86,7 @@ internal static class MapExporter
         finally { foreach (var archive in archives) archive.Dispose(); }
     }
 
-    private static SortedDictionary<int, IndexedImage> DecodeTiles(byte[] sprite, MapCell[] cells)
+    internal static SortedDictionary<int, IndexedImage> DecodeTiles(byte[] sprite, MapCell[] cells)
     {
         int count = SpriteDecoder.GetFrameCount(sprite);
         if (count > 4096) throw new InvalidDataException("Tile frame count exceeds the resource limit.");
@@ -108,7 +108,7 @@ internal static class MapExporter
         return frames;
     }
 
-    private static IndexedImage RenderPreview(MapCell[] cells, SortedDictionary<int, IndexedImage> frames)
+    internal static IndexedImage RenderPreview(MapCell[] cells, SortedDictionary<int, IndexedImage> frames)
     {
         const int width = 2048, height = 2048;
         long work = cells.Sum(cell => (long)frames[cell.BottomFrame].Pixels.Length
