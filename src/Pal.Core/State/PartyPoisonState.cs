@@ -95,9 +95,88 @@ public sealed class PartyPoisonState
         {
             PoisonSlot slot = row[i];
             if (slot.PoisonId == 0) break;
-            if (levels[slot.PoisonId] < 99) row[kept++] = slot;
+            if (GetPoisonLevel(slot.PoisonId) < 99) row[kept++] = slot;
         }
         while (kept < Capacity) row[kept++] = new(0, 0);
+    }
+
+    /// <summary>global.c PAL_AddPoisonForPlayer (lines 1459-1517): adds poisonId with its returned
+    /// player-script entry into the first empty slot if not already present. Returns false if role
+    /// is not in party, already poisoned by poisonId, or all 16 slots are full.</summary>
+    public bool TryAddPoison(int roleId, int poisonId, int scriptEntry, int? poisonLevel = null)
+    {
+        Role(roleId);
+        if (poisonId is < 1 or > 65535 || !Word(scriptEntry)) return false;
+        if (!slots.TryGetValue(roleId, out var row)) return false;
+        if (poisonLevel is int lvl && Word(lvl)) levels[poisonId] = lvl;
+        int insertAt = -1;
+        for (int i = 0; i < Capacity; i++)
+        {
+            int id = row[i].PoisonId;
+            if (id == 0) { insertAt = i; break; }
+            if (id == poisonId) return false;
+        }
+        if (insertAt < 0) return false;
+        row[insertAt] = new PoisonSlot(poisonId, scriptEntry);
+        return true;
+    }
+
+    /// <summary>global.c PAL_CurePoisonByKind (lines 1520-1564): zeroes any slot matching poisonId.</summary>
+    public void CureByKind(int roleId, int poisonId)
+    {
+        Role(roleId);
+        if (!slots.TryGetValue(roleId, out var row)) return;
+        for (int i = 0; i < Capacity; i++)
+            if (row[i].PoisonId == poisonId)
+                row[i] = new PoisonSlot(0, 0);
+    }
+
+    /// <summary>global.c PAL_CurePoisonByLevel (lines 1567-1614): zeroes any slot whose poison level &lt;= maxLevel.</summary>
+    public void CureByLevel(int roleId, int maxLevel, RuntimeObjectUnionTable? objectTable = null)
+    {
+        Role(roleId);
+        if (!slots.TryGetValue(roleId, out var row)) return;
+        for (int i = 0; i < Capacity; i++)
+        {
+            int id = row[i].PoisonId;
+            if (id == 0) continue;
+            if (GetPoisonLevel(id, objectTable) <= maxLevel)
+                row[i] = new PoisonSlot(0, 0);
+        }
+    }
+
+    /// <summary>global.c PAL_IsPlayerPoisonedByKind (lines 1687-1731).</summary>
+    public bool IsPoisonedByKind(int roleId, int poisonId)
+    {
+        Role(roleId);
+        if (!slots.TryGetValue(roleId, out var row)) return false;
+        for (int i = 0; i < Capacity; i++)
+            if (row[i].PoisonId == poisonId) return true;
+        return false;
+    }
+
+    /// <summary>global.c PAL_IsPlayerPoisonedByLevel (lines 1617-1684): skips empty slots and level &gt;= 99
+    /// (equipment poisons); returns true if any remaining poison has level &gt;= minLevel.</summary>
+    public bool IsPoisonedByLevel(int roleId, int minLevel, RuntimeObjectUnionTable? objectTable = null)
+    {
+        Role(roleId);
+        if (!slots.TryGetValue(roleId, out var row)) return false;
+        for (int i = 0; i < Capacity; i++)
+        {
+            int id = row[i].PoisonId;
+            if (id == 0) continue;
+            int level = GetPoisonLevel(id, objectTable);
+            if (level >= 99) continue;
+            if (level >= minLevel) return true;
+        }
+        return false;
+    }
+
+    private int GetPoisonLevel(int poisonId, RuntimeObjectUnionTable? objectTable = null)
+    {
+        if (levels.TryGetValue(poisonId, out int lvl)) return lvl;
+        if (objectTable?.GetPoison(poisonId) is { } info) return info.PoisonLevel;
+        return 0;
     }
 
     private static void Role(int roleId)

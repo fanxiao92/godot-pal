@@ -40,11 +40,20 @@ public sealed class BattleEquipmentState
     private readonly int[,] magicPower = new int[RoleCount, RegisterCount];
     private readonly int[,] fleeRate = new int[RoleCount, RegisterCount];
     private readonly int[,] poisonResistance = new int[RoleCount, RegisterCount];
+    private readonly int[,,] elementalResistance = new int[RoleCount, RegisterCount, 5];
     private readonly int?[,] attackAll = new int?[RoleCount, RegisterCount];
     private readonly int?[,] cooperativeMagic = new int?[RoleCount, RegisterCount];
+    private readonly Dictionary<(int RoleId, int RegisterIndex, int Field), int> extraFieldRegisters = new();
     private readonly int[,] statuses = new int[RoleCount, StatusCount];
 
+    /// <summary>gpGlobals->wLastUnequippedItem written by script.c 0x0018.</summary>
+    public int LastUnequippedItem { get; internal set; }
+
     private BattleEquipmentState() { }
+
+    /// <summary>Creates a mutable empty equipment state suitable for script-driven initialization
+    /// and PAL_UpdateEquipments recalculation.</summary>
+    public static BattleEquipmentState CreateEmpty() => new();
     /// <summary>True only when the six-role grid was declared; an undeclared zero state keeps the old
     /// zero-equipment domain instead of licensing the exact-grid agreement checks.</summary>
     public bool Declared { get; private init; }
@@ -242,8 +251,114 @@ public sealed class BattleEquipmentState
         magicPower[roleId, registerIndex] = 0;
         fleeRate[roleId, registerIndex] = 0;
         poisonResistance[roleId, registerIndex] = 0;
+        for (int elem = 0; elem < 5; elem++) elementalResistance[roleId, registerIndex, elem] = 0;
         attackAll[roleId, registerIndex] = 0;
         cooperativeMagic[roleId, registerIndex] = 0;
+        foreach (var key in extraFieldRegisters.Keys.Where(k => k.RoleId == roleId && k.RegisterIndex == registerIndex).ToArray())
+            extraFieldRegisters.Remove(key);
+    }
+
+    /// <summary>Clears all 6x7 equipment effect registers (global.c PAL_UpdateEquipments memset).</summary>
+    public void ClearAllEffectRegisters()
+    {
+        for (int role = 0; role < RoleCount; role++)
+            for (int reg = 0; reg < RegisterCount; reg++)
+                ClearEffectRegister(role, reg);
+    }
+
+    /// <summary>Writes one PLAYERROLES field word into rgEquipmentEffect[registerIndex][field][roleId]
+    /// (used by script.c 0x0017 setExtraAttr and 0x001A setPlayerStat when g_iCurEquipPart != -1).</summary>
+    public void SetEffectRegisterField(int roleId, int registerIndex, int field, int value)
+    {
+        Role(roleId);
+        if (registerIndex is < 0 or >= RegisterCount)
+            throw new ArgumentOutOfRangeException(nameof(registerIndex), registerIndex, "Equipment register index must be 0..6.");
+        int word = unchecked((ushort)value);
+        switch (field)
+        {
+            case 1: battleSprite[roleId, registerIndex] = word; break;
+            case 4: attackAll[roleId, registerIndex] = word; break;
+            case 17: attack[roleId, registerIndex] = word; break;
+            case 18: magicPower[roleId, registerIndex] = word; break;
+            case 19: defense[roleId, registerIndex] = word; break;
+            case 20: dexterity[roleId, registerIndex] = word; break;
+            case 21: fleeRate[roleId, registerIndex] = word; break;
+            case 22: poisonResistance[roleId, registerIndex] = word; break;
+            case >= 23 and <= 27: elementalResistance[roleId, registerIndex, field - 23] = word; break;
+            case 65: cooperativeMagic[roleId, registerIndex] = word; break;
+            default: extraFieldRegisters[(roleId, registerIndex, field)] = word; break;
+        }
+    }
+
+    /// <summary>Reads back one extra register word for a (roleId, registerIndex, field).</summary>
+    public int GetEffectRegisterField(int roleId, int registerIndex, int field)
+    {
+        Role(roleId);
+        if (registerIndex is < 0 or >= RegisterCount)
+            throw new ArgumentOutOfRangeException(nameof(registerIndex), registerIndex, "Equipment register index must be 0..6.");
+        return field switch
+        {
+            1 => battleSprite[roleId, registerIndex],
+            4 => attackAll[roleId, registerIndex] ?? 0,
+            17 => attack[roleId, registerIndex],
+            18 => magicPower[roleId, registerIndex],
+            19 => defense[roleId, registerIndex],
+            20 => dexterity[roleId, registerIndex],
+            21 => fleeRate[roleId, registerIndex],
+            22 => poisonResistance[roleId, registerIndex],
+            >= 23 and <= 27 => elementalResistance[roleId, registerIndex, field - 23],
+            65 => cooperativeMagic[roleId, registerIndex] ?? 0,
+            _ => extraFieldRegisters.TryGetValue((roleId, registerIndex, field), out int v) ? v : 0,
+        };
+    }
+
+    /// <summary>Synchronizes the internal 6x6 equipped-item grid from the live role records.</summary>
+    public void SyncFromRoles(RoleLiveState roleLiveState)
+    {
+        ArgumentNullException.ThrowIfNull(roleLiveState);
+        foreach (var (roleId, role) in roleLiveState.Roles)
+            for (int slot = 0; slot < Math.Min(SlotCount, role.Equipment.Count); slot++)
+                equipment[roleId, slot] = role.Equipment[slot];
+    }
+
+    /// <summary>Applies PAL_RemoveEquipmentEffect (global.c:1372-1456): clears register (roleId, slotIndex),
+    /// resets hand dualAttack status (slot 3), and prunes level>=99 wear poisons (slot 5) without
+    /// clearing the equipped item word itself (used by 0x0018 and 0x0023).</summary>
+    public void RemoveEquipmentEffectOnly(int roleId, int slotIndex, RoleLiveState? roleLiveState, PartyPoisonState? partyPoisons)
+    {
+        Role(roleId);
+        if (slotIndex is < 0 or >= SlotCount)
+            throw new ArgumentOutOfRangeException(nameof(slotIndex), slotIndex, "Equipment slot index must be 0..5.");
+        ClearEffectRegister(roleId, slotIndex);
+        if (slotIndex == 3)
+        {
+            statuses[roleId, 8] = 0;
+            if (roleLiveState is not null && roleLiveState.Roles.TryGetValue(roleId, out var live) && live.Statuses.Count == StatusCount)
+            {
+                int[] nextStatuses = live.Statuses.ToArray();
+                nextStatuses[8] = 0;
+                roleLiveState.UpdateRole(roleId, r => r with { Statuses = Array.AsReadOnly(nextStatuses) });
+            }
+        }
+        else if (slotIndex == 5 && partyPoisons is not null)
+        {
+            partyPoisons.RemoveEquipmentPoisons(roleId);
+        }
+    }
+
+    internal void SetEquipmentSlotWord(int roleId, int slotIndex, int itemId)
+    {
+        Role(roleId);
+        if (slotIndex is < 0 or >= SlotCount)
+            throw new ArgumentOutOfRangeException(nameof(slotIndex), slotIndex, "Equipment slot index must be 0..5.");
+        equipment[roleId, slotIndex] = unchecked((ushort)itemId);
+    }
+
+    internal void RecordPersistentStatusOverlay(int roleId, int statusIndex, int rounds)
+    {
+        Role(roleId);
+        if (statusIndex is >= GoodStatusFirstIndex and < StatusCount && rounds >= PersistentStatusFloor && rounds > statuses[roleId, statusIndex])
+            statuses[roleId, statusIndex] = rounds;
     }
 
     /// <summary>Removes one equipped slot on this instance and its live role record. Composes effect
@@ -375,6 +490,16 @@ public sealed class BattleEquipmentState
     public int EffectiveFleeRate(int roleId, int baseFleeRate) => unchecked((ushort)(baseFleeRate + FleeRateBonus(roleId)));
     /// <summary>Panel projection only; the battle poison domain still does not consume it.</summary>
     public int EffectivePoisonResistance(int roleId, int basePoisonResistance) => unchecked((ushort)(basePoisonResistance + PoisonResistanceBonus(roleId)));
+    public int ElementalResistanceBonus(int roleId, int elementIndex)
+    {
+        Role(roleId);
+        if (elementIndex is < 0 or >= 5) throw new ArgumentOutOfRangeException(nameof(elementIndex));
+        int total = 0;
+        for (int slot = 0; slot < RegisterCount; slot++) total += elementalResistance[roleId, slot, elementIndex];
+        return unchecked((ushort)total);
+    }
+    public int EffectiveElementalResistance(int roleId, int elementIndex, int baseResistance) =>
+        unchecked((ushort)(baseResistance + ElementalResistanceBonus(roleId, elementIndex)));
 
     /// <summary>Base panel plus equipment contribution, projected as the battle-consumable player record.</summary>
     public ClassicBattlePlayer EffectivePlayer(ClassicBattlePlayer player)

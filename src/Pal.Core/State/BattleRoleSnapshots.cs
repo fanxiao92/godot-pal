@@ -10,7 +10,29 @@ public sealed record BattleRoleSnapshot(
     BattleExperienceSnapshot PrimaryExperience,
     IReadOnlyDictionary<string, BattleExperienceSnapshot> HiddenExperience,
     IReadOnlyList<int> Equipment, IReadOnlyList<int> Magics, IReadOnlyList<int> Statuses, int CoveredByRoleId,
-    int Attack = 0, int MagicPower = 0, int Defense = 0, int Dexterity = 0, int FleeRate = 0);
+    int Attack = 0, int MagicPower = 0, int Defense = 0, int Dexterity = 0, int FleeRate = 0)
+{
+    private static readonly IReadOnlyList<int> DefaultElementalResistance = Array.AsReadOnly(new int[5]);
+
+    /// <summary>PLAYERROLES field 0 (rgwAvatar).</summary>
+    public int Avatar { get; init; }
+    /// <summary>PLAYERROLES field 1 (rgwSpriteNumInBattle).</summary>
+    public int BattleSprite { get; init; }
+    /// <summary>PLAYERROLES field 2 (rgwSpriteNum).</summary>
+    public int SpriteNum { get; init; }
+    /// <summary>PLAYERROLES field 3 (rgwName): object/word ID checked by 0x0079 roleInPartyJump.</summary>
+    public int NameWord { get; init; }
+    /// <summary>PLAYERROLES field 4 (rgwAttackAll).</summary>
+    public int AttackAll { get; init; }
+    /// <summary>PLAYERROLES field 22 (rgwPoisonResistance).</summary>
+    public int PoisonResistance { get; init; }
+    /// <summary>PLAYERROLES fields 23..27 (rgwElementalResistance[5]).</summary>
+    public IReadOnlyList<int> ElementalResistance { get; init; } = DefaultElementalResistance;
+    /// <summary>PLAYERROLES field 64 (rgwWalkFrames).</summary>
+    public int WalkFrames { get; init; }
+    /// <summary>PLAYERROLES field 65 (rgwCooperativeMagic).</summary>
+    public int CooperativeMagic { get; init; }
+}
 
 public sealed class BattleExperienceState
 {
@@ -64,7 +86,8 @@ internal static class BattleRoleSnapshotHelper
         HiddenExperience = new ReadOnlyDictionary<string, BattleExperienceSnapshot>(role.HiddenExperience.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal)),
         Equipment = Copy(role.Equipment),
         Magics = Copy(role.Magics),
-        Statuses = Copy(role.Statuses)
+        Statuses = Copy(role.Statuses),
+        ElementalResistance = role.ElementalResistance is { Count: 5 } elem ? Copy(elem) : Array.AsReadOnly(new int[5])
     };
 
     internal static IReadOnlyList<int> Copy(IReadOnlyList<int> source) =>
@@ -92,7 +115,18 @@ internal static class BattleRoleSnapshotHelper
             OptionalInt(e, "magicPower"),
             OptionalInt(e, "defense"),
             OptionalInt(e, "dexterity"),
-            OptionalInt(e, "fleeRate"));
+            OptionalInt(e, "fleeRate"))
+        {
+            Avatar = OptionalInt(e, "avatar"),
+            BattleSprite = OptionalInt(e, "battleSprite"),
+            SpriteNum = OptionalInt(e, "spriteNum"),
+            NameWord = OptionalInt(e, "nameWord"),
+            AttackAll = OptionalInt(e, "attackAll"),
+            PoisonResistance = OptionalInt(e, "poisonResistance"),
+            ElementalResistance = e.TryGetProperty("elementalResistance", out JsonElement elem) ? ReadOnlyInts(elem) : Array.AsReadOnly(new int[5]),
+            WalkFrames = OptionalInt(e, "walkFrames"),
+            CooperativeMagic = OptionalInt(e, "cooperativeMagic")
+        };
     }
 
     private static BattleExperienceSnapshot ParseExperience(JsonElement e) =>

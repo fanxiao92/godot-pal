@@ -98,9 +98,15 @@ public sealed class TriggerEventCollection
             if (command.TargetReference is not null)
             {
                 int target = collection.Resolve(command.TargetReference, command.Position.FileId,
-                    command.Op is "changeCash" or "itemShortageJump" or "confirmNoJump" ? $"{command.Position} {command.Op}.to"
+                    command.Op is "changeCash" or "itemShortageJump" or "confirmNoJump"
+                        or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
+                        or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump"
+                        ? $"{command.Position} {command.Op}.to"
                         : command.Op == "removeItem" ? $"{command.Position} removeItem.shortageTarget" : command.Position.ToString());
-                if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem" or "confirmNoJump") command.TargetAddress = target;
+                if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem" or "confirmNoJump"
+                    or "transformCollectedEnemies" or "playerLacksPoisonJump" or "notPoisonedJump"
+                    or "partyHpNotFullJump" or "roleInPartyJump" or "itemNotEquippedJump")
+                    command.TargetAddress = target;
             }
             foreach (var reference in command.ContentReferences)
             {
@@ -559,6 +565,93 @@ public sealed class TriggerEventCollection
                     // script.c 0x0041: g_fScriptSuccess = FALSE.
                     if (opcode != 0x41) throw new InvalidDataException("Invalid markFailed mapping.");
                     break;
+                case "setExtraAttr":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.EquipPartWord = EventJson.Word(node, "equipPartWord");
+                    command.StatField = EventJson.Word(node, "field");
+                    command.Amount = EventJson.Number(node, "value");
+                    break;
+                case "equipItem":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.EquipPartWord = EventJson.Word(node, "equipPartWord");
+                    command.ObjectId = EventJson.Word(node, "itemId");
+                    break;
+                case "incPlayerAttr":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.StatField = EventJson.Word(node, "field");
+                    command.Amount = EventJson.Number(node, "delta");
+                    command.RoleOperand = EventJson.Word(node, "roleOperand");
+                    break;
+                case "setPlayerStat":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.StatField = EventJson.Word(node, "field");
+                    command.Amount = EventJson.Number(node, "value");
+                    command.RoleOperand = EventJson.Word(node, "roleOperand");
+                    break;
+                case "removeEquipment":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.RoleOperand = EventJson.Word(node, "playerRole");
+                    command.EquipPartWord = EventJson.Word(node, "partWord");
+                    break;
+                case "applyPoisonToPlayer":
+                case "curePoisonByObjectIdForPlayer":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Scope = EventJson.Word(node, "scope");
+                    command.ObjectId = EventJson.Word(node, "objectId");
+                    break;
+                case "curePoisonsByLevel":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Scope = EventJson.Word(node, "scope");
+                    command.Amount = EventJson.Word(node, "maxLevel");
+                    break;
+                case "setStatusPlayer":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.State = EventJson.Word(node, "status");
+                    command.Amount = EventJson.Word(node, "rounds");
+                    break;
+                case "clearPlayerStatus":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.State = EventJson.Word(node, "status");
+                    break;
+                case "transformCollectedEnemies":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "addMagic":
+                case "removeMagic":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "magicId");
+                    command.RoleOperand = EventJson.Word(node, "roleOperand");
+                    break;
+                case "halveHp":
+                case "killPlayer":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    break;
+                case "playerLacksPoisonJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "objectId");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "notPoisonedJump":
+                case "partyHpNotFullJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "roleInPartyJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "roleNameWord");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "itemNotEquippedJump":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.ObjectId = EventJson.Word(node, "itemId");
+                    command.Amount = EventJson.Word(node, "count");
+                    command.TargetReference = EventJson.Reference(node, "to");
+                    break;
+                case "increaseLevel":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Amount = EventJson.Word(node, "levels");
+                    break;
                 default:
                     command.IsContentOnly = true;
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
@@ -642,4 +735,6 @@ internal sealed class TriggerCommand(TriggerCommandSource source, string op, str
     internal int UpdateGestures { get; set; }
     // #217 script.c 0x0026 showBuyMenu's store-table row word (lprgStore index).
     internal int StoreId { get; set; }
+    // M8-4 script.c 0x0017/0x0018/0x0023 equip part word.
+    internal int EquipPartWord { get; set; }
 }

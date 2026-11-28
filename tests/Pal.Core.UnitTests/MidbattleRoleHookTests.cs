@@ -3365,10 +3365,14 @@ public sealed class MidbattleRoleHookTests
     public void Role_hook_verbs_outside_a_battle_hook_and_unknown_hook_addresses_are_rejected()
     {
         var fixture = Fixture();
-        fixture.Commands[2] = ChangeHp(2, 9999, next: "L0003");
+        fixture.Commands[2] = new JsonObject
+        {
+            ["label"] = "L0002", ["op"] = "boostStat", ["field"] = 17, ["percent"] = 20, ["roleOperand"] = 0,
+            ["next"] = "L0003", ["source"] = new JsonObject { ["index"] = 2, ["opcode"] = 48, ["operands"] = new JsonArray(17, 20, 0) }
+        };
         var error = Assert.Throws<InvalidDataException>(() =>
             TriggerScriptSession.ValidateEntry(fixture.Load(), Language(), Content(60), "hooks", "npc"));
-        Assert.Contains("hooks.json#L0002 @0002: changeHp is only supported inside a battle role hook", error.Message);
+        Assert.Contains("hooks.json#L0002 @0002: boostStat is only supported inside a battle role hook", error.Message);
         var random = new ScriptedRandom([]);
         var script = new TriggerScriptSession(fixture.Load(), Language(), Content(60), random);
         Assert.Throws<InvalidDataException>(() => script.Start("hooks", "npc", 28));
@@ -3392,11 +3396,11 @@ public sealed class MidbattleRoleHookTests
             TriggerScriptSession.ValidateEntry(fixture.Load(), Language(), Content(60), "hooks", "npc"));
         Assert.Contains("unsupported trigger command/context 'startBattle'", nested.Message);
 
+        // M8-4: party-wide changeHp (scope=1) is now supported in RoleHook context.
         var fixture2 = Fixture();
         fixture2.Commands[38]!["scope"] = 1;
-        var partyWide = Assert.Throws<InvalidDataException>(() =>
-            TriggerScriptSession.ValidateEntry(fixture2.Load(), Language(), Content(60), "hooks", "npc"));
-        Assert.Contains("party-wide changeHp is unsupported", partyWide.Message);
+        var req = TriggerScriptSession.ValidateEntry(fixture2.Load(), Language(), Content(60), "hooks", "npc");
+        Assert.NotNull(req);
 
         var fixture3 = Fixture();
         fixture3.Commands[39]!["roleOperand"] = 1;
