@@ -247,10 +247,11 @@ public sealed class OpcodeCapabilityClosureTests
     public void TriggerScriptSession_SupportedOpcodes_matches_real_ValidateCapabilityClosure_bidirectionally()
     {
         var supported = TriggerScriptSession.SupportedOpcodes;
-        Assert.Equal(148, supported.Count);
+        Assert.Equal(149, supported.Count);
         Assert.Contains(0x000A, supported.Keys);
         Assert.Contains(0x004D, supported.Keys);
         Assert.Contains(0x0085, supported.Keys);
+        Assert.Contains(0x008E, supported.Keys);
         Assert.Contains(0x00A2, supported.Keys);
         Assert.DoesNotContain(0x00A7, supported.Keys);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x0030].Level);
@@ -291,6 +292,7 @@ public sealed class OpcodeCapabilityClosureTests
             """{"label":"L0001","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[61,0,0]}}""",
             """{"label":"L0001","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":0,"next":"L0002","source":{"index":1,"opcode":60,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"setDialog","box":"centerWindow","color":0,"next":"L0002","source":{"index":1,"opcode":62,"operands":[0,0,0]}}""",
+            """{"label":"L0001","op":"restoreScreen","next":"L0002","source":{"index":1,"opcode":142,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"walkStep","direction":0,"next":"L0002","source":{"index":1,"opcode":11,"operands":[0,0,0]}}""",
             """{"label":"L0001","op":"setState","eventObjectId":0,"state":1,"next":"L0002","source":{"index":1,"opcode":73,"operands":[0,1,0]}}""",
             """{"label":"L0001","op":"hide","frames":0,"next":"L0002","source":{"index":1,"opcode":82,"operands":[0,0,0]}}"""
@@ -345,7 +347,7 @@ public sealed class OpcodeCapabilityClosureTests
             "setObjectScript", "showMagicCastAnimation", "sceneFade", "stateMatchJump",
             "sceneMatchJump", "rideEventObjectFast", "setFollower", "changeSceneMap",
             "setStateRange", "fadeToScene", "gatherParty", "randomBranch", "playCdMusic",
-            "showDialog",
+            "restoreScreen", "showDialog",
             // M8-9 combat script opcodes (28)
             "inflictDamageToEnemy", "applyPoisonToEnemy", "curePoisonByObjectIdForEnemy",
             "setStatusEnemy", "changeBattleSprite", "collectEnemyForItems", "drainHpFromEnemy",

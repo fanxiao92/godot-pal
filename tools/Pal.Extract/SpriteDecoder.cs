@@ -6,15 +6,15 @@ namespace Pal.Extract;
 public static class SpriteDecoder
 {
     /// <summary>PAL_SpriteGetNumFrames's nominal count (first word minus one).</summary>
-    public static int GetFrameCount(ReadOnlySpan<byte> sprite) => TableWordCount(sprite) - 1;
+    public static int GetFrameCount(ReadOnlySpan<byte> sprite, bool strictOffsets = true) => TableWordCount(sprite, strictOffsets) - 1;
 
     /// <summary>
     /// Also permits the extra table entry accepted by PAL_SpriteGetFrame, if it points to image data.
     /// A final zero or end-of-buffer entry is a sentinel, not a decodable frame. Aliases retain their requested index.
     /// </summary>
-    public static IndexedImage DecodeFrame(ReadOnlySpan<byte> sprite, int frameIndex, int maxPixels = IndexedImage.MaxPixels)
+    public static IndexedImage DecodeFrame(ReadOnlySpan<byte> sprite, int frameIndex, int maxPixels = IndexedImage.MaxPixels, bool allowTrailingData = false)
     {
-        int words = TableWordCount(sprite);
+        int words = TableWordCount(sprite, strictOffsets: !allowTrailingData);
         if (frameIndex < 0 || frameIndex >= words)
             throw new InvalidDataException("Sprite frame index is outside the offset table.");
         int offset = Offset(sprite, frameIndex);
@@ -24,17 +24,35 @@ public static class SpriteDecoder
             int candidate = Offset(sprite, i);
             if (candidate > offset && candidate < end) end = candidate;
         }
-        if (offset == 0 || offset == sprite.Length)
+        if (offset == 0 || offset < words * 2 || offset >= sprite.Length)
             throw new InvalidDataException("Sprite frame offset points to a sentinel, not image data.");
-        var rle = sprite.Slice(offset, end - offset);
-        return DecodeRle(rle, maxPixels, frameIndex, offset, allowFrameHeader: true);
+        var rle = allowTrailingData ? sprite[offset..] : sprite.Slice(offset, end - offset);
+        return DecodeRle(rle, maxPixels, frameIndex, offset, allowFrameHeader: true, allowTrailingData);
+    }
+
+    public static bool TryDecodeFrame(ReadOnlySpan<byte> sprite, int frameIndex, out IndexedImage? image, int maxPixels = IndexedImage.MaxPixels, bool allowTrailingData = false)
+    {
+        int words = TableWordCount(sprite, strictOffsets: !allowTrailingData);
+        if (frameIndex < 0 || frameIndex >= words)
+        {
+            image = null;
+            return false;
+        }
+        int offset = Offset(sprite, frameIndex);
+        if (offset == 0 || offset < words * 2 || offset >= sprite.Length)
+        {
+            image = null;
+            return false;
+        }
+        image = DecodeFrame(sprite, frameIndex, maxPixels, allowTrailingData);
+        return true;
     }
 
     /// <summary>Decodes one direct PAL RLE bitmap whose bytes begin with width/height, not a sprite offset table.</summary>
     public static IndexedImage DecodeRle(ReadOnlySpan<byte> rle, int maxPixels = IndexedImage.MaxPixels) =>
-        DecodeRle(rle, maxPixels, frameIndex: 0, sourceOffset: 0, allowFrameHeader: true);
+        DecodeRle(rle, maxPixels, frameIndex: 0, sourceOffset: 0, allowFrameHeader: true, allowTrailingData: false);
 
-    private static IndexedImage DecodeRle(ReadOnlySpan<byte> rle, int maxPixels, int frameIndex, int sourceOffset, bool allowFrameHeader)
+    private static IndexedImage DecodeRle(ReadOnlySpan<byte> rle, int maxPixels, int frameIndex, int sourceOffset, bool allowFrameHeader, bool allowTrailingData)
     {
         int position = allowFrameHeader && rle.Length >= 4 && rle[..4].SequenceEqual(new byte[] { 2, 0, 0, 0 }) ? 4 : 0;
         if (rle.Length - position < 4)
@@ -67,23 +85,28 @@ public static class SpriteDecoder
             output += count;
         }
         // Frame starts are word offsets; one unused byte may align the next frame.
-        if (rle.Length - position > 1)
+        // Real PAL GOP/MGO chunks (e.g. GOP chunk 1 frame 148) can also contain unreferenced gaps between offset entries;
+        // PAL_RLEBlitToSurface stops as soon as width * height pixels are decoded.
+        if (!allowTrailingData && rle.Length - position > 1)
             throw new InvalidDataException("Sprite RLE has data beyond its final run and word padding.");
         return new IndexedImage(width, height, pixels, alpha, frameIndex, sourceOffset);
     }
 
-    private static int TableWordCount(ReadOnlySpan<byte> sprite)
+    private static int TableWordCount(ReadOnlySpan<byte> sprite, bool strictOffsets = true)
     {
         if (sprite.Length < 2) throw new InvalidDataException("Sprite offset table is truncated.");
         int words = BinaryPrimitives.ReadUInt16LittleEndian(sprite);
         if (words == 0 || words * 2 > sprite.Length)
             throw new InvalidDataException("Sprite offset table length is invalid.");
-        for (int i = 0; i < words; i++)
+        if (strictOffsets)
         {
-            int offset = Offset(sprite, i);
-            if (i == words - 1 && offset == 0) continue;
-            if (offset < words * 2 || offset > sprite.Length)
-                throw new InvalidDataException("Sprite frame offset is outside the frame data.");
+            for (int i = 0; i < words; i++)
+            {
+                int offset = Offset(sprite, i);
+                if (i == words - 1 && offset == 0) continue;
+                if (offset < words * 2 || offset > sprite.Length)
+                    throw new InvalidDataException("Sprite frame offset is outside the frame data.");
+            }
         }
         return words;
     }

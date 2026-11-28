@@ -951,6 +951,7 @@ public sealed class TriggerEventCollection
                 case "killEnemy":
                 case "enemyEscape":
                 case "enableAutoBattle":
+                case "restoreScreen":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
                     break;
                 case "enemyHpAboveJump":

@@ -241,6 +241,11 @@ public sealed class NativeWorldManifest
         var itemObjects = new HashSet<int>();
         var poisonLevels = new Dictionary<int, int>();
 
+        var zeroStatuses = new int[BattleEquipmentState.StatusCount];
+        var zeroEffects = Enumerable.Range(0, BattleEquipmentState.RoleCount)
+            .Select(_ => new BattleEquipmentEffect(0, 0, 0, 0, zeroStatuses))
+            .ToArray();
+
         foreach (var rec in ObjectTable.Records)
         {
             switch (rec.Kind)
@@ -248,7 +253,7 @@ public sealed class NativeWorldManifest
                 case ObjectUnionKind.Item when rec.Item is { } item:
                     itemObjects.Add(rec.ObjectId);
                     if (item.IsEquipable)
-                        equipmentObjects[rec.ObjectId] = new BattleEquipmentObject(rec.ObjectId, []);
+                        equipmentObjects[rec.ObjectId] = new BattleEquipmentObject(rec.ObjectId, zeroEffects);
                     break;
                 case ObjectUnionKind.Magic:
                     magicObjects.Add(rec.ObjectId);

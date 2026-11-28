@@ -184,9 +184,9 @@ public static class PlayerSaveWorldRestorePlan
 
         foreach (var row in save.World.SceneScripts)
         {
-            if (!scenesById.ContainsKey(row.SceneId))
+            if (!scenesById.TryGetValue(row.SceneId, out var baselineScene))
                 throw new InvalidDataException($"$.world.sceneScripts.sceneId: scene {row.SceneId} is not in the prepared campaign scene table.");
-            if (!content.ValidMapIds.Contains(row.MapId))
+            if (row.MapId != baselineScene.MapId && !content.ValidMapIds.Contains(row.MapId))
                 throw new InvalidDataException($"$.world.sceneScripts.mapId: map {row.MapId} for scene {row.SceneId} is not in the prepared map closure.");
         }
 

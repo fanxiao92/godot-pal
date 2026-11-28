@@ -40,6 +40,7 @@ public sealed class TriggerScriptSession
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
+            new(0x008E, "restoreScreen", OpcodeSupportLevel.Full),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
@@ -1040,6 +1041,10 @@ public sealed class TriggerScriptSession
                 if (command.PortraitId != 0) requirements?.Portraits.Add(command.PortraitId);
                 pending.Push(item with { Address = Next(command) });
             }
+            else if (command.Op == "restoreScreen")
+            {
+                pending.Push(item with { Address = Next(command) });
+            }
             else if (SharedScriptInterpreter.TryValidate(command, events, sharedCaps, $"trigger context {item.Context}",
                 nextAddr => pending.Push(item with { Address = nextAddr })))
             {
@@ -1136,10 +1141,23 @@ public sealed class TriggerScriptSession
             int start = command.MessageId, last = start;
             var position = command.Position;
             address = Next(command);
-            while (address != 0 && events.CommandAt(address) is { Op: "showDialog" } next && next.MessageId == last + 1)
+            while (address != 0)
             {
-                last = next.MessageId;
-                address = Next(next);
+                var next = events.CommandAt(address);
+                if (next.Op == "showDialog" && next.MessageId == last + 1)
+                {
+                    last = next.MessageId;
+                    address = Next(next);
+                }
+                else if (next.Op == "restoreScreen")
+                {
+                    // script.c:3127: SLF message blocks span across inline 0x008E (restoreScreen) boundaries.
+                    address = Next(next);
+                }
+                else
+                {
+                    break;
+                }
             }
             try { parts.AddRange(language.Resolve(start, last - start).Parts); }
             catch (InvalidDataException exception) { throw new InvalidDataException($"{position}: {exception.Message}", exception); }
@@ -1297,6 +1315,11 @@ public sealed class TriggerScriptSession
                     // script.c 0x0020 does not write ScriptSuccess, even after allowed partial removal.
                     _address = EquipmentState.TryRemoveItem(command.ObjectId, command.Amount, command.TargetAddress is null,
                         InventoryLiveState, _roleLiveState, PartyPoisons) ? Next(command) : command.TargetAddress!.Value;
+                    break;
+                case "restoreScreen":
+                    // script.c 0x008E: PAL_ClearDialog(TRUE) + VIDEO_RestoreScreen + VIDEO_UpdateScreen.
+                    Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
+                    _address = Next(command);
                     break;
                 case "showDialog":
                     var content = ReadDisplay(ref _address);

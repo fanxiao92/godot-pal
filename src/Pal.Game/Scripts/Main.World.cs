@@ -12,6 +12,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
+using Pal.Game.Dialogue;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
@@ -35,6 +36,7 @@ public partial class Main
     private InventoryLiveState? worldInventory;
     private CashLiveState? worldCash;
     private ExplorationSaveGate? worldSaveGate;
+    private DialogueLanguagePackage? worldDialogueLanguage;
     private Color[]? worldPalette;
     private bool worldAppliedNightPalette;
     private int worldSaveCount;
@@ -85,12 +87,13 @@ public partial class Main
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
         var palette = manifest.LoadPaletteColors(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;
+        PalDialogueDisplay? display = null;
         try
         {
             scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette);
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
-            var language = new DialogueLanguagePackage(selected.Language, []);
+            var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
             var session = new DynamicEventSession(
                 world, scope.Rules, manifest.Events, language, random,
                 cash, inventory, equipment, poisons, manifest.ObjectTable);
@@ -109,6 +112,7 @@ public partial class Main
             worldInventory = inventory;
             worldCash = cash;
             worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
+            worldDialogueLanguage = language;
             worldPalette = palette;
             worldAppliedNightPalette = world.NightPalette;
             worldSaveCount = 0;
@@ -118,6 +122,7 @@ public partial class Main
             dynamicSession = session;
             menu = worldMenu;
             mapScene = scope.MapScene;
+            Display = display;
             WorldRenderPlan = initialPlan;
             WorldSceneSwitches = 0;
             WorldMapReloads = 0;
@@ -125,6 +130,7 @@ public partial class Main
             WorldLoadFailure = null;
 
             AddChild(scope.MapScene);
+            if (display is not null) AddChild(display);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -133,6 +139,13 @@ public partial class Main
         }
         catch
         {
+            if (display is not null && GodotObject.IsInstanceValid(display))
+            {
+                display.Failed -= DisplayFailed;
+                display.UpdateCompleted -= DynamicDisplayUpdated;
+                display.GetParent()?.RemoveChild(display);
+                display.Free();
+            }
             scope?.Dispose();
             random.Dispose();
             worldManifest = null;
@@ -144,14 +157,87 @@ public partial class Main
             worldInventory = null;
             worldCash = null;
             worldSaveGate = null;
+            worldDialogueLanguage = null;
             worldPalette = null;
             dynamicSession = null;
+            dynamicFont = null;
+            dynamicPrompts = null;
+            dynamicPortraits = null;
+            dynamicPalette = null;
+            dynamicBoundDisplay = Guid.Empty;
+            Display = null;
             menu = null;
             mapScene = null;
             storySaveStorage = null;
             SaveContentIdentity = null;
             throw;
         }
+    }
+
+    private DialogueLanguagePackage LoadWorldDialogueResources(
+        string? dialogueDirectory, string languageId, Color[] palette, out PalDialogueDisplay? display)
+    {
+        if (string.IsNullOrWhiteSpace(dialogueDirectory))
+        {
+            display = null;
+            return new DialogueLanguagePackage(languageId, []);
+        }
+        string dir = dialogueDirectory.TrimEnd('/');
+        var langRes = ResourceLoader.Load<PalDialogueLanguage>($"{dir}/Language.{languageId}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+            ?? throw new InvalidDataException($"Missing world dialogue language resource: {dir}/Language.{languageId}.tres");
+        var font = ResourceLoader.Load<PalDialogueFont>($"{dir}/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+            ?? throw new InvalidDataException($"Missing world dialogue font resource: {dir}/Font.tres");
+        var prompts = new PalDialogueIndexedImage[3];
+        for (int i = 0; i < 3; i++)
+        {
+            prompts[i] = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/Prompt-{i:00}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+                ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
+        }
+        var portraits = new Dictionary<int, PalDialogueIndexedImage>();
+        using (var d = DirAccess.Open(dir))
+        {
+            if (d is not null)
+            {
+                d.ListDirBegin();
+                string entry = d.GetNext();
+                while (entry.Length > 0)
+                {
+                    if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
+                    {
+                        string numText = entry["Portrait-".Length..^".tres".Length];
+                        if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
+                        {
+                            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                            if (img is not null) portraits[pid] = img;
+                        }
+                    }
+                    entry = d.GetNext();
+                }
+                d.ListDirEnd();
+            }
+        }
+        dynamicFont = font;
+        dynamicPrompts = prompts;
+        dynamicPortraits = portraits;
+        dynamicPalette = palette.ToArray();
+        dynamicBoundDisplay = Guid.Empty;
+
+        var dlgDisplay = new PalDialogueDisplay();
+        dlgDisplay.Failed += DisplayFailed;
+        dlgDisplay.ActivePaletteChanged += colors =>
+        {
+            if (Failure is not null || exited || worldActiveScene is null) return;
+            worldPalette = colors.ToArray();
+            worldActiveScene.ApplyPalette(worldPalette);
+            RenderWorldScene();
+        };
+        dlgDisplay.BackgroundRestoreRequested += () =>
+        {
+            if (Failure is null && !exited) RenderWorldScene();
+        };
+        dlgDisplay.UpdateCompleted += DynamicDisplayUpdated;
+        display = dlgDisplay;
+        return langRes.ToCorePackage();
     }
 
     private bool HandleWorldInput(InputEventKey key)
@@ -241,6 +327,7 @@ public partial class Main
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
+            if (Display is not null) BindDynamicDisplay();
             CompleteWorldTransition();
             CompleteWorldAutoTransition();
 
@@ -316,6 +403,7 @@ public partial class Main
             mapScene = candidate.MapScene;
             oldScope?.Dispose();
             AddChild(mapScene);
+            if (Display is not null) MoveChild(Display, GetChildCount() - 1);
 
             if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
                 throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
@@ -349,6 +437,7 @@ public partial class Main
             mapScene = candidate.MapScene;
             oldScope?.Dispose();
             AddChild(mapScene);
+            if (Display is not null) MoveChild(Display, GetChildCount() - 1);
 
             if (!dynamic.CommitMapReload(candidate.Rules))
                 throw new InvalidOperationException($"Failed to commit map reload to map {reload.NewMapId}.");
@@ -399,6 +488,7 @@ public partial class Main
         {
             worldDrawn = false;
             _ = dynamic.StartTrigger(request.Id);
+            if (Display is not null) BindDynamicDisplay();
             SyncWorldConfirmState();
         }
         catch (Exception e) { Fail($"World trigger failed: {e.Message}"); }
@@ -679,7 +769,7 @@ public partial class Main
                 roles);
 
             worldCandidate.World.AttachActiveSceneSprites(candidateScope.SceneSprites);
-            var language = new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
+            var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             newSession = new DynamicEventSession(
                 worldCandidate.World, candidateScope.Rules, manifest.Events, language, worldRandom,
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons, manifest.ObjectTable);
@@ -701,6 +791,8 @@ public partial class Main
         mapScene = candidateScope.MapScene;
         oldScope?.Dispose();
         AddChild(mapScene);
+        if (Display is not null) MoveChild(Display, GetChildCount() - 1);
+        dynamicBoundDisplay = Guid.Empty;
 
         roleLiveState = roles.Roles;
         worldEquipment = roles.Equipment;
@@ -776,6 +868,7 @@ public partial class Main
         worldInventory = null;
         worldCash = null;
         worldSaveGate = null;
+        worldDialogueLanguage = null;
         worldPalette = null;
         worldDrawn = false;
         worldTransitionDeadline = 0;
