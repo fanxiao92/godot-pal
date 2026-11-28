@@ -84,13 +84,13 @@ public sealed class DynamicEventWorld
     public int Battlefield { get; internal set; }
     /// <summary>script.c 0x0045 wNumBattleMusic word (M8-ObservableStub state pass-through).</summary>
     public int BattleMusic { get; internal set; }
-    /// <summary>global.h wCollectValue (default 0).</summary>
-    public int CollectValue { get; internal set; }
+    /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
+    public int CollectValue { get; set; }
     /// <summary>global.h wScreenWave (default 0).</summary>
     public int ScreenWave { get; internal set; }
     /// <summary>global.h fNightPalette (default false).</summary>
     public bool NightPalette { get; internal set; }
-    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093<0, cleared by 0x0051/0x0093>=0).</summary>
+    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x0093&gt;=0).</summary>
     public bool NeedToFadeIn { get; internal set; }
     /// <summary>global.h wChaseRange (default 1; 0 paused, 3 sped up).</summary>
     public int ChaseRange { get; internal set; } = 1;
@@ -1056,14 +1056,51 @@ public sealed class DynamicEventWorld
         return changed;
     }
 
+    internal bool ChangeHp(int scope, int callerRole, int amount, TriggerPosition position)
+    {
+        bool changed = false;
+        foreach (int role in VitalTargets(scope, callerRole, position))
+        {
+            var vitals = partyVitals[role];
+            int hp = vitals.Hp;
+            if (hp == 0) continue;
+            vitals.Hp = IncreaseWord(hp, amount, vitals.MaxHp);
+            changed |= hp != vitals.Hp;
+        }
+        return changed;
+    }
+
+    internal bool ChangeMp(int scope, int callerRole, int amount, TriggerPosition position)
+    {
+        bool changed = false;
+        foreach (int role in VitalTargets(scope, callerRole, position))
+        {
+            var vitals = partyVitals[role];
+            int mp = vitals.Mp;
+            if (vitals.Hp == 0) continue;
+            vitals.Mp = IncreaseWord(mp, amount, vitals.MaxMp);
+            changed |= mp != vitals.Mp;
+        }
+        return changed;
+    }
+
     private static int IncreaseWord(int value, int amount, int maximum)
     {
         int word = unchecked((ushort)(value + (short)amount));
         return (short)word < 0 ? 0 : Math.Min(word, maximum);
     }
 
-    /// <summary>script.c 0x0022: dead roles return with maxHP * tenths / 10; the reference also
-    /// cures poison and statuses, which this world does not model (documented boundary).</summary>
+    /// <summary>script.c 0x0022 single role revive on legacy DynamicRoleVitals.</summary>
+    internal bool RevivePlayerSingle(int roleId, int healthTenths, TriggerPosition position)
+    {
+        if (!partyVitals.TryGetValue(roleId, out var vitals))
+            throw new InvalidDataException($"{position}: party vitals for role {roleId} are not initialized; the host must supply the pre-battle profile.");
+        if (vitals.Hp != 0) return false;
+        vitals.Hp = vitals.MaxHp * healthTenths / 10;
+        return true;
+    }
+
+    /// <summary>script.c 0x0022: dead roles return with maxHP * tenths / 10.</summary>
     internal void RevivePlayer(int scope, int callerRole, int healthTenths, TriggerPosition position)
     {
         foreach (int role in VitalTargets(scope, callerRole, position))
@@ -1152,6 +1189,11 @@ public sealed class DynamicEventSession
     private readonly IBattleRandom? random;
     private readonly CashLiveState? cashLiveState;
     private readonly InventoryLiveState? inventoryLiveState;
+    private readonly RoleLiveState? roleLiveState;
+    private readonly BattleEquipmentState? equipmentState;
+    private readonly PartyPoisonState? partyPoisons;
+    private readonly RuntimeObjectUnionTable? objectTable;
+    private readonly IReadOnlyList<int>? storeZeroItems;
     private bool searchPressed;
     private uint nextDeadline;
     private bool hasUpdated;
@@ -1209,14 +1251,21 @@ public sealed class DynamicEventSession
     /// and Auto scripts across all scene objects without a single selectedEntry restriction.</summary>
     public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
         DialogueLanguagePackage language, int sceneId, int onEnter, int onTeleport,
-        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
-        : this(rules, leader, events, language, selectedEntry: null, sceneId, onEnter, onTeleport, random, cashLiveState, inventoryLiveState)
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
+        : this(rules, leader, events, language, selectedEntry: null, sceneId, onEnter, onTeleport, random,
+            cashLiveState, inventoryLiveState, roleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems)
     {
     }
 
     public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
         DialogueLanguagePackage language, TriggerEventEntry? selectedEntry, int sceneId, int onEnter, int onTeleport,
-        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(events);
@@ -1230,7 +1279,14 @@ public sealed class DynamicEventSession
         this.random = random;
         this.cashLiveState = cashLiveState;
         this.inventoryLiveState = inventoryLiveState;
-        world = new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
+        this.roleLiveState = roleLiveState;
+        this.equipmentState = equipmentState;
+        this.partyPoisons = partyPoisons;
+        this.objectTable = objectTable;
+        this.storeZeroItems = storeZeroItems;
+        world = roleLiveState is not null
+            ? DynamicEventWorld.ForHost(rules, leader, sceneId, onEnter, onTeleport, roleLiveState)
+            : new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
         exploration = new(rules, leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
@@ -1283,7 +1339,11 @@ public sealed class DynamicEventSession
             HasCashOwner: cashLiveState is not null,
             HasInventoryOwner: inventoryLiveState is not null,
             HasRandom: random is not null,
-            RejectObjectScriptWithoutWorld: false);
+            RejectObjectScriptWithoutWorld: false,
+            HasRoleOwner: roleLiveState is not null,
+            HasEquipmentOwner: equipmentState is not null,
+            HasPoisonOwner: partyPoisons is not null,
+            HasCollectTransformItems: storeZeroItems is { Count: > 0 });
         pending.Push(startAddress);
         while (pending.TryPop(out int address))
         {
@@ -1321,7 +1381,9 @@ public sealed class DynamicEventSession
                         TriggerScriptSession.ValidateCapabilityClosure(
                             events, language, null, null, DialogueTextTokenizer.DefaultColor, target,
                             hasCashOwner: cashLiveState is not null, hasInventoryOwner: inventoryLiveState is not null,
-                            world: world, caller: callee, hasRandom: random is not null);
+                            world: world, caller: callee, hasRandom: random is not null,
+                            hasRoleOwner: roleLiveState is not null, hasEquipmentOwner: equipmentState is not null,
+                            hasPoisonOwner: partyPoisons is not null, hasCollectTransformItems: storeZeroItems is { Count: > 0 });
                     }
                     break;
                 }
@@ -1352,7 +1414,9 @@ public sealed class DynamicEventSession
         if (PendingTrigger is not { } request || request.Id != requestId || Trigger is not null)
             throw new InvalidOperationException("The pending search request does not match this trigger start.");
         var trigger = new TriggerScriptSession(events, language, world,
-            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+            objectTable: objectTable, storeZeroItems: storeZeroItems);
         if (entry is not null && entry.OwnerId == request.Caller && entry.SourceAddress == request.SourceAddress)
             trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
         else
@@ -1712,7 +1776,13 @@ public sealed class DynamicEventSession
                         Random = random,
                         SetMusic = music => Music = music,
                         SetFadedToRed = () => FadedToRed = true,
-                        MarkFailed = () => LastScriptSuccess = false
+                        MarkFailed = () => LastScriptSuccess = false,
+                        SetScriptSuccess = ok => LastScriptSuccess = ok,
+                        RoleLiveState = roleLiveState,
+                        EquipmentState = equipmentState,
+                        PartyPoisons = partyPoisons,
+                        ObjectTable = objectTable,
+                        StoreZeroItems = storeZeroItems
                     };
                     if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
                         throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");

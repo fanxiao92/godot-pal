@@ -1539,10 +1539,10 @@ public class TriggerScriptControlFlowTests
         if (fault == "battle")
             Set(fixture, 8, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 11);
         else
-            Set(fixture, 8, 27, """{"op":"changeHp","scope":0,"amount":10}""", 11);
+            Set(fixture, 8, 48, """{"op":"boostStat","field":17,"percent":10,"roleOperand":0}""", 11);
         var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")), EndContent(8), new WinRandom());
         var error = Assert.Throws<InvalidDataException>(() => script.Start("shared", "npc", 28));
-        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "changeHp is only supported inside a battle role hook", error.Message);
+        Assert.Contains(fault == "battle" ? "unsupported trigger command/context 'startBattle'" : "boostStat is only supported inside a battle role hook", error.Message);
         Assert.Equal(TriggerScriptPhase.Ready, script.Phase);
         Assert.Null(script.PendingBattle);
     }
