@@ -365,4 +365,26 @@ public class StaticSceneRulesTests
         Assert.False(scene.IsBlocked(0, 0, checkRange: false));
         Assert.True(scene.IsBlocked(16, 0, checkRange: false));
     }
+
+    [Fact]
+    public void BuildPlan_draws_extra_party_members_and_followers_in_painter_order_with_custom_anchor()
+    {
+        var partnerSprite = new SceneSprite(3, [new SceneFrame(0, 20, 30)]);
+        var followerSprite = new SceneSprite(20, [new SceneFrame(0, 16, 24)]);
+        var extraActors = new[]
+        {
+            new PartyRenderActor(3, partnerSprite, X: 144, Y: 104, Direction: 0, Layer: 0, FrameIndex: 0),
+            new PartyRenderActor(20, followerSprite, X: 176, Y: 120, Direction: 0, Layer: 0, FrameIndex: 0),
+        };
+        var scene = new StaticSceneRules(DrawMap());
+        var plan = scene.BuildPlan(Leader(), leaderFrameIndex: 0, extraPartyActors: extraActors, anchorX: 160, anchorY: 112);
+
+        var actors = plan.Commands.Where(c => c.Source == SceneDrawSource.Leader).ToArray();
+        Assert.Equal(3, actors.Length);
+        // Sorted by SortY: partner (Y=104 -> sortY=114), leader (Y=112 -> sortY=122), follower (Y=120 -> sortY=130)
+        Assert.Equal(new[] { 3, 2, 20 }, actors.Select(a => a.ResourceId).ToArray());
+        Assert.Equal((134, 78, 114), (actors[0].Left, actors[0].Top, actors[0].SortY));
+        Assert.Equal((150, 86, 122), (actors[1].Left, actors[1].Top, actors[1].SortY));
+        Assert.Equal((168, 100, 130), (actors[2].Left, actors[2].Top, actors[2].SortY));
+    }
 }

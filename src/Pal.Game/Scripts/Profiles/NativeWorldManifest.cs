@@ -1,0 +1,377 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using System.Linq;
+using Godot;
+using Pal.Core.Battle;
+using Pal.Core.Events;
+using Pal.Core.Exploration;
+using Pal.Core.Save;
+using Pal.Core.State;
+using Pal.Game.Resources;
+
+namespace Pal.Game.Profiles;
+
+/// <summary>Resident multi-scene world runtime manifest loaded directly from PalWorldManifest.tres
+/// and native event .tres resources (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
+public sealed class NativeWorldManifest
+{
+    public string ManifestUri { get; }
+    public PalWorldManifest Manifest { get; }
+    public TriggerEventCollection Events { get; }
+    public RuntimeObjectUnionTable ObjectTable { get; }
+    public CampaignWorldDefinition Campaign { get; }
+    public IReadOnlyDictionary<int, PalWorldSceneRecord> ScenesById { get; }
+    public IReadOnlyDictionary<int, PalWorldMapRecord> MapsById { get; }
+    public IReadOnlySet<int> ValidMapIds { get; }
+    public IReadOnlySet<int> ValidFollowerSprites { get; }
+    public IReadOnlyDictionary<int, int> RoleDefaultSpriteIds { get; }
+    public IReadOnlyDictionary<int, int> RoleWalkFrames { get; }
+    public IReadOnlyDictionary<int, PalSprite> ResidentPalSprites => residentPalSprites;
+    public IReadOnlyDictionary<int, SceneSprite> ResidentSceneSprites => residentSceneSprites;
+    public string SaveContentIdentity => Manifest.BundleSha256;
+
+    private readonly Dictionary<int, PalSprite> residentPalSprites;
+    private readonly Dictionary<int, SceneSprite> residentSceneSprites;
+
+    private NativeWorldManifest(
+        string manifestUri,
+        PalWorldManifest manifest,
+        TriggerEventCollection events,
+        RuntimeObjectUnionTable objectTable,
+        CampaignWorldDefinition campaign,
+        Dictionary<int, PalWorldSceneRecord> scenesById,
+        Dictionary<int, PalWorldMapRecord> mapsById,
+        HashSet<int> validMapIds,
+        HashSet<int> validFollowerSprites,
+        Dictionary<int, int> roleDefaultSpriteIds,
+        Dictionary<int, int> roleWalkFrames,
+        Dictionary<int, PalSprite> residentPalSprites,
+        Dictionary<int, SceneSprite> residentSceneSprites)
+    {
+        ManifestUri = manifestUri;
+        Manifest = manifest;
+        Events = events;
+        ObjectTable = objectTable;
+        Campaign = campaign;
+        ScenesById = scenesById;
+        MapsById = mapsById;
+        ValidMapIds = validMapIds;
+        ValidFollowerSprites = validFollowerSprites;
+        RoleDefaultSpriteIds = roleDefaultSpriteIds;
+        RoleWalkFrames = roleWalkFrames;
+        this.residentPalSprites = residentPalSprites;
+        this.residentSceneSprites = residentSceneSprites;
+    }
+
+    public static NativeWorldManifest Load(string manifestUri)
+    {
+        NativeContentDependencies.ValidateUri(manifestUri);
+        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native world manifest missing; prepare world resources explicitly");
+        var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalWorldManifest;
+        Require(manifest != null, manifestUri + ": expected PalWorldManifest");
+        Require(manifest.FormatVersion == 1, manifestUri + ": FormatVersion must be 1");
+        Require(IsSha256(manifest.BundleSha256), manifestUri + ": BundleSha256 must be 64 lowercase hex characters");
+        Require(manifest.Scenes != null && manifest.Scenes.Count > 0, manifestUri + ": Scenes table is required");
+        Require(manifest.Maps != null && manifest.Maps.Count > 0, manifestUri + ": Maps table is required");
+        Require(manifest.NewGameBaseline != null, manifestUri + ": NewGameBaseline is required");
+        Require(!string.IsNullOrWhiteSpace(manifest.GlobalEventObjectsUri), manifestUri + ": GlobalEventObjectsUri is required");
+        Require(!string.IsNullOrWhiteSpace(manifest.EventArchiveUri), manifestUri + ": EventArchiveUri is required");
+
+        NativeContentDependencies.ValidateUri(manifest.GlobalEventObjectsUri);
+        NativeContentDependencies.ValidateUri(manifest.EventArchiveUri);
+
+        // 1. Load GlobalEventObjects.tres
+        Require(ResourceLoader.Exists(manifest.GlobalEventObjectsUri), manifest.GlobalEventObjectsUri + ": missing GlobalEventObjects.tres");
+        var globalObjects = ResourceLoader.Load(manifest.GlobalEventObjectsUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalGlobalEventObjects;
+        Require(globalObjects != null && globalObjects.FormatVersion == 1 && globalObjects.Objects != null,
+            manifest.GlobalEventObjectsUri + ": invalid PalGlobalEventObjects");
+        Require(globalObjects.SourceIdentity == manifest.BundleSha256,
+            manifest.GlobalEventObjectsUri + ": SourceIdentity mismatch with manifest BundleSha256");
+
+        // 2. Load EventArchive.tres (zero MKF, zero offline JSON)
+        Require(ResourceLoader.Exists(manifest.EventArchiveUri), manifest.EventArchiveUri + ": missing EventArchive.tres");
+        var archive = ResourceLoader.Load(manifest.EventArchiveUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalEventArchive;
+        Require(archive != null && archive.FormatVersion == 1, manifest.EventArchiveUri + ": invalid PalEventArchive");
+        Require(archive.SourceIdentity == manifest.BundleSha256,
+            manifest.EventArchiveUri + ": SourceIdentity mismatch with manifest BundleSha256");
+        Require(!string.IsNullOrWhiteSpace(archive.IndexText) && archive.EventFiles != null && archive.EventFiles.Count > 0,
+            manifest.EventArchiveUri + ": native EventArchive must contain IndexText and EventFiles");
+
+        var eventFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in archive.EventFiles)
+            eventFiles[pair.Key] = pair.Value;
+        var events = TriggerEventCollection.Parse(archive.IndexText, eventFiles);
+        var objectTable = BuildObjectUnionTable(archive);
+
+        // 3. Index scenes and maps
+        var scenesById = new Dictionary<int, PalWorldSceneRecord>();
+        var campaignScenes = new List<CampaignSceneDefinition>();
+        foreach (var row in manifest.Scenes)
+        {
+            Require(row != null && row.SceneId is >= 1 and <= 300 && !scenesById.ContainsKey(row.SceneId),
+                "Invalid or duplicate PalWorldSceneRecord SceneId");
+            if (row.Selected)
+                NativeContentDependencies.ValidateUri(row.SceneResourceUri);
+            scenesById[row.SceneId] = row;
+            campaignScenes.Add(new CampaignSceneDefinition(
+                row.SceneId, row.MapId, row.WScriptOnEnter, row.WScriptOnTeleport,
+                row.WEventObjectIndex, row.NextEventObjectIndex));
+        }
+        Require(scenesById.TryGetValue(1, out var scene1) && scene1.Selected,
+            manifestUri + ": Scene 1 must be present and selected in manifest");
+
+        var mapsById = new Dictionary<int, PalWorldMapRecord>();
+        var validMapIds = new HashSet<int>();
+        foreach (var mapRow in manifest.Maps)
+        {
+            Require(mapRow != null && mapRow.MapId is >= 1 and <= ushort.MaxValue && !mapsById.ContainsKey(mapRow.MapId),
+                "Invalid or duplicate PalWorldMapRecord MapId");
+            NativeContentDependencies.ValidateUri(mapRow.MapResourceUri);
+            NativeContentDependencies.ValidateUri(mapRow.TilesResourceUri);
+            mapsById[mapRow.MapId] = mapRow;
+            validMapIds.Add(mapRow.MapId);
+        }
+
+        // 4. Resident party & follower sprites (loaded once with CacheMode.IgnoreDeep)
+        var roleDefaultSpriteIds = new Dictionary<int, int>();
+        var roleWalkFrames = new Dictionary<int, int>();
+        var residentPalSprites = new Dictionary<int, PalSprite>();
+        var residentSceneSprites = new Dictionary<int, SceneSprite>();
+
+        for (int roleId = 0; roleId < manifest.PartyRoleSpriteIds.Length; roleId++)
+        {
+            int sid = manifest.PartyRoleSpriteIds[roleId];
+            roleDefaultSpriteIds[roleId] = sid;
+            roleWalkFrames[roleId] = roleId < manifest.PartyRoleWalkFrames.Length ? manifest.PartyRoleWalkFrames[roleId] : 3;
+            if (sid > 0 && !residentPalSprites.ContainsKey(sid))
+                LoadSpriteInto(manifest, sid, residentPalSprites, residentSceneSprites);
+        }
+
+        var validFollowerSprites = new HashSet<int>();
+        foreach (int sid in manifest.FollowerSpriteIds)
+        {
+            if (sid <= 0) continue;
+            validFollowerSprites.Add(sid);
+            if (!residentPalSprites.ContainsKey(sid))
+                LoadSpriteInto(manifest, sid, residentPalSprites, residentSceneSprites);
+        }
+
+        SceneSprite? leaderSprite = null;
+        Require(roleDefaultSpriteIds.TryGetValue(0, out int leaderSpriteId) && leaderSpriteId > 0
+            && residentSceneSprites.TryGetValue(leaderSpriteId, out leaderSprite) && leaderSprite is not null,
+            manifestUri + ": party role 0 requires a valid resident sprite");
+
+        // 5. Build global event objects (on-demand sprites stay null until ActiveSceneScope loads them)
+        var allObjects = new List<SceneObject>(globalObjects.Objects.Length);
+        foreach (var obj in globalObjects.Objects)
+        {
+            Require(obj != null && obj.OwnerId is >= 1 and <= ushort.MaxValue, "Invalid global event object OwnerId");
+            allObjects.Add(new SceneObject(
+                (ushort)obj.OwnerId,
+                unchecked((ushort)obj.X),
+                unchecked((ushort)obj.Y),
+                (short)obj.State,
+                (short)obj.VanishTime,
+                (short)obj.Layer,
+                (ushort)obj.SpriteId,
+                (ushort)obj.SpriteFrames,
+                (ushort)obj.Direction,
+                (ushort)obj.CurrentFrame,
+                Sprite: null)
+            {
+                TriggerMode = (ushort)obj.TriggerMode,
+                TriggerEntry = (ushort)obj.TriggerEntry,
+                AutoEntry = (ushort)obj.AutoEntry,
+            });
+        }
+
+        // 6. Build initial roles from NewGameBaseline
+        Require(manifest.NewGameBaseline.Roles != null && manifest.NewGameBaseline.Roles.Count > 0,
+            manifestUri + ": NewGameBaseline requires at least one role");
+        var initialRoles = manifest.NewGameBaseline.Roles.Select(BuildRoleSnapshot).ToArray();
+
+        var campaign = new CampaignWorldDefinition(
+            campaignScenes,
+            allObjects,
+            initialRoles,
+            leaderSprite,
+            MinimalRules: null,
+            PlayerSpriteNumbers: roleDefaultSpriteIds);
+
+        return new NativeWorldManifest(
+            manifestUri, manifest, events, objectTable, campaign,
+            scenesById, mapsById, validMapIds, validFollowerSprites,
+            roleDefaultSpriteIds, roleWalkFrames, residentPalSprites, residentSceneSprites);
+    }
+
+    public SceneSprite EnsureResidentSprite(int spriteId, out PalSprite palSprite)
+    {
+        if (residentPalSprites.TryGetValue(spriteId, out var existing))
+        {
+            palSprite = existing;
+            return residentSceneSprites[spriteId];
+        }
+        LoadSpriteInto(Manifest, spriteId, residentPalSprites, residentSceneSprites);
+        palSprite = residentPalSprites[spriteId];
+        return residentSceneSprites[spriteId];
+    }
+
+    public Color[] LoadPaletteColors(int paletteId, bool night)
+    {
+        string? uri = null;
+        if (night && Manifest.NightPaletteUris != null && Manifest.NightPaletteUris.TryGetValue(paletteId, out var nightUri))
+            uri = nightUri;
+        else if (Manifest.PaletteUris != null && Manifest.PaletteUris.TryGetValue(paletteId, out var dayUri))
+            uri = dayUri;
+        Require(!string.IsNullOrWhiteSpace(uri), $"Palette {paletteId} (night={night}) is missing from manifest");
+        NativeContentDependencies.ValidateUri(uri!);
+        Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
+        var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
+        Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
+        return Enumerable.Range(0, 256).Select(i =>
+            new Color(palette.Rgb[i * 3] / 255f, palette.Rgb[i * 3 + 1] / 255f, palette.Rgb[i * 3 + 2] / 255f)).ToArray();
+    }
+
+    public PlayerSaveRestoreContent BuildSaveRestoreContent()
+    {
+        var equipmentObjects = new Dictionary<int, BattleEquipmentObject>();
+        var magicObjects = new HashSet<int>();
+        var itemObjects = new HashSet<int>();
+        var poisonLevels = new Dictionary<int, int>();
+
+        foreach (var rec in ObjectTable.Records)
+        {
+            switch (rec.Kind)
+            {
+                case ObjectUnionKind.Item when rec.Item is { } item:
+                    itemObjects.Add(rec.ObjectId);
+                    if (item.IsEquipable)
+                        equipmentObjects[rec.ObjectId] = new BattleEquipmentObject(rec.ObjectId, []);
+                    break;
+                case ObjectUnionKind.Magic:
+                    magicObjects.Add(rec.ObjectId);
+                    break;
+                case ObjectUnionKind.Poison when rec.Poison is { } poison:
+                    poisonLevels[rec.ObjectId] = poison.PoisonLevel;
+                    break;
+            }
+        }
+        foreach (var role in Campaign.InitialRoles)
+        {
+            foreach (int m in role.Magics)
+                if (m != 0) magicObjects.Add(m);
+            foreach (int eq in role.Equipment)
+                if (eq != 0 && !equipmentObjects.ContainsKey(eq))
+                    equipmentObjects[eq] = new BattleEquipmentObject(eq, []);
+        }
+        return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels);
+    }
+
+    internal static SceneSprite ValidateAndConvertSprite(PalSprite sprite)
+    {
+        Require(sprite != null && sprite.SpriteId is > 0 and <= ushort.MaxValue, "invalid PalSprite");
+        Require(sprite.DecodedByteLength is > 0 and <= 8 * 1024 * 1024 && sprite.FrameCount is > 0 and <= 4096
+            && sprite.Frames != null, $"sprite {sprite.SpriteId}: length/FrameCount invalid");
+        var frames = new Dictionary<int, SceneFrame>();
+        long pixels = 0;
+        foreach (var frame in sprite.Frames)
+        {
+            Require(frame != null && frame.Index is >= 0 and <= ushort.MaxValue && !frames.ContainsKey(frame.Index),
+                $"sprite {sprite.SpriteId}: frame Index invalid/duplicate");
+            Require(frame.SourceOffset >= 0 && frame.Width is > 0 and <= ushort.MaxValue && frame.Height is > 0 and <= ushort.MaxValue,
+                $"sprite {sprite.SpriteId}: frame size/offset invalid");
+            pixels += (long)frame.Width * frame.Height;
+            Require(pixels <= 16 * 1024 * 1024 && frame.Texture != null && frame.Texture.GetWidth() == frame.Width
+                && frame.Texture.GetHeight() == frame.Height, $"sprite {sprite.SpriteId}: texture dimensions/budget mismatch");
+            frames.Add(frame.Index, new SceneFrame(frame.Index, frame.Width, frame.Height));
+        }
+        Require(Enumerable.Range(0, sprite.FrameCount).All(frames.ContainsKey), $"sprite {sprite.SpriteId}: nominal frame missing");
+        return new SceneSprite(sprite.SpriteId, frames.Values);
+    }
+
+    private static void LoadSpriteInto(
+        PalWorldManifest manifest,
+        int spriteId,
+        Dictionary<int, PalSprite> palSprites,
+        Dictionary<int, SceneSprite> sceneSprites)
+    {
+        string? uri = null;
+        Require(manifest.SpriteUris != null && manifest.SpriteUris.TryGetValue(spriteId, out uri) && !string.IsNullOrWhiteSpace(uri),
+            $"Sprite {spriteId} URI missing from PalWorldManifest");
+        NativeContentDependencies.ValidateUri(uri!);
+        Require(ResourceLoader.Exists(uri!), uri + ": native sprite missing");
+        var sprite = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSprite;
+        Require(sprite != null && sprite.SpriteId == spriteId, uri + ": expected PalSprite with matching SpriteId");
+        var sceneSprite = ValidateAndConvertSprite(sprite);
+        palSprites[spriteId] = sprite;
+        sceneSprites[spriteId] = sceneSprite;
+    }
+
+    private static BattleRoleSnapshot BuildRoleSnapshot(PalWorldRoleBaseline r)
+    {
+        Require(r != null && r.RoleId is >= 0 and <= 5, "Invalid PalWorldRoleBaseline");
+        var exp = new BattleExperienceSnapshot(0, r.Level, 0);
+        var hidden = new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal)
+        {
+            ["health"] = exp,
+            ["magic"] = exp,
+            ["attack"] = exp,
+            ["magicPower"] = exp,
+            ["defense"] = exp,
+            ["dexterity"] = exp,
+            ["flee"] = exp,
+        };
+        int[] equipment = r.Equipment is { Length: 6 } ? r.Equipment.ToArray() : new int[6];
+        int[] magics = r.Magic is { Length: > 0 } ? r.Magic.Where(m => m != 0).ToArray() : [];
+        return new BattleRoleSnapshot(
+            r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp,
+            exp, hidden, equipment, magics, new int[PlayerSaveContract.RoleStatusCount],
+            r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate);
+    }
+
+    private static RuntimeObjectUnionTable BuildObjectUnionTable(PalEventArchive archive)
+    {
+        var records = new List<ObjectUnionRecord>();
+        if (archive.ObjectRecords is null) return new RuntimeObjectUnionTable(records);
+        foreach (var rec in archive.ObjectRecords)
+        {
+            Require(rec != null, "Null PalWorldObjectRecord in EventArchive");
+            var f = rec.Fields;
+            ObjectUnionRecord converted = rec.View switch
+            {
+                "player" => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Player,
+                    Player: new PlayerObjectInfo(FieldInt(f, "scriptOnFriendDeath"), FieldInt(f, "scriptOnDying"))),
+                "item" => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Item,
+                    Item: new ItemObjectInfo(FieldInt(f, "bitmap"), FieldInt(f, "price"),
+                        FieldInt(f, "scriptOnUse"), FieldInt(f, "scriptOnEquip"),
+                        FieldInt(f, "scriptOnThrow"), FieldInt(f, "scriptDesc"), FieldInt(f, "flags"))),
+                "magic" => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Magic,
+                    Magic: new MagicObjectInfo(FieldInt(f, "magicId"), FieldInt(f, "scriptOnSuccess"),
+                        FieldInt(f, "scriptOnUse"), FieldInt(f, "scriptDesc"), FieldInt(f, "flags"))),
+                "enemy" => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Enemy,
+                    Enemy: new EnemyObjectInfo(FieldInt(f, "enemyId"), FieldInt(f, "resistanceToSorcery"),
+                        FieldInt(f, "scriptOnTurnStart"), FieldInt(f, "scriptOnBattleEnd"), FieldInt(f, "scriptOnReady"))),
+                "poison" => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Poison,
+                    Poison: new PoisonObjectInfo(FieldInt(f, "poisonLevel"), FieldInt(f, "color"),
+                        FieldInt(f, "playerScript"), FieldInt(f, "enemyScript"))),
+                _ => new ObjectUnionRecord(rec.ObjectId, ObjectUnionKind.Undetermined),
+            };
+            records.Add(converted);
+        }
+        return new RuntimeObjectUnionTable(records);
+    }
+
+    private static int FieldInt(Godot.Collections.Dictionary? dict, string key) =>
+        dict != null && dict.TryGetValue(key, out var val) && val.VariantType == Variant.Type.Int
+            ? (int)val.AsInt64() : 0;
+
+    private static bool IsSha256(string? value) =>
+        value != null && value.Length == 64 && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static void Require([DoesNotReturnIf(false)] bool valid, string diagnostic)
+    {
+        if (!valid) throw new InvalidDataException(diagnostic);
+    }
+}

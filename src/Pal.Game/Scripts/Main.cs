@@ -120,7 +120,8 @@ public partial class Main : Node2D
         try
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
-            selectedProfilePath = selected.DynamicProfile ?? selected.StoryProfile;
+            selectedProfilePath = selected.WorldManifest ?? selected.DynamicProfile ?? selected.StoryProfile;
+            if (selected.WorldManifest is not null) { InitializeWorld(selected); return; }
             if (selected.DynamicProfile is not null) { InitializeDynamic(selected); return; }
             if (selected.StoryProfile is not null) { InitializeStory(selected); return; }
             string root = selected.Root, profile = selected.Profile, language = selected.Language;
@@ -315,6 +316,7 @@ public partial class Main : Node2D
         if (Failure is not null || exited || Exploration is null || @event is not InputEventKey key) return;
         try
         {
+            if (HandleWorldInput(key)) return;
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
@@ -523,6 +525,7 @@ public partial class Main : Node2D
                 return;
             }
             if (ProcessStoryBattle()) { UpdateCompleted?.Invoke(); return; }
+            if (worldManifest is not null) { ProcessWorldScene(); UpdateCompleted?.Invoke(); return; }
             if (dynamicSession is not null) { ProcessDynamicScene(); UpdateCompleted?.Invoke(); return; }
             // The headless dummy renderer has no presented frame. Preserve the command/redraw
             // submission boundary across actual callbacks; graphical runs wait for FramePostDraw.
@@ -762,6 +765,7 @@ public partial class Main : Node2D
         SetProcess(false);
         SetProcessInput(false);
         DisconnectRuntime();
+        ReleaseWorld();
         ReleaseStory();
         ReleaseDynamic();
         ReleaseFirstBattleRandom();
@@ -792,6 +796,7 @@ public partial class Main : Node2D
     {
         exited = true;
         DisconnectRuntime();
+        ReleaseWorld();
         ReleaseStory();
         ReleaseDynamic();
         ReleaseFirstBattleRandom();
