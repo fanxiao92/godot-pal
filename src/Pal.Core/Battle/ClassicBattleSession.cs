@@ -29,9 +29,11 @@ public sealed partial class ClassicBattleSession
     private readonly int[] enemyBattleEndScripts = new int[MaxEnemies];
     private readonly ClassicBattleCounts[] counts;
     private readonly int?[] targets;
+    private readonly (int TargetSlot, Action<ClassicBattleSession, int, int> Execute)?[] scriptActions;
     private ClassicBattleQueueEntry[] queue = [];
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
+    private readonly bool combatScriptsEnabled;
     private Func<int, int, int>? runEnemyScript;
     private int actionIndex;
     private bool pendingSecondStrike;
@@ -94,7 +96,7 @@ public sealed partial class ClassicBattleSession
 
     internal ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment,
         bool isBossBattle, Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript,
-        bool enableCombatScripts = false)
+        bool enableCombatScripts = false, Func<int, int, int>? runEnemyScript = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(random);
@@ -102,6 +104,8 @@ public sealed partial class ClassicBattleSession
         this.random = random;
         this.isBossBattle = isBossBattle;
         this.readRoleHookScript = readRoleHookScript;
+        combatScriptsEnabled = enableCombatScripts;
+        this.runEnemyScript = runEnemyScript;
         players = definition.Players.ToArray();
         basePlayers = definition.Players.ToArray();
         enemyCount = definition.Enemies.Count;
@@ -150,6 +154,7 @@ public sealed partial class ClassicBattleSession
         canAttackAll = players.Select((p, i) => p.AttackAll
             || EquipmentGrantsAttackAll(p.RoleId, equipment)).ToArray();
         targets = new int?[players.Length];
+        scriptActions = new (int, Action<ClassicBattleSession, int, int>)?[players.Length];
         Current = new(ClassicBattlePhase.Selecting, 0, playerHp[0], enemyHp[0], counts[0], null);
         Publish();
     }
@@ -214,9 +219,23 @@ public sealed partial class ClassicBattleSession
         Publish();
     }
 
+    /// <summary>Commits a combat-script player action (magic, item use, or throw) that executes its
+    /// callback with (battle, partyIndex, targetSlot) when this party member's queue slot resolves.</summary>
+    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction)
+    {
+        if (!combatScriptsEnabled)
+            throw new InvalidOperationException("Combat-script actions require a combat-script-enabled battle session.");
+        if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
+        if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
+        ArgumentNullException.ThrowIfNull(executeAction);
+        scriptActions[partyIndex] = (targetSlot, executeAction);
+        CommitRoundWhenComplete();
+        Publish();
+    }
+
     private void CommitRoundWhenComplete()
     {
-        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !defendingSelection[i]))
+        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !defendingSelection[i] && scriptActions[i] is null))
         {
             BuildQueue();
             Current = Current with { Phase = ClassicBattlePhase.Resolving, Round = Current.Round + 1 };
@@ -231,8 +250,8 @@ public sealed partial class ClassicBattleSession
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         for (int i = partyIndex; i < players.Length; i++)
-            if (playerHp[i] > 0 && targets[i] is null) fleeing[i] = true;
-        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i]))
+            if (playerHp[i] > 0 && targets[i] is null && scriptActions[i] is null) fleeing[i] = true;
+        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i] && scriptActions[i] is null))
         {
             BuildQueue();
             Current = Current with { Phase = ClassicBattlePhase.Resolving, Round = Current.Round + 1 };
@@ -254,9 +273,10 @@ public sealed partial class ClassicBattleSession
         {
             // The reference revert loop skips members that cannot re-select; in this domain only
             // the dead ones qualify, and a dead member never committed a selection.
-            if (targets[i] is null && !defendingSelection[i]) continue;
+            if (targets[i] is null && !defendingSelection[i] && scriptActions[i] is null) continue;
             targets[i] = null;
             defendingSelection[i] = false;
+            scriptActions[i] = null;
             Publish();
             return true;
         }
@@ -338,6 +358,11 @@ public sealed partial class ClassicBattleSession
                     { Defense = unchecked((ushort)(counts[entry.ActorIndex].Defense + 2)) };
                 actionIndex++;
             }
+            else if (scriptActions[entry.ActorIndex] is { } scriptAct)
+            {
+                scriptAct.Execute(this, entry.ActorIndex, scriptAct.TargetSlot);
+                actionIndex++;
+            }
             // fight.c:3628: kStatusDualAttack doubles the strike loop of one attack action.
             else if (pendingSecondStrike)
             {
@@ -413,6 +438,7 @@ public sealed partial class ClassicBattleSession
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
             if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
             Array.Clear(targets);
+            Array.Clear(scriptActions);
             Array.Clear(fleeing);
             Array.Clear(defendingSelection);
             // fight.c 1599-1604 (round end) and 1068 (the member becomes ready to select

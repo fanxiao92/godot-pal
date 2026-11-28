@@ -36,13 +36,32 @@ public sealed class ClassicBattleLifecycleSession
         BattleEquipmentState? equipment = null, bool runEnemyBattleEndScripts = false, bool isBossBattle = false)
         : this(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle, null) { }
 
+    /// <summary>Creates a battle lifecycle session with M8-9 combat-script support enabled
+    /// (enemy TurnStartScript/ReadyScript via <paramref name="runEnemyScript"/> and player
+    /// magic/item/throw script actions via <see cref="SelectScriptAction"/>).</summary>
+    public static ClassicBattleLifecycleSession CreateWithCombatScripts(
+        IReadOnlyList<BattleRoleSnapshot> roles,
+        IReadOnlyList<ClassicBattlePlayer> players,
+        IReadOnlyList<ClassicBattleEnemy> enemies,
+        IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
+        IBattleRandom random,
+        BattleEquipmentState? equipment = null,
+        bool runEnemyBattleEndScripts = false,
+        bool isBossBattle = false,
+        Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
+        CashLiveState? cashLiveState = null) =>
+        new(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle,
+            readRoleHookScript: null, cashLiveState: cashLiveState,
+            enableCombatScripts: true, runEnemyScript: runEnemyScript);
+
     internal ClassicBattleLifecycleSession(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
         BattleEquipmentState? equipment, bool runEnemyBattleEndScripts, bool isBossBattle,
-        Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript, CashLiveState? cashLiveState = null)
+        Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript, CashLiveState? cashLiveState = null,
+        bool enableCombatScripts = false, Func<ClassicBattleSession, int, int, int>? runEnemyScript = null)
     {
         ArgumentNullException.ThrowIfNull(random);
-        Validate(roles, players, enemies, growth, equipment);
+        Validate(roles, players, enemies, growth, equipment, enableCombatScripts);
         // A declared battle-end script is only executable through its capable host (the trigger
         // battle executor that preflighted the closure); direct construction still rejects it.
         battleEndScripts = enemies.Select((enemy, slot) => (enemy, slot)).Where(x => x.enemy.BattleEndScript != 0)
@@ -50,8 +69,10 @@ public sealed class ClassicBattleLifecycleSession
         if (battleEndScripts.Length > 0 && !runEnemyBattleEndScripts)
             throw new InvalidDataException("Classic combat requires the capable script executor to run a declared enemy battle-end script.");
         var byId = roles.ToDictionary(x => x.RoleId);
-        var combat = new ClassicBattleSession(new(players.Select(x => x with { Hp = Math.Max(1, byId[x.RoleId].Hp) }).ToArray(), enemies),
-            random, equipment, isBossBattle, readRoleHookScript);
+        ClassicBattleSession? combat = null;
+        Func<int, int, int>? boundEnemyScript = runEnemyScript is null ? null : (addr, slot) => runEnemyScript(combat!, addr, slot);
+        combat = new ClassicBattleSession(new(players.Select(x => x with { Hp = Math.Max(1, byId[x.RoleId].Hp) }).ToArray(), enemies),
+            random, equipment, isBossBattle, readRoleHookScript, enableCombatScripts, boundEnemyScript);
         this.roles = byId.ToDictionary(x => x.Key, x => new BattleRoleState(x.Value));
         this.growth = growth.ToDictionary(x => x.Key, x => new ClassicBattleGrowthData(
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
@@ -121,6 +142,14 @@ public sealed class ClassicBattleLifecycleSession
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
         activeCombat.SelectDefend(partyIndex);
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Commits a combat-script player action (magic, item use, or throw) through the active combat owner.</summary>
+    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectScriptAction(partyIndex, targetSlot, executeAction);
         Current = View(activeCombat.Current);
     }
 
@@ -393,13 +422,13 @@ public sealed class ClassicBattleLifecycleSession
 
     internal static void Validate(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
-        BattleEquipmentState? equipment = null)
+        BattleEquipmentState? equipment = null, bool enableCombatScripts = false)
     {
         var content = new TriggerBattleContent(roles, players, growth,
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [0] = enemies });
         foreach (var player in content.Players)
             ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment);
-        ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies), equipment);
+        ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies), equipment, enableCombatScripts);
     }
 
     private static void ValidateGrowthDomain(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleGrowthData growth,

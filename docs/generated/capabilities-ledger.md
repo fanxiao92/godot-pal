@@ -10,7 +10,7 @@
 | 维度 | 已完整支持 (`✅`) | 受限/部分 (`⚠️`) | 未实现 (`❌`) | 适用总数 | 覆盖率 |
 |---|---:|---:|---:|---:|---:|
 | 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |
-| `Pal.Core` `trigger` 执行器 | 141 | 8 | 15 | 164 | 90.9% |
+| `Pal.Core` `trigger` 执行器 | 140 | 9 | 15 | 164 | 90.9% |
 | `Pal.Core` `auto` 执行器 | 134 | 5 | 17 | 156 | 89.1% |
 
 图例：`✅` 已实现 · `⚠️` 条件受限/部分实现（括号注明边界） · `❌` 未实现 · `—` 原版该执行器不适用（`TriggerSwitchOnly`/`AutoSwitchOnly`）。
@@ -167,7 +167,7 @@
 | `0x0089` | `setBattleResult` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x008A` | `enableAutoBattle` | `Shared` | `Sequential` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
-| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ Core状态直通 |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ 仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲） | — | ✅ Core状态直通 |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -335,7 +335,7 @@
 | `0x008B` | `setPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x008C` | `colorFade` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
-| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ Core状态直通 |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ 仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲） | — | ✅ Core状态直通 |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |

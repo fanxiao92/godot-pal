@@ -94,7 +94,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
             Assert.Contains("link", result.Text, StringComparison.OrdinalIgnoreCase);
             Assert.False(File.Exists(Path.Combine(output, "WorldManifest.tres")));
         }
-        finally { Directory.Delete(link); }
+        finally { DeleteDirectoryLink(link); }
     }
 
     [Fact]
@@ -223,14 +223,30 @@ public sealed class WorldPrepareProcessTests : IDisposable
         Assert.True(result.ExitCode == 0, result.Text);
     }
 
+    private static void DeleteDirectoryLink(string link)
+    {
+        if (OperatingSystem.IsWindows()) Directory.Delete(link);
+        else File.Delete(link);
+    }
+
     public void Dispose()
     {
+        List<Exception>? errors = null;
         foreach (string dir in new[] { root, output, outputSecond })
         {
             if (!Directory.Exists(dir)) continue;
-            foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(dir, true);
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+            catch (Exception ex)
+            {
+                (errors ??= []).Add(ex);
+            }
         }
+        if (errors is { Count: > 0 })
+            throw new AggregateException("Failed to clean up one or more WorldPrepareProcessTests staging directories.", errors);
     }
 }

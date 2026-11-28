@@ -46,6 +46,7 @@ public partial class Main
     private uint worldAutoTransitionDeadline;
     private Guid worldConfirmRequestId;
     private bool? pendingWorldConfirmDecision;
+    private bool pendingWorldAnyKey;
     private bool pendingDismissWorldLoadFailure;
 
     /// <summary>Currently active on-demand scene scope in --world-manifest mode.</summary>
@@ -94,6 +95,8 @@ public partial class Main
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
             var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
+            TriggerScriptSession.UpdateAllEquipments(
+                manifest.Events, language, manifest.ObjectTable, roles, equipment, inventory, poisons, world, random);
             var session = new DynamicEventSession(
                 world, scope.Rules, manifest.Events, language, random,
                 cash, inventory, equipment, poisons, manifest.ObjectTable);
@@ -101,7 +104,7 @@ public partial class Main
             var initialPlan = BuildWorldRenderPlan(manifest, scope, session);
             scope.MapScene.InitializeScene(initialPlan, scope.TextureFor);
 
-            var worldMenu = BuildWorldMenu(manifest, world.PartyRoles, roles, equipment, poisons);
+            var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
 
             worldManifest = manifest;
             worldActiveScene = scope;
@@ -261,7 +264,19 @@ public partial class Main
             return true;
         }
 
-        // 2. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
+        // 2. 0x004D waitForAnyKey owns any non-echo key press while parked
+        if (IsWaitingForWorldAnyKey())
+        {
+            if (key.Pressed)
+            {
+                if (!key.Echo) pendingWorldAnyKey = true;
+                GetViewport().SetInputAsHandled();
+                return true;
+            }
+            return false;
+        }
+
+        // 3. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
         if (dynamicSession?.Trigger is { Phase: TriggerScriptPhase.WaitingForConfirm })
         {
             for (int i = 0; i < DirectionKeys.Length; i++)
@@ -398,12 +413,7 @@ public partial class Main
             }
 
             // Phase 2: atomic swap & deterministic unload of old ActiveSceneScope
-            var oldScope = worldActiveScene;
-            worldActiveScene = candidate;
-            mapScene = candidate.MapScene;
-            oldScope?.Dispose();
-            AddChild(mapScene);
-            if (Display is not null) MoveChild(Display, GetChildCount() - 1);
+            SwapActiveSceneScope(candidate);
 
             if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
                 throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
@@ -432,12 +442,7 @@ public partial class Main
             }
 
             // Phase 2: atomic swap & deterministic unload (0x0099 does NOT trigger onEnter)
-            var oldScope = worldActiveScene;
-            worldActiveScene = candidate;
-            mapScene = candidate.MapScene;
-            oldScope?.Dispose();
-            AddChild(mapScene);
-            if (Display is not null) MoveChild(Display, GetChildCount() - 1);
+            SwapActiveSceneScope(candidate);
 
             if (!dynamic.CommitMapReload(candidate.Rules))
                 throw new InvalidOperationException($"Failed to commit map reload to map {reload.NewMapId}.");
@@ -500,45 +505,83 @@ public partial class Main
         StartWorldTrigger();
     }
 
-    private void CompleteWorldTransition()
+    private bool IsWaitingForWorldAnyKey() =>
+        dynamicSession?.Trigger?.PendingTransition?.Kind == "waitForAnyKey"
+        || dynamicSession?.PendingAutoTransition?.Kind == "waitForAnyKey";
+
+    private void SwapActiveSceneScope(ActiveSceneScope candidate)
     {
-        if (dynamicSession?.Trigger?.PendingTransition is not { } transition)
-        {
-            worldTransitionDeadline = 0;
-            return;
-        }
-        uint now = unchecked((uint)Time.GetTicksMsec());
-        if (worldTransitionDeadline == 0)
-        {
-            int delay = transition.Kind == "redraw" ? Math.Max(60, transition.Parameter) : 60;
-            worldTransitionDeadline = unchecked(now + (uint)delay);
-            RenderWorldScene();
-            return;
-        }
-        if (unchecked((int)(now - worldTransitionDeadline)) < 0) return;
-        worldTransitionDeadline = 0;
-        _ = dynamicSession.Trigger.AcknowledgeTransition(transition.Id);
-        SyncWorldConfirmState();
+        var oldScope = worldActiveScene;
+        worldActiveScene = candidate;
+        mapScene = candidate.MapScene;
+        oldScope?.Dispose();
+        AddChild(mapScene);
+        if (Display is not null) MoveChild(Display, GetChildCount() - 1);
     }
 
-    private void CompleteWorldAutoTransition()
+    private static int ResolveRoleSpriteId(NativeWorldManifest manifest, DynamicEventWorld world, int roleId, int fallback = 0) =>
+        world.PlayerSpriteNumbers.TryGetValue(roleId, out int custom) && custom > 0
+            ? custom
+            : manifest.RoleDefaultSpriteIds.TryGetValue(roleId, out int def) ? def : fallback;
+
+    private void CompleteWorldTransition() =>
+        CompleteWorldTransitionCore(
+            dynamicSession?.Trigger?.PendingTransition,
+            ref worldTransitionDeadline,
+            id => dynamicSession!.Trigger!.AcknowledgeTransition(id),
+            SyncWorldConfirmState);
+
+    private void CompleteWorldAutoTransition() =>
+        CompleteWorldTransitionCore(
+            dynamicSession?.PendingAutoTransition,
+            ref worldAutoTransitionDeadline,
+            id => dynamicSession!.AcknowledgeAutoTransition(id));
+
+    private void CompleteWorldTransitionCore(
+        TriggerTransitionRequest? transition,
+        ref uint deadline,
+        Func<Guid, bool> acknowledge,
+        Action? onAcknowledged = null)
     {
-        if (dynamicSession?.PendingAutoTransition is not { } transition)
+        if (transition is null)
         {
-            worldAutoTransitionDeadline = 0;
+            deadline = 0;
+            return;
+        }
+        if (transition.Kind == "waitForAnyKey")
+        {
+            if (deadline == 0)
+            {
+                deadline = 1;
+                pendingWorldAnyKey = false;
+                RenderWorldScene();
+                return;
+            }
+            if (!pendingWorldAnyKey) return;
+            pendingWorldAnyKey = false;
+            deadline = 0;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
             return;
         }
         uint now = unchecked((uint)Time.GetTicksMsec());
-        if (worldAutoTransitionDeadline == 0)
+        if (deadline == 0)
         {
-            int delay = transition.Kind == "redraw" ? Math.Max(60, transition.Parameter) : 60;
-            worldAutoTransitionDeadline = unchecked(now + (uint)delay);
+            int delay = transition.Kind switch
+            {
+                "delay" => Math.Max(1, transition.Parameter),
+                "redraw" => Math.Max(60, transition.Parameter),
+                _ => 60,
+            };
+            deadline = unchecked(now + (uint)delay);
+            if (deadline == 0) deadline = 1;
             RenderWorldScene();
             return;
         }
-        if (unchecked((int)(now - worldAutoTransitionDeadline)) < 0) return;
-        worldAutoTransitionDeadline = 0;
-        _ = dynamicSession.AcknowledgeAutoTransition(transition.Id);
+        if (unchecked((int)(now - deadline)) < 0) return;
+        deadline = 0;
+        _ = acknowledge(transition.Id);
+        onAcknowledged?.Invoke();
     }
 
     private bool SyncWorldResidentSpritesAndPalette()
@@ -549,9 +592,7 @@ public partial class Main
         {
             foreach (int roleId in world.PartyRoles)
             {
-                int sid = world.PlayerSpriteNumbers.TryGetValue(roleId, out int custom) && custom > 0
-                    ? custom
-                    : worldManifest!.RoleDefaultSpriteIds.TryGetValue(roleId, out int def) ? def : 0;
+                int sid = ResolveRoleSpriteId(worldManifest!, world, roleId);
                 if (sid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(sid, out var palSprite);
@@ -601,9 +642,7 @@ public partial class Main
     {
         // Resolve leader sprite override (0x0065) if set
         int leaderRoleId = world.PartyRoles.Count > 0 ? world.PartyRoles[0] : 0;
-        int leaderSpriteId = world.PlayerSpriteNumbers.TryGetValue(leaderRoleId, out int customLeader) && customLeader > 0
-            ? customLeader
-            : manifest.RoleDefaultSpriteIds.TryGetValue(leaderRoleId, out int defLeader) ? defLeader : leader.Sprite.SpriteId;
+        int leaderSpriteId = ResolveRoleSpriteId(manifest, world, leaderRoleId, leader.Sprite.SpriteId);
         var leaderSprite = manifest.ResidentSceneSprites.TryGetValue(leaderSpriteId, out var resolvedLeaderSprite)
             ? resolvedLeaderSprite : leader.Sprite;
         var effectiveLeader = leader with { Sprite = leaderSprite };
@@ -620,9 +659,7 @@ public partial class Main
         for (int i = 1; i < world.PartyRoles.Count; i++)
         {
             int roleId = world.PartyRoles[i];
-            int sid = world.PlayerSpriteNumbers.TryGetValue(roleId, out int custom) && custom > 0
-                ? custom
-                : manifest.RoleDefaultSpriteIds.TryGetValue(roleId, out int def) ? def : 0;
+            int sid = ResolveRoleSpriteId(manifest, world, roleId);
             if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
             var trail = trailIndex < world.PartyTrail.Count ? world.PartyTrail[trailIndex] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
             trailIndex++;
@@ -770,13 +807,16 @@ public partial class Main
 
             worldCandidate.World.AttachActiveSceneSprites(candidateScope.SceneSprites);
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
+            TriggerScriptSession.UpdateAllEquipments(
+                manifest.Events, language, manifest.ObjectTable, roles.Roles, roles.Equipment,
+                roles.Inventory, roles.Poisons, worldCandidate.World, worldRandom);
             newSession = new DynamicEventSession(
                 worldCandidate.World, candidateScope.Rules, manifest.Events, language, worldRandom,
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons, manifest.ObjectTable);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
-            newMenu = BuildWorldMenu(manifest, roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons);
+            newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons);
         }
         catch
         {
@@ -786,12 +826,7 @@ public partial class Main
 
         // Phase 2: atomic swap & deterministic unload of old ActiveSceneScope
         bool sceneChanged = worldActiveScene?.SceneId != candidateScope.SceneId;
-        var oldScope = worldActiveScene;
-        worldActiveScene = candidateScope;
-        mapScene = candidateScope.MapScene;
-        oldScope?.Dispose();
-        AddChild(mapScene);
-        if (Display is not null) MoveChild(Display, GetChildCount() - 1);
+        SwapActiveSceneScope(candidateScope);
         dynamicBoundDisplay = Guid.Empty;
 
         roleLiveState = roles.Roles;
@@ -812,6 +847,7 @@ public partial class Main
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
         pendingWorldConfirmDecision = null;
+        pendingWorldAnyKey = false;
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
         if (sceneChanged) WorldSceneSwitches++;
@@ -819,7 +855,6 @@ public partial class Main
     }
 
     private static ExplorationMenuSession BuildWorldMenu(
-        NativeWorldManifest manifest,
         IReadOnlyList<int> partyRoleIds,
         RoleLiveState roles,
         BattleEquipmentState equipment,
@@ -875,6 +910,7 @@ public partial class Main
         worldAutoTransitionDeadline = 0;
         worldConfirmRequestId = Guid.Empty;
         pendingWorldConfirmDecision = null;
+        pendingWorldAnyKey = false;
         pendingDismissWorldLoadFailure = false;
         WorldRenderPlan = null;
     }
