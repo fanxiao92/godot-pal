@@ -1,3 +1,4 @@
+using Pal.Core.Battle;
 using Pal.Core.State;
 using Pal.Core.Exploration;
 using Pal.Core.Dialogue;
@@ -46,6 +47,9 @@ public sealed class DynamicEventWorld
     public IReadOnlyList<int> PartyRoles { get; internal set; } = [0];
     /// <summary>script.c 0x004A wNumBattleField word; 0 until a verb writes it.</summary>
     public int Battlefield { get; internal set; }
+    /// <summary>play.c gpGlobals->fEnteringScene: when set during Touch/Auto/onEnter, the
+    /// current PAL_GameUpdate tick short-circuits immediately without running remaining objects.</summary>
+    public bool EnteringScene { get; set; }
     /// <summary>Party role HP/MP words changed by script.c 0x001D/0x0022. Entries exist only
     /// for roles the host initialized from its own pre-battle profile.</summary>
     public IReadOnlyDictionary<int, DynamicRoleVitals> PartyVitals => new System.Collections.ObjectModel.ReadOnlyDictionary<int, DynamicRoleVitals>(partyVitals);
@@ -423,43 +427,50 @@ public sealed class DynamicEventSession
 
     private static IReadOnlyDictionary<int, OpcodeCapability> BuildSupportedOpcodes()
     {
-        OpcodeCapability[] items =
+        OpcodeCapability[] autoSwitchItems =
         [
             new(0x0000, "end", OpcodeSupportLevel.Full),
             new(0x0001, "end", OpcodeSupportLevel.Full),
             new(0x0002, "end", OpcodeSupportLevel.Full),
             new(0x0003, "goto", OpcodeSupportLevel.Full),
+            new(0x0004, "call", OpcodeSupportLevel.Full),
+            new(0x0006, "randomJump", OpcodeSupportLevel.Full, "Rng"),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full),
-            new(0x000B, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000C, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000D, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000E, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000F, "face", OpcodeSupportLevel.Full),
-            new(0x0010, "walkTo", OpcodeSupportLevel.Full),
-            new(0x0049, "setState", OpcodeSupportLevel.Full),
-            new(0x0052, "hide", OpcodeSupportLevel.Full)
+            new(0x00A7, "advanceEntry", OpcodeSupportLevel.Full),
+            new(0xFFFF, "showDialog", OpcodeSupportLevel.Full, "DOS跳过")
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
-            items.ToDictionary(item => item.Opcode));
+            autoSwitchItems.Concat(SharedScriptInterpreter.SharedCapabilities).ToDictionary(item => item.Opcode));
     }
 
     private readonly TriggerEventCollection events;
     private readonly DialogueLanguagePackage language;
-    private readonly TriggerEventEntry entry;
+    private readonly TriggerEventEntry? entry;
     private readonly DynamicEventWorld world;
     private readonly ExplorationSession exploration;
     private readonly ExplorationInput input;
-    private readonly List<int> autoEntries;
+    private readonly IBattleRandom? random;
+    private readonly CashLiveState? cashLiveState;
+    private readonly InventoryLiveState? inventoryLiveState;
     private bool searchPressed;
     private uint nextDeadline;
     private bool hasUpdated;
     private uint returnDeadline;
     private Guid boundCall;
+    private bool triggerWritesBackEntry = true;
 
     public DynamicEventPhase Phase { get; private set; } = DynamicEventPhase.Exploring;
     public TriggerScriptSession? Trigger { get; private set; }
     public DynamicEventTriggerRequest? PendingTrigger { get; private set; }
     public DynamicEventWorld World => world;
+    /// <summary>Last setMusic state applied by auto or trigger scripts in this session.</summary>
+    public TriggerMusicState? Music { get; private set; }
+    /// <summary>True after fadeToRed (0x004F) executes in auto or trigger context.</summary>
+    public bool FadedToRed { get; private set; }
+    /// <summary>Pending transition parked by a shared instruction in auto context (e.g. fadeOut/delay/waitForAnyKey).</summary>
+    public TriggerTransitionRequest? PendingAutoTransition { get; private set; }
+    /// <summary>Pending reload parked by requestReload (0x004E) in auto context.</summary>
+    public TriggerLostReloadRequest? PendingAutoLostReload { get; private set; }
 
     /// <summary>Host hook (script.c 0x001D/0x0022): publish one role's current HP/MP words from
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
@@ -468,39 +479,63 @@ public sealed class DynamicEventSession
     public ExplorationState Current => exploration.Current;
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
-    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring;
+    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
+        || PendingAutoTransition is not null || PendingAutoLostReload is not null;
+
+    /// <summary>Full-scene dynamic constructor: schedules Search (mode &lt; 4), Touch (mode &gt;= 4),
+    /// and Auto scripts across all scene objects without a single selectedEntry restriction.</summary>
+    public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
+        DialogueLanguagePackage language, int sceneId, int onEnter, int onTeleport,
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
+        : this(rules, leader, events, language, selectedEntry: null, sceneId, onEnter, onTeleport, random, cashLiveState, inventoryLiveState)
+    {
+    }
 
     public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
-        DialogueLanguagePackage language, TriggerEventEntry selectedEntry, int sceneId, int onEnter, int onTeleport)
+        DialogueLanguagePackage language, TriggerEventEntry? selectedEntry, int sceneId, int onEnter, int onTeleport,
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
-        ArgumentNullException.ThrowIfNull(selectedEntry);
-        if (selectedEntry is not { OwnerType: "eventObject", Slot: "wTriggerScript", Kind: "trigger", SourceAddress: > 0 and <= 65535 }
-            || rules.Objects.SingleOrDefault(o => o.Id == selectedEntry.OwnerId)?.TriggerEntry != selectedEntry.SourceAddress)
+        if (selectedEntry is not null && (selectedEntry is not { OwnerType: "eventObject", Slot: "wTriggerScript", Kind: "trigger", SourceAddress: > 0 and <= 65535 }
+            || rules.Objects.SingleOrDefault(o => o.Id == selectedEntry.OwnerId)?.TriggerEntry != selectedEntry.SourceAddress))
             throw new InvalidDataException("Dynamic scene requires an eventObject wTriggerScript entry bound to its scene object.");
-        // Unsupported dynamic targets are rejected before any side effect: touch-trigger objects
-        // (kTriggerTouchNear and above) need dynamic trigger dispatch this slice does not own.
-        if (rules.Objects.Any(o => o.TriggerMode >= 4))
-            throw new InvalidDataException("Dynamic scene rejects touch-trigger objects (triggerMode >= 4) before any side effect.");
         this.events = events;
         this.language = language;
         entry = selectedEntry;
+        this.random = random;
+        this.cashLiveState = cashLiveState;
+        this.inventoryLiveState = inventoryLiveState;
         world = new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
         exploration = new(rules, leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
-        autoEntries = rules.Objects.Where(o => o.AutoEntry != 0).Select(o => (int)o.AutoEntry).ToList();
-        foreach (int autoEntry in autoEntries) ValidateAutoClosure(autoEntry);
+        foreach (var obj in rules.Objects)
+            if (obj.AutoEntry != 0)
+                ValidateAutoClosure(obj.AutoEntry, obj.Id);
+    }
+
+    /// <summary>Receipts a parked auto-script transition (fadeOut/fadeScene/delay/waitForAnyKey).</summary>
+    public bool AcknowledgeAutoTransition(Guid requestId)
+    {
+        if (PendingAutoTransition is not { } req || req.Id != requestId) return false;
+        PendingAutoTransition = null;
+        return true;
     }
 
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
-    private void ValidateAutoClosure(int startAddress)
+    private void ValidateAutoClosure(int startAddress, int ownerObjectId)
     {
         var pending = new Stack<int>();
         var visited = new HashSet<int>();
+        var sharedCaps = new SharedValidationCapabilities(
+            HasWorld: true,
+            HasCashOwner: cashLiveState is not null,
+            HasInventoryOwner: inventoryLiveState is not null,
+            HasRandom: random is not null,
+            RejectObjectScriptWithoutWorld: false);
         pending.Push(startAddress);
         while (pending.TryPop(out int address))
         {
@@ -512,17 +547,9 @@ public sealed class DynamicEventSession
             {
                 case "end" when command.Mode == "keep":
                     break;
-                case "walkStep":
-                case "face":
-                case "setState":
-                case "hide":
-                    pending.Push(Next(address));
-                    break;
-                case "walkTo":
-                case "waitUpdate":
-                    pending.Push(Next(address));
-                    break;
                 case "end" when command.Mode == "advance":
+                case "waitUpdate":
+                case "showDialog": // DOS mode skips 0xFFFF in PAL_RunAutoScript
                     pending.Push(Next(address));
                     break;
                 case "end" when command.Mode == "redirect":
@@ -530,8 +557,37 @@ public sealed class DynamicEventSession
                     pending.Push(Next(address));
                     pending.Push(events.ResolveControlTarget(command));
                     break;
+                case "advanceEntry":
+                    if (command.Source.Opcode != 0x00A7)
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command 'advanceEntry' 0x{command.Source.Opcode:X4} (belongs to trigger switch).");
+                    pending.Push(Next(address));
+                    break;
+                case "call":
+                {
+                    pending.Push(Next(address));
+                    int target = events.ResolveControlTarget(command);
+                    if (target != 0)
+                    {
+                        int? callee = command.EventObjectId == 0 ? ownerObjectId
+                            : command.EventObjectId == 0xffff ? null : command.EventObjectId;
+                        TriggerScriptSession.ValidateCapabilityClosure(
+                            events, language, null, null, DialogueTextTokenizer.DefaultColor, target,
+                            hasCashOwner: cashLiveState is not null, hasInventoryOwner: inventoryLiveState is not null,
+                            world: world, caller: callee, hasRandom: random is not null);
+                    }
+                    break;
+                }
+                case "randomJump":
+                    if (random is null)
+                        throw new InvalidDataException($"{command.Position}: randomJump requires an explicit random source in auto context.");
+                    pending.Push(Next(address));
+                    if (command.TargetAddress is int jumpTarget && jumpTarget != 0)
+                        pending.Push(jumpTarget);
+                    break;
                 default:
-                    throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    if (!SharedScriptInterpreter.TryValidate(command, events, sharedCaps, "auto context", next => pending.Push(next)))
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    break;
             }
         }
     }
@@ -541,15 +597,20 @@ public sealed class DynamicEventSession
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
 
-    /// <summary>Starts the bound trigger call for the pending search request. The host starts it
-    /// only after the searched scene has actually been drawn (PAL_Search redraw boundary).</summary>
+    /// <summary>Starts the bound trigger call for the pending search/touch request. The host starts it
+    /// only after the searched/touched scene has actually been drawn (PAL_Search/Touch redraw boundary).</summary>
     public TriggerScriptSession StartTrigger(Guid requestId)
     {
         if (PendingTrigger is not { } request || request.Id != requestId || Trigger is not null)
             throw new InvalidOperationException("The pending search request does not match this trigger start.");
-        var trigger = new TriggerScriptSession(events, language, world);
-        trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
+        var trigger = new TriggerScriptSession(events, language, world,
+            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+        if (entry is not null && entry.OwnerId == request.Caller && entry.SourceAddress == request.SourceAddress)
+            trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
+        else
+            trigger.StartAtAddress(request.SourceAddress, request.Caller, requestId);
         Trigger = trigger;
+        triggerWritesBackEntry = true;
         boundCall = trigger.CallId;
         return trigger;
     }
@@ -561,6 +622,7 @@ public sealed class DynamicEventSession
         if (hasUpdated && unchecked((int)(nextDeadline - ticksMilliseconds)) > 0) return false;
         nextDeadline = unchecked(ticksMilliseconds + 100);
         hasUpdated = true;
+        if (PendingAutoTransition is not null || PendingAutoLostReload is not null) return false;
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
@@ -585,12 +647,15 @@ public sealed class DynamicEventSession
                 // script.c 0x0009: one real scene update per waited frame. The trigger checks
                 // (operand1) gate the vanish countdowns; autos always run (play.c PAL_GameUpdate).
                 var wait = trigger.PendingSceneWait!;
-                if (wait.RunTriggers)
+                if (!world.EnteringScene)
                 {
-                    world.CountVanishTimes();
-                    world.RestoreNegativeStates();
+                    if (wait.RunTriggers)
+                    {
+                        world.CountVanishTimes();
+                        world.RestoreNegativeStates();
+                    }
+                    if (!world.EnteringScene) RunAutoScripts();
                 }
-                RunAutoScripts();
                 if (wait.UpdateGestures) CycleLeaderGesture();
                 ApplyWorld();
                 trigger.AcknowledgeSceneWait(wait.Id);
@@ -610,44 +675,111 @@ public sealed class DynamicEventSession
                 CompleteTrigger(ticksMilliseconds);
                 return true;
             default:
-                return false; // display/transition/battle/lost-reload: the world stays frozen.
+                return false; // display/confirm/transition/battle/lost-reload: the world stays frozen.
         }
     }
 
     private bool UpdateExploringTick(uint ticksMilliseconds)
     {
-        world.CountVanishTimes();
-        world.RestoreNegativeStates();
+        // play.c PAL_GameUpdate(TRUE): fEnteringScene short-circuits the entire tick.
+        if (world.EnteringScene) return false;
+
+        // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
+        int viewportX = world.Leader.X - 160, viewportY = world.Leader.Y - 112;
+        foreach (var obj in world.Objects)
+        {
+            if (obj.VanishTime != 0)
+            {
+                obj.VanishTime += obj.VanishTime < 0 ? 1 : -1;
+                continue;
+            }
+            if (obj.State < 0)
+            {
+                if (obj.X < viewportX || obj.X > viewportX + 320 || obj.Y < viewportY || obj.Y > viewportY + 320)
+                {
+                    obj.State = Math.Abs(obj.State);
+                    obj.CurrentFrame = 0;
+                }
+            }
+            else if (obj.State > 0 && obj.TriggerMode >= 4)
+            {
+                int threshold = (obj.TriggerMode - 4) * 32 + 16;
+                if (Math.Abs(world.Leader.X - obj.X) + Math.Abs(world.Leader.Y - obj.Y) * 2 < threshold)
+                {
+                    if (obj.Initial.SpriteFrames > 0)
+                    {
+                        obj.CurrentFrame = 0;
+                        int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
+                        obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
+                    }
+                    searchPressed = false; // PAL_ClearKeyState
+                    if (obj.TriggerEntry != 0)
+                    {
+                        ApplyWorld();
+                        PendingTrigger = CreateTriggerRequest(obj);
+                        Phase = DynamicEventPhase.Trigger;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (world.EnteringScene) return true;
         RunAutoScripts();
         ApplyWorld();
+        if (world.EnteringScene || Phase == DynamicEventPhase.Trigger
+            || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+            return true;
+
         bool changed = input.Update(ticksMilliseconds);
         if (changed) world.Leader = Current.Leader; // the walk moved the party; the world tracks it
-        if (Phase == DynamicEventPhase.Trigger) return true;
+
         bool search = searchPressed;
         searchPressed = false;
         if (search && exploration.FindSearchTarget() is { } hit)
         {
-            if (hit.ObjectId != entry.OwnerId)
-                throw new InvalidDataException($"Search hit owner {hit.ObjectId} at sample {hit.SampleIndex}; the dynamic scene binds owner {entry.OwnerId} @{entry.SourceAddress:X4}.");
             var searched = world.Find(hit.ObjectId)!;
-            searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
-            searched.Direction = (Current.Leader.Direction + 2) % 4;
-            ApplyWorld();
-            PendingTrigger = new(Guid.NewGuid(), entry.FileId, entry.Id, hit.ObjectId, entry.SourceAddress);
-            Phase = DynamicEventPhase.Trigger;
+            if (searched.Initial.SpriteFrames * 4 > searched.CurrentFrame)
+            {
+                searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
+                searched.Direction = (Current.Leader.Direction + 2) % 4;
+                ApplyWorld();
+            }
+            if (searched.TriggerEntry != 0)
+            {
+                PendingTrigger = CreateTriggerRequest(searched);
+                Phase = DynamicEventPhase.Trigger;
+            }
             return true;
         }
         return changed;
     }
 
+    private DynamicEventTriggerRequest CreateTriggerRequest(DynamicEventObject obj)
+    {
+        if (entry is not null && entry.OwnerId == obj.Id && entry.SourceAddress == obj.TriggerEntry)
+            return new(Guid.NewGuid(), entry.FileId, entry.Id, obj.Id, entry.SourceAddress);
+        var named = events.Entries.FirstOrDefault(e =>
+            e.OwnerType == "eventObject" && e.OwnerId == obj.Id && e.Slot == "wTriggerScript" && e.SourceAddress == obj.TriggerEntry);
+        if (named is not null)
+            return new(Guid.NewGuid(), named.FileId, named.Id, obj.Id, named.SourceAddress);
+        var pos = events.CommandAt(obj.TriggerEntry).Position;
+        return new(Guid.NewGuid(), pos.FileId, pos.Label, obj.Id, obj.TriggerEntry);
+    }
+
     private void CompleteTrigger(uint ticksMilliseconds)
     {
         // The parked outer call's return entry (script.c wNextScriptEntry) and its success flag
-        // are both saved; the searched object keeps the entry for the next interaction.
+        // are both saved; the searched/touched object keeps the entry for the next interaction.
+        // Auto-initiated 0x0004 calls do NOT overwrite the object's wTriggerScript.
         var trigger = Trigger!;
-        world.Require(trigger.Caller, default!).TriggerEntry = trigger.ReturnEntry;
+        if (triggerWritesBackEntry && world.Find(trigger.Caller) is { } callerObj)
+            callerObj.TriggerEntry = trigger.ReturnEntry;
         LastScriptSuccess = trigger.ScriptSuccess;
+        if (trigger.Music is { } music) Music = music;
+        if (trigger.FadedToRed) FadedToRed = true;
         Trigger = null;
+        triggerWritesBackEntry = true;
         boundCall = Guid.Empty;
         PendingTrigger = null;
         Phase = DynamicEventPhase.Returning;
@@ -656,10 +788,16 @@ public sealed class DynamicEventSession
 
     private void RunAutoScripts()
     {
+        bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
         foreach (var obj in world.Objects)
         {
+            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+                return;
+            if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
+                return;
             if (obj.State <= 0 || obj.VanishTime != 0 || obj.AutoEntry == 0) continue;
             obj.AutoEntry = RunAutoOneTick(obj);
+            if (world.EnteringScene) return;
         }
     }
 
@@ -683,27 +821,79 @@ public sealed class DynamicEventSession
                 case "goto":
                     if (AutoIdleGate(obj, command.Limit)) { address = events.ResolveControlTarget(command); continue; }
                     return Next(address);
+                case "call":
+                {
+                    // script.c 0x0004 in PAL_RunAutoScript: PAL_RunTriggerScript(operand[0], operand[1] ? operand[1] : wEventObjectID); wScriptEntry++;
+                    int target = events.ResolveControlTarget(command);
+                    int nextAddress = Next(address);
+                    if (target != 0)
+                    {
+                        int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
+                        var trigger = new TriggerScriptSession(events, language, world,
+                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random);
+                        trigger.StartAtAddress(target, calleeCaller);
+                        if (trigger.Phase == TriggerScriptPhase.Completed)
+                        {
+                            LastScriptSuccess = trigger.ScriptSuccess;
+                            if (trigger.Music is { } music) Music = music;
+                            if (trigger.FadedToRed) FadedToRed = true;
+                        }
+                        else
+                        {
+                            Trigger = trigger;
+                            triggerWritesBackEntry = false;
+                            boundCall = trigger.CallId;
+                            Phase = DynamicEventPhase.Trigger;
+                        }
+                    }
+                    return nextAddress;
+                }
+                case "randomJump" when random is not null:
+                {
+                    // script.c 3577-3593: draw >= rate jumps in same tick if target != 0, or stays at current address if target == 0.
+                    if (random.NextInclusive(1, 100) >= command.Rate)
+                    {
+                        int target = command.TargetAddress!.Value;
+                        if (target != 0) { address = target; continue; }
+                        return address;
+                    }
+                    return Next(address);
+                }
                 case "waitUpdate":
                     if (++obj.AutoIdleCount >= (command.Frames == 0 ? 1 : command.Frames)) { obj.AutoIdleCount = 0; return Next(address); }
                     return address;
-                case "walkStep":
-                    world.WalkOneStep(obj.Id, command.Direction, 2);
+                case "advanceEntry":
+                    if (command.Source.Opcode != 0x00A7)
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command 'advanceEntry' 0x{command.Source.Opcode:X4}.");
                     return Next(address);
-                case "face":
-                    world.SetFacing(obj.Id, command.Direction, command.Frame);
-                    return Next(address);
-                case "walkTo":
-                    return world.WalkTowards(obj.Id, command.TileX * 32 + command.Layer * 16, command.TileY * 16 + command.Layer * 8, 3)
-                        ? Next(address) : address;
-                case "setState":
-                    if (command.EventObjectId != 0)
-                        world.SetObjectState(command.EventObjectId == 0xffff ? obj.Id : command.EventObjectId, command.State, command.Position);
-                    return Next(address);
-                case "hide":
-                    world.HideObject(obj.Id, command.Frames == 0 ? 800 : command.Frames);
+                case "showDialog":
+                    // script.c 3635-3638: DOS mode skips 0xFFFF in PAL_RunAutoScript.
                     return Next(address);
                 default:
-                    throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                {
+                    var ctx = new SharedExecutionContext
+                    {
+                        IsTrigger = false,
+                        Caller = obj.Id,
+                        World = world,
+                        CashLiveState = cashLiveState,
+                        InventoryLiveState = inventoryLiveState,
+                        Random = random,
+                        SetMusic = music => Music = music,
+                        SetFadedToRed = () => FadedToRed = true,
+                        MarkFailed = () => LastScriptSuccess = false
+                    };
+                    if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    if (outcome.LostReload is { } reload)
+                    {
+                        PendingAutoLostReload = reload;
+                        return 0;
+                    }
+                    if (outcome.Transition is { } transition)
+                        PendingAutoTransition = transition;
+                    return outcome.NextAddress;
+                }
             }
         }
         return 0;

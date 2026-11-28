@@ -16,7 +16,10 @@ public sealed class CapabilityLedgerExporterTests
         Assert.DoesNotContain("\r\n", first);
         Assert.Contains("## 1. 能力覆盖总览", first);
         Assert.Contains("## 2. `reference/sdlpal` 核心模块对位索引", first);
-        Assert.Contains("## 3. 已接入运行时 Opcode 速览（54 条）", first);
+        int activeCount = TriggerScriptSession.SupportedOpcodes.Keys
+            .Union(DynamicEventSession.SupportedOpcodes.Keys)
+            .Count();
+        Assert.Contains($"## 3. 已接入运行时 Opcode 速览（{activeCount} 条）", first);
         Assert.Contains("## 4. 全量 Opcode 明细（165 条，按地址升序）", first);
         Assert.Contains("<details>", first);
         Assert.Contains("| `0x0000` | `end` |", first);

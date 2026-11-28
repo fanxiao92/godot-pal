@@ -98,9 +98,9 @@ public sealed class TriggerEventCollection
             if (command.TargetReference is not null)
             {
                 int target = collection.Resolve(command.TargetReference, command.Position.FileId,
-                    command.Op is "changeCash" or "itemShortageJump" ? $"{command.Position} {command.Op}.to"
+                    command.Op is "changeCash" or "itemShortageJump" or "confirmNoJump" ? $"{command.Position} {command.Op}.to"
                         : command.Op == "removeItem" ? $"{command.Position} removeItem.shortageTarget" : command.Position.ToString());
-                if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem") command.TargetAddress = target;
+                if (command.Op is "randomJump" or "changeCash" or "itemShortageJump" or "removeItem" or "confirmNoJump") command.TargetAddress = target;
             }
             foreach (var reference in command.ContentReferences)
             {
@@ -173,6 +173,7 @@ public sealed class TriggerEventCollection
                 "raw" => [],
                 "end" => EventJson.Text(node, "mode") == "redirect" ? ["mode", "to", "limit"] : ["mode"],
                 "goto" => ["to", "limit"], "call" => ["to", "eventObjectId"], "advanceEntry" => [],
+                "confirmNoJump" => ["to"], "waitForAnyKey" => [], "delay" => ["delayUnits"], "randomBranch" => ["count"],
                 "addItem" => ["itemId", "count"],
                 "randomJump" => ["rate", "to"],
                 "changeHp" => ["scope", "amount"], "changeMp" => ["scope", "amount"],
@@ -262,6 +263,26 @@ public sealed class TriggerEventCollection
                     // next instruction. The two switch-only twins stay distinct so the trigger and
                     // auto closures each reject the other one's opcode.
                     if (opcode is not (0x0008 or 0x00A7)) throw new InvalidDataException("Invalid advanceEntry mapping.");
+                    break;
+                case "confirmNoJump":
+                    // script.c 0x000A: jump to target when the player selects No in PAL_ConfirmMenu.
+                    if (opcode != 0x000A) throw new InvalidDataException("Invalid confirmNoJump mapping.");
+                    command.TargetReference = EventJson.Reference(node, "to")
+                        ?? throw new InvalidDataException("confirmNoJump.to must be a reference, including address zero.");
+                    break;
+                case "waitForAnyKey":
+                    // script.c 0x004D: PAL_WaitForKey(0).
+                    if (opcode != 0x004D) throw new InvalidDataException("Invalid waitForAnyKey mapping.");
+                    break;
+                case "delay":
+                    // script.c 0x0085: UTIL_Delay(operand0 * 80).
+                    if (opcode != 0x0085) throw new InvalidDataException("Invalid delay mapping.");
+                    command.Frames = EventJson.Word(node, "delayUnits");
+                    break;
+                case "randomBranch":
+                    // script.c 0x00A2: wScriptEntry += RandomLong(0, operand0 - 1), then +1.
+                    if (opcode != 0x00A2) throw new InvalidDataException("Invalid randomBranch mapping.");
+                    command.Frames = EventJson.Word(node, "count");
                     break;
                 case "addItem":
                     // #116: the frozen 0x001F verb is addItem (#100); the v1 placeholder giveItem is rejected.
