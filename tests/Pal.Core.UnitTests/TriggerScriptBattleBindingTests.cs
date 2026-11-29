@@ -612,7 +612,7 @@ public sealed class TriggerScriptBattleBindingTests
         fixture.Commands[3] = fault switch
         {
             "raw" => JsonNode.Parse("""{"label":"L0003","op":"raw","next":"L0004","source":{"index":3,"opcode":7,"operands":[18,0,0]}}"""),
-            "unsupported" => JsonNode.Parse("""{"label":"L0003","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":1,"next":"L0004","source":{"index":3,"opcode":60,"operands":[0,0,1]}}"""),
+            "unsupported" => JsonNode.Parse("""{"label":"L0003","op":"advanceEntry","next":"L0004","source":{"index":3,"opcode":167,"operands":[0,0,0]}}"""),
             "language" => new EventFixture().Commands[3]!.DeepClone(),
             _ => Battle(3, team: 19)
         };

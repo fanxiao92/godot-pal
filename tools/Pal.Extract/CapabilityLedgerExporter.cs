@@ -198,11 +198,17 @@ public static class CapabilityLedgerExporter
         new(
             "`ending.c` / `aviplay.c` / `rngplay.c`",
             "RNG 过场动画、AVI、结局",
-            "❌ 未实现",
-            "❌ 未实现",
-            "❌ 未实现",
-            "❌ 未开工",
-            [])
+            "`RngMovieExtractor`, `CutsceneExporter`, `FbpImageDecoder`",
+            "`Cutscene/IndexedCanvas64K`, `Cutscene/RngBytecodeDecoder`, `Cutscene/EndingSequenceSession`",
+            "❌ 待 M9-9 宿主接线",
+            "⚠️ Extract/Core 闭环（待 M9-9 宿主）",
+            [
+                "tools/Pal.Extract/RngMovieExtractor.cs",
+                "tools/Pal.Extract/CutsceneExporter.cs",
+                "src/Pal.Core/Cutscene/IndexedCanvas64K.cs",
+                "src/Pal.Core/Cutscene/RngBytecodeDecoder.cs",
+                "src/Pal.Core/Cutscene/EndingSequenceSession.cs"
+            ])
     ];
 
     public static string RenderMarkdown(string? repoRoot = null)

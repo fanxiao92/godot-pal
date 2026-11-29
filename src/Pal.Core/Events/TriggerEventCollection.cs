@@ -955,7 +955,35 @@ public sealed class TriggerEventCollection
                 case "useDayPalette":
                 case "useNightPalette":
                 case "backupScreen":
+                case "showEndingAnimation":
+                case "quitGame":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    break;
+                case "setPlayingRng":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "rngId");
+                    break;
+                case "playRng":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Frame = EventJson.Word(node, "startFrame");
+                    command.Frames = EventJson.Word(node, "endFrame");
+                    command.Speed = EventJson.Word(node, "speed");
+                    break;
+                case "showFbp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.FadeSpeed = EventJson.Word(node, "fade");
+                    break;
+                case "scrollFbp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.Speed = EventJson.Word(node, "speed");
+                    break;
+                case "showFbpWithEffectSprite":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.ObjectId = EventJson.Word(node, "effectSprite");
+                    command.FadeSpeed = EventJson.Word(node, "fade");
                     break;
                 case "shakeScreen":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);

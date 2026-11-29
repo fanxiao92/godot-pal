@@ -122,8 +122,7 @@ public class TriggerScriptSessionTests
 
     [Theory]
     [InlineData("raw")]
-    [InlineData("rng")]
-    [InlineData("center")]
+    [InlineData("autoOnly")]
     [InlineData("addItem")]
     public void Entire_selected_capability_closure_is_rejected_before_any_display_or_caller_change(string fault)
     {
@@ -131,11 +130,8 @@ public class TriggerScriptSessionTests
         var unsupported = fault switch
         {
             "raw" => JsonNode.Parse("""{"op":"raw","source":{"index":3,"opcode":142,"operands":[0,0,0]}}""")!,
-            "rng" => JsonNode.Parse("""{"op":"setDialog","box":"upper","portraitId":59,"color":0,"rngWord":1,"source":{"index":3,"opcode":60,"operands":[59,0,0]}}""")!,
-            // #49 opened the lower/centerWindow role-hook dialog contexts; the centered box stays closed.
-            // The plain center box is now the retail game-over presentation; the still-closed
-            // control is the randomized dialog word (rngWord != 0).
-            "center" => JsonNode.Parse("""{"op":"setDialog","box":"center","color":0,"rngWord":1,"source":{"index":3,"opcode":59,"operands":[0,1,0]}}""")!,
+            // M9-7 (#312) opened setDialog(rngWord != 0); auto-only 0x00A7 advanceEntry remains rejected in trigger context.
+            "autoOnly" => JsonNode.Parse("""{"op":"advanceEntry","source":{"index":3,"opcode":167,"operands":[0,0,0]}}""")!,
             "addItem" => JsonNode.Parse("""{"op":"addItem","itemId":5,"count":-1,"source":{"index":3,"opcode":31,"operands":[0,0,0]}}""")!,
             // goto (0x0003), end advance (0x0001) and call (0x0004) are supported control flow
             // since #237; TriggerScriptControlFlowTests owns their positive and rejection cases.
