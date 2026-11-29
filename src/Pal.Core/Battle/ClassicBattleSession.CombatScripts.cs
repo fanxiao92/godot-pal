@@ -62,6 +62,7 @@ public sealed partial class ClassicBattleSession
         {
             experienceGained += enemies[slot].Experience;
             cashGained += enemies[slot].Cash;
+            EmitBattleSfx(BattleSfxKind.EnemyDeath, enemies[slot].DeathSound, targetIndex: slot);
         }
     }
 
@@ -96,6 +97,7 @@ public sealed partial class ClassicBattleSession
     public bool TryPlayerScriptFlee()
     {
         if (isBossBattle) return false;
+        EmitBattleSfx(BattleSfxKind.PlayerEscape, BattleSfxIds.Escape, actorIndex: movingPlayerIndex);
         Finish(ClassicBattlePhase.Escaped);
         Publish();
         return true;
@@ -277,6 +279,7 @@ public sealed partial class ClassicBattleSession
                     ? runEnemyPoisonScript(enemyScript, scriptCaller)
                     : enemyScript;
                 enemyPoisons[slot][j] = new PoisonSlot(poisonId, returnedEntry);
+                EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: slot);
                 return;
             }
         }
@@ -341,6 +344,7 @@ public sealed partial class ClassicBattleSession
         int baseAttack = movingPlayerIndex >= 0 && movingPlayerIndex < basePlayers.Length
             ? basePlayers[movingPlayerIndex].Attack : 0;
         int w = unchecked((ushort)(damageUnits * 5 + baseAttack * random.NextInclusive(0, 3)));
+        EmitBattleSfx(BattleSfxKind.GatherPower, BattleSfxIds.GatherPower, actorIndex: movingPlayerIndex, targetIndex: callerSlot);
         return SimulateMagic(callerSlot, magicObjectId, w, objectTable, magicTable, battlefieldMagicEffects);
     }
 
@@ -350,8 +354,10 @@ public sealed partial class ClassicBattleSession
         IReadOnlyList<int>? battlefieldMagicEffects = null)
     {
         MagicObjectInfo? magicObj = objectTable?.GetMagic(magicObjectId);
-        int magicNumber = magicObj?.MagicId ?? 0;
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
         BattleMagicRecord? magicRec = magicTable is not null && magicTable.TryGet(magicNumber, out var rec) ? rec : null;
+        if (magicRec is { SoundId: not 0 })
+            EmitBattleSfx(BattleSfxKind.MagicEffect, magicRec.SoundId, targetIndex: targetSlot);
 
         if (magicObj?.IsApplyToAll == true)
         {
@@ -456,6 +462,7 @@ public sealed partial class ClassicBattleSession
     /// <summary>script.c 0x0069 / battle.c 1376 PAL_BattleEnemyEscape: terminates battle with result 0.</summary>
     public void EnemyEscape()
     {
+        EmitBattleSfx(BattleSfxKind.EnemyEscape, BattleSfxIds.Escape);
         scriptBattleResult = 0;
         Finish(ClassicBattlePhase.Won);
         Publish();
@@ -557,6 +564,7 @@ public sealed partial class ClassicBattleSession
                 needed--;
             }
         }
+        EmitBattleSfx(BattleSfxKind.EnemySummon, BattleSfxIds.EnemySummon, actorIndex: callerSlot);
         Publish();
         return true;
     }
@@ -571,6 +579,7 @@ public sealed partial class ClassicBattleSession
         ClassicBattleEnemy template = ResolveEnemyTemplate(objectId, callerSlot, objectTable, enemyTemplates);
         InitEnemySlot(callerSlot, template);
         enemyHp[callerSlot] = preservedHp;
+        EmitBattleSfx(BattleSfxKind.EnemyTransform, BattleSfxIds.EnemyTransform, actorIndex: callerSlot);
         Publish();
         return true;
     }

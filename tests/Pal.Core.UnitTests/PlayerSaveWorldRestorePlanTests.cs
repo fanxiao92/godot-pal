@@ -60,6 +60,13 @@ public sealed class PlayerSaveWorldRestorePlanTests
             new PartyTrailSlot(1136, 768, 0),
         }, candidate.World.PartyTrail);
         Assert.Equal(new TriggerMusicState(3, 1), candidate.Music);
+        Assert.Equal(3, candidate.World.Audio.MusicId);
+        Assert.False(candidate.World.Audio.Loop);
+        Assert.Equal(19, candidate.World.Audio.BattleMusicId);
+        Assert.Equal(Pal.Core.Audio.AudioFadePhase.FadingIn, candidate.World.Audio.FadePhase);
+        candidate.World.Audio.Advance(0.5);
+        Assert.Equal(Pal.Core.Audio.AudioFadePhase.Idle, candidate.World.Audio.FadePhase);
+        Assert.Equal(1.0, candidate.World.Audio.CurrentGain, precision: 6);
 
         Assert.False(candidate.Exploration.Current.IsWalking);
         Assert.Equal(candidate.World.Leader, candidate.Exploration.Current.Leader);

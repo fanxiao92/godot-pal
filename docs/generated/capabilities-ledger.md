@@ -10,8 +10,8 @@
 | 维度 | 已完整支持 (`✅`) | 受限/部分 (`⚠️`) | 未实现 (`❌`) | 适用总数 | 覆盖率 |
 |---|---:|---:|---:|---:|---:|
 | 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |
-| `Pal.Core` `trigger` 执行器 | 140 | 9 | 15 | 164 | 90.9% |
-| `Pal.Core` `auto` 执行器 | 134 | 5 | 17 | 156 | 89.1% |
+| `Pal.Core` `trigger` 执行器 | 144 | 5 | 15 | 164 | 90.9% |
+| `Pal.Core` `auto` 执行器 | 138 | 1 | 17 | 156 | 89.1% |
 
 图例：`✅` 已实现 · `⚠️` 条件受限/部分实现（括号注明边界） · `❌` 未实现 · `—` 原版该执行器不适用（`TriggerSwitchOnly`/`AutoSwitchOnly`）。
 
@@ -101,11 +101,11 @@
 | `0x0040` | `setTriggerMode` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0041` | `markFailed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0042` | `simulateMagic` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (State) | ✅ (State) | ⚠️ 仅状态/存档,无音频播放 |
+| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ⚠️ 仅状态/存档,无音频播放 |
 | `0x0044` | `rideEventObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0046` | `setPartyPos` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0049` | `setState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004A` | `setBattlefield` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004B` | `nullifyObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -147,7 +147,7 @@
 | `0x0073` | `fadeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Dynamic/Main (PendingTransition) |
 | `0x0074` | `partyHpNotFullJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x0075` | `setParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0078` | `noop` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0079` | `roleInPartyJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x007A` | `partyWalkTo` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -185,7 +185,7 @@
 | `0x009F` | `enemyTransform` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x00A1` | `gatherParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x00A2` | `randomBranch` | `Shared` | `RandomBranch` | ✅ | ✅ (Rng) | ✅ (Rng) | ✅ Core状态直通 |
-| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x00A7` | `advanceEntry` | `AutoSwitchOnly` | `Sequential` | ✅ | — | ✅ | ✅ Core状态直通 |
 | `0xFFFF` | `showDialog` | `BothSwitchesDiffer` | `MessageSpan` | ✅ | ✅ | ✅ (DOS跳过) | ✅ PalTriggerDialogue + PalDialogueDisplay |
 
@@ -262,11 +262,11 @@
 | `0x0040` | `setTriggerMode` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0041` | `markFailed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0042` | `simulateMagic` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (State) | ✅ (State) | ⚠️ 仅状态/存档,无音频播放 |
+| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ⚠️ 仅状态/存档,无音频播放 |
 | `0x0044` | `rideEventObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0046` | `setPartyPos` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0049` | `setState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004A` | `setBattlefield` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004B` | `nullifyObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -312,7 +312,7 @@
 | `0x0074` | `partyHpNotFullJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x0075` | `setParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0076` | `showFbp` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x0078` | `noop` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0079` | `roleInPartyJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x007A` | `partyWalkTo` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -355,7 +355,7 @@
 | `0x00A0` | `quitGame` | `Shared` | `Stop` | ✅ | ❌ | ❌ | ❌ |
 | `0x00A1` | `gatherParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x00A2` | `randomBranch` | `Shared` | `RandomBranch` | ✅ | ✅ (Rng) | ✅ (Rng) | ✅ Core状态直通 |
-| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Core状态直通 |
 | `0x00A4` | `scrollFbp` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x00A5` | `showFbpWithEffectSprite` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
 | `0x00A6` | `backupScreen` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
