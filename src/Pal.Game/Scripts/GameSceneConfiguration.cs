@@ -29,6 +29,9 @@ public sealed class GameSceneConfiguration
     /// <summary>Optional native dialogue package directory (e.g. res://Assets/T3Real/Dialogue/Dialogue)
     /// for rendering bilingual dialogue in --world-manifest mode.</summary>
     public string? WorldDialogueDirectory { get; private init; }
+    /// <summary>Optional native PalAudioManifest.tres URI (M9-5 #310) for runtime BGM/SFX playback
+    /// with zero MKF and zero offline JSON.</summary>
+    public string? AudioManifest { get; private init; }
     internal ulong? BattleSeed { get; private init; }
     /// <summary>#224: the controlled user:// namespace the formal save chain writes its five
     /// manual slots into (default <c>user://saves</c>). A host-level directory selection like
@@ -46,7 +49,7 @@ public sealed class GameSceneConfiguration
     {
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal)))
         {
-            string? worldManifest = null, dialogueDirectory = null, language = null, saveDirectory = null, seedText = null;
+            string? worldManifest = null, dialogueDirectory = null, audioManifest = null, language = null, saveDirectory = null, seedText = null;
             for (int i = 0; i < arguments.Length; i += 2)
             {
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -55,6 +58,7 @@ public sealed class GameSceneConfiguration
                 {
                     case "--world-manifest" when worldManifest is null: worldManifest = arguments[i + 1]; break;
                     case "--dialogue-directory" when dialogueDirectory is null: dialogueDirectory = arguments[i + 1]; break;
+                    case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
@@ -64,6 +68,7 @@ public sealed class GameSceneConfiguration
             if (worldManifest is null) throw new InvalidDataException("World runtime requires --world-manifest");
             NativeExplorationProfile.ValidateUri(worldManifest);
             if (dialogueDirectory is not null) NativeExplorationProfile.ValidateUri(dialogueDirectory);
+            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -78,13 +83,14 @@ public sealed class GameSceneConfiguration
             {
                 WorldManifest = worldManifest,
                 WorldDialogueDirectory = dialogueDirectory,
+                AudioManifest = audioManifest,
                 BattleSeed = seed,
                 SaveDirectory = saveDirectory ?? "user://saves"
             };
         }
         if (arguments.Any(a => a.StartsWith("--dynamic-", StringComparison.Ordinal)))
         {
-            string? dynamicProfile = null, language = null;
+            string? dynamicProfile = null, audioManifest = null, language = null;
             for (int i = 0; i < arguments.Length; i += 2)
             {
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -92,18 +98,20 @@ public sealed class GameSceneConfiguration
                 switch (arguments[i])
                 {
                     case "--dynamic-profile" when dynamicProfile is null: dynamicProfile = arguments[i + 1]; break;
+                    case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     default: throw new InvalidDataException("Dynamic scene: duplicate, mixed, or unknown " + arguments[i]);
                 }
             }
             if (dynamicProfile is null) throw new InvalidDataException("Dynamic scene requires --dynamic-profile");
             NativeExplorationProfile.ValidateUri(dynamicProfile);
+            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
-            return new("", "", false, null, null, language ?? "zh-Hans") { DynamicProfile = dynamicProfile };
+            return new("", "", false, null, null, language ?? "zh-Hans") { DynamicProfile = dynamicProfile, AudioManifest = audioManifest };
         }
         if (arguments.Any(a => a.StartsWith("--story-", StringComparison.Ordinal) || a.StartsWith("--battle-", StringComparison.Ordinal)))
         {
-            string? story = null, visual = null, language = null, seedText = null, saveDirectory = null;
+            string? story = null, visual = null, audioManifest = null, language = null, seedText = null, saveDirectory = null;
             for (int i = 0; i < arguments.Length; i += 2)
             {
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -112,6 +120,7 @@ public sealed class GameSceneConfiguration
                 {
                     case "--story-profile" when story is null: story = arguments[i + 1]; break;
                     case "--battle-visual-profile" when visual is null: visual = arguments[i + 1]; break;
+                    case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
@@ -120,6 +129,7 @@ public sealed class GameSceneConfiguration
             }
             if (story is null || visual is null) throw new InvalidDataException("Story requires both --story-profile and --battle-visual-profile");
             NativeExplorationProfile.ValidateUri(story); NativeExplorationProfile.ValidateUri(visual);
+            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -131,7 +141,7 @@ public sealed class GameSceneConfiguration
                 seed = value;
             }
             return new("", "", false, null, null, language ?? "zh-Hans")
-            { StoryProfile = story, VisualProfile = visual, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
+            { StoryProfile = story, VisualProfile = visual, AudioManifest = audioManifest, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
         }
         var selected = NativeSceneLoader.Arguments(arguments);
         return new(selected.Root, selected.Profile, selected.StaticAcceptance, selected.DialogueProfile, selected.BattleProfile, selected.Language);

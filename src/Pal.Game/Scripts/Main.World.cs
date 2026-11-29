@@ -170,6 +170,7 @@ public partial class Main
             AddChild(scope.MapScene);
             AddChild(compositor);
             if (display is not null) AddChild(display);
+            InitializeAudioHost(world.Audio, selected.AudioManifest);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -178,6 +179,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseAudioHost();
             if (display is not null && GodotObject.IsInstanceValid(display))
             {
                 display.Failed -= DisplayFailed;
@@ -1112,6 +1114,7 @@ public partial class Main
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
         dynamicSession = newSession;
+        audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
         WorldRenderPlan = restoredPlan;
         WorldLoadFailureTerminal = false;
