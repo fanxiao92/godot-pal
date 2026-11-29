@@ -599,7 +599,6 @@ public class NativeBattleContentTests
     [TestCase("native-role-coverage", "growth")]
     [TestCase("native-role-hook", "dyingScript")]
     [TestCase("native-enemy-hook", "battleEndScript")]
-    [TestCase("native-magic", "magic")]
     public void ProjectionSelectedRejectsMalformedMetadataOrPhysicalCapabilityThroughBothReads(string defect, string cause)
     {
         using var native = NativeBattleContent.Write(ProjectionContent(), ProjectionSource());
@@ -686,7 +685,6 @@ public class NativeBattleContentTests
             case "native-role-coverage": native.Growth = native.Growth[..1]; break;
             case "native-role-hook": native.Players[1].DyingScript = 7; break;
             case "native-enemy-hook": native.Teams[1].Enemies[1].BattleEndScript = 7; break;
-            case "native-magic": native.Teams[1].Enemies[1].MagicId = 65535; break;
             default: throw new ArgumentException(defect);
         }
         AssertProjectionRejected(native, cause);
@@ -1564,16 +1562,16 @@ public class NativeBattleContentTests
     public void UnreferencedNonzeroTeamSurvivesButSelectedUnsupportedTeamRejectsBeforeRngOrRequest()
     {
         var native = NativeBattleContent.Write(Data());
-        var extra = new PalBattleTeam { TeamId = 19, Enemies = [new() { Id = 7, Hp = 43, Statuses = new int[9], MagicId = 1 }] };
+        var extra = new PalBattleTeam { TeamId = 19, Enemies = [new() { Id = 7, Hp = 43, Statuses = new int[9], BattleEndScript = 1 }] };
         native.Teams = [native.Teams[0], extra];
         var random = new BattleRandom();
         var content = NativeBattleContent.CreateCore(native);
-        AssertThat(content.Teams[19].MagicId).IsEqual(1);
+        AssertThat(content.Teams[19].BattleEndScript).IsEqual(1);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
         AssertThat(script.PendingBattle is not null).IsTrue();
         AssertThat(random.Draws).IsEqual(0);
-        native.Teams[0].Enemies[0].MagicId = 1;
+        native.Teams[0].Enemies[0].BattleEndScript = 1;
         script = Script(NativeBattleContent.CreateCore(native), random);
         bool rejected = false;
         try { script.Start("shared", "npc", 28); }
