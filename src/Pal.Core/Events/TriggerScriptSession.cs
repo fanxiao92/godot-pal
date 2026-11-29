@@ -40,7 +40,7 @@ public sealed class TriggerScriptSession
             new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
-            new(0x008E, "restoreScreen", OpcodeSupportLevel.Partial, "仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲）"),
+            new(0x008E, "restoreScreen", OpcodeSupportLevel.Full),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
@@ -122,6 +122,8 @@ public sealed class TriggerScriptSession
     public TriggerMusicState? Music { get; private set; }
     /// <summary>True after the fadeToRed transition (script.c 0x004F game-over fade).</summary>
     public bool FadedToRed { get; private set; }
+    /// <summary>Count of 0x008E restoreScreen commands executed in this session (includes frame-buffer restore intent).</summary>
+    public int ScreenRestoreCount { get; private set; }
     /// <summary>The battle's paused role hook (fight.c 768-880) awaiting StartBattleHook; the paused combat
     /// is the only source of this state, never a host-written input.</summary>
     public ClassicBattleRoleHook? PendingBattleHook => PendingBattle?.Lifecycle.Current.Combat.PendingRoleHook;
@@ -986,6 +988,8 @@ public sealed class TriggerScriptSession
                 or "setObjectGesture" or "changeHpMp" or "revivePlayer"
                 or "setAutoEntry" or "setTriggerEntry" or "setBattlefield" or "fadeOut" or "fadeIn" or "setParty"
                 or "noop" or "setStateRange" or "changeScene" or "changeSceneMap" or "sceneFade" or "fadeToScene"
+                or "shakeScreen" or "useDayPalette" or "useNightPalette" or "waveScreen"
+                or "toggleDayNightPalette" or "setPalette" or "colorFade" or "backupScreen"
                 or "setBattleMusic" or "playSound" or "stopMusic" or "playCdMusic" or "showMagicCastAnimation")
             {
                 // #52 / M8-3 dynamic-story verbs: non-branching word writes/transitions/movements.
@@ -1319,6 +1323,8 @@ public sealed class TriggerScriptSession
                 case "restoreScreen":
                     // script.c 0x008E: PAL_ClearDialog(TRUE) + VIDEO_RestoreScreen + VIDEO_UpdateScreen.
                     Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
+                    ScreenRestoreCount++;
+                    _world?.RequestScreenRestore();
                     _address = Next(command);
                     break;
                 case "showDialog":
@@ -1605,8 +1611,10 @@ public enum TriggerMovementKind { NpcWalk, PartyWalk, RideEventObject }
 /// the world's update owner advances one step per due tick until arrival.</summary>
 public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, int ObjectId, int TargetX, int TargetY, int NextAddress,
     int Speed = 3, bool UseFrameParity = false, TriggerMovementKind Kind = TriggerMovementKind.NpcWalk);
-/// <summary>The parked 0x0005 redraw (delay in milliseconds) or 0x0073 scene fade (mode word).</summary>
-public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter);
+/// <summary>The parked presentation transition (0x0005 redraw, 0x0050/0x0051/0x0073/0x0080/0x008C/0x0093/0x009B fades,
+/// 0x004D waitForAnyKey, or 0x0085 delay), optionally carrying a unified explicit-time ScreenTransitionSpec.</summary>
+public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter,
+    ScreenTransitionSpec? ScreenTransition = null);
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
 /// row (StoreId = lprgStore index), otherwise PAL_SellMenu over the player's bag (StoreId 0).</summary>
 public sealed record TriggerShopRequest(Guid Id, TriggerPosition Position, bool IsBuy, int StoreId);

@@ -952,7 +952,34 @@ public sealed class TriggerEventCollection
                 case "enemyEscape":
                 case "enableAutoBattle":
                 case "restoreScreen":
+                case "useDayPalette":
+                case "useNightPalette":
+                case "backupScreen":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    break;
+                case "shakeScreen":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Frames = EventJson.Word(node, "times");
+                    command.Value = EventJson.Word(node, "level");
+                    break;
+                case "waveScreen":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "level");
+                    command.Amount = EventJson.Number(node, "progression");
+                    break;
+                case "toggleDayNightPalette":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "paletteOnly");
+                    break;
+                case "setPalette":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "paletteId");
+                    break;
+                case "colorFade":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "color");
+                    command.FadeOutDelay = EventJson.Word(node, "delay");
+                    command.Scope = EventJson.Word(node, "fromColor");
                     break;
                 case "enemyHpAboveJump":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
