@@ -72,15 +72,15 @@ public sealed class ObservableStubOpcodesTests
     }
 
     [Fact]
-    public void Remaining_M8_ObservableStub_opcodes_are_marked_Partial_never_Full()
+    public void Formerly_M8_ObservableStub_opcodes_are_now_upgraded_to_Full()
     {
-        int[] stubOpcodes = [0x0092];
-        foreach (int code in stubOpcodes)
+        int[] upgradedOpcodes = [0x0045, 0x0047, 0x0077, 0x00A3, 0x0092];
+        foreach (int code in upgradedOpcodes)
         {
             Assert.True(TriggerScriptSession.SupportedOpcodes.TryGetValue(code, out var triggerCap));
-            Assert.Equal(OpcodeSupportLevel.Partial, triggerCap!.Level);
+            Assert.Equal(OpcodeSupportLevel.Full, triggerCap!.Level);
             Assert.True(DynamicEventSession.SupportedOpcodes.TryGetValue(code, out var autoCap));
-            Assert.Equal(OpcodeSupportLevel.Partial, autoCap!.Level);
+            Assert.Equal(OpcodeSupportLevel.Full, autoCap!.Level);
         }
     }
 
@@ -125,9 +125,9 @@ public sealed class ObservableStubOpcodesTests
         Assert.Equal(128, sounds[0].SoundId);
         Assert.Empty(bundle.World.SoundRequests);
 
+        // 0x0092 is strictly battle-gated (WIN95 script.c:2643): exploration is a pure no-op.
         var anims = bundle.World.ConsumeMagicCastAnimationRequests();
-        Assert.Single(anims);
-        Assert.Equal(1, anims[0].PlayerOperand);
+        Assert.Empty(anims);
         Assert.Empty(bundle.World.MagicCastAnimationRequests);
     }
 }

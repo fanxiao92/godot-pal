@@ -8,7 +8,7 @@ public sealed partial class ClassicBattleSession
 {
     private const int MaxEnemies = 5;
     private const int MaxEnemyPoisons = 16;
-    private const int StatusConfused = 0, StatusDisabled = 1, StatusSleep = 2, StatusBravery = 5, StatusProtect = 6,
+    private const int StatusConfused = 0, StatusDisabled = 1, StatusSleep = 2, StatusSilence = 3, StatusBravery = 5, StatusProtect = 6,
         StatusHaste = 7, StatusDualAttack = 8;
     private readonly ClassicBattlePlayer[] players;
     private readonly ClassicBattleEnemy[] enemies = new ClassicBattleEnemy[MaxEnemies];
@@ -29,7 +29,13 @@ public sealed partial class ClassicBattleSession
     private readonly int[] enemyBattleEndScripts = new int[MaxEnemies];
     private readonly ClassicBattleCounts[] counts;
     private readonly int?[] targets;
+    private readonly int?[] coopTargets;
     private readonly (int TargetSlot, Action<ClassicBattleSession, int, int> Execute)?[] scriptActions;
+    private readonly int[] cooperativeMagic;
+    private RuntimeObjectUnionTable? boundObjectTable;
+    private BattleMagicTable? boundMagicTable;
+    private IReadOnlyList<int>? boundBattlefieldMagicEffects;
+    private BattleCooperativeMagicResult? lastCooperativeMagic;
     private ClassicBattleQueueEntry[] queue = [];
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
@@ -153,7 +159,9 @@ public sealed partial class ClassicBattleSession
         counts = players.Select(_ => new ClassicBattleCounts(0, 0)).ToArray();
         canAttackAll = players.Select((p, i) => p.AttackAll
             || EquipmentGrantsAttackAll(p.RoleId, equipment)).ToArray();
+        cooperativeMagic = players.Select(p => ResolveCooperativeMagic(p, equipment)).ToArray();
         targets = new int?[players.Length];
+        coopTargets = new int?[players.Length];
         scriptActions = new (int, Action<ClassicBattleSession, int, int>)?[players.Length];
         Current = new(ClassicBattlePhase.Selecting, 0, playerHp[0], enemyHp[0], counts[0], null);
         Publish();
@@ -237,9 +245,35 @@ public sealed partial class ClassicBattleSession
         Publish();
     }
 
+    /// <summary>Binds optional magic lookup tables used by cooperative magic, enemy magic, and visual projection.</summary>
+    public void BindMagicContext(
+        RuntimeObjectUnionTable? objectTable,
+        BattleMagicTable? magicTable,
+        IReadOnlyList<int>? battlefieldMagicEffects = null)
+    {
+        boundObjectTable = objectTable;
+        boundMagicTable = magicTable;
+        boundBattlefieldMagicEffects = battlefieldMagicEffects;
+    }
+
+    /// <summary>Commits a cooperative magic action (合体技, fight.c:3856-4050) for the selecting party member.</summary>
+    public void SelectCooperativeMagic(int partyIndex, int targetSlot = -1)
+    {
+        if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
+        if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
+        if (cooperativeMagic[partyIndex] == 0)
+            throw new InvalidOperationException("This member has no cooperative magic configured.");
+        if (targetSlot != AllTargets && (targetSlot < 0 || targetSlot >= enemyCount || enemyHp[targetSlot] == 0))
+            throw new ArgumentOutOfRangeException(nameof(targetSlot));
+        coopTargets[partyIndex] = targetSlot;
+        CommitRoundWhenComplete();
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: targetSlot);
+        Publish();
+    }
+
     private void CommitRoundWhenComplete()
     {
-        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !defendingSelection[i] && scriptActions[i] is null))
+        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && coopTargets[i] is null && !defendingSelection[i] && scriptActions[i] is null))
         {
             BuildQueue();
             Current = Current with { Phase = ClassicBattlePhase.Resolving, Round = Current.Round + 1 };
@@ -254,8 +288,8 @@ public sealed partial class ClassicBattleSession
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         for (int i = partyIndex; i < players.Length; i++)
-            if (playerHp[i] > 0 && targets[i] is null && scriptActions[i] is null) fleeing[i] = true;
-        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i] && scriptActions[i] is null))
+            if (playerHp[i] > 0 && targets[i] is null && coopTargets[i] is null && scriptActions[i] is null) fleeing[i] = true;
+        if (!Enumerable.Range(0, players.Length).Any(i => playerHp[i] > 0 && targets[i] is null && coopTargets[i] is null && !fleeing[i] && !defendingSelection[i] && scriptActions[i] is null))
         {
             BuildQueue();
             Current = Current with { Phase = ClassicBattlePhase.Resolving, Round = Current.Round + 1 };
@@ -278,8 +312,9 @@ public sealed partial class ClassicBattleSession
         {
             // The reference revert loop skips members that cannot re-select; in this domain only
             // the dead ones qualify, and a dead member never committed a selection.
-            if (targets[i] is null && !defendingSelection[i] && scriptActions[i] is null) continue;
+            if (targets[i] is null && coopTargets[i] is null && !defendingSelection[i] && scriptActions[i] is null) continue;
             targets[i] = null;
+            coopTargets[i] = null;
             defendingSelection[i] = false;
             scriptActions[i] = null;
             EmitBattleSfx(BattleSfxKind.MenuCancel, 0, actorIndex: i);
@@ -365,6 +400,11 @@ public sealed partial class ClassicBattleSession
                 EmitBattleSfx(BattleSfxKind.PlayerDefend, players[entry.ActorIndex].CoverSound, actorIndex: entry.ActorIndex);
                 actionIndex++;
             }
+            else if (coopTargets[entry.ActorIndex] is int coopTarget)
+            {
+                ExecuteCooperativeMagic(entry.ActorIndex, coopTarget, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
+                actionIndex++;
+            }
             else if (scriptActions[entry.ActorIndex] is { } scriptAct)
             {
                 scriptAct.Execute(this, entry.ActorIndex, scriptAct.TargetSlot);
@@ -404,7 +444,11 @@ public sealed partial class ClassicBattleSession
                     // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
                     Array.Copy(playerHp, previousPlayerHp, playerHp.Length);
                     isEnemyMoving = true;
-                    try { AttackPlayer(entry.ActorIndex); }
+                    try
+                    {
+                        if (!TryPerformEnemyMagic(entry.ActorIndex))
+                            AttackPlayer(entry.ActorIndex);
+                    }
                     finally { isEnemyMoving = false; }
                 }
             }
@@ -445,6 +489,7 @@ public sealed partial class ClassicBattleSession
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
             if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
             Array.Clear(targets);
+            Array.Clear(coopTargets);
             Array.Clear(scriptActions);
             Array.Clear(fleeing);
             Array.Clear(defendingSelection);
@@ -528,7 +573,7 @@ public sealed partial class ClassicBattleSession
                     Dexterity = EffectivePanel(p.Dexterity, boostDexterity[i]), BoostAttack = boostAttack[i], BoostMagicPower = boostMagicPower[i],
                     BoostDefense = boostDefense[i], BoostDexterity = boostDexterity[i], BoostFlee = boostFlee[i],
                     CanAttackAll = canAttackAll[i], SelectedAttackAll = selected == AllTargets, IsDefending = defending[i],
-                    BattleSpriteOverride = battleSpriteOverride[i] };
+                    BattleSpriteOverride = battleSpriteOverride[i], CooperativeMagic = cooperativeMagic[i] };
             }).ToArray()),
             Enemies = Array.AsReadOnly(Enumerable.Range(0, enemyCount).Select(i => new ClassicBattleEnemyView(i, enemies[i].Id, enemyHp[i])
             {
@@ -545,7 +590,7 @@ public sealed partial class ClassicBattleSession
             }).ToArray()),
             ActionQueue = Array.AsReadOnly(queue.ToArray()),
             SelectingPlayerIndex = Current.Phase == ClassicBattlePhase.Selecting
-                ? Enumerable.Range(0, players.Length).Where(i => playerHp[i] > 0 && targets[i] is null && !fleeing[i] && !defendingSelection[i]).Select(i => (int?)i).FirstOrDefault() : null,
+                ? Enumerable.Range(0, players.Length).Where(i => playerHp[i] > 0 && targets[i] is null && coopTargets[i] is null && !fleeing[i] && !defendingSelection[i] && scriptActions[i] is null).Select(i => (int?)i).FirstOrDefault() : null,
             HidingTime = hidingTime,
             BlowOffset = blowOffset,
             AutoBattle = autoBattle,
@@ -553,6 +598,7 @@ public sealed partial class ClassicBattleSession
             MovingPlayerIndex = movingPlayerIndex,
             ScriptBattleResult = scriptBattleResult,
             LastSimulatedMagic = lastSimulatedMagic,
+            LastCooperativeMagic = lastCooperativeMagic,
             LastStealResult = lastStealResult
         };
     }
@@ -796,6 +842,21 @@ public sealed partial class ClassicBattleSession
         return false;
     }
 
+    /// <summary>PAL_GetPlayerCooperativeMagic (global.c): returns equipment rgwCooperativeMagic override if non-zero, else base CooperativeMagic.</summary>
+    private static int ResolveCooperativeMagic(ClassicBattlePlayer player, BattleEquipmentState? equipment)
+    {
+        int magic = player.CooperativeMagic;
+        if (equipment is not null)
+        {
+            for (int register = 0; register < BattleEquipmentState.RegisterCount; register++)
+            {
+                if (equipment.CooperativeMagicWord(player.RoleId, register) is int word && word != 0)
+                    magic = word;
+            }
+        }
+        return magic;
+    }
+
     /// <summary>script.c 0x001B/0x001C via PAL_IncreaseHPMP (global.c:1254): only alive players change,
     /// the WORD sum wraps first and then clamps below zero to zero and above the maximum.</summary>
     internal void HealRoleHookHp(int partyIndex, int delta)
@@ -867,14 +928,8 @@ public sealed partial class ClassicBattleSession
         // battle word); cooperativeMagic equipment words stay unopened.
         if (!equipmentAgrees || !Zero(p.Statuses, 9) || !Zero(p.Poisons)
             || p.DyingScript is < 0 or > 65535 || p.FriendDeathScript is < 0 or > 65535
-            || p.CoveredByRoleId is < 0 or > 5)
+            || p.CoveredByRoleId is < 0 or > 5 || !Word(p.CooperativeMagic))
             throw new InvalidDataException("Classic combat does not yet support statuses, poisons or an equipment battle-sprite override; equipment requires its declared closure and cover must name a role 0..5.");
-        if (equipment is not null)
-            for (int register = 0; register < BattleEquipmentState.RegisterCount; register++)
-            {
-                if (equipment.CooperativeMagicWord(p.RoleId, register) is int cooperativeMagic && cooperativeMagic != 0)
-                    throw new InvalidDataException($"Classic combat does not yet support equipment cooperativeMagic for role {p.RoleId} at register {register}.");
-            }
     }
 
     private static void ValidateEnemy(ClassicBattleEnemy e, bool enableCombatScripts = false)
@@ -892,11 +947,12 @@ public sealed partial class ClassicBattleSession
             return;
         }
         if (e.Id is < 1 or > 65535 || !Word(e.Level) || e.Hp is < 1 or > 32767
-            || !SignedWord(e.Attack) || !SignedWord(e.Defense) || !SignedWord(e.Dexterity) || !Word(e.PhysicalResistance))
+            || !SignedWord(e.Attack) || !SignedWord(e.Defense) || !SignedWord(e.Dexterity)
+            || !SignedWord(e.MagicStrength) || !Word(e.PhysicalResistance) || !Word(e.MagicId) || !Word(e.MagicRate))
             throw new InvalidDataException("Classic combat has invalid or unsupported numeric data (current HP must be 1..32767).");
         if (!enableCombatScripts && (!Zero(e.Statuses, 9) || !Zero(e.Poisons) || e.TurnStartScript != 0 || e.ReadyScript != 0
-            || e.MagicId != 0 || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0))
-            throw new InvalidDataException("Classic combat does not yet support equipment, statuses, poisons, hooks, cover, attack-all, magic, dual moves or equivalent items.");
+            || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0))
+            throw new InvalidDataException("Classic combat does not yet support equipment, statuses, poisons, hooks, cover, attack-all, dual moves or equivalent items.");
         // BattleEndScript is not consumed by combat: the lifecycle settles it as a post-victory
         // script step, so its gate lives in ClassicBattleLifecycleSession, not here.
     }

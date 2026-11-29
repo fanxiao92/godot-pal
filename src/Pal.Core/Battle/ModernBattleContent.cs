@@ -23,6 +23,7 @@ public static partial class ModernBattleContent
         bool shopObjectsDeclared = root.TryGetProperty("shopObjects", out JsonElement shopObjectsElement);
         bool storesDeclared = root.TryGetProperty("stores", out JsonElement storesElement);
         bool cashDeclared = root.TryGetProperty("cash", out JsonElement cashElement);
+        bool magicsDeclared = root.TryGetProperty("magics", out JsonElement magicsElement);
         var rootKeys = new List<string> { "formatVersion", "roles", "players", "growth", "teams" };
         if (gridDeclared) rootKeys.Add("roleEquipment");
         if (objectsDeclared) rootKeys.Add("equipments");
@@ -33,6 +34,7 @@ public static partial class ModernBattleContent
         if (shopObjectsDeclared) rootKeys.Add("shopObjects");
         if (storesDeclared) rootKeys.Add("stores");
         if (cashDeclared) rootKeys.Add("cash");
+        if (magicsDeclared) rootKeys.Add("magics");
         EventJson.Keys(root, Root, [.. rootKeys]);
         if (Number(root, "formatVersion", Root) != 1)
             throw Error(Root, "unsupported formatVersion");
@@ -83,11 +85,49 @@ public static partial class ModernBattleContent
         var shopObjects = shopObjectsDeclared ? ShopObjectBindings(shopObjectsElement) : null;
         var stores = storesDeclared ? StoreBindings(storesElement) : null;
         var initialCash = cashDeclared ? CashSeed(cashElement) : null;
+        var magics = magicsDeclared ? MagicRecords(magicsElement) : null;
         TriggerBattleContent content;
-        try { content = new TriggerBattleContent(roles, players, growthByRole, teams, roleEquipment, equipmentObjects, panelDeclaredRoles, initialInventory, equipMenu, useMenu, magicMenu, shopObjects, stores, initialCash); }
+        try { content = new TriggerBattleContent(roles, players, growthByRole, teams, roleEquipment, equipmentObjects, panelDeclaredRoles, initialInventory, equipMenu, useMenu, magicMenu, shopObjects, stores, initialCash, magics); }
         catch (InvalidDataException error) { throw Error(Root, error.Message); }
         Validate(content);
         return content;
+    }
+
+    private static IReadOnlyList<BattleMagicRecord> MagicRecords(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Array) throw Error(Root + ".magics", "expected an array");
+        var rows = new List<BattleMagicRecord>();
+        int index = 0;
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            string path = Root + $".magics[{index++}]";
+            EventJson.Keys(item, path,
+                ["magicNumber", "effect", "type", "xOffset", "yOffset", "speed", "keepEffect",
+                 "fireDelay", "effectTimes", "shake", "wave", "costMp", "baseDamage", "elemental", "sound"],
+                ["layerOffset", "summonEffect"]);
+            int type = Number(item, "type", path);
+            int layerOffset = item.TryGetProperty("layerOffset", out var lo) ? Integer(lo, path + ".layerOffset", -32768, 32767) : 0;
+            int summonEffect = item.TryGetProperty("summonEffect", out var se) ? Integer(se, path + ".summonEffect", 0, 65535) : 0;
+            rows.Add(new BattleMagicRecord(
+                magicNumber: Number(item, "magicNumber", path),
+                baseDamage: Number(item, "baseDamage", path),
+                elemental: Number(item, "elemental", path),
+                costMp: Number(item, "costMp", path),
+                soundId: Number(item, "sound", path, -32768, 32767),
+                effect: Number(item, "effect", path),
+                type: type,
+                xOffset: Number(item, "xOffset", path, -32768, 32767),
+                yOffset: Number(item, "yOffset", path, -32768, 32767),
+                layerOffset: layerOffset,
+                summonEffect: summonEffect,
+                speed: Number(item, "speed", path, -32768, 32767),
+                keepEffect: Number(item, "keepEffect", path),
+                fireDelay: Number(item, "fireDelay", path),
+                effectTimes: Number(item, "effectTimes", path, -32768, 32767),
+                shake: Number(item, "shake", path),
+                wave: Number(item, "wave", path)));
+        }
+        return System.Array.AsReadOnly(rows.ToArray());
     }
 
     /// <summary>Explicit shared-wallet seed (script.c/gpGlobals dwCash is a DWORD); the host
@@ -316,7 +356,7 @@ public static partial class ModernBattleContent
     private static ClassicBattlePlayer Player(JsonElement value, string path)
     {
         EventJson.Keys(value, path, ["roleId", "hp", "maxHp", "attack", "defense", "dexterity", "equipment",
-            "statuses", "poisons", "dyingScript", "friendDeathScript", "coveredByRoleId", "attackAll"], ["magicPower", "fleeRate", "nameObjectId"]);
+            "statuses", "poisons", "dyingScript", "friendDeathScript", "coveredByRoleId", "attackAll"], ["magicPower", "fleeRate", "nameObjectId", "cooperativeMagic"]);
         int hp = Number(value, "hp", path), maxHp = Number(value, "maxHp", path, 1);
         if (hp > maxHp) throw Error(path + ".hp", "must not exceed maxHp");
         var cover = Property(value, "coveredByRoleId", path);
@@ -329,12 +369,16 @@ public static partial class ModernBattleContent
             NameObjectId = value.TryGetProperty("nameObjectId", out var name) ? Integer(name, path + ".nameObjectId", 0, 65535) : null,
             CoveredByRoleId = cover.ValueKind == JsonValueKind.Null ? null : Integer(cover, path + ".coveredByRoleId", 0, 5),
             AttackAll = Boolean(value, "attackAll", path),
-            MagicPower = OptionalWord(value, "magicPower", path), FleeRate = OptionalWord(value, "fleeRate", path)
+            MagicPower = OptionalWord(value, "magicPower", path), FleeRate = OptionalWord(value, "fleeRate", path),
+            CooperativeMagic = OptionalWord(value, "cooperativeMagic", path)
         };
     }
 
     private static int OptionalWord(JsonElement value, string key, string path) =>
         value.TryGetProperty(key, out var item) ? Integer(item, path + "." + key, 0, 65535) : 0;
+
+    private static int OptionalSignedWord(JsonElement value, string key, string path) =>
+        value.TryGetProperty(key, out var item) ? Integer(item, path + "." + key, -32768, 32767) : 0;
 
     private static int? NullableWord(JsonElement value, string key, string path) =>
         value.TryGetProperty(key, out var item) ? Integer(item, path + "." + key, 0, 65535) : null;
@@ -347,7 +391,7 @@ public static partial class ModernBattleContent
             ["id", "level", "hp", "attack", "defense", "dexterity", "physicalResistance",
              "statuses", "poisons", "turnStartScript", "readyScript", "battleEndScript", "magicId", "dualMove",
              "attackEquivItem", "attackEquivItemRate", "experience", "cash"],
-            ["isEmpty"]);
+            ["isEmpty", "magicRate", "magicStrength"]);
         bool empty = value.TryGetProperty("isEmpty", out _) && Boolean(value, "isEmpty", path);
         ClassicBattleEnemy enemy = new(Number(value, "id", path, empty ? 0 : 1), Number(value, "level", path), Number(value, "hp", path, empty ? 0 : 1),
             Number(value, "attack", path, -32768, 32767), Number(value, "defense", path, -32768, 32767),
@@ -356,6 +400,8 @@ public static partial class ModernBattleContent
             Statuses = Words(value, "statuses", path, 9), Poisons = Words(value, "poisons", path),
             TurnStartScript = Number(value, "turnStartScript", path), ReadyScript = Number(value, "readyScript", path),
             BattleEndScript = Number(value, "battleEndScript", path), MagicId = Number(value, "magicId", path),
+            MagicRate = OptionalWord(value, "magicRate", path),
+            MagicStrength = OptionalSignedWord(value, "magicStrength", path),
             DualMove = Number(value, "dualMove", path), AttackEquivItem = Number(value, "attackEquivItem", path),
             AttackEquivItemRate = Number(value, "attackEquivItemRate", path),
             Experience = Number(value, "experience", path), Cash = Number(value, "cash", path),

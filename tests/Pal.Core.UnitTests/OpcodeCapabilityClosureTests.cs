@@ -273,7 +273,7 @@ public sealed class OpcodeCapabilityClosureTests
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x0045].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x0047].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x0077].Level);
-        Assert.Equal(OpcodeSupportLevel.Partial, supported[0x0092].Level);
+        Assert.Equal(OpcodeSupportLevel.Full, supported[0x0092].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x00A3].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x001B].Level);
         Assert.Equal(OpcodeSupportLevel.Full, supported[0x001C].Level);

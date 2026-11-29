@@ -361,7 +361,7 @@ Console.WriteLine("""
            pal-extract export-events --input <directory> --output <directory>
            pal-extract rebuild-events --input <events-directory> --output <file>
            pal-extract export-data --input <directory> --output <new-or-empty-directory>
-           pal-extract export-battle-images --input <directory> --archive <abc|ball|f|fbp|fire> --output <new-or-empty-directory>
+           pal-extract export-battle-images --input <directory> --archive <abc|ball|effect|f|fbp|fire> --output <new-or-empty-directory>
            pal-extract author-battle-context --input <author.json> --output <new-or-empty-directory>
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
