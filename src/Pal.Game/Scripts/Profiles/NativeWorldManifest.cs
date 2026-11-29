@@ -220,6 +220,15 @@ public sealed class NativeWorldManifest
 
     public Color[] LoadPaletteColors(int paletteId, bool night)
     {
+        var rgb = LoadPaletteRgb(paletteId, night);
+        var colors = new Color[rgb.Length];
+        for (int i = 0; i < rgb.Length; i++)
+            colors[i] = new Color(rgb[i].R / 255f, rgb[i].G / 255f, rgb[i].B / 255f, 1f);
+        return colors;
+    }
+
+    public PaletteRgb[] LoadPaletteRgb(int paletteId, bool night)
+    {
         string? uri = null;
         if (night && Manifest.NightPaletteUris != null && Manifest.NightPaletteUris.TryGetValue(paletteId, out var nightUri))
             uri = nightUri;
@@ -230,8 +239,10 @@ public sealed class NativeWorldManifest
         Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
         var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
         Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
-        return Enumerable.Range(0, 256).Select(i =>
-            new Color(palette.Rgb[i * 3] / 255f, palette.Rgb[i * 3 + 1] / 255f, palette.Rgb[i * 3 + 2] / 255f)).ToArray();
+        var result = new PaletteRgb[256];
+        for (int i = 0; i < 256; i++)
+            result[i] = new PaletteRgb(palette.Rgb[i * 3], palette.Rgb[i * 3 + 1], palette.Rgb[i * 3 + 2]);
+        return result;
     }
 
     public PlayerSaveRestoreContent BuildSaveRestoreContent()
