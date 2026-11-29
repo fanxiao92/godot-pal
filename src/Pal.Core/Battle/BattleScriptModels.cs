@@ -10,15 +10,56 @@ public sealed class BattleMagicRecord
     public int Elemental { get; }
     public int CostMp { get; }
     public int SoundId { get; }
+    public int Effect { get; }
+    public int Type { get; }
+    public int XOffset { get; }
+    public int YOffset { get; }
+    public int LayerOffset { get; }
+    public int SummonEffect { get; }
+    public int Speed { get; }
+    public int KeepEffect { get; }
+    public int FireDelay { get; }
+    public int EffectTimes { get; }
+    public int Shake { get; }
+    public int Wave { get; }
 
-    public BattleMagicRecord(int magicNumber, int baseDamage, int elemental = 0, int costMp = 0, int soundId = 0)
+    public BattleMagicRecord(
+        int magicNumber,
+        int baseDamage,
+        int elemental = 0,
+        int costMp = 0,
+        int soundId = 0,
+        int effect = 0,
+        int type = 0,
+        int xOffset = 0,
+        int yOffset = 0,
+        int layerOffset = 0,
+        int summonEffect = 0,
+        int speed = 0,
+        int keepEffect = 0,
+        int fireDelay = 0,
+        int effectTimes = 0,
+        int shake = 0,
+        int wave = 0)
     {
         if (magicNumber is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(magicNumber));
         MagicNumber = magicNumber;
         BaseDamage = unchecked((ushort)baseDamage);
         Elemental = elemental;
         CostMp = costMp;
-        SoundId = soundId;
+        SoundId = unchecked((short)soundId);
+        Effect = unchecked((ushort)effect);
+        Type = unchecked((ushort)type);
+        XOffset = unchecked((short)xOffset);
+        YOffset = unchecked((short)yOffset);
+        LayerOffset = unchecked((short)layerOffset);
+        SummonEffect = unchecked((ushort)summonEffect);
+        Speed = unchecked((short)speed);
+        KeepEffect = unchecked((ushort)keepEffect);
+        FireDelay = unchecked((ushort)fireDelay);
+        EffectTimes = unchecked((short)effectTimes);
+        Shake = unchecked((ushort)shake);
+        Wave = unchecked((ushort)wave);
     }
 }
 
@@ -75,6 +116,14 @@ public sealed record BattleSimulatedMagicEvent(
     int MagicObjectId,
     int BaseDamage,
     IReadOnlyDictionary<int, int> DamageBySlot);
+
+/// <summary>Observable result of a classic cooperative magic (合体技, fight.c:3856-4050) settlement.</summary>
+public sealed record BattleCooperativeMagicResult(
+    int CasterPartyIndex,
+    int MagicObjectId,
+    int TargetSlot,
+    IReadOnlyList<int> ContributorPartyIndices,
+    IReadOnlyDictionary<int, int> DamageByEnemySlot);
 
 /// <summary>Observable result of PAL_BattleStealFromEnemy (0x006A stealFromEnemy).</summary>
 public sealed record BattleStealResult(

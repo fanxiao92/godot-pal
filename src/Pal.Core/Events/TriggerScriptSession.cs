@@ -552,11 +552,13 @@ public sealed class TriggerScriptSession
         return true;
     }
 
-    /// <summary>Receipts the host's completed redraw/fade presentation exactly once.</summary>
+    /// <summary>Receipts the host's completed redraw/fade/magic-cast presentation exactly once.</summary>
     public bool AcknowledgeTransition(Guid requestId)
     {
         if (Phase != TriggerScriptPhase.WaitingForTransition || PendingTransition is not { } request || request.Id != requestId)
             return false;
+        if (request.MagicCastSegment is not null)
+            ActiveBattle?.MarkFightersUpdated();
         PendingTransition = null;
         Continue();
         return true;
@@ -1612,9 +1614,11 @@ public enum TriggerMovementKind { NpcWalk, PartyWalk, RideEventObject }
 public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, int ObjectId, int TargetX, int TargetY, int NextAddress,
     int Speed = 3, bool UseFrameParity = false, TriggerMovementKind Kind = TriggerMovementKind.NpcWalk);
 /// <summary>The parked presentation transition (0x0005 redraw, 0x0050/0x0051/0x0073/0x0080/0x008C/0x0093/0x009B fades,
-/// 0x004D waitForAnyKey, or 0x0085 delay), optionally carrying a unified explicit-time ScreenTransitionSpec.</summary>
+/// 0x004D waitForAnyKey, 0x0085 delay, or 0x0092 showMagicCastAnimation), optionally carrying a unified explicit-time
+/// ScreenTransitionSpec or BattleMagicCastSegmentSpec.</summary>
 public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter,
-    ScreenTransitionSpec? ScreenTransition = null);
+    ScreenTransitionSpec? ScreenTransition = null,
+    BattleMagicCastSegmentSpec? MagicCastSegment = null);
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
 /// row (StoreId = lprgStore index), otherwise PAL_SellMenu over the player's bag (StoreId 0).</summary>
 public sealed record TriggerShopRequest(Guid Id, TriggerPosition Position, bool IsBuy, int StoreId);

@@ -10,8 +10,8 @@
 | 维度 | 已完整支持 (`✅`) | 受限/部分 (`⚠️`) | 未实现 (`❌`) | 适用总数 | 覆盖率 |
 |---|---:|---:|---:|---:|---:|
 | 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |
-| `Pal.Core` `trigger` 执行器 | 153 | 4 | 7 | 164 | 95.7% |
-| `Pal.Core` `auto` 执行器 | 146 | 1 | 9 | 156 | 94.2% |
+| `Pal.Core` `trigger` 执行器 | 154 | 3 | 7 | 164 | 95.7% |
+| `Pal.Core` `auto` 执行器 | 147 | 0 | 9 | 156 | 94.2% |
 
 图例：`✅` 已实现 · `⚠️` 条件受限/部分实现（括号注明边界） · `❌` 未实现 · `—` 原版该执行器不适用（`TriggerSwitchOnly`/`AutoSwitchOnly`）。
 
@@ -178,7 +178,7 @@
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x0093` | `sceneFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0094` | `stateMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0095` | `sceneMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -347,7 +347,7 @@
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x0093` | `sceneFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0094` | `stateMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0095` | `sceneMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |

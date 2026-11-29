@@ -461,7 +461,7 @@ public sealed class ClassicBattlePartySessionTests
     [InlineData("six")]
     [InlineData("null-slot")]
     [InlineData("four-players")]
-    [InlineData("magic-slot4")]
+    [InlineData("dual-slot4")]
     [InlineData("all-empty")]
     [InlineData("empty-id")]
     [InlineData("empty-attack")]
@@ -471,7 +471,7 @@ public sealed class ClassicBattlePartySessionTests
         var d = FiveEnemyDefinition();
         var enemies = d.Enemies.ToArray();
         if (fault == "null-slot") enemies[4] = null!;
-        if (fault == "magic-slot4") enemies[4] = enemies[4] with { MagicId = 1 };
+        if (fault == "dual-slot4") enemies[4] = enemies[4] with { DualMove = 1 };
         if (fault == "all-empty") { for (int i = 0; i < 5; i++) enemies[i] = EmptyEnemy(); }
         if (fault == "empty-id") enemies[4] = EmptyEnemy() with { Id = 7 };
         if (fault == "empty-attack") enemies[4] = EmptyEnemy() with { Attack = 1 };

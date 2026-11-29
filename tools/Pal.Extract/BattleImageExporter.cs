@@ -15,7 +15,7 @@ namespace Pal.Extract;
 // blits as one raw 320x200 screen. fire chunks are Windows YJ2 magic-effect sprites:
 // fight.c's player defensive/offensive and enemy magic animations decompress the
 // MAGIC.wEffect chunk from fpFIRE before PAL_SpriteGetNumFrames/GetFrame + RLE.
-internal static class BattleImageExporter
+public static class BattleImageExporter
 {
     private const int MaximumChunkBytes = 8 * 1024 * 1024;
     private const int MaximumDecodedChunkBytes = 8 * 1024 * 1024;
@@ -35,7 +35,8 @@ internal static class BattleImageExporter
         string[] RequiredNames,
         Func<byte[], int, int, DecodedBattleSprite> Decode,
         Func<int, byte[], DecodedBattleSprite?, JsonObject> DescribeChunk,
-        Func<int, string, DecodedBattleSprite, JsonObject> DescribeSprite);
+        Func<int, string, DecodedBattleSprite, JsonObject> DescribeSprite,
+        int? SingleChunkIndex = null);
 
     private static readonly IReadOnlyDictionary<string, ArchiveStrategy> Archives = new Dictionary<string, ArchiveStrategy>
     {
@@ -47,6 +48,11 @@ internal static class BattleImageExporter
             (raw, _, remainingPixels) => BallImageDecoder.Decode(raw, remainingPixels),
             (index, raw, sprite) => BallImageDecoder.DescribeChunk(index, raw, sprite),
             (chunkIndex, archiveName, sprite) => BallImageDecoder.DescribeSprite(chunkIndex, archiveName, sprite)),
+        ["effect"] = new(["data.mkf", "pat.mkf"],
+            (raw, _, remainingPixels) => BattleEffectSpriteDecoder.Decode(raw, remainingPixels),
+            (index, raw, sprite) => BattleEffectSpriteDecoder.DescribeChunk(index, raw, sprite),
+            (chunkIndex, archiveName, sprite) => BattleEffectSpriteDecoder.DescribeSprite(chunkIndex, archiveName, sprite),
+            SingleChunkIndex: BattleEffectSpriteDecoder.DataMkfChunkIndex),
         ["f"] = new(["f.mkf", "pat.mkf"],
             (raw, remainingDecoded, remainingPixels) => BattleImageDecoder.Decode(raw, Math.Min(remainingDecoded, MaximumDecodedChunkBytes), remainingPixels),
             (index, raw, sprite) => BattleImageDecoder.DescribeChunk(index, raw, sprite),
@@ -61,9 +67,9 @@ internal static class BattleImageExporter
             (chunkIndex, archiveName, sprite) => BattleImageDecoder.DescribeSprite(chunkIndex, archiveName, sprite)),
     };
 
-    internal static bool IsKnownArchive(string archive) => Archives.ContainsKey(archive);
+    public static bool IsKnownArchive(string archive) => Archives.ContainsKey(archive);
 
-    internal static void Export(string input, string output, string archive)
+    public static void Export(string input, string output, string archive)
     {
         if (!Archives.TryGetValue(archive, out ArchiveStrategy? strategy))
             throw new InvalidOperationException($"Unknown battle image archive '{archive}'.");
@@ -79,7 +85,12 @@ internal static class BattleImageExporter
             var entries = new List<JsonObject>();
             int decodedChunks = 0, emptyChunks = 0, frameTotal = 0, fileTotal = 0;
             int remainingDecoded = MaximumAggregateDecodedBytes, remainingPixels = MaximumAggregatePixels;
-            foreach (var chunk in source.Chunks)
+            var targetChunks = strategy.SingleChunkIndex is int onlyChunk
+                ? source.Chunks.Where(c => c.Index == onlyChunk).ToArray()
+                : source.Chunks.ToArray();
+            if (strategy.SingleChunkIndex is int requiredChunk && targetChunks.Length == 0)
+                throw new InvalidDataException($"{requiredNames[0]}: required chunk {requiredChunk} is missing.");
+            foreach (var chunk in targetChunks)
             {
                 byte[] raw = source.ReadChunk(chunk.Index, MaximumChunkBytes);
                 if (raw.Length == 0)
@@ -126,7 +137,7 @@ internal static class BattleImageExporter
                 ["chunks"] = new JsonArray(entries.ToArray()),
                 ["totals"] = new JsonObject
                 {
-                    ["chunks"] = source.Chunks.Count,
+                    ["chunks"] = targetChunks.Length,
                     ["decodedChunks"] = decodedChunks,
                     ["emptyChunks"] = emptyChunks,
                     ["frames"] = frameTotal,

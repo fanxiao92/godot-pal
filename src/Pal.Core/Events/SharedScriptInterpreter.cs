@@ -183,7 +183,7 @@ internal static class SharedScriptInterpreter
         new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
         new(0x0091, "notFirstOfKindJump", OpcodeSupportLevel.Full, "Battle"),
-        new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
+        new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Full, "Battle"),
         new(0x0093, "sceneFade", OpcodeSupportLevel.Full, "World"),
         new(0x0094, "stateMatchJump", OpcodeSupportLevel.Full, "World"),
         new(0x0095, "sceneMatchJump", OpcodeSupportLevel.Full, "World"),
@@ -1231,9 +1231,21 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "showMagicCastAnimation":
-                world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
-                outcome = new(Next(command));
-                return true;
+                // WIN95 contract (script.c:2639-2664): strict InBattle gate (exploration is a pure no-op).
+                if (ctx.Battle is null)
+                {
+                    outcome = new(Next(command));
+                    return true;
+                }
+                else
+                {
+                    var segment = ctx.Battle.BeginMagicCastAnimation(command.RoleOperand);
+                    world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, "showMagicCastAnimation", command.RoleOperand,
+                        MagicCastSegment: segment));
+                    return true;
+                }
             // M8-9 combat script opcodes (28 M8-Combat + 0x0030 boostStat Full upgrade).
             case "boostStat":
             {

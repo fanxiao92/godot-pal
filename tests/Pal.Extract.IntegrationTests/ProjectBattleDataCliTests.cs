@@ -90,7 +90,7 @@ public sealed class ProjectBattleDataCliTests : IDisposable
     [InlineData("wrongCount", "recordCount")]
     [InlineData("sourceHash", "sha256")]
     [InlineData("nonzeroEquipment", "equipment[2][4]")]
-    [InlineData("magicFFFF", "magicId")]
+    [InlineData("dualMove", "dualMove")]
     [InlineData("fourRoles", "roles")]
     [InlineData("role5", "sixth")]
     [InlineData("missingTeam", "missing referenced")]
@@ -104,7 +104,7 @@ public sealed class ProjectBattleDataCliTests : IDisposable
         else if (mutation == "truncated") File.WriteAllText(Path.Combine(input, "index.json"), "{");
         else if (mutation is not "fourRoles" and not "role5" and not "missingTeam")
         {
-            string file = mutation is "nonzeroEquipment" ? "player-roles.json" : mutation is "magicFFFF" ? "enemy.json" : "index.json";
+            string file = mutation is "nonzeroEquipment" ? "player-roles.json" : mutation is "dualMove" ? "enemy.json" : "index.json";
             BattleProjectionFixture.Mutate(files, file, d =>
             {
                 if (mutation == "unknownKey") d["unexpected"] = true;
@@ -112,7 +112,7 @@ public sealed class ProjectBattleDataCliTests : IDisposable
                 else if (mutation == "wrongCount") d["tables"]![0]!["recordCount"] = 999;
                 else if (mutation == "sourceHash") d["sources"]![1]!["sha256"] = "not-a-hash";
                 else if (mutation == "nonzeroEquipment") d["records"]![0]!["equipment"]![2]![4] = 8;
-                else if (mutation == "magicFFFF") { d["records"]![1]!["magicId"] = 65535; d["records"]![1]!["magicRate"] = 0; }
+                else if (mutation == "dualMove") d["records"]![1]!["dualMove"] = 1;
                 else d["records"]![0]!["enemies"]![1] = 65534;
             });
             Save(files);

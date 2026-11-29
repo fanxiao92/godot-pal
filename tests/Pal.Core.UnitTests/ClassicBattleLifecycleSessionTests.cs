@@ -311,7 +311,7 @@ public sealed class ClassicBattleLifecycleSessionTests
         var role = Role() with { Hp = 0 };
         var random = new ScriptedRandom([]);
         Assert.Throws<InvalidDataException>(() => new ClassicBattleLifecycleSession(role,
-            new(1, 0, 150, 40, 20, 100), new(7, 0, 43, 0, 0, 0, 1) { MagicId = 1 }, Growth(), random));
+            new(1, 0, 150, 40, 20, 100), new(7, 0, 43, 0, 0, 0, 1) { DualMove = 1 }, Growth(), random));
         Assert.Equal(0, role.Hp);
         Assert.Equal(55, role.HiddenExperience["health"].Count);
         random.AssertExhausted();
