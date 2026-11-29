@@ -14,6 +14,7 @@
 
 - **M0–M6 已主线交付并合入 `main`**：涵盖工程骨架（M0）、静态场景提取（M1）、单领队探索（M2）、真实 NPC 双语对话切片（M3）、首战剧情战斗上下文（M4）、全量数据表与 165 opcode 忠实转写/往返（M5），以及完整经典战斗、状态/装备/背包/商店菜单与五槽存读档/战败重载（M6）。
 - **M7 验证基建已落地**：独立游戏测试工程 `tests/Pal.Game.Tests`（官方 nuget.org GdUnit4）、跨平台统一前门 `./pal.ps1`、四档验证分层（T0–T3）、`ubuntu-24.04` 3 并行 Linux CI（`dotnet` / `prepare` / `game`）与 T3 共享真实资源缓存 + GPU YAML 端到端回归均已上线。
+- **M8 全场景运行时已交付**：涵盖 M8-A（`extract-world` 与 `PrepareWorld` 3 进程批准备、统一 `trigger`/`auto` VM 与全场景 Search/Touch 调度、正常新游戏开局、全局多场景世界容器与两阶段切场/确定性卸载、角色/装备/法术/毒状态脚本、`PlayerSaveV2` 跨场景稀疏增量存档与 v1 fail-closed 拒绝、T3 `prepare:v2` 与场景 1 跨场景主线 GPU E2E）及 M8-B（28 条战斗内脚本闭环 + `0x0030` 升级）。代码派生[能力账本](docs/generated/capabilities-ledger.md)覆盖 `149/164` trigger（`90.9%`）与 `139/156` auto（`89.1%`），剩余 15 条音视频/演出/结局指令及 3 条 `setDialog(RngWord!=0)` 明确划界至 M9。
 - 动态任务进度、当前里程碑与远端状态以 [GitHub Issues](https://github.com/fanxiao92/godot-pal/issues) 与实时提交/CI 为准；各里程碑计划见 [docs/README.md](docs/README.md)。
 
 ## 技术栈与开发环境
@@ -89,11 +90,11 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets prepare `
 # 设置原版数据目录（可选 PAL_CACHE_DIR 指定共享缓存根）
 $env:PAL_RAW_DATA_DIR = "C:/path/to/raw-sdlpal"
 
-# 命中或构建仓库外共享缓存并链接至工作树
+# 命中或构建仓库外共享缓存（prepare:v2）并链接至工作树
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets prepare
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets status
 
-# 运行本地 GPU YAML 端到端 5 场景并生成标准 PR 证据评论
+# 运行本地 GPU YAML 端到端 6 场景并生成标准 PR 证据评论
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 report --from .artifacts/pal/verify-t3 --out .artifacts/pal/verify-t3/pr-comment.md
 ```
@@ -120,7 +121,7 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 report --from .artifacts/pal/ver
   - `adr/` —— 架构决策记录（`ADR-0001`–`ADR-0008`）
   - `design/` —— 有效格式契约与可行性基线（5 篇）
   - `generated/` —— 代码派生自动生成文档（[`capabilities-ledger.md`](docs/generated/capabilities-ledger.md)）
-  - `milestones/` —— 各里程碑实施计划（M0–M6）
+  - `milestones/` —— 各里程碑实施计划（M0–M6、M8）
   - `agents/` —— Agent 执行环境、Issue 工作流、单票/多票与异常诊断规则
   - `archive/` —— [历史文档归档索引](docs/archive/README.md)（M0、早期设计稿与 M6 就绪度核对稿）
 - `src/Pal.Core/` —— 纯 .NET 核心类库（零 Godot 依赖，按 9 个子域目录与命名空间组织）

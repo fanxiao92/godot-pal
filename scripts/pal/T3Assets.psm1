@@ -4,7 +4,8 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSScriptRoot 'PalCommon.psm1') -Global
 }
 
-$script:T3PrepareVersion = 'v1'
+$script:T3PrepareVersion = 'v2'
+$script:T3DefaultWorldScenes = '1,2,3,4,5,6'
 $script:CoreRawArchives = @(
     'sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf',
     'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf'
@@ -12,6 +13,30 @@ $script:CoreRawArchives = @(
 $script:OptionalRawArchives = @(
     'm.msg', 'word.dat', 'abc.mkf', 'f.mkf', 'fbp.mkf', 'fire.mkf', 'ball.mkf'
 )
+
+function Resolve-T3PrepareScope {
+    param([string]$Scope = 'default')
+    $normalized = if ([string]::IsNullOrWhiteSpace($Scope)) { 'default' } else { $Scope.Trim().ToLowerInvariant() }
+    switch ($normalized) {
+        'default' {
+            return [ordered]@{
+                Scope      = 'default'
+                VersionTag = $script:T3PrepareVersion
+                ScenesArg  = $script:T3DefaultWorldScenes
+            }
+        }
+        'full' {
+            return [ordered]@{
+                Scope      = 'full'
+                VersionTag = "$($script:T3PrepareVersion)-full"
+                ScenesArg  = 'all'
+            }
+        }
+        default {
+            throw "Unsupported T3 assets scope '$Scope'. Allowed: default, full."
+        }
+    }
+}
 
 function Get-T3CacheRoot {
     if (-not [string]::IsNullOrWhiteSpace($env:PAL_CACHE_DIR)) {
@@ -68,8 +93,10 @@ function Get-T3RawDataHash {
 function Get-T3CacheInfo {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
+        [string]$Scope = 'default',
         [switch]$RequireRawData
     )
+    $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $cacheRoot = Get-T3CacheRoot
     $worktreeLink = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot 'src/Pal.Game/Assets/T3Real'))
     $rawPresent = -not [string]::IsNullOrWhiteSpace($env:PAL_RAW_DATA_DIR) -and (Test-Path -LiteralPath $env:PAL_RAW_DATA_DIR -PathType Container)
@@ -83,7 +110,9 @@ function Get-T3CacheInfo {
         return [ordered]@{
             Configured       = $false
             RawHash          = $null
-            PrepareVersion   = $script:T3PrepareVersion
+            Scope            = $scopeInfo.Scope
+            WorldScenes      = $scopeInfo.ScenesArg
+            PrepareVersion   = $scopeInfo.VersionTag
             CacheKey         = $null
             CacheRoot        = $cacheRoot
             AssetsDir        = $null
@@ -95,15 +124,17 @@ function Get-T3CacheInfo {
         }
     }
 
-    $assetsDir = Join-Path $cacheRoot "assets/$rawHash-$($script:T3PrepareVersion)"
+    $assetsDir = Join-Path $cacheRoot "assets/$rawHash-$($scopeInfo.VersionTag)"
     $goldensDir = Join-Path $cacheRoot "goldens/$rawHash"
     $assetsManifest = Join-Path $assetsDir 'cache-manifest.json'
     $goldenManifest = Join-Path $goldensDir 'golden-manifest.json'
     return [ordered]@{
         Configured       = $true
         RawHash          = $rawHash
-        PrepareVersion   = $script:T3PrepareVersion
-        CacheKey         = "raw:sha256-$rawHash + prepare:$($script:T3PrepareVersion)"
+        Scope            = $scopeInfo.Scope
+        WorldScenes      = $scopeInfo.ScenesArg
+        PrepareVersion   = $scopeInfo.VersionTag
+        CacheKey         = "raw:sha256-$rawHash + prepare:$($scopeInfo.VersionTag)"
         CacheRoot        = $cacheRoot
         AssetsDir        = [IO.Path]::GetFullPath($assetsDir)
         GoldensDir       = [IO.Path]::GetFullPath($goldensDir)
@@ -299,10 +330,12 @@ function Invoke-PrepareT3StoryPackage {
 function Initialize-T3Assets {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [string]$GodotPath = ''
+        [string]$GodotPath = '',
+        [string]$Scope = 'default'
     )
+    $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
-    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -RequireRawData
+    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
     [void][IO.Directory]::CreateDirectory($info.GoldensDir)
 
     if ($info.AssetsHit) {
@@ -314,7 +347,7 @@ function Initialize-T3Assets {
 
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
     $extractProj = Join-Path $RepositoryRoot 'tools/Pal.Extract/Pal.Extract.csproj'
-    Write-Host '==> Building Pal.Extract for T3 real-asset preparation'
+    Write-Host "==> Building Pal.Extract for T3 real-asset preparation ($($info.PrepareVersion))"
     & dotnet build $extractProj --configuration Debug --nologo --verbosity quiet | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Failed to build Pal.Extract (exit $LASTEXITCODE)." }
 
@@ -328,6 +361,7 @@ function Initialize-T3Assets {
         $extScene4 = Join-Path $tempRoot 'extract-scene4'
         $extDialogue = Join-Path $tempRoot 'extract-dialogue'
         $extEvents = Join-Path $tempRoot 'extract-events'
+        $extWorld = Join-Path $tempRoot 'extract-world'
         $refSdlpal = Join-Path $RepositoryRoot 'reference/sdlpal'
 
         Write-Host '==> Extracting real Scene 4 / Map 10 from PAL_RAW_DATA_DIR'
@@ -342,6 +376,10 @@ function Initialize-T3Assets {
         & dotnet run --no-build --project $extractProj --configuration Debug -- export-events --input $rawDir --output $extEvents | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract export-events failed (exit $LASTEXITCODE)." }
 
+        Write-Host "==> Extracting real multi-scene world bundle (scenes=$($scopeInfo.ScenesArg)) from PAL_RAW_DATA_DIR"
+        & dotnet run --no-build --project $extractProj --configuration Debug -- extract-world --input $rawDir --output $extWorld --scenes $scopeInfo.ScenesArg --palette 0 --lighting day --no-preview | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract extract-world failed (exit $LASTEXITCODE)." }
+
         Write-Host '==> Preparing native Godot Scene 4 assets'
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-GameScene.ps1') `
             -InputPath $extScene4 -OutputPath (Join-Path $t3BuildDir 'Scene4') -GodotPath $godot | Out-Host
@@ -351,6 +389,12 @@ function Initialize-T3Assets {
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-DialoguePackage.ps1') `
             -InputPath $extDialogue -OutputPath (Join-Path $t3BuildDir 'Dialogue') -GodotPath $godot | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Prepare-DialoguePackage failed for T3 Dialogue (exit $LASTEXITCODE)." }
+
+        $worldTimeout = if ($scopeInfo.Scope -eq 'full') { '600' } else { '300' }
+        Write-Host "==> Preparing native Godot multi-scene world assets ($($info.PrepareVersion))"
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-World.ps1') `
+            -InputPath $extWorld -OutputPath (Join-Path $t3BuildDir 'World') -EventsPath $extEvents -GodotPath $godot -TimeoutSeconds $worldTimeout | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-World failed for T3 World (exit $LASTEXITCODE)." }
 
         Copy-DirectoryRecursive -SourceDir $extEvents -DestinationDir (Join-Path $t3BuildDir 'Events')
         Write-T3Scene4Profiles -T3RootDir $t3BuildDir -ExtractScene4Dir $extScene4
@@ -383,8 +427,10 @@ function Initialize-T3Assets {
         $stageCache = Join-Path $assetsParent ('.staging-' + [guid]::NewGuid().ToString('N'))
         Copy-DirectoryRecursive -SourceDir $t3BuildDir -DestinationDir $stageCache
         $cacheManifest = [ordered]@{
-            formatVersion  = 1
+            formatVersion  = 2
             rawHash        = $info.RawHash
+            scope          = $scopeInfo.Scope
+            worldScenes    = $scopeInfo.ScenesArg
             prepareVersion = $info.PrepareVersion
             cacheKey       = $info.CacheKey
             createdAtUtc   = [DateTime]::UtcNow.ToString('O')
@@ -413,6 +459,7 @@ function Initialize-T3Assets {
 }
 
 Export-ModuleMember -Function @(
+    'Resolve-T3PrepareScope',
     'Get-T3CacheRoot',
     'Get-T3RawDataDirectory',
     'Get-T3RawDataHash',

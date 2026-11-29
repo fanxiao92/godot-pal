@@ -48,8 +48,8 @@ public sealed class ExplorationSaveGateTests
             "a stable boundary must report exactly the None rejection with a captured snapshot");
         var save = outcome.Save!;
 
-        // Header words are the host's own confirmations, carried verbatim (#221 D0/D1).
-        Assert.Equal(1, save.FormatVersion);
+        // Header words are the host's own confirmations, carried verbatim (#221 D0/D1, V2 formatVersion = 2).
+        Assert.Equal(2, save.FormatVersion);
         Assert.Equal(3, save.SaveSlot);
         Assert.Equal(7, save.SavedTimes);
         Assert.Equal("story/scene12@sha256:5e7f2c", save.ContentIdentity);
@@ -83,24 +83,26 @@ public sealed class ExplorationSaveGateTests
         }, save.Inventory);
         Assert.Equal(123456789u, save.Cash);
 
-        // World domain: scene identity, leader words, every object's dynamic words, retained
-        // script slots (including the cross-scene write), battlefield and the last setMusic.
+        // World domain: scene identity, leader words, sparse-delta objects (unmodified baseline
+        // objects 5 and 6 are omitted in V2!), retained script slots with mapId, and V2 control fields.
         Assert.Equal(12, save.World.SceneId);
         Assert.Equal(new PlayerSaveLeader(-3192, 1032, 3, 1, 2), save.World.Leader);
+        Assert.Empty(save.World.Objects);
         Assert.Equal(new[]
         {
-            new PlayerSaveObject(5, 304, 328, 0, 0, 2, 0, 1, 1, 0, 0, 0),
-            new PlayerSaveObject(6, 352, 320, 0, 0, 0, 0, 0, 0, 15, 0, 0),
-        }, save.World.Objects);
-        // Story 7 reverse case: recorded-but-not-executed auto entries never block the boundary —
-        // object 6 keeps its nonzero auto entry word in the frozen snapshot untouched.
-        Assert.Equal(new[]
-        {
-            new PlayerSaveSceneScript(12, 4, 9),
-            new PlayerSaveSceneScript(13, 40, 0),
+            new PlayerSaveSceneScript(12, 10, 4, 9),
+            new PlayerSaveSceneScript(13, 0, 40, 0),
         }, save.World.SceneScripts);
         Assert.Equal(new[] { new PlayerSaveObjectScript(5, 0, 328) }, save.World.ObjectScripts);
         Assert.Equal(7, save.World.Battlefield);
+        Assert.Equal(0, save.World.BattleMusic);
+        Assert.Equal(0, save.World.CollectValue);
+        Assert.Equal(0, save.World.ScreenWave);
+        Assert.Equal(1, save.World.ChaseRange);
+        Assert.Equal(0, save.World.ChaseSpeedChangeCycles);
+        Assert.False(save.World.NightPalette);
+        Assert.Empty(save.World.Followers);
+        Assert.Equal(5, save.World.Trail.Count);
         Assert.Equal(new PlayerSaveMusic(3, 1), save.World.Music);
 
         // Capture advanced nothing: every sampled public owner word is bit-identical afterwards

@@ -48,6 +48,22 @@ public sealed record ClassicBattleEnemy(int Id, int Level, int Hp, int Attack, i
     public int AttackEquivItemRate { get; init; }
     public int Experience { get; init; }
     public int Cash { get; init; }
+    /// <summary>Optional rgObject enemy-view object ID (g_Battle.rgEnemy[i].wObjectID); 0 falls back to Id for legacy definitions.</summary>
+    public int ObjectId { get; init; }
+    /// <summary>Optional template max HP (lprgEnemy[wEnemyID].wHealth) for 0x0064 enemyHpAboveJump; 0 falls back to initial Hp.</summary>
+    public int MaxHealth { get; init; }
+    /// <summary>e.wCollectValue for 0x0033 collectEnemyForItems.</summary>
+    public int CollectValue { get; init; }
+    /// <summary>e.wStealItem (0 = cash, >0 = item object ID) and e.nStealItem count for 0x006A stealFromEnemy.</summary>
+    public int StealItem { get; init; }
+    public int StealItemCount { get; init; }
+    /// <summary>e.wMagicRate for 0x0067 enemyUseMagic.</summary>
+    public int MagicRate { get; init; }
+    /// <summary>rgObject[wObjectID].enemy.wResistanceToSorcery fallback when ObjectTable is not bound.</summary>
+    public int ResistanceToSorcery { get; init; }
+    /// <summary>e.wPoisonResistance and e.wElemResistance[5] for PAL_CalcMagicDamage (0x0042/0x0066).</summary>
+    public int PoisonResistance { get; init; }
+    public IReadOnlyList<int> ElementalResistance { get; init; } = [];
     /// <summary>PAL_StartBattle's zero source row (battle.c:1617-1717): a real runtime slot whose
     /// wObjectID stays 0. Only an empty slot admits the canonical id 0/hp 0 spelling; it never
     /// reads the enemy table, draws action random, runs hooks or contributes rewards. A killed
@@ -105,12 +121,21 @@ public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp,
     /// against it double the defense word (fight.c 4924-4927) and the pose holds frame 3
     /// (fight.c 977-980 UpdateFighters).</summary>
     public bool IsDefending { get; init; }
+    /// <summary>script.c 0x0031 temporary battle sprite override written into rgEquipmentEffect[kBodyPartExtra].</summary>
+    public int BattleSpriteOverride { get; init; }
 }
 public sealed record ClassicBattleEnemyView(int Slot, int Id, int Hp)
 {
     /// <summary>True only for a source-empty runtime slot (wObjectID 0); a killed real enemy stays
     /// IsEmpty=false with its original battle id, so the two zero-HP kinds never merge.</summary>
     public bool IsEmpty { get; init; }
+    public int ObjectId { get; init; }
+    public IReadOnlyList<int> Statuses { get; init; } = [];
+    public IReadOnlyList<int> PoisonIds { get; init; } = [];
+    public int MagicId { get; init; }
+    public int MagicRate { get; init; }
+    public int StealItem { get; init; }
+    public int StealItemCount { get; init; }
 }
 public sealed record ClassicBattleQueueEntry(ClassicBattleSide Side, int ActorIndex, ushort Dexterity);
 
@@ -155,4 +180,19 @@ public sealed record ClassicBattleView(ClassicBattlePhase Phase, int Round, int 
     /// <summary>Per-target results of the newest presented strike in hit order (single-element for
     /// single-target and enemy actions); one all-target strike publishes one record per hit slot.</summary>
     public IReadOnlyList<ClassicBattleAction> LastActionTargets { get; init; } = [];
+    /// <summary>g_Battle.iHidingTime (negative = pending, positive = active rounds remaining).</summary>
+    public int HidingTime { get; init; }
+    public bool IsPartyHidden => HidingTime > 0;
+    /// <summary>g_Battle.iBlow signed horizontal/vertical wind offset applied to enemy sprites (0x006B).</summary>
+    public int BlowOffset { get; init; }
+    /// <summary>gpGlobals->fAutoBattle enabled via 0x008A.</summary>
+    public bool AutoBattle { get; init; }
+    /// <summary>g_Battle.fEnemyMoving read by 0x0068 enemyTurnJump.</summary>
+    public bool IsEnemyMoving { get; init; }
+    /// <summary>g_Battle.wMovingPlayerIndex read by 0x0039/0x0066/0x006A.</summary>
+    public int MovingPlayerIndex { get; init; }
+    /// <summary>Raw BATTLERESULT word written by 0x0089 setBattleResult (or 0x0069 enemyEscape).</summary>
+    public int? ScriptBattleResult { get; init; }
+    public BattleSimulatedMagicEvent? LastSimulatedMagic { get; init; }
+    public BattleStealResult? LastStealResult { get; init; }
 }

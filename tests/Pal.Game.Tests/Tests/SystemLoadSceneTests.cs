@@ -102,7 +102,7 @@ public class SystemLoadSceneTests
             // Decision 27: a crafted slot 5 file carrying a foreign saveSlot word 4 never
             // overrides this session's actually selected slot.
             var slot2 = PlayerSaveJson.Decode(storage.ReadSlot(2)!, identity);
-            var crafted = new PlayerSaveV1(slot2.FormatVersion, saveSlot: 4, slot2.SavedTimes, slot2.ContentIdentity,
+            var crafted = new PlayerSaveV2(slot2.FormatVersion, saveSlot: 4, slot2.SavedTimes, slot2.ContentIdentity,
                 slot2.Roles, slot2.PartyRoleIds, slot2.Inventory, slot2.Cash, slot2.World);
             using (var file = FileAccess.Open(storage.SlotPath(5), FileAccess.ModeFlags.Write))
                 file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted));
@@ -151,15 +151,19 @@ public class SystemLoadSceneTests
             await SaveThroughFormalMenu(host, slot: 2);
             AssertThat(host.Main.CurrentRecoverySlot).IsEqual(2);
             var saved = PlayerSaveJson.Decode(storage.ReadSlot(2)!, identity);
-            var objects = saved.World.Objects.Select(obj => obj.ObjectId == 1
-                ? new PlayerSaveObject(obj.ObjectId, obj.X, obj.Y, obj.Direction, obj.CurrentFrame,
-                    obj.State, obj.VanishTime, obj.TriggerMode, 6, obj.AutoEntry, obj.AutoIdleCount,
-                    obj.TriggerIdleCount)
-                : obj).ToArray();
-            var crafted = new PlayerSaveV1(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes, saved.ContentIdentity,
+            var liveObj1 = host.Main.Interaction!.Objects.Single(o => o.Id == 1);
+            var objects = saved.World.Objects.Where(obj => obj.ObjectId != 1)
+                .Append(new PlayerSaveObject(liveObj1.Id, liveObj1.X, liveObj1.Y, liveObj1.Direction,
+                    liveObj1.CurrentFrame, liveObj1.State, liveObj1.VanishTime, liveObj1.TriggerMode,
+                    6, liveObj1.AutoEntry, 0, 0))
+                .ToArray();
+            var crafted = new PlayerSaveV2(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes, saved.ContentIdentity,
                 saved.Roles, saved.PartyRoleIds, saved.Inventory, saved.Cash,
                 new PlayerSaveWorld(saved.World.SceneId, saved.World.Leader, objects,
-                    saved.World.SceneScripts, saved.World.ObjectScripts, saved.World.Battlefield, saved.World.Music));
+                    saved.World.SceneScripts, saved.World.ObjectScripts, saved.World.Battlefield, saved.World.Music,
+                    saved.World.BattleMusic, saved.World.CollectValue, saved.World.ScreenWave,
+                    saved.World.ChaseRange, saved.World.ChaseSpeedChangeCycles, saved.World.NightPalette,
+                    saved.World.Followers, saved.World.Trail));
             using (var file = FileAccess.Open(storage.SlotPath(4), FileAccess.ModeFlags.Write))
                 file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted));
 
@@ -443,15 +447,15 @@ public class SystemLoadSceneTests
                     // policy instead of any constructor-produced snapshot.
                     bytes = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8
                         .GetString(PlayerSaveJson.EncodeToUtf8(saved))
-                        .Replace("\"formatVersion\":1,", "\"formatVersion\":2,", StringComparison.Ordinal));
+                        .Replace("\"formatVersion\":2,", "\"formatVersion\":1,", StringComparison.Ordinal));
                 }
                 else
                 {
-                    PlayerSaveV1 crafted = kind == "foreign-content-identity"
-                        ? new PlayerSaveV1(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes,
+                    PlayerSaveV2 crafted = kind == "foreign-content-identity"
+                        ? new PlayerSaveV2(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes,
                             "foreign-gameplay-content", saved.Roles, saved.PartyRoleIds,
                             saved.Inventory, saved.Cash, saved.World)
-                        : new PlayerSaveV1(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes,
+                        : new PlayerSaveV2(saved.FormatVersion, saved.SaveSlot, saved.SavedTimes,
                             saved.ContentIdentity, saved.Roles, saved.PartyRoleIds,
                             saved.Inventory.Append(new PlayerSaveInventorySlot(4242, 1, 0)).ToArray(),
                             saved.Cash, saved.World);
@@ -471,7 +475,7 @@ public class SystemLoadSceneTests
             string expectedReason = kind switch
             {
                 "missing-file" => "slot-missing",
-                "incompatible-archive" => "version 2 is unknown and never migrates",
+                "incompatible-archive" => "version 1 is unsupported and never migrates",
                 "foreign-content-identity" => "is not the prepared context",
                 "preparation-failure" => "is not in the prepared item closure",
                 _ => "not valid UTF-8",

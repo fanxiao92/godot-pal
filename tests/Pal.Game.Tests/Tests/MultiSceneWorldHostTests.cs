@@ -1,0 +1,753 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Events;
+using Pal.Core.Exploration;
+using Pal.Core.Menu;
+using Pal.Core.Save;
+using Pal.Game.Map;
+using Pal.Game.Resources;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M8-7 (#291) T1 multi-scene runtime host integration tests using a public, copyright-free
+/// 3-scene interconnected synthetic native world fixture (zero MKF, zero offline JSON).
+/// Verifies: normal New Game, two-phase atomic scene switch, chained onEnter, 0x0038 onTeleport,
+/// 0x0099 hot map reload, 0x000A confirm dialog, multi-party &amp; follower rendering, cross-scene object
+/// persistence, deterministic ActiveSceneScope unload without leak, and PlayerSaveV2 cross-scene
+/// save/load + v1 fail-closed closable failure terminal — all asserted at UpdateCompleted boundaries.</summary>
+[TestSuite, RequireGodotRuntime]
+[TestCategory("MultiScene")]
+public class MultiSceneWorldHostTests
+{
+    [TestCase]
+    public void World_manifest_cli_arguments_validate_and_reject_invalid_combinations()
+    {
+        var valid = GameSceneConfiguration.FromArguments(
+            "--world-manifest", "res://Assets/TestWorld/WorldManifest.tres",
+            "--story-language", "en",
+            "--save-directory", "user://m8-saves",
+            "--battle-seed", "42");
+        AssertThat(valid.WorldManifest).IsEqual("res://Assets/TestWorld/WorldManifest.tres");
+        AssertThat(valid.Language).IsEqual("en");
+
+        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest"))
+            .IsInstanceOf<InvalidDataException>();
+        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "user://Outside/WorldManifest.tres"))
+            .IsInstanceOf<InvalidDataException>();
+        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "res://Assets/W.tres", "--story-language", "fr"))
+            .IsInstanceOf<InvalidDataException>();
+        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "res://Assets/W.tres", "--save-directory", "res://bad"))
+            .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Normal_new_game_confirm_chained_scene_switch_hot_map_reload_teleport_and_deterministic_unload()
+    {
+        // Script program (indices 0..14):
+        // L0000: end keep
+        // Scene 1 onEnter (L0001):
+        //   L0001: setParty [1, 2] -> party roles [0, 1] (0x0075)
+        //   L0002: setFollowers 20, 0 (0x0098)
+        //   L0003: end keep
+        // Object 1 Search trigger (L0004):
+        //   L0004: confirmNoJump -> L0007 (0x000A: Yes -> L0005, No -> L0007)
+        //   L0005: changeScene 2 (0x0059)
+        //   L0006: end keep
+        //   L0007: setObjectState obj=2, state=0 (0x0049)
+        //   L0008: end keep
+        // Scene 2 onEnter (L0009):
+        //   L0009: moveObject obj=1, dx=16, dy=0 (0x007D: mutates Scene 1 object from Scene 2!)
+        //   L0010: changeScene 3 (0x0059: chained scene change!)
+        //   L0011: end keep
+        // Scene 3 onEnter (L0012):
+        //   L0012: changeSceneMap sceneId=0xFFFF, mapId=1 (0x0099: hot map reload!)
+        //   L0013: end keep
+        // Scene 3 onTeleport (L0014):
+        //   L0014: changeScene 1 (0x0059)
+        //   L0015: end keep
+        // Object 4 Search trigger in Scene 3 (L0016):
+        //   L0016: teleportParty -> L0017 (0x0038 -> calls Scene 3 onTeleport L0014!)
+        //   L0017: end keep
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 1, scene1OnTeleport: 0,
+            scene2OnEnter: 9, scene2OnTeleport: 0,
+            scene3OnEnter: 12, scene3OnTeleport: 14,
+            obj1Trigger: 4, obj4Trigger: 16,
+            commandsJson: BuildFullLoopCommandsJson());
+
+        string saveRoot = "user://m8-world-loop-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "7");
+
+        using var host = new WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            // Wait for Scene 1 onEnter to run (sets party [0, 1] and follower 20)
+            await host.Wait(() => host.Main.Dynamic!.World.PartyRoles.Count == 2
+                && host.Main.Dynamic.World.Followers.Count == 1);
+
+            var world = host.Main.Dynamic!.World;
+            AssertThat(world.SceneId).IsEqual(1);
+            AssertThat(host.Main.ActiveScene!.MapId).IsEqual(1);
+            AssertThat(world.PartyRoles.ToArray()).ContainsExactly(0, 1);
+            AssertThat(world.Followers.ToArray()).ContainsExactly(20);
+
+            // Multi-party & follower rendering: leader (sprite 1), partner (sprite 2), follower (sprite 20)
+            var renderedActors = host.Main.WorldRenderPlan!.Commands
+                .Where(c => c.Source == SceneDrawSource.Leader)
+                .Select(c => c.ResourceId)
+                .ToArray();
+            AssertThat(renderedActors).Contains(1, 2, 20);
+
+            // Capture Scene 1 scope & map node to verify deterministic unload after switch
+            var scene1Scope = host.Main.ActiveScene!;
+            var scene1MapNode = scene1Scope.MapScene;
+
+            // Search Object 1 (standing directly in front of leader at (144, 120), south-west of (160, 112))
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.PendingWorldConfirm is not null);
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+
+            // Toggle confirm selection No -> Yes using direction keys, then confirm Yes with Enter
+            host.Tap(Key.Right);
+            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes);
+            host.Tap(Key.Left);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes);
+            host.Tap(Key.Enter);
+
+            // Chained scene change: Scene 1 -> Scene 2 (onEnter mutates Obj 1 & chains) -> Scene 3 (onEnter hot-reloads map 2 -> 1)
+            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 3
+                && host.Main.WorldSceneSwitches == 2
+                && host.Main.WorldMapReloads == 1
+                && host.Main.ActiveScene!.MapId == 1);
+
+            // Deterministic unload: Scene 1's ActiveSceneScope is disposed and PalMapScene freed without leak
+            AssertThat(scene1Scope.IsDisposed).IsTrue();
+            AssertThat(GodotObject.IsInstanceValid(scene1MapNode)).IsFalse();
+
+            var scene3Scope = host.Main.ActiveScene!;
+            var scene3MapNode = scene3Scope.MapScene;
+
+            // Search Object 4 in Scene 3 -> runs 0x0038 teleportParty -> onTeleport switches back to Scene 1!
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 1 && host.Main.WorldSceneSwitches == 3);
+
+            AssertThat(scene3Scope.IsDisposed).IsTrue();
+            AssertThat(GodotObject.IsInstanceValid(scene3MapNode)).IsFalse();
+
+            // Cross-scene object state persistence: Scene 1's Object 1 still has X = 144 + 16 = 160!
+            var obj1 = host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 1);
+            AssertThat(obj1.X).IsEqual(160);
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task PlayerSaveV2_cross_scene_save_load_rebuilds_ActiveSceneScope_and_v1_enters_closable_failure_terminal()
+    {
+        // Script program:
+        // L0000: end keep
+        // L0001: moveObject obj=1, dx=32, dy=0 (mutates Scene 1 obj 1 to X=176)
+        // L0002: changeScene 3 (switches to Scene 3 on map 2!)
+        // L0003: end keep
+        // L0004: changeScene 1 (switches back to Scene 1 on map 1!)
+        // L0005: end keep
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 0, scene1OnTeleport: 0,
+            scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0,
+            obj1Trigger: 1, obj4Trigger: 4,
+            commandsJson: BuildSaveLoadCommandsJson());
+
+        string saveRoot = "user://m8-world-saveload-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--story-language", "en",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+            AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
+            AssertThat(host.Main.ActiveScene!.MapId).IsEqual(1);
+
+            // Search Object 1 -> mutates Obj 1 (X=176) and switches to Scene 3 (map 2)
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 3
+                && host.Main.ActiveScene!.MapId == 2
+                && !host.Main.Dynamic.World.EnteringScene);
+
+            // Save to Slot 1 via formal menu (Escape -> Down (System) -> Enter -> Enter (Save) -> Enter (Slot 1))
+            await SaveSlotViaMenu(host, slot: 1);
+            AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+
+            // Search Object 4 in Scene 3 -> switches back to Scene 1 (map 1)
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 1
+                && host.Main.ActiveScene!.MapId == 1
+                && !host.Main.Dynamic.World.EnteringScene);
+
+            var scene1ScopeBeforeLoad = host.Main.ActiveScene!;
+            var scene1MapBeforeLoad = scene1ScopeBeforeLoad.MapScene;
+
+            // Load Slot 1 via formal menu -> rebuilds Scene 3 ActiveSceneScope (map 2) atomically!
+            await LoadSlotViaMenu(host, slot: 1);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
+                && host.Main.Dynamic!.World.SceneId == 3
+                && host.Main.ActiveScene!.MapId == 2);
+
+            AssertThat(scene1ScopeBeforeLoad.IsDisposed).IsTrue();
+            AssertThat(GodotObject.IsInstanceValid(scene1MapBeforeLoad)).IsFalse();
+            AssertThat(host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 1).X).IsEqual(176);
+            AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+
+            // Write a v1 save ("formatVersion": 1) into Slot 2 and try to load it -> fail-closed closable terminal!
+            var storage = host.Main.SaveStorage!;
+            string v1Json = """{"formatVersion":1,"saveSlot":2,"savedTimes":1,"contentIdentity":"0000000000000000000000000000000000000000000000000000000000000000"}""";
+            using (var file = Godot.FileAccess.Open(storage.SlotPath(2), Godot.FileAccess.ModeFlags.Write))
+                file!.StoreBuffer(Encoding.UTF8.GetBytes(v1Json));
+
+            var scene3ScopeBeforeV1 = host.Main.ActiveScene!;
+            await LoadSlotViaMenu(host, slot: 2);
+            await host.Wait(() => host.Main.WorldLoadFailureTerminal);
+
+            AssertThat(host.Main.WorldLoadFailure).IsNotNull();
+            AssertThat(host.Main.WorldLoadFailure!).Contains("formatVersion");
+            // Original session, ActiveSceneScope, and recovery slot stay completely untouched
+            AssertThat(ReferenceEquals(host.Main.ActiveScene, scene3ScopeBeforeV1)).IsTrue();
+            AssertThat(scene3ScopeBeforeV1.IsDisposed).IsFalse();
+            AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(3);
+            AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+
+            // Pressing Escape dismisses the closable failure terminal and resumes gameplay cleanly
+            host.Tap(Key.Escape);
+            await host.Wait(() => !host.Main.WorldLoadFailureTerminal);
+            AssertThat(host.Main.WorldLoadFailure).IsNull();
+            AssertThat(host.Main.Failure).IsNull();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Non_equipable_starting_equipment_initializes_and_waitForAnyKey_blocks_until_key_press()
+    {
+        // Script program:
+        // L0000: end keep
+        // L0001: waitForAnyKey (0x004D) -> must stay parked until a key is pressed
+        // L0002: delay delayUnits=1 (0x0085 -> 80ms)
+        // L0003: setState obj=2, state=0 (0x0049)
+        // L0004: end keep
+        var cmds = new JsonArray();
+        void Add(int index, int opcode, string body, int total)
+        {
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+            cmds.Add(node);
+        }
+        Add(0, 0x0000, """{"op":"end","mode":"keep"}""", 5);
+        Add(1, 0x004D, """{"op":"waitForAnyKey"}""", 5);
+        Add(2, 0x0085, """{"op":"delay","delayUnits":1}""", 5);
+        Add(3, 0x0049, """{"op":"setState","eventObjectId":2,"state":0}""", 5);
+        Add(4, 0x0000, """{"op":"end","mode":"keep"}""", 5);
+
+        // Role 0 starts with equipment ID 99 which is NOT marked IsEquipable in ObjectTable.
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 0, scene1OnTeleport: 0,
+            scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0,
+            obj1Trigger: 1, obj4Trigger: 0,
+            commandsJson: cmds.ToJsonString(),
+            role0StartingEquipment: [99, 0, 0, 0, 0, 0]);
+
+        string saveRoot = "user://m8-world-equip-waitkey-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--story-language", "en",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+            // Trigger Object 1 -> parks on 0x004D waitForAnyKey
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic?.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+
+            // Advance several UpdateCompleted boundaries without pressing any key: must remain parked!
+            int updatesAtPark = host.Updates;
+            await host.Wait(() => host.Updates >= updatesAtPark + 6);
+            AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+            AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
+
+            // Press a key -> acknowledges waitForAnyKey, then completes 0x0085 delay (80ms) and sets Obj 2 state=0
+            host.Tap(Key.Space);
+            await host.Wait(() => host.Main.Dynamic!.Trigger is null
+                && host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State == 0);
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    private static async Task SaveSlotViaMenu(WorldHost host, int slot)
+    {
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Escape);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MainMenu);
+        // MainMenu entries: 0=Status, 1=System
+        if (menu.SelectedEntry != 1)
+        {
+            host.Tap(Key.Down);
+            await host.Wait(() => menu.SelectedEntry == 1);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemItems);
+        // SystemItems: 0=Save, 1=Load
+        if (menu.SelectedSystemItem != 0)
+        {
+            host.Tap(Key.Up);
+            await host.Wait(() => menu.SelectedSystemItem == 0);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemMenu && menu.SystemIntent == ExplorationSystemIntent.Save);
+        while (menu.SelectedSaveSlot < slot)
+        {
+            int cur = menu.SelectedSaveSlot;
+            host.Tap(Key.Down);
+            await host.Wait(() => menu.SelectedSaveSlot > cur);
+        }
+        while (menu.SelectedSaveSlot > slot)
+        {
+            int cur = menu.SelectedSaveSlot;
+            host.Tap(Key.Up);
+            await host.Wait(() => menu.SelectedSaveSlot < cur);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.CurrentRecoverySlot == slot && menu.PendingSave is null);
+        // CompleteSave returns to slot browsing; cancel back to Closed exploration.
+        while (menu.Mode != ExplorationMenuMode.Closed)
+        {
+            var prev = menu.Mode;
+            host.Tap(Key.Escape);
+            await host.Wait(() => menu.Mode != prev);
+        }
+    }
+
+    private static async Task LoadSlotViaMenu(WorldHost host, int slot)
+    {
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Escape);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MainMenu);
+        if (menu.SelectedEntry != 1)
+        {
+            host.Tap(Key.Down);
+            await host.Wait(() => menu.SelectedEntry == 1);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemItems);
+        if (menu.SelectedSystemItem != 1)
+        {
+            host.Tap(Key.Down);
+            await host.Wait(() => menu.SelectedSystemItem == 1);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemMenu && menu.SystemIntent == ExplorationSystemIntent.Load);
+        while (menu.SelectedSaveSlot < slot)
+        {
+            int cur = menu.SelectedSaveSlot;
+            host.Tap(Key.Down);
+            await host.Wait(() => menu.SelectedSaveSlot > cur);
+        }
+        while (menu.SelectedSaveSlot > slot)
+        {
+            int cur = menu.SelectedSaveSlot;
+            host.Tap(Key.Up);
+            await host.Wait(() => menu.SelectedSaveSlot < cur);
+        }
+        host.Tap(Key.Enter);
+    }
+
+    private static string BuildFullLoopCommandsJson()
+    {
+        var cmds = new JsonArray();
+        void Add(int index, int opcode, string body, int total)
+        {
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+            cmds.Add(node);
+        }
+        const int total = 18;
+        Add(0, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Scene 1 onEnter (L0001..L0003)
+        Add(1, 0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}""", total);
+        Add(2, 0x0098, """{"op":"setFollower","spriteNum0":20,"spriteNum1":0}""", total);
+        Add(3, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Obj 1 trigger (L0004..L0008): 0x000A confirm -> Yes: changeScene 2, No: hide obj 2
+        Add(4, 0x000A, """{"op":"confirmNoJump","to":"L0007"}""", total);
+        Add(5, 0x0059, """{"op":"changeScene","sceneId":2}""", total);
+        Add(6, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(7, 0x0049, """{"op":"setState","eventObjectId":2,"state":0}""", total);
+        Add(8, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Scene 2 onEnter (L0009..L0011): cross-scene mutate Obj 1 + chained changeScene 3
+        Add(9, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":16,"yOffset":0}""", total);
+        Add(10, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
+        Add(11, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Scene 3 onEnter (L0012..L0013): 0x0099 hot map reload -> map 1
+        Add(12, 0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":1}""", total);
+        Add(13, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Scene 3 onTeleport (L0014..L0015): changeScene 1
+        Add(14, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
+        Add(15, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        // Obj 4 trigger in Scene 3 (L0016..L0017): 0x0038 teleportParty
+        Add(16, 0x0038, """{"op":"teleportParty","to":"L0017"}""", total);
+        Add(17, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        return cmds.ToJsonString();
+    }
+
+    private static string BuildSaveLoadCommandsJson()
+    {
+        var cmds = new JsonArray();
+        void Add(int index, int opcode, string body, int total)
+        {
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+            cmds.Add(node);
+        }
+        const int total = 6;
+        Add(0, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(1, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":32,"yOffset":0}""", total);
+        Add(2, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
+        Add(3, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(4, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
+        Add(5, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        return cmds.ToJsonString();
+    }
+
+    private static void CleanupNamespace(string saveRoot)
+    {
+        string path = ProjectSettings.GlobalizePath(saveRoot);
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+    }
+
+    internal sealed class WorldHost : IDisposable
+    {
+        internal Main Main { get; } = new();
+        private readonly ISceneRunner runner;
+        internal int Updates { get; private set; }
+        private string? failure;
+
+        internal WorldHost(GameSceneConfiguration selection)
+        {
+            Main.Configure(selection);
+            Main.Failed += OnFailed;
+            Main.UpdateCompleted += OnUpdateCompleted;
+            var container = new Node();
+            container.AddChild(Main);
+            runner = ISceneRunner.Load(container, autoFree: true);
+        }
+
+        private void OnFailed(string msg) => failure ??= msg;
+        private void OnUpdateCompleted() => Updates++;
+
+        internal void AssertHealthy()
+        {
+            if (failure is not null || Main.Failure is not null)
+                throw new InvalidOperationException($"Unexpected Main failure: {failure ?? Main.Failure}");
+        }
+
+        internal void Tap(Key key)
+        {
+            runner.SimulateKeyPress(key);
+            runner.SimulateKeyRelease(key);
+        }
+
+        internal async Task Wait(Func<bool> condition, int maxFrames = 240)
+        {
+            int observed = Updates;
+            bool matched = false;
+            void Sample()
+            {
+                if (condition()) matched = true;
+            }
+            Main.UpdateCompleted += Sample;
+            try
+            {
+                for (int i = 0; i < maxFrames; i++)
+                {
+                    AssertHealthy();
+                    if (matched || (Updates > observed && condition())) return;
+                    await runner.AwaitIdleFrame();
+                }
+                AssertHealthy();
+                if (matched || (Updates > observed && condition())) return;
+            }
+            finally
+            {
+                Main.UpdateCompleted -= Sample;
+            }
+            throw new TimeoutException($"Condition was not reached within {maxFrames} frames (scene={Main.Dynamic?.World.SceneId}, updates={Updates}).");
+        }
+
+        public void Dispose()
+        {
+            Main.Failed -= OnFailed;
+            Main.UpdateCompleted -= OnUpdateCompleted;
+            runner.Dispose();
+            AssertThat(GodotObject.IsInstanceValid(Main)).IsFalse();
+        }
+    }
+
+    /// <summary>Creates a GUID-isolated synthetic 3-scene native world under res://Assets/RuntimeTests/
+    /// matching PrepareWorld's exact PalWorldManifest.tres schema (zero MKF, zero offline JSON).</summary>
+    private sealed class SyntheticNativeWorldFixture : IDisposable
+    {
+        private const string FakeSha = "1111111111111111111111111111111111111111111111111111111111111111";
+        public string RootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");
+        public string ManifestUri => RootUri + "/WorldManifest.tres";
+
+        public SyntheticNativeWorldFixture(
+            int scene1OnEnter, int scene1OnTeleport,
+            int scene2OnEnter, int scene2OnTeleport,
+            int scene3OnEnter, int scene3OnTeleport,
+            int obj1Trigger, int obj4Trigger,
+            string commandsJson,
+            int[]? role0StartingEquipment = null)
+        {
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+
+            // 1. Palettes (day + night)
+            byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
+            byte[] nightRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 2) & 255), (byte)15, (byte)40 }).ToArray();
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.tres");
+
+            // 2. Maps 1 and 2
+            var map1 = SaveMap(1);
+            var map2 = SaveMap(2);
+
+            // 3. Sprites: party roles 1..6, scene NPCs 10..12, followers 20..21
+            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21];
+            var sprites = new Dictionary<int, PalSprite>();
+            var spriteUris = new Godot.Collections.Dictionary<int, string>();
+            foreach (int sid in allSpriteIds)
+            {
+                string rel = $"Sprites/Sprite-{sid}.tres";
+                sprites[sid] = SaveSprite(sid, rel);
+                spriteUris[sid] = RootUri + "/" + rel;
+            }
+
+            // 4. GlobalEventObjects (4 objects across 3 scenes)
+            // Obj 1 (Scene 1): at (144, 120) — directly in front of leader (160, 112) facing South (dir=0), TriggerMode=1 (Search)
+            // Obj 2 (Scene 1): at (224, 160), State=2
+            // Obj 3 (Scene 2): at (192, 144), State=1
+            // Obj 4 (Scene 3): at (144, 120) — directly in front of leader (160, 112) facing South (dir=0), TriggerMode=1 (Search)
+            var globalObjs = new[]
+            {
+                MakeGlobalObj(1, 144, 120, state: 1, triggerMode: 1, triggerEntry: obj1Trigger, spriteId: 10),
+                MakeGlobalObj(2, 224, 160, state: 2, triggerMode: 1, triggerEntry: 0, spriteId: 11),
+                MakeGlobalObj(3, 192, 144, state: 1, triggerMode: 1, triggerEntry: 0, spriteId: 10),
+                MakeGlobalObj(4, 144, 120, state: 1, triggerMode: 1, triggerEntry: obj4Trigger, spriteId: 12),
+            };
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+
+            // 5. EventArchive.tres (native events, ZERO offline JSON)
+            var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            int instructionCount = parsedCmds.Count;
+            string indexText = $$"""
+                {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"files":["world"]}
+                """;
+            string fileText = $$"""
+                {"formatVersion":1,"profile":"faithful","fileId":"world","entries":[],"commands":{{commandsJson}}}
+                """;
+            var archive = new PalEventArchive
+            {
+                FormatVersion = 1,
+                SourceIdentity = FakeSha,
+                InstructionCount = instructionCount,
+                IndexText = indexText,
+            };
+            archive.EventFiles["world"] = fileText;
+            Save(archive, "EventArchive.tres");
+
+            // 6. Scene-1.tres, Scene-2.tres, Scene-3.tres
+            SaveScene(1, map1, palDay, scene1OnEnter, scene1OnTeleport, 0, 2, [10, 11], sprites);
+            SaveScene(2, map1, palDay, scene2OnEnter, scene2OnTeleport, 2, 3, [10], sprites);
+            SaveScene(3, map2, palDay, scene3OnEnter, scene3OnTeleport, 3, 4, [12], sprites);
+
+            // 7. WorldManifest.tres
+            var baseline = new PalWorldNewGameBaseline
+            {
+                FormatVersion = 1,
+                SceneId = 1,
+                EnteringScene = true,
+                PartyOffsetX = 160,
+                PartyOffsetY = 112,
+                PartyRoleIds = [0],
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                baseline.Roles.Add(new PalWorldRoleBaseline
+                {
+                    RoleId = r,
+                    SpriteNum = r + 1,
+                    Level = r + 1,
+                    MaxHp = 100 + r * 10,
+                    Hp = 100 + r * 10,
+                    MaxMp = 50 + r * 5,
+                    Mp = 50 + r * 5,
+                    Equipment = r == 0 && role0StartingEquipment is not null ? role0StartingEquipment : new int[6],
+                    AttackStrength = 20 + r,
+                    MagicStrength = 15 + r,
+                    Defense = 10 + r,
+                    Dexterity = 12 + r,
+                    FleeRate = 10,
+                    WalkFrames = 3,
+                    Magic = [],
+                });
+            }
+
+            var manifest = new PalWorldManifest
+            {
+                FormatVersion = 1,
+                BundleSha256 = FakeSha,
+                ScenesSelection = "1,2,3",
+                TotalSceneCount = 3,
+                SelectedSceneIds = [1, 2, 3],
+                DefaultPaletteId = 0,
+                DefaultLighting = "day",
+                SpriteUris = spriteUris,
+                PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
+                PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
+                FollowerSpriteIds = [20, 21],
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
+                EventArchiveUri = RootUri + "/EventArchive.tres",
+                NewGameBaseline = baseline,
+            };
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 2, MapResourceUri = RootUri + "/Maps/Map-2.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-2.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = scene1OnTeleport, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = scene2OnTeleport, WEventObjectIndex = 2, NextEventObjectIndex = 3, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 3, MapId = 2, WScriptOnEnter = scene3OnEnter, WScriptOnTeleport = scene3OnTeleport, WEventObjectIndex = 3, NextEventObjectIndex = 4, Selected = true, SpriteIds = [12], SceneResourceUri = RootUri + "/Scenes/Scene-3.tres" });
+            Save(manifest, "WorldManifest.tres");
+        }
+
+        private PalMap SaveMap(int mapId)
+        {
+            var tiles = new PalTiles { MapId = mapId };
+            for (int f = 0; f < 2; f++)
+            {
+                using var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                img.Fill(new Color(mapId == 1 ? 0.2f : 0.6f, 0.3f, 0.4f, 1f));
+                tiles.Frames.Add(new PalFrame
+                {
+                    Index = f, Width = 32, Height = 15,
+                    Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(),
+                    Texture = ImageTexture.CreateFromImage(img),
+                });
+            }
+            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            const int cells = 16384;
+            var topFrames = new int[cells];
+            Array.Fill(topFrames, -1);
+            var map = new PalMap
+            {
+                MapId = mapId, Width = 64, Height = 128, HalfRows = 2,
+                DecodedByteLength = 65536, CellOrder = "[y,x,h]",
+                Tiles = tiles,
+                RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
+                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+            };
+            return Save(map, $"Maps/Map-{mapId}.tres");
+        }
+
+        private PalSprite SaveSprite(int spriteId, string rel)
+        {
+            var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
+            for (int f = 0; f < 12; f++)
+            {
+                using var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                img.Fill(new Color((spriteId * 17 % 255) / 255f, 0.5f, 0.5f, 1f));
+                sprite.Frames.Add(new PalFrame
+                {
+                    Index = f, SourceOffset = f * 16, Width = 16, Height = 24,
+                    Indices = new byte[16 * 24], Alpha = Enumerable.Repeat((byte)255, 16 * 24).ToArray(),
+                    Texture = ImageTexture.CreateFromImage(img),
+                });
+            }
+            return Save(sprite, rel);
+        }
+
+        private void SaveScene(int sceneId, PalMap map, PalPalette palette, int onEnter, int onTeleport,
+            int start, int end, int[] spriteIds, Dictionary<int, PalSprite> sprites)
+        {
+            var data = new PalSceneData
+            {
+                SceneId = sceneId, MapId = map.MapId,
+                WScriptOnEnter = onEnter, WScriptOnTeleport = onTeleport,
+                WEventObjectIndex = start, NextEventObjectIndex = end,
+                BundleSha256 = FakeSha, SpriteIds = spriteIds,
+                Map = map, Palette = palette,
+            };
+            foreach (int sid in spriteIds) data.Sprites.Add(sprites[sid]);
+            Save(data, $"Scenes/Scene-{sceneId}.tres");
+        }
+
+        private static PalGlobalEventObject MakeGlobalObj(int id, int x, int y, int state, int triggerMode, int triggerEntry, int spriteId) =>
+            new()
+            {
+                OwnerId = id, X = x, Y = y, State = state, TriggerMode = triggerMode,
+                TriggerEntry = triggerEntry, SpriteId = spriteId, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
+            };
+
+        private T Save<T>(T resource, string rel) where T : Resource
+        {
+            string uri = RootUri + "/" + rel;
+            string full = ProjectSettings.GlobalizePath(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            var err = ResourceSaver.Save(resource, uri);
+            if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
+            resource.TakeOverPath(uri);
+            return resource;
+        }
+
+        public void Dispose()
+        {
+            string full = ProjectSettings.GlobalizePath(RootUri);
+            if (Directory.Exists(full)) Directory.Delete(full, true);
+        }
+    }
+}

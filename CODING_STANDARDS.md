@@ -1,16 +1,14 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0003`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 
-- **Pure production code in `src/`**: Keep `src/Pal.Core` and `src/Pal.Game` free of test-only static switches, path fallback hooks, or test-mode flags.
 - **Test-owned staging in `tests/`**: When tests need temporary copies of samples or fixtures, stage them under `tests/` inside a scoped `IDisposable` that cleans up deterministically and throws (`AggregateException`) on cleanup failure rather than silently swallowing errors with empty `catch { }`.
-- **Explicit public seams over `InternalsVisibleTo` in `Pal.Game`**: Do not add `InternalsVisibleTo` to `src/Pal.Game/Pal.Game.csproj` (avoids Godot source-generator `CS0436` conflicts). Expose required test seams explicitly as `public`.
 
 ## Architecture & Testing
 
-- **Pure .NET Core**: Keep `src/Pal.Core` free of Godot types, rendering, and platform I/O. Verify exact business timing through Core's deterministic explicit-time interfaces; verify engine wiring in `tests/Pal.Game.Tests` at real production completion boundaries (`UpdateCompleted`).
+- **Deterministic timing & completion boundaries**: Verify exact business timing through Core's deterministic explicit-time interfaces; verify engine wiring in `tests/Pal.Game.Tests` at real production completion boundaries (`UpdateCompleted`), and unsubscribe event handlers in `Dispose()` before disposing the runner.
 - **Shared test helpers**: Extract repeated input-dispatch, link-cleanup, or project-mount boilerplate into shared helpers (`SceneRunnerInput`, `GameProjectMount`, `GameProjectMount.DeleteDirectoryLink`) instead of duplicating it across test suites.
 - **Cross-project sample staging**: Any test in `tests/Pal.Game.Tests` calling `PrepareStoryPackage.Prepare` directly must wrap the call in `using (GameProjectMount.StageSamplesInTestProject())` so `res://Samples/AuthoredBattle` resolves on clean Linux/CI runners.
 - **Cross-platform filesystem assertions**: Never assume Windows-only `FileAttributes` bit combinations (e.g., `Normal | ReadOnly` normalizes to `ReadOnly` on Linux), Windows-only `FileShare.Read` writer conflicts (Linux `flock` requires `FileShare.None` for exclusive writer locks), or `Directory.Delete` on symlinks (`File.Delete` on non-Windows via `GameProjectMount.DeleteDirectoryLink`).

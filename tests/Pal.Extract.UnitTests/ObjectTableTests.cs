@@ -594,4 +594,94 @@ public sealed class ObjectTableTests
         using var clean = JsonDocument.Parse("""{ "formatVersion": 1, "records": [ { "view": "item" } ] }""");
         StrictJson.RejectDuplicateKeys(clean.RootElement, "object.json"); // must not throw
     }
+
+    [Fact]
+    public void ReadViewEvidence_collects_poison_references_from_script_chunk_opcodes()
+    {
+        byte[] store = Words(1, 0, 0, 0, 0, 0, 0, 0, 0);
+        byte[] enemy = Words(new int[35]);
+        byte[] enemyTeam = new byte[10];
+        var roleWords = new int[450];
+        roleWords[18] = 0;
+        byte[] roles = Words(roleWords);
+        // Script chunk (8 bytes per instruction): poison opcodes 0x0028..0x002B (operand 1)
+        // and 0x005D/0x005E (operand 0), plus zero operands and non-poison opcodes (0x002C level, 0x0061 jump).
+        byte[] script = Words(
+            0x0028, 0, 551, 0,   // applyPoisonToEnemy -> 551
+            0x0029, 1, 552, 0,   // applyPoisonToPlayer -> 552
+            0x002A, 0, 553, 0,   // curePoisonByObjectIdForEnemy -> 553
+            0x002B, 1, 554, 0,   // curePoisonByObjectIdForPlayer -> 554
+            0x005D, 555, 2, 0,   // playerLacksPoisonJump -> 555
+            0x005E, 556, 3, 0,   // enemyLacksPoisonJump -> 556
+            0x0029, 0, 0, 0,     // zero objectId ignored
+            0x002C, 0, 99, 0,    // curePoisonsByLevel: maxLevel is not an objectId
+            0x0061, 4, 0, 0);    // notPoisonedJump: jump target is not an objectId
+
+        var evidence = ObjectUnionTable.ReadViewEvidence(store, enemy, enemyTeam, roles, script);
+        Assert.Equal(new[] { 551, 552, 553, 554, 555, 556 }, evidence.PoisonObjectIndices.Order());
+    }
+
+    [Fact]
+    public void ReadViewEvidence_rejects_malformed_script_chunk_and_poison_view_conflicts()
+    {
+        byte[] store = Words(5, 0, 0, 0, 0, 0, 0, 0, 0);
+        byte[] enemy = Words(new int[35]);
+        byte[] enemyTeam = new byte[10];
+        byte[] roles = Words(new int[450]);
+
+        var malformed = Assert.Throws<InvalidDataException>(
+            () => ObjectUnionTable.ReadViewEvidence(store, enemy, enemyTeam, roles, new byte[7]));
+        Assert.Contains("SSS.MKF", malformed.Message);
+        Assert.Contains("chunk 4", malformed.Message);
+
+        // Object 5 is referenced as both item (store) and poison (0x0029).
+        byte[] conflictingScript = Words(0x0029, 0, 5, 0);
+        var conflict = Assert.Throws<InvalidDataException>(
+            () => ObjectUnionTable.ReadViewEvidence(store, enemy, enemyTeam, roles, conflictingScript));
+        Assert.Contains("conflict", conflict.Message);
+        Assert.Contains("5", conflict.Message);
+        Assert.Contains("item", conflict.Message);
+        Assert.Contains("poison", conflict.Message);
+    }
+
+    [Fact]
+    public void ExtractScriptEntries_exports_player_item_magic_enemy_and_poison_script_slots_for_win95_and_dos()
+    {
+        // 7 records = 98 bytes (divisible by 14, not 12 -> WIN95 decidable).
+        byte[] winChunk = [.. PlayerRecord, .. ItemRecordFlagsZero, .. MagicRecordFlags18, .. EnemyRecord536, .. PoisonRecord551, .. UndeterminedRecord, .. UndeterminedRecord];
+        var evidence = EvidenceFor([0], [1], magic: [2], enemies: [3], poison: [4]);
+
+        var entries = ObjectUnionTable.ExtractScriptEntries(winChunk, evidence);
+        // 2 player + 4 item + 3 magic + 3 enemy + 2 poison = 14 slots (undetermined emits none).
+        Assert.Equal(14, entries.Count);
+
+        var bySlot = entries.ToDictionary(e => (e.ObjectId, e.Slot));
+        Assert.Equal((43445, "trigger", "LA9B5"), (bySlot[(0, "player.wScriptOnFriendDeath")].SourceAddress, bySlot[(0, "player.wScriptOnFriendDeath")].Kind, bySlot[(0, "player.wScriptOnFriendDeath")].Target));
+        Assert.Equal((43374, "trigger", "LA96E"), (bySlot[(0, "player.wScriptOnDying")].SourceAddress, bySlot[(0, "player.wScriptOnDying")].Kind, bySlot[(0, "player.wScriptOnDying")].Target));
+        Assert.Equal((43022, "trigger", "LA80E"), (bySlot[(1, "item.wScriptOnUse")].SourceAddress, bySlot[(1, "item.wScriptOnUse")].Kind, bySlot[(1, "item.wScriptOnUse")].Target));
+        Assert.Equal((39140, "trigger", "L98E4"), (bySlot[(1, "item.wScriptOnEquip")].SourceAddress, bySlot[(1, "item.wScriptOnEquip")].Kind, bySlot[(1, "item.wScriptOnEquip")].Target));
+        Assert.Equal((0, "trigger", (string?)null), (bySlot[(1, "item.wScriptOnThrow")].SourceAddress, bySlot[(1, "item.wScriptOnThrow")].Kind, bySlot[(1, "item.wScriptOnThrow")].Target));
+        Assert.Equal((40661, "auto", "L9ED5"), (bySlot[(1, "item.wScriptDesc")].SourceAddress, bySlot[(1, "item.wScriptDesc")].Kind, bySlot[(1, "item.wScriptDesc")].Target));
+        Assert.Equal((43028, "trigger", "LA814"), (bySlot[(2, "magic.wScriptOnSuccess")].SourceAddress, bySlot[(2, "magic.wScriptOnSuccess")].Kind, bySlot[(2, "magic.wScriptOnSuccess")].Target));
+        Assert.Equal((0, "auto", (string?)null), (bySlot[(2, "magic.wScriptDesc")].SourceAddress, bySlot[(2, "magic.wScriptDesc")].Kind, bySlot[(2, "magic.wScriptDesc")].Target));
+        Assert.Equal((42828, "trigger", "LA74C"), (bySlot[(3, "enemy.wScriptOnBattleEnd")].SourceAddress, bySlot[(3, "enemy.wScriptOnBattleEnd")].Kind, bySlot[(3, "enemy.wScriptOnBattleEnd")].Target));
+        Assert.Equal((40862, "trigger", "L9F9E"), (bySlot[(4, "poison.wPlayerScript")].SourceAddress, bySlot[(4, "poison.wPlayerScript")].Kind, bySlot[(4, "poison.wPlayerScript")].Target));
+        Assert.Equal((40864, "trigger", "L9FA0"), (bySlot[(4, "poison.wEnemyScript")].SourceAddress, bySlot[(4, "poison.wEnemyScript")].Kind, bySlot[(4, "poison.wEnemyScript")].Target));
+
+        // Script instruction bound check rejects out-of-range nonzero entry addresses.
+        var outOfRange = Assert.Throws<InvalidDataException>(
+            () => ObjectUnionTable.ExtractScriptEntries(winChunk, evidence, scriptInstructionCount: 100));
+        Assert.Contains("outside chunk 4", outOfRange.Message);
+
+        // DOS variant omits item.wScriptDesc and magic.wScriptDesc.
+        byte[] dosChunk = [.. Words(10, 20, 30, 40, 50, 0), .. Words(47, 0, 60, 70, 0, 18)];
+        var dosEntries = ObjectUnionTable.ExtractScriptEntries(dosChunk, EvidenceFor([], [0], magic: [1]));
+        Assert.Equal(5, dosEntries.Count); // 3 item + 2 magic
+        Assert.DoesNotContain(dosEntries, e => e.Slot is "item.wScriptDesc" or "magic.wScriptDesc");
+
+        var doc = ObjectUnionTable.ExportScriptEntriesDocument(winChunk, evidence);
+        Assert.Equal(1, (int)doc["formatVersion"]!);
+        Assert.Equal("object-scripts", (string)doc["fileId"]!);
+        Assert.Equal(14, doc["entries"]!.AsArray().Count);
+    }
 }

@@ -95,6 +95,31 @@ public class TriggerScriptSessionTests
         Assert.Equal(0x0188, script.ReturnEntry);
     }
 
+    [Fact]
+    public void RestoreScreen_0x008E_clears_dialog_portrait_and_advances_sequentially()
+    {
+        var fixture = new EventFixture();
+        fixture.Commands[1] = JsonNode.Parse("""
+            {"label":"L0001","op":"setDialog","box":"lower","portraitId":55,"color":0,"rngWord":0,"next":"L0002",
+             "source":{"index":1,"opcode":61,"operands":[55,0,0]}}
+            """);
+        fixture.Commands[2] = JsonNode.Parse("""
+            {"label":"L0002","op":"restoreScreen","next":"L0003",
+             "source":{"index":2,"opcode":142,"operands":[0,0,0]}}
+            """);
+        fixture.Commands[3] = JsonNode.Parse("""
+            {"label":"L0003","op":"end","mode":"keep","next":"L0004",
+             "source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+            """);
+        var script = new TriggerScriptSession(fixture.Load(), Language());
+        script.Start("shared", "npc", caller: 0);
+
+        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.Equal("upper", script.Context.Box);
+        Assert.Equal(0, script.Context.PortraitId);
+        Assert.Equal(24, script.Context.DelayMilliseconds);
+    }
+
     [Theory]
     [InlineData("raw")]
     [InlineData("rng")]

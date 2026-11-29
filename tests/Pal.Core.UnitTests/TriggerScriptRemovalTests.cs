@@ -208,8 +208,8 @@ public sealed class TriggerScriptRemovalTests
             var branch = Fixture();
             Set(branch, 1, 0x1f, """{"op":"addItem","itemId":7,"count":1}""");
             Remove(branch, 2, 7, 0, "L0006");
-            Set(branch, badAddress, 0x42, """{"op":"simulateMagic","magicId":1,"baseDamage":0,"enemyOperand":0}""");
-            Reject(Bind(branch, branchSeed), branchSeed, "simulateMagic");
+            Set(branch, badAddress, 0x35, """{"op":"shakeScreen","times":1,"level":1}""");
+            Reject(Bind(branch, branchSeed), branchSeed, "shakeScreen");
         }
         // Non-selected remove commands do not demand any new capability.
         var unselected = Fixture();
@@ -225,13 +225,17 @@ public sealed class TriggerScriptRemovalTests
         Assert.Equal(1, worldSeed.Stock.GetAmount(7));
         var mismatchSeed = Seed();
         Reject(Bind(removal, mismatchSeed, World(mismatchSeed.Roles, [3, 1])), mismatchSeed, "party");
+        // M8-4: setParty now migrates PartyPoisons cleanly alongside removeItem.
         foreach (bool before in new[] { false, true })
         {
             var partySeed = Seed();
             var party = Fixture();
             Remove(party, before ? 2 : 1, 7, 1, null);
             Set(party, before ? 1 : 2, 0x75, """{"op":"setParty","roleId0":2,"roleId1":4,"roleId2":0}""");
-            Reject(Bind(party, partySeed, World(partySeed.Roles, [1, 3])), partySeed, "setParty");
+            var call = Bind(party, partySeed, World(partySeed.Roles, [1, 3]));
+            call.Start("shared", "npc", 60);
+            Assert.Equal(1, partySeed.Stock.GetAmount(7));
+            Assert.Equal(new[] { 1, 3 }, partySeed.Poisons.PartyRoleIds);
         }
         // Current roles can be malformed relative to the grid: primitive refuses before partial stock debit.
         var mismatch = Seed();
@@ -243,7 +247,7 @@ public sealed class TriggerScriptRemovalTests
         Assert.Equal(2, mismatch.Stock.GetAmount(7));
         Assert.Equal(20, mismatch.Gear.AttackBonus(1));
 
-        // No mutation of an active battle's shared source behind its local projection, including end scripts.
+        // M8-4: removeItem is now supported inside battle role hooks and battle-end scripts when all owners are bound.
         foreach (bool roleHook in new[] { false, true })
         {
             var active = Seed(roleHook: roleHook, endScript: !roleHook);
@@ -251,7 +255,8 @@ public sealed class TriggerScriptRemovalTests
             Set(hooks, 1, 0x1f, """{"op":"addItem","itemId":7,"count":1}""");
             Battle(hooks, 2);
             Remove(hooks, 6, 7, 1, null);
-            Reject(Bind(hooks, active), active, "removeItem");
+            var req = Bind(hooks, active).GetCurrentEntryRequirements("shared", "npc", 60);
+            Assert.Single(req.BattleTeamIds);
         }
     }
 

@@ -42,6 +42,15 @@ public sealed class ProbeSnapshot
     public string? DynamicPhase { get; init; }
     public bool DynamicTriggerActive { get; init; }
     public bool DynamicLastScriptSuccess { get; init; }
+    public int? WorldSceneId { get; init; }
+    public int? WorldMapId { get; init; }
+    public bool WorldEnteringScene { get; init; }
+    public int WorldSceneSwitches { get; init; }
+    public int WorldMapReloads { get; init; }
+    public bool WorldLoadFailureTerminal { get; init; }
+    public Dictionary<int, WorldObjectProbe>? WorldObjects { get; init; }
+
+    public sealed record WorldObjectProbe(int State, int X, int Y);
 
     public static ProbeSnapshot Capture(Main main, int updates)
     {
@@ -90,47 +99,80 @@ public sealed class ProbeSnapshot
             StoryExperienceGranted = main.StoryExperienceGranted,
             DynamicPhase = main.Dynamic?.Phase.ToString(),
             DynamicTriggerActive = main.Dynamic?.Trigger is not null || main.Dynamic?.PendingTrigger is not null,
-            DynamicLastScriptSuccess = main.Dynamic?.LastScriptSuccess ?? false
+            DynamicLastScriptSuccess = main.Dynamic?.LastScriptSuccess ?? false,
+            WorldSceneId = main.Dynamic?.World?.SceneId,
+            WorldMapId = main.ActiveScene?.MapId,
+            WorldEnteringScene = main.Dynamic?.World?.EnteringScene ?? false,
+            WorldSceneSwitches = main.WorldSceneSwitches,
+            WorldMapReloads = main.WorldMapReloads,
+            WorldLoadFailureTerminal = main.WorldLoadFailureTerminal,
+            WorldObjects = main.Dynamic?.World?.AllObjects
+                .ToDictionary(o => o.Id, o => new WorldObjectProbe(o.State, o.X, o.Y))
         };
     }
 
-    public object? GetField(string field) => field switch
+    public object? GetField(string field)
     {
-        "updates" => Updates,
-        "failure" => Failure,
-        "language" => Language,
-        "leader.x" => LeaderX,
-        "leader.y" => LeaderY,
-        "leader.direction" => LeaderDirection,
-        "leader.stepPhase" => LeaderStepPhase,
-        "interaction.phase" => InteractionPhase,
-        "dialogue.active" => DialogueActive,
-        "dialogue.phase" => DialoguePhase,
-        "dialogue.visibleLength" => DialogueVisibleLength,
-        "menu.mode" => MenuMode,
-        "menu.systemIntent" => MenuSystemIntent,
-        "menu.selectedSaveSlot" => MenuSelectedSaveSlot,
-        "recoverySlot" => RecoverySlot,
-        "slot1.exists" => Slot1Exists,
-        "slot2.exists" => Slot2Exists,
-        "slot3.exists" => Slot3Exists,
-        "slot4.exists" => Slot4Exists,
-        "slot5.exists" => Slot5Exists,
-        "battle.active" => BattleActive,
-        "battle.mode" => BattleMode,
-        "battle.enemyCount" => BattleEnemyCount,
-        "battle.enemyHpTotal" => BattleEnemyHpTotal,
-        "battle.playerHpTotal" => BattlePlayerHpTotal,
-        "lostTerminal" => LostTerminal,
-        "lostReloadFailure" => LostReloadFailure,
-        "lostReloadDiagnostics" => LostReloadDiagnostics,
-        "storyCashGranted" => StoryCashGranted,
-        "storyExperienceGranted" => StoryExperienceGranted,
-        "dynamic.phase" => DynamicPhase,
-        "dynamic.triggerActive" => DynamicTriggerActive,
-        "dynamic.lastScriptSuccess" => DynamicLastScriptSuccess,
-        _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
-    };
+        if (field.StartsWith("world.object.", StringComparison.Ordinal))
+        {
+            string[] parts = field.Split('.');
+            if (parts.Length == 4 && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int objId)
+                && WorldObjects is not null && WorldObjects.TryGetValue(objId, out var obj))
+            {
+                return parts[3] switch
+                {
+                    "state" => obj.State,
+                    "x" => obj.X,
+                    "y" => obj.Y,
+                    _ => throw new ArgumentException($"Unknown world.object property '{parts[3]}' in '{field}'.", nameof(field))
+                };
+            }
+            return null;
+        }
+        return field switch
+        {
+            "updates" => Updates,
+            "failure" => Failure,
+            "language" => Language,
+            "leader.x" => LeaderX,
+            "leader.y" => LeaderY,
+            "leader.direction" => LeaderDirection,
+            "leader.stepPhase" => LeaderStepPhase,
+            "interaction.phase" => InteractionPhase,
+            "dialogue.active" => DialogueActive,
+            "dialogue.phase" => DialoguePhase,
+            "dialogue.visibleLength" => DialogueVisibleLength,
+            "menu.mode" => MenuMode,
+            "menu.systemIntent" => MenuSystemIntent,
+            "menu.selectedSaveSlot" => MenuSelectedSaveSlot,
+            "recoverySlot" => RecoverySlot,
+            "slot1.exists" => Slot1Exists,
+            "slot2.exists" => Slot2Exists,
+            "slot3.exists" => Slot3Exists,
+            "slot4.exists" => Slot4Exists,
+            "slot5.exists" => Slot5Exists,
+            "battle.active" => BattleActive,
+            "battle.mode" => BattleMode,
+            "battle.enemyCount" => BattleEnemyCount,
+            "battle.enemyHpTotal" => BattleEnemyHpTotal,
+            "battle.playerHpTotal" => BattlePlayerHpTotal,
+            "lostTerminal" => LostTerminal,
+            "lostReloadFailure" => LostReloadFailure,
+            "lostReloadDiagnostics" => LostReloadDiagnostics,
+            "storyCashGranted" => StoryCashGranted,
+            "storyExperienceGranted" => StoryExperienceGranted,
+            "dynamic.phase" => DynamicPhase,
+            "dynamic.triggerActive" => DynamicTriggerActive,
+            "dynamic.lastScriptSuccess" => DynamicLastScriptSuccess,
+            "world.sceneId" => WorldSceneId,
+            "world.mapId" => WorldMapId,
+            "world.enteringScene" => WorldEnteringScene,
+            "world.sceneSwitches" => WorldSceneSwitches,
+            "world.mapReloads" => WorldMapReloads,
+            "world.loadFailureTerminal" => WorldLoadFailureTerminal,
+            _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
+        };
+    }
 
     public bool Evaluate(string expression, out string diagnostic)
     {

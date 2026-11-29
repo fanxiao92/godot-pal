@@ -1,0 +1,142 @@
+extends SceneTree
+
+# Independent expectations for SyntheticWorldBundle.cs through ResourceLoader only.
+func _initialize() -> void:
+    var args := OS.get_cmdline_user_args()
+    if args.size() != 2 or args[0] != "--native-root":
+        fail("expected --native-root")
+        return
+    var root := args[1]
+    var manifest = load(root + "/WorldManifest.tres")
+    if manifest == null:
+        fail("WorldManifest.tres missing")
+        return
+    if manifest.get("FormatVersion") != 1 or manifest.get("TotalSceneCount") != 3:
+        fail("manifest version or scene count mismatch")
+        return
+    if manifest.get("BundleSha256").length() != 64:
+        fail("manifest BundleSha256 missing")
+        return
+    var selected_ids = manifest.get("SelectedSceneIds")
+    if selected_ids != PackedInt32Array([1, 2, 3]):
+        fail("manifest SelectedSceneIds mismatch")
+        return
+    var scenes = manifest.get("Scenes")
+    if scenes.size() != 3:
+        fail("manifest Scenes count mismatch")
+        return
+    var maps = manifest.get("Maps")
+    if maps.size() != 2:
+        fail("manifest Maps deduplication mismatch")
+        return
+    if manifest.get("SpriteUris").size() != 11:
+        fail("manifest SpriteUris count mismatch")
+        return
+    if manifest.get("PaletteUris").size() != 2 or manifest.get("NightPaletteUris").size() != 1:
+        fail("manifest PaletteUris/NightPaletteUris count mismatch")
+        return
+    if manifest.get("PartyRoleSpriteIds") != PackedInt32Array([1, 2, 3, 4, 5, 6]):
+        fail("manifest PartyRoleSpriteIds mismatch")
+        return
+    if manifest.get("FollowerSpriteIds") != PackedInt32Array([20, 21]):
+        fail("manifest FollowerSpriteIds mismatch")
+        return
+
+    # Verify NewGameBaseline
+    var baseline = manifest.get("NewGameBaseline")
+    if baseline == null or baseline.get("SceneId") != 1 or not baseline.get("EnteringScene"):
+        fail("NewGameBaseline initial state mismatch")
+        return
+    if baseline.get("PartyOffsetX") != 160 or baseline.get("PartyOffsetY") != 112 or baseline.get("ChaseRange") != 1:
+        fail("NewGameBaseline party offset / chaseRange mismatch")
+        return
+    var roles = baseline.get("Roles")
+    if roles.size() != 6 or roles[0].get("SpriteNum") != 1 or roles[5].get("Level") != 6:
+        fail("NewGameBaseline roles mismatch")
+        return
+
+    # Verify all 3 scenes load as PalSceneData and share deduplicated Map-1.tres / Sprite-10.tres
+    var scene1 = load(scenes[0].get("SceneResourceUri"))
+    var scene2 = load(scenes[1].get("SceneResourceUri"))
+    var scene3 = load(scenes[2].get("SceneResourceUri"))
+    if scene1 == null or scene2 == null or scene3 == null:
+        fail("Scene-{id}.tres missing")
+        return
+    if scene1.get("SceneId") != 1 or scene1.get("MapId") != 1 or scene1.get("WScriptOnEnter") != 1 or scene1.get("WScriptOnTeleport") != 2:
+        fail("Scene 1 metadata mismatch")
+        return
+    if scene2.get("SceneId") != 2 or scene2.get("MapId") != 1 or scene2.get("WScriptOnEnter") != 3:
+        fail("Scene 2 metadata mismatch")
+        return
+    if scene3.get("SceneId") != 3 or scene3.get("MapId") != 2 or scene3.get("WScriptOnTeleport") != 4:
+        fail("Scene 3 metadata mismatch")
+        return
+    if scene1.get("Map").resource_path != scene2.get("Map").resource_path:
+        fail("Scene 1 and Scene 2 did not share deduplicated Map-1.tres")
+        return
+    if scene1.get("Map").resource_path == scene3.get("Map").resource_path:
+        fail("Scene 3 must reference distinct Map-2.tres")
+        return
+
+    # Verify map cells & tile textures
+    var map1 = scene1.get("Map")
+    if map1.get("RawCells").size() != 16384 or map1.get("RawCells")[0] != 0x03022500 or map1.get("RawCells")[134] != 0x07012401:
+        fail("Map 1 cells mismatch")
+        return
+    var tile_tex = map1.get("Tiles").get("Frames")[0].get("Texture")
+    if tile_tex == null or tile_tex.get_image().is_empty():
+        fail("Map 1 tile texture not loadable")
+        return
+    var img = tile_tex.get_image()
+    img.convert(Image.FORMAT_RGBA8)
+    if img.get_data() != PackedByteArray([0, 20, 80, 255, 40, 20, 80, 255, 0, 20, 80, 0, 80, 20, 80, 255]):
+        fail("Map 1 tile RGBA mismatch")
+        return
+
+    # Verify night palette resource
+    var night_pal = load(manifest.get("NightPaletteUris")[0])
+    if night_pal == null or night_pal.get("SelectedLighting") != "night" or night_pal.get("Rgb").size() != 768:
+        fail("Night palette resource mismatch")
+        return
+
+    # Verify GlobalEventObjects.tres
+    var globals = load(manifest.get("GlobalEventObjectsUri"))
+    if globals == null or globals.get("Objects").size() != 4:
+        fail("GlobalEventObjects.tres mismatch")
+        return
+    if globals.get("Objects")[0].get("OwnerId") != 1 or globals.get("Objects")[0].get("X") != 160 or globals.get("Objects")[3].get("VanishTime") != -3:
+        fail("GlobalEventObjects record fields mismatch")
+        return
+
+    # Verify EventArchive.tres
+    var archive = load(manifest.get("EventArchiveUri"))
+    if archive == null or archive.get("FormatVersion") != 1:
+        fail("EventArchive.tres missing")
+        return
+    if archive.get("ObjectScripts").size() != 3 or archive.get("ObjectRecords").size() != 6:
+        fail("EventArchive object scripts/records count mismatch")
+        return
+    if archive.get("InstructionCount") != 5 or archive.get("IndexText") == "" or not archive.get("EventFiles").has("world"):
+        fail("EventArchive native events payload mismatch")
+        return
+
+    # Verify PalMapScene can be instantiated directly in code without .tscn
+    var map_scene_script = load("res://Scripts/Resources/PalMapScene.cs")
+    if map_scene_script == null:
+        fail("PalMapScene.cs missing")
+        return
+    for s in [scene1, scene2, scene3]:
+        var node = map_scene_script.new()
+        node.set("Data", s)
+        if node.get("Data") != s:
+            node.free()
+            fail("PalMapScene Data assignment failed")
+            return
+        node.free()
+
+    print("PAL_WORLD_VERIFIED")
+    quit(0)
+
+func fail(message: String) -> void:
+    push_error(message)
+    quit(1)

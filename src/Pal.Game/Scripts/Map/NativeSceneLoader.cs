@@ -100,7 +100,7 @@ public static class NativeSceneLoader
     {
         string path = root + "/Scenes/Scene.tscn";
         if (!ResourceLoader.Exists(path)) throw new InvalidDataException(path + ": native scene missing; prepare resources explicitly");
-        var packed = ResourceLoader.Load<PackedScene>(path)
+        var packed = ResourceLoader.Load<PackedScene>(path, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException(path + ": expected PackedScene");
         var node = packed.Instantiate();
         if (node is PalMapScene map) return map;

@@ -114,6 +114,16 @@ public class SpriteDecoderTests
     }
 
     [Fact]
+    public void DecodeFrame_allows_unreferenced_gap_bytes_when_allowTrailingData_is_true()
+    {
+        // Matches real PAL GOP.MKF chunk 1 where an unreferenced bitmap sits between two offset-table entries.
+        byte[] sprite = [2, 0, 0, 0, 1, 0, 1, 0, 1, 42, 0, 1, 0, 1, 0, 1, 99];
+        var image = SpriteDecoder.DecodeFrame(sprite, 0, allowTrailingData: true);
+        Assert.Equal(new byte[] { 42 }, image.Pixels);
+        Assert.Equal(new byte[] { 255 }, image.Alpha);
+    }
+
+    [Fact]
     public void DecodeFrame_retains_the_last_actual_frame_before_a_zero_terminal_slot_but_rejects_middle_zero_offsets()
     {
         // Independent miniature of GOP12: two actual frames followed by a zero table slot, not EOF.

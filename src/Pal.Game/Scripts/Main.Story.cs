@@ -1038,7 +1038,7 @@ public partial class Main
         try { bytes = storySaveStorage!.ReadSlot(pending.Slot); }
         catch (InvalidDataException error) { MenuLoadFailed(pending, error.Message); return; }
         if (bytes is null) { MenuLoadFailed(pending, "slot-missing"); return; }
-        PlayerSaveV1 save;
+        PlayerSaveV2 save;
         try { save = PlayerSaveJson.Decode(bytes, SaveContentIdentity!); }
         catch (InvalidDataException error) { MenuLoadFailed(pending, error.Message); return; }
         var oldMenu = menu!;
@@ -1070,7 +1070,7 @@ public partial class Main
     /// identity, subscriptions and input ownership (Decision 26): the old dialogue node (its
     /// display subscription and pending state included) is retired, the per-session request ids
     /// are cleared, and the restored setMusic words reseed the fresh D13 owner.</summary>
-    private void CommitLoadedSession(int slot, PlayerSaveV1 save)
+    private void CommitLoadedSession(int slot, PlayerSaveV2 save)
     {
         var checkedStory = story!;
         var content = checkedStory.BattleContent;

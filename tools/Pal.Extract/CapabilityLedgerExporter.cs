@@ -38,7 +38,9 @@ public static class CapabilityLedgerExporter
         new(0x004E, "✅ Main.Story (PendingLostReload)", ["src/Pal.Game/Scripts/Main.Story.cs"]),
         new(0x004F, "✅ Main.Story (StoryRedPalette)", ["src/Pal.Game/Scripts/Main.Story.cs"]),
         new(0x0050, "✅ Main.Dynamic/Main (PendingTransition)", ["src/Pal.Game/Scripts/Main.Dynamic.cs", "src/Pal.Game/Scripts/Main.cs"]),
+        new(0x0059, "✅ Main.World (两阶段切场)", ["src/Pal.Game/Scripts/Main.World.cs"]),
         new(0x0073, "✅ Main.Dynamic/Main (PendingTransition)", ["src/Pal.Game/Scripts/Main.Dynamic.cs", "src/Pal.Game/Scripts/Main.cs"]),
+        new(0x0099, "✅ Main.World (场景地图切换)", ["src/Pal.Game/Scripts/Main.World.cs"]),
         new(0xFFFF, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"])
     ];
 
@@ -48,17 +50,20 @@ public static class CapabilityLedgerExporter
             "`script.c`",
             "字节码解释器 (trigger/auto)",
             "`OpcodeRegistry`, `EventArchive`",
-            "`Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile`",
-            "`Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic`",
+            "`Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/SharedScriptInterpreter`, `Events/CampaignWorldTypes`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile`",
+            "`Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic`, `Main.World`",
             "{SCRIPT_COVERAGE}",
             [
                 "tools/Pal.Extract/OpcodeRegistry.cs",
                 "tools/Pal.Extract/EventArchive.cs",
                 "src/Pal.Core/Events/TriggerScriptSession.cs",
                 "src/Pal.Core/Events/DynamicEventSession.cs",
+                "src/Pal.Core/Events/SharedScriptInterpreter.cs",
+                "src/Pal.Core/Events/CampaignWorldTypes.cs",
                 "src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs",
                 "src/Pal.Game/Scripts/Main.Story.cs",
-                "src/Pal.Game/Scripts/Main.Dynamic.cs"
+                "src/Pal.Game/Scripts/Main.Dynamic.cs",
+                "src/Pal.Game/Scripts/Main.World.cs"
             ]),
         new(
             "`battle.c` / `fight.c`",
@@ -66,7 +71,7 @@ public static class CapabilityLedgerExporter
             "`BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter`",
             "`Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState`",
             "`Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation`",
-            "✅ M4/M6 经典战斗闭环（局部扩展中）",
+            "✅ M4/M6/M8 经典战斗与战斗内脚本闭环",
             [
                 "tools/Pal.Extract/BattleDataProjector.cs",
                 "src/Pal.Core/Battle/ClassicBattleSession.cs",
@@ -78,42 +83,48 @@ public static class CapabilityLedgerExporter
         new(
             "`scene.c` / `map.c`",
             "瓦片地图、精灵绘制、碰撞",
-            "`MapExporter`, `SceneExporter`, `SceneBundleExporter`, `SpriteDecoder`",
-            "`Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession`",
-            "`Resources/PalMapScene`, `Map/NativeSceneLoader`, `Map/NativeMapValidation`",
-            "⚠️ 单场景渲染+碰撞（待全场景切换）",
+            "`MapExporter`, `SceneExporter`, `SceneBundleExporter`, `WorldBundleExporter`, `SpriteDecoder`",
+            "`Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession`, `Events/CampaignWorldTypes`",
+            "`Resources/PalMapScene`, `Resources/PalWorldManifest`, `Map/NativeSceneLoader`, `Map/NativeMapValidation`, `Main.World`",
+            "✅ M8 全场景世界索引、两阶段切换与确定性卸载",
             [
                 "tools/Pal.Extract/MapExporter.cs",
+                "tools/Pal.Extract/WorldBundleExporter.cs",
                 "src/Pal.Core/Exploration/StaticSceneRules.cs",
                 "src/Pal.Core/Exploration/SceneMetadata.cs",
                 "src/Pal.Game/Scripts/Resources/PalMapScene.cs",
-                "src/Pal.Game/Scripts/Map/NativeSceneLoader.cs"
+                "src/Pal.Game/Scripts/Resources/PalWorldManifest.cs",
+                "src/Pal.Game/Scripts/Map/NativeSceneLoader.cs",
+                "src/Pal.Game/Scripts/Main.World.cs"
             ]),
         new(
             "`play.c`",
             "探索主循环、行走、NPC 交互",
             "—",
             "`Exploration/ExplorationSession`, `Exploration/ExplorationInput`, `Events/NpcInteractionSession`, `Events/DynamicEventSession`",
-            "`Main`, `Main.Dynamic`, `Main.Story`",
-            "⚠️ 探索+搜索触发（待全场景 touch/auto）",
+            "`Main`, `Main.Dynamic`, `Main.Story`, `Main.World`",
+            "✅ M8 全场景探索、Search/Touch 调度与 auto 巡逻",
             [
                 "src/Pal.Core/Exploration/ExplorationSession.cs",
                 "src/Pal.Core/Exploration/ExplorationInput.cs",
                 "src/Pal.Core/Events/NpcInteractionSession.cs",
-                "src/Pal.Game/Scripts/Main.cs"
+                "src/Pal.Game/Scripts/Main.cs",
+                "src/Pal.Game/Scripts/Main.World.cs"
             ]),
         new(
             "`game.c` / `global.c`",
             "全局状态、数据表、存档",
-            "`DataGameData`, `DataTables`, `ObjectUnionTable`",
-            "`State/RoleLiveState`, `State/InventoryLiveState`, `State/CashLiveState`, `Save/PlayerSaveContract`, `Save/PlayerSaveJson`, `Save/PlayerSaveRestorePlan`, `Save/PlayerSaveWorldRestorePlan`, `Save/ExplorationSaveGate`",
-            "`PlayerSaveStorage`, `Main.Story`",
-            "⚠️ 核心域+5槽存档（待正常开局/全场景）",
+            "`DataGameData`, `DataTables`, `ObjectUnionTable`, `WorldBundleExporter`",
+            "`State/RoleLiveState`, `State/InventoryLiveState`, `State/CashLiveState`, `Events/CampaignWorldTypes`, `Save/PlayerSaveContract`, `Save/PlayerSaveJson`, `Save/PlayerSaveRestorePlan`, `Save/PlayerSaveWorldRestorePlan`, `Save/ExplorationSaveGate`",
+            "`PlayerSaveStorage`, `Main.Story`, `Main.World`",
+            "✅ M8 正常新游戏、全局世界状态与 PlayerSaveV2 跨场景稀疏存档",
             [
                 "tools/Pal.Extract/DataGameData.cs",
                 "src/Pal.Core/State/RoleLiveState.cs",
                 "src/Pal.Core/Save/PlayerSaveContract.cs",
-                "src/Pal.Game/Scripts/PlayerSaveStorage.cs"
+                "src/Pal.Core/Save/PlayerSaveWorldRestorePlan.cs",
+                "src/Pal.Game/Scripts/PlayerSaveStorage.cs",
+                "src/Pal.Game/Scripts/Main.World.cs"
             ]),
         new(
             "`ui.c` / `uigame.c` / `itemmenu.c` / `magicmenu.c`",
@@ -223,7 +234,7 @@ public static class CapabilityLedgerExporter
             .ToArray();
         int inactiveCount = total - activeDescriptors.Length;
 
-        string scriptCoverageText = $"⚠️ 切片覆盖 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto)";
+        string scriptCoverageText = $"✅ M8 脚本闭环 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto; {inactiveCount} 条 M9-Deferred)";
 
         var sb = new StringBuilder(32 * 1024);
         void Line(string text = "")

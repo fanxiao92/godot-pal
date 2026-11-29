@@ -884,4 +884,11 @@ public sealed class BattleEquipmentStateTests
           """);
         return new(events.Load(), TriggerScriptSessionTests.Language(), content, random);
     }
+
+    [Fact]
+    public void BattleEquipmentObject_constructor_rejects_non_six_role_effect_rows()
+    {
+        var ex = Assert.Throws<ArgumentException>(() => new BattleEquipmentObject(1, []));
+        Assert.Contains("6 role effect rows", ex.Message, StringComparison.Ordinal);
+    }
 }

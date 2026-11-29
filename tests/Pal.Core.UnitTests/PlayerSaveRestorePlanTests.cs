@@ -288,12 +288,12 @@ public sealed class PlayerSaveRestorePlanTests
     /// an independently hand-picked literal; none is derived from the plan under test.</summary>
     private sealed class RestoreFixture
     {
-        public PlayerSaveV1 Save { get; }
+        public PlayerSaveV2 Save { get; }
         public PlayerSaveRestoreContent Content { get; }
 
         public RestoreFixture()
         {
-            Save = new PlayerSaveV1(PlayerSaveContract.CurrentVersion, saveSlot: 4, savedTimes: 12,
+            Save = new PlayerSaveV2(PlayerSaveContract.CurrentVersion, saveSlot: 4, savedTimes: 12,
                 "story/scene77@sha256:11aa22bb",
                 new PlayerSaveRole[]
                 {
@@ -320,7 +320,10 @@ public sealed class PlayerSaveRestorePlanTests
                 3210987654u,
                 new PlayerSaveWorld(77, new PlayerSaveLeader(10, 20, 2, 0, 1),
                     Array.Empty<PlayerSaveObject>(), Array.Empty<PlayerSaveSceneScript>(),
-                    Array.Empty<PlayerSaveObjectScript>(), 3, null));
+                    Array.Empty<PlayerSaveObjectScript>(), 3, null,
+                    battleMusic: 0, collectValue: 0, screenWave: 0, chaseRange: 1,
+                    chaseSpeedChangeCycles: 0, nightPalette: false, followers: Array.Empty<int>(),
+                    trail: Enumerable.Repeat(new PlayerSaveTrailSlot(0, 0, 0), 5).ToArray()));
             Content = new PlayerSaveRestoreContent(
                 new Dictionary<int, BattleEquipmentObject>
                 {

@@ -1,3 +1,4 @@
+using Pal.Core.Battle;
 using Pal.Core.State;
 using Pal.Core.Exploration;
 using Pal.Core.Dialogue;
@@ -11,6 +12,7 @@ public sealed class DynamicEventObject(SceneObject initial)
     public int Id { get; } = initial.Id;
     public int X { get; internal set; } = initial.X;
     public int Y { get; internal set; } = initial.Y;
+    public int Layer { get; internal set; } = initial.Layer;
     public int Direction { get; internal set; } = initial.Direction;
     public int CurrentFrame { get; internal set; } = initial.CurrentFrame;
     public int State { get; internal set; } = initial.State;
@@ -25,6 +27,7 @@ public sealed class DynamicEventObject(SceneObject initial)
     // counter; the trigger gate pre-increments while below the limit and resets on fall-through.
     // Owned by the event object (the reference's pEvtObj field) and therefore per caller.
     public int TriggerIdleCount { get; internal set; }
+    public SceneSprite? Sprite { get; internal set; } = initial.Sprite;
     internal SceneObject Initial { get; } = initial;
 }
 
@@ -36,16 +39,92 @@ public sealed record DynamicEventTriggerRequest(Guid Id, string FileId, string E
 /// subset). It owns the exploration session; the host never mutates objects directly.</summary>
 public sealed class DynamicEventWorld
 {
-    private readonly IReadOnlyList<DynamicEventObject> objects;
-    public IReadOnlyList<DynamicEventObject> Objects => objects;
-    public int SceneId { get; }
+    private const int MaxScenes = 300;
+    private static readonly string[] HiddenExperienceKeys =
+        ["health", "magic", "attack", "magicPower", "defense", "dexterity", "flee"];
+
+    private readonly IReadOnlyList<DynamicEventObject> allObjects;
+    private readonly Dictionary<int, DynamicEventObject> objectById;
+    private IReadOnlyList<DynamicEventObject> activeObjects;
+    private readonly Dictionary<int, DynamicSceneEntry> scenes = new();
     private readonly Dictionary<int, System.Tuple<int, int>> sceneScripts = new();
     private readonly Dictionary<(int ObjectId, int SlotIndex), int> objectScripts = new();
+    private readonly PartyTrailSlot[] partyTrail = new PartyTrailSlot[5];
+    private readonly Dictionary<int, int> playerSpriteNumbers = new();
+    private readonly List<TriggerSoundRequest> soundRequests = new();
+    private readonly List<TriggerMagicCastAnimationRequest> magicCastAnimationRequests = new();
+    private readonly bool isCampaignWorld;
+
+    /// <summary>Event objects belonging to the currently active scene (in legacy single-scene mode, all objects).</summary>
+    public IReadOnlyList<DynamicEventObject> Objects => activeObjects;
+    /// <summary>Global campaign EVENTOBJECT pool across all scenes (1-based IDs).</summary>
+    public IReadOnlyList<DynamicEventObject> AllObjects => allObjects;
+    /// <summary>All campaign SCENE rows keyed by 1-based SceneId.</summary>
+    public IReadOnlyDictionary<int, DynamicSceneEntry> Scenes =>
+        new System.Collections.ObjectModel.ReadOnlyDictionary<int, DynamicSceneEntry>(scenes);
+    /// <summary>Currently loaded 1-based scene ID.</summary>
+    public int SceneId { get; internal set; }
+    /// <summary>Effective scene ID including an uncommitted PendingSceneChange (mirrors gpGlobals->wNumScene).</summary>
+    public int EffectiveSceneId => PendingSceneChange?.TargetSceneId ?? SceneId;
+    /// <summary>Currently loaded scene row, if present in Scenes.</summary>
+    public DynamicSceneEntry? CurrentScene => scenes.TryGetValue(SceneId, out var entry) ? entry : null;
     public StaticLeader Leader { get; internal set; }
+    /// <summary>gpGlobals->partyoffset (default 160, 112).</summary>
+    public int PartyOffsetX { get; internal set; } = 160;
+    public int PartyOffsetY { get; internal set; } = 112;
+    /// <summary>gpGlobals->viewport derived from Leader - PartyOffset.</summary>
+    public int ViewportX => Leader.X - PartyOffsetX;
+    public int ViewportY => Leader.Y - PartyOffsetY;
+    /// <summary>gpGlobals->rgTrail[5] party movement trail.</summary>
+    public IReadOnlyList<PartyTrailSlot> PartyTrail => Array.AsReadOnly(partyTrail);
     /// <summary>script.c 0x0075 party roles (role+1 words); retained after the event.</summary>
     public IReadOnlyList<int> PartyRoles { get; internal set; } = [0];
+    /// <summary>script.c 0x0098 followers (0..2 MGO sprite IDs).</summary>
+    public IReadOnlyList<int> Followers { get; internal set; } = [];
     /// <summary>script.c 0x004A wNumBattleField word; 0 until a verb writes it.</summary>
     public int Battlefield { get; internal set; }
+    /// <summary>script.c 0x0045 wNumBattleMusic word (M8-ObservableStub state pass-through).</summary>
+    public int BattleMusic { get; internal set; }
+    /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
+    public int CollectValue { get; set; }
+    /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
+    public bool AutoBattle { get; set; }
+    /// <summary>global.h wScreenWave (default 0).</summary>
+    public int ScreenWave { get; internal set; }
+    /// <summary>global.h sWaveProgression (transient runtime phase; never persisted, zeroed on load).</summary>
+    public int ScreenWaveProgression { get; internal set; }
+    /// <summary>global.h fNightPalette (default false).</summary>
+    public bool NightPalette { get; internal set; }
+    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x0093&gt;=0).</summary>
+    public bool NeedToFadeIn { get; internal set; }
+    /// <summary>global.h wChaseRange (default 1; 0 paused, 3 sped up).</summary>
+    public int ChaseRange { get; internal set; } = 1;
+    /// <summary>global.h wChasespeedChangeCycles countdown (resets ChaseRange to 1 on reaching 0).</summary>
+    public int ChaseSpeedChangeCycles { get; internal set; }
+    /// <summary>global.h dwFrameNum incremented per PAL_GameUpdate tick (used by 0x0011/0x007C parity gate).</summary>
+    public uint FrameNumber { get; internal set; }
+    /// <summary>script.c 0x0065 roleId -> MGO sprite number overrides.</summary>
+    public IReadOnlyDictionary<int, int> PlayerSpriteNumbers =>
+        new System.Collections.ObjectModel.ReadOnlyDictionary<int, int>(playerSpriteNumbers);
+    /// <summary>True after 0x0065 (reload!=0) or 0x0098 (followers>0) requests a host player-sprite reload.</summary>
+    public bool PendingPlayerSpriteReload { get; internal set; }
+    /// <summary>Two-phase scene change armed by 0x0059; committed via CommitSceneChange.</summary>
+    public PendingSceneChangeRequest? PendingSceneChange { get; internal set; }
+    /// <summary>Two-phase current-scene hot map reload armed by 0x0099(0xFFFF, mapNum); committed via CommitMapReload.</summary>
+    public PendingMapReloadRequest? PendingMapReload { get; internal set; }
+    /// <summary>Active scene rules for obstacle queries (0x0084 / 0x004C).</summary>
+    public StaticSceneRules? ActiveRules { get; internal set; }
+    /// <summary>Observable stub requests emitted by 0x0047 playSound.</summary>
+    public IReadOnlyList<TriggerSoundRequest> SoundRequests => soundRequests.AsReadOnly();
+    /// <summary>Last observable stub request emitted by 0x0077 stopMusic.</summary>
+    public TriggerStopMusicRequest? LastStopMusicRequest { get; internal set; }
+    /// <summary>Last observable stub request emitted by 0x00A3 playCdMusic.</summary>
+    public TriggerCdMusicRequest? LastCdMusicRequest { get; internal set; }
+    /// <summary>Observable stub requests emitted by 0x0092 showMagicCastAnimation.</summary>
+    public IReadOnlyList<TriggerMagicCastAnimationRequest> MagicCastAnimationRequests => magicCastAnimationRequests.AsReadOnly();
+    /// <summary>play.c gpGlobals->fEnteringScene: when set during Touch/Auto/onEnter, the
+    /// current PAL_GameUpdate tick short-circuits immediately without running remaining objects.</summary>
+    public bool EnteringScene { get; set; }
     /// <summary>Party role HP/MP words changed by script.c 0x001D/0x0022. Entries exist only
     /// for roles the host initialized from its own pre-battle profile.</summary>
     public IReadOnlyDictionary<int, DynamicRoleVitals> PartyVitals => new System.Collections.ObjectModel.ReadOnlyDictionary<int, DynamicRoleVitals>(partyVitals);
@@ -64,17 +143,44 @@ public sealed class DynamicEventWorld
 
     private DynamicEventWorld(DynamicEventWorld source)
     {
-        objects = Array.AsReadOnly(source.objects.Select(obj => new DynamicEventObject(obj.Initial)
+        isCampaignWorld = source.isCampaignWorld;
+        allObjects = Array.AsReadOnly(source.allObjects.Select(obj => new DynamicEventObject(obj.Initial)
         {
-            X = obj.X, Y = obj.Y, Direction = obj.Direction, CurrentFrame = obj.CurrentFrame,
+            X = obj.X, Y = obj.Y, Layer = obj.Layer, Direction = obj.Direction, CurrentFrame = obj.CurrentFrame,
             State = obj.State, VanishTime = obj.VanishTime, TriggerMode = obj.TriggerMode,
             TriggerEntry = obj.TriggerEntry, AutoEntry = obj.AutoEntry, AutoIdleCount = obj.AutoIdleCount,
             TriggerIdleCount = obj.TriggerIdleCount
         }).ToArray());
+        objectById = allObjects.ToDictionary(o => o.Id);
+        foreach (var (sceneId, entry) in source.scenes) scenes.Add(sceneId, entry.Clone());
         SceneId = source.SceneId;
+        activeObjects = ResolveActiveObjects();
         Leader = source.Leader;
+        PartyOffsetX = source.PartyOffsetX;
+        PartyOffsetY = source.PartyOffsetY;
+        Array.Copy(source.partyTrail, partyTrail, partyTrail.Length);
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
+        Followers = Array.AsReadOnly(source.Followers.ToArray());
         Battlefield = source.Battlefield;
+        BattleMusic = source.BattleMusic;
+        CollectValue = source.CollectValue;
+        ScreenWave = source.ScreenWave;
+        ScreenWaveProgression = source.ScreenWaveProgression;
+        NightPalette = source.NightPalette;
+        NeedToFadeIn = source.NeedToFadeIn;
+        ChaseRange = source.ChaseRange;
+        ChaseSpeedChangeCycles = source.ChaseSpeedChangeCycles;
+        FrameNumber = source.FrameNumber;
+        EnteringScene = source.EnteringScene;
+        PendingPlayerSpriteReload = source.PendingPlayerSpriteReload;
+        PendingSceneChange = source.PendingSceneChange;
+        PendingMapReload = source.PendingMapReload;
+        ActiveRules = source.ActiveRules;
+        foreach (var (roleId, spriteNum) in source.playerSpriteNumbers) playerSpriteNumbers.Add(roleId, spriteNum);
+        soundRequests.AddRange(source.soundRequests);
+        LastStopMusicRequest = source.LastStopMusicRequest;
+        LastCdMusicRequest = source.LastCdMusicRequest;
+        magicCastAnimationRequests.AddRange(source.magicCastAnimationRequests);
         foreach (var (sceneId, scripts) in source.sceneScripts) sceneScripts.Add(sceneId, scripts);
         foreach (var (slot, entry) in source.objectScripts) objectScripts.Add(slot, entry);
         if (source.RoleLiveState is { } owner)
@@ -89,6 +195,648 @@ public sealed class DynamicEventWorld
                 partyVitals.Add(roleId, new DynamicRoleVitals(vitals.Hp, vitals.MaxHp, vitals.Mp, vitals.MaxMp));
         }
     }
+
+    /// <summary>Normal New Game factory (global.c PAL_LoadDefaultGame + PAL_InitGameData):
+    /// wNumScene=1, fEnteringScene=true, partyoffset=(160,112), viewport=(0,0), wPartyDirection=0,
+    /// wLayer=0, wChaseRange=1, rgTrail[5]/followers zero, 8-track exp .Level synced.</summary>
+    public static NewGameWorldBundle CreateNewGame(CampaignWorldDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        if (definition.Scenes.Count == 0 || !definition.Scenes.Any(s => s.SceneId == 1))
+            throw new InvalidDataException("Campaign world definition requires scene 1.");
+        if (definition.InitialRoles.Count == 0)
+            throw new InvalidDataException("Campaign world definition requires at least one role.");
+
+        var syncedRoles = definition.InitialRoles.Select(role =>
+        {
+            var syncedExp = new BattleExperienceSnapshot(0, role.Level, 0);
+            var hidden = new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal);
+            foreach (string key in HiddenExperienceKeys)
+                hidden[key] = syncedExp;
+            return role with
+            {
+                PrimaryExperience = syncedExp,
+                HiddenExperience = new System.Collections.ObjectModel.ReadOnlyDictionary<string, BattleExperienceSnapshot>(hidden),
+                Statuses = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+            };
+        }).ToArray();
+
+        var roleLiveState = new RoleLiveState(syncedRoles);
+        var cash = new CashLiveState(0);
+        var inventory = new InventoryLiveState([]);
+        var leader = new StaticLeader(X: 160, Y: 112, Direction: 0, Layer: 0, StepPhase: 0, WalkFramesWord: 3, Sprite: definition.LeaderSprite);
+        var world = new DynamicEventWorld(definition.Scenes, definition.AllObjects, leader, initialSceneId: 1,
+            roleLiveState, definition.MinimalRules, definition.PlayerSpriteNumbers)
+        {
+            EnteringScene = true,
+            PartyOffsetX = 160,
+            PartyOffsetY = 112,
+            ChaseRange = 1,
+            ChaseSpeedChangeCycles = 0,
+            BattleMusic = 0,
+            Battlefield = 0,
+            CollectValue = 0,
+            ScreenWave = 0,
+            ScreenWaveProgression = 0,
+            NightPalette = false,
+            NeedToFadeIn = false
+        };
+        return new NewGameWorldBundle(world, roleLiveState, cash, inventory);
+    }
+
+    private DynamicEventWorld(
+        IReadOnlyList<CampaignSceneDefinition> campaignScenes,
+        IReadOnlyList<SceneObject> campaignObjects,
+        StaticLeader leader,
+        int initialSceneId,
+        RoleLiveState roleLiveState,
+        StaticSceneRules? initialRules,
+        IReadOnlyDictionary<int, int>? initialPlayerSprites)
+    {
+        isCampaignWorld = true;
+        allObjects = Array.AsReadOnly(campaignObjects.Select(o => new DynamicEventObject(o)).ToArray());
+        objectById = allObjects.ToDictionary(o => o.Id);
+        foreach (var scene in campaignScenes)
+        {
+            if (scene.SceneId is < 1 or > MaxScenes || scenes.ContainsKey(scene.SceneId))
+                throw new InvalidDataException($"Invalid or duplicate campaign SceneId {scene.SceneId}.");
+            scenes.Add(scene.SceneId, new DynamicSceneEntry(
+                scene.SceneId, scene.MapId, scene.OnEnter, scene.OnTeleport,
+                scene.EventObjectStartIndex, scene.EventObjectEndIndex));
+            sceneScripts[scene.SceneId] = System.Tuple.Create(scene.OnEnter, scene.OnTeleport);
+        }
+        SceneId = initialSceneId;
+        Leader = leader;
+        ActiveRules = initialRules;
+        RoleLiveState = roleLiveState;
+        foreach (int roleId in roleLiveState.Roles.Keys)
+            partyVitals.Add(roleId, new DynamicRoleVitals(roleLiveState, roleId));
+        if (initialPlayerSprites is not null)
+            foreach (var (roleId, spriteNum) in initialPlayerSprites)
+                playerSpriteNumbers[roleId] = spriteNum;
+        activeObjects = ResolveActiveObjects();
+    }
+
+    /// <summary>Internal campaign-world restore factory used by PlayerSaveWorldRestorePlan:
+    /// seeds the full multi-scene static baseline before sparse-delta and script overlays.</summary>
+    internal static DynamicEventWorld ForCampaignRestore(
+        IReadOnlyList<CampaignSceneDefinition> campaignScenes,
+        IReadOnlyList<SceneObject> campaignObjects,
+        StaticLeader leader,
+        int sceneId,
+        RoleLiveState roleLiveState,
+        IReadOnlyList<int> partyRoleIds,
+        StaticSceneRules activeRules,
+        IReadOnlyDictionary<int, int>? playerSpriteNumbers = null) =>
+        new(campaignScenes, campaignObjects, leader, sceneId, roleLiveState, activeRules, playerSpriteNumbers)
+        {
+            PartyRoles = Array.AsReadOnly(partyRoleIds.ToArray()),
+            EnteringScene = false,
+            ScreenWaveProgression = 0,
+        };
+
+    /// <summary>Exact restore write for a scene row's mapId/onEnter/onTeleport (no 0x006D zero-keep).</summary>
+    internal void RestoreSceneRow(int sceneId, int mapId, int onEnter, int onTeleport)
+    {
+        if (sceneId == 0) return;
+        sceneScripts[sceneId] = System.Tuple.Create(onEnter, onTeleport);
+        if (scenes.TryGetValue(sceneId, out var entry))
+        {
+            entry.MapId = mapId;
+            entry.OnEnter = onEnter;
+            entry.OnTeleport = onTeleport;
+        }
+    }
+
+    /// <summary>Exact restore write for gpGlobals->rgTrail[5].</summary>
+    internal void RestorePartyTrail(IReadOnlyList<PartyTrailSlot> trail)
+    {
+        if (trail.Count != partyTrail.Length)
+            throw new InvalidDataException($"Party trail requires exactly {partyTrail.Length} slots.");
+        for (int i = 0; i < partyTrail.Length; i++)
+            partyTrail[i] = trail[i];
+    }
+
+    private IReadOnlyList<DynamicEventObject> ResolveActiveObjects()
+    {
+        if (!isCampaignWorld) return allObjects;
+        if (!scenes.TryGetValue(SceneId, out var scene)) return [];
+        return Array.AsReadOnly(allObjects
+            .Where(o => o.Id > scene.EventObjectStartIndex && o.Id <= scene.EventObjectEndIndex)
+            .ToArray());
+    }
+
+    /// <summary>True when eventObjectId belongs to the currently active scene's object window.</summary>
+    public bool IsObjectInCurrentScene(int eventObjectId)
+    {
+        if (eventObjectId <= 0) return false;
+        if (!isCampaignWorld) return objectById.ContainsKey(eventObjectId);
+        return scenes.TryGetValue(SceneId, out var scene)
+            && eventObjectId > scene.EventObjectStartIndex
+            && eventObjectId <= scene.EventObjectEndIndex
+            && objectById.ContainsKey(eventObjectId);
+    }
+
+    /// <summary>script.c 0x0059: arm a two-phase scene change (1..300 and != current SceneId).</summary>
+    public bool RequestSceneChange(int targetSceneId)
+    {
+        if (targetSceneId is < 1 or > MaxScenes || targetSceneId == EffectiveSceneId)
+            return false;
+        int mapId = scenes.TryGetValue(targetSceneId, out var entry) ? entry.MapId : 0;
+        int onEnter = entry?.OnEnter ?? (sceneScripts.TryGetValue(targetSceneId, out var s) ? s.Item1 : 0);
+        int onTeleport = entry?.OnTeleport ?? (sceneScripts.TryGetValue(targetSceneId, out var s2) ? s2.Item2 : 0);
+        PendingSceneChange = new PendingSceneChangeRequest(targetSceneId, mapId, onEnter, onTeleport);
+        EnteringScene = true;
+        Leader = Leader with { Layer = 0 };
+        WorldChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Host receipt for PendingSceneChange: switches SceneId, refreshes active object slice &amp;
+    /// ActiveRules, attaches on-demand scene sprites (clearing unloaded scene sprites), and keeps
+    /// EnteringScene=true so the next tick runs the new scene's onEnter.</summary>
+    public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
+    {
+        ArgumentNullException.ThrowIfNull(newSceneRules);
+        if (PendingSceneChange is not { } pending) return false;
+        if (activeSceneSprites is not null)
+        {
+            foreach (var obj in activeObjects)
+                obj.Sprite = null;
+        }
+        SceneId = pending.TargetSceneId;
+        PendingSceneChange = null;
+        PendingMapReload = null;
+        ActiveRules = newSceneRules;
+        activeObjects = ResolveActiveObjects();
+        if (activeSceneSprites is not null)
+            AttachActiveSceneSprites(activeSceneSprites);
+        EnteringScene = true;
+        WorldChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Binds on-demand loaded SceneSprite metadata to active scene objects.</summary>
+    public void AttachActiveSceneSprites(IReadOnlyDictionary<int, SceneSprite> activeSceneSprites)
+    {
+        ArgumentNullException.ThrowIfNull(activeSceneSprites);
+        foreach (var obj in activeObjects)
+        {
+            int spriteNum = obj.Initial.SpriteNumber;
+            obj.Sprite = spriteNum != 0 && activeSceneSprites.TryGetValue(spriteNum, out var sprite) ? sprite : null;
+        }
+    }
+
+    /// <summary>script.c 0x0099: change wMapNum for 1-based sceneId, or 0xFFFF for current-scene hot reload.</summary>
+    public void ChangeSceneMap(int sceneId, int mapNum)
+    {
+        if (sceneId == 0xFFFF)
+        {
+            int target = EffectiveSceneId;
+            if (scenes.TryGetValue(target, out var current)) current.MapId = mapNum;
+            PendingMapReload = new PendingMapReloadRequest(target, mapNum);
+            WorldChanged?.Invoke();
+        }
+        else if (sceneId > 0 && scenes.TryGetValue(sceneId, out var remote))
+        {
+            remote.MapId = mapNum;
+            WorldChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Host receipt for PendingMapReload (0x0099 current-scene hot map reload).</summary>
+    public bool CommitMapReload(StaticSceneRules newMapRules)
+    {
+        ArgumentNullException.ThrowIfNull(newMapRules);
+        if (PendingMapReload is null) return false;
+        PendingMapReload = null;
+        ActiveRules = newMapRules;
+        WorldChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Host receipt for PendingPlayerSpriteReload (0x0065 / 0x0098).</summary>
+    public bool AcknowledgePlayerSpriteReload()
+    {
+        if (!PendingPlayerSpriteReload) return false;
+        PendingPlayerSpriteReload = false;
+        return true;
+    }
+
+    /// <summary>Drains observable 0x0047 sound requests accumulated since the last call.</summary>
+    public IReadOnlyList<TriggerSoundRequest> ConsumeSoundRequests()
+    {
+        var copy = soundRequests.ToArray();
+        soundRequests.Clear();
+        return Array.AsReadOnly(copy);
+    }
+
+    /// <summary>Drains observable 0x0092 magic cast animation requests accumulated since the last call.</summary>
+    public IReadOnlyList<TriggerMagicCastAnimationRequest> ConsumeMagicCastAnimationRequests()
+    {
+        var copy = magicCastAnimationRequests.ToArray();
+        magicCastAnimationRequests.Clear();
+        return Array.AsReadOnly(copy);
+    }
+
+    internal int GetSceneOnEnter(int sceneId) =>
+        scenes.TryGetValue(sceneId, out var entry) ? entry.OnEnter
+            : sceneScripts.TryGetValue(sceneId, out var pair) ? pair.Item1 : 0;
+
+    internal int GetSceneOnTeleport(int sceneId) =>
+        scenes.TryGetValue(sceneId, out var entry) ? entry.OnTeleport
+            : sceneScripts.TryGetValue(sceneId, out var pair) ? pair.Item2 : 0;
+
+    internal void SetSceneOnEnter(int sceneId, int onEnter)
+    {
+        if (scenes.TryGetValue(sceneId, out var entry)) entry.OnEnter = onEnter;
+        int onTeleport = GetSceneOnTeleport(sceneId);
+        sceneScripts[sceneId] = System.Tuple.Create(onEnter, onTeleport);
+    }
+
+    internal void TickChaseSpeedCycles()
+    {
+        if (ChaseSpeedChangeCycles > 0 && --ChaseSpeedChangeCycles == 0)
+            ChaseRange = 1;
+    }
+
+    internal void AdvanceFrameNumber() => FrameNumber = unchecked(FrameNumber + 1);
+
+    /// <summary>Advances one parked movement request (0x0010/0x0011/0x007C/0x0082/0x0070/0x007A/0x007B/0x003F/0x0044/0x0097).</summary>
+    internal bool StepMovementRequest(TriggerMovementRequest movement)
+    {
+        switch (movement.Kind)
+        {
+            case TriggerMovementKind.PartyWalk:
+            {
+                bool arrived = StepPartyWalkTowards(movement.TargetX, movement.TargetY, movement.Speed);
+                TickChaseSpeedCycles();
+                AdvanceFrameNumber();
+                return arrived;
+            }
+            case TriggerMovementKind.RideEventObject:
+            {
+                bool arrived = StepPartyRideTowards(movement.ObjectId, movement.TargetX, movement.TargetY, movement.Speed);
+                TickChaseSpeedCycles();
+                AdvanceFrameNumber();
+                return arrived;
+            }
+            default:
+            {
+                bool arrived;
+                if (!movement.UseFrameParity || (((movement.ObjectId & 1) ^ ((int)FrameNumber & 1)) != 0))
+                    arrived = WalkTowards(movement.ObjectId, movement.TargetX, movement.TargetY, movement.Speed);
+                else
+                    arrived = false;
+                if (movement.UseFrameParity) AdvanceFrameNumber();
+                return arrived;
+            }
+        }
+    }
+
+    internal bool CanStepWithFrameParity(int objectId) => ((objectId & 1) ^ ((int)FrameNumber & 1)) != 0;
+
+    internal void ShiftPartyTrail(int x, int y, int direction)
+    {
+        for (int i = 3; i >= 0; i--)
+            partyTrail[i + 1] = partyTrail[i];
+        partyTrail[0] = new PartyTrailSlot(x, y, direction);
+    }
+
+    /// <summary>script.c PAL_PartyWalkTo one tick (0x0070/0x007A/0x007B).</summary>
+    internal bool StepPartyWalkTowards(int targetX, int targetY, int speed)
+    {
+        int xOffset = targetX - Leader.X;
+        int yOffset = targetY - Leader.Y;
+        if (xOffset == 0 && yOffset == 0)
+        {
+            Leader = Leader with { StepPhase = 0 };
+            WorldChanged?.Invoke();
+            return true;
+        }
+        ShiftPartyTrail(Leader.X, Leader.Y, Leader.Direction);
+        int dir = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
+        int dx = Math.Abs(xOffset) <= speed * 2 ? xOffset : speed * (xOffset < 0 ? -2 : 2);
+        int dy = Math.Abs(yOffset) <= speed ? yOffset : speed * (yOffset < 0 ? -1 : 1);
+        int nextX = unchecked((short)(Leader.X + dx));
+        int nextY = unchecked((short)(Leader.Y + dy));
+        bool arrived = nextX == targetX && nextY == targetY;
+        Leader = Leader with
+        {
+            X = (short)nextX,
+            Y = (short)nextY,
+            Direction = dir,
+            StepPhase = arrived ? 0 : (Leader.StepPhase + 1) % 4
+        };
+        WorldChanged?.Invoke();
+        return arrived;
+    }
+
+    /// <summary>script.c PAL_PartyRideEventObject one tick (0x003F/0x0044/0x0097).</summary>
+    internal bool StepPartyRideTowards(int objectId, int targetX, int targetY, int speed)
+    {
+        var obj = Require(objectId, null);
+        int xOffset = targetX - Leader.X;
+        int yOffset = targetY - Leader.Y;
+        if (xOffset == 0 && yOffset == 0) return true;
+        int dir = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
+        int dx = Math.Abs(xOffset) > speed * 2 ? speed * (xOffset < 0 ? -2 : 2) : xOffset;
+        int dy = Math.Abs(yOffset) > speed ? speed * (yOffset < 0 ? -1 : 1) : yOffset;
+        int nextX = unchecked((short)(Leader.X + dx));
+        int nextY = unchecked((short)(Leader.Y + dy));
+        ShiftPartyTrail(nextX, nextY, dir);
+        Leader = Leader with { X = (short)nextX, Y = (short)nextY, Direction = dir };
+        obj.X = unchecked((ushort)(obj.X + dx));
+        obj.Y = unchecked((ushort)(obj.Y + dy));
+        WorldChanged?.Invoke();
+        return nextX == targetX && nextY == targetY;
+    }
+
+    /// <summary>script.c 0x0012: pCurrent x/y = offset + party position (unsigned WORD wrap).</summary>
+    internal void SetObjectPositionRelativeToParty(int objectId, int xOffset, int yOffset, TriggerPosition position)
+    {
+        var obj = Require(objectId, position);
+        obj.X = unchecked((ushort)(xOffset + Leader.X));
+        obj.Y = unchecked((ushort)(yOffset + Leader.Y));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0016: set pCurrent direction &amp; absolute frame.</summary>
+    internal void SetObjectFacing(int objectId, int direction, int frame, TriggerPosition position)
+    {
+        var obj = Require(objectId, position);
+        obj.Direction = direction;
+        obj.CurrentFrame = frame;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x006C: move pCurrent by signed pixel offsets, then animate one step at speed 0.</summary>
+    internal void WalkNpcStep(int objectId, int xOffset, int yOffset, TriggerPosition position)
+    {
+        var obj = Require(objectId, position);
+        obj.X = unchecked((ushort)(obj.X + xOffset));
+        obj.Y = unchecked((ushort)(obj.Y + yOffset));
+        WalkOneStep(objectId, obj.Direction, 0);
+    }
+
+    /// <summary>script.c 0x007D: move pCurrent by signed pixel offsets without animation.</summary>
+    internal void MoveObject(int objectId, int xOffset, int yOffset, TriggerPosition position)
+    {
+        var obj = Require(objectId, position);
+        obj.X = unchecked((ushort)(obj.X + xOffset));
+        obj.Y = unchecked((ushort)(obj.Y + yOffset));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x007E: set pCurrent signed layer.</summary>
+    internal void SetObjectLayer(int objectId, int layer, TriggerPosition position)
+    {
+        Require(objectId, position).Layer = layer;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0087: animate pCurrent by one step at speed 0.</summary>
+    internal void AnimateObject(int objectId)
+    {
+        if (objectId <= 0 || Find(objectId) is not { } obj) return;
+        WalkOneStep(objectId, obj.Direction, 0);
+    }
+
+    /// <summary>script.c 0x006F: if pCurrent.State == state, set caller.State = state.</summary>
+    internal void SyncState(int callerId, int targetObjectId, int state, TriggerPosition position)
+    {
+        var target = Require(targetObjectId, position);
+        if (target.State == state)
+        {
+            Require(callerId, position).State = state;
+            WorldChanged?.Invoke();
+        }
+    }
+
+    /// <summary>script.c 0x004B: pEvtObj->sVanishTime = -15.</summary>
+    internal void NullifyObject(int callerId, TriggerPosition position)
+    {
+        Require(callerId, position).VanishTime = -15;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0084: place used item object 1 step in front of party unless out of scene or blocked.</summary>
+    internal bool TryPlaceUsedItem(int eventObjectId, int state, TriggerPosition position)
+    {
+        if (!IsObjectInCurrentScene(eventObjectId)) return false;
+        int x = Leader.X + (Leader.Direction is 0 or 1 ? -16 : 16);
+        int y = Leader.Y + (Leader.Direction is 1 or 2 ? -8 : 8);
+        if (ActiveRules is not null && ActiveRules.IsBlocked(x, y, checkRange: false, checkObjects: false))
+            return false;
+        var obj = Require(eventObjectId, position);
+        obj.X = unchecked((ushort)x);
+        obj.Y = unchecked((ushort)y);
+        obj.State = state;
+        WorldChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>script.c 0x006E: shift trail, move viewport/leader by signed offsets, set layer = layerUnits*8.</summary>
+    internal void MoveParty(int xOffset, int yOffset, int layerUnits)
+    {
+        ShiftPartyTrail(Leader.X, Leader.Y, Leader.Direction);
+        Leader = Leader with
+        {
+            X = unchecked((short)(Leader.X + xOffset)),
+            Y = unchecked((short)(Leader.Y + yOffset)),
+            Layer = unchecked((ushort)(layerUnits * 8)),
+            StepPhase = xOffset != 0 || yOffset != 0 ? (Leader.StepPhase + 1) % 4 : Leader.StepPhase
+        };
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x00A1: gather party &amp; all 5 trail slots onto leader position.</summary>
+    internal void GatherParty()
+    {
+        var slot = new PartyTrailSlot(Leader.X, Leader.Y, Leader.Direction);
+        for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = slot;
+        Leader = Leader with { StepPhase = 0 };
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x007F: move viewport (reset on 0/0, snap on frames==0xFFFF, else scroll).</summary>
+    internal int? MoveViewport(int xOffset, int yOffset, int frames)
+    {
+        if (xOffset == 0 && yOffset == 0)
+        {
+            PartyOffsetX = 160;
+            PartyOffsetY = 112;
+            WorldChanged?.Invoke();
+            return frames == 0xFFFF ? null : 0;
+        }
+        if (frames == 0xFFFF)
+        {
+            int newVpX = unchecked((ushort)xOffset) * 32 - 160;
+            int newVpY = unchecked((ushort)yOffset) * 16 - 112;
+            PartyOffsetX = Leader.X - newVpX;
+            PartyOffsetY = Leader.Y - newVpY;
+            WorldChanged?.Invoke();
+            return null;
+        }
+        int steps = Math.Max(1, (int)(short)frames);
+        PartyOffsetX -= xOffset * steps;
+        PartyOffsetY -= yOffset * steps;
+        WorldChanged?.Invoke();
+        return steps;
+    }
+
+    /// <summary>script.c 0x0098: set 0..2 party follower MGO sprite IDs.</summary>
+    internal void SetFollowers(int spriteNum0, int spriteNum1)
+    {
+        if (spriteNum0 == 0 && spriteNum1 == 0)
+        {
+            Followers = [];
+        }
+        else if (spriteNum1 > 0)
+        {
+            Followers = Array.AsReadOnly([spriteNum0, spriteNum1]);
+            PendingPlayerSpriteReload = true;
+        }
+        else
+        {
+            Followers = Array.AsReadOnly([spriteNum0]);
+            PendingPlayerSpriteReload = true;
+        }
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0062/0x0063: set wChasespeedChangeCycles and wChaseRange (0 or 3).</summary>
+    internal void SetChaseSpeedChange(int cycles, int chaseRange)
+    {
+        ChaseSpeedChangeCycles = cycles;
+        ChaseRange = chaseRange;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0065: set player role MGO sprite number and optional reload flag.</summary>
+    internal void SetPlayerSprite(int playerRole, int spriteNum, bool reload)
+    {
+        playerSpriteNumbers[playerRole] = spriteNum;
+        if (reload) PendingPlayerSpriteReload = true;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x004C PAL_MonsterChasePlayer.</summary>
+    internal void ChasePlayer(int callerId, int chaseRangeWord, int speedWord, bool floating, IBattleRandom? random)
+    {
+        var obj = Require(callerId, null);
+        int range = chaseRangeWord == 0 ? 8 : chaseRangeWord;
+        int speed = speedWord == 0 ? 4 : speedWord;
+        int monsterSpeed = 0;
+
+        if (ChaseRange != 0)
+        {
+            int dx = Leader.X - obj.X;
+            int dy = Leader.Y - obj.Y;
+            if (dx == 0) dx = (random?.NextInclusive(0, 1) ?? 0) != 0 ? -1 : 1;
+            if (dy == 0) dy = (random?.NextInclusive(0, 1) ?? 0) != 0 ? -1 : 1;
+
+            // Snap center computation (script.c:356-388)
+            int prevX = obj.X, prevY = obj.Y;
+            int remX = prevX % 32, remY = prevY % 16;
+            int tx = prevX / 32, ty = prevY / 16, tl = 0;
+            if (remX + remY * 2 >= 16)
+            {
+                if (remX + remY * 2 >= 48) { tx++; ty++; }
+                else if (32 - remX + remY * 2 < 16) tx++;
+                else if (32 - remX + remY * 2 < 48) tl = 1;
+                else ty++;
+            }
+            int snappedX = tx * 32 + tl * 16;
+            int snappedY = ty * 16 + tl * 8;
+
+            if (Math.Abs(dx) + Math.Abs(dy) * 2 < range * 32 * ChaseRange)
+            {
+                obj.Direction = dx < 0 ? (dy < 0 ? 1 : 0) : (dy < 0 ? 2 : 3);
+                int probeX = obj.X + (dx != 0 ? Math.Sign(dx) * 16 : 0);
+                int probeY = obj.Y + (dy != 0 ? Math.Sign(dy) * 8 : 0);
+
+                if (floating)
+                {
+                    monsterSpeed = speed;
+                }
+                else
+                {
+                    bool blocked = ActiveRules is not null && ActiveRules.IsBlocked(probeX, probeY, checkRange: false, checkObjects: true, (ushort)callerId);
+                    if (!blocked)
+                    {
+                        monsterSpeed = speed;
+                    }
+                    else
+                    {
+                        obj.X = snappedX;
+                        obj.Y = snappedY;
+                    }
+                    int[] nudgeX = [-4, -4, 4, 4];
+                    int[] nudgeY = [2, -2, -2, 2];
+                    for (int l = 0; l < 4; l++)
+                    {
+                        obj.X = unchecked((ushort)(obj.X + nudgeX[l]));
+                        obj.Y = unchecked((ushort)(obj.Y + nudgeY[l]));
+                        if (ActiveRules is not null && ActiveRules.IsBlocked(obj.X, obj.Y, checkRange: false, checkObjects: false))
+                        {
+                            obj.X = snappedX;
+                            obj.Y = snappedY;
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            if ((FrameNumber & 1) != 0)
+                obj.Direction = (obj.Direction + 1) % 4;
+        }
+
+        WalkOneStep(callerId, obj.Direction, monsterSpeed);
+    }
+
+    /// <summary>script.c 0x0081: true when party is facing active eventObjectId within zoneUnits;
+    /// when zoneUnits > 0, sets TriggerMode = 5 + zoneUnits (kTriggerTouchNormal + zoneUnits).</summary>
+    internal bool CheckFacingObject(int eventObjectId, int zoneUnits, TriggerPosition position)
+    {
+        if (!IsObjectInCurrentScene(eventObjectId)) return false;
+        var obj = Require(eventObjectId, position);
+        int x = obj.X + (Leader.Direction is 0 or 1 ? 16 : -16) - Leader.X;
+        int y = obj.Y + (Leader.Direction is 1 or 2 ? 8 : -8) - Leader.Y;
+        if (Math.Abs(x) + Math.Abs(y * 2) < zoneUnits * 32 + 16 && obj.State > 0)
+        {
+            if (zoneUnits > 0)
+            {
+                obj.TriggerMode = 5 + zoneUnits;
+                WorldChanged?.Invoke();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>script.c 0x0083: true when eventObjectId is in current scene and within zoneUnits of caller.</summary>
+    internal bool IsObjectInZone(int callerId, int eventObjectId, int zoneUnits, TriggerPosition position)
+    {
+        if (!IsObjectInCurrentScene(eventObjectId)) return false;
+        var callerObj = Require(callerId, position);
+        var targetObj = Require(eventObjectId, position);
+        int x = callerObj.X - targetObj.X;
+        int y = callerObj.Y - targetObj.Y;
+        return Math.Abs(x) + Math.Abs(y * 2) < zoneUnits * 32 + 16;
+    }
+
+    /// <summary>script.c 0x0094: true when target object's sState equals signed state.</summary>
+    internal bool DoesObjectStateMatch(int objectId, int state, TriggerPosition position) =>
+        Require(objectId, position).State == state;
+
+    /// <summary>M8-ObservableStub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
+    internal void SetBattleMusic(int battleMusicId) => BattleMusic = battleMusicId;
+    internal void RecordSound(TriggerPosition position, int soundId) => soundRequests.Add(new(position, soundId));
+    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds) => LastStopMusicRequest = new(position, fadeSeconds);
+    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId) => LastCdMusicRequest = new(position, track, fallbackMusicId);
+    internal void RecordMagicCastAnimation(TriggerPosition position, int playerOperand) => magicCastAnimationRequests.Add(new(position, playerOperand));
 
     /// <summary>Host update ownership for a world-wired trigger call: advances one parked
     /// scene-wait (0x0009) or walk movement (0x0010) step exactly like the dynamic host's
@@ -112,7 +860,7 @@ public sealed class DynamicEventWorld
             case TriggerScriptPhase.WaitingForMovement:
             {
                 var movement = trigger.PendingMovement!;
-                bool arrived = WalkTowards(movement.ObjectId, movement.TargetX, movement.TargetY, 3);
+                bool arrived = StepMovementRequest(movement);
                 if (arrived) trigger.AcknowledgeMovement(movement.Id, true);
                 return true;
             }
@@ -173,13 +921,18 @@ public sealed class DynamicEventWorld
 
     internal DynamicEventWorld(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport)
     {
-        objects = rules.Objects.Select(o => new DynamicEventObject(o)).ToArray().AsReadOnly();
+        isCampaignWorld = false;
+        allObjects = rules.Objects.Select(o => new DynamicEventObject(o)).ToArray().AsReadOnly();
+        objectById = allObjects.ToDictionary(o => o.Id);
+        activeObjects = allObjects;
         SceneId = sceneId;
+        ActiveRules = rules;
+        scenes[sceneId] = new DynamicSceneEntry(sceneId, rules.MapId, onEnter, onTeleport, 0, allObjects.Count > 0 ? allObjects.Max(o => o.Id) : 0);
         sceneScripts[sceneId] = System.Tuple.Create(onEnter, onTeleport);
         Leader = leader;
     }
 
-    internal DynamicEventObject? Find(int objectId) => objects.FirstOrDefault(o => o.Id == objectId);
+    internal DynamicEventObject? Find(int objectId) => objectById.TryGetValue(objectId, out var obj) ? obj : null;
 
     internal DynamicEventObject Require(int objectId, TriggerPosition? position) =>
         Find(objectId) ?? throw new InvalidDataException($"{position}: event object {objectId} is not in the bound scene.");
@@ -188,7 +941,7 @@ public sealed class DynamicEventWorld
     /// the 3-frame sprite cycling modulo 4.</summary>
     internal void WalkOneStep(int objectId, int direction, int speed)
     {
-        var obj = objects.Single(o => o.Id == objectId);
+        var obj = Require(objectId, null);
         obj.Direction = direction;
         obj.X = unchecked((short)(obj.X + (direction is 0 or 1 ? -2 : 2) * speed));
         obj.Y = unchecked((short)(obj.Y + (direction is 1 or 2 ? -1 : 1) * speed));
@@ -201,7 +954,7 @@ public sealed class DynamicEventWorld
     /// step; returns true only when both words equal the target (arrival resets the frame).</summary>
     internal bool WalkTowards(int objectId, int targetX, int targetY, int speed)
     {
-        var obj = objects.Single(o => o.Id == objectId);
+        var obj = Require(objectId, null);
         int xOffset = targetX - obj.X, yOffset = targetY - obj.Y;
         obj.Direction = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
         if (Math.Abs(xOffset) < speed * 2 || Math.Abs(yOffset) < speed * 2)
@@ -221,7 +974,7 @@ public sealed class DynamicEventWorld
     /// <summary>script.c 0x000F: caller object direction/gesture; 0xFFFF keeps the current word.</summary>
     internal void SetFacing(int objectId, int direction, int frame)
     {
-        var obj = objects.Single(o => o.Id == objectId);
+        var obj = Require(objectId, null);
         if (direction != 0xffff) obj.Direction = direction;
         if (frame != 0xffff) obj.CurrentFrame = frame;
         WorldChanged?.Invoke();
@@ -253,21 +1006,38 @@ public sealed class DynamicEventWorld
     /// <summary>script.c 0x006D: per-field scene enter/teleport writes; both zero clears both.</summary>
     internal void SetSceneScripts(int sceneId, int onEnter, int onTeleport)
     {
+        if (sceneId == 0) return;
         var current = sceneScripts.TryGetValue(sceneId, out var value) ? value : System.Tuple.Create(0, 0);
-        sceneScripts[sceneId] = onEnter != 0 || onTeleport != 0
-            ? System.Tuple.Create(onEnter != 0 ? onEnter : current.Item1, onTeleport != 0 ? onTeleport : current.Item2)
-            : System.Tuple.Create(0, 0);
+        int nextEnter = onEnter != 0 || onTeleport != 0 ? (onEnter != 0 ? onEnter : current.Item1) : 0;
+        int nextTeleport = onEnter != 0 || onTeleport != 0 ? (onTeleport != 0 ? onTeleport : current.Item2) : 0;
+        sceneScripts[sceneId] = System.Tuple.Create(nextEnter, nextTeleport);
+        if (scenes.TryGetValue(sceneId, out var entry))
+        {
+            entry.OnEnter = nextEnter;
+            entry.OnTeleport = nextTeleport;
+        }
     }
 
     /// <summary>script.c 0x0090: gpGlobals->g.rgObject[id].rgwData[2+slot] = value; cross-scene
     /// object script slots are retained data, never executed by this slice.</summary>
     internal void SetObjectScript(int objectId, int value, int slotIndex) => objectScripts[(objectId, slotIndex)] = value;
 
-    /// <summary>script.c 0x0046: the party/viewport is placed at the map tile; only trailing
-    /// members take direction offsets, which the leader-only world does not model.</summary>
+    /// <summary>script.c 0x0046: the party/viewport is placed at the map tile and rgTrail[0..4]
+    /// are initialized along the reverse facing offsets.</summary>
     internal void SetPartyPosition(int x, int y, int h)
     {
-        Leader = Leader with { X = unchecked((short)(x * 32 + h * 16)), Y = unchecked((short)(y * 16 + h * 8)) };
+        short worldX = unchecked((short)(x * 32 + h * 16));
+        short worldY = unchecked((short)(y * 16 + h * 8));
+        Leader = Leader with { X = worldX, Y = worldY };
+        int xOff = Leader.Direction is 0 or 1 ? 16 : -16;
+        int yOff = Leader.Direction is 1 or 2 ? 8 : -8;
+        int tx = worldX, ty = worldY;
+        for (int i = 0; i < partyTrail.Length; i++)
+        {
+            partyTrail[i] = new PartyTrailSlot(tx, ty, Leader.Direction);
+            tx += xOff;
+            ty += yOff;
+        }
         WorldChanged?.Invoke();
     }
 
@@ -352,14 +1122,51 @@ public sealed class DynamicEventWorld
         return changed;
     }
 
+    internal bool ChangeHp(int scope, int callerRole, int amount, TriggerPosition position)
+    {
+        bool changed = false;
+        foreach (int role in VitalTargets(scope, callerRole, position))
+        {
+            var vitals = partyVitals[role];
+            int hp = vitals.Hp;
+            if (hp == 0) continue;
+            vitals.Hp = IncreaseWord(hp, amount, vitals.MaxHp);
+            changed |= hp != vitals.Hp;
+        }
+        return changed;
+    }
+
+    internal bool ChangeMp(int scope, int callerRole, int amount, TriggerPosition position)
+    {
+        bool changed = false;
+        foreach (int role in VitalTargets(scope, callerRole, position))
+        {
+            var vitals = partyVitals[role];
+            int mp = vitals.Mp;
+            if (vitals.Hp == 0) continue;
+            vitals.Mp = IncreaseWord(mp, amount, vitals.MaxMp);
+            changed |= mp != vitals.Mp;
+        }
+        return changed;
+    }
+
     private static int IncreaseWord(int value, int amount, int maximum)
     {
         int word = unchecked((ushort)(value + (short)amount));
         return (short)word < 0 ? 0 : Math.Min(word, maximum);
     }
 
-    /// <summary>script.c 0x0022: dead roles return with maxHP * tenths / 10; the reference also
-    /// cures poison and statuses, which this world does not model (documented boundary).</summary>
+    /// <summary>script.c 0x0022 single role revive on legacy DynamicRoleVitals.</summary>
+    internal bool RevivePlayerSingle(int roleId, int healthTenths, TriggerPosition position)
+    {
+        if (!partyVitals.TryGetValue(roleId, out var vitals))
+            throw new InvalidDataException($"{position}: party vitals for role {roleId} are not initialized; the host must supply the pre-battle profile.");
+        if (vitals.Hp != 0) return false;
+        vitals.Hp = vitals.MaxHp * healthTenths / 10;
+        return true;
+    }
+
+    /// <summary>script.c 0x0022: dead roles return with maxHP * tenths / 10.</summary>
     internal void RevivePlayer(int scope, int callerRole, int healthTenths, TriggerPosition position)
     {
         foreach (int role in VitalTargets(scope, callerRole, position))
@@ -392,7 +1199,7 @@ public sealed class DynamicEventWorld
     /// toward zero (negative counts up); objects skipped entirely this tick.</summary>
     internal void CountVanishTimes()
     {
-        foreach (var obj in objects)
+        foreach (var obj in activeObjects)
             if (obj.VanishTime != 0)
                 obj.VanishTime += obj.VanishTime < 0 ? 1 : -1;
     }
@@ -401,8 +1208,8 @@ public sealed class DynamicEventWorld
     /// object leaves the 320x320 viewport around the party.</summary>
     internal void RestoreNegativeStates()
     {
-        int viewportX = Leader.X - 160, viewportY = Leader.Y - 112;
-        foreach (var obj in objects)
+        int viewportX = ViewportX, viewportY = ViewportY;
+        foreach (var obj in activeObjects)
             if (obj.State < 0 && (obj.X < viewportX || obj.X > viewportX + 320 || obj.Y < viewportY || obj.Y > viewportY + 320))
             {
                 obj.State = Math.Abs(obj.State);
@@ -423,43 +1230,56 @@ public sealed class DynamicEventSession
 
     private static IReadOnlyDictionary<int, OpcodeCapability> BuildSupportedOpcodes()
     {
-        OpcodeCapability[] items =
+        OpcodeCapability[] autoSwitchItems =
         [
             new(0x0000, "end", OpcodeSupportLevel.Full),
             new(0x0001, "end", OpcodeSupportLevel.Full),
             new(0x0002, "end", OpcodeSupportLevel.Full),
             new(0x0003, "goto", OpcodeSupportLevel.Full),
+            new(0x0004, "call", OpcodeSupportLevel.Full),
+            new(0x0006, "randomJump", OpcodeSupportLevel.Full, "Rng"),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full),
-            new(0x000B, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000C, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000D, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000E, "walkStep", OpcodeSupportLevel.Full),
-            new(0x000F, "face", OpcodeSupportLevel.Full),
-            new(0x0010, "walkTo", OpcodeSupportLevel.Full),
-            new(0x0049, "setState", OpcodeSupportLevel.Full),
-            new(0x0052, "hide", OpcodeSupportLevel.Full)
+            new(0x00A7, "advanceEntry", OpcodeSupportLevel.Full),
+            new(0xFFFF, "showDialog", OpcodeSupportLevel.Full, "DOS跳过")
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
-            items.ToDictionary(item => item.Opcode));
+            autoSwitchItems.Concat(SharedScriptInterpreter.SharedCapabilities).ToDictionary(item => item.Opcode));
     }
 
     private readonly TriggerEventCollection events;
     private readonly DialogueLanguagePackage language;
-    private readonly TriggerEventEntry entry;
+    private readonly TriggerEventEntry? entry;
     private readonly DynamicEventWorld world;
     private readonly ExplorationSession exploration;
     private readonly ExplorationInput input;
-    private readonly List<int> autoEntries;
+    private readonly IBattleRandom? random;
+    private readonly CashLiveState? cashLiveState;
+    private readonly InventoryLiveState? inventoryLiveState;
+    private readonly RoleLiveState? roleLiveState;
+    private readonly BattleEquipmentState? equipmentState;
+    private readonly PartyPoisonState? partyPoisons;
+    private readonly RuntimeObjectUnionTable? objectTable;
+    private readonly IReadOnlyList<int>? storeZeroItems;
     private bool searchPressed;
     private uint nextDeadline;
     private bool hasUpdated;
     private uint returnDeadline;
     private Guid boundCall;
+    private bool triggerWritesBackEntry = true;
+    private int? triggerOnEnterSceneId;
 
     public DynamicEventPhase Phase { get; private set; } = DynamicEventPhase.Exploring;
     public TriggerScriptSession? Trigger { get; private set; }
     public DynamicEventTriggerRequest? PendingTrigger { get; private set; }
     public DynamicEventWorld World => world;
+    /// <summary>Last setMusic state applied by auto or trigger scripts in this session.</summary>
+    public TriggerMusicState? Music { get; private set; }
+    /// <summary>True after fadeToRed (0x004F) executes in auto or trigger context.</summary>
+    public bool FadedToRed { get; private set; }
+    /// <summary>Pending transition parked by a shared instruction in auto context (e.g. fadeOut/delay/waitForAnyKey).</summary>
+    public TriggerTransitionRequest? PendingAutoTransition { get; private set; }
+    /// <summary>Pending reload parked by requestReload (0x004E) in auto context.</summary>
+    public TriggerLostReloadRequest? PendingAutoLostReload { get; private set; }
 
     /// <summary>Host hook (script.c 0x001D/0x0022): publish one role's current HP/MP words from
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
@@ -468,39 +1288,137 @@ public sealed class DynamicEventSession
     public ExplorationState Current => exploration.Current;
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
-    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring;
+    public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
+        || PendingAutoTransition is not null || PendingAutoLostReload is not null;
+
+    /// <summary>Multi-scene world constructor: binds an existing campaign DynamicEventWorld (e.g. from CreateNewGame).</summary>
+    public DynamicEventSession(DynamicEventWorld world, StaticSceneRules rules, TriggerEventCollection events,
+        DialogueLanguagePackage language, IBattleRandom? random = null,
+        CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null,
+        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(language);
+        this.events = events;
+        this.language = language;
+        this.random = random;
+        this.cashLiveState = cashLiveState;
+        this.inventoryLiveState = inventoryLiveState;
+        this.roleLiveState = world.RoleLiveState;
+        this.equipmentState = equipmentState;
+        this.partyPoisons = partyPoisons;
+        this.objectTable = objectTable;
+        this.storeZeroItems = storeZeroItems;
+        this.world = world;
+        this.world.ActiveRules = rules;
+        exploration = new(rules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        input = new(exploration);
+        world.WorldChanged += ApplyWorld;
+        ValidateActiveSceneAutos();
+    }
+
+    /// <summary>Full-scene dynamic constructor: schedules Search (mode &lt; 4), Touch (mode &gt;= 4),
+    /// and Auto scripts across all scene objects without a single selectedEntry restriction.</summary>
+    public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
+        DialogueLanguagePackage language, int sceneId, int onEnter, int onTeleport,
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
+        : this(rules, leader, events, language, selectedEntry: null, sceneId, onEnter, onTeleport, random,
+            cashLiveState, inventoryLiveState, roleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems)
+    {
+    }
 
     public DynamicEventSession(StaticSceneRules rules, StaticLeader leader, TriggerEventCollection events,
-        DialogueLanguagePackage language, TriggerEventEntry selectedEntry, int sceneId, int onEnter, int onTeleport)
+        DialogueLanguagePackage language, TriggerEventEntry? selectedEntry, int sceneId, int onEnter, int onTeleport,
+        IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
+        PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
+        IReadOnlyList<int>? storeZeroItems = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
-        ArgumentNullException.ThrowIfNull(selectedEntry);
-        if (selectedEntry is not { OwnerType: "eventObject", Slot: "wTriggerScript", Kind: "trigger", SourceAddress: > 0 and <= 65535 }
-            || rules.Objects.SingleOrDefault(o => o.Id == selectedEntry.OwnerId)?.TriggerEntry != selectedEntry.SourceAddress)
+        if (selectedEntry is not null && (selectedEntry is not { OwnerType: "eventObject", Slot: "wTriggerScript", Kind: "trigger", SourceAddress: > 0 and <= 65535 }
+            || rules.Objects.SingleOrDefault(o => o.Id == selectedEntry.OwnerId)?.TriggerEntry != selectedEntry.SourceAddress))
             throw new InvalidDataException("Dynamic scene requires an eventObject wTriggerScript entry bound to its scene object.");
-        // Unsupported dynamic targets are rejected before any side effect: touch-trigger objects
-        // (kTriggerTouchNear and above) need dynamic trigger dispatch this slice does not own.
-        if (rules.Objects.Any(o => o.TriggerMode >= 4))
-            throw new InvalidDataException("Dynamic scene rejects touch-trigger objects (triggerMode >= 4) before any side effect.");
         this.events = events;
         this.language = language;
         entry = selectedEntry;
-        world = new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
+        this.random = random;
+        this.cashLiveState = cashLiveState;
+        this.inventoryLiveState = inventoryLiveState;
+        this.roleLiveState = roleLiveState;
+        this.equipmentState = equipmentState;
+        this.partyPoisons = partyPoisons;
+        this.objectTable = objectTable;
+        this.storeZeroItems = storeZeroItems;
+        world = roleLiveState is not null
+            ? DynamicEventWorld.ForHost(rules, leader, sceneId, onEnter, onTeleport, roleLiveState)
+            : new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
         exploration = new(rules, leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
-        autoEntries = rules.Objects.Where(o => o.AutoEntry != 0).Select(o => (int)o.AutoEntry).ToList();
-        foreach (int autoEntry in autoEntries) ValidateAutoClosure(autoEntry);
+        ValidateActiveSceneAutos();
+    }
+
+    private void ValidateActiveSceneAutos()
+    {
+        foreach (var obj in world.Objects)
+            if (obj.AutoEntry != 0)
+                ValidateAutoClosure(obj.AutoEntry, obj.Id);
+    }
+
+    /// <summary>Two-phase host receipt for 0x0059 PendingSceneChange: commits the new scene rules,
+    /// binds on-demand scene sprites, validates the new scene's auto scripts, and synchronizes exploration state.</summary>
+    public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
+    {
+        ArgumentNullException.ThrowIfNull(newSceneRules);
+        if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
+        Phase = DynamicEventPhase.Exploring;
+        searchPressed = false;
+        exploration.ReplaceRules(newSceneRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        ValidateActiveSceneAutos();
+        return true;
+    }
+
+    /// <summary>Two-phase host receipt for 0x0099 PendingMapReload: commits the reloaded map rules.</summary>
+    public bool CommitMapReload(StaticSceneRules newMapRules)
+    {
+        ArgumentNullException.ThrowIfNull(newMapRules);
+        if (!world.CommitMapReload(newMapRules)) return false;
+        exploration.ReplaceRules(newMapRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        return true;
+    }
+
+    /// <summary>Receipts a parked auto-script transition (fadeOut/fadeScene/delay/waitForAnyKey).</summary>
+    public bool AcknowledgeAutoTransition(Guid requestId)
+    {
+        if (PendingAutoTransition is not { } req || req.Id != requestId) return false;
+        PendingAutoTransition = null;
+        return true;
     }
 
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
-    private void ValidateAutoClosure(int startAddress)
+    private void ValidateAutoClosure(int startAddress, int ownerObjectId)
     {
         var pending = new Stack<int>();
         var visited = new HashSet<int>();
+        var sharedCaps = new SharedValidationCapabilities(
+            HasWorld: true,
+            HasCashOwner: cashLiveState is not null,
+            HasInventoryOwner: inventoryLiveState is not null,
+            HasRandom: random is not null,
+            RejectObjectScriptWithoutWorld: false,
+            HasRoleOwner: roleLiveState is not null,
+            HasEquipmentOwner: equipmentState is not null,
+            HasPoisonOwner: partyPoisons is not null,
+            HasCollectTransformItems: storeZeroItems is { Count: > 0 });
         pending.Push(startAddress);
         while (pending.TryPop(out int address))
         {
@@ -512,17 +1430,9 @@ public sealed class DynamicEventSession
             {
                 case "end" when command.Mode == "keep":
                     break;
-                case "walkStep":
-                case "face":
-                case "setState":
-                case "hide":
-                    pending.Push(Next(address));
-                    break;
-                case "walkTo":
-                case "waitUpdate":
-                    pending.Push(Next(address));
-                    break;
                 case "end" when command.Mode == "advance":
+                case "waitUpdate":
+                case "showDialog": // DOS mode skips 0xFFFF in PAL_RunAutoScript
                     pending.Push(Next(address));
                     break;
                 case "end" when command.Mode == "redirect":
@@ -530,8 +1440,39 @@ public sealed class DynamicEventSession
                     pending.Push(Next(address));
                     pending.Push(events.ResolveControlTarget(command));
                     break;
+                case "advanceEntry":
+                    if (command.Source.Opcode != 0x00A7)
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command 'advanceEntry' 0x{command.Source.Opcode:X4} (belongs to trigger switch).");
+                    pending.Push(Next(address));
+                    break;
+                case "call":
+                {
+                    pending.Push(Next(address));
+                    int target = events.ResolveControlTarget(command);
+                    if (target != 0)
+                    {
+                        int? callee = command.EventObjectId == 0 ? ownerObjectId
+                            : command.EventObjectId == 0xffff ? null : command.EventObjectId;
+                        TriggerScriptSession.ValidateCapabilityClosure(
+                            events, language, null, null, DialogueTextTokenizer.DefaultColor, target,
+                            hasCashOwner: cashLiveState is not null, hasInventoryOwner: inventoryLiveState is not null,
+                            world: world, caller: callee, hasRandom: random is not null,
+                            hasRoleOwner: roleLiveState is not null, hasEquipmentOwner: equipmentState is not null,
+                            hasPoisonOwner: partyPoisons is not null, hasCollectTransformItems: storeZeroItems is { Count: > 0 });
+                    }
+                    break;
+                }
+                case "randomJump":
+                    if (random is null)
+                        throw new InvalidDataException($"{command.Position}: randomJump requires an explicit random source in auto context.");
+                    pending.Push(Next(address));
+                    if (command.TargetAddress is int jumpTarget && jumpTarget != 0)
+                        pending.Push(jumpTarget);
+                    break;
                 default:
-                    throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    if (!SharedScriptInterpreter.TryValidate(command, events, sharedCaps, "auto context", next => pending.Push(next)))
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    break;
             }
         }
     }
@@ -541,15 +1482,22 @@ public sealed class DynamicEventSession
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
 
-    /// <summary>Starts the bound trigger call for the pending search request. The host starts it
-    /// only after the searched scene has actually been drawn (PAL_Search redraw boundary).</summary>
+    /// <summary>Starts the bound trigger call for the pending search/touch request. The host starts it
+    /// only after the searched/touched scene has actually been drawn (PAL_Search/Touch redraw boundary).</summary>
     public TriggerScriptSession StartTrigger(Guid requestId)
     {
         if (PendingTrigger is not { } request || request.Id != requestId || Trigger is not null)
             throw new InvalidOperationException("The pending search request does not match this trigger start.");
-        var trigger = new TriggerScriptSession(events, language, world);
-        trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
+        var trigger = new TriggerScriptSession(events, language, world,
+            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+            objectTable: objectTable, storeZeroItems: storeZeroItems);
+        if (entry is not null && entry.OwnerId == request.Caller && entry.SourceAddress == request.SourceAddress)
+            trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
+        else
+            trigger.StartAtAddress(request.SourceAddress, request.Caller, requestId);
         Trigger = trigger;
+        triggerWritesBackEntry = true;
         boundCall = trigger.CallId;
         return trigger;
     }
@@ -561,6 +1509,7 @@ public sealed class DynamicEventSession
         if (hasUpdated && unchecked((int)(nextDeadline - ticksMilliseconds)) > 0) return false;
         nextDeadline = unchecked(ticksMilliseconds + 100);
         hasUpdated = true;
+        if (PendingAutoTransition is not null || PendingAutoLostReload is not null) return false;
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
@@ -585,23 +1534,28 @@ public sealed class DynamicEventSession
                 // script.c 0x0009: one real scene update per waited frame. The trigger checks
                 // (operand1) gate the vanish countdowns; autos always run (play.c PAL_GameUpdate).
                 var wait = trigger.PendingSceneWait!;
-                if (wait.RunTriggers)
+                if (!world.EnteringScene)
                 {
-                    world.CountVanishTimes();
-                    world.RestoreNegativeStates();
+                    if (wait.RunTriggers)
+                    {
+                        world.CountVanishTimes();
+                        world.RestoreNegativeStates();
+                    }
+                    if (!world.EnteringScene) RunAutoScripts();
                 }
-                RunAutoScripts();
                 if (wait.UpdateGestures) CycleLeaderGesture();
+                world.TickChaseSpeedCycles();
+                world.AdvanceFrameNumber();
                 ApplyWorld();
                 trigger.AcknowledgeSceneWait(wait.Id);
                 return true;
             }
             case TriggerScriptPhase.WaitingForMovement:
             {
-                // script.c 0x0010 inside a trigger call: the walk advances one step per due tick;
-                // the rest of the world stays frozen (the trigger call owns the frame).
+                // script.c 0x0010/0x0011/0x007C/0x0082/partyWalk/ride inside a trigger call:
+                // advances one step per due tick; the rest of the world stays frozen.
                 var movement = trigger.PendingMovement!;
-                bool arrived = world.WalkTowards(movement.ObjectId, movement.TargetX, movement.TargetY, 3);
+                bool arrived = world.StepMovementRequest(movement);
                 ApplyWorld();
                 if (arrived) trigger.AcknowledgeMovement(movement.Id, true);
                 return true;
@@ -610,44 +1564,168 @@ public sealed class DynamicEventSession
                 CompleteTrigger(ticksMilliseconds);
                 return true;
             default:
-                return false; // display/transition/battle/lost-reload: the world stays frozen.
+                return false; // display/confirm/transition/battle/lost-reload: the world stays frozen.
         }
     }
 
     private bool UpdateExploringTick(uint ticksMilliseconds)
     {
-        world.CountVanishTimes();
-        world.RestoreNegativeStates();
+        // Two-phase scene/map reload parked waiting for host CommitSceneChange / CommitMapReload.
+        if (world.PendingSceneChange is not null || world.PendingMapReload is not null)
+            return false;
+
+        // play.c PAL_GameUpdate(TRUE): fEnteringScene runs wScriptOnEnter (caller 0xFFFF) and writes back its return entry.
+        bool onEnterRan = false;
+        if (world.EnteringScene)
+        {
+            world.EnteringScene = false;
+            int enterSceneId = world.SceneId;
+            int onEnter = world.GetSceneOnEnter(enterSceneId);
+            if (onEnter != 0)
+            {
+                onEnterRan = true;
+                var enterTrigger = new TriggerScriptSession(events, language, world,
+                    cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                    roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                    objectTable: objectTable, storeZeroItems: storeZeroItems);
+                enterTrigger.StartAtAddress(onEnter, 0xFFFF);
+                if (enterTrigger.Phase == TriggerScriptPhase.Completed)
+                {
+                    world.SetSceneOnEnter(enterSceneId, enterTrigger.ReturnEntry);
+                    LastScriptSuccess = enterTrigger.ScriptSuccess;
+                    if (enterTrigger.Music is { } music) Music = music;
+                    if (enterTrigger.FadedToRed) FadedToRed = true;
+                }
+                else
+                {
+                    Trigger = enterTrigger;
+                    triggerWritesBackEntry = false;
+                    triggerOnEnterSceneId = enterSceneId;
+                    boundCall = enterTrigger.CallId;
+                    Phase = DynamicEventPhase.Trigger;
+                    ApplyWorld();
+                    return true;
+                }
+                searchPressed = false; // PAL_ClearKeyState
+                if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
+                {
+                    // Chained scene change: short-circuit immediately without running Touch/Auto/Input.
+                    ApplyWorld();
+                    return true;
+                }
+            }
+            else
+            {
+                // EnteringScene with no onEnter script: clear flag and short-circuit this tick without Touch/Auto/Search.
+                searchPressed = false;
+                return false;
+            }
+        }
+
+        // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
+        int viewportX = world.ViewportX, viewportY = world.ViewportY;
+        foreach (var obj in world.Objects)
+        {
+            if (obj.VanishTime != 0)
+            {
+                obj.VanishTime += obj.VanishTime < 0 ? 1 : -1;
+                continue;
+            }
+            if (obj.State < 0)
+            {
+                if (obj.X < viewportX || obj.X > viewportX + 320 || obj.Y < viewportY || obj.Y > viewportY + 320)
+                {
+                    obj.State = Math.Abs(obj.State);
+                    obj.CurrentFrame = 0;
+                }
+            }
+            else if (obj.State > 0 && obj.TriggerMode >= 4)
+            {
+                int threshold = (obj.TriggerMode - 4) * 32 + 16;
+                if (Math.Abs(world.Leader.X - obj.X) + Math.Abs(world.Leader.Y - obj.Y) * 2 < threshold)
+                {
+                    if (obj.Initial.SpriteFrames > 0)
+                    {
+                        obj.CurrentFrame = 0;
+                        int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
+                        obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
+                    }
+                    searchPressed = false; // PAL_ClearKeyState
+                    if (obj.TriggerEntry != 0)
+                    {
+                        ApplyWorld();
+                        PendingTrigger = CreateTriggerRequest(obj);
+                        Phase = DynamicEventPhase.Trigger;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
+            return true;
         RunAutoScripts();
         ApplyWorld();
+        if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
+            || Phase == DynamicEventPhase.Trigger
+            || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+            return true;
+
+        world.TickChaseSpeedCycles();
+        world.AdvanceFrameNumber();
+
         bool changed = input.Update(ticksMilliseconds);
         if (changed) world.Leader = Current.Leader; // the walk moved the party; the world tracks it
-        if (Phase == DynamicEventPhase.Trigger) return true;
+
         bool search = searchPressed;
         searchPressed = false;
         if (search && exploration.FindSearchTarget() is { } hit)
         {
-            if (hit.ObjectId != entry.OwnerId)
-                throw new InvalidDataException($"Search hit owner {hit.ObjectId} at sample {hit.SampleIndex}; the dynamic scene binds owner {entry.OwnerId} @{entry.SourceAddress:X4}.");
             var searched = world.Find(hit.ObjectId)!;
-            searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
-            searched.Direction = (Current.Leader.Direction + 2) % 4;
-            ApplyWorld();
-            PendingTrigger = new(Guid.NewGuid(), entry.FileId, entry.Id, hit.ObjectId, entry.SourceAddress);
-            Phase = DynamicEventPhase.Trigger;
+            if (searched.Initial.SpriteFrames * 4 > searched.CurrentFrame)
+            {
+                searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
+                searched.Direction = (Current.Leader.Direction + 2) % 4;
+                ApplyWorld();
+            }
+            if (searched.TriggerEntry != 0)
+            {
+                PendingTrigger = CreateTriggerRequest(searched);
+                Phase = DynamicEventPhase.Trigger;
+            }
             return true;
         }
-        return changed;
+        return changed || onEnterRan;
+    }
+
+    private DynamicEventTriggerRequest CreateTriggerRequest(DynamicEventObject obj)
+    {
+        if (entry is not null && entry.OwnerId == obj.Id && entry.SourceAddress == obj.TriggerEntry)
+            return new(Guid.NewGuid(), entry.FileId, entry.Id, obj.Id, entry.SourceAddress);
+        var named = events.Entries.FirstOrDefault(e =>
+            e.OwnerType == "eventObject" && e.OwnerId == obj.Id && e.Slot == "wTriggerScript" && e.SourceAddress == obj.TriggerEntry);
+        if (named is not null)
+            return new(Guid.NewGuid(), named.FileId, named.Id, obj.Id, named.SourceAddress);
+        var pos = events.CommandAt(obj.TriggerEntry).Position;
+        return new(Guid.NewGuid(), pos.FileId, pos.Label, obj.Id, obj.TriggerEntry);
     }
 
     private void CompleteTrigger(uint ticksMilliseconds)
     {
         // The parked outer call's return entry (script.c wNextScriptEntry) and its success flag
-        // are both saved; the searched object keeps the entry for the next interaction.
+        // are both saved; the searched/touched object keeps the entry for the next interaction.
+        // Auto-initiated 0x0004 calls do NOT overwrite the object's wTriggerScript.
         var trigger = Trigger!;
-        world.Require(trigger.Caller, default!).TriggerEntry = trigger.ReturnEntry;
+        if (triggerOnEnterSceneId is int enterSceneId)
+            world.SetSceneOnEnter(enterSceneId, trigger.ReturnEntry);
+        else if (triggerWritesBackEntry && world.Find(trigger.Caller) is { } callerObj)
+            callerObj.TriggerEntry = trigger.ReturnEntry;
         LastScriptSuccess = trigger.ScriptSuccess;
+        if (trigger.Music is { } music) Music = music;
+        if (trigger.FadedToRed) FadedToRed = true;
         Trigger = null;
+        triggerWritesBackEntry = true;
+        triggerOnEnterSceneId = null;
         boundCall = Guid.Empty;
         PendingTrigger = null;
         Phase = DynamicEventPhase.Returning;
@@ -656,10 +1734,16 @@ public sealed class DynamicEventSession
 
     private void RunAutoScripts()
     {
+        bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
         foreach (var obj in world.Objects)
         {
+            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+                return;
+            if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
+                return;
             if (obj.State <= 0 || obj.VanishTime != 0 || obj.AutoEntry == 0) continue;
             obj.AutoEntry = RunAutoOneTick(obj);
+            if (world.EnteringScene) return;
         }
     }
 
@@ -683,27 +1767,115 @@ public sealed class DynamicEventSession
                 case "goto":
                     if (AutoIdleGate(obj, command.Limit)) { address = events.ResolveControlTarget(command); continue; }
                     return Next(address);
+                case "call":
+                {
+                    // script.c 0x0004 in PAL_RunAutoScript: PAL_RunTriggerScript(operand[0], operand[1] ? operand[1] : wEventObjectID); wScriptEntry++;
+                    int target = events.ResolveControlTarget(command);
+                    int nextAddress = Next(address);
+                    if (target != 0)
+                    {
+                        int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
+                        var trigger = new TriggerScriptSession(events, language, world,
+                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                            objectTable: objectTable, storeZeroItems: storeZeroItems);
+                        trigger.StartAtAddress(target, calleeCaller);
+                        if (trigger.Phase == TriggerScriptPhase.Completed)
+                        {
+                            LastScriptSuccess = trigger.ScriptSuccess;
+                            if (trigger.Music is { } music) Music = music;
+                            if (trigger.FadedToRed) FadedToRed = true;
+                        }
+                        else
+                        {
+                            Trigger = trigger;
+                            triggerWritesBackEntry = false;
+                            boundCall = trigger.CallId;
+                            Phase = DynamicEventPhase.Trigger;
+                        }
+                    }
+                    return nextAddress;
+                }
+                case "randomJump" when random is not null:
+                {
+                    // script.c 3577-3593: draw >= rate jumps in same tick if target != 0, or stays at current address if target == 0.
+                    if (random.NextInclusive(1, 100) >= command.Rate)
+                    {
+                        int target = command.TargetAddress!.Value;
+                        if (target != 0) { address = target; continue; }
+                        return address;
+                    }
+                    return Next(address);
+                }
                 case "waitUpdate":
                     if (++obj.AutoIdleCount >= (command.Frames == 0 ? 1 : command.Frames)) { obj.AutoIdleCount = 0; return Next(address); }
                     return address;
-                case "walkStep":
-                    world.WalkOneStep(obj.Id, command.Direction, 2);
+                case "advanceEntry":
+                    if (command.Source.Opcode != 0x00A7)
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command 'advanceEntry' 0x{command.Source.Opcode:X4}.");
                     return Next(address);
-                case "face":
-                    world.SetFacing(obj.Id, command.Direction, command.Frame);
+                case "showDialog":
+                    // script.c 3635-3638: DOS mode skips 0xFFFF in PAL_RunAutoScript.
                     return Next(address);
-                case "walkTo":
-                    return world.WalkTowards(obj.Id, command.TileX * 32 + command.Layer * 16, command.TileY * 16 + command.Layer * 8, 3)
-                        ? Next(address) : address;
-                case "setState":
-                    if (command.EventObjectId != 0)
-                        world.SetObjectState(command.EventObjectId == 0xffff ? obj.Id : command.EventObjectId, command.State, command.Position);
-                    return Next(address);
-                case "hide":
-                    world.HideObject(obj.Id, command.Frames == 0 ? 800 : command.Frames);
-                    return Next(address);
+                case "teleportParty":
+                {
+                    int onTeleport = world.GetSceneOnTeleport(world.EffectiveSceneId);
+                    if (onTeleport != 0)
+                    {
+                        var trigger = new TriggerScriptSession(events, language, world,
+                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                            objectTable: objectTable, storeZeroItems: storeZeroItems);
+                        trigger.StartAtAddress(onTeleport, 0xFFFF);
+                        if (trigger.Phase == TriggerScriptPhase.Completed)
+                        {
+                            LastScriptSuccess = trigger.ScriptSuccess;
+                            if (trigger.Music is { } music) Music = music;
+                            if (trigger.FadedToRed) FadedToRed = true;
+                        }
+                        else
+                        {
+                            Trigger = trigger;
+                            triggerWritesBackEntry = false;
+                            boundCall = trigger.CallId;
+                            Phase = DynamicEventPhase.Trigger;
+                        }
+                        return Next(address);
+                    }
+                    LastScriptSuccess = false;
+                    return command.TargetAddress!.Value;
+                }
                 default:
-                    throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                {
+                    var ctx = new SharedExecutionContext
+                    {
+                        IsTrigger = false,
+                        Caller = obj.Id,
+                        World = world,
+                        CashLiveState = cashLiveState,
+                        InventoryLiveState = inventoryLiveState,
+                        Random = random,
+                        SetMusic = music => Music = music,
+                        SetFadedToRed = () => FadedToRed = true,
+                        MarkFailed = () => LastScriptSuccess = false,
+                        SetScriptSuccess = ok => LastScriptSuccess = ok,
+                        RoleLiveState = roleLiveState,
+                        EquipmentState = equipmentState,
+                        PartyPoisons = partyPoisons,
+                        ObjectTable = objectTable,
+                        StoreZeroItems = storeZeroItems
+                    };
+                    if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
+                        throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
+                    if (outcome.LostReload is { } reload)
+                    {
+                        PendingAutoLostReload = reload;
+                        return 0;
+                    }
+                    if (outcome.Transition is { } transition)
+                        PendingAutoTransition = transition;
+                    return outcome.NextAddress;
+                }
             }
         }
         return 0;
@@ -719,13 +1891,14 @@ public sealed class DynamicEventSession
 
     private StaticSceneRules BuildRules() => exploration.Rules.WithObjects(world.Objects.Select(ObjectView));
 
-    // #226: internal so the world restore plan reuses the exact projection the live dynamic
-    // session applies — the restored view and the live view can never drift apart.
-    internal static SceneObject ObjectView(DynamicEventObject obj) => obj.Initial with
+    // #226 / #291: public so restore plan and multi-scene host reuse the exact projection
+    // the live dynamic session applies — the restored/rendered view and live view never drift.
+    public static SceneObject ObjectView(DynamicEventObject obj) => obj.Initial with
     {
-        X = (ushort)obj.X, Y = (ushort)obj.Y, Direction = (ushort)obj.Direction, CurrentFrame = (ushort)obj.CurrentFrame,
+        X = (ushort)obj.X, Y = (ushort)obj.Y, Layer = (short)obj.Layer, Direction = (ushort)obj.Direction, CurrentFrame = (ushort)obj.CurrentFrame,
         State = (short)obj.State, VanishTime = (short)obj.VanishTime,
         TriggerMode = (ushort)obj.TriggerMode, TriggerEntry = (ushort)obj.TriggerEntry, AutoEntry = (ushort)obj.AutoEntry,
+        Sprite = obj.Sprite ?? obj.Initial.Sprite,
     };
 
     private void ApplyWorld() => exploration.ReplaceRules(BuildRules(), world.Leader);

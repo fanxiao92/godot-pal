@@ -2,7 +2,8 @@
 
 ## 1. 权威、基线与范围
 
-- **跟踪入口**：[#125](https://github.com/fanxiao92/godot-pal/issues/125)（阶段归属）· [#279](https://github.com/fanxiao92/godot-pal/issues/279)（M8 wayfinder 路线图，研究结论见 `#280`/`#281`/`#282`，定稿决策见 `#283`）。
+- **跟踪入口**：[#125](https://github.com/fanxiao92/godot-pal/issues/125)（阶段归属）· [#279](https://github.com/fanxiao92/godot-pal/issues/279)（M8 wayfinder 路线图，研究结论见 `#280`/`#281`/`#282`，定稿决策见 `#283`）· [#284](https://github.com/fanxiao92/godot-pal/issues/284)（M8 PRD）。
+- **交付状态**：**已交付（M8-A + M8-B 全部 10 票完工）** —— M8-1～M8-10（`#285`–`#294`）已在集成分支 `integration/m8-full-scene-runtime` 闭环落地，待 PR 复核与合入 `main`。
 - **执行基线**：`main@ff77709`（M6、M7 验证基建 `#249`、原生 Harness `#270` 均已合入 `main` 且 T2 CI 全绿，M6 的 T3 GPU 验收证据已回填至 `#124`）。
 - **里程碑编排（已冻结）**：
   - **M8**：全场景运行时（正常新游戏开局、全场景切换、全场景 `trigger`/`auto` VM、`PlayerSaveV2`、多场景原生资产与代表性跨场景主线验收）；
@@ -55,3 +56,14 @@
 - **M8-B**：
   9. **M8-9**：`Pal.Core` + `Pal.Game` 战斗内脚本执行器闭环（28 条 `M8-Combat` + `0x0030` 升级）（依赖 M8-4、M8-7）
   10. **M8-10**：M8 能力账本、文档收口与 `#125` 闭环（依赖 M8-8、M8-9）
+
+## 5. 交付与验收收口摘要
+
+- **能力账本核对（[`capabilities-ledger.md`](../../generated/capabilities-ledger.md)，`./pal.ps1 test check-ledger` 零漂移）**：
+  - `Pal.Extract` 离线提取转写：`165 / 165`（`100.0%`）；
+  - `Pal.Core` `trigger` 执行器：`140` `✅` + `9` `⚠️` + `15` `❌`（适用总数 `164`，覆盖率 `90.9%`）；
+  - `Pal.Core` `auto` 执行器：`134` `✅` + `5` `⚠️` + `17` `❌`（适用总数 `156`，覆盖率 `89.1%`）；
+  - 6 条原 `⚠️` 指令（`0x001B`/`0x001C`/`0x0020`/`0x0022`/`0x003E`/`0x0030`）全部升级为 `✅`；5 条 `M8-ObservableStub`（`0x0045`/`0x0047`/`0x0077`/`0x0092`/`0x00A3`）以 `⚠️ M8桩:...` 显式透传；`0x008E`（`restoreScreen`）保留对话上下文重置并如实标 `⚠️`（不含帧缓冲恢复，M9 补齐 `0x00A6`/`0x008E` 屏缓冲）；剩余 15 条 `❌`（音视频/调色板/RNG/FBP/结局/退出）与 3 条 `setDialog(RngWord!=0)` `⚠️` 明确划界至 M9。
+- **T3 真实资源 GPU E2E 回归（缓存键 `raw:sha256-bf38e61fbd9ae5c3 + prepare:v2`）**：
+  - 全部 6 个 YAML 场景（`boot-and-explore`、`real-dialogue-bilingual`、`battle-closure`、`save-load-restore`、`dynamic-scene`、`world-new-game-cross-scene`）共 8/8 分步与 19/19 金图关键帧全部通过（最大 Diff `0.0562%`，阈值 `≤ 1%`），无版权资产或本机私密路径入库。
+- **静态护栏与文档卫生**：`./pal.ps1 test check-arch`（含 PowerShell 语法、Unit 边界、`Test-RepoHygiene.ps1 -AllDocs`、映射自检、能力账本零漂移与编译期 `RS0030` + `PAL0001`–`PAL0003`）全绿通过。
