@@ -360,4 +360,30 @@ public sealed class OpcodeCapabilityClosureTests
         var declaredVerbs = supported.Values.Select(c => c.Verb).ToHashSet(StringComparer.Ordinal);
         Assert.Equal(expectedVerbs, declaredVerbs);
     }
+
+    [Fact]
+    public void M9Deferred_opcodes_are_never_declared_as_Full_support()
+    {
+        // Guardrail: M9-Deferred opcodes (Spec #284 / #281) may be unimplemented or Partial (⚠️) when
+        // needed for non-blocking real-data compatibility (e.g., 0x008E dialogue context reset),
+        // but MUST NEVER be promoted to Full (✅) until M9 implements their real audiovisual/buffer semantics.
+        int[] m9Deferred =
+        [
+            0x0035, 0x0036, 0x0037, 0x0053, 0x0054, 0x0071, 0x0076, 0x0080,
+            0x008B, 0x008C, 0x008E, 0x0096, 0x00A0, 0x00A4, 0x00A5, 0x00A6
+        ];
+
+        foreach (int opcode in m9Deferred)
+        {
+            if (TriggerScriptSession.SupportedOpcodes.TryGetValue(opcode, out OpcodeCapability? triggerCap))
+            {
+                Assert.NotEqual(OpcodeSupportLevel.Full, triggerCap.Level);
+            }
+
+            if (DynamicEventSession.SupportedOpcodes.TryGetValue(opcode, out OpcodeCapability? autoCap))
+            {
+                Assert.NotEqual(OpcodeSupportLevel.Full, autoCap.Level);
+            }
+        }
+    }
 }

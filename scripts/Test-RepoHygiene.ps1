@@ -4,6 +4,7 @@
 # 3. Verifies active docs reachability (zero orphan docs from AGENTS.md / README.md / ARCHITECTURE.md / docs/README.md;
 #    exempts individual files under docs/archive/, docs/generated/, and signals/).
 # 4. Verifies literal script references in pal.ps1 and scripts/*.ps1|*.psm1 resolve to existing files.
+# 5. Verifies tests creating symbolic links do not use unguarded Directory.Delete (breaks on Linux).
 [CmdletBinding()]
 param(
     [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
@@ -221,6 +222,20 @@ foreach ($psFile in $psFiles) {
             if (-not [IO.File]::Exists($resolved)) {
                 $failures.Add("[hygiene:missing-script-ref] $relPs -> $target")
             }
+        }
+    }
+}
+
+# 5. Cross-platform symlink cleanup guard: test files creating symbolic links must use
+#    GameProjectMount.DeleteDirectoryLink or guard Directory.Delete with OperatingSystem.IsWindows().
+$testsDir = Join-Path $root 'tests'
+if ([IO.Directory]::Exists($testsDir)) {
+    foreach ($cs in @(Get-ChildItem -LiteralPath $testsDir -Recurse -File -Filter '*.cs')) {
+        if ($cs.Name -eq 'GameProjectMount.cs') { continue }
+        $content = [IO.File]::ReadAllText($cs.FullName, [Text.Encoding]::UTF8)
+        if ($content -match 'CreateSymbolicLink' -and $content -match 'Directory\.Delete\s*\(' -and $content -notmatch 'OperatingSystem\.IsWindows\s*\(') {
+            $relCs = [IO.Path]::GetRelativePath($root, $cs.FullName).Replace('\', '/')
+            $failures.Add("[hygiene:unsafe-symlink-delete] $relCs creates a symbolic link and calls Directory.Delete without OperatingSystem.IsWindows() guard; use GameProjectMount.DeleteDirectoryLink instead.")
         }
     }
 }

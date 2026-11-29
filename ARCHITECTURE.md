@@ -42,7 +42,7 @@
 
 | 目录 | 命名空间 | 职责 |
 | :--- | :--- | :--- |
-| `Scripts/` | `Pal.Game` | 顶层宿主入口与跨视图编排（`Main.cs`、`Main.Story.cs`、`Main.Dynamic.cs`、`Main.World.cs`、`GameStartup.cs`、`PlayerSaveStorage.cs`） |
+| `Scripts/` | `Pal.Game` | 顶层宿主入口与跨视图编排（`Main*.cs`、`GameStartup.cs`、`PlayerSaveStorage.cs`） |
 | `Scripts/Resources/` | `Pal.Game.Resources` | 稳定 Godot `Resource` 定义与依赖辅助（保护样本与本地 T3 缓存 `.tres` 绑定，严禁随意改路径/命名空间） |
 | `Scripts/Map/` | `Pal.Game.Map` | 原生地图/场景加载与校验 |
 | `Scripts/Profiles/` | `Pal.Game.Profiles` | 剧情/探索/事件 Profile 加载与适配 |

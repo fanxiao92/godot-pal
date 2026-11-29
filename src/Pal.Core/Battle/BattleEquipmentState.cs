@@ -16,7 +16,15 @@ public sealed record BattleEquipmentEffect(int Attack, int Defense, int Dexterit
 }
 
 /// <summary>Authored equip-script closure for one object: exactly six role-indexed effect rows (ObjectId is 1..65535).</summary>
-public sealed record BattleEquipmentObject(int ObjectId, IReadOnlyList<BattleEquipmentEffect> Effects);
+public sealed record BattleEquipmentObject(int ObjectId, IReadOnlyList<BattleEquipmentEffect> Effects)
+{
+    public IReadOnlyList<BattleEquipmentEffect> Effects { get; init; } =
+        Effects is { Count: BattleEquipmentState.RoleCount }
+            ? Effects
+            : throw new ArgumentException(
+                $"Equipment object {ObjectId} requires exactly {BattleEquipmentState.RoleCount} role effect rows.",
+                nameof(Effects));
+}
 
 /// <summary>Formal six-role equipment initialization (PAL_UpdateEquipments, global.c:1352) and effective panel
 /// projections (PAL_GetPlayerAttackStrength/Defense/Dexterity global.c 1736/1800/1832 and PAL_GetPlayerBattleSprite

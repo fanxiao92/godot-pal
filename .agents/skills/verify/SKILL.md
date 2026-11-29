@@ -28,4 +28,5 @@ description: "Tiered verification and evidence capture for godot-pal via ./pal.p
 ## 3. 脱敏证据交付
 
 - 使用 `./pal.ps1 report --from <artifacts-dir> --out <file>` 生成标准 Markdown 摘要。
+- 在隔离 worktree 中运行 T3 GPU E2E 时，将 `--out` 指向主仓 `.artifacts/pal/<run>`（或清理 worktree 前先拷回主仓），避免人工 5 分钟审阅所需的 `contact-sheet.png` 与 `pr-comment.md` 随 worktree 销毁。
 - **绝不提交或上传**真实原版数据、派生资源、版权截图或本机私密绝对路径。
