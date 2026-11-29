@@ -112,11 +112,11 @@ internal static class SharedScriptInterpreter
         new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
         new(0x0041, "markFailed", OpcodeSupportLevel.Full),
         new(0x0042, "simulateMagic", OpcodeSupportLevel.Full, "Battle"),
-        new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
+        new(0x0043, "setMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0044, "rideEventObject", OpcodeSupportLevel.Full, "World"),
-        new(0x0045, "setBattleMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x0045, "setBattleMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
-        new(0x0047, "playSound", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
+        new(0x0047, "playSound", OpcodeSupportLevel.Full, "Audio"),
         new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
         new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
         new(0x004B, "nullifyObject", OpcodeSupportLevel.Full, "World"),
@@ -162,7 +162,7 @@ internal static class SharedScriptInterpreter
         new(0x0074, "partyHpNotFullJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
         new(0x0076, "showFbp", OpcodeSupportLevel.Full, "World"),
-        new(0x0077, "stopMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x0077, "stopMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0078, "noop", OpcodeSupportLevel.Full),
         new(0x0079, "roleInPartyJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x007A, "partyWalkTo", OpcodeSupportLevel.Full, "World"),
@@ -204,7 +204,7 @@ internal static class SharedScriptInterpreter
         new(0x00A0, "quitGame", OpcodeSupportLevel.Full),
         new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
         new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
-        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x00A4, "scrollFbp", OpcodeSupportLevel.Full),
         new(0x00A5, "showFbpWithEffectSprite", OpcodeSupportLevel.Full),
         new(0x00A6, "backupScreen", OpcodeSupportLevel.Full, "World")
@@ -822,6 +822,7 @@ internal static class SharedScriptInterpreter
             }
             case "setMusic":
                 ctx.SetMusic(new TriggerMusicState(command.MusicId, command.MusicMode));
+                world?.Audio.ApplySetMusic(command.MusicId, command.MusicMode);
                 outcome = new(Next(command));
                 return true;
             case "fadeToRed":
@@ -1226,7 +1227,7 @@ internal static class SharedScriptInterpreter
             case "sceneMatchJump" when world is not null:
                 outcome = new(world.EffectiveSceneId == command.SceneId ? command.TargetAddress!.Value : Next(command));
                 return true;
-            // M8-ObservableStub (explicit state/event pass-through, marked Partial).
+            // Audio state-machine opcodes (0x0045, 0x0047, 0x0077, 0x00A3) + M8-ObservableStub (0x0092).
             case "setBattleMusic":
                 world?.SetBattleMusic(command.MusicId);
                 outcome = new(Next(command));
@@ -1237,7 +1238,7 @@ internal static class SharedScriptInterpreter
                 return true;
             case "stopMusic":
                 ctx.SetMusic(new TriggerMusicState(0, 0));
-                world?.RecordStopMusic(command.Position, command.Frames == 0 ? 2 : command.Frames * 3);
+                world?.RecordStopMusic(command.Position, command.Frames == 0 ? 2 : command.Frames * 3, command.Frames);
                 outcome = new(Next(command));
                 return true;
             case "playCdMusic":
