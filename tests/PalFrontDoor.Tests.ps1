@@ -299,14 +299,35 @@ try {
 
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
-    # Verify prepare:v2 / prepare:v2-full cache key isolation and --scope validation
+    # Verify prepare:v3 / prepare:v3-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
-    Assert-Equal 'v2' $defScope.VersionTag 'default T3 prepare scope must use v2'
+    Assert-Equal 'v3' $defScope.VersionTag 'default T3 prepare scope must use v3'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
-    Assert-Equal 'v2-full' $fullScope.VersionTag 'full T3 prepare scope must use v2-full'
+    Assert-Equal 'v3-full' $fullScope.VersionTag 'full T3 prepare scope must use v3-full'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
+    Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
+    Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
+
+    # Verify mus.mkf, sounds.mkf, and rng.mkf affect Get-T3RawDataHash
+    $hashDir = Join-Path $workDir 't3-hash-raw'
+    [void][IO.Directory]::CreateDirectory($hashDir)
+    foreach ($req in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
+        [IO.File]::WriteAllBytes((Join-Path $hashDir $req), [byte[]]@(1, 2, 3, 4))
+    }
+    $hashBase = Get-T3RawDataHash -RawDataDir $hashDir
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'mus.mkf'), [byte[]]@(1, 2, 3, 5))
+    $hashMus = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashBase -cne $hashMus) 'Get-T3RawDataHash must include mus.mkf'
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'sounds.mkf'), [byte[]]@(1, 2, 3, 6))
+    $hashSounds = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashMus -cne $hashSounds) 'Get-T3RawDataHash must include sounds.mkf'
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'rng.mkf'), [byte[]]@(9, 8, 7, 6))
+    $hashRng = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashSounds -cne $hashRng) 'Get-T3RawDataHash must include rng.mkf'
     $badScopeOut = Join-Path $workDir 'assets-bad-scope-out'
     $badScopeRes = Invoke-Pal @('assets', 'status', '--scope', 'bogus', '--out', $badScopeOut)
     Assert-Equal 1 $badScopeRes.ExitCode 'assets status --scope bogus must exit 1'

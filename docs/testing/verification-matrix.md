@@ -58,19 +58,19 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot import
 
 ## 3. T3 显式触发规则与执行闭环
 
-T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 渲染**行为，默认包含 6 个 YAML 场景（位于 `tests/Pal.Game.Tests/E2E/Scenarios/`）：`boot-and-explore`、`real-dialogue-bilingual`、`battle-closure`、`save-load-restore`、`dynamic-scene`、`world-new-game-cross-scene`。
+T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 渲染**行为，默认包含 7 个 YAML 场景（位于 `tests/Pal.Game.Tests/E2E/Scenarios/`）：`boot-and-explore`、`real-dialogue-bilingual`、`battle-closure`、`save-load-restore`、`dynamic-scene`、`world-new-game-cross-scene`、`m9a-rendering-and-audio`。
 
 | 触发条件 | 建议范围 | 命令 |
 | :--- | :--- | :--- |
-| 改动渲染、相机缩放、字体/对话排版、战斗视觉、UI 布局或真实资源加载链 | 全量 6 场景 | `./pal.ps1 test e2e --gpu` |
-| 改动特定子系统（探索、双语对话、战斗闭环、存档读档、动态场景、跨场景新游戏与 V2 存读档） | 对应单场景（合并前建议补全量） | `./pal.ps1 test e2e --gpu --scenario <name>` |
-| 改动 `tests/Pal.Game.Tests/E2E/**` 或 `scripts/pal/T3Assets.psm1` | 全量 6 场景 | `./pal.ps1 test e2e --gpu` |
+| 改动渲染、相机缩放、字体/对话排版、战斗视觉、UI 布局、音频或真实资源加载链 | 全量 7 场景 | `./pal.ps1 test e2e --gpu` |
+| 改动特定子系统（探索、双语对话、战斗闭环、存档读档、动态场景、跨场景新游戏与 V2 存读档、M9-A 屏效/调色板/音频） | 对应单场景（合并前建议补全量） | `./pal.ps1 test e2e --gpu --scenario <name>` |
+| 改动 `tests/Pal.Game.Tests/E2E/**` 或 `scripts/pal/T3Assets.psm1` | 全量 7 场景 | `./pal.ps1 test e2e --gpu` |
 | 已确认视觉变更需要刷新本地金图 | 对应场景或全量（须明确授权） | `./pal.ps1 test e2e --gpu --update-golden` |
 
 执行步骤（与 [验证工单模板](../../.github/ISSUE_TEMPLATE/verification.md) 一致）：
 
 1. 确认本机工作树干净且无冲突 Godot 进程；设置环境变量 `PAL_RAW_DATA_DIR`（可选 `PAL_CACHE_DIR` 覆盖默认共享缓存目录）。
-2. 执行 `./pal.ps1 assets prepare`（命中或构建仓库外 `prepare:v2` 共享缓存并链接至 `src/Pal.Game/Assets/T3Real`；支持 `--scope full` 准备多场景世界资产，可用 `./pal.ps1 assets status` 查看状态）。
+2. 执行 `./pal.ps1 assets prepare`（命中或构建仓库外 `prepare:v3` 共享缓存并链接至 `src/Pal.Game/Assets/T3Real`，含 `mus.mkf`/`sounds.mkf`/`rng.mkf` 原料哈希与按需音频子集；支持 `--scope full` 准备全场景与全量 86 BGM + 363 SFX，可用 `./pal.ps1 assets status` 查看状态）。
 3. 执行 `./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3`。
 4. 执行 `./pal.ps1 report --from .artifacts/pal/verify-t3 --out .artifacts/pal/verify-t3/pr-comment.md`，将生成的 Markdown 贴至目标 PR 评论区。
 5. 本地打开 `<out>/contact-sheet.png` 完成人工 5 分钟观感审阅。**禁止提交或上传真实原版数据、派生资源、版权截图或本机私密绝对路径。**

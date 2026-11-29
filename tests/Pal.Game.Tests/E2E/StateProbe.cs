@@ -48,6 +48,31 @@ public sealed class ProbeSnapshot
     public int WorldSceneSwitches { get; init; }
     public int WorldMapReloads { get; init; }
     public bool WorldLoadFailureTerminal { get; init; }
+    public int WorldPaletteId { get; init; }
+    public bool WorldNightPalette { get; init; }
+    public string? WorldTransitionKind { get; init; }
+    public bool CompositorActive { get; init; }
+    public int CompositorWaveLevel { get; init; }
+    public int CompositorWavePhase { get; init; }
+    public int CompositorShakeOffsetY { get; init; }
+    public int CompositorFadeStep { get; init; } = -1;
+    public bool CompositorHasBackup { get; init; }
+    public bool CompositorIsShowingBackup { get; init; }
+    public int CompositorBackupCount { get; init; }
+    public int CompositorRestoreCount { get; init; }
+    public int CompositorBgCommands { get; init; }
+    public int CompositorFgCommands { get; init; }
+    public int CompositorLutUpdates { get; init; }
+    public bool AudioActive { get; init; }
+    public int AudioBgmId { get; init; }
+    public bool AudioBgmLoop { get; init; }
+    public bool AudioIsPlaying { get; init; }
+    public bool AudioBgmStreamLoaded { get; init; }
+    public bool AudioBgmPlayerPlaying { get; init; }
+    public string? AudioFadePhase { get; init; }
+    public int AudioTotalSfxDispatched { get; init; }
+    public int? AudioLastSfxId { get; init; }
+    public bool AudioLastSfxLoaded { get; init; }
     public Dictionary<int, WorldObjectProbe>? WorldObjects { get; init; }
 
     public sealed record WorldObjectProbe(int State, int X, int Y);
@@ -64,6 +89,9 @@ public sealed class ProbeSnapshot
         bool dialogueActive = pendingDisplay is not null;
         var battle = main.StoryBattle;
         var storage = main.SaveStorage;
+        var comp = main.WorldCompositor;
+        var audioSnap = main.AudioSnapshot;
+        var lastSfx = audioSnap is { RecentSfxEvents.Count: > 0 } ? audioSnap.RecentSfxEvents[^1] : null;
 
         return new ProbeSnapshot
         {
@@ -106,6 +134,31 @@ public sealed class ProbeSnapshot
             WorldSceneSwitches = main.WorldSceneSwitches,
             WorldMapReloads = main.WorldMapReloads,
             WorldLoadFailureTerminal = main.WorldLoadFailureTerminal,
+            WorldPaletteId = main.WorldAppliedPaletteId,
+            WorldNightPalette = main.WorldAppliedNightPalette,
+            WorldTransitionKind = main.ActiveWorldTransition?.Spec.Kind.ToString(),
+            CompositorActive = comp is not null,
+            CompositorWaveLevel = comp?.WaveLevel ?? 0,
+            CompositorWavePhase = comp?.WavePhase ?? 0,
+            CompositorShakeOffsetY = comp?.ShakeOffsetY ?? 0,
+            CompositorFadeStep = comp?.FadeStep ?? -1,
+            CompositorHasBackup = comp?.HasBackup ?? false,
+            CompositorIsShowingBackup = comp?.IsShowingBackup ?? false,
+            CompositorBackupCount = comp?.BackupCount ?? 0,
+            CompositorRestoreCount = comp?.RestoreCount ?? 0,
+            CompositorBgCommands = comp?.BackgroundCommandCount ?? 0,
+            CompositorFgCommands = comp?.ForegroundCommandCount ?? 0,
+            CompositorLutUpdates = comp?.Palette.LutUpdateCount ?? 0,
+            AudioActive = main.AudioHost is not null,
+            AudioBgmId = audioSnap?.CurrentBgmId ?? 0,
+            AudioBgmLoop = audioSnap?.BgmLoop ?? false,
+            AudioIsPlaying = audioSnap?.IsPlaying ?? false,
+            AudioBgmStreamLoaded = audioSnap?.BgmStreamLoaded ?? false,
+            AudioBgmPlayerPlaying = audioSnap?.BgmPlayerPlaying ?? false,
+            AudioFadePhase = audioSnap?.FadePhase.ToString(),
+            AudioTotalSfxDispatched = (int)(audioSnap?.TotalSfxDispatched ?? 0),
+            AudioLastSfxId = lastSfx?.SoundId,
+            AudioLastSfxLoaded = lastSfx?.StreamLoaded ?? false,
             WorldObjects = main.Dynamic?.World?.AllObjects
                 .ToDictionary(o => o.Id, o => new WorldObjectProbe(o.State, o.X, o.Y))
         };
@@ -170,6 +223,31 @@ public sealed class ProbeSnapshot
             "world.sceneSwitches" => WorldSceneSwitches,
             "world.mapReloads" => WorldMapReloads,
             "world.loadFailureTerminal" => WorldLoadFailureTerminal,
+            "world.paletteId" => WorldPaletteId,
+            "world.nightPalette" => WorldNightPalette,
+            "world.transitionKind" => WorldTransitionKind,
+            "compositor.active" => CompositorActive,
+            "compositor.waveLevel" => CompositorWaveLevel,
+            "compositor.wavePhase" => CompositorWavePhase,
+            "compositor.shakeOffsetY" => CompositorShakeOffsetY,
+            "compositor.fadeStep" => CompositorFadeStep,
+            "compositor.hasBackup" => CompositorHasBackup,
+            "compositor.isShowingBackup" => CompositorIsShowingBackup,
+            "compositor.backupCount" => CompositorBackupCount,
+            "compositor.restoreCount" => CompositorRestoreCount,
+            "compositor.bgCommands" => CompositorBgCommands,
+            "compositor.fgCommands" => CompositorFgCommands,
+            "compositor.lutUpdates" => CompositorLutUpdates,
+            "audio.active" => AudioActive,
+            "audio.bgmId" => AudioBgmId,
+            "audio.bgmLoop" => AudioBgmLoop,
+            "audio.isPlaying" => AudioIsPlaying,
+            "audio.bgmStreamLoaded" => AudioBgmStreamLoaded,
+            "audio.bgmPlayerPlaying" => AudioBgmPlayerPlaying,
+            "audio.fadePhase" => AudioFadePhase,
+            "audio.totalSfxDispatched" => AudioTotalSfxDispatched,
+            "audio.lastSfxId" => AudioLastSfxId,
+            "audio.lastSfxLoaded" => AudioLastSfxLoaded,
             _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
         };
     }

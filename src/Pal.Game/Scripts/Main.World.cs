@@ -826,6 +826,26 @@ public partial class Main
             world.AcknowledgePaletteApply(paletteReq.Revision);
         }
 
+        // scene.c PAL_MakeScene (503-508): if fNeedToFadeIn is still armed after returning to clean exploration
+        // (e.g. 0x0050 fadeOut -> 0x0059 enterScene onto a scene with wScriptOnEnter == 0), restore target palette.
+        if (worldCompositor is not null
+            && world.NeedToFadeIn
+            && dynamicSession!.Phase == DynamicEventPhase.Exploring
+            && dynamicSession.Trigger is null
+            && dynamicSession.PendingTrigger is null
+            && !world.EnteringScene
+            && worldTriggerTransition is null
+            && worldAutoTransition is null
+            && worldFadeToRedSession is null
+            && world.ConsumeNeedToFadeIn())
+        {
+            var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
+            worldCompositor.Palette.SetPalette(rgb);
+            SyncWorldPaletteColorsFromLut();
+            worldAppliedPaletteId = world.PaletteId;
+            worldAppliedNightPalette = world.NightPalette;
+        }
+
         // 0x0053 / 0x0054 useDayPalette / useNightPalette: gated by !NeedToFadeIn (CanApplyPaletteImmediately)
         if (worldCompositor is not null
             && world.CanApplyPaletteImmediately

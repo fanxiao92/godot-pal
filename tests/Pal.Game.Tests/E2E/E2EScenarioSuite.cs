@@ -111,4 +111,63 @@ public class E2EHarnessSmokeTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         }
     }
+
+    [TestCase]
+    public void Audio_manifest_forwarding_and_m9a_probe_fields_work_headless()
+    {
+        string[] worldArgs = ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres"];
+        string[] forwarded = YamlE2ERunner.ResolveSessionArgs(worldArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(forwarded.Length).IsEqual(4);
+        AssertThat(forwarded[2]).IsEqual("--audio-manifest");
+        AssertThat(forwarded[3]).IsEqual("res://Assets/T3Real/Audio/PalAudioManifest.tres");
+
+        // Must not duplicate when already specified
+        string[] noDup = YamlE2ERunner.ResolveSessionArgs(forwarded, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(noDup.Length).IsEqual(4);
+
+        // Must not append to static acceptance args
+        string[] staticArgs = ["--m3-static-resources", "res://Assets/T3Real/Scene4"];
+        string[] untouched = YamlE2ERunner.ResolveSessionArgs(staticArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(untouched.Length).IsEqual(2);
+
+        // ProbeSnapshot evaluates M9-A compositor/palette/audio fields cleanly
+        var snap = new ProbeSnapshot
+        {
+            WorldPaletteId = 0,
+            WorldNightPalette = true,
+            CompositorActive = true,
+            CompositorWaveLevel = 10,
+            CompositorShakeOffsetY = -6,
+            CompositorFadeStep = 36,
+            CompositorHasBackup = true,
+            CompositorIsShowingBackup = false,
+            CompositorBackupCount = 1,
+            CompositorRestoreCount = 1,
+            CompositorBgCommands = 40,
+            CompositorFgCommands = 8,
+            CompositorLutUpdates = 3,
+            AudioActive = true,
+            AudioBgmId = 4,
+            AudioBgmLoop = true,
+            AudioIsPlaying = true,
+            AudioBgmStreamLoaded = true,
+            AudioBgmPlayerPlaying = true,
+            AudioFadePhase = "Idle",
+            AudioTotalSfxDispatched = 2,
+            AudioLastSfxId = 1,
+            AudioLastSfxLoaded = true,
+        };
+        AssertThat(snap.Evaluate("compositor.active == true && compositor.waveLevel == 10 && compositor.bgCommands > 0 && compositor.fgCommands > 0", out _)).IsTrue();
+        AssertThat(snap.Evaluate("compositor.shakeOffsetY != 0 && compositor.fadeStep == 36 && compositor.hasBackup == true && compositor.backupCount >= 1 && compositor.restoreCount >= 1", out _)).IsTrue();
+        AssertThat(snap.Evaluate("world.nightPalette == true && world.paletteId == 0 && compositor.lutUpdates >= 2", out _)).IsTrue();
+        AssertThat(snap.Evaluate("audio.active == true && audio.bgmId == 4 && audio.bgmStreamLoaded == true && audio.bgmPlayerPlaying == true && audio.totalSfxDispatched >= 2 && audio.lastSfxId == 1 && audio.lastSfxLoaded == true", out _)).IsTrue();
+
+        // Canonical M9-A YAML scenario parses cleanly
+        string scenariosDir = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios"));
+        string m9aYaml = Path.Combine(scenariosDir, "m9a-rendering-and-audio.yaml");
+        AssertThat(File.Exists(m9aYaml)).IsTrue();
+        var doc = YamlScenarioDocument.Parse(File.ReadAllText(m9aYaml, Encoding.UTF8));
+        AssertThat(doc.Name).IsEqual("m9a-rendering-and-audio");
+        AssertThat(doc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
+    }
 }
