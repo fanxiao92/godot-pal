@@ -245,6 +245,7 @@ public partial class Main
                     checkedStory.BattleContent.ShopObjects, storyCash!, storyInventory,
                     roleLiveState, storyPartyRoleIds, checkedStory.SelectedWords);
             AddChild(map); AddChild(display); AddChild(dialogue);
+            InitializeAudioHost(storyWorld.Audio, selected.AudioManifest);
             display.Failed += DisplayFailed;
             display.ActivePaletteChanged += StoryPaletteChanged;
             display.BackgroundRestoreRequested += RestoreStoryMap;
@@ -256,6 +257,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseAudioHost();
             ReleaseStory();
             foreach (Node? node in new Node?[] { dialogue, display, map })
                 if (node is not null && GodotObject.IsInstanceValid(node))
@@ -343,6 +345,8 @@ public partial class Main
             AdvanceStoryEnemies(); AdvanceStoryEnemies();
             outerClock = StoryBattlePoseClock.Start(now); outerDue = false;
             storyRequest = pending; storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
+            if (storyWorld is not null)
+                pending.Lifecycle.AttachAudio(storyWorld.Audio, startBattleMusic: true);
             storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
             StoryBattleMode = StoryBattlePresentation.AttackMenu;
             Display!.SetProcess(false);
@@ -777,6 +781,7 @@ public partial class Main
         RemoveChild(storyView!); storyView!.Free(); storyView = null;
         mapScene!.Visible = true; RestoreStoryMap();
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
+        request!.Lifecycle.NotifyBattleExited();
         if (!Dialogue!.AcknowledgeBattle(request.Id, completion))
             throw new InvalidOperationException("Story battle completion was not owned by the active trigger.");
         // A child display must not consume this battle callback's delta.
@@ -1118,6 +1123,7 @@ public partial class Main
         storyInventory = roles.Inventory;
         storyCash = roles.Cash;
         storyWorld = world.World;
+        audioHost?.Bind(storyWorld.Audio, audioHost.Manifest);
         storySaveGate = new ExplorationSaveGate(roleLiveState, storyInventory, storyCash, storyWorld);
         storySaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot; // Decision 27: this session's actually selected slot, never the payload's

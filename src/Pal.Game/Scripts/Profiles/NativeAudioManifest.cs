@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.IO;
+using Godot;
+using Pal.Game.Resources;
+
+namespace Pal.Game.Profiles;
+
+/// <summary>Checked runtime loader for native PalAudioManifest.tres and binary AudioStreamWav (.res) tracks.
+/// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
+public sealed class NativeAudioManifest
+{
+    private readonly Dictionary<int, AudioStreamWav> loadedBgmStreams = new();
+    private readonly Dictionary<int, AudioStreamWav> loadedSfxStreams = new();
+
+    public string ManifestUri { get; }
+    public PalAudioManifest Manifest { get; }
+    public IReadOnlyDictionary<int, PalAudioTrackRecord> BgmTracksById { get; }
+    public IReadOnlyDictionary<int, PalAudioTrackRecord> SfxTracksById { get; }
+
+    private NativeAudioManifest(
+        string manifestUri,
+        PalAudioManifest manifest,
+        Dictionary<int, PalAudioTrackRecord> bgmTracksById,
+        Dictionary<int, PalAudioTrackRecord> sfxTracksById)
+    {
+        ManifestUri = manifestUri;
+        Manifest = manifest;
+        BgmTracksById = bgmTracksById;
+        SfxTracksById = sfxTracksById;
+    }
+
+    public static NativeAudioManifest Load(string manifestUri)
+    {
+        NativeContentDependencies.ValidateUri(manifestUri);
+        Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
+        var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalAudioManifest;
+        Require(manifest is not null, manifestUri + ": expected PalAudioManifest");
+        Require(manifest.FormatVersion == 1, manifestUri + ": FormatVersion must be 1");
+        Require(IsSha256(manifest.BundleSha256), manifestUri + ": BundleSha256 must be 64 lowercase hex characters");
+        Require(manifest.BgmTracks is not null && manifest.SfxTracks is not null, manifestUri + ": BgmTracks and SfxTracks are required");
+        Require(manifest.BgmStreamUris is not null && manifest.SfxStreamUris is not null, manifestUri + ": BgmStreamUris and SfxStreamUris are required");
+        Require(manifest.BgmTracks.Count > 0 || manifest.SfxTracks.Count > 0, manifestUri + ": manifest must contain at least one BGM or SFX track");
+
+        var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, "BGM");
+        var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, "SFX");
+
+        return new NativeAudioManifest(manifestUri, manifest, bgmById, sfxById);
+    }
+
+    public bool HasBgm(int musicId) => BgmTracksById.ContainsKey(musicId);
+
+    public bool HasSfx(int soundId) => SfxTracksById.ContainsKey(soundId);
+
+    public AudioStreamWav? LoadBgmStream(int musicId)
+    {
+        if (!BgmTracksById.TryGetValue(musicId, out var record))
+            return null;
+
+        if (loadedBgmStreams.TryGetValue(musicId, out var cached))
+            return cached;
+
+        var stream = LoadAndVerifyStream(record, "BGM");
+        loadedBgmStreams[musicId] = stream;
+        return stream;
+    }
+
+    public AudioStreamWav? LoadSfxStream(int soundId)
+    {
+        if (!SfxTracksById.TryGetValue(soundId, out var record))
+            return null;
+
+        if (loadedSfxStreams.TryGetValue(soundId, out var cached))
+            return cached;
+
+        var stream = LoadAndVerifyStream(record, "SFX");
+        loadedSfxStreams[soundId] = stream;
+        return stream;
+    }
+
+    private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, string kind)
+    {
+        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native {kind} AudioStreamWav resource");
+        var stream = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as AudioStreamWav;
+        Require(stream is not null, $"{record.StreamUri}: expected AudioStreamWav");
+        Require(stream.Format == AudioStreamWav.FormatEnum.Format16Bits, $"{record.StreamUri}: AudioStreamWav must be 16-bit PCM");
+        Require(!stream.Stereo, $"{record.StreamUri}: AudioStreamWav must be mono");
+        Require(stream.MixRate == record.SampleRate, $"{record.StreamUri}: MixRate mismatch ({stream.MixRate} != {record.SampleRate})");
+        Require(stream.Data is not null && stream.Data.Length == record.SampleCount * 2,
+            $"{record.StreamUri}: PCM payload byte length mismatch ({stream.Data?.Length ?? 0} != {record.SampleCount * 2})");
+        if (record.LoopEnabled)
+        {
+            Require(stream.LoopMode == AudioStreamWav.LoopModeEnum.Forward, $"{record.StreamUri}: expected Forward loop mode");
+            Require(stream.LoopBegin == record.LoopBeginSample && stream.LoopEnd == record.LoopEndSample,
+                $"{record.StreamUri}: loop bounds mismatch ({stream.LoopBegin}..{stream.LoopEnd} != {record.LoopBeginSample}..{record.LoopEndSample})");
+        }
+        else
+        {
+            Require(stream.LoopMode == AudioStreamWav.LoopModeEnum.Disabled, $"{record.StreamUri}: expected Disabled loop mode");
+        }
+        return stream;
+    }
+
+    private static Dictionary<int, PalAudioTrackRecord> ValidateTrackCollection(
+        Godot.Collections.Array<PalAudioTrackRecord> tracks,
+        Godot.Collections.Dictionary<int, string> uriMap,
+        string manifestUri,
+        string kind)
+    {
+        var byId = new Dictionary<int, PalAudioTrackRecord>(tracks.Count);
+        foreach (var record in tracks)
+        {
+            Require(record is not null, $"{manifestUri}: null {kind} track record");
+            Require(record.TrackId >= 0, $"{manifestUri}: {kind} TrackId must be non-negative");
+            Require(!byId.ContainsKey(record.TrackId), $"{manifestUri}: duplicate {kind} TrackId {record.TrackId}");
+            Require(!string.IsNullOrWhiteSpace(record.StreamUri) && record.StreamUri.EndsWith(".res", StringComparison.Ordinal),
+                $"{manifestUri}: {kind} track {record.TrackId} StreamUri must be a native .res resource");
+            NativeContentDependencies.ValidateUri(record.StreamUri);
+            Require(record.SampleRate > 0, $"{manifestUri}: {kind} track {record.TrackId} SampleRate must be positive");
+            Require(record.SampleCount >= 0, $"{manifestUri}: {kind} track {record.TrackId} SampleCount must be non-negative");
+            Require(record.LoopBeginSample >= 0 && record.LoopEndSample >= record.LoopBeginSample && record.LoopEndSample <= record.SampleCount,
+                $"{manifestUri}: {kind} track {record.TrackId} has invalid loop bounds ({record.LoopBeginSample}..{record.LoopEndSample} / {record.SampleCount})");
+            Require(uriMap.TryGetValue(record.TrackId, out string? mappedUri) && string.Equals(mappedUri, record.StreamUri, StringComparison.Ordinal),
+                $"{manifestUri}: {kind} track {record.TrackId} StreamUri does not match URI map");
+            byId[record.TrackId] = record;
+        }
+        Require(uriMap.Count == byId.Count, $"{manifestUri}: {kind} URI map count ({uriMap.Count}) does not match track count ({byId.Count})");
+        return byId;
+    }
+
+    private static bool IsSha256(string? value)
+    {
+        if (value is null || value.Length != 64) return false;
+        foreach (char c in value)
+        {
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return false;
+        }
+        return true;
+    }
+
+    private static void Require([DoesNotReturnIf(false)] bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+}
