@@ -12,5 +12,6 @@
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.Game.txt" Link="BannedSymbols.Game.txt" />
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../Pal.Core/Pal.Core.csproj" />
+    <EmbeddedResource Include="Shaders\*.gdshader" />
   </ItemGroup>
 </Project>
