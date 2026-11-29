@@ -1,4 +1,5 @@
 using Pal.Core.Battle;
+using Pal.Core.Cutscene;
 using Pal.Core.State;
 
 namespace Pal.Core.Events;
@@ -53,7 +54,8 @@ internal readonly record struct SharedExecutionOutcome(
     bool Stopped = false,
     TriggerTransitionRequest? Transition = null,
     TriggerMovementRequest? Movement = null,
-    TriggerLostReloadRequest? LostReload = null);
+    TriggerLostReloadRequest? LostReload = null,
+    TriggerEndingRequest? Ending = null);
 
 /// <summary>Shared PAL_InterpretInstruction dispatch layer (reference/sdlpal/script.c) reused by both
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
@@ -101,6 +103,8 @@ internal static class SharedScriptInterpreter
         new(0x0033, "collectEnemyForItems", OpcodeSupportLevel.Full, "Battle/World"),
         new(0x0034, "transformCollectedEnemies", OpcodeSupportLevel.Full, "World/Inv/Rng"),
         new(0x0035, "shakeScreen", OpcodeSupportLevel.Full, "World"),
+        new(0x0036, "setPlayingRng", OpcodeSupportLevel.Full, "World"),
+        new(0x0037, "playRng", OpcodeSupportLevel.Full, "World"),
         new(0x0038, "teleportParty", OpcodeSupportLevel.Full, "World"),
         new(0x0039, "drainHpFromEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x003A, "playerFlee", OpcodeSupportLevel.Full, "Battle"),
@@ -157,6 +161,7 @@ internal static class SharedScriptInterpreter
         new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
         new(0x0074, "partyHpNotFullJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
+        new(0x0076, "showFbp", OpcodeSupportLevel.Full, "World"),
         new(0x0077, "stopMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0078, "noop", OpcodeSupportLevel.Full),
         new(0x0079, "roleInPartyJump", OpcodeSupportLevel.Full, "Role/World"),
@@ -187,6 +192,7 @@ internal static class SharedScriptInterpreter
         new(0x0093, "sceneFade", OpcodeSupportLevel.Full, "World"),
         new(0x0094, "stateMatchJump", OpcodeSupportLevel.Full, "World"),
         new(0x0095, "sceneMatchJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0096, "showEndingAnimation", OpcodeSupportLevel.Full),
         new(0x0097, "rideEventObjectFast", OpcodeSupportLevel.Full, "World"),
         new(0x0098, "setFollower", OpcodeSupportLevel.Full, "World"),
         new(0x0099, "changeSceneMap", OpcodeSupportLevel.Full, "World"),
@@ -195,9 +201,12 @@ internal static class SharedScriptInterpreter
         new(0x009C, "enemyDivide", OpcodeSupportLevel.Full, "Battle"),
         new(0x009E, "enemySummon", OpcodeSupportLevel.Full, "Battle"),
         new(0x009F, "enemyTransform", OpcodeSupportLevel.Full, "Battle"),
+        new(0x00A0, "quitGame", OpcodeSupportLevel.Full),
         new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
         new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
         new(0x00A3, "playCdMusic", OpcodeSupportLevel.Full, "Audio"),
+        new(0x00A4, "scrollFbp", OpcodeSupportLevel.Full),
+        new(0x00A5, "showFbpWithEffectSprite", OpcodeSupportLevel.Full),
         new(0x00A6, "backupScreen", OpcodeSupportLevel.Full, "World")
     ];
 
@@ -337,7 +346,8 @@ internal static class SharedScriptInterpreter
                 pushSuccessor(Next(command));
                 return true;
             case "requestReload":
-                // script.c 0x004E returns 0; nothing after it executes.
+            case "quitGame":
+                // script.c 0x004E / 0x00A0: stop boundary; nothing after it executes.
                 return true;
             case "walkStep":
             case "face":
@@ -378,6 +388,12 @@ internal static class SharedScriptInterpreter
             case "setPalette":
             case "colorFade":
             case "backupScreen":
+            case "setPlayingRng":
+            case "playRng":
+            case "showFbp":
+            case "showEndingAnimation":
+            case "scrollFbp":
+            case "showFbpWithEffectSprite":
             case "walkToSlow":
             case "walkToFast":
             case "walkToFastest":
@@ -1396,6 +1412,41 @@ internal static class SharedScriptInterpreter
                 ctx.Battle?.TryTransformEnemy(caller, command.ObjectId, ctx.ObjectTable, ctx.EnemyTemplates);
                 outcome = new(Next(command));
                 return true;
+            case "setPlayingRng":
+                // script.c 0x0036: gpGlobals->iCurPlayingRNG = operand[0].
+                if (world is not null)
+                    world.CurrentPlayingRng = command.Value;
+                outcome = new(Next(command));
+                return true;
+            case "playRng":
+            {
+                // script.c 0x0037: PAL_RNGPlay(iCurPlayingRNG, start, end > 0 ? end : -1, speed > 0 ? speed : 16).
+                int rngId = world?.CurrentPlayingRng ?? 0;
+                var spec = RngPlaybackSpec.FromScriptOperands(rngId, command.Frame, command.Frames, command.Speed);
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "playRng", rngId, RngPlayback: spec));
+                return true;
+            }
+            case "showFbp":
+                // script.c 0x0076 (WIN95): SDL_FillRect(gpScreen, NULL, 0); VIDEO_UpdateScreen(NULL);
+                world?.RequestClearScreen();
+                outcome = new(Next(command));
+                return true;
+            case "showEndingAnimation":
+            case "scrollFbp":
+            case "showFbpWithEffectSprite":
+                // script.c 0x0096 / 0x00A4 / 0x00A5 (WIN95): named no-ops; ending animation & FBP scrolls
+                // are orchestrated inside 0x00A0 PAL_EndingScreen on WIN95.
+                outcome = new(Next(command));
+                return true;
+            case "quitGame":
+            {
+                // script.c 0x00A0 (WIN95): PAL_EndingScreen() (excluding SDLPAL PAL_AdditionalCredits), then stop.
+                int rngId = world?.CurrentPlayingRng ?? 0;
+                outcome = new(0, Stopped: true, Ending: new TriggerEndingRequest(
+                    Guid.NewGuid(), command.Position, new EndingSequenceSession(rngId)));
+                return true;
+            }
             default:
                 outcome = default;
                 return false;

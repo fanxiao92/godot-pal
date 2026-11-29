@@ -282,16 +282,15 @@ public class DynamicEventSessionTests
     {
         var fixture = new DynamicFixture();
         fixture.Commands[16] = JsonNode.Parse("""
-            {"label":"L0016","op":"setPlayingRng","rngId":1,"next":"L0017",
-             "source":{"index":16,"opcode":54,"operands":[1,0,0]}}
+            {"label":"L0016","op":"advanceEntry","next":"L0017",
+             "source":{"index":16,"opcode":8,"operands":[0,0,0]}}
             """);
         var events = fixture.Load();
         var rules = fixture.Rules();
         var error = Assert.Throws<InvalidDataException>(() => new DynamicEventSession(rules, DynamicFixture.Leader(),
             events, Language(), events.GetEntry("scene", "npc"), 1, 0, 0));
-        Assert.Contains("content-only command", error.Message);
         Assert.Contains("auto", error.Message);
-        Assert.Contains("setPlayingRng", error.Message);
+        Assert.Contains("advanceEntry", error.Message);
         Assert.Contains("scene.json#L0016 @0010", error.Message);
         Assert.Equal(352, rules.Objects.Single(o => o.Id == 6).X);
         Assert.Equal(15, rules.Objects.Single(o => o.Id == 6).AutoEntry);

@@ -208,8 +208,8 @@ public sealed class TriggerScriptRemovalTests
             var branch = Fixture();
             Set(branch, 1, 0x1f, """{"op":"addItem","itemId":7,"count":1}""");
             Remove(branch, 2, 7, 0, "L0006");
-            Set(branch, badAddress, 0x36, """{"op":"setPlayingRng","rngId":1}""");
-            Reject(Bind(branch, branchSeed), branchSeed, "setPlayingRng");
+            Set(branch, badAddress, 0xA7, """{"op":"advanceEntry"}""");
+            Reject(Bind(branch, branchSeed), branchSeed, "advanceEntry");
         }
         // Non-selected remove commands do not demand any new capability.
         var unselected = Fixture();
