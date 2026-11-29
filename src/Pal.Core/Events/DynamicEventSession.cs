@@ -1,3 +1,4 @@
+using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.State;
 using Pal.Core.Exploration;
@@ -86,8 +87,14 @@ public sealed class DynamicEventWorld
     public IReadOnlyList<int> Followers { get; internal set; } = [];
     /// <summary>script.c 0x004A wNumBattleField word; 0 until a verb writes it.</summary>
     public int Battlefield { get; internal set; }
-    /// <summary>script.c 0x0045 wNumBattleMusic word (M8-ObservableStub state pass-through).</summary>
-    public int BattleMusic { get; internal set; }
+    /// <summary>Explicit-time audio control state machine (BGM tracks, fades, CD fallback, SFX queue).</summary>
+    public AudioStateMachine Audio { get; } = new();
+    /// <summary>script.c 0x0045 wNumBattleMusic word (synchronized with Audio.BattleMusicId).</summary>
+    public int BattleMusic
+    {
+        get => Audio.BattleMusicId;
+        internal set => Audio.ApplySetBattleMusic(value);
+    }
     /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
     public int CollectValue { get; set; }
     /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
@@ -187,7 +194,7 @@ public sealed class DynamicEventWorld
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
         Followers = Array.AsReadOnly(source.Followers.ToArray());
         Battlefield = source.Battlefield;
-        BattleMusic = source.BattleMusic;
+        Audio = source.Audio.Clone();
         CollectValue = source.CollectValue;
         ScreenWave = source.ScreenWave;
         ScreenWaveProgression = source.ScreenWaveProgression;
@@ -279,6 +286,7 @@ public sealed class DynamicEventWorld
             NightPalette = false,
             NeedToFadeIn = false
         };
+        world.Audio.StartNewGame();
         return new NewGameWorldBundle(world, roleLiveState, cash, inventory);
     }
 
@@ -412,6 +420,7 @@ public sealed class DynamicEventWorld
         ScreenWave = 0;
         ScreenWaveProgression = 0;
         ScreenWavePhase = 0;
+        Audio.OnSceneTransition();
         EnteringScene = true;
         WorldChanged?.Invoke();
         return true;
@@ -973,11 +982,23 @@ public sealed class DynamicEventWorld
     internal bool DoesObjectStateMatch(int objectId, int state, TriggerPosition position) =>
         Require(objectId, position).State == state;
 
-    /// <summary>M8-ObservableStub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
-    internal void SetBattleMusic(int battleMusicId) => BattleMusic = battleMusicId;
-    internal void RecordSound(TriggerPosition position, int soundId) => soundRequests.Add(new(position, soundId));
-    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds) => LastStopMusicRequest = new(position, fadeSeconds);
-    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId) => LastCdMusicRequest = new(position, track, fallbackMusicId);
+    /// <summary>Audio state-machine and observable stub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
+    internal void SetBattleMusic(int battleMusicId) => Audio.ApplySetBattleMusic(battleMusicId);
+    internal void RecordSound(TriggerPosition position, int soundId)
+    {
+        soundRequests.Add(new(position, soundId));
+        Audio.PlaySound(soundId, AudioSoundSource.Script, "0x0047");
+    }
+    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds, int fadeUnits)
+    {
+        LastStopMusicRequest = new(position, fadeSeconds);
+        Audio.ApplyStopMusic(fadeUnits);
+    }
+    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId)
+    {
+        LastCdMusicRequest = new(position, track, fallbackMusicId);
+        Audio.ApplyPlayCdMusic(track, fallbackMusicId);
+    }
     internal void RecordMagicCastAnimation(TriggerPosition position, int playerOperand) => magicCastAnimationRequests.Add(new(position, playerOperand));
 
     /// <summary>Host update ownership for a world-wired trigger call: advances one parked

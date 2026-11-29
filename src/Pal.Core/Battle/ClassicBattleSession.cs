@@ -184,6 +184,7 @@ public sealed partial class ClassicBattleSession
             targets[partyIndex] = enemySlot;
             CommitRoundWhenComplete();
         }
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: enemySlot);
         Publish();
     }
 
@@ -197,6 +198,7 @@ public sealed partial class ClassicBattleSession
         if (!canAttackAll[partyIndex])
             throw new InvalidOperationException("This member cannot select the all-target attack.");
         CommitAttackAll(partyIndex);
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex);
         Publish();
     }
 
@@ -216,6 +218,7 @@ public sealed partial class ClassicBattleSession
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         defendingSelection[partyIndex] = true;
         CommitRoundWhenComplete();
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex);
         Publish();
     }
 
@@ -230,6 +233,7 @@ public sealed partial class ClassicBattleSession
         ArgumentNullException.ThrowIfNull(executeAction);
         scriptActions[partyIndex] = (targetSlot, executeAction);
         CommitRoundWhenComplete();
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: targetSlot);
         Publish();
     }
 
@@ -256,6 +260,7 @@ public sealed partial class ClassicBattleSession
             BuildQueue();
             Current = Current with { Phase = ClassicBattlePhase.Resolving, Round = Current.Round + 1 };
         }
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex);
         Publish();
     }
 
@@ -277,6 +282,7 @@ public sealed partial class ClassicBattleSession
             targets[i] = null;
             defendingSelection[i] = false;
             scriptActions[i] = null;
+            EmitBattleSfx(BattleSfxKind.MenuCancel, 0, actorIndex: i);
             Publish();
             return true;
         }
@@ -356,6 +362,7 @@ public sealed partial class ClassicBattleSession
                 defending[entry.ActorIndex] = true;
                 counts[entry.ActorIndex] = counts[entry.ActorIndex] with
                     { Defense = unchecked((ushort)(counts[entry.ActorIndex].Defense + 2)) };
+                EmitBattleSfx(BattleSfxKind.PlayerDefend, players[entry.ActorIndex].CoverSound, actorIndex: entry.ActorIndex);
                 actionIndex++;
             }
             else if (scriptActions[entry.ActorIndex] is { } scriptAct)
@@ -585,6 +592,12 @@ public sealed partial class ClassicBattleSession
         }
         damage = unchecked((short)(damage * random.NextInclusive(1f, 1.125f)));
         if (damage <= 0) damage = 1;
+        EmitBattleSfx(
+            critical ? BattleSfxKind.PlayerCritical : BattleSfxKind.PlayerAttack,
+            critical ? player.CriticalSound : player.AttackSound,
+            actorIndex: partyIndex,
+            targetIndex: slot);
+        EmitBattleSfx(BattleSfxKind.PlayerWeapon, player.WeaponSound, actorIndex: partyIndex, targetIndex: slot);
         int previousHp = enemyHp[slot];
         enemyHp[slot] = Math.Max(0, enemyHp[slot] - damage);
         // PAL_BattlePostActionCheck zeroed the slot's object after its single accumulation, so a
@@ -593,6 +606,7 @@ public sealed partial class ClassicBattleSession
         {
             experienceGained += enemy.Experience;
             cashGained += enemy.Cash;
+            EmitBattleSfx(BattleSfxKind.EnemyDeath, enemy.DeathSound, actorIndex: partyIndex, targetIndex: slot);
         }
         var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemy.Id, damage, critical, false)
         { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
@@ -615,6 +629,11 @@ public sealed partial class ClassicBattleSession
             .Where(slot => slot < enemyCount && !enemies[slot].IsEmpty && enemyHp[slot] > 0).ToArray();
         bool critical = random.NextInclusive(0, 5) == 0 || playerStatuses[partyIndex][StatusBravery] > 0;
         bool dualAttack = playerStatuses[partyIndex][StatusDualAttack] > 0;
+        EmitBattleSfx(
+            critical ? BattleSfxKind.PlayerCritical : BattleSfxKind.PlayerAttack,
+            critical ? player.CriticalSound : player.AttackSound,
+            actorIndex: partyIndex);
+        EmitBattleSfx(BattleSfxKind.PlayerWeapon, player.WeaponSound, actorIndex: partyIndex);
         var records = new List<ClassicBattleAction>();
         int division = 1;
         foreach (int slot in pendingAttackAllTargets)
@@ -633,6 +652,7 @@ public sealed partial class ClassicBattleSession
             {
                 experienceGained += enemy.Experience;
                 cashGained += enemy.Cash;
+                EmitBattleSfx(BattleSfxKind.EnemyDeath, enemy.DeathSound, actorIndex: partyIndex, targetIndex: slot);
             }
             records.Add(new(Current.Round, ClassicBattleSide.Player, enemy.Id, previousHp - enemyHp[slot], critical, false)
             { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
@@ -667,9 +687,12 @@ public sealed partial class ClassicBattleSession
         Current = Current with { LastFleeAttempt = new(Current.Round, partyIndex, players[partyIndex].RoleId,
             fleeRate, defense, draw, escaped) };
         if (escaped)
+        {
+            EmitBattleSfx(BattleSfxKind.PlayerEscape, BattleSfxIds.Escape, actorIndex: partyIndex);
             // battle.c 1519-1527: PAL_BattlePlayerEscape sets kBattleResultFleed after the walk-off;
             // the battle main loop then breaks (battle.c 774) without running the remaining queue.
             Finish(ClassicBattlePhase.Escaped);
+        }
     }
 
     /// <summary>fight.c:3753-3755: the attack and health counts grow once per attack action, not
@@ -711,7 +734,24 @@ public sealed partial class ClassicBattleSession
             damage = Math.Max(1, Math.Min(playerHp[target], hit));
             _ = random.NextInclusive(1, 10);
         }
+        EmitBattleSfx(BattleSfxKind.EnemyAttack, enemy.AttackSound, actorIndex: enemySlot, targetIndex: target);
+        EmitBattleSfx(BattleSfxKind.EnemyAction, enemy.ActionSound, actorIndex: enemySlot, targetIndex: target);
+        if (coverer is int coverIdx)
+            EmitBattleSfx(BattleSfxKind.PlayerCover, players[coverIdx].CoverSound, actorIndex: coverIdx, targetIndex: target);
+        else if (evaded)
+            EmitBattleSfx(BattleSfxKind.PlayerAutoDefend, player.CoverSound, actorIndex: target, targetIndex: enemySlot);
+        else
+            EmitBattleSfx(BattleSfxKind.EnemyCall, enemy.CallSound, actorIndex: enemySlot, targetIndex: target);
+
+        int previousPlayerHpVal = playerHp[target];
         playerHp[target] -= damage;
+        if (damage > 0 && previousPlayerHpVal > 0)
+        {
+            if (playerHp[target] == 0)
+                EmitBattleSfx(BattleSfxKind.PlayerDeath, player.DeathSound, actorIndex: enemySlot, targetIndex: target);
+            else if (playerHp[target] < Math.Min(100, player.MaxHp / 5))
+                EmitBattleSfx(BattleSfxKind.PlayerDying, player.DyingSound, actorIndex: enemySlot, targetIndex: target);
+        }
         // A covered strike is not an evade: the coverer intercepted it (fight.c:4959-4973 keeps
         // the target's frame; only a plain defend roll shows the evade frame).
         var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, player.RoleId, damage, false, evaded && coverer is null)
@@ -868,6 +908,8 @@ public sealed partial class ClassicBattleSession
 
     private void Finish(ClassicBattlePhase outcome)
     {
+        if (outcome == ClassicBattlePhase.Won && Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0))
+            EmitBattleSfx(BattleSfxKind.EnemiesCleared, BattleSfxIds.EnemiesCleared);
         Current = Current with { Phase = outcome };
         Completion = new(this);
     }

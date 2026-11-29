@@ -72,9 +72,9 @@ public sealed class ObservableStubOpcodesTests
     }
 
     [Fact]
-    public void All_five_M8_ObservableStub_opcodes_are_marked_Partial_never_Full()
+    public void Remaining_M8_ObservableStub_opcodes_are_marked_Partial_never_Full()
     {
-        int[] stubOpcodes = [0x0045, 0x0047, 0x0077, 0x0092, 0x00A3];
+        int[] stubOpcodes = [0x0092];
         foreach (int code in stubOpcodes)
         {
             Assert.True(TriggerScriptSession.SupportedOpcodes.TryGetValue(code, out var triggerCap));

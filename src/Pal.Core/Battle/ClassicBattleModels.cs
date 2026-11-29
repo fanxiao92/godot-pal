@@ -32,6 +32,14 @@ public sealed record ClassicBattlePlayer(int RoleId, int Hp, int MaxHp, int Atta
     /// (script.c 0x0030 reads the base PLAYERROLES words), so combat content declares them.</summary>
     public int MagicPower { get; init; }
     public int FleeRate { get; init; }
+    /// <summary>PLAYERROLES per-role implicit battle sound IDs (DATA.MKF chunk 3).</summary>
+    public int DeathSound { get; init; }
+    public int AttackSound { get; init; }
+    public int WeaponSound { get; init; }
+    public int CriticalSound { get; init; }
+    public int MagicSound { get; init; }
+    public int CoverSound { get; init; }
+    public int DyingSound { get; init; }
 }
 
 /// <summary>Enemy attack, defense and dexterity are signed table offsets, not effective panels.</summary>
@@ -69,6 +77,12 @@ public sealed record ClassicBattleEnemy(int Id, int Level, int Hp, int Attack, i
     /// reads the enemy table, draws action random, runs hooks or contributes rewards. A killed
     /// non-empty enemy keeps its slot identity and stays IsEmpty=false.</summary>
     public bool IsEmpty { get; init; }
+    /// <summary>ENEMY per-template implicit battle sound IDs (DATA.MKF chunk 1, signed words).</summary>
+    public int AttackSound { get; init; }
+    public int ActionSound { get; init; }
+    public int MagicSound { get; init; }
+    public int DeathSound { get; init; }
+    public int CallSound { get; init; }
 }
 
 public sealed record ClassicBattleDefinition(IReadOnlyList<ClassicBattlePlayer> Players, IReadOnlyList<ClassicBattleEnemy> Enemies);

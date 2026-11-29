@@ -9,14 +9,16 @@ public sealed class BattleMagicRecord
     public int BaseDamage { get; set; }
     public int Elemental { get; }
     public int CostMp { get; }
+    public int SoundId { get; }
 
-    public BattleMagicRecord(int magicNumber, int baseDamage, int elemental = 0, int costMp = 0)
+    public BattleMagicRecord(int magicNumber, int baseDamage, int elemental = 0, int costMp = 0, int soundId = 0)
     {
         if (magicNumber is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(magicNumber));
         MagicNumber = magicNumber;
         BaseDamage = unchecked((ushort)baseDamage);
         Elemental = elemental;
         CostMp = costMp;
+        SoundId = soundId;
     }
 }
 
