@@ -53,6 +53,9 @@ public sealed class DynamicEventWorld
     private readonly Dictionary<int, int> playerSpriteNumbers = new();
     private readonly List<TriggerSoundRequest> soundRequests = new();
     private readonly List<TriggerMagicCastAnimationRequest> magicCastAnimationRequests = new();
+    private readonly List<ScreenBufferOperation> screenBufferOperations = new();
+    private int paletteApplyRevision;
+    private int screenBufferRevision;
     private readonly bool isCampaignWorld;
 
     /// <summary>Event objects belonging to the currently active scene (in legacy single-scene mode, all objects).</summary>
@@ -93,10 +96,32 @@ public sealed class DynamicEventWorld
     public int ScreenWave { get; internal set; }
     /// <summary>global.h sWaveProgression (transient runtime phase; never persisted, zeroed on load).</summary>
     public int ScreenWaveProgression { get; internal set; }
+    /// <summary>Transient 0..31 phase counter for PAL_ApplyWave (never persisted).</summary>
+    public int ScreenWavePhase { get; internal set; }
+    /// <summary>global.h wNumPalette (transient runtime palette ID set by 0x008B; never persisted in PlayerSaveV2).</summary>
+    public int PaletteId { get; internal set; }
     /// <summary>global.h fNightPalette (default false).</summary>
     public bool NightPalette { get; internal set; }
-    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x0093&gt;=0).</summary>
+    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x008C/0x0093&gt;=0).</summary>
     public bool NeedToFadeIn { get; internal set; }
+    /// <summary>True when host palette changes (0x0053/0x0054/0x008B) are not gated by NeedToFadeIn.</summary>
+    public bool CanApplyPaletteImmediately => !NeedToFadeIn;
+    /// <summary>Immediate day-half palette apply request armed by 0x008B when !NeedToFadeIn.</summary>
+    public ScreenPaletteApplyRequest? PendingPaletteApply { get; internal set; }
+    /// <summary>video.c g_wShakeTime (transient; never persisted).</summary>
+    public int ShakeTime { get; internal set; }
+    /// <summary>video.c g_wShakeLevel (transient; never persisted).</summary>
+    public int ShakeLevel { get; internal set; }
+    /// <summary>Incremented when 0x0035(times=0) or 0x008E requests an immediate VIDEO_UpdateScreen(NULL).</summary>
+    public int ScreenRefreshRevision { get; internal set; }
+    /// <summary>True after 0x00A6 backupScreen records a screen backup into gpScreenBak (transient).</summary>
+    public bool HasScreenBackup { get; internal set; }
+    /// <summary>Incremented on every 0x00A6 backupScreen.</summary>
+    public int ScreenBackupRevision { get; internal set; }
+    /// <summary>Incremented on every 0x008E restoreScreen.</summary>
+    public int ScreenRestoreRevision { get; internal set; }
+    /// <summary>Last FadeToRed explicit-time spec recorded by 0x004F.</summary>
+    public ScreenTransitionSpec? LastFadeToRedSpec { get; internal set; }
     /// <summary>global.h wChaseRange (default 1; 0 paused, 3 sped up).</summary>
     public int ChaseRange { get; internal set; } = 1;
     /// <summary>global.h wChasespeedChangeCycles countdown (resets ChaseRange to 1 on reaching 0).</summary>
@@ -166,8 +191,21 @@ public sealed class DynamicEventWorld
         CollectValue = source.CollectValue;
         ScreenWave = source.ScreenWave;
         ScreenWaveProgression = source.ScreenWaveProgression;
+        ScreenWavePhase = source.ScreenWavePhase;
+        PaletteId = source.PaletteId;
         NightPalette = source.NightPalette;
         NeedToFadeIn = source.NeedToFadeIn;
+        PendingPaletteApply = source.PendingPaletteApply;
+        paletteApplyRevision = source.paletteApplyRevision;
+        ShakeTime = source.ShakeTime;
+        ShakeLevel = source.ShakeLevel;
+        ScreenRefreshRevision = source.ScreenRefreshRevision;
+        HasScreenBackup = source.HasScreenBackup;
+        ScreenBackupRevision = source.ScreenBackupRevision;
+        ScreenRestoreRevision = source.ScreenRestoreRevision;
+        screenBufferRevision = source.screenBufferRevision;
+        screenBufferOperations.AddRange(source.screenBufferOperations);
+        LastFadeToRedSpec = source.LastFadeToRedSpec;
         ChaseRange = source.ChaseRange;
         ChaseSpeedChangeCycles = source.ChaseSpeedChangeCycles;
         FrameNumber = source.FrameNumber;
@@ -371,9 +409,113 @@ public sealed class DynamicEventWorld
         activeObjects = ResolveActiveObjects();
         if (activeSceneSprites is not null)
             AttachActiveSceneSprites(activeSceneSprites);
+        ScreenWave = 0;
+        ScreenWaveProgression = 0;
+        ScreenWavePhase = 0;
         EnteringScene = true;
         WorldChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>script.c 0x0035: VIDEO_ShakeScreen(times, level == 0 ? 4 : level); times == 0 refreshes screen.</summary>
+    public void SetScreenShake(int times, int level)
+    {
+        ShakeTime = Math.Max(0, times);
+        ShakeLevel = level == 0 ? 4 : level;
+        if (ShakeTime == 0)
+            ScreenRefreshRevision++;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Advances one screen-refresh shake step (video.c parity: odd -> -level, even -> +level, decrement).</summary>
+    public ScreenShakeStep StepScreenShake()
+    {
+        if (ShakeTime <= 0)
+            return new ScreenShakeStep(0, 0, false);
+        int offsetY = (ShakeTime & 1) != 0 ? -ShakeLevel : ShakeLevel;
+        ShakeTime--;
+        return new ScreenShakeStep(offsetY, ShakeTime, true);
+    }
+
+    /// <summary>script.c 0x0071: sets wScreenWave (WORD) and sWaveProgression (SHORT).</summary>
+    public void SetScreenWave(int level, int progression)
+    {
+        ScreenWave = level & 0xFFFF;
+        ScreenWaveProgression = (short)progression;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Advances one frame of scene.c PAL_ApplyWave: applies progression, resets at 0 or &gt;=256, advances phase.</summary>
+    public ScreenWaveFrame StepScreenWave()
+    {
+        int next = (ScreenWave + ScreenWaveProgression) & 0xFFFF;
+        if (next == 0 || next >= 256)
+        {
+            ScreenWave = 0;
+            ScreenWaveProgression = 0;
+            return new ScreenWaveFrame(0, ScreenWavePhase, false);
+        }
+        ScreenWave = next;
+        int phase = ScreenWavePhase;
+        ScreenWavePhase = (ScreenWavePhase + 1) & 31;
+        return new ScreenWaveFrame(ScreenWave, phase, true);
+    }
+
+    /// <summary>script.c 0x0053/0x0054/0x0080: updates fNightPalette without flushing screen.</summary>
+    public void SetNightPalette(bool nightPalette)
+    {
+        NightPalette = nightPalette;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x008B: sets transient wNumPalette; if !NeedToFadeIn, queues immediate day-half apply.</summary>
+    public void SetPalette(int paletteId)
+    {
+        PaletteId = paletteId & 0xFFFF;
+        if (!NeedToFadeIn)
+            PendingPaletteApply = new ScreenPaletteApplyRequest(++paletteApplyRevision, PaletteId, NightPalette: false);
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Host receipt for PendingPaletteApply armed by 0x008B.</summary>
+    public bool AcknowledgePaletteApply(int revision)
+    {
+        if (PendingPaletteApply is not { } pending || pending.Revision != revision) return false;
+        PendingPaletteApply = null;
+        return true;
+    }
+
+    /// <summary>script.c 0x00A6: records a screen backup intent into gpScreenBak.</summary>
+    public void RequestScreenBackup()
+    {
+        HasScreenBackup = true;
+        ScreenBackupRevision++;
+        screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Backup));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x008E: records a screen restore + refresh intent from gpScreenBak.</summary>
+    public void RequestScreenRestore()
+    {
+        ScreenRestoreRevision++;
+        ScreenRefreshRevision++;
+        screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Restore));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Drains queued 0x00A6/0x008E screen-buffer operations in exact execution order.</summary>
+    public IReadOnlyList<ScreenBufferOperation> DrainScreenBufferOperations()
+    {
+        if (screenBufferOperations.Count == 0) return [];
+        var copy = screenBufferOperations.ToArray();
+        screenBufferOperations.Clear();
+        return copy;
+    }
+
+    /// <summary>Records 0x004F FadeToRed explicit-time spec on the world.</summary>
+    internal void RecordFadeToRed()
+    {
+        LastFadeToRedSpec = ScreenTransitionSpec.FadeToRed(PaletteId, NightPalette);
     }
 
     /// <summary>Binds on-demand loaded SceneSprite metadata to active scene objects.</summary>

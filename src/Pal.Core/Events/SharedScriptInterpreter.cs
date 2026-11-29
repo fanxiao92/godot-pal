@@ -100,6 +100,7 @@ internal static class SharedScriptInterpreter
         new(0x0031, "changeBattleSprite", OpcodeSupportLevel.Full, "Battle/Equip"),
         new(0x0033, "collectEnemyForItems", OpcodeSupportLevel.Full, "Battle/World"),
         new(0x0034, "transformCollectedEnemies", OpcodeSupportLevel.Full, "World/Inv/Rng"),
+        new(0x0035, "shakeScreen", OpcodeSupportLevel.Full, "World"),
         new(0x0038, "teleportParty", OpcodeSupportLevel.Full, "World"),
         new(0x0039, "drainHpFromEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x003A, "playerFlee", OpcodeSupportLevel.Full, "Battle"),
@@ -122,6 +123,8 @@ internal static class SharedScriptInterpreter
         new(0x0050, "fadeOut", OpcodeSupportLevel.Full, "World"),
         new(0x0051, "fadeIn", OpcodeSupportLevel.Full, "World"),
         new(0x0052, "hide", OpcodeSupportLevel.Full, "World"),
+        new(0x0053, "useDayPalette", OpcodeSupportLevel.Full, "World"),
+        new(0x0054, "useNightPalette", OpcodeSupportLevel.Full, "World"),
         new(0x0055, "addMagic", OpcodeSupportLevel.Full, "Role"),
         new(0x0056, "removeMagic", OpcodeSupportLevel.Full, "Role"),
         new(0x0057, "setMagicBaseDamageByMp", OpcodeSupportLevel.Full, "Role/Magic"),
@@ -150,6 +153,7 @@ internal static class SharedScriptInterpreter
         new(0x006E, "moveParty", OpcodeSupportLevel.Full, "World"),
         new(0x006F, "syncState", OpcodeSupportLevel.Full, "World"),
         new(0x0070, "partyWalkToSlow", OpcodeSupportLevel.Full, "World"),
+        new(0x0071, "waveScreen", OpcodeSupportLevel.Full, "World"),
         new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
         new(0x0074, "partyHpNotFullJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
@@ -162,6 +166,7 @@ internal static class SharedScriptInterpreter
         new(0x007D, "moveObject", OpcodeSupportLevel.Full, "World"),
         new(0x007E, "setObjectLayer", OpcodeSupportLevel.Full, "World"),
         new(0x007F, "moveViewport", OpcodeSupportLevel.Full, "World"),
+        new(0x0080, "toggleDayNightPalette", OpcodeSupportLevel.Full, "World"),
         new(0x0081, "notFacingObjectJump", OpcodeSupportLevel.Full, "World"),
         new(0x0082, "walkToFastest", OpcodeSupportLevel.Full, "World"),
         new(0x0083, "objectOutOfZoneJump", OpcodeSupportLevel.Full, "World"),
@@ -172,6 +177,8 @@ internal static class SharedScriptInterpreter
         new(0x0088, "setMagicBaseDamageByCash", OpcodeSupportLevel.Full, "Cash/Magic"),
         new(0x0089, "setBattleResult", OpcodeSupportLevel.Full, "Battle"),
         new(0x008A, "enableAutoBattle", OpcodeSupportLevel.Full, "Battle/World"),
+        new(0x008B, "setPalette", OpcodeSupportLevel.Full, "World"),
+        new(0x008C, "colorFade", OpcodeSupportLevel.Full, "World"),
         new(0x008D, "increaseLevel", OpcodeSupportLevel.Full, "Role/Rng"),
         new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
@@ -190,7 +197,8 @@ internal static class SharedScriptInterpreter
         new(0x009F, "enemyTransform", OpcodeSupportLevel.Full, "Battle"),
         new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
         new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
-        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传")
+        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x00A6, "backupScreen", OpcodeSupportLevel.Full, "World")
     ];
 
     /// <summary>Validates a shared instruction in closure preflight and emits its successor addresses.
@@ -362,6 +370,14 @@ internal static class SharedScriptInterpreter
             case "fadeIn":
             case "sceneFade":
             case "fadeToScene":
+            case "shakeScreen":
+            case "useDayPalette":
+            case "useNightPalette":
+            case "waveScreen":
+            case "toggleDayNightPalette":
+            case "setPalette":
+            case "colorFade":
+            case "backupScreen":
             case "walkToSlow":
             case "walkToFast":
             case "walkToFastest":
@@ -793,6 +809,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "fadeToRed":
+                world?.RecordFadeToRed();
                 ctx.SetFadedToRed();
                 outcome = new(Next(command));
                 return true;
@@ -895,23 +912,78 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "fadeOut" when world is not null:
+            {
                 world.NeedToFadeIn = true;
+                int delay = command.FadeOutDelay == 0 ? 1 : command.FadeOutDelay;
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
-                    Guid.NewGuid(), command.Position, "fadeOut", command.FadeOutDelay == 0 ? 1 : command.FadeOutDelay));
+                    Guid.NewGuid(), command.Position, "fadeOut", delay,
+                    ScreenTransitionSpec.FadeOut(delay, world.PaletteId, world.NightPalette)));
                 return true;
+            }
             case "fadeIn" when world is not null:
+            {
                 world.NeedToFadeIn = false;
+                int delay = (short)command.FadeOutDelay > 0 ? command.FadeOutDelay : 1;
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
-                    Guid.NewGuid(), command.Position, "fadeIn", (short)command.FadeOutDelay > 0 ? command.FadeOutDelay : 1));
+                    Guid.NewGuid(), command.Position, "fadeIn", delay,
+                    ScreenTransitionSpec.FadeIn(delay, world.PaletteId, world.NightPalette)));
                 return true;
+            }
             case "sceneFade" when world is not null:
+            {
                 world.NeedToFadeIn = command.Amount < 0;
+                int step = command.Amount == 0 ? 1 : command.Amount;
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
-                    Guid.NewGuid(), command.Position, "sceneFade", command.Amount == 0 ? 1 : command.Amount));
+                    Guid.NewGuid(), command.Position, "sceneFade", step,
+                    ScreenTransitionSpec.SceneFade(step, world.PaletteId, world.NightPalette)));
                 return true;
+            }
             case "fadeToScene" when world is not null:
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
-                    Guid.NewGuid(), command.Position, "fadeToScene", 2));
+                    Guid.NewGuid(), command.Position, "fadeToScene", 2,
+                    ScreenTransitionSpec.FadeToScene(world.PaletteId, world.NightPalette)));
+                return true;
+            case "shakeScreen" when world is not null:
+                world.SetScreenShake(command.Frames, command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "useDayPalette" when world is not null:
+                world.SetNightPalette(false);
+                outcome = new(Next(command));
+                return true;
+            case "useNightPalette" when world is not null:
+                world.SetNightPalette(true);
+                outcome = new(Next(command));
+                return true;
+            case "waveScreen" when world is not null:
+                world.SetScreenWave(command.Value, command.Amount);
+                outcome = new(Next(command));
+                return true;
+            case "toggleDayNightPalette" when world is not null:
+            {
+                world.SetNightPalette(!world.NightPalette);
+                bool paletteOnly = command.Value != 0;
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "toggleDayNightPalette", paletteOnly ? 0 : 1,
+                    ScreenTransitionSpec.ToggleDayNightPalette(paletteOnly, world.PaletteId, world.NightPalette)));
+                return true;
+            }
+            case "setPalette" when world is not null:
+                world.SetPalette(command.Value);
+                outcome = new(Next(command));
+                return true;
+            case "colorFade" when world is not null:
+            {
+                world.NeedToFadeIn = false;
+                int delay = command.FadeOutDelay == 0 ? 1 : command.FadeOutDelay;
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "colorFade", delay,
+                    ScreenTransitionSpec.ColorFade((byte)command.Value, delay, command.Scope != 0, world.PaletteId, world.NightPalette)));
+                return true;
+            }
+            case "backupScreen" when world is not null:
+                world.RequestScreenBackup();
+                outcome = new(Next(command));
                 return true;
             case "setParty" when world is not null:
                 world.SetParty(command.Role0, command.Role1, command.Role2);
@@ -954,7 +1026,8 @@ internal static class SharedScriptInterpreter
             }
             case "fadeScene" when world is not null:
                 outcome = new(Next(command), Transition: new TriggerTransitionRequest(
-                    Guid.NewGuid(), command.Position, "fadeScene", command.FadeSpeed));
+                    Guid.NewGuid(), command.Position, "fadeScene", command.FadeSpeed,
+                    ScreenTransitionSpec.FadeScene(command.FadeSpeed, world.PaletteId, world.NightPalette)));
                 return true;
             case "changeScene" when world is not null:
                 world.RequestSceneChange(command.SceneId);
