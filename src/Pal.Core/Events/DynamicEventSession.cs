@@ -504,6 +504,14 @@ public sealed class DynamicEventWorld
         return true;
     }
 
+    /// <summary>scene.c PAL_MakeScene: consumes fNeedToFadeIn when the host restores the scene palette upon returning to exploration.</summary>
+    public bool ConsumeNeedToFadeIn()
+    {
+        if (!NeedToFadeIn) return false;
+        NeedToFadeIn = false;
+        return true;
+    }
+
     /// <summary>script.c 0x00A6: records a screen backup intent into gpScreenBak.</summary>
     public void RequestScreenBackup()
     {

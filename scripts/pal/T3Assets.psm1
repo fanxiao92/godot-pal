@@ -4,14 +4,17 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSScriptRoot 'PalCommon.psm1') -Global
 }
 
-$script:T3PrepareVersion = 'v2'
+$script:T3PrepareVersion = 'v3'
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
+$script:T3DefaultBgmIds = '2,3,4,5,6,7,18'
+$script:T3DefaultSfxIds = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'
 $script:CoreRawArchives = @(
     'sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf',
-    'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf'
+    'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf',
+    'mus.mkf', 'sounds.mkf'
 )
 $script:OptionalRawArchives = @(
-    'm.msg', 'word.dat', 'abc.mkf', 'f.mkf', 'fbp.mkf', 'fire.mkf', 'ball.mkf'
+    'm.msg', 'word.dat', 'abc.mkf', 'f.mkf', 'fbp.mkf', 'fire.mkf', 'ball.mkf', 'rng.mkf'
 )
 
 function Resolve-T3PrepareScope {
@@ -23,6 +26,8 @@ function Resolve-T3PrepareScope {
                 Scope      = 'default'
                 VersionTag = $script:T3PrepareVersion
                 ScenesArg  = $script:T3DefaultWorldScenes
+                BgmIdsArg  = $script:T3DefaultBgmIds
+                SfxIdsArg  = $script:T3DefaultSfxIds
             }
         }
         'full' {
@@ -30,6 +35,8 @@ function Resolve-T3PrepareScope {
                 Scope      = 'full'
                 VersionTag = "$($script:T3PrepareVersion)-full"
                 ScenesArg  = 'all'
+                BgmIdsArg  = 'all'
+                SfxIdsArg  = 'all'
             }
         }
         default {
@@ -112,6 +119,9 @@ function Get-T3CacheInfo {
             RawHash          = $null
             Scope            = $scopeInfo.Scope
             WorldScenes      = $scopeInfo.ScenesArg
+            AudioBgmIds      = $scopeInfo.BgmIdsArg
+            AudioSfxIds      = $scopeInfo.SfxIdsArg
+            AudioManifestUri = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
             PrepareVersion   = $scopeInfo.VersionTag
             CacheKey         = $null
             CacheRoot        = $cacheRoot
@@ -133,6 +143,9 @@ function Get-T3CacheInfo {
         RawHash          = $rawHash
         Scope            = $scopeInfo.Scope
         WorldScenes      = $scopeInfo.ScenesArg
+        AudioBgmIds      = $scopeInfo.BgmIdsArg
+        AudioSfxIds      = $scopeInfo.SfxIdsArg
+        AudioManifestUri = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
         PrepareVersion   = $scopeInfo.VersionTag
         CacheKey         = "raw:sha256-$rawHash + prepare:$($scopeInfo.VersionTag)"
         CacheRoot        = $cacheRoot
@@ -348,7 +361,7 @@ function Initialize-T3Assets {
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
     $extractProj = Join-Path $RepositoryRoot 'tools/Pal.Extract/Pal.Extract.csproj'
     Write-Host "==> Building Pal.Extract for T3 real-asset preparation ($($info.PrepareVersion))"
-    & dotnet build $extractProj --configuration Debug --nologo --verbosity quiet | Out-Host
+    & dotnet build $extractProj --configuration Release --nologo --verbosity quiet | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Failed to build Pal.Extract (exit $LASTEXITCODE)." }
 
     $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('pal-t3-prepare-' + [guid]::NewGuid().ToString('N'))
@@ -362,23 +375,28 @@ function Initialize-T3Assets {
         $extDialogue = Join-Path $tempRoot 'extract-dialogue'
         $extEvents = Join-Path $tempRoot 'extract-events'
         $extWorld = Join-Path $tempRoot 'extract-world'
+        $extAudio = Join-Path $tempRoot 'extract-audio'
         $refSdlpal = Join-Path $RepositoryRoot 'reference/sdlpal'
 
         Write-Host '==> Extracting real Scene 4 / Map 10 from PAL_RAW_DATA_DIR'
-        & dotnet run --no-build --project $extractProj --configuration Debug -- extract-scene --input $rawDir --output $extScene4 --scene 4 --palette 0 --lighting day | Out-Host
+        & dotnet run --no-build --project $extractProj --configuration Release -- extract-scene --input $rawDir --output $extScene4 --scene 4 --palette 0 --lighting day | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract extract-scene failed (exit $LASTEXITCODE)." }
 
         Write-Host '==> Extracting real bilingual dialogue from PAL_RAW_DATA_DIR'
-        & dotnet run --no-build --project $extractProj --configuration Debug -- extract-dialogue --input $rawDir --reference $refSdlpal --output $extDialogue | Out-Host
+        & dotnet run --no-build --project $extractProj --configuration Release -- extract-dialogue --input $rawDir --reference $refSdlpal --output $extDialogue | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract extract-dialogue failed (exit $LASTEXITCODE)." }
 
         Write-Host '==> Exporting real SSS.MKF events from PAL_RAW_DATA_DIR'
-        & dotnet run --no-build --project $extractProj --configuration Debug -- export-events --input $rawDir --output $extEvents | Out-Host
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-events --input $rawDir --output $extEvents | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract export-events failed (exit $LASTEXITCODE)." }
 
         Write-Host "==> Extracting real multi-scene world bundle (scenes=$($scopeInfo.ScenesArg)) from PAL_RAW_DATA_DIR"
-        & dotnet run --no-build --project $extractProj --configuration Debug -- extract-world --input $rawDir --output $extWorld --scenes $scopeInfo.ScenesArg --palette 0 --lighting day --no-preview | Out-Host
+        & dotnet run --no-build --project $extractProj --configuration Release -- extract-world --input $rawDir --output $extWorld --scenes $scopeInfo.ScenesArg --palette 0 --lighting day --no-preview | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract extract-world failed (exit $LASTEXITCODE)." }
+
+        Write-Host "==> Exporting real audio bundle (bgm=$($scopeInfo.BgmIdsArg), sfx=$($scopeInfo.SfxIdsArg)) from PAL_RAW_DATA_DIR"
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-audio --input $rawDir --output $extAudio --bgm-ids $scopeInfo.BgmIdsArg --sfx-ids $scopeInfo.SfxIdsArg | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract export-audio failed (exit $LASTEXITCODE)." }
 
         Write-Host '==> Preparing native Godot Scene 4 assets'
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-GameScene.ps1') `
@@ -395,6 +413,12 @@ function Initialize-T3Assets {
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-World.ps1') `
             -InputPath $extWorld -OutputPath (Join-Path $t3BuildDir 'World') -EventsPath $extEvents -GodotPath $godot -TimeoutSeconds $worldTimeout | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Prepare-World failed for T3 World (exit $LASTEXITCODE)." }
+
+        $audioTimeout = if ($scopeInfo.Scope -eq 'full') { '600' } else { '180' }
+        Write-Host "==> Preparing native Godot audio assets ($($info.PrepareVersion))"
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-Audio.ps1') `
+            -InputPath $extAudio -OutputPath (Join-Path $t3BuildDir 'Audio') -GodotPath $godot -TimeoutSeconds $audioTimeout | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-Audio failed for T3 Audio (exit $LASTEXITCODE)." }
 
         Copy-DirectoryRecursive -SourceDir $extEvents -DestinationDir (Join-Path $t3BuildDir 'Events')
         Write-T3Scene4Profiles -T3RootDir $t3BuildDir -ExtractScene4Dir $extScene4
@@ -427,10 +451,12 @@ function Initialize-T3Assets {
         $stageCache = Join-Path $assetsParent ('.staging-' + [guid]::NewGuid().ToString('N'))
         Copy-DirectoryRecursive -SourceDir $t3BuildDir -DestinationDir $stageCache
         $cacheManifest = [ordered]@{
-            formatVersion  = 2
+            formatVersion  = 3
             rawHash        = $info.RawHash
             scope          = $scopeInfo.Scope
             worldScenes    = $scopeInfo.ScenesArg
+            audioBgmIds    = $scopeInfo.BgmIdsArg
+            audioSfxIds    = $scopeInfo.SfxIdsArg
             prepareVersion = $info.PrepareVersion
             cacheKey       = $info.CacheKey
             createdAtUtc   = [DateTime]::UtcNow.ToString('O')

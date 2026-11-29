@@ -63,8 +63,8 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world
-  --scope <name>         assets prepare/status: default (E2E scenes, prepare:v2) or full (all scenes, prepare:v2-full)
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio
+  --scope <name>         assets prepare/status: default (E2E scenes + T3 audio subset, prepare:v3) or full (all scenes + all audio, prepare:v3-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -482,7 +482,8 @@ function Resolve-E2EScenarioFiles {
         'battle-closure',
         'save-load-restore',
         'dynamic-scene',
-        'world-new-game-cross-scene'
+        'world-new-game-cross-scene',
+        'm9a-rendering-and-audio'
     )
     if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
         $list = [Collections.Generic.List[string]]::new()
@@ -543,12 +544,13 @@ function Invoke-E2ETarget {
         for ($phaseIdx = 0; $phaseIdx -lt $phaseCount; $phaseIdx++) {
             $stepName = if ($phaseCount -gt 1) { "e2e-$scenarioName-phase$phaseIdx" } else { "e2e-$scenarioName" }
             $prevEnv = @{
-                PAL_E2E_SCENARIO_PATH = $env:PAL_E2E_SCENARIO_PATH
-                PAL_E2E_PHASE_INDEX   = $env:PAL_E2E_PHASE_INDEX
-                PAL_E2E_ARTIFACTS_DIR = $env:PAL_E2E_ARTIFACTS_DIR
-                PAL_E2E_GOLDEN_DIR    = $env:PAL_E2E_GOLDEN_DIR
-                PAL_E2E_UPDATE_GOLDEN = $env:PAL_E2E_UPDATE_GOLDEN
-                PAL_E2E_COMMIT_SHA    = $env:PAL_E2E_COMMIT_SHA
+                PAL_E2E_SCENARIO_PATH  = $env:PAL_E2E_SCENARIO_PATH
+                PAL_E2E_PHASE_INDEX    = $env:PAL_E2E_PHASE_INDEX
+                PAL_E2E_ARTIFACTS_DIR  = $env:PAL_E2E_ARTIFACTS_DIR
+                PAL_E2E_GOLDEN_DIR     = $env:PAL_E2E_GOLDEN_DIR
+                PAL_E2E_UPDATE_GOLDEN  = $env:PAL_E2E_UPDATE_GOLDEN
+                PAL_E2E_COMMIT_SHA     = $env:PAL_E2E_COMMIT_SHA
+                PAL_E2E_AUDIO_MANIFEST = $env:PAL_E2E_AUDIO_MANIFEST
             }
             $stepFailed = $false
             try {
@@ -558,6 +560,7 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_GOLDEN_DIR = $cacheInfo.GoldensDir
                 $env:PAL_E2E_UPDATE_GOLDEN = if ($UpdateGolden) { '1' } else { '0' }
                 $env:PAL_E2E_COMMIT_SHA = $commitSha
+                $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
 
                 Invoke-DotnetTestStep -Name $stepName `
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
@@ -960,6 +963,7 @@ try {
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
+                        'audio'          = 'scripts/Prepare-Audio.ps1'
                     }
                     if (-not $scriptMap.ContainsKey($kind)) {
                         $state.Status = 'error'

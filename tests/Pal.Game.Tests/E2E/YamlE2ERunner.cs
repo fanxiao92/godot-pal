@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Godot;
 using GdUnit4;
+using Pal.Core.State;
 
 namespace Pal.Game.Tests.E2E;
 
@@ -97,7 +98,8 @@ public static class YamlE2ERunner
         if (session.CleanupSaveBefore && !string.IsNullOrWhiteSpace(session.SaveNamespace))
             CleanupSaveNamespace(session.SaveNamespace);
 
-        var config = GameSceneConfiguration.FromArguments(session.Args.ToArray());
+        var effectiveArgs = ResolveSessionArgs(session.Args);
+        var config = GameSceneConfiguration.FromArguments(effectiveArgs);
         var main = new Main();
         int updates = 0;
         var failures = new List<string>();
@@ -316,7 +318,7 @@ public static class YamlE2ERunner
                         string frameName = string.IsNullOrWhiteSpace(step.Name)
                             ? $"frame-{result.Frames.Count + 1:00}"
                             : step.Name;
-                        int settle = Math.Max(1, step.SettleFrames);
+                        int settle = Math.Max(0, step.SettleFrames);
                         for (int i = 0; i < settle; i++) await AwaitFrame();
                         using var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
@@ -332,6 +334,89 @@ public static class YamlE2ERunner
                             Path.Combine(probeDir, frameName + ".json"),
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                             new UTF8Encoding(false));
+                        break;
+                    }
+                    case "set_wave":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_wave requires --world-manifest mode.");
+                        world.SetScreenWave(step.Level, step.Progression);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "set_shake":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_shake requires --world-manifest mode.");
+                        int times = step.Level > 0 ? Math.Max(1, step.Repeat) : 0;
+                        world.SetScreenShake(times, step.Level);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "set_night_palette":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires --world-manifest mode.");
+                        world.SetNightPalette(step.Night);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "apply_color_fade":
+                    {
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("apply_color_fade requires --world-manifest Route C compositor.");
+                        var currentRgb = comp.Palette.CopyActivePalette();
+                        var spec = ScreenTransitionSpec.ColorFade(
+                            (byte)Math.Clamp(step.ColorIndex, 0, 255),
+                            delay: 1,
+                            fromColor: false,
+                            paletteId: main.WorldAppliedPaletteId,
+                            nightPalette: main.WorldAppliedNightPalette);
+                        var fadeSession = ScreenTransitionSession.Start(spec, currentRgb, currentRgb);
+                        int targetStep = step.Step >= 0 ? Math.Clamp(step.Step, 0, spec.StepCount) : spec.StepCount / 2;
+                        fadeSession.Advance(targetStep * spec.StepIntervalMs);
+                        comp.Palette.SetPalette(fadeSession.CurrentPalette);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "backup_screen":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("backup_screen requires --world-manifest mode.");
+                        world.RequestScreenBackup();
+                        await AwaitFrame();
+                        // Ensure UpdateMode.Once GPU copy has rendered before subsequent steps mutate the scene.
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "restore_screen":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("restore_screen requires --world-manifest mode.");
+                        world.RequestScreenRestore();
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "set_fade_step":
+                    {
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("set_fade_step requires --world-manifest Route C compositor.");
+                        comp.SetFadeStep(step.Step);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "audio_play_bgm":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_bgm requires --world-manifest mode.");
+                        world.Audio.PlayMusic(step.BgmId, step.Loop, step.FadeSeconds);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "audio_play_sfx":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_sfx requires --world-manifest mode.");
+                        world.Audio.PlaySound(step.SfxId);
+                        await AwaitFrame();
+                        break;
+                    }
+                    case "audio_stop_bgm":
+                    {
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_stop_bgm requires --world-manifest mode.");
+                        world.Audio.PlayMusic(0, false, 0.0);
+                        await AwaitFrame();
                         break;
                     }
                     default:
@@ -379,6 +464,29 @@ public static class YamlE2ERunner
         {
             RenderingServer.FramePostDraw -= OnPostDraw;
         }
+    }
+
+    public static string[] ResolveSessionArgs(IReadOnlyList<string> sessionArgs, string? envAudioManifest = null)
+    {
+        string audioManifest = envAudioManifest ?? OS.GetEnvironment("PAL_E2E_AUDIO_MANIFEST") ?? "";
+        if (string.IsNullOrWhiteSpace(audioManifest))
+            return sessionArgs.ToArray();
+
+        bool supportsAudioManifest = sessionArgs.Any(a =>
+            a is "--world-manifest" or "--story-profile" or "--dynamic-profile");
+        bool alreadyHasAudioManifest = sessionArgs.Any(a =>
+            string.Equals(a, "--audio-manifest", StringComparison.Ordinal));
+        if (!supportsAudioManifest || alreadyHasAudioManifest)
+            return sessionArgs.ToArray();
+
+        if (envAudioManifest is null && !ResourceLoader.Exists(audioManifest))
+            return sessionArgs.ToArray();
+
+        var merged = new List<string>(sessionArgs.Count + 2);
+        merged.AddRange(sessionArgs);
+        merged.Add("--audio-manifest");
+        merged.Add(audioManifest);
+        return merged.ToArray();
     }
 
     private static Key ParseKey(string? name) => (name ?? "").Trim().ToLowerInvariant() switch

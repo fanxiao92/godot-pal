@@ -1,0 +1,205 @@
+name: m9a-rendering-and-audio
+version: "1"
+description: "M9-A (#311) GPU E2E on real Scene 4 / Map 10: Route C background-only wave isolation (sprites/Cover/UI zero displacement), vertical screen shake, day/night/monochrome LUT fade, 0x00A6/0x008E backup & restore, 16-step 6-phase interlaced fade, and BGM/SFX playback state probes."
+timeoutSeconds: 180
+tolerancePercent: 1.5
+args:
+  - --world-manifest
+  - res://Assets/T3Real/World/WorldManifest.tres
+  - --dialogue-directory
+  - res://Assets/T3Real/Dialogue/Dialogue
+  - --audio-manifest
+  - res://Assets/T3Real/Audio/PalAudioManifest.tres
+  - --story-language
+  - zh-Hans
+  - --save-directory
+  - user://t3-e2e-m9a-rendering-audio
+saveNamespace: "user://t3-e2e-m9a-rendering-audio"
+cleanupSaveBefore: true
+cleanupSaveAfter: true
+steps:
+  - action: wait
+    condition: "updates >= 1"
+    timeoutMs: 20000
+  - action: assert
+    assertions:
+      - "failure == null"
+      - "compositor.active == true"
+      - "audio.active == true"
+      - "world.sceneId == 1"
+  # Advance Scene 1 opening dream -> Scene 2 (Yuhang Inn 2F) -> Scene 4 (Yuhang Inn 1F, Map 10)
+  - action: advance_dialogue
+    condition: "world.sceneId == 2 && world.sceneSwitches == 1"
+    timeoutMs: 45000
+  - action: advance_dialogue
+    condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+    timeoutMs: 90000
+  - action: wait
+    condition: "world.object.4.state == 1 && world.object.11.state == 0 && world.object.12.state == 0"
+    timeoutMs: 30000
+  - action: key_hold
+    key: Down
+    condition: "leader.y >= 376"
+    timeoutMs: 15000
+  - action: key_hold
+    key: Left
+    condition: "world.sceneId == 4 && world.sceneSwitches == 2 && world.enteringScene == false"
+    timeoutMs: 20000
+  - action: assert
+    assertions:
+      - "failure == null"
+      - "world.sceneId == 4"
+      - "world.mapId == 10"
+      - "compositor.active == true"
+      - "compositor.bgCommands > 0"
+      - "compositor.fgCommands > 0"
+      - "world.nightPalette == false"
+  # 1) BGM & SFX playback state probes on real prepared PalAudioManifest.tres
+  - action: audio_play_bgm
+    bgmId: 4
+    loop: true
+    fadeSeconds: 0.0
+  - action: audio_play_sfx
+    sfxId: 1
+  - action: assert
+    assertions:
+      - "audio.active == true"
+      - "audio.bgmId == 4"
+      - "audio.bgmLoop == true"
+      - "audio.isPlaying == true"
+      - "audio.bgmStreamLoaded == true"
+      - "audio.bgmPlayerPlaying == true"
+      - "audio.totalSfxDispatched >= 1"
+      - "audio.lastSfxId == 1"
+      - "audio.lastSfxLoaded == true"
+  - action: capture
+    name: "01-scene4-day-baseline"
+    settleFrames: 3
+  # 2) 0x0071 Background wave isolation: map tiles wave while sprites/Cover/UI menu stay un-waved
+  - action: key_tap
+    key: Escape
+  - action: wait
+    condition: "menu.mode == MainMenu"
+  - action: set_wave
+    level: 10
+    progression: 0
+  - action: assert
+    assertions:
+      - "compositor.waveLevel == 10"
+      - "compositor.bgCommands > 0"
+      - "compositor.fgCommands > 0"
+  - action: capture
+    name: "02-wave-bg-isolated"
+    settleFrames: 2
+    tolerancePercent: 3.0
+  - action: set_wave
+    level: 0
+    progression: 0
+  - action: key_tap
+    key: Escape
+  - action: wait
+    condition: "menu.mode == Closed && compositor.waveLevel == 0"
+  # 3) 0x0035 Vertical screen shake with black letterbox fill
+  - action: set_shake
+    level: 6
+    repeat: 20
+  - action: assert
+    assertions:
+      - "compositor.shakeOffsetY != 0"
+  - action: capture
+    name: "03-shake-vertical"
+    settleFrames: 1
+    tolerancePercent: 4.0
+  - action: set_shake
+    level: 0
+    repeat: 0
+  - action: wait
+    condition: "compositor.shakeOffsetY == 0"
+  # 4) 0x0054 / 0x0080 Real PAT.MKF night palette via 1 KB Route C LUT
+  - action: set_night_palette
+    night: true
+  - action: assert
+    assertions:
+      - "world.nightPalette == true"
+      - "compositor.lutUpdates >= 2"
+  - action: capture
+    name: "04-night-palette"
+    settleFrames: 2
+  - action: set_night_palette
+    night: false
+  - action: assert
+    assertions:
+      - "world.nightPalette == false"
+  # 5) 0x008C Monochrome color fade via ScreenTransitionSession -> Route C LUT
+  - action: apply_color_fade
+    colorIndex: 15
+    step: 36
+  - action: capture
+    name: "05-monochrome-color-fade"
+    settleFrames: 2
+  # Restore clean Day palette
+  - action: set_night_palette
+    night: true
+  - action: set_night_palette
+    night: false
+  - action: assert
+    assertions:
+      - "world.nightPalette == false"
+  # 6) 0x00A6 BackupScreen -> walk leader to mutate live index buffer -> 16-step 6-phase interlaced fade (0x0073/0x009B) -> 0x008E RestoreScreen
+  - action: backup_screen
+  - action: assert
+    assertions:
+      - "compositor.hasBackup == true"
+      - "compositor.backupCount >= 1"
+  - action: key_hold
+    key: Down
+    condition: "leader.y >= 1512"
+    timeoutMs: 10000
+  - action: set_fade_step
+    step: 36
+  - action: assert
+    assertions:
+      - "compositor.fadeStep == 36"
+      - "compositor.isShowingBackup == false"
+  - action: capture
+    name: "06-interlaced-fade-16step"
+    settleFrames: 10
+  - action: restore_screen
+  - action: assert
+    assertions:
+      - "compositor.fadeStep == -2"
+      - "compositor.isShowingBackup == true"
+      - "compositor.restoreCount >= 1"
+  - action: capture
+    name: "07-backup-restored"
+    settleFrames: 1
+  - action: set_fade_step
+    step: -1
+  - action: assert
+    assertions:
+      - "compositor.fadeStep == -1"
+      - "compositor.isShowingBackup == false"
+      - "world.nightPalette == false"
+  # 7) BGM switch + second SFX + stop BGM state probes
+  - action: audio_play_bgm
+    bgmId: 5
+    loop: true
+    fadeSeconds: 0.0
+  - action: audio_play_sfx
+    sfxId: 2
+  - action: assert
+    assertions:
+      - "audio.bgmId == 5"
+      - "audio.isPlaying == true"
+      - "audio.bgmStreamLoaded == true"
+      - "audio.bgmPlayerPlaying == true"
+      - "audio.totalSfxDispatched >= 2"
+      - "audio.lastSfxId == 2"
+      - "audio.lastSfxLoaded == true"
+  - action: audio_stop_bgm
+  - action: assert
+    assertions:
+      - "audio.bgmId == 0"
+      - "audio.isPlaying == false"
+      - "audio.bgmPlayerPlaying == false"
+      - "failure == null"
