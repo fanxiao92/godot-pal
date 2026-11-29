@@ -1,4 +1,5 @@
 using Pal.Core.Battle;
+using Pal.Core.Cutscene;
 using Pal.Core.State;
 
 namespace Pal.Core.Events;
@@ -53,7 +54,8 @@ internal readonly record struct SharedExecutionOutcome(
     bool Stopped = false,
     TriggerTransitionRequest? Transition = null,
     TriggerMovementRequest? Movement = null,
-    TriggerLostReloadRequest? LostReload = null);
+    TriggerLostReloadRequest? LostReload = null,
+    TriggerEndingRequest? Ending = null);
 
 /// <summary>Shared PAL_InterpretInstruction dispatch layer (reference/sdlpal/script.c) reused by both
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
@@ -101,6 +103,8 @@ internal static class SharedScriptInterpreter
         new(0x0033, "collectEnemyForItems", OpcodeSupportLevel.Full, "Battle/World"),
         new(0x0034, "transformCollectedEnemies", OpcodeSupportLevel.Full, "World/Inv/Rng"),
         new(0x0035, "shakeScreen", OpcodeSupportLevel.Full, "World"),
+        new(0x0036, "setPlayingRng", OpcodeSupportLevel.Full, "World"),
+        new(0x0037, "playRng", OpcodeSupportLevel.Full, "World"),
         new(0x0038, "teleportParty", OpcodeSupportLevel.Full, "World"),
         new(0x0039, "drainHpFromEnemy", OpcodeSupportLevel.Full, "Battle"),
         new(0x003A, "playerFlee", OpcodeSupportLevel.Full, "Battle"),
@@ -108,11 +112,11 @@ internal static class SharedScriptInterpreter
         new(0x0040, "setTriggerMode", OpcodeSupportLevel.Full, "World"),
         new(0x0041, "markFailed", OpcodeSupportLevel.Full),
         new(0x0042, "simulateMagic", OpcodeSupportLevel.Full, "Battle"),
-        new(0x0043, "setMusic", OpcodeSupportLevel.Full, "State"),
+        new(0x0043, "setMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0044, "rideEventObject", OpcodeSupportLevel.Full, "World"),
-        new(0x0045, "setBattleMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x0045, "setBattleMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0046, "setPartyPos", OpcodeSupportLevel.Full, "World"),
-        new(0x0047, "playSound", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
+        new(0x0047, "playSound", OpcodeSupportLevel.Full, "Audio"),
         new(0x0049, "setState", OpcodeSupportLevel.Full, "World"),
         new(0x004A, "setBattlefield", OpcodeSupportLevel.Full, "World"),
         new(0x004B, "nullifyObject", OpcodeSupportLevel.Full, "World"),
@@ -157,7 +161,8 @@ internal static class SharedScriptInterpreter
         new(0x0073, "fadeScene", OpcodeSupportLevel.Full, "World"),
         new(0x0074, "partyHpNotFullJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x0075, "setParty", OpcodeSupportLevel.Full, "World"),
-        new(0x0077, "stopMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x0076, "showFbp", OpcodeSupportLevel.Full, "World"),
+        new(0x0077, "stopMusic", OpcodeSupportLevel.Full, "Audio"),
         new(0x0078, "noop", OpcodeSupportLevel.Full),
         new(0x0079, "roleInPartyJump", OpcodeSupportLevel.Full, "Role/World"),
         new(0x007A, "partyWalkTo", OpcodeSupportLevel.Full, "World"),
@@ -183,10 +188,11 @@ internal static class SharedScriptInterpreter
         new(0x008F, "halveCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x0090, "setObjectScript", OpcodeSupportLevel.Full, "World"),
         new(0x0091, "notFirstOfKindJump", OpcodeSupportLevel.Full, "Battle"),
-        new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Partial, "M8桩:事件透传"),
+        new(0x0092, "showMagicCastAnimation", OpcodeSupportLevel.Full, "Battle"),
         new(0x0093, "sceneFade", OpcodeSupportLevel.Full, "World"),
         new(0x0094, "stateMatchJump", OpcodeSupportLevel.Full, "World"),
         new(0x0095, "sceneMatchJump", OpcodeSupportLevel.Full, "World"),
+        new(0x0096, "showEndingAnimation", OpcodeSupportLevel.Full),
         new(0x0097, "rideEventObjectFast", OpcodeSupportLevel.Full, "World"),
         new(0x0098, "setFollower", OpcodeSupportLevel.Full, "World"),
         new(0x0099, "changeSceneMap", OpcodeSupportLevel.Full, "World"),
@@ -195,9 +201,12 @@ internal static class SharedScriptInterpreter
         new(0x009C, "enemyDivide", OpcodeSupportLevel.Full, "Battle"),
         new(0x009E, "enemySummon", OpcodeSupportLevel.Full, "Battle"),
         new(0x009F, "enemyTransform", OpcodeSupportLevel.Full, "Battle"),
+        new(0x00A0, "quitGame", OpcodeSupportLevel.Full),
         new(0x00A1, "gatherParty", OpcodeSupportLevel.Full, "World"),
         new(0x00A2, "randomBranch", OpcodeSupportLevel.Full, "Rng"),
-        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Partial, "M8桩:状态透传"),
+        new(0x00A3, "playCdMusic", OpcodeSupportLevel.Full, "Audio"),
+        new(0x00A4, "scrollFbp", OpcodeSupportLevel.Full),
+        new(0x00A5, "showFbpWithEffectSprite", OpcodeSupportLevel.Full),
         new(0x00A6, "backupScreen", OpcodeSupportLevel.Full, "World")
     ];
 
@@ -337,7 +346,8 @@ internal static class SharedScriptInterpreter
                 pushSuccessor(Next(command));
                 return true;
             case "requestReload":
-                // script.c 0x004E returns 0; nothing after it executes.
+            case "quitGame":
+                // script.c 0x004E / 0x00A0: stop boundary; nothing after it executes.
                 return true;
             case "walkStep":
             case "face":
@@ -378,6 +388,12 @@ internal static class SharedScriptInterpreter
             case "setPalette":
             case "colorFade":
             case "backupScreen":
+            case "setPlayingRng":
+            case "playRng":
+            case "showFbp":
+            case "showEndingAnimation":
+            case "scrollFbp":
+            case "showFbpWithEffectSprite":
             case "walkToSlow":
             case "walkToFast":
             case "walkToFastest":
@@ -806,6 +822,7 @@ internal static class SharedScriptInterpreter
             }
             case "setMusic":
                 ctx.SetMusic(new TriggerMusicState(command.MusicId, command.MusicMode));
+                world?.Audio.ApplySetMusic(command.MusicId, command.MusicMode);
                 outcome = new(Next(command));
                 return true;
             case "fadeToRed":
@@ -1210,7 +1227,7 @@ internal static class SharedScriptInterpreter
             case "sceneMatchJump" when world is not null:
                 outcome = new(world.EffectiveSceneId == command.SceneId ? command.TargetAddress!.Value : Next(command));
                 return true;
-            // M8-ObservableStub (explicit state/event pass-through, marked Partial).
+            // Audio state-machine opcodes (0x0045, 0x0047, 0x0077, 0x00A3) + M8-ObservableStub (0x0092).
             case "setBattleMusic":
                 world?.SetBattleMusic(command.MusicId);
                 outcome = new(Next(command));
@@ -1221,7 +1238,7 @@ internal static class SharedScriptInterpreter
                 return true;
             case "stopMusic":
                 ctx.SetMusic(new TriggerMusicState(0, 0));
-                world?.RecordStopMusic(command.Position, command.Frames == 0 ? 2 : command.Frames * 3);
+                world?.RecordStopMusic(command.Position, command.Frames == 0 ? 2 : command.Frames * 3, command.Frames);
                 outcome = new(Next(command));
                 return true;
             case "playCdMusic":
@@ -1230,9 +1247,21 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "showMagicCastAnimation":
-                world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
-                outcome = new(Next(command));
-                return true;
+                // WIN95 contract (script.c:2639-2664): strict InBattle gate (exploration is a pure no-op).
+                if (ctx.Battle is null)
+                {
+                    outcome = new(Next(command));
+                    return true;
+                }
+                else
+                {
+                    var segment = ctx.Battle.BeginMagicCastAnimation(command.RoleOperand);
+                    world?.RecordMagicCastAnimation(command.Position, command.RoleOperand);
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, "showMagicCastAnimation", command.RoleOperand,
+                        MagicCastSegment: segment));
+                    return true;
+                }
             // M8-9 combat script opcodes (28 M8-Combat + 0x0030 boostStat Full upgrade).
             case "boostStat":
             {
@@ -1383,6 +1412,41 @@ internal static class SharedScriptInterpreter
                 ctx.Battle?.TryTransformEnemy(caller, command.ObjectId, ctx.ObjectTable, ctx.EnemyTemplates);
                 outcome = new(Next(command));
                 return true;
+            case "setPlayingRng":
+                // script.c 0x0036: gpGlobals->iCurPlayingRNG = operand[0].
+                if (world is not null)
+                    world.CurrentPlayingRng = command.Value;
+                outcome = new(Next(command));
+                return true;
+            case "playRng":
+            {
+                // script.c 0x0037: PAL_RNGPlay(iCurPlayingRNG, start, end > 0 ? end : -1, speed > 0 ? speed : 16).
+                int rngId = world?.CurrentPlayingRng ?? 0;
+                var spec = RngPlaybackSpec.FromScriptOperands(rngId, command.Frame, command.Frames, command.Speed);
+                outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                    Guid.NewGuid(), command.Position, "playRng", rngId, RngPlayback: spec));
+                return true;
+            }
+            case "showFbp":
+                // script.c 0x0076 (WIN95): SDL_FillRect(gpScreen, NULL, 0); VIDEO_UpdateScreen(NULL);
+                world?.RequestClearScreen();
+                outcome = new(Next(command));
+                return true;
+            case "showEndingAnimation":
+            case "scrollFbp":
+            case "showFbpWithEffectSprite":
+                // script.c 0x0096 / 0x00A4 / 0x00A5 (WIN95): named no-ops; ending animation & FBP scrolls
+                // are orchestrated inside 0x00A0 PAL_EndingScreen on WIN95.
+                outcome = new(Next(command));
+                return true;
+            case "quitGame":
+            {
+                // script.c 0x00A0 (WIN95): PAL_EndingScreen() (excluding SDLPAL PAL_AdditionalCredits), then stop.
+                int rngId = world?.CurrentPlayingRng ?? 0;
+                outcome = new(0, Stopped: true, Ending: new TriggerEndingRequest(
+                    Guid.NewGuid(), command.Position, new EndingSequenceSession(rngId)));
+                return true;
+            }
             default:
                 outcome = default;
                 return false;

@@ -77,8 +77,6 @@ public sealed class BattleDataProjectionTests
 
     [Theory]
     [InlineData("empty", "no loaded")]
-    [InlineData("magic", "magicId")]
-    [InlineData("FFFF", "magicId")]
     [InlineData("dual", "dualMove")]
     [InlineData("equivalent", "attackEquivItemId")]
     [InlineData("rate", "attackEquivItemRate")]
@@ -88,7 +86,6 @@ public sealed class BattleDataProjectionTests
     [InlineData("dying", "scriptOnDying")]
     [InlineData("friend", "scriptOnFriendDeath")]
     [InlineData("attackAll", "attackAll")]
-    [InlineData("cooperative", "cooperativeMagic")]
     [InlineData("name", "player view")]
     [InlineData("enemyView", "enemy view")]
     [InlineData("missingEnemy", "missing referenced")]
@@ -103,18 +100,76 @@ public sealed class BattleDataProjectionTests
         var files = BattleProjectionFixture.Create();
         if (mutation == "empty") BattleProjectionFixture.Mutate(files, "enemy-team.json", d =>
             d["records"]![0]!["enemies"] = new JsonArray(65535, 65535, 65535, 65535, 65535));
-        else if (mutation is "magic" or "FFFF" or "dual" or "equivalent" or "rate") BattleProjectionFixture.Mutate(files, "enemy.json", d =>
-            d["records"]![1]![mutation switch { "magic" or "FFFF" => "magicId", "dual" => "dualMove", "rate" => "attackEquivItemRate", _ => "attackEquivItemId" }] = mutation == "FFFF" ? 65535 : 8);
+        else if (mutation is "dual" or "equivalent" or "rate") BattleProjectionFixture.Mutate(files, "enemy.json", d =>
+            d["records"]![1]![mutation switch { "dual" => "dualMove", "rate" => "attackEquivItemRate", _ => "attackEquivItemId" }] = 8);
         else if (mutation is "ready" or "end" or "turn" or "dying" or "friend" or "missingEnemy") BattleProjectionFixture.Mutate(files, "object.json", d =>
             d["records"]![mutation is "dying" or "friend" ? 0 : 7]![mutation switch { "ready" => "scriptOnReady", "end" => "scriptOnBattleEnd", "turn" => "scriptOnTurnStart", "dying" => "scriptOnDying", "friend" => "scriptOnFriendDeath", _ => "enemyId" }] = 99);
         else if (mutation is "enemyView" or "magicView") BattleProjectionFixture.Mutate(files, "enemy-team.json", d => d["records"]![0]!["enemies"]![0] = mutation == "enemyView" ? 8 : 6);
         if (mutation == "magicView") BattleProjectionFixture.Mutate(files, "player-roles.json", d => d["records"]![0]!["magic"]![3]![4] = 6);
         else if (mutation == "missingMagic") BattleProjectionFixture.Mutate(files, "object.json", d => d["records"]![8]!["magicId"] = 99);
         else if (mutation == "threshold99") BattleProjectionFixture.Mutate(files, "level-up-exp.json", d => d["records"]![0]!["levelUpExp"]![99] = 0);
-        else if (mutation is "cover" or "maxHP" or "level" or "name" or "attackAll" or "cooperative") BattleProjectionFixture.Mutate(files, "player-roles.json", d =>
-            d["records"]![0]![mutation switch { "cover" => "coveredBy", "maxHP" => "maxHp", "name" => "name", "cooperative" => "cooperativeMagic", _ => mutation }]![4] = mutation switch { "cover" => 6, "maxHP" => 40000, "level" => 100, "name" => 6, _ => 1 });
+        else if (mutation is "cover" or "maxHP" or "level" or "name" or "attackAll") BattleProjectionFixture.Mutate(files, "player-roles.json", d =>
+            d["records"]![0]![mutation switch { "cover" => "coveredBy", "maxHP" => "maxHp", "name" => "name", _ => mutation }]![4] = mutation switch { "cover" => 6, "maxHP" => 40000, "level" => 100, "name" => 6, _ => 1 });
         var error = Assert.Throws<InvalidDataException>(() => BattleDataProjector.Project(files, [4, 0], [0]));
         Assert.Contains(message, error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Cooperative_magic_enemy_magicId_and_full_magic_visual_fields_are_projected()
+    {
+        var files = BattleProjectionFixture.Create();
+        // Set role 4 cooperativeMagic to magic object 8, enemy 1 magicId to 8 (with magicRate/magicStrength),
+        // and populate magic.json record 0 with signed visual offsets/speed/sound.
+        BattleProjectionFixture.Mutate(files, "player-roles.json", d => d["records"]![0]!["cooperativeMagic"]![4] = 8);
+        BattleProjectionFixture.Mutate(files, "enemy.json", d =>
+        {
+            d["records"]![1]!["magicId"] = 8;
+            d["records"]![1]!["magicRate"] = 4;
+            d["records"]![1]!["magicStrength"] = 65524; // -12 as SHORT
+        });
+        BattleProjectionFixture.Mutate(files, "magic.json", d =>
+        {
+            var m = d["records"]![0]!;
+            m["effect"] = 33;
+            m["type"] = 1;
+            m["xOffset"] = 65526; // -10 as SHORT
+            m["yOffset"] = 65516; // -20 as SHORT
+            m["layerOffset"] = -4;
+            m["speed"] = -2;
+            m["keepEffect"] = 65535;
+            m["fireDelay"] = 3;
+            m["effectTimes"] = 2;
+            m["shake"] = 5;
+            m["wave"] = 7;
+            m["sound"] = -9;
+        });
+
+        var result = BattleDataProjector.Project(files, [4, 0], [0]);
+        var content = ModernBattleContent.Parse(result.NumericJson);
+
+        Assert.Equal(8, content.Players[0].CooperativeMagic);
+        Assert.Equal(8, content.EnemyTeams[0][1].MagicId);
+        Assert.Equal(4, content.EnemyTeams[0][1].MagicRate);
+        Assert.Equal(-12, content.EnemyTeams[0][1].MagicStrength);
+
+        var magic = content.Magics[0];
+        Assert.Equal(33, magic.Effect);
+        Assert.Equal(1, magic.Type);
+        Assert.Equal(-10, magic.XOffset);
+        Assert.Equal(-20, magic.YOffset);
+        Assert.Equal(-4, magic.LayerOffset);
+        Assert.Equal(-2, magic.Speed);
+        Assert.Equal(65535, magic.KeepEffect);
+        Assert.Equal(3, magic.FireDelay);
+        Assert.Equal(2, magic.EffectTimes);
+        Assert.Equal(5, magic.Shake);
+        Assert.Equal(7, magic.Wave);
+        Assert.Equal(-9, magic.SoundId);
+
+        // Enemy magicId 0xFFFF sentinel is also preserved without normalization.
+        BattleProjectionFixture.Mutate(files, "enemy.json", d => d["records"]![1]!["magicId"] = 65535);
+        var ffffContent = ModernBattleContent.Parse(BattleDataProjector.Project(files, [4, 0], [0]).NumericJson);
+        Assert.Equal(65535, ffffContent.EnemyTeams[0][1].MagicId);
     }
 
     [Theory]

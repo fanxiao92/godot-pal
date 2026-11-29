@@ -128,8 +128,22 @@ public sealed class TriggerScriptBattleBindingTests
             Assert.False(next.PendingBattle!.Lifecycle.Current.Combat.Players[0].CanAttackAll);
         }
 
+        // Cooperative magic equipment word is now supported (M9-8 #313).
+        {
+            var coopContent = EquippedContent(true, "cooperativeMagic");
+            var coopEquip = BattleEquipmentState.Initialize(coopContent);
+            var coopOwner = new RoleLiveState([coopContent.InitialRole]);
+            var coopFixture = Fixture();
+            coopFixture.Commands[2] = End(2);
+            var coopScript = TriggerScriptSession.ForSharedRoles(coopFixture.Load(), TriggerScriptSessionTests.Language(),
+                coopContent, new BindingRandom(), coopOwner, equipmentState: coopEquip);
+            coopScript.GetCurrentEntryRequirements("shared", "npc", 60);
+            coopScript.Start("shared", "npc", 60);
+            Assert.Equal(7, coopScript.PendingBattle!.Lifecycle.Current.Combat.Players[0].CooperativeMagic);
+        }
+
         // Selected current capability, not unselected/frozen equipment, governs acceptance.
-        foreach (string unsupported in new[] { "cooperativeMagic", "sprite" })
+        foreach (string unsupported in new[] { "sprite" })
         {
             var content = EquippedContent(true, unsupported);
             var equipment = BattleEquipmentState.Initialize(content);
@@ -612,12 +626,12 @@ public sealed class TriggerScriptBattleBindingTests
         fixture.Commands[3] = fault switch
         {
             "raw" => JsonNode.Parse("""{"label":"L0003","op":"raw","next":"L0004","source":{"index":3,"opcode":7,"operands":[18,0,0]}}"""),
-            "unsupported" => JsonNode.Parse("""{"label":"L0003","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":1,"next":"L0004","source":{"index":3,"opcode":60,"operands":[0,0,1]}}"""),
+            "unsupported" => JsonNode.Parse("""{"label":"L0003","op":"advanceEntry","next":"L0004","source":{"index":3,"opcode":167,"operands":[0,0,0]}}"""),
             "language" => new EventFixture().Commands[3]!.DeepClone(),
             _ => Battle(3, team: 19)
         };
         var teams = new Dictionary<int, ClassicBattleEnemy> { [18] = new(7, 0, 43, 0, 0, 0, 1) };
-        if (fault == "enemy") teams[19] = new(8, 0, 43, 0, 0, 0, 1) { MagicId = 1 };
+        if (fault == "enemy") teams[19] = new(8, 0, 43, 0, 0, 0, 1) { DualMove = 1 };
         var content = new TriggerBattleContent(Role(), new(1, 100, 150, 40, 20, 100), Growth(), teams);
         var language = new DialogueLanguagePackage("en", [new DialogueMessageBlock(62, 62, [DialogueMessagePart.FromText("$7A")])]);
         var random = new BindingRandom();

@@ -276,6 +276,54 @@ if (args.Length >= 5 && args[0] == "export-audio")
     }
 }
 
+if (args.Length >= 5 && args[0] == "export-cutscenes")
+{
+    var options = new Dictionary<string, string>(StringComparer.Ordinal);
+    bool valid = true;
+    for (int i = 1; i < args.Length; i += 2)
+    {
+        if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1])
+            || args[i + 1].StartsWith("--", StringComparison.Ordinal)
+            || !options.TryAdd(args[i], args[i + 1]))
+        {
+            valid = false;
+            break;
+        }
+    }
+    if (valid
+        && options.Keys.All(key => key is "--input" or "--output" or "--rng-ids" or "--fbp-ids" or "--mgo-ids")
+        && options.TryGetValue("--input", out var input)
+        && options.TryGetValue("--output", out var output))
+    {
+        CutsceneIdSelection rngSelection = new(CutsceneSelectionMode.All, []);
+        bool rngOk = !options.TryGetValue("--rng-ids", out var rngText)
+            || CutsceneExporter.TryParseSelection(rngText, allowDefault: false, out rngSelection);
+        CutsceneIdSelection fbpSelection = new(CutsceneSelectionMode.Default, []);
+        bool fbpOk = !options.TryGetValue("--fbp-ids", out var fbpText)
+            || CutsceneExporter.TryParseSelection(fbpText, allowDefault: true, out fbpSelection);
+        CutsceneIdSelection mgoSelection = new(CutsceneSelectionMode.Default, []);
+        bool mgoOk = !options.TryGetValue("--mgo-ids", out var mgoText)
+            || CutsceneExporter.TryParseSelection(mgoText, allowDefault: true, out mgoSelection);
+        if (rngOk && fbpOk && mgoOk
+            && !(rngSelection.Mode == CutsceneSelectionMode.None
+                && fbpSelection.Mode == CutsceneSelectionMode.None
+                && mgoSelection.Mode == CutsceneSelectionMode.None))
+        {
+            try
+            {
+                CutsceneExporter.Export(input, output, rngSelection, fbpSelection, mgoSelection);
+                return 0;
+            }
+            catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                Console.Error.WriteLine(exception is InvalidDataException ? $"Cutscene export failed: {exception.Message}"
+                    : $"Cutscene export failed: unable to read input or write output ({exception.GetType().Name}).");
+                return 1;
+            }
+        }
+    }
+}
+
 if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledger"
     && args[1] == "--output" && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal)
     && (args.Length == 3 || (args[3] == "--repo-root" && !string.IsNullOrWhiteSpace(args[4]) && !args[4].StartsWith("--", StringComparison.Ordinal))))
@@ -294,7 +342,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
 
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-capability-ledger" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -313,10 +361,11 @@ Console.WriteLine("""
            pal-extract export-events --input <directory> --output <directory>
            pal-extract rebuild-events --input <events-directory> --output <file>
            pal-extract export-data --input <directory> --output <new-or-empty-directory>
-           pal-extract export-battle-images --input <directory> --archive <abc|ball|f|fbp|fire> --output <new-or-empty-directory>
+           pal-extract export-battle-images --input <directory> --archive <abc|ball|effect|f|fbp|fire> --output <new-or-empty-directory>
            pal-extract author-battle-context --input <author.json> --output <new-or-empty-directory>
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
+           pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.
       inspect Read-only MKF inspection; reports structure and compression hints as JSON.
@@ -377,5 +426,12 @@ Console.WriteLine("""
                    and Sounds.mkf (mono WAV PCM normalized to 16-bit signed PCM) with audio-manifest.json.
                    Supports --bgm-ids all|none|<comma-list> and --sfx-ids all|none|<comma-list>.
                    Writes a new or empty directory; links are rejected.
+
+      export-cutscenes Export RNG.MKF (nested MKF -> YJ2 -> compact PRNG v1 raw differential frame bytecodes),
+                       FBP.MKF (320x200 8-bit indexed bitmaps), and MGO.MKF cutscene/title/ending sprites
+                       (default: 0x47/0x49/571/572/0x27b) with cutscene-manifest.json.
+                       Supports --rng-ids all|none|<comma-list>, --fbp-ids default|all|none|<comma-list>,
+                       and --mgo-ids default|all|none|<comma-list>.
+                       Writes a new or empty directory; links are rejected.
     """);
 return 0;
