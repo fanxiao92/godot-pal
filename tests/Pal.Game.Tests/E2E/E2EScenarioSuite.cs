@@ -75,7 +75,7 @@ public class E2EHarnessSmokeTests
         Directory.CreateDirectory(gold);
         try
         {
-            using var imgA = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+            var imgA = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
             imgA.Fill(new Color(0.1f, 0.2f, 0.3f, 1f));
             for (int x = 0; x < 160; x++)
                 for (int y = 0; y < 100; y++)
@@ -97,7 +97,7 @@ public class E2EHarnessSmokeTests
             AssertThat(matched.DiffPercent).IsEqual(0.0);
 
             // 4. Forged image exceeding tolerance fails and emits diff.png
-            using var imgB = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+            var imgB = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
             imgB.Fill(new Color(0.9f, 0.1f, 0.1f, 1f));
             imgB.SetPixel(0, 0, new Color(0.0f, 0.0f, 0.0f, 1f));
             var failed = GoldenComparator.CompareOrUpdate(imgB, "smoke", "1", "01-frame", 1.0, art, gold, updateGolden: false, "abc1234");

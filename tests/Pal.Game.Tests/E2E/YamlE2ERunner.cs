@@ -336,7 +336,7 @@ public static class YamlE2ERunner
                             : step.Name;
                         int settle = Math.Max(0, step.SettleFrames);
                         for (int i = 0; i < settle; i++) await AwaitFrame();
-                        using var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
+                        var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
                         var cmp = GoldenComparator.CompareOrUpdate(
                             image, doc.Name, doc.Version, frameName, tol,
@@ -754,7 +754,7 @@ public static class YamlE2ERunner
 
     private static void RemoveDirectoryRecursive(string directory)
     {
-        using var dir = DirAccess.Open(directory);
+        var dir = DirAccess.Open(directory);
         if (dir is null) return;
         dir.ListDirBegin();
         string entry = dir.GetNext();

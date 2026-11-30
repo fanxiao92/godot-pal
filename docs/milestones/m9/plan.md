@@ -3,7 +3,7 @@
 ## 1. 权威、基线与范围
 
 - **跟踪入口**：[#297](https://github.com/fanxiao92/godot-pal/issues/297)（M9 wayfinder 路线图，研究结论见 `#298`/`#299`/`#300`/`#301`，架构定型见 `#302`，原型验证见 `#304`，终稿决策见 `#303`）· [#305](https://github.com/fanxiao92/godot-pal/issues/305)（M9 规格 PRD，直接作为全部 12 张实施叶票的原生父 Issue）。
-- **交付状态**：**待开工（M9-A + M9-B 共 12 张 `ready-for-agent` 叶票已发布）** —— 执行基线为 `main@031765e`（M8 全场景运行时 PR `#296` 已合入 `main`）。
+- **交付状态**：**M9-1～M9-12 已在集成分支 `integration/m9-audio-video-cutscene` 全部实施完成（待代码评审与人工 5 分钟观感/听感签收后合入 `main`）** —— 执行基线为 `main@031765e`（M8 全场景运行时 PR `#296` 已合入 `main`）。
 - **里程碑编排**：
   - **M8（已合入）**：全场景运行时（正常新游戏、全场景切换与 `trigger`/`auto` VM、`PlayerSaveV2`、战斗脚本闭环）；
   - **M9（本阶段）**：音视频与演出闭环（清零 165 条具名 Opcode 运行时 `❌`，打通 RIX/SFX 音频、路线 C 索引调色板与 320×200 离屏波浪/屏缓冲、FBP/RNG/可选 AVI 过场、98 柔情版标题主菜单与 `0x00A0` 结局编排、`FIRE.MKF`/`DATA.MKF` chunk 10 法术特效、`0x0092` 施法演出与合体技/敌方法术数值解封）；
@@ -69,4 +69,18 @@
 
 ## 5. 交付与验收收口摘要
 
-（待 M9-12 完工后回填最终能力账本指标、T3 `prepare:v3` GPU 回归统计与人工签收记录。）
+- **状态**：M9-1（`#306`）～M9-12（`#317`）已在集成分支 `integration/m9-audio-video-cutscene` 全部实施完成，待 `/code-review`（Standards + Spec）与人工 5 分钟 `contact-sheet.png` 观感及桌面听感签收后合入 `main` 并关闭 PRD `#305`。
+- **能力账本最终核对（[capabilities-ledger.md](../../generated/capabilities-ledger.md)）**：
+  - 离线提取转写（`Pal.Extract`）：**165 / 165**（`100.0%`，`⚠️ = 0`，`❌ = 0`）
+  - `Pal.Core` `trigger` 执行器：**164 / 164**（`100.0%`，`⚠️ = 0`，`❌ = 0`）
+  - `Pal.Core` `auto` 执行器：**156 / 156**（`100.0%`，`⚠️ = 0`，`❌ = 0`；含 M9-12 补齐 `0x0026`/`0x0027` 共享商店挂起）
+  - M8 历史桩与受限项全部升级为 `✅`：`0x0043`（`PalAudioHost`）、`0x0045`、`0x0047`、`0x0077`、`0x0092`（`PalStoryBattleView` WIN95 施法演出）、`0x00A3`、`0x008E`（`PalOffscreenCompositor` 屏缓冲恢复）及 `0x003B`–`0x003D`（含 `RngWord != 0` 背景联动）；全部 12 项 `reference/sdlpal` 核心模块对位行 `❌ = 0`、`⚠️ = 0`。
+- **T0 / T1 自动化验证（集成分支 M9-11 基线 `aadc0d1` 及 M9-12 复验）**：
+  - `./pal.ps1 test check-arch`：**6/6 PASS**（含 `check-ledger` 零漂移、`Test-RepoHygiene.ps1 -AllDocs`、`Test-UnitBoundary.ps1` 与编译期 `RS0030` / `PAL0001`–`PAL0003` 护栏）；
+  - `./pal.ps1 ci dotnet`：**2729+ passed, 0 failed, 2 skipped**（`PalFrontDoor` 25/25；M9-12 新增 `OpcodeCapabilityClosureTests` 与 `CapabilityLedgerExporterTests` 断言）；
+  - `./pal.ps1 prepare`：**176/176 passed, 0 failed**；
+  - `./pal.ps1 ci game`：**1115/1115 passed, 0 failed**（`ProfilesPrepare` 774 + `Runtime` 341）。
+- **T3 本地 Windows GPU 真实资源回归（`prepare:v3`，`default` 子集，基线 `aadc0d1`）**：
+  - **9/9 scenarios、13/13 phases、35/35 GPU frames PASS**（0 failed，覆盖全部 6 个 M8 场景零退化 + 1 个 M9-A 音频/调色板/屏效场景 + 2 个 M9-B 标题主菜单/RNG+FBP 过场/法术特效/结局场景）；
+  - **人工签收**：5 分钟 `contact-sheet.png` 桌面观感与真实音频输出听感待用户审阅签收。
+- **版权与隐私合规**：全程零原版游戏数据、零派生音视频资产、零版权截图与零本机私密路径入库。

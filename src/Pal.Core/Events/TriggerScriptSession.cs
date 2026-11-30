@@ -35,8 +35,6 @@ public sealed class TriggerScriptSession
             new(0x0008, "advanceEntry", OpcodeSupportLevel.Full),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full, "World"),
             new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
-            new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
-            new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
             new(0x003B, "setDialog", OpcodeSupportLevel.Full),
             new(0x003C, "setDialog", OpcodeSupportLevel.Full),
             new(0x003D, "setDialog", OpcodeSupportLevel.Full),

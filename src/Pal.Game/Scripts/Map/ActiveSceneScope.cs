@@ -245,7 +245,7 @@ public sealed class ActiveSceneScope : IDisposable
             rgba[i * 4 + 2] = (byte)Math.Clamp((int)Math.Round(color.B * 255), 0, 255);
             rgba[i * 4 + 3] = (byte)Math.Clamp((int)Math.Round(color.A * frame.Alpha[i]), 0, 255);
         }
-        using var image = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rgba8, rgba);
+        var image = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rgba8, rgba);
         return ImageTexture.CreateFromImage(image);
     }
 

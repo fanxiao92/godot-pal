@@ -1,6 +1,6 @@
 # godot-pal 架构总览
 
-本页是仓库当前态架构总图（对应 [ADR-0008](docs/adr/0008-native-harness-and-architecture-guardrails.md) 与代码地形整备规格 [#270](https://github.com/fanxiao92/godot-pal/issues/270)）。实时指令/模块支持状态见自动生成的 [`sdlpal` 对位与能力账本](docs/generated/capabilities-ledger.md)，验证档位见 [验证矩阵](docs/testing/verification-matrix.md)，引擎参考源码导航见 [reference/README.md](reference/README.md)。
+本页是仓库当前态架构总图（对应 [ADR-0008](docs/adr/0008-native-harness-and-architecture-guardrails.md)、[ADR-0009](docs/adr/0009-m9-audio-video-and-indexed-lut-rendering.md) 与代码地形整备规格 [#270](https://github.com/fanxiao92/godot-pal/issues/270)）。实时指令/模块支持状态见自动生成的 [`sdlpal` 对位与能力账本](docs/generated/capabilities-ledger.md)，验证档位见 [验证矩阵](docs/testing/verification-matrix.md)，引擎参考源码导航见 [reference/README.md](reference/README.md)。
 
 ## 1. 三段单向数据与运行时管道
 
@@ -14,25 +14,27 @@
 [Godot 原生 .tres / .scn / Texture2D] (Samples / 本地 T3 缓存)
         │
         ▼  src/Pal.Game (Godot 4.7.2 运行时) ──▶ src/Pal.Core (纯 .NET 领域逻辑)
-[可玩场景 / 对话 / 战斗 / 菜单 / 5槽存档]
+[可玩场景 / 对话 / 战斗 / 菜单 / 5槽存档 / 音频 / 屏效 / 过场 / 结局]
 ```
 
 **核心不变量**：
-- 运行时墙后零 MKF、零离线 JSON 解析、零自动同步；仅消费 Godot 原生 `Resource` / `PackedScene` / `Texture2D`。
+- 运行时墙后零 MKF、零离线 JSON 解析、零自动同步；仅消费 Godot 原生 `Resource` / `PackedScene` / `Texture2D` / `AudioStreamWav`。
 - `src/Pal.Core` 为纯 .NET 10 单库，零 Godot/GdUnit/文件 I/O/墙钟时间依赖，精确业务时间经显式时间参数接口推进。
 
 ## 2. 物理模块拓扑（保持 2 个核心 `.csproj`）
 
-### `src/Pal.Core/`（纯 .NET 10 单库，9 个子域 + 根入口）
+### `src/Pal.Core/`（纯 .NET 10 单库，11 个子域 + 根入口）
 
 | 目录 | 命名空间 | 职责 |
 | :--- | :--- | :--- |
 | `/` | `Pal.Core` | 根入口 `Startup.cs` |
 | `Shared/` | `Pal.Core.Shared` | 底座纯工具与共享常量（`EventJson`、`SaveSlotBounds`） |
 | `State/` | `Pal.Core.State` | 底座实时状态与共享角色/经验快照（`RoleLiveState`、`CashLiveState`、`InventoryLiveState`、`PartyPoisonState`、`BattleRoleSnapshots`） |
+| `Audio/` | `Pal.Core.Audio` | 显式时间驱动的音频状态机（5 条音频 Opcode + 标题/读档/战斗 BGM + 战斗隐式音效） |
+| `Cutscene/` | `Pal.Core.Cutscene` | 64 KB 8-bit 索引画布、RNG 差分字节码解码与 WIN95 结局编排会话 |
 | `Exploration/` | `Pal.Core.Exploration` | 探索输入、行走碰撞、场景元数据与静态规则 |
 | `Dialogue/` | `Pal.Core.Dialogue` | 双语对话包、控制符词法与逐帧显示状态机 |
-| `Battle/` | `Pal.Core.Battle` | 经典回合战斗核心、生命周期、现代数值内容与装备状态 |
+| `Battle/` | `Pal.Core.Battle` | 经典回合战斗核心、生命周期、现代数值内容、合体技/敌方法术视觉投影与装备状态 |
 | `Events/` | `Pal.Core.Events` | Trigger/Auto 脚本执行器、静态 `SupportedOpcodes` 能力表与动态世界 |
 | `Menu/` | `Pal.Core.Menu` | 探索菜单与商店买卖会话 |
 | `Save/` | `Pal.Core.Save` | 5 槽玩家存档契约、JSON 编解码、恢复计划与存盘门禁 |
@@ -44,10 +46,13 @@
 | :--- | :--- | :--- |
 | `Scripts/` | `Pal.Game` | 顶层宿主入口与跨视图编排（`Main*.cs`、`GameStartup.cs`、`PlayerSaveStorage.cs`） |
 | `Scripts/Resources/` | `Pal.Game.Resources` | 稳定 Godot `Resource` 定义与依赖辅助（保护样本与本地 T3 缓存 `.tres` 绑定，严禁随意改路径/命名空间） |
+| `Scripts/Audio/` | `Pal.Game.Audio` | 原生 `AudioStreamWav` 播放宿主（`PalAudioHost`） |
+| `Scripts/Cutscene/` | `Pal.Game.Cutscene` | RNG/FBP/可选 AVI 过场播放与 98 柔情版标题主菜单/结局宿主（`PalCutscenePlayer`、`PalTitleMenuController`、`PalCutsceneVideoHelper`） |
+| `Scripts/Rendering/` | `Pal.Game.Rendering` | 路线 C 索引调色板 LUT 与 320×200 离屏波浪/屏缓冲合成管线（`PalLutPaletteController`、`PalOffscreenCompositor`、`PalIndexedTextureFactory`、`PalIndexedDrawLayer`） |
 | `Scripts/Map/` | `Pal.Game.Map` | 原生地图/场景加载与校验 |
 | `Scripts/Profiles/` | `Pal.Game.Profiles` | 剧情/探索/事件 Profile 加载与适配 |
 | `Scripts/Dialogue/` | `Pal.Game.Dialogue` | 对话渲染与 Trigger 对话视图（`PalDialogueDisplay`、`PalDialoguePaletteSurface`、`PalTriggerDialogue`） |
-| `Scripts/Battle/` | `Pal.Game.Battle` | 剧情战斗视图、伤害数字、姿势时钟与攻防演出 |
+| `Scripts/Battle/` | `Pal.Game.Battle` | 剧情战斗视图、伤害数字、姿势时钟、Y-Sort/法术特效与攻防演出 |
 | `Scripts/UI/` | `Pal.Game.UI` | 探索菜单视图与商店视图（`PalMenuView`、`PalShopView`） |
 | `Editor/` | `Pal.Game.Editor` | 离线资源准备脚本（`Prepare*.cs`），运行时禁止依赖 |
 

@@ -1472,6 +1472,8 @@ public sealed class DynamicEventSession
     public TriggerLostReloadRequest? PendingAutoLostReload { get; private set; }
     /// <summary>Pending ending sequence parked by quitGame (0x00A0) in auto context.</summary>
     public TriggerEndingRequest? PendingAutoEnding { get; private set; }
+    /// <summary>Pending shop menu parked by showBuyMenu (0x0026) or showSellMenu (0x0027) in auto context.</summary>
+    public TriggerShopRequest? PendingAutoShopRequest { get; private set; }
 
     /// <summary>Host hook (script.c 0x001D/0x0022): publish one role's current HP/MP words from
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
@@ -1481,7 +1483,8 @@ public sealed class DynamicEventSession
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
     public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
-        || PendingAutoTransition is not null || PendingAutoLostReload is not null || PendingAutoEnding is not null;
+        || PendingAutoTransition is not null || PendingAutoLostReload is not null
+        || PendingAutoEnding is not null || PendingAutoShopRequest is not null;
 
     /// <summary>Multi-scene world constructor: binds an existing campaign DynamicEventWorld (e.g. from CreateNewGame).</summary>
     public DynamicEventSession(DynamicEventWorld world, StaticSceneRules rules, TriggerEventCollection events,
@@ -1595,6 +1598,13 @@ public sealed class DynamicEventSession
         return true;
     }
 
+    public bool AcknowledgeAutoShop(Guid requestId)
+    {
+        if (PendingAutoShopRequest is not { } req || req.Id != requestId) return false;
+        PendingAutoShopRequest = null;
+        return true;
+    }
+
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
     private void ValidateAutoClosure(int startAddress, int ownerObjectId)
@@ -1701,7 +1711,8 @@ public sealed class DynamicEventSession
         if (hasUpdated && unchecked((int)(nextDeadline - ticksMilliseconds)) > 0) return false;
         nextDeadline = unchecked(ticksMilliseconds + 100);
         hasUpdated = true;
-        if (PendingAutoTransition is not null || PendingAutoLostReload is not null || PendingAutoEnding is not null) return false;
+        if (PendingAutoTransition is not null || PendingAutoLostReload is not null
+            || PendingAutoEnding is not null || PendingAutoShopRequest is not null) return false;
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
@@ -1860,7 +1871,8 @@ public sealed class DynamicEventSession
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
             || Phase == DynamicEventPhase.Trigger
-            || PendingAutoTransition is not null || PendingAutoLostReload is not null || PendingAutoEnding is not null)
+            || PendingAutoTransition is not null || PendingAutoLostReload is not null
+            || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
             return true;
 
         world.TickChaseSpeedCycles();
@@ -1929,7 +1941,8 @@ public sealed class DynamicEventSession
         bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
         foreach (var obj in world.Objects)
         {
-            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null || PendingAutoEnding is not null)
+            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null
+                || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
                 return;
             if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
                 return;
@@ -2071,6 +2084,8 @@ public sealed class DynamicEventSession
                     }
                     if (outcome.Transition is { } transition)
                         PendingAutoTransition = transition;
+                    if (outcome.Shop is { } shopRequest)
+                        PendingAutoShopRequest = shopRequest;
                     return outcome.NextAddress;
                 }
             }

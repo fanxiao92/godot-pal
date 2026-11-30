@@ -92,7 +92,7 @@ public class RouteCLutOffscreenTests
         compositor.SetShakeOffsetY(-4);
         AssertThat(compositor.ShakeOffsetY).IsEqual(-4);
 
-        using var shiftedMat = compositor.CreateIndexedMaterial(colorShift: 6);
+        var shiftedMat = compositor.CreateIndexedMaterial(colorShift: 6);
         AssertThat(shiftedMat.GetShaderParameter("color_shift").AsInt32()).IsEqual(6);
 
         compositor.BackupScreen();
@@ -471,7 +471,7 @@ public class RouteCLutOffscreenTests
             var tiles = new PalTiles { MapId = mapId };
             for (int f = 0; f < 2; f++)
             {
-                using var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame
                 {
@@ -501,7 +501,7 @@ public class RouteCLutOffscreenTests
             var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
             for (int f = 0; f < 12; f++)
             {
-                using var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
                 img.Fill(new Color(0.5f, 0.5f, 0.5f, 1f));
                 sprite.Frames.Add(new PalFrame
                 {

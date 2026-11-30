@@ -709,7 +709,7 @@ public class CutsceneTitleAndEndingTests
             var tiles = new PalTiles { MapId = mapId };
             for (int f = 0; f < 2; f++)
             {
-                using var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
                 img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame
                 {
@@ -740,7 +740,7 @@ public class CutsceneTitleAndEndingTests
             var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
             for (int f = 0; f < 12; f++)
             {
-                using var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
                 img.Fill(new Color(0.7f, 0.5f, 0.3f, 1f));
                 sprite.Frames.Add(new PalFrame
                 {
