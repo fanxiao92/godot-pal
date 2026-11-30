@@ -360,6 +360,50 @@ public partial class PalOffscreenCompositor : Node2D
 
     public override void _ExitTree()
     {
+        // Detach all SubViewport ViewportTextures and Materials on the Godot main thread before
+        // child SubViewports are freed, preventing background GC finalization of ViewportTexture
+        // from touching /root off-thread (propagate_notification / mono_object_disposed_baseref).
+        if (GodotObject.IsInstanceValid(BgIndexViewport))
+            BgIndexViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+        if (GodotObject.IsInstanceValid(CompositeIndexViewport))
+            CompositeIndexViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+        if (GodotObject.IsInstanceValid(BackupIndexViewport))
+            BackupIndexViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
+
+        if (GodotObject.IsInstanceValid(bgWaveRect))
+        {
+            bgWaveRect.Texture = null;
+            bgWaveRect.Material = null;
+        }
+        if (GodotObject.IsInstanceValid(backupCopyRect))
+            backupCopyRect.Texture = null;
+        if (GodotObject.IsInstanceValid(FinalDisplay))
+        {
+            FinalDisplay.Texture = null;
+            FinalDisplay.Material = null;
+        }
+        if (GodotObject.IsInstanceValid(fullScreenOverlayRect))
+        {
+            fullScreenOverlayRect.Texture = null;
+            fullScreenOverlayRect.Material = null;
+        }
+        if (GodotObject.IsInstanceValid(bgLayer))
+            bgLayer.Material = null;
+        if (GodotObject.IsInstanceValid(fgLayer))
+            fgLayer.Material = null;
+        foreach (var spriteRect in battleSpritePool)
+        {
+            if (GodotObject.IsInstanceValid(spriteRect))
+            {
+                spriteRect.Texture = null;
+                spriteRect.Material = null;
+            }
+        }
+        battleSpritePool.Clear();
+        shiftMaterialCache.Clear();
+
+        finalLutMaterial.SetShaderParameter("backup_tex", default);
+        finalLutMaterial.SetShaderParameter("palette_lut", default);
         Palette.Dispose();
     }
 
