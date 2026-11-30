@@ -28,7 +28,10 @@ function Invoke-ArchCheck {
     Write-Host '==> [check-arch 5/6] Capability ledger zero-drift'
     Invoke-CapabilityLedgerCheck -RepositoryRoot $root
 
-    Write-Host '==> [check-arch 6/6] Compile-time guardrails build (RS0030 + PAL0001~PAL0003)'
+    Write-Host '==> [check-arch 6/6] Compile-time guardrails tests & build (RS0030 + PAL0001~PAL0005)'
+    $analyzerTests = Join-Path $root 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'
+    & dotnet test $analyzerTests --configuration Debug --nologo -v minimal
+    if ($LASTEXITCODE -ne 0) { throw "check-arch failed at Pal.Analyzers.Tests (exit $LASTEXITCODE)." }
     $sln = Join-Path $root 'GodotPal.sln'
     & dotnet build $sln --configuration Debug --nologo -v minimal
     if ($LASTEXITCODE -ne 0) { throw "check-arch failed at dotnet build GodotPal.sln (exit $LASTEXITCODE)." }
