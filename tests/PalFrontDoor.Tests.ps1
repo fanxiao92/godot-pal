@@ -297,6 +297,21 @@ try {
     Assert-Equal 1 $bcRes.ExitCode 'battle-context without --static-resources/--static-profile must exit 1'
     Assert-True ($bcRes.StdErr -match '--static-resources' -and $bcRes.StdErr -match '--static-profile') 'battle-context error must name required static flags'
 
+    # Verify cutscenes kind and fire-effects --mode signature forwarding
+    Assert-True ($helpRes.StdOut -match 'cutscenes' -and $helpRes.StdOut -match '--mode') 'help output must document cutscenes kind and --mode option'
+    $cutOut = Join-Path $workDir 'assets-cutscenes-out'
+    $cutRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--out', $cutOut)
+    Assert-Equal 1 $cutRes.ExitCode 'cutscenes without --input/--output must exit 1'
+    Assert-True ($cutRes.StdErr -match '--input' -and $cutRes.StdErr -match '--output') 'cutscenes error must name required --input/--output flags (proving kind is accepted)'
+    $badModeOut = Join-Path $workDir 'assets-bad-mode-out'
+    $badModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'fire-effects', '--input', 'a', '--output', 'b', '--mode', 'bogus', '--out', $badModeOut)
+    Assert-Equal 1 $badModeRes.ExitCode 'fire-effects with invalid --mode must exit 1'
+    Assert-True ($badModeRes.StdErr -match 'fire\|effect\|summon') 'invalid --mode error must list allowed values'
+    $wrongKindModeOut = Join-Path $workDir 'assets-wrong-kind-mode-out'
+    $wrongKindModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--input', 'a', '--output', 'b', '--mode', 'fire', '--out', $wrongKindModeOut)
+    Assert-Equal 1 $wrongKindModeRes.ExitCode '--mode on non-fire-effects kind must exit 1'
+    Assert-True ($wrongKindModeRes.StdErr -match 'fire-effects') 'misplaced --mode error must name fire-effects'
+
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
     # Verify prepare:v3 / prepare:v3-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation

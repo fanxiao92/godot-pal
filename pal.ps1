@@ -63,7 +63,8 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio|cutscenes
+  --mode <name>          assets prepare (fire-effects): fire|effect|summon (default fire)
   --scope <name>         assets prepare/status: default (E2E scenes + T3 audio subset, prepare:v3) or full (all scenes + all audio, prepare:v3-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
@@ -90,7 +91,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'scope', 'input', 'output',
+        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
@@ -980,6 +981,7 @@ try {
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
                         'audio'          = 'scripts/Prepare-Audio.ps1'
+                        'cutscenes'      = 'scripts/Prepare-Cutscenes.ps1'
                     }
                     if (-not $scriptMap.ContainsKey($kind)) {
                         $state.Status = 'error'
@@ -990,6 +992,18 @@ try {
                         throw 'assets prepare requires --input <dir> and --output <dir>.'
                     }
                     $prepArgs = @('-InputPath', [string]$parsed.Flags['input'], '-OutputPath', [string]$parsed.Flags['output'])
+                    if ($parsed.Flags.ContainsKey('mode')) {
+                        if ($kind -ne 'fire-effects') {
+                            $state.Status = 'error'
+                            throw "Option '--mode' is only supported for assets prepare --kind fire-effects."
+                        }
+                        $modeOpt = ([string]$parsed.Flags['mode']).Trim().ToLowerInvariant()
+                        if ($modeOpt -notin @('fire', 'effect', 'summon')) {
+                            $state.Status = 'error'
+                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon>."
+                        }
+                        $prepArgs += @('-Mode', $modeOpt)
+                    }
                     if ($kind -eq 'battle-context') {
                         if (-not $parsed.Flags.ContainsKey('static-resources') -or -not $parsed.Flags.ContainsKey('static-profile')) {
                             $state.Status = 'error'

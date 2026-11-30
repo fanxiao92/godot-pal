@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
+using Pal.Core.State;
 using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
@@ -386,6 +388,120 @@ public class SpellVfxBattleViewTests
         {
             view.ReleaseTextures();
             view.Free();
+        }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Live_battle_magic_turn_drives_StoryBattleSpellPresentation_to_completion_in_Main()
+    {
+        const int coopMagicObjectId = 300;
+        const int coopMagicNumber = 30;
+        using var fixture = new AuthoredStoryFixture("Win", enemyHp: 200, cooperativeMagic: coopMagicObjectId);
+        var selection = GameSceneConfiguration.FromArguments(
+            "--story-profile", fixture.StoryUri,
+            "--battle-visual-profile", fixture.VisualUri,
+            "--battle-seed", "1");
+
+        var main = new Main();
+        main.Configure(selection);
+        bool sawActiveSpell = false;
+        int observedSpellWave = 0;
+        int observedMagicObjectId = 0;
+        void OnUpdated()
+        {
+            if (main.StorySpellSnapshot is { IsCompleted: false } spell)
+            {
+                sawActiveSpell = true;
+                observedSpellWave = Math.Max(observedSpellWave, spell.AddedWave);
+                observedMagicObjectId = spell.MagicObjectId;
+            }
+        }
+        main.UpdateCompleted += OnUpdated;
+        ISceneRunner? runner = null;
+        try
+        {
+            runner = ISceneRunner.Load(main, autoFree: true);
+            AssertThat(main.Failure).IsNull();
+
+            // Start the story NPC interaction -> dialogue -> live battle
+            await runner.SimulateFrames(2, 20);
+            SceneRunnerInput.Send(runner, Key.Enter, pressed: true);
+            SceneRunnerInput.Send(runner, Key.Enter, pressed: false);
+            uint deadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
+            while (main.Dialogue?.Session?.PendingDisplay is null)
+            {
+                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
+                await runner.SimulateFrames(2, 20);
+            }
+            while (main.StoryBattle is null)
+            {
+                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
+                SceneRunnerInput.Send(runner, Key.Enter, pressed: true);
+                SceneRunnerInput.Send(runner, Key.Enter, pressed: false);
+                await runner.SimulateFrames(3, 20);
+            }
+            while (main.StoryBattleMode != StoryBattlePresentation.AttackMenu)
+            {
+                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
+                await runner.SimulateFrames(2, 20);
+            }
+
+            // Bind magic tables so ClassicBattleSession projects BattleMagicVisualSpec for cooperative magic 300
+            var unionRecords = Enumerable.Range(0, coopMagicObjectId + 1)
+                .Select(id => id == coopMagicObjectId
+                    ? new ObjectUnionRecord(id, ObjectUnionKind.Magic,
+                        Magic: new MagicObjectInfo(coopMagicNumber, 0, 0, 0, Flags: 0),
+                        RawWords: [coopMagicNumber, 0, 0, 0, 0, 0, 0])
+                    : new ObjectUnionRecord(id, ObjectUnionKind.Undetermined,
+                        RawWords: [0, 0, 0, 0, 0, 0, 0]))
+                .ToArray();
+            var objectTable = new RuntimeObjectUnionTable(unionRecords);
+            var magicTable = new BattleMagicTable(
+            [
+                new BattleMagicRecord(
+                    magicNumber: coopMagicNumber,
+                    baseDamage: 25,
+                    elemental: 0,
+                    costMp: 0,
+                    soundId: 77,
+                    effect: 3,
+                    type: (int)BattleMagicType.Normal,
+                    xOffset: 0,
+                    yOffset: 0,
+                    layerOffset: 0,
+                    summonEffect: 0,
+                    speed: 0,
+                    keepEffect: 0,
+                    fireDelay: 0,
+                    effectTimes: 2,
+                    shake: 1,
+                    wave: 3),
+            ]);
+            main.StoryBattle!.BindMagicContext(objectTable, magicTable);
+
+            // Commit cooperative magic turn in the live battle; Main.Story.cs must instantiate and step StoryBattleSpellPresentation!
+            main.StoryBattle.SelectCooperativeMagic(0, 0);
+            AssertThat(main.StoryBattleSpellCompletions).IsEqual(0);
+
+            uint spellDeadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
+            while (main.StoryBattleSpellCompletions < 1)
+            {
+                AssertThat(main.Failure).IsNull();
+                AssertThat(unchecked((int)(spellDeadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
+                await runner.SimulateFrames(2, 25);
+            }
+
+            AssertThat(sawActiveSpell).IsTrue();
+            AssertThat(observedMagicObjectId).IsEqual(coopMagicObjectId);
+            AssertThat(observedSpellWave).IsEqual(3);
+            AssertThat(main.StoryBattleSpellCompletions).IsEqual(1);
+            AssertThat(main.StorySpellSnapshot).IsNull();
+            AssertThat(main.Failure).IsNull();
+        }
+        finally
+        {
+            main.UpdateCompleted -= OnUpdated;
+            runner?.Dispose();
         }
     }
 }

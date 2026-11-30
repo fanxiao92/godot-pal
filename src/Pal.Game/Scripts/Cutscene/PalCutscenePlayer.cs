@@ -31,6 +31,12 @@ public sealed class PalCutscenePlayer : IDisposable
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
 
+    private VideoStreamPlayer? videoPlayer;
+    private bool activeVideoPlaying;
+    private bool activeVideoFinished;
+    private string? activeVideoName;
+    private bool endingAviActive;
+
     private RngPlaybackSession? activeRngSession;
     private IndexedCanvas64K? activeRngCanvas;
     private int activeRngMovieId = -1;
@@ -58,6 +64,9 @@ public sealed class PalCutscenePlayer : IDisposable
 
     public NativeCutsceneManifest? Manifest => manifest;
     public bool IsOverlayVisible { get; private set; }
+    public bool IsVideoPlaying => activeVideoPlaying;
+    public string? ActiveVideoName => activeVideoName;
+    public VideoStreamPlayer? VideoPlayer => videoPlayer;
     public int ActiveRngMovieId => activeRngMovieId;
     public bool IsRngPlaying => activeRngSession is { IsCompleted: false };
     public bool IsEndingActive => endingSession is { IsCompleted: false };
@@ -88,19 +97,98 @@ public sealed class PalCutscenePlayer : IDisposable
         return canvasTexture;
     }
 
-    /// <summary>Probes optional .ogv playback for a WIN95 AVI name ("1.avi".."6.avi").
-    /// Records the fallback name and returns false when unavailable or --headless.</summary>
-    public bool TryProbeAvi(string aviName, out VideoStreamTheora? stream, out string? resolvedUri)
+    /// <summary>Starts real <see cref="VideoStreamPlayer"/> playback for a prepared WIN95 .ogv ("1.avi".."6.avi").
+    /// Returns true only when non-headless, the .ogv exists, and <see cref="VideoStreamPlayer.Play"/> starts playing;
+    /// otherwise records the fallback name and returns false so callers seamlessly fall back to built-in RNG/FBP/Splash.</summary>
+    public bool TryStartAviPlayback(string aviName, out string? resolvedUri)
     {
-        if (PalCutsceneVideoHelper.TryResolveVideoStream(aviName, videoDirectory, out resolvedUri, out stream))
-            return true;
+        StopVideoPlayback();
+        if (!PalCutsceneVideoHelper.TryResolveVideoStream(aviName, videoDirectory, out resolvedUri, out VideoStreamTheora? stream)
+            || stream is null)
+        {
+            aviFallbackNames.Add(aviName);
+            return false;
+        }
 
-        aviFallbackNames.Add(aviName);
-        return false;
+        var playerNode = EnsureVideoPlayer();
+        activeVideoFinished = false;
+        activeVideoName = aviName;
+        playerNode.Stream = stream;
+        playerNode.Visible = true;
+        playerNode.Play();
+        if (!playerNode.IsPlaying())
+        {
+            StopVideoPlayback();
+            aviFallbackNames.Add(aviName);
+            return false;
+        }
+
+        activeVideoPlaying = true;
+        return true;
     }
 
-    /// <summary>Uploads raw 64 KB 8-bit indexed pixels directly to the Route C compositor overlay.</summary>
-    public void PresentIndices(ReadOnlySpan<byte> indices)
+    /// <summary>Polls active <see cref="VideoStreamPlayer"/> playback and stops it on completion or skip.
+    /// Returns true once playback has finished (or if no video is playing).</summary>
+    public bool UpdateVideoPlayback(bool skipRequested)
+    {
+        if (!activeVideoPlaying)
+            return true;
+
+        bool finished = skipRequested
+            || activeVideoFinished
+            || videoPlayer is null
+            || !GodotObject.IsInstanceValid(videoPlayer)
+            || !videoPlayer.IsPlaying();
+
+        if (!finished)
+            return false;
+
+        StopVideoPlayback();
+        return true;
+    }
+
+    /// <summary>Stops and hides the active <see cref="VideoStreamPlayer"/> without disposing Godot RefCounted streams.</summary>
+    public void StopVideoPlayback()
+    {
+        activeVideoPlaying = false;
+        activeVideoFinished = false;
+        activeVideoName = null;
+        if (videoPlayer is not null && GodotObject.IsInstanceValid(videoPlayer))
+        {
+            if (videoPlayer.IsPlaying())
+                videoPlayer.Stop();
+            videoPlayer.Visible = false;
+            videoPlayer.Stream = null;
+        }
+    }
+
+    private VideoStreamPlayer EnsureVideoPlayer()
+    {
+        if (videoPlayer is not null && GodotObject.IsInstanceValid(videoPlayer))
+            return videoPlayer;
+
+        videoPlayer = new VideoStreamPlayer
+        {
+            Name = "CutsceneVideoPlayer",
+            Position = Vector2.Zero,
+            Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
+            Expand = true,
+            Visible = false,
+            ZIndex = 10,
+        };
+        videoPlayer.Finished += OnVideoFinished;
+        compositor.AddChild(videoPlayer);
+        return videoPlayer;
+    }
+
+    private void OnVideoFinished()
+    {
+        activeVideoFinished = true;
+    }
+
+    /// <summary>Uploads raw 64 KB 8-bit indexed pixels directly to the Route C compositor overlay.
+    /// When <paramref name="applyWave"/> is true, routes through <c>BgIndexViewport</c> before <c>BgWaveRect</c>.</summary>
+    public void PresentIndices(ReadOnlySpan<byte> indices, bool applyWave = false)
     {
         var texture = EnsureCanvasTexture();
         PalIndexedTextureFactory.UpdateRg8FromIndices(
@@ -108,20 +196,25 @@ public sealed class PalCutscenePlayer : IDisposable
             IndexedCanvas64K.Width,
             IndexedCanvas64K.Height,
             indices);
-        compositor.SetFullScreenIndexedOverlay(texture);
+        compositor.SetFullScreenIndexedOverlay(texture, colorShift: 0, applyWave: applyWave);
         IsOverlayVisible = true;
     }
 
     /// <summary>Uploads the authoritative 64 KB cutscene canvas to the Route C compositor overlay.</summary>
-    public void PresentCanvas(IndexedCanvas64K canvas)
+    public void PresentCanvas(IndexedCanvas64K canvas, bool applyWave = false)
     {
         ArgumentNullException.ThrowIfNull(canvas);
-        PresentIndices(canvas.Pixels);
+        PresentIndices(canvas.Pixels, applyWave);
     }
 
     /// <summary>Composites one or more 8-bit indexed MGO sprite frames (respecting Alpha != 0)
     /// onto a 320x200 base indexed buffer and uploads the result through the Route C LUT overlay.</summary>
-    public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, params CutsceneSpriteOverlay[] overlays)
+    public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, params CutsceneSpriteOverlay[] overlays) =>
+        PresentWithSprites(baseIndices, applyWave: false, overlays);
+
+    /// <summary>Composites one or more 8-bit indexed MGO sprite frames (respecting Alpha != 0)
+    /// onto a 320x200 base indexed buffer and uploads the result through the Route C LUT overlay or wave background.</summary>
+    public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, bool applyWave, params CutsceneSpriteOverlay[] overlays)
     {
         if (baseIndices.Length != IndexedCanvas64K.ByteLength)
             throw new ArgumentException($"Expected {IndexedCanvas64K.ByteLength} base index bytes.", nameof(baseIndices));
@@ -132,7 +225,7 @@ public sealed class PalCutscenePlayer : IDisposable
             BlitSpriteToBuffer(compositeScratch, overlays[i].Frame, overlays[i].X, overlays[i].Y);
         }
 
-        PresentIndices(compositeScratch);
+        PresentIndices(compositeScratch, applyWave);
     }
 
     /// <summary>Loads an FBP image from the cutscene manifest, blits it onto <paramref name="canvas"/>,
@@ -251,9 +344,24 @@ public sealed class PalCutscenePlayer : IDisposable
         {
             case EndingStepKind.PlayAvi:
             {
-                bool played = TryProbeAvi(step.AviName ?? "", out _, out _);
-                // Under --headless or missing OGV, played is false -> built-in WIN95 fallback.
-                CompleteEndingStep(succeeded: played);
+                if (!endingAviActive)
+                {
+                    if (TryStartAviPlayback(step.AviName ?? "", out _))
+                    {
+                        endingAviActive = true;
+                        return false;
+                    }
+                    // Under --headless, missing OGV, or Play() failure -> built-in WIN95 fallback.
+                    CompleteEndingStep(succeeded: false);
+                    return true;
+                }
+
+                if (!UpdateVideoPlayback(skipRequested: anyKeyPressed))
+                    return false;
+
+                anyKeyPressed = false;
+                endingAviActive = false;
+                CompleteEndingStep(succeeded: true);
                 return true;
             }
 
@@ -477,14 +585,16 @@ public sealed class PalCutscenePlayer : IDisposable
                 if (girl is not null && girl.FrameCount > 0)
                     overlays.Add(new CutsceneSpriteOverlay(girl.GetFrame(endingAnimStep % girl.FrameCount), 180, 90));
 
+                bool applyWave = step.WaveLevel > 0;
                 if (overlays.Count > 0)
-                    PresentWithSprites(canvas.Pixels, overlays.ToArray());
+                    PresentWithSprites(canvas.Pixels, applyWave, overlays.ToArray());
                 else
-                    PresentCanvas(canvas);
+                    PresentCanvas(canvas, applyWave);
 
                 if (endingAnimStep >= totalSteps)
                 {
                     compositor.SetWave(0, 0);
+                    PresentCanvas(canvas, applyWave: false);
                     CompleteEndingStep(succeeded: true);
                     return true;
                 }
@@ -571,6 +681,7 @@ public sealed class PalCutscenePlayer : IDisposable
 
     private void ResetEndingStepState()
     {
+        endingAviActive = false;
         endingRngSession = null;
         endingTransitionSession = null;
         endingFbpTarget = null;
@@ -609,6 +720,14 @@ public sealed class PalCutscenePlayer : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        StopVideoPlayback();
+        if (videoPlayer is not null && GodotObject.IsInstanceValid(videoPlayer))
+        {
+            videoPlayer.Finished -= OnVideoFinished;
+            videoPlayer.GetParent()?.RemoveChild(videoPlayer);
+            videoPlayer.Free();
+        }
+        videoPlayer = null;
         if (GodotObject.IsInstanceValid(compositor))
             compositor.SetFullScreenIndexedOverlay(null);
         // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.

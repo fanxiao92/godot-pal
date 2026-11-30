@@ -56,6 +56,8 @@ public sealed class PalTitleMenuController
     public const int TitleCdTrack = 4;
     public const int SlotCount = 5;
 
+    private enum TitleVideoStage { None, Intro1, Intro2, NewGame3 }
+
     private readonly PalCutscenePlayer player;
     private readonly PalOffscreenCompositor compositor;
     private readonly AudioStateMachine audio;
@@ -66,6 +68,7 @@ public sealed class PalTitleMenuController
     private int splashElapsedMs;
     private int craneFrameIndex;
     private bool logoRngStarted;
+    private TitleVideoStage activeVideoStage = TitleVideoStage.None;
     private bool[] slotOccupied = new bool[SlotCount];
 
     public TitleMenuPhase Phase { get; private set; } = TitleMenuPhase.Inactive;
@@ -74,6 +77,7 @@ public sealed class PalTitleMenuController
     public string? LastLoadError { get; private set; }
     public bool NewGameRequested { get; private set; }
     public int? LoadSlotRequested { get; private set; }
+    public bool IsPlayingVideo => activeVideoStage != TitleVideoStage.None;
     public IReadOnlyList<string> AviFallbacks => aviFallbacks;
 
     public PalTitleMenuController(
@@ -99,11 +103,13 @@ public sealed class PalTitleMenuController
         splashElapsedMs = 0;
         craneFrameIndex = 0;
         logoRngStarted = false;
+        activeVideoStage = TitleVideoStage.None;
 
-        // Step 1: 1.avi -> fallback to RNG 6 trademark splash
-        if (player.TryProbeAvi("1.avi", out _, out _))
+        // Step 1: 1.avi -> real VideoStreamPlayer playback if available, else fallback to RNG 6 trademark splash
+        if (player.TryStartAviPlayback("1.avi", out _))
         {
-            EnterTitleSplash();
+            Phase = TitleMenuPhase.IntroLogo;
+            activeVideoStage = TitleVideoStage.Intro1;
             return;
         }
         aviFallbacks.Add("1.avi");
@@ -133,6 +139,8 @@ public sealed class PalTitleMenuController
         LastLoadError = null;
         SelectedOption = TitleMenuOption.NewGame;
         SelectedLoadSlot = 1;
+        activeVideoStage = TitleVideoStage.None;
+        player.StopVideoPlayback();
         RefreshSlotOccupancy();
         Phase = TitleMenuPhase.MainMenu;
         audio.ApplyPlayCdMusic(TitleCdTrack, TitleBgmMusicId);
@@ -146,6 +154,8 @@ public sealed class PalTitleMenuController
         NewGameRequested = false;
         LoadSlotRequested = null;
         LastLoadError = null;
+        activeVideoStage = TitleVideoStage.None;
+        player.StopVideoPlayback();
         player.ClearOverlay();
     }
 
@@ -158,6 +168,13 @@ public sealed class PalTitleMenuController
 
     public void Advance(int deltaMs)
     {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            if (player.UpdateVideoPlayback(skipRequested: false))
+                CompleteActiveVideoStage();
+            return;
+        }
+
         if (Phase == TitleMenuPhase.IntroLogo)
         {
             if (!logoRngStarted)
@@ -215,6 +232,13 @@ public sealed class PalTitleMenuController
 
     public void PressConfirm()
     {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            player.UpdateVideoPlayback(skipRequested: true);
+            CompleteActiveVideoStage();
+            return;
+        }
+
         switch (Phase)
         {
             case TitleMenuPhase.IntroLogo:
@@ -228,9 +252,13 @@ public sealed class PalTitleMenuController
             case TitleMenuPhase.MainMenu:
                 if (SelectedOption == TitleMenuOption.NewGame)
                 {
-                    // WIN95 New Game probes 3.avi before starting Scene 1
-                    if (!player.TryProbeAvi("3.avi", out _, out _))
-                        aviFallbacks.Add("3.avi");
+                    // WIN95 New Game plays 3.avi if available before starting Scene 1
+                    if (player.TryStartAviPlayback("3.avi", out _))
+                    {
+                        activeVideoStage = TitleVideoStage.NewGame3;
+                        return;
+                    }
+                    aviFallbacks.Add("3.avi");
                     NewGameRequested = true;
                 }
                 else
@@ -249,6 +277,13 @@ public sealed class PalTitleMenuController
 
     public void PressCancel()
     {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            player.UpdateVideoPlayback(skipRequested: true);
+            CompleteActiveVideoStage();
+            return;
+        }
+
         switch (Phase)
         {
             case TitleMenuPhase.IntroLogo:
@@ -279,16 +314,36 @@ public sealed class PalTitleMenuController
         HasMainMenuFbp: player.Manifest?.HasFbpImage(MainMenuFbpId) == true,
         AviFallbacks: aviFallbacks.ToArray());
 
+    private void CompleteActiveVideoStage()
+    {
+        var finished = activeVideoStage;
+        activeVideoStage = TitleVideoStage.None;
+        switch (finished)
+        {
+            case TitleVideoStage.Intro1:
+                EnterTitleSplash();
+                break;
+            case TitleVideoStage.Intro2:
+                EnterMainMenu();
+                break;
+            case TitleVideoStage.NewGame3:
+                NewGameRequested = true;
+                break;
+        }
+    }
+
     private void EnterTitleSplash()
     {
         logoRngStarted = false;
         splashElapsedMs = 0;
         craneFrameIndex = 0;
+        activeVideoStage = TitleVideoStage.None;
 
-        // Step 2: 2.avi -> fallback to FBP 3/4 + white crane 0x49 + title text 0x47
-        if (player.TryProbeAvi("2.avi", out _, out _))
+        // Step 2: 2.avi -> real VideoStreamPlayer playback if available, else fallback to FBP 3/4 + white crane 0x49 + title text 0x47
+        if (player.TryStartAviPlayback("2.avi", out _))
         {
-            EnterMainMenu();
+            Phase = TitleMenuPhase.IntroTitleSplash;
+            activeVideoStage = TitleVideoStage.Intro2;
             return;
         }
         aviFallbacks.Add("2.avi");

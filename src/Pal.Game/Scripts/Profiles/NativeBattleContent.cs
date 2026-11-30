@@ -300,7 +300,8 @@ public static class NativeBattleContent
         DyingScript = x.DyingScript, FriendDeathScript = x.FriendDeathScript,
         NameObjectId = x.HasNameObjectId ? x.NameObjectId : null,
         MagicPower = x.MagicPower, FleeRate = x.FleeRate,
-        CoveredByRoleId = x.HasCoveredByRoleId ? x.CoveredByRoleId : null, AttackAll = x.AttackAll
+        CoveredByRoleId = x.HasCoveredByRoleId ? x.CoveredByRoleId : null, AttackAll = x.AttackAll,
+        CooperativeMagic = x.CooperativeMagic
     };
 
     private static PalBattlePlayer WritePlayer(ClassicBattlePlayer x) => new()
@@ -310,7 +311,8 @@ public static class NativeBattleContent
         DyingScript = x.DyingScript, FriendDeathScript = x.FriendDeathScript,
         HasNameObjectId = x.NameObjectId.HasValue, NameObjectId = x.NameObjectId ?? 0,
         MagicPower = x.MagicPower, FleeRate = x.FleeRate,
-        HasCoveredByRoleId = x.CoveredByRoleId.HasValue, CoveredByRoleId = x.CoveredByRoleId ?? 0, AttackAll = x.AttackAll
+        HasCoveredByRoleId = x.CoveredByRoleId.HasValue, CoveredByRoleId = x.CoveredByRoleId ?? 0, AttackAll = x.AttackAll,
+        CooperativeMagic = x.CooperativeMagic
     };
 
     private static ClassicBattleEnemy ReadEnemy(PalBattleEnemy x) => new(x.Id, x.Level, x.Hp, x.Attack, x.Defense, x.Dexterity, x.PhysicalResistance)
