@@ -75,37 +75,81 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 15000)]
-    public void Avi_video_helper_returns_false_when_headless_or_missing_ffmpeg_or_missing_avi()
+    public void Avi_video_helper_returns_false_when_headless_or_missing_ogv()
     {
-        // Under --headless, TryResolveVideoStream must always return false and never throw.
+        // Pal.Game.Tests runs under --headless, so IsHeadless() naturally returns true without any test-only toggle.
+        AssertThat(PalCutsceneVideoHelper.IsHeadless()).IsTrue();
+        AssertThat(PalCutsceneVideoHelper.MapAviNameToOgvFileName("1.avi")).IsEqual("1.ogv");
+        AssertThat(PalCutsceneVideoHelper.MapAviNameToOgvFileName("6.AVI")).IsEqual("6.ogv");
+        AssertThat(PalCutsceneVideoHelper.MapAviNameToOgvFileName("99.avi")).IsNull();
+
         bool resolved = PalCutsceneVideoHelper.TryResolveVideoStream(
-            "1.avi", "res://Assets/NonexistentVideos", out string? uri, out VideoStreamTheora? stream, forceHeadless: true);
+            "1.avi", "res://Assets/NonexistentVideos", out string? uri, out VideoStreamTheora? stream);
         AssertThat(resolved).IsFalse();
         AssertThat(uri).IsNull();
         AssertThat(stream).IsNull();
 
-        // Missing directory and missing ffmpeg must both return Succeeded = false cleanly.
-        string tempRoot = Path.Combine(Path.GetTempPath(), "pal-avi-fallback-" + Guid.NewGuid().ToString("N"));
+        // PalCutscenePlayer.TryStartAviPlayback records fallback and never enters playing state when headless / OGV missing.
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest: null, videoDirectory: "res://Assets/NonexistentVideos");
         try
         {
-            Directory.CreateDirectory(tempRoot);
-            string emptyAviDir = Path.Combine(tempRoot, "avi");
-            Directory.CreateDirectory(emptyAviDir);
-            string videoOut = Path.Combine(tempRoot, "ogv");
-
-            var missingFfmpeg = PalCutsceneVideoHelper.TryTranscodeAvailableAvis(
-                emptyAviDir, videoOut, ffmpegExecutable: Path.Combine(tempRoot, "missing-ffmpeg.exe"));
-            AssertThat(missingFfmpeg.Succeeded).IsFalse();
-            AssertThat(missingFfmpeg.Reason).IsEqual("ffmpeg-unavailable");
-
-            var missingDir = PalCutsceneVideoHelper.TryTranscodeAvailableAvis(
-                Path.Combine(tempRoot, "no-such-dir"), videoOut, ffmpegExecutable: Path.Combine(tempRoot, "missing-ffmpeg.exe"));
-            AssertThat(missingDir.Succeeded).IsFalse();
-            AssertThat(missingDir.Reason).IsEqual("avi-input-directory-missing");
+            AssertThat(player.TryStartAviPlayback("1.avi", out string? resolvedUri)).IsFalse();
+            AssertThat(resolvedUri).IsNull();
+            AssertThat(player.IsVideoPlaying).IsFalse();
+            AssertThat(player.AviFallbackNames).ContainsExactly("1.avi");
+            AssertThat(player.UpdateVideoPlayback(skipRequested: false)).IsTrue();
         }
         finally
         {
-            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+            compositor.Free();
+        }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
+    {
+        using var cutscenes = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
+        var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest);
+        try
+        {
+            var canvas = new IndexedCanvas64K();
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            var session = new EndingSequenceSession(0);
+            Pal.Core.State.PaletteRgb[] PaletteLoader(int id, bool night) =>
+                Enumerable.Range(0, 256).Select(i => new Pal.Core.State.PaletteRgb((byte)i, (byte)i, (byte)i)).ToArray();
+
+            player.StartEnding(session, canvas, audio, PaletteLoader);
+
+            // Advance deterministically until EndingSequenceSession reaches PlayEndingAnimation (wave = 2, FBP 69/70)
+            bool observedWaveRouting = false;
+            for (int tick = 0; tick < 600 && !session.IsCompleted; tick++)
+            {
+                bool anyKey = player.WaitingForEndingKey;
+                player.AdvanceEnding(deltaMs: 50, anyKeyPressed: anyKey);
+                if (session.CurrentStep?.Kind == EndingStepKind.PlayEndingAnimation)
+                {
+                    AssertThat(compositor.WaveLevel).IsEqual(2);
+                    AssertThat(compositor.FullScreenOverlayUsesWave).IsTrue();
+                    AssertThat(compositor.BackgroundCommandCount).IsEqual(1);
+                    observedWaveRouting = true;
+                    break;
+                }
+            }
+
+            AssertThat(observedWaveRouting)
+                .OverrideFailureMessage("PlayEndingAnimation (wave=2) must route full-screen indexed frame through BgIndexViewport before BgWaveRect.")
+                .IsTrue();
+
+            // Non-wavy overlay clears wave routing flag
+            player.PresentCanvas(canvas, applyWave: false);
+            AssertThat(compositor.FullScreenOverlayUsesWave).IsFalse();
+        }
+        finally
+        {
+            compositor.Free();
         }
     }
 
@@ -163,28 +207,37 @@ public class CutsceneTitleAndEndingTests
             {
                 host.AssertHealthy();
                 AssertThat(host.Main.WorldTitleMenu).IsNotNull();
-                // Intro starts at IntroLogo (RNG 6) after 1.avi fallback
+                // Intro starts at IntroLogo (RNG 6) after 1.avi fallback; menu overlay stays hidden
                 AssertThat(host.Main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.IntroLogo);
                 AssertThat(host.Main.TitleMenuSnapshot.AviFallbacks).Contains("1.avi");
                 AssertThat(host.Main.WorldCutscenePlayer!.IsOverlayVisible).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay).IsNotNull();
+                AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsFalse();
 
                 // Press Enter to advance IntroLogo -> IntroTitleSplash (2.avi fallback -> FBP 3 + white crane 0x49 + title text 0x47)
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash);
                 AssertThat(host.Main.TitleMenuSnapshot!.AviFallbacks).Contains("2.avi");
                 AssertThat(host.Main.TitleMenuSnapshot.HasTitleSplashAssets).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsFalse();
 
-                // Press Enter to advance IntroTitleSplash -> MainMenu (FBP 2)
+                // Press Enter to advance IntroTitleSplash -> MainMenu (FBP 2 + visible menu UI)
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu);
                 AssertThat(host.Main.TitleMenuSnapshot!.SelectedOption).IsEqual(TitleMenuOption.NewGame);
                 AssertThat(host.Main.TitleMenuSnapshot.HasMainMenuFbp).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsFalse();
+                AssertThat(host.Main.WorldTitleMenuOverlay.NewGameLabel.Text).Contains("▶").Contains("新的故事");
+                AssertThat(host.Main.WorldTitleMenuOverlay.LoadGameLabel.Text).NotContains("▶").Contains("旧的回忆");
 
-                // Confirm "新的故事" (New Game) -> 3.avi fallback -> enters Scene 1
+                // Confirm "新的故事" (New Game) -> 3.avi fallback -> enters Scene 1 & hides menu overlay
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing);
                 AssertThat(host.Main.TitleMenuSnapshot!.AviFallbacks).Contains("3.avi");
                 AssertThat(host.Main.WorldCutscenePlayer!.IsOverlayVisible).IsFalse();
+                AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsFalse();
                 AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
 
                 // Wait for Scene 1 onEnter to settle, then trigger Object 1 -> switches to Scene 2
@@ -210,23 +263,34 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(host2.Main.TitleMenuSnapshot.SlotOccupied[0]).IsFalse(); // Slot 1 empty
                 AssertThat(host2.Main.TitleMenuSnapshot.SlotOccupied[1]).IsTrue();  // Slot 2 occupied
 
-                // Move down to "旧的回忆" (LoadGame) and open 5-slot selector
+                // Move down to "旧的回忆" (LoadGame) and verify visible cursor moved, then open 5-slot selector
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
+                AssertThat(host2.Main.WorldTitleMenuOverlay!.LoadGameLabel.Text).Contains("▶").Contains("旧的回忆");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.NewGameLabel.Text).NotContains("▶");
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.LoadSlotSelect);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsFalse();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels.Length).IsEqual(5);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).Contains("▶").Contains("[空]");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).NotContains("▶").Contains("[有存档]");
 
                 // Confirm empty Slot 1 -> reports slot-missing without crashing
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.LastLoadError == "slot-missing");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadErrorLabel.Visible).IsTrue();
                 host2.AssertHealthy();
 
-                // Move down to occupied Slot 2 -> Confirm -> loads directly into Scene 2!
+                // Move down to occupied Slot 2 -> verify cursor updated -> Confirm -> loads directly into Scene 2 and hides overlay!
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedLoadSlot == 2);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).Contains("▶").Contains("[有存档]");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).NotContains("▶");
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
                     && host2.Main.Dynamic!.World.SceneId == 2);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.Visible).IsFalse();
                 host2.AssertHealthy();
                 AssertThat(host2.Main.Dynamic!.World.SceneId).IsEqual(2);
             }
@@ -443,7 +507,7 @@ public class CutsceneTitleAndEndingTests
         public byte[] Rng1Frame0 { get; } = [0x06, 42, 43, 0x00];
         public byte[] Rng1Frame1 { get; } = [0x02, 0x06, 44, 45, 0x13];
 
-        public SyntheticCutsceneFixture()
+        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
@@ -463,6 +527,38 @@ public class CutsceneTitleAndEndingTests
             byte[] fbp3 = new byte[64000]; Array.Fill(fbp3, (byte)33);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0002.bin"), fbp2);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0003.bin"), fbp3);
+
+            var fbpEntries = new List<object>
+            {
+                new
+                {
+                    id = 2, indicesPath = "fbp/fbp_0002.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('3', 64), indicesSha256 = Sha256Hex(fbp2)
+                },
+                new
+                {
+                    id = 3, indicesPath = "fbp/fbp_0003.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
+                }
+            };
+
+            if (includeEndingWaveFbp)
+            {
+                byte[] fbp69 = new byte[64000]; Array.Fill(fbp69, (byte)69);
+                byte[] fbp70 = new byte[64000]; Array.Fill(fbp70, (byte)70);
+                File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0069.bin"), fbp69);
+                File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0070.bin"), fbp70);
+                fbpEntries.Add(new
+                {
+                    id = 69, indicesPath = "fbp/fbp_0069.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('7', 64), indicesSha256 = Sha256Hex(fbp69)
+                });
+                fbpEntries.Add(new
+                {
+                    id = 70, indicesPath = "fbp/fbp_0070.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('8', 64), indicesSha256 = Sha256Hex(fbp70)
+                });
+            }
 
             byte[] mgo71 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0071.json"), 71, 4, 4, 71, frameCount: 1);
             byte[] mgo73 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0073.json"), 73, 4, 4, 73, frameCount: 2);
@@ -493,19 +589,7 @@ public class CutsceneTitleAndEndingTests
                     }
                 },
                 emptyRngIds = Array.Empty<int>(),
-                fbpImages = new object[]
-                {
-                    new
-                    {
-                        id = 2, indicesPath = "fbp/fbp_0002.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
-                        sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('3', 64), indicesSha256 = Sha256Hex(fbp2)
-                    },
-                    new
-                    {
-                        id = 3, indicesPath = "fbp/fbp_0003.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
-                        sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
-                    }
-                },
+                fbpImages = fbpEntries.ToArray(),
                 emptyFbpIds = Array.Empty<int>(),
                 mgoSprites = new object[]
                 {

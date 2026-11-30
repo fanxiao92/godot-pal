@@ -108,7 +108,7 @@ public partial class PalStoryBattleView : Node2D
         ArgumentNullException.ThrowIfNull(sprite);
         runtimeFireSprites[effectId] = sprite;
         foreach (var frame in sprite.Frames)
-            indexedFireEffects[(effectId, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            indexedFireEffects[(effectId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
 
     /// <summary>Registers an F.MKF summon PalSprite (chunkIndex = wSummonEffect + 10) for Route C rendering.</summary>
@@ -116,7 +116,7 @@ public partial class PalStoryBattleView : Node2D
     {
         ArgumentNullException.ThrowIfNull(sprite);
         foreach (var frame in sprite.Frames)
-            indexedSummonFrames[(chunkIndex, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            indexedSummonFrames[(chunkIndex, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
 
     internal static void ValidateUi(CheckedStoryProfile story)
@@ -183,22 +183,22 @@ public partial class PalStoryBattleView : Node2D
         battleBackgroundIndices = team.Background.PaletteIndices.ToArray();
         battleBackgroundAlpha = team.Background.Alpha.ToArray();
         PersistentBackgroundBakeCount = 0;
-        indexedBackground = CreateRg8NoDispose(team.Background.Width, team.Background.Height, battleBackgroundIndices, battleBackgroundAlpha);
+        indexedBackground = PalIndexedTextureFactory.CreateRg8FromIndices(team.Background.Width, team.Background.Height, battleBackgroundIndices, battleBackgroundAlpha);
 
         for (int member = 0; member < visual.Players.Count; member++)
         {
             foreach (var frame in visual.Players[member].PlayerSprite.Frames)
-                indexedPlayerFrames[(member, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedPlayerFrames[(member, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
             for (int i = 0; i < visual.Players[member].AttackEffectFrames.Count; i++)
             {
                 var frame = visual.Players[member].AttackEffectFrames[i];
-                indexedAttackEffects[(member, i)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedAttackEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
             }
             var preFrames = visual.Players[member].ResolvedPreMagicEffectFrames;
             for (int i = 0; i < preFrames.Count; i++)
             {
                 var frame = preFrames[i];
-                indexedPreMagicEffects[(member, i)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedPreMagicEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
             }
         }
 
@@ -206,16 +206,16 @@ public partial class PalStoryBattleView : Node2D
         {
             if (team.EnemySlots[slot].IsEmpty) continue;
             foreach (var frame in team.EnemySlots[slot].EnemySprite!.Frames)
-                indexedEnemyFrames[(slot, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedEnemyFrames[(slot, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
         }
 
         foreach (var kv in visual.FireEffectSprites)
             foreach (var frame in kv.Value.Frames)
-                indexedFireEffects[(kv.Key, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedFireEffects[(kv.Key, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
 
         foreach (var kv in visual.SummonSprites)
             foreach (var frame in kv.Value.Frames)
-                indexedSummonFrames[(kv.Key, frame.Index)] = CreateRg8NoDispose(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+                indexedSummonFrames[(kv.Key, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
 
         if (compositor is null)
         {
@@ -228,33 +228,6 @@ public partial class PalStoryBattleView : Node2D
             AddChild(compositor);
         }
         compositor.Palette.SetPalette(story.Palette.ToArray());
-    }
-
-    // Godot 4.7.2 .NET RefCounted safety: never call explicit .Dispose() on Image/ImageTexture.
-    private static ImageTexture CreateRg8NoDispose(int width, int height, ReadOnlySpan<byte> indices, ReadOnlySpan<byte> alpha)
-    {
-        int pixelCount = checked(width * height);
-        var rg = new byte[pixelCount * 2];
-        for (int i = 0; i < pixelCount; i++)
-        {
-            rg[i * 2] = indices[i];
-            rg[i * 2 + 1] = alpha[i];
-        }
-        var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
-        return ImageTexture.CreateFromImage(img);
-    }
-
-    private static void UpdateRg8NoDispose(ImageTexture target, int width, int height, ReadOnlySpan<byte> indices, ReadOnlySpan<byte> alpha)
-    {
-        int pixelCount = checked(width * height);
-        var rg = new byte[pixelCount * 2];
-        for (int i = 0; i < pixelCount; i++)
-        {
-            rg[i * 2] = indices[i];
-            rg[i * 2 + 1] = alpha[i];
-        }
-        var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
-        target.Update(img);
     }
 
     private ImageTexture Texture(int width, int height, byte[] indices, byte[] alpha, int shift = 0, int? enemySlot = null)
@@ -340,7 +313,7 @@ public partial class PalStoryBattleView : Node2D
 
         if (bakedAny && indexedBackground is not null)
         {
-            UpdateRg8NoDispose(indexedBackground, LogicalWidth, LogicalHeight, battleBackgroundIndices, battleBackgroundAlpha);
+            PalIndexedTextureFactory.UpdateRg8FromIndices(indexedBackground, LogicalWidth, LogicalHeight, battleBackgroundIndices, battleBackgroundAlpha);
             PersistentBackgroundBakeCount++;
         }
     }

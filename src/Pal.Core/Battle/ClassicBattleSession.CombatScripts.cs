@@ -398,6 +398,12 @@ public sealed partial class ClassicBattleSession
         BattleMagicTable magicTable) =>
         BattleMagicVisualProjector.Project(magicObjectId, objectTable, magicTable);
 
+    /// <summary>Projects full MAGIC visual metadata using tables previously passed to <see cref="BindMagicContext"/>.</summary>
+    public BattleMagicVisualSpec? ProjectBoundMagicVisual(int magicObjectId) =>
+        boundObjectTable is not null && boundMagicTable is not null
+            ? ProjectMagicVisual(magicObjectId, boundObjectTable, boundMagicTable)
+            : null;
+
     /// <summary>fight.c:3856-4050 kBattleActionCoopMagic: settles cooperative magic HP cost (floor 1),
     /// combined party strength ((Attack + MagicPower) / 4), and single/all enemy magic damage.</summary>
     public BattleCooperativeMagicResult ExecuteCooperativeMagic(
@@ -467,7 +473,7 @@ public sealed partial class ClassicBattleSession
                 ApplyEnemyDamage(i, dmg);
                 damageBySlot[i] = dmg;
                 actionRecords.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[i].Id, dmg, false, false)
-                { ActorIndex = casterPartyIndex, TargetIndex = i, AttackAll = true });
+                { ActorIndex = casterPartyIndex, TargetIndex = i, AttackAll = true, MagicObjectId = magicObjectId });
             }
         }
         else if (resolvedTarget >= 0 && IsValidEnemySlot(resolvedTarget) && enemyHp[resolvedTarget] > 0)
@@ -476,7 +482,7 @@ public sealed partial class ClassicBattleSession
             ApplyEnemyDamage(resolvedTarget, dmg);
             damageBySlot[resolvedTarget] = dmg;
             actionRecords.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[resolvedTarget].Id, dmg, false, false)
-            { ActorIndex = casterPartyIndex, TargetIndex = resolvedTarget });
+            { ActorIndex = casterPartyIndex, TargetIndex = resolvedTarget, MagicObjectId = magicObjectId });
         }
 
         lastCooperativeMagic = new BattleCooperativeMagicResult(
@@ -562,7 +568,7 @@ public sealed partial class ClassicBattleSession
                 if (prevHp > 0 && playerHp[i] == 0)
                     EmitBattleSfx(BattleSfxKind.PlayerDeath, player.DeathSound, actorIndex: enemySlot, targetIndex: i);
                 records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, player.RoleId, damage, false, autoDefend[i])
-                { ActorIndex = enemySlot, TargetIndex = i, AttackAll = hitAll });
+                { ActorIndex = enemySlot, TargetIndex = i, AttackAll = hitAll, MagicObjectId = magicObjectId });
             }
         }
 

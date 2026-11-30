@@ -113,6 +113,8 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
     public bool DualAttack { get; init; }
     /// <summary>Party index of the member that covered the enemy strike (fight.c:4959-4973); null when nobody covered.</summary>
     public int? CovererPartyIndex { get; init; }
+    /// <summary>Magic object ID when this action was a player/cooperative/enemy magic cast; null for physical attacks.</summary>
+    public int? MagicObjectId { get; init; }
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {

@@ -27,6 +27,7 @@ public partial class Main
     private NativeCutsceneManifest? worldCutsceneManifest;
     private PalCutscenePlayer? worldCutscenePlayer;
     private PalTitleMenuController? worldTitleMenu;
+    private PalTitleMenuOverlay? worldTitleMenuOverlay;
     private bool worldTitleMenuEnabled;
     private readonly Queue<TitleInputKey> pendingTitleKeys = new();
     private uint worldTitleLastTickMs;
@@ -45,6 +46,8 @@ public partial class Main
     public NativeCutsceneManifest? WorldCutsceneManifest => worldCutsceneManifest;
     /// <summary>Active WIN95 Title Main Menu controller when launched with --title-menu.</summary>
     public PalTitleMenuController? WorldTitleMenu => worldTitleMenu;
+    /// <summary>Visible Godot UI overlay for the WIN95 Title Main Menu and 5-slot Load Save list.</summary>
+    public PalTitleMenuOverlay? WorldTitleMenuOverlay => worldTitleMenuOverlay;
     /// <summary>Read-only snapshot of the Title Main Menu, or null if not configured with --title-menu.</summary>
     public TitleMenuSnapshot? TitleMenuSnapshot => worldTitleMenu?.GetSnapshot();
     /// <summary>True while a 0x00A0 ending sequence is executing.</summary>
@@ -89,14 +92,34 @@ public partial class Main
                     try { return saveStorage.ReadSlot(slot) is not null; }
                     catch (InvalidDataException) { return false; }
                 });
+            worldTitleMenuOverlay = new PalTitleMenuOverlay();
+            AddChild(worldTitleMenuOverlay);
             worldTitleMenu.StartIntroSequence();
+            SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
             GD.Print($"PAL_TITLE_MENU_STARTED:phase={worldTitleMenu.Phase};cutsceneManifest={selected.CutsceneManifest ?? "none"}");
         }
         else
         {
             worldTitleMenu = null;
+            worldTitleMenuOverlay = null;
         }
+    }
+
+    private void SyncWorldTitleMenuOverlay()
+    {
+        if (worldTitleMenuOverlay is null || !GodotObject.IsInstanceValid(worldTitleMenuOverlay))
+            return;
+
+        if (worldTitleMenu is null || worldCompositor is null)
+        {
+            worldTitleMenuOverlay.Visible = false;
+            return;
+        }
+
+        worldTitleMenuOverlay.UpdateFromSnapshot(
+            worldTitleMenu.GetSnapshot(),
+            worldCompositor.Palette.CopyActivePalette());
     }
 
     private bool HandleWorldCutsceneOrTitleInput(InputEventKey key)
@@ -159,6 +182,7 @@ public partial class Main
         }
 
         title.Advance(deltaMs);
+        SyncWorldTitleMenuOverlay();
 
         if (title.NewGameRequested)
         {
@@ -169,6 +193,7 @@ public partial class Main
         if (title.LoadSlotRequested is int slot)
         {
             TryLoadSlotFromTitleMenu(slot);
+            SyncWorldTitleMenuOverlay();
             return true;
         }
 
@@ -180,6 +205,7 @@ public partial class Main
         if (worldManifest is null || worldTitleMenu is null) return;
         RebuildWorldToNewGameBaseline();
         worldTitleMenu.EnterPlaying();
+        SyncWorldTitleMenuOverlay();
         RenderWorldScene(clearRestoreOverlay: true);
         GD.Print($"PAL_TITLE_NEW_GAME_STARTED:scene={dynamicSession!.World.SceneId};map={worldActiveScene!.MapId}");
     }
@@ -442,6 +468,7 @@ public partial class Main
                     catch (InvalidDataException) { return false; }
                 });
             worldTitleMenu.EnterMainMenu();
+            SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
         }
         else
@@ -488,6 +515,12 @@ public partial class Main
 
     private void ReleaseWorldCutsceneAndTitle()
     {
+        if (worldTitleMenuOverlay is not null && GodotObject.IsInstanceValid(worldTitleMenuOverlay))
+        {
+            worldTitleMenuOverlay.GetParent()?.RemoveChild(worldTitleMenuOverlay);
+            worldTitleMenuOverlay.Free();
+        }
+        worldTitleMenuOverlay = null;
         worldCutscenePlayer?.Dispose();
         worldCutscenePlayer = null;
         worldCutsceneManifest = null;

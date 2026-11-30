@@ -185,6 +185,27 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
+    /// <summary>Commits a cooperative magic action (合体技, fight.c:3856-4050) through the active combat owner.</summary>
+    public void SelectCooperativeMagic(int partyIndex, int targetSlot = -1)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectCooperativeMagic(partyIndex, targetSlot);
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Binds optional magic lookup tables used by cooperative magic, enemy magic, and visual projection.</summary>
+    public void BindMagicContext(
+        RuntimeObjectUnionTable? objectTable,
+        BattleMagicTable? magicTable,
+        IReadOnlyList<int>? battlefieldMagicEffects = null)
+    {
+        activeCombat?.BindMagicContext(objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    /// <summary>Projects full MAGIC visual metadata using the combat session's bound tables (or null when unbound).</summary>
+    public BattleMagicVisualSpec? ProjectBoundMagicVisual(int magicObjectId) =>
+        activeCombat?.ProjectBoundMagicVisual(magicObjectId);
+
     /// <summary>uibattle.c 1225-1252 (PAL_CLASSIC kKeyMenu): the classic cancel revert through
     /// the lifecycle's active combat owner; the published view follows the reopened member.</summary>
     public bool CancelSelection()

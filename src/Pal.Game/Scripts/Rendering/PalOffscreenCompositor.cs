@@ -59,6 +59,7 @@ public partial class PalOffscreenCompositor : Node2D
     public int BackgroundCommandCount => bgLayer.CommandCount;
     public int ForegroundCommandCount => fgLayer.CommandCount;
     public int BattleSpriteCount { get; private set; }
+    public bool FullScreenOverlayUsesWave { get; private set; }
 
     public PalOffscreenCompositor()
     {
@@ -283,9 +284,28 @@ public partial class PalOffscreenCompositor : Node2D
         return material;
     }
 
-    /// <summary>Displays or clears a 320x200 RG8 indexed full-screen overlay (for FBP / RNG cutscenes).</summary>
-    public void SetFullScreenIndexedOverlay(Texture2D? rg8Texture, int colorShift = 0)
+    /// <summary>Displays or clears a 320x200 RG8 indexed full-screen overlay (for FBP / RNG cutscenes).
+    /// When <paramref name="applyWave"/> is true, routes the full-screen frame into <see cref="BgIndexViewport"/>
+    /// before <c>BgWaveRect</c> so <c>pal_wave_index.gdshader</c> genuinely processes wavy cutscenes (e.g. PAL_EndingAnimation).</summary>
+    public void SetFullScreenIndexedOverlay(Texture2D? rg8Texture, int colorShift = 0, bool applyWave = false)
     {
+        if (rg8Texture is not null && applyWave)
+        {
+            SetBackgroundColorShift(colorShift);
+            ClearBattleSprites();
+            bgLayer.SetCommands([(rg8Texture, Vector2.Zero)]);
+            fgLayer.Clear();
+            fullScreenOverlayRect.Texture = null;
+            fullScreenOverlayRect.Visible = false;
+            FullScreenOverlayUsesWave = true;
+            return;
+        }
+
+        bool wasWavedOverlay = FullScreenOverlayUsesWave;
+        FullScreenOverlayUsesWave = false;
+        if (wasWavedOverlay && rg8Texture is null)
+            bgLayer.Clear();
+
         fullScreenOverlayMaterial.SetShaderParameter("color_shift", colorShift);
         fullScreenOverlayRect.Texture = rg8Texture;
         fullScreenOverlayRect.Visible = rg8Texture is not null;

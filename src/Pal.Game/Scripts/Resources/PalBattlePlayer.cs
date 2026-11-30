@@ -20,6 +20,7 @@ public partial class PalBattlePlayer : Resource
     [Export] public int CoveredByRoleId { get; set; } = 0;
     [Export] public bool HasCoveredByRoleId { get; set; } = false;
     [Export] public bool AttackAll { get; set; } = false;
+    [Export] public int CooperativeMagic { get; set; } = 0;
     [Export] public int[] Equipment { get; set; } = [];
     [Export] public int[] Statuses { get; set; } = [];
     [Export] public int[] Poisons { get; set; } = [];
