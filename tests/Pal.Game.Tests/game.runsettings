@@ -9,7 +9,7 @@
     <Parameters>--headless --audio-driver Dummy</Parameters>
     <DisplayName>FullyQualifiedName</DisplayName>
     <CaptureStdOut>false</CaptureStdOut>
-    <CompileProcessTimeout>30000</CompileProcessTimeout>
+    <CompileProcessTimeout>120000</CompileProcessTimeout>
     <GodotConnectTimeout>10000</GodotConnectTimeout>
     <TolerateExitCodeAfterCompletion>false</TolerateExitCodeAfterCompletion>
   </GdUnit4>

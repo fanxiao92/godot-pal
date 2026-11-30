@@ -369,15 +369,85 @@ public partial class Main
             worldCutscenePlayer.PresentCanvas(world.CutsceneCanvas);
         }
 
-        // When trigger finishes cleanly (not in ending, not in title menu), hide cutscene overlay back to map
+        // When trigger finishes cleanly (not in ending, not in title menu, not playing RNG), hide cutscene overlay back to map
         if (dynamicSession?.Trigger is null
             && worldEndingRequest is null
             && !WorldEndingStopped
             && worldTitleMenu is not { Phase: not TitleMenuPhase.Playing }
+            && !worldCutscenePlayer.IsRngPlaying
             && worldCutscenePlayer.IsOverlayVisible)
         {
             worldCutscenePlayer.ClearOverlay();
             RenderWorldScene(clearRestoreOverlay: true);
+        }
+    }
+
+    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active --world-manifest host.</summary>
+    public bool StartWorldEndingForHost(int rngId = 0)
+    {
+        if (worldCutscenePlayer is null || dynamicSession is null || worldEndingRequest is not null || WorldEndingStopped)
+            return false;
+
+        var session = new EndingSequenceSession(rngId);
+        worldEndingRequest = new TriggerEndingRequest(Guid.NewGuid(), new TriggerPosition("host", "0x00A0", 0), session);
+        worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        pendingWorldEndingAnyKey = false;
+        worldCutscenePlayer.StartEnding(
+            session,
+            dynamicSession.World.CutsceneCanvas,
+            dynamicSession.World.Audio,
+            LoadWorldPaletteRgbOrDefault);
+        GD.Print($"PAL_WORLD_ENDING_STARTED:position=0;rng={rngId}");
+        return true;
+    }
+
+    /// <summary>Deterministically advances the active 0x00A0 ending sequence by <paramref name="deltaMs"/>
+    /// through the exact production completion path (emits EndingCompleted and sets WorldEndingStopped).</summary>
+    public bool StepWorldEndingForHost(int deltaMs, bool anyKeyPressed = false)
+    {
+        if (WorldEndingStopped || worldEndingRequest is null || worldCutscenePlayer is null)
+            return false;
+
+        worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        bool completed = worldCutscenePlayer.AdvanceEnding(Math.Max(0, deltaMs), anyKeyPressed);
+        if (completed)
+            CompleteActiveWorldEnding();
+        return completed;
+    }
+
+    private void CompleteActiveWorldEnding()
+    {
+        if (worldEndingRequest is null || worldCutscenePlayer is null) return;
+        var finished = worldEndingRequest;
+        worldEndingRequest = null;
+        _ = dynamicSession?.Trigger?.AcknowledgeEnding(finished.Id);
+
+        WorldEndingCompleted = true;
+        WorldEndingCompletedCount++;
+        string mode = worldTitleMenuEnabled ? "title-menu" : "automation";
+        GD.Print($"PAL_WORLD_ENDING_COMPLETED:mode={mode};steps={worldCutscenePlayer.EndingStepsExecuted}");
+        EndingCompleted?.Invoke();
+
+        if (worldTitleMenuEnabled && worldTitleMenu is not null)
+        {
+            // Normal play: return cleanly to Title Main Menu
+            RebuildWorldToNewGameBaseline();
+            worldTitleMenu = new PalTitleMenuController(
+                worldCutscenePlayer,
+                worldCompositor!,
+                dynamicSession!.World.Audio,
+                slot =>
+                {
+                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
+                    catch (InvalidDataException) { return false; }
+                });
+            worldTitleMenu.EnterMainMenu();
+            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        }
+        else
+        {
+            // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
+            WorldEndingStopped = true;
         }
     }
 
@@ -412,38 +482,7 @@ public partial class Main
         if (!completed)
             return true;
 
-        var finished = worldEndingRequest;
-        worldEndingRequest = null;
-        _ = dynamicSession?.Trigger?.AcknowledgeEnding(finished.Id);
-
-        WorldEndingCompleted = true;
-        WorldEndingCompletedCount++;
-        string mode = worldTitleMenuEnabled ? "title-menu" : "automation";
-        GD.Print($"PAL_WORLD_ENDING_COMPLETED:mode={mode};steps={worldCutscenePlayer.EndingStepsExecuted}");
-        EndingCompleted?.Invoke();
-
-        if (worldTitleMenuEnabled && worldTitleMenu is not null)
-        {
-            // Normal play: return cleanly to Title Main Menu
-            RebuildWorldToNewGameBaseline();
-            worldTitleMenu = new PalTitleMenuController(
-                worldCutscenePlayer,
-                worldCompositor!,
-                dynamicSession!.World.Audio,
-                slot =>
-                {
-                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                });
-            worldTitleMenu.EnterMainMenu();
-            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
-        }
-        else
-        {
-            // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
-            WorldEndingStopped = true;
-        }
-
+        CompleteActiveWorldEnding();
         return true;
     }
 

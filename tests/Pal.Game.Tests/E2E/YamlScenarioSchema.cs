@@ -130,4 +130,22 @@ public sealed class YamlScenarioStep
     public int SfxId { get; set; } = 0;
     public bool Loop { get; set; } = true;
     public double FadeSeconds { get; set; } = 0.0;
+    // M9-B (#316) cutscene / ending / battle spell VFX step parameters:
+    public int RngId { get; set; } = 0;
+    public int StartFrame { get; set; } = 0;
+    public int EndFrame { get; set; } = 4;
+    public int SpeedFps { get; set; } = 16;
+    public int StepMs { get; set; } = 250;
+    public int EffectId { get; set; } = 0;
+    public int SummonChunk { get; set; } = 0;
+    public string? MagicType { get; set; }
+    public bool CasterIsPlayer { get; set; } = true;
+    public int TargetSlot { get; set; } = 0;
+    public int Shake { get; set; } = 0;
+    public int Wave { get; set; } = 0;
+    public bool KeepEffect { get; set; } = false;
+    public int LayerOffset { get; set; } = 0;
+    public string? FireEffectUri { get; set; }
+    public string? SummonSpriteUri { get; set; }
+    public string? EffectSpriteUri { get; set; }
 }

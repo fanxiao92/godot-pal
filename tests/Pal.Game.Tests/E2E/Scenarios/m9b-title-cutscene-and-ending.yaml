@@ -1,0 +1,236 @@
+name: m9b-title-cutscene-and-ending
+version: "1"
+description: "M9-B (#316) GPU E2E on real prepare:v3 assets: 98 柔情版 Title Main Menu intro (RNG 6 -> FBP 3/4 + white crane 0x49 + title text 0x47 -> FBP 2 Main Menu + BGM 50), New Game -> Save -> Title Menu Load-Save entry, real RNG cutscene + 0x003B-0x003D(RngWord!=0) dialog backup/restore/0x0076 clear coordination, and 0x00A0 WIN95 ending completion signal (clean stop without GetTree().Quit())."
+timeoutSeconds: 210
+tolerancePercent: 1.5
+phases:
+  - name: phase-1-title-intro-new-game-and-save
+    saveNamespace: "user://t3-e2e-m9b-title"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-m9b-title
+    steps:
+      - action: wait
+        condition: "updates >= 1"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "title.active == true"
+          - "title.phase == IntroLogo"
+          - "title.hasLogoOrRng6 == true"
+          - "cutscene.active == true"
+          - "cutscene.overlayVisible == true"
+      - action: capture
+        name: "01-title-intro-rng6"
+        settleFrames: 3
+        tolerancePercent: 3.0
+      # Advance IntroLogo (RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash && title.hasTitleSplash == true"
+        timeoutMs: 10000
+      - action: capture
+        name: "02-title-splash-crane"
+        settleFrames: 3
+        tolerancePercent: 3.0
+      # Advance IntroTitleSplash -> MainMenu (FBP 2 + Title BGM 0x32=50)
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && title.selectedOption == NewGame && title.hasMainMenuFbp == true"
+        timeoutMs: 10000
+      - action: assert
+        assertions:
+          - "audio.active == true"
+          - "audio.bgmId == 50"
+          - "audio.bgmStreamLoaded == true"
+      - action: capture
+        name: "03-title-main-menu"
+        settleFrames: 3
+      # Confirm New Game ("新的故事") -> Scene 1
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 1 && cutscene.overlayVisible == false"
+        timeoutMs: 20000
+      # Advance Scene 1 dream -> Scene 2 (Yuhang Inn 2F) Exploring -> Save Slot 1 via System Menu
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && world.sceneSwitches == 1"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+        timeoutMs: 90000
+      - action: key_tap
+        key: Escape
+      - action: wait
+        condition: "menu.mode == MainMenu"
+      - action: key_tap
+        key: Down
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemItems"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "menu.mode == SystemMenu"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "recoverySlot == 1 && slot1.exists == true"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 2"
+          - "slot1.exists == true"
+
+  - name: phase-2-title-load-save-rng-dialog-and-ending
+    saveNamespace: "user://t3-e2e-m9b-title"
+    cleanupSaveBefore: false
+    cleanupSaveAfter: true
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-m9b-title
+    steps:
+      - action: wait
+        condition: "updates >= 1 && title.phase == IntroLogo"
+        timeoutMs: 20000
+      # Skip IntroLogo -> IntroTitleSplash -> MainMenu
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+      # Select "旧的回忆" (LoadGame) -> LoadSlotSelect -> Slot 1 -> directly restores Scene 2!
+      - action: key_tap
+        key: Down
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 2 && world.mapId == 12 && recoverySlot == 1"
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "cutscene.overlayVisible == false"
+      - action: capture
+        name: "04-title-loaded-scene2"
+        settleFrames: 3
+      # Real RNG cutscene (RNG 0) + 0x003B-0x003D(RngWord!=0) dialog backup + 0x0005 restore + 0x0076 clear
+      - action: play_rng
+        rngId: 0
+        startFrame: 0
+        endFrame: 20
+        speedFps: 16
+        repeat: 4
+      - action: assert
+        assertions:
+          - "cutscene.overlayVisible == true"
+          - "cutscene.rngFramesPresented >= 2"
+      - action: capture
+        name: "05-rng-cutscene-frame"
+        settleFrames: 2
+        tolerancePercent: 3.0
+      - action: rng_dialog_backup
+      - action: assert
+        assertions:
+          - "cutscene.canvasHasBackup == true"
+          - "world.playingRngFlag == true"
+      - action: rng_restore_and_clear
+      - action: assert
+        assertions:
+          - "world.screenClearRevision >= 1"
+          - "cutscene.canvasFirstPixel == 0"
+
+  - name: phase-3-ending-0x00a0-completion-signal
+    saveNamespace: "user://t3-e2e-m9b-ending"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: true
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-m9b-ending
+    steps:
+      - action: wait
+        condition: "updates >= 1 && world.sceneId == 1"
+        timeoutMs: 20000
+      # Direct --world-manifest automation mode: trigger 0x00A0 WIN95 ending sequence on real CutsceneManifest
+      - action: trigger_ending
+        rngId: 0
+      - action: assert
+        assertions:
+          - "ending.active == true"
+          - "ending.completed == false"
+          - "ending.stopped == false"
+      # Advance until WaitForAnyKey step so we capture real GPU ending FBP/animation frame
+      - action: advance_ending
+        condition: "ending.waitingForKey == true"
+        stepMs: 600
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "ending.active == true"
+          - "ending.waitingForKey == true"
+          - "cutscene.fbpFramesPresented >= 1"
+      - action: capture
+        name: "06-ending-0x00a0-active"
+        settleFrames: 2
+        tolerancePercent: 3.0
+      # Press key & advance through remaining credits -> EndingCompleted signal + WorldEndingStopped == true (no GetTree().Quit())
+      - action: advance_ending
+        condition: "ending.completed == true && ending.stopped == true"
+        stepMs: 600
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "ending.completed == true"
+          - "ending.completedCount == 1"
+          - "ending.signalCount == 1"
+          - "ending.stopped == true"
+          - "ending.stepsExecuted >= 10"
