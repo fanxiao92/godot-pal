@@ -63,6 +63,8 @@ public partial class Main
     private int storyTargetSlot;
     private int storyCycle;
     private ClassicBattleAction? storyLastPresentedAction;
+    private BattleSimulatedMagicEvent? storyLastPresentedSimulatedMagic;
+    private bool storySpellWasEnemy;
     // #51 boss flee: the pending Q press and the newest presented flee attempt.
     private bool storyFlee;
     // input.c 'd' kKeyDefend: the pending D press in the action menu.
@@ -94,6 +96,8 @@ public partial class Main
     private uint presentationNow;
     private StoryEnemyAttackPresentation? enemyPresentation;
     private IStoryPlayerStrikePresentation? playerPresentation;
+    private StoryBattleSpellPresentation? storySpellPresentation;
+    private StoryBattleMagicCastDriver? storyCastSegmentDriver;
     private int effectEnemyHeight;
     private StoryEnemyIdleState[]? enemyIdle;
     private List<string>? settlementLines;
@@ -126,6 +130,10 @@ public partial class Main
     public int? StoryDisplayedPlayerHp => storyView?.DisplayedPlayerHp;
     public int? StoryDisplayedEnemyHp => storyView?.DisplayedEnemyHp;
     public bool StoryResultVisible => storyView?.ResultVisible ?? false;
+    public StoryBattleSpellSnapshot? StorySpellSnapshot => storySpellPresentation?.Current;
+    public StoryBattleCastSegmentSnapshot? StoryCastSegmentSnapshot => storyCastSegmentDriver?.Current;
+    public int StoryBattleSpellCompletions { get; private set; }
+    public int StoryBattleCastSegmentCompletions { get; private set; }
 
     private void InitializeStory(GameSceneConfiguration selected)
     {
@@ -245,6 +253,7 @@ public partial class Main
                     checkedStory.BattleContent.ShopObjects, storyCash!, storyInventory,
                     roleLiveState, storyPartyRoleIds, checkedStory.SelectedWords);
             AddChild(map); AddChild(display); AddChild(dialogue);
+            InitializeAudioHost(storyWorld.Audio, selected.AudioManifest);
             display.Failed += DisplayFailed;
             display.ActivePaletteChanged += StoryPaletteChanged;
             display.BackgroundRestoreRequested += RestoreStoryMap;
@@ -256,6 +265,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseAudioHost();
             ReleaseStory();
             foreach (Node? node in new Node?[] { dialogue, display, map })
                 if (node is not null && GodotObject.IsInstanceValid(node))
@@ -343,7 +353,13 @@ public partial class Main
             AdvanceStoryEnemies(); AdvanceStoryEnemies();
             outerClock = StoryBattlePoseClock.Start(now); outerDue = false;
             storyRequest = pending; storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
+            if (storyWorld is not null)
+            {
+                pending.Lifecycle.AttachAudio(storyWorld.Audio, startBattleMusic: true);
+                view.AttachAudio(storyWorld.Audio);
+            }
             storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
+            storyLastPresentedSimulatedMagic = null; storySpellPresentation = null; storySpellWasEnemy = false;
             StoryBattleMode = StoryBattlePresentation.AttackMenu;
             Display!.SetProcess(false);
             mapScene!.Visible = false; AddChild(view);
@@ -364,6 +380,11 @@ public partial class Main
         switch (StoryBattleMode)
         {
             case StoryBattlePresentation.AttackMenu:
+                if (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
+                {
+                    StoryBattleMode = StoryBattlePresentation.Resolving;
+                    break;
+                }
                 if (storyFlee)
                 {
                     // input.c kKeyFlee ('q'): the committer's flee covers every later member
@@ -454,6 +475,7 @@ public partial class Main
                 // action feedback are distinguished by reference so a pass never re-presents it.
                 ClassicBattleAction? presented = null;
                 ClassicBattleFleeAttempt? presentedFlee = null;
+                BattleSimulatedMagicEvent? presentedSimulated = null;
                 int[] playersBefore = [], enemiesBefore = [];
                 while (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
                 {
@@ -468,8 +490,11 @@ public partial class Main
                     var candidate = lifecycle.Current.Combat.LastAction;
                     if (candidate is not null && !ReferenceEquals(candidate, storyLastPresentedAction))
                     { presented = candidate; storyLastPresentedAction = candidate; break; }
+                    var simCandidate = lifecycle.Current.Combat.LastSimulatedMagic;
+                    if (simCandidate is not null && !ReferenceEquals(simCandidate, storyLastPresentedSimulatedMagic))
+                    { presentedSimulated = simCandidate; storyLastPresentedSimulatedMagic = simCandidate; break; }
                 }
-                if (presented is null && presentedFlee is null)
+                if (presented is null && presentedFlee is null && presentedSimulated is null)
                 {
                     // The queue ended on passes; the next round selects without new feedback.
                     StoryBattleMode = StoryBattlePresentation.AttackMenu;
@@ -485,12 +510,56 @@ public partial class Main
                     fleeEscaped = flee.Escaped;
                     fleeOrigin = origins[flee.PartyIndex];
                     fleePartyIndex = flee.PartyIndex;
-                    enemyPresentation = null; playerPresentation = null;
+                    enemyPresentation = null; playerPresentation = null; storySpellPresentation = null;
                     StoryBattleMode = StoryBattlePresentation.Feedback;
                     poseClock = StoryBattlePoseClock.Start(now);
                     break;
                 }
-                var action = presented;
+                if (presentedSimulated is { } simulated)
+                {
+                    var combatSim = lifecycle.Current.Combat;
+                    var simVisual = ResolveStoryMagicVisual(lifecycle, simulated.MagicObjectId);
+                    if (simVisual is not null)
+                    {
+                        storyNumbers.BeginAction(); feedbackBorn = true;
+                        enemyPresentation = null; playerPresentation = null;
+                        storySpellWasEnemy = false;
+                        storySpellPresentation = CreateStorySpellPresentation(
+                            simVisual, casterIsPlayer: true, targetSlot: simulated.TargetSlot, combatSim, now);
+                        StoryBattleMode = StoryBattlePresentation.Feedback;
+                        poseClock = StoryBattlePoseClock.Start(now);
+                    }
+                    else if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    {
+                        HandleStoryVictoryBoundary();
+                        return true;
+                    }
+                    else
+                    {
+                        StoryBattleMode = combatSim.Phase == ClassicBattlePhase.Selecting
+                            ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+                    }
+                    break;
+                }
+                var action = presented!;
+                if (action.MagicObjectId is int magicObjectId
+                    && ResolveStoryMagicVisual(lifecycle, magicObjectId) is { } magicVisualSpec)
+                {
+                    // M9-10 (#315): player/cooperative/enemy magic turn drives StoryBattleSpellPresentation
+                    // and holds turn advancement until the spell animation completes cleanly.
+                    storyNumbers.BeginAction(); feedbackBorn = true;
+                    enemyPresentation = null; playerPresentation = null;
+                    storySpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
+                    storySpellPresentation = CreateStorySpellPresentation(
+                        magicVisualSpec,
+                        casterIsPlayer: action.Attacker == ClassicBattleSide.Player,
+                        targetSlot: action.AttackAll ? -1 : action.TargetIndex,
+                        lifecycle.Current.Combat,
+                        now);
+                    StoryBattleMode = StoryBattlePresentation.Feedback;
+                    poseClock = StoryBattlePoseClock.Start(now);
+                    break;
+                }
                 int beforeHp = playersBefore[action.Attacker == ClassicBattleSide.Enemy ? action.TargetIndex : 0];
                 int beforeEnemyHp = enemiesBefore[action.Attacker == ClassicBattleSide.Player ? action.TargetIndex : 0];
                 storyNumbers.BeginAction(); feedbackBorn = false;
@@ -527,6 +596,26 @@ public partial class Main
                 break;
             }
             case StoryBattlePresentation.Feedback:
+                if (storySpellPresentation is not null)
+                {
+                    storySpellPresentation.Advance(now);
+                    if (!storySpellPresentation.IsCompleted) break;
+                    bool wasEnemySpell = storySpellWasEnemy;
+                    storySpellPresentation = null;
+                    storySpellWasEnemy = false;
+                    StoryBattleSpellCompletions++;
+                    if (wasEnemySpell) AdvanceStoryEnemies();
+                    if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    {
+                        HandleStoryVictoryBoundary();
+                        return true;
+                    }
+                    if (lifecycle.Current.Combat.PendingRoleHook is not null) { BeginStoryBattleHook(); break; }
+                    outerDue = true;
+                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                        ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+                    break;
+                }
                 var nextPose = poseClock.Advance(now);
                 if (nextPose == poseClock) break;
                 poseClock = nextPose;
@@ -569,6 +658,32 @@ public partial class Main
                 }
                 break;
             case StoryBattlePresentation.HookDialogue:
+                // M9-10 (#315): consume M9-8 0x0092 MagicCastSegment performance (17-frame pre-magic
+                // + 5-frame party color shift + backup/update/16ms fade-in) and acknowledge Core at completion.
+                if (Dialogue?.Session?.PendingTransition is { MagicCastSegment: { } castSpec } castTransition)
+                {
+                    if (storyCastSegmentDriver is null || storyCastSegmentDriver.TransitionRequestId != castTransition.Id)
+                    {
+                        storyCastSegmentDriver = new StoryBattleMagicCastDriver(
+                            castTransition.Id, castSpec, lifecycle.Current.Combat.Players.Count, now);
+                    }
+                    else
+                    {
+                        storyCastSegmentDriver.Advance(now);
+                    }
+                    storyView!.Present(lifecycle.Current.Combat, StoryBattleMode.Value, enemyIdle!,
+                        highlightedEnemySlot: storyTargetSlot,
+                        castSegmentPresentation: storyCastSegmentDriver.Current);
+                    if (storyCastSegmentDriver.IsCompleted)
+                    {
+                        Guid ackId = castTransition.Id;
+                        storyCastSegmentDriver = null;
+                        if (!Dialogue.AcknowledgeTransition(ackId))
+                            throw new InvalidOperationException("0x0092 MagicCastSegment acknowledgement was not owned by the active trigger.");
+                        StoryBattleCastSegmentCompletions++;
+                    }
+                    return true;
+                }
                 // The hook script runs on the real display; its completion acknowledges the paused
                 // battle (TriggerScriptSession.Complete), which is observed through the combat phase.
                 // A battle-end script keeps the Won combat phase, so its running record gates the end.
@@ -599,7 +714,7 @@ public partial class Main
             ? (StoryPlayerFleeSnapshot?)StoryPlayerFleePresentation.At(poseClock.Pose, fleeAt, fleePartyIndex) : null;
         var escapeSnapshots = StoryBattleMode == StoryBattlePresentation.Feedback && fleeOrigin is not null && fleeEscaped
             ? StoryPlayerEscapePresentation.At(poseClock.Pose, lifecycle.Current.Combat.Players) : null;
-        if (StoryBattleMode == StoryBattlePresentation.Feedback && fleeSnapshot is null)
+        if (StoryBattleMode == StoryBattlePresentation.Feedback && fleeSnapshot is null && storySpellPresentation is null)
         {
             var action = lifecycle.Current.Combat.LastAction!;
             bool playerHit = playerPresentation is not null && poseClock.Pose >= 7;
@@ -639,8 +754,57 @@ public partial class Main
             shownEnemy, StoryBattleMode == StoryBattlePresentation.Feedback ? playerPresentation?.At(poseClock.Pose, effectEnemyHeight) : null,
             storyNumbers.At(now), fleeSnapshot is null ? storyNumbers.LabelAt(now)
                 : poseClock.Pose >= StoryPlayerFleePresentation.LabelPose ? PalStoryBattleView.EscapeFailWord : null,
-            storyTargetSlot, settlementLine, fleeSnapshot, escapeSnapshots);
+            storyTargetSlot, settlementLine, fleeSnapshot, escapeSnapshots,
+            spellPresentation: StoryBattleMode == StoryBattlePresentation.Feedback ? storySpellPresentation?.Current : null);
         return true;
+    }
+
+    private BattleMagicVisualSpec? ResolveStoryMagicVisual(ClassicBattleLifecycleSession lifecycle, int magicObjectId)
+    {
+        if (storyVisual is not null && storyVisual.MagicVisuals.TryGetValue(magicObjectId, out var prepared))
+            return prepared;
+        return lifecycle.ProjectBoundMagicVisual(magicObjectId);
+    }
+
+    private StoryBattleSpellPresentation CreateStorySpellPresentation(
+        BattleMagicVisualSpec spec,
+        bool casterIsPlayer,
+        int targetSlot,
+        ClassicBattleView combat,
+        uint startedAtMs)
+    {
+        var playerPositions = storyVisual!.PlayerOrigins(combat.Players.Count).Select(p => (Vector2)p).ToArray();
+        var enemyPositions = new Vector2[combat.Enemies.Count];
+        for (int i = 0; i < combat.Enemies.Count; i++)
+        {
+            enemyPositions[i] = i < storyTeam!.EnemySlots.Count
+                ? storyTeam.EnemySlots[i].EnemyPosition
+                : storyTeam.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
+        }
+
+        int spriteFrames;
+        if (spec.Type == BattleMagicType.Summon)
+        {
+            spriteFrames = storyVisual.SummonSprites.TryGetValue(spec.SummonSpriteChunkIndex, out var summonSprite)
+                ? Math.Max(1, summonSprite.Frames.Count) : 1;
+        }
+        else
+        {
+            spriteFrames = storyVisual.FireEffectSprites.TryGetValue(spec.Effect, out var fireSprite)
+                ? Math.Max(1, fireSprite.Frames.Count) : 1;
+        }
+
+        return new StoryBattleSpellPresentation(
+            spec,
+            casterIsPlayer,
+            targetSlot,
+            spriteFrames,
+            playerPositions,
+            enemyPositions,
+            startedAtMs,
+            baseScreenWave: 0,
+            fireFrameCountResolver: effectId => storyVisual.FireEffectSprites.TryGetValue(effectId, out var sprite)
+                ? Math.Max(1, sprite.Frames.Count) : 1);
     }
     /// <summary>True while the failed-escape feedback presents (authored: the scene freezes).</summary>
     public bool StoryFleeFeedback => fleeOrigin is not null;
@@ -777,6 +941,9 @@ public partial class Main
         RemoveChild(storyView!); storyView!.Free(); storyView = null;
         mapScene!.Visible = true; RestoreStoryMap();
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
+        storySpellPresentation = null; storyCastSegmentDriver = null;
+        storyLastPresentedSimulatedMagic = null; storySpellWasEnemy = false;
+        request!.Lifecycle.NotifyBattleExited();
         if (!Dialogue!.AcknowledgeBattle(request.Id, completion))
             throw new InvalidOperationException("Story battle completion was not owned by the active trigger.");
         // A child display must not consume this battle callback's delta.
@@ -826,6 +993,9 @@ public partial class Main
         }
         storyView = null; storyRequest = null; storyTeam = null; StoryBattleMode = null; battleConfirm = false; storyCancel = false; resumeStoryDisplay = false;
         enemyPresentation = null; playerPresentation = null; enemyIdle = null; outerDue = false;
+        storySpellPresentation = null; storyCastSegmentDriver = null;
+        storyLastPresentedSimulatedMagic = null; storySpellWasEnemy = false;
+        StoryBattleSpellCompletions = 0; StoryBattleCastSegmentCompletions = 0;
         storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
         storyFlee = false; storyDefend = false; storyLastFleeAttempt = null; fleeOrigin = null; fleePartyIndex = -1; fleeEscaped = false; storyRedStep = -1;
         settlementLines = null; settlementStage = 0; settlementPresented = false;
@@ -1118,6 +1288,7 @@ public partial class Main
         storyInventory = roles.Inventory;
         storyCash = roles.Cash;
         storyWorld = world.World;
+        audioHost?.Bind(storyWorld.Audio, audioHost.Manifest);
         storySaveGate = new ExplorationSaveGate(roleLiveState, storyInventory, storyCash, storyWorld);
         storySaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot; // Decision 27: this session's actually selected slot, never the payload's

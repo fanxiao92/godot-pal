@@ -15,6 +15,7 @@ using Pal.Game.Battle;
 using Pal.Game.Dialogue;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game;
@@ -30,6 +31,7 @@ public partial class Main
 {
     private NativeWorldManifest? worldManifest;
     private ActiveSceneScope? worldActiveScene;
+    private PalOffscreenCompositor? worldCompositor;
     private GodotBattleRandom? worldRandom;
     private BattleEquipmentState? worldEquipment;
     private PartyPoisonState? worldPoisons;
@@ -38,19 +40,43 @@ public partial class Main
     private ExplorationSaveGate? worldSaveGate;
     private DialogueLanguagePackage? worldDialogueLanguage;
     private Color[]? worldPalette;
+    private int worldAppliedPaletteId;
     private bool worldAppliedNightPalette;
     private int worldSaveCount;
     private bool worldRendererSubscribed;
     private bool worldDrawn;
     private uint worldTransitionDeadline;
     private uint worldAutoTransitionDeadline;
+    private WorldTransitionDriver? worldTriggerTransition;
+    private WorldTransitionDriver? worldAutoTransition;
+    private ScreenTransitionSession? worldFadeToRedSession;
+    private uint worldFadeToRedLastTickMs;
+    private ScreenTransitionSpec? worldAppliedFadeToRedSpec;
+    private uint worldWaveLastTickMs;
+    private bool worldWaveActive;
     private Guid worldConfirmRequestId;
     private bool? pendingWorldConfirmDecision;
     private bool pendingWorldAnyKey;
     private bool pendingDismissWorldLoadFailure;
 
+    private sealed class WorldTransitionDriver(Guid transitionId, ScreenTransitionSession session, uint startedAtMs)
+    {
+        public Guid TransitionId { get; } = transitionId;
+        public ScreenTransitionSession Session { get; } = session;
+        public uint LastTickMs { get; set; } = startedAtMs;
+    }
+
     /// <summary>Currently active on-demand scene scope in --world-manifest mode.</summary>
     public ActiveSceneScope? ActiveScene => worldActiveScene;
+    /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
+    public PalOffscreenCompositor? WorldCompositor => worldCompositor;
+    /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
+    public ScreenTransitionSession? ActiveWorldTransition =>
+        worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
+    /// <summary>Palette ID last applied to the Route C LUT.</summary>
+    public int WorldAppliedPaletteId => worldAppliedPaletteId;
+    /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
+    public bool WorldAppliedNightPalette => worldAppliedNightPalette;
     /// <summary>Total committed two-phase scene switches in this host.</summary>
     public int WorldSceneSwitches { get; private set; }
     /// <summary>Total committed 0x0099 hot map reloads in this host.</summary>
@@ -86,12 +112,18 @@ public partial class Main
             restoreContent.PoisonLevels);
         var random = new GodotBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
-        var palette = manifest.LoadPaletteColors(baseline.PaletteId, baseline.NightPalette);
+        var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;
+        PalOffscreenCompositor? compositor = null;
         PalDialogueDisplay? display = null;
         try
         {
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette);
+            compositor = new PalOffscreenCompositor();
+            compositor.Palette.SetPalette(paletteRgb);
+            var palette = compositor.Palette.CopyActiveColors();
+
+            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null);
+            scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
             var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
@@ -103,11 +135,13 @@ public partial class Main
 
             var initialPlan = BuildWorldRenderPlan(manifest, scope, session);
             scope.MapScene.InitializeScene(initialPlan, scope.TextureFor);
+            compositor.SubmitScenePlan(initialPlan, scope.IndexedTextureFor);
 
             var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
 
             worldManifest = manifest;
             worldActiveScene = scope;
+            worldCompositor = compositor;
             worldRandom = random;
             roleLiveState = roles;
             worldEquipment = equipment;
@@ -117,6 +151,7 @@ public partial class Main
             worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
             worldDialogueLanguage = language;
             worldPalette = palette;
+            worldAppliedPaletteId = baseline.PaletteId;
             worldAppliedNightPalette = world.NightPalette;
             worldSaveCount = 0;
             SaveContentIdentity = manifest.SaveContentIdentity;
@@ -133,7 +168,10 @@ public partial class Main
             WorldLoadFailure = null;
 
             AddChild(scope.MapScene);
+            AddChild(compositor);
             if (display is not null) AddChild(display);
+            InitializeAudioHost(world.Audio, selected.AudioManifest);
+            InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -142,6 +180,8 @@ public partial class Main
         }
         catch
         {
+            ReleaseWorldCutsceneAndTitle();
+            ReleaseAudioHost();
             if (display is not null && GodotObject.IsInstanceValid(display))
             {
                 display.Failed -= DisplayFailed;
@@ -149,10 +189,16 @@ public partial class Main
                 display.GetParent()?.RemoveChild(display);
                 display.Free();
             }
+            if (compositor is not null && GodotObject.IsInstanceValid(compositor))
+            {
+                compositor.GetParent()?.RemoveChild(compositor);
+                compositor.Free();
+            }
             scope?.Dispose();
             random.Dispose();
             worldManifest = null;
             worldActiveScene = null;
+            worldCompositor = null;
             worldRandom = null;
             roleLiveState = null;
             worldEquipment = null;
@@ -197,27 +243,25 @@ public partial class Main
                 ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
         }
         var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        using (var d = DirAccess.Open(dir))
+        var d = DirAccess.Open(dir);
+        if (d is not null)
         {
-            if (d is not null)
+            d.ListDirBegin();
+            string entry = d.GetNext();
+            while (entry.Length > 0)
             {
-                d.ListDirBegin();
-                string entry = d.GetNext();
-                while (entry.Length > 0)
+                if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
                 {
-                    if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
+                    string numText = entry["Portrait-".Length..^".tres".Length];
+                    if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
                     {
-                        string numText = entry["Portrait-".Length..^".tres".Length];
-                        if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
-                        {
-                            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-                            if (img is not null) portraits[pid] = img;
-                        }
+                        var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                        if (img is not null) portraits[pid] = img;
                     }
-                    entry = d.GetNext();
                 }
-                d.ListDirEnd();
+                entry = d.GetNext();
             }
+            d.ListDirEnd();
         }
         dynamicFont = font;
         dynamicPrompts = prompts;
@@ -231,12 +275,16 @@ public partial class Main
         {
             if (Failure is not null || exited || worldActiveScene is null) return;
             worldPalette = colors.ToArray();
-            worldActiveScene.ApplyPalette(worldPalette);
-            RenderWorldScene();
+            dynamicPalette = worldPalette;
+            worldCompositor?.Palette.SetPalette(worldPalette);
         };
         dlgDisplay.BackgroundRestoreRequested += () =>
         {
-            if (Failure is null && !exited) RenderWorldScene();
+            if (Failure is not null || exited) return;
+            if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
+                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            else
+                RenderWorldScene();
         };
         dlgDisplay.UpdateCompleted += DynamicDisplayUpdated;
         display = dlgDisplay;
@@ -246,6 +294,7 @@ public partial class Main
     private bool HandleWorldInput(InputEventKey key)
     {
         if (worldManifest is null) return false;
+        if (HandleWorldCutsceneOrTitleInput(key)) return true;
 
         // 1. Closable load-failure terminal (e.g. v1 save fail-closed rejection)
         if (WorldLoadFailureTerminal)
@@ -330,6 +379,14 @@ public partial class Main
             return;
         }
 
+        // 1b. WIN95 Intro / Title Main Menu owns input & display until New Game or Load Save starts.
+        if (ProcessWorldTitleMenuIfActive())
+            return;
+
+        // 1c. 0x00A0 Ending sequence or automation-mode stopped state owns updates.
+        if (ProcessWorldEndingIfActive())
+            return;
+
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
             return;
@@ -339,12 +396,20 @@ public partial class Main
 
         // 4. Advance Core session when menu is closed
         bool changed = false;
+        bool restoredThisTick = false;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (Display is not null) BindDynamicDisplay();
+            restoredThisTick |= DrainWorldScreenBufferOperations(world);
             CompleteWorldTransition();
             CompleteWorldAutoTransition();
+            restoredThisTick |= DrainWorldScreenBufferOperations(world);
+            SyncWorldCutsceneClearAndOverlay(world);
+
+            // Start 0x00A0 ending immediately if the tick just parked WaitingForEnding
+            if (ProcessWorldEndingIfActive())
+                return;
 
             // Check again if the tick armed a synchronous PendingSceneChange / PendingMapReload
             if (TryCommitPendingWorldTransitions())
@@ -365,17 +430,18 @@ public partial class Main
             }
         }
 
-        // 5. Handle player/follower sprite reload (0x0065 / 0x0098) and night palette switch
+        // 5. Handle player/follower sprite reload (0x0065 / 0x0098), palette/fadeToRed, and wave/shake effects
         bool visualReloaded = SyncWorldResidentSpritesAndPalette();
+        StepWorldWaveAndShake(world, changed || visualReloaded);
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
         ApplyWorldMenuInput();
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
-        // 7. Re-render active scene if anything changed
+        // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
         if (changed || visualReloaded)
-            RenderWorldScene();
+            RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
     }
 
     private bool TryCommitPendingWorldTransitions()
@@ -389,7 +455,8 @@ public partial class Main
             int targetSceneId = pending.TargetSceneId;
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
             // Phase 1: load & validate new ActiveSceneScope fail-closed before touching current scope
-            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, worldPalette);
+            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, palette: null);
+            candidate.MapScene.Visible = false;
             try
             {
                 var previewObjects = world.AllObjects
@@ -428,7 +495,8 @@ public partial class Main
         if (world.PendingMapReload is { } reload)
         {
             // Phase 1: load & validate reloaded map fail-closed
-            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, worldPalette);
+            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, palette: null);
+            candidate.MapScene.Visible = false;
             try
             {
                 var previewRules = candidate.Rules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
@@ -514,8 +582,10 @@ public partial class Main
         var oldScope = worldActiveScene;
         worldActiveScene = candidate;
         mapScene = candidate.MapScene;
+        mapScene.Visible = false;
         oldScope?.Dispose();
         AddChild(mapScene);
+        if (worldCompositor is not null) MoveChild(worldCompositor, GetChildCount() - 1);
         if (Display is not null) MoveChild(Display, GetChildCount() - 1);
     }
 
@@ -528,6 +598,7 @@ public partial class Main
         CompleteWorldTransitionCore(
             dynamicSession?.Trigger?.PendingTransition,
             ref worldTransitionDeadline,
+            ref worldTriggerTransition,
             id => dynamicSession!.Trigger!.AcknowledgeTransition(id),
             SyncWorldConfirmState);
 
@@ -535,26 +606,30 @@ public partial class Main
         CompleteWorldTransitionCore(
             dynamicSession?.PendingAutoTransition,
             ref worldAutoTransitionDeadline,
+            ref worldAutoTransition,
             id => dynamicSession!.AcknowledgeAutoTransition(id));
 
     private void CompleteWorldTransitionCore(
         TriggerTransitionRequest? transition,
         ref uint deadline,
+        ref WorldTransitionDriver? driver,
         Func<Guid, bool> acknowledge,
         Action? onAcknowledged = null)
     {
         if (transition is null)
         {
             deadline = 0;
+            driver = null;
             return;
         }
         if (transition.Kind == "waitForAnyKey")
         {
+            driver = null;
             if (deadline == 0)
             {
                 deadline = 1;
                 pendingWorldAnyKey = false;
-                RenderWorldScene();
+                RenderWorldScene(clearRestoreOverlay: false);
                 return;
             }
             if (!pendingWorldAnyKey) return;
@@ -564,7 +639,80 @@ public partial class Main
             onAcknowledged?.Invoke();
             return;
         }
+
         uint now = unchecked((uint)Time.GetTicksMsec());
+
+        // 0x0037 playRng: deterministic RNG differential frame playback routed through Route C LUT overlay
+        if (transition.RngPlayback is { } rngSpec && StepWorldRngTransition(transition, rngSpec, acknowledge, onAcknowledged))
+            return;
+
+        // Unified M9-1 / M9-4 ScreenTransitionSession -> Route C 256x1 LUT & 16-level 6-phase interlaced fade pipeline
+        if (transition.ScreenTransition is { } spec && worldCompositor is not null)
+        {
+            deadline = 0;
+            if (driver is null || driver.TransitionId != transition.Id)
+            {
+                if (spec.RequiresBackupBeforeStart)
+                {
+                    if (spec.Kind == ScreenTransitionKind.FadeScene || !worldCompositor.HasBackup)
+                        worldCompositor.BackupScreen();
+                    RenderWorldScene(clearRestoreOverlay: true);
+                }
+
+                var sourceRgb = worldCompositor.Palette.CopyActivePalette();
+                var targetRgb = LoadWorldPaletteRgbOrDefault(spec.PaletteId, spec.TargetNightPalette);
+                var session = ScreenTransitionSession.Start(spec, sourceRgb, targetRgb);
+                driver = new WorldTransitionDriver(transition.Id, session, now);
+
+                if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene)
+                {
+                    worldCompositor.SetFadeStep(0);
+                }
+                else
+                {
+                    worldCompositor.ClearRestoreOverlay();
+                    worldCompositor.Palette.SetPalette(session.CurrentPalette);
+                    SyncWorldPaletteColorsFromLut();
+                }
+                return;
+            }
+
+            int deltaMs = Math.Max(0, unchecked((int)(now - driver.LastTickMs)));
+            driver.LastTickMs = now;
+            var step = driver.Session.Advance(deltaMs);
+
+            if (step.PaletteChanged)
+            {
+                worldCompositor.Palette.SetPalette(driver.Session.CurrentPalette);
+                SyncWorldPaletteColorsFromLut();
+            }
+
+            if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene)
+            {
+                worldCompositor.SetFadeStep(Math.Clamp(driver.Session.CurrentStep, 0, 71));
+            }
+
+            if (step.SceneUpdatesDue > 0)
+            {
+                RenderWorldScene(clearRestoreOverlay: true);
+            }
+
+            if (!step.Completed) return;
+
+            if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene)
+                worldCompositor.SetFadeStep(-1);
+
+            worldAppliedPaletteId = spec.PaletteId;
+            worldAppliedNightPalette = spec.TargetNightPalette;
+            SyncWorldPaletteColorsFromLut();
+            driver = null;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
+        // Non-screen transitions (delay / redraw / moveViewport)
+        driver = null;
         if (deadline == 0)
         {
             int delay = transition.Kind switch
@@ -575,13 +723,94 @@ public partial class Main
             };
             deadline = unchecked(now + (uint)delay);
             if (deadline == 0) deadline = 1;
-            RenderWorldScene();
+            if (transition.RestoreRngBackup && worldCutscenePlayer is not null && dynamicSession is not null)
+                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            else
+                RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
             return;
         }
         if (unchecked((int)(now - deadline)) < 0) return;
         deadline = 0;
         _ = acknowledge(transition.Id);
         onAcknowledged?.Invoke();
+    }
+
+    private bool DrainWorldScreenBufferOperations(DynamicEventWorld world)
+    {
+        if (worldCompositor is null) return false;
+        var ops = world.DrainScreenBufferOperations();
+        if (ops.Count == 0) return false;
+
+        bool restored = false;
+        foreach (var op in ops)
+        {
+            switch (op.Kind)
+            {
+                case ScreenBufferOperationKind.Backup:
+                    RenderWorldScene(clearRestoreOverlay: false);
+                    worldCompositor.BackupScreen();
+                    break;
+                case ScreenBufferOperationKind.Restore:
+                    worldCompositor.RestoreScreen();
+                    restored = true;
+                    break;
+            }
+        }
+        return restored;
+    }
+
+    private void StepWorldWaveAndShake(DynamicEventWorld world, bool sceneChanged)
+    {
+        if (worldCompositor is null) return;
+
+        // 0x0071 PAL_ApplyWave: background-only cyclic horizontal displacement
+        if (world.ScreenWave == 0 && world.ScreenWaveProgression == 0)
+        {
+            if (worldWaveActive || worldCompositor.WaveLevel != 0)
+            {
+                worldCompositor.SetWave(0, 0);
+                worldWaveActive = false;
+            }
+        }
+        else
+        {
+            uint now = unchecked((uint)Time.GetTicksMsec());
+            if (!worldWaveActive || sceneChanged || unchecked((int)(now - worldWaveLastTickMs)) >= 100)
+            {
+                var wave = world.StepScreenWave();
+                worldCompositor.SetWave(wave.Level, wave.Phase);
+                worldWaveActive = wave.Active;
+                worldWaveLastTickMs = now;
+            }
+        }
+
+        // 0x0035 VIDEO_ShakeScreen: full-screen vertical offset with black letterbox fill
+        if (world.ShakeTime > 0)
+        {
+            var shake = world.StepScreenShake();
+            worldCompositor.SetShakeOffsetY(shake.OffsetY);
+        }
+        else if (worldCompositor.ShakeOffsetY != 0)
+        {
+            worldCompositor.SetShakeOffsetY(0);
+        }
+    }
+
+    private PaletteRgb[] LoadWorldPaletteRgbOrDefault(int paletteId, bool night)
+    {
+        var manifest = worldManifest!;
+        int effectiveId = (manifest.Manifest.PaletteUris != null && manifest.Manifest.PaletteUris.ContainsKey(paletteId))
+            || (night && manifest.Manifest.NightPaletteUris != null && manifest.Manifest.NightPaletteUris.ContainsKey(paletteId))
+            ? paletteId
+            : manifest.Manifest.DefaultPaletteId;
+        return manifest.LoadPaletteRgb(effectiveId, night);
+    }
+
+    private void SyncWorldPaletteColorsFromLut()
+    {
+        if (worldCompositor is null) return;
+        worldPalette = worldCompositor.Palette.CopyActiveColors();
+        dynamicPalette = worldPalette;
     }
 
     private bool SyncWorldResidentSpritesAndPalette()
@@ -596,7 +825,7 @@ public partial class Main
                 if (sid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(sid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, worldPalette);
+                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
                 }
             }
             foreach (int followerSid in world.Followers)
@@ -604,30 +833,101 @@ public partial class Main
                 if (followerSid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(followerSid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, worldPalette);
+                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
                 }
             }
             world.AcknowledgePlayerSpriteReload();
             visualChanged = true;
         }
 
-        if (world.NightPalette != worldAppliedNightPalette)
+        // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
+        if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
+            var rgb = LoadWorldPaletteRgbOrDefault(paletteReq.PaletteId, paletteReq.NightPalette);
+            worldCompositor.Palette.SetPalette(rgb);
+            SyncWorldPaletteColorsFromLut();
+            worldAppliedPaletteId = paletteReq.PaletteId;
+            worldAppliedNightPalette = paletteReq.NightPalette;
+            world.AcknowledgePaletteApply(paletteReq.Revision);
+        }
+
+        // scene.c PAL_MakeScene (503-508): if fNeedToFadeIn is still armed after returning to clean exploration
+        // (e.g. 0x0050 fadeOut -> 0x0059 enterScene onto a scene with wScriptOnEnter == 0), restore target palette.
+        if (worldCompositor is not null
+            && world.NeedToFadeIn
+            && dynamicSession!.Phase == DynamicEventPhase.Exploring
+            && dynamicSession.Trigger is null
+            && dynamicSession.PendingTrigger is null
+            && !world.EnteringScene
+            && worldTriggerTransition is null
+            && worldAutoTransition is null
+            && worldFadeToRedSession is null
+            && world.ConsumeNeedToFadeIn())
+        {
+            var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
+            worldCompositor.Palette.SetPalette(rgb);
+            SyncWorldPaletteColorsFromLut();
+            worldAppliedPaletteId = world.PaletteId;
             worldAppliedNightPalette = world.NightPalette;
-            worldPalette = worldManifest!.LoadPaletteColors(worldManifest.Manifest.DefaultPaletteId, world.NightPalette);
-            worldActiveScene!.ApplyPalette(worldPalette);
-            visualChanged = true;
+        }
+
+        // 0x0053 / 0x0054 useDayPalette / useNightPalette: gated by !NeedToFadeIn (CanApplyPaletteImmediately)
+        if (worldCompositor is not null
+            && world.CanApplyPaletteImmediately
+            && worldTriggerTransition is null
+            && worldAutoTransition is null
+            && worldFadeToRedSession is null
+            && world.NightPalette != worldAppliedNightPalette)
+        {
+            var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
+            worldCompositor.Palette.SetPalette(rgb);
+            SyncWorldPaletteColorsFromLut();
+            worldAppliedPaletteId = world.PaletteId;
+            worldAppliedNightPalette = world.NightPalette;
+        }
+
+        // 0x004F fadeToRed explicit-time progression on Route C LUT
+        if (worldCompositor is not null && world.LastFadeToRedSpec is { } fadeToRedSpec)
+        {
+            uint now = unchecked((uint)Time.GetTicksMsec());
+            if (!ReferenceEquals(fadeToRedSpec, worldAppliedFadeToRedSpec))
+            {
+                worldAppliedFadeToRedSpec = fadeToRedSpec;
+                var currentRgb = worldCompositor.Palette.CopyActivePalette();
+                worldFadeToRedSession = ScreenTransitionSession.Start(fadeToRedSpec, currentRgb, currentRgb);
+                worldFadeToRedLastTickMs = now;
+            }
+            else if (worldFadeToRedSession is { IsCompleted: false } redSession)
+            {
+                int deltaMs = Math.Max(0, unchecked((int)(now - worldFadeToRedLastTickMs)));
+                worldFadeToRedLastTickMs = now;
+                var step = redSession.Advance(deltaMs);
+                if (step.PaletteChanged)
+                {
+                    worldCompositor.Palette.SetPalette(redSession.CurrentPalette);
+                    SyncWorldPaletteColorsFromLut();
+                }
+            }
         }
 
         return visualChanged;
     }
 
-    private void RenderWorldScene()
+    private void RenderWorldScene(bool clearRestoreOverlay = true)
     {
         if (worldManifest is null || worldActiveScene is null || dynamicSession is null || mapScene is null) return;
         var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession);
         WorldRenderPlan = plan;
-        mapScene.UpdateScene(plan);
+        if (worldCompositor is not null)
+        {
+            if (clearRestoreOverlay)
+                worldCompositor.ClearRestoreOverlay();
+            worldCompositor.SubmitScenePlan(plan, worldActiveScene.IndexedTextureFor);
+        }
+        else
+        {
+            mapScene.UpdateScene(plan);
+        }
     }
 
     private static StaticScenePlan BuildWorldRenderPlan(
@@ -787,8 +1087,9 @@ public partial class Main
             _ = manifest.EnsureResidentSprite(followerSid, out _);
         }
 
-        var restoredPalette = manifest.LoadPaletteColors(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);
-        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, restoredPalette);
+        var restoredPaletteRgb = manifest.LoadPaletteRgb(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);
+        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, palette: null);
+        candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
         StaticScenePlan restoredPlan;
@@ -834,12 +1135,31 @@ public partial class Main
         worldPoisons = roles.Poisons;
         worldInventory = roles.Inventory;
         worldCash = roles.Cash;
-        worldPalette = restoredPalette;
+        if (worldCompositor is not null)
+        {
+            worldCompositor.Palette.SetPalette(restoredPaletteRgb);
+            worldCompositor.SetWave(0, 0);
+            worldCompositor.SetShakeOffsetY(0);
+            worldCompositor.SetFadeStep(-1);
+            worldCompositor.SubmitScenePlan(restoredPlan, candidateScope.IndexedTextureFor);
+            SyncWorldPaletteColorsFromLut();
+        }
+        else
+        {
+            worldPalette = PalIndexedTextureFactory.ToColors(restoredPaletteRgb);
+        }
+        worldAppliedPaletteId = manifest.Manifest.DefaultPaletteId;
         worldAppliedNightPalette = save.World.NightPalette;
+        worldTriggerTransition = null;
+        worldAutoTransition = null;
+        worldFadeToRedSession = null;
+        worldAppliedFadeToRedSpec = null;
+        worldWaveActive = false;
         worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World);
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
         dynamicSession = newSession;
+        audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
         WorldRenderPlan = restoredPlan;
         WorldLoadFailureTerminal = false;
@@ -893,8 +1213,15 @@ public partial class Main
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;
             worldRendererSubscribed = false;
         }
+        ReleaseWorldCutsceneAndTitle();
         worldActiveScene?.Dispose();
         worldActiveScene = null;
+        if (worldCompositor is not null && GodotObject.IsInstanceValid(worldCompositor))
+        {
+            worldCompositor.GetParent()?.RemoveChild(worldCompositor);
+            worldCompositor.Free();
+        }
+        worldCompositor = null;
         worldRandom?.Dispose();
         worldRandom = null;
         worldManifest = null;
@@ -905,9 +1232,17 @@ public partial class Main
         worldSaveGate = null;
         worldDialogueLanguage = null;
         worldPalette = null;
+        worldAppliedPaletteId = 0;
+        worldAppliedNightPalette = false;
         worldDrawn = false;
         worldTransitionDeadline = 0;
         worldAutoTransitionDeadline = 0;
+        worldTriggerTransition = null;
+        worldAutoTransition = null;
+        worldFadeToRedSession = null;
+        worldAppliedFadeToRedSpec = null;
+        worldWaveActive = false;
+        worldWaveLastTickMs = 0;
         worldConfirmRequestId = Guid.Empty;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;

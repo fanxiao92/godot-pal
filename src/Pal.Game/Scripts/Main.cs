@@ -14,6 +14,8 @@ using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.Legacy;
+using Pal.Core.Audio;
+using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.UI;
 
@@ -56,6 +58,10 @@ public partial class Main : Node2D
     private GameSceneConfiguration? configuration;
     private bool initializationAttempted;
     private bool exited;
+    private PalAudioHost? audioHost;
+    private uint audioLastTickMs;
+    public PalAudioHost? AudioHost => audioHost;
+    public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
     public string? Failure { get; private set; }
     public event Action<string>? Failed;
     /// <summary>True once the 0x004E lost-reload boundary parked the story call: business
@@ -524,9 +530,9 @@ public partial class Main : Node2D
                 UpdateCompleted?.Invoke();
                 return;
             }
-            if (ProcessStoryBattle()) { UpdateCompleted?.Invoke(); return; }
-            if (worldManifest is not null) { ProcessWorldScene(); UpdateCompleted?.Invoke(); return; }
-            if (dynamicSession is not null) { ProcessDynamicScene(); UpdateCompleted?.Invoke(); return; }
+            if (ProcessStoryBattle()) { StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (worldManifest is not null) { ProcessWorldScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (dynamicSession is not null) { ProcessDynamicScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
             // The headless dummy renderer has no presented frame. Preserve the command/redraw
             // submission boundary across actual callbacks; graphical runs wait for FramePostDraw.
             if (awaitingSceneDraw && DisplayServer.GetName() == "headless") StartAfterSceneDraw();
@@ -585,6 +591,7 @@ public partial class Main : Node2D
             }
             // Exploration/dialogue observers consume every real Main callback; first-battle
             // observers only consume committed updates, leaving no-change/rejection unpublished.
+            StepAudioHost();
             if (battle is null || changed) UpdateCompleted?.Invoke();
         }
         catch (Exception e) { Fail($"Exploration update failed: {e.Message}"); }
@@ -765,11 +772,44 @@ public partial class Main : Node2D
         SetProcess(false);
         SetProcessInput(false);
         DisconnectRuntime();
+        ReleaseAudioHost();
         ReleaseWorld();
         ReleaseStory();
         ReleaseDynamic();
         ReleaseFirstBattleRandom();
         Failed?.Invoke(message);
+    }
+
+    private void InitializeAudioHost(AudioStateMachine stateMachine, string? audioManifestUri)
+    {
+        NativeAudioManifest? manifest = audioManifestUri is not null
+            ? NativeAudioManifest.Load(audioManifestUri)
+            : null;
+        var host = new PalAudioHost();
+        AddChild(host);
+        host.Bind(stateMachine, manifest);
+        audioHost = host;
+        audioLastTickMs = unchecked((uint)Time.GetTicksMsec());
+    }
+
+    private void StepAudioHost()
+    {
+        if (audioHost is null) return;
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        double deltaSeconds = Math.Max(0, unchecked((int)(now - audioLastTickMs))) / 1000.0;
+        audioLastTickMs = now;
+        audioHost.Sync(deltaSeconds);
+    }
+
+    private void ReleaseAudioHost()
+    {
+        if (audioHost is not null && GodotObject.IsInstanceValid(audioHost))
+        {
+            audioHost.GetParent()?.RemoveChild(audioHost);
+            audioHost.Free();
+        }
+        audioHost = null;
+        audioLastTickMs = 0;
     }
 
     private void DisconnectRuntime()
@@ -796,6 +836,7 @@ public partial class Main : Node2D
     {
         exited = true;
         DisconnectRuntime();
+        ReleaseAudioHost();
         ReleaseWorld();
         ReleaseStory();
         ReleaseDynamic();

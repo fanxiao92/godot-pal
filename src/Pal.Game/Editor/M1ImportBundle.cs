@@ -203,13 +203,13 @@ internal sealed class M1ImportBundle : IDisposable
         int w = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16)), h = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20));
         Require(w > 0 && h > 0 && (long)w * h <= 16 * 1024 * 1024, path + ": PNG dimensions exceed budget");
         var image = new Image();
-        try { Require(image.LoadPngFromBuffer(bytes) == Error.Ok && !image.IsEmpty(), path + ": PNG decode failed"); Images.Add(path, image); }
-        catch { image.Dispose(); throw; }
+        Require(image.LoadPngFromBuffer(bytes) == Error.Ok && !image.IsEmpty(), path + ": PNG decode failed");
+        Images.Add(path, image);
     }
     private Image Png(string path, int width, int height)
     {
         Require(artifacts.Contains(path) && Images.ContainsKey(path), path + ": missing PNG"); dependencies.Add(path);
         var image = Images[path]; Require(image.GetWidth() == width && image.GetHeight() == height, path + ": PNG dimension mismatch"); return image;
     }
-    public void Dispose() { foreach (var image in Images.Values) image.Dispose(); }
+    public void Dispose() { Images.Clear(); }
 }

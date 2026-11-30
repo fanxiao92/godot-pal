@@ -65,6 +65,7 @@ public partial class Main
             Display = display;
             SelectedLanguage = selected.Language;
             AddChild(map); AddChild(display);
+            InitializeAudioHost(session.World.Audio, selected.AudioManifest);
             RenderingServer.FramePostDraw += StartDynamicAfterSceneDraw; rendererSubscribed = true;
             GD.Print($"PAL_DYNAMIC_SCENE_LOADED:{selected.DynamicProfile}; language={selected.Language}; battle content is unused data");
             GD.Print($"PAL_MAP_LOADED:{checkedStory.StaticResources}/Scenes/Scene.tscn");
@@ -72,6 +73,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseAudioHost();
             dynamicSession = null; dynamicFont = null; dynamicPrompts = null; dynamicPortraits = null; dynamicPalette = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
             {

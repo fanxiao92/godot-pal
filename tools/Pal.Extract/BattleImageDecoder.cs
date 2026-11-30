@@ -23,6 +23,12 @@ public static class BattleImageDecoder
     public static DecodedBattleSprite Decode(ReadOnlySpan<byte> chunk, int maximumDecodedBytes, int maximumPixels)
     {
         var sprite = Yj2Decoder.Decode(chunk, maximumDecodedBytes);
+        return DecodeSpriteBuffer(sprite, maximumPixels);
+    }
+
+    /// <summary>Decodes an already-uncompressed PAL sprite buffer (WORD offset table + RLE frames).</summary>
+    internal static DecodedBattleSprite DecodeSpriteBuffer(byte[] sprite, int maximumPixels)
+    {
         int count = SpriteDecoder.GetFrameCount(sprite);
         if (count is < 1 or > 4096)
             throw new InvalidDataException("Battle sprite frame count is empty or exceeds the resource limit.");

@@ -6,6 +6,7 @@ using System.Linq;
 using Godot;
 using Pal.Core.Exploration;
 using Pal.Game.Profiles;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Map;
@@ -17,6 +18,7 @@ namespace Pal.Game.Map;
 public sealed class ActiveSceneScope : IDisposable
 {
     private readonly Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures;
+    private readonly Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures;
     private readonly List<PalSprite> scenePalSprites;
     private readonly IReadOnlyDictionary<int, PalSprite> residentPalSprites;
     private PalSceneData? sceneData;
@@ -41,7 +43,8 @@ public sealed class ActiveSceneScope : IDisposable
         Dictionary<int, SceneSprite> sceneSprites,
         List<PalSprite> scenePalSprites,
         IReadOnlyDictionary<int, PalSprite> residentPalSprites,
-        Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures)
+        Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures,
+        Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures)
     {
         SceneId = sceneId;
         MapId = mapId;
@@ -53,6 +56,7 @@ public sealed class ActiveSceneScope : IDisposable
         this.scenePalSprites = scenePalSprites;
         this.residentPalSprites = residentPalSprites;
         this.textures = textures;
+        this.indexedTextures = indexedTextures;
     }
 
     /// <summary>Phase 1 of two-phase atomic scene switch (or 0x0099 hot map reload): loads and
@@ -112,14 +116,23 @@ public sealed class ActiveSceneScope : IDisposable
         }
 
         var textures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
+        var indexedTextures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
         foreach (var (frameIndex, texture) in tileTextures)
             textures[(true, effectiveMapId, frameIndex)] = texture;
+        foreach (var frame in effectiveMap.Tiles.Frames)
+            indexedTextures[(true, effectiveMapId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
         foreach (var sprite in scenePalSprites)
             foreach (var frame in sprite.Frames)
+            {
                 textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
+                indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            }
         foreach (var sprite in worldManifest.ResidentPalSprites.Values)
             foreach (var frame in sprite.Frames)
+            {
                 textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
+                indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            }
 
         var sceneMap = new SceneMap(
             effectiveMapId,
@@ -130,7 +143,7 @@ public sealed class ActiveSceneScope : IDisposable
         var mapNode = new PalMapScene { Data = loadedScene };
         var scope = new ActiveSceneScope(
             sceneId, effectiveMapId, loadedScene, effectiveMap, mapNode,
-            rules, sceneSprites, scenePalSprites, worldManifest.ResidentPalSprites, textures);
+            rules, sceneSprites, scenePalSprites, worldManifest.ResidentPalSprites, textures, indexedTextures);
         try
         {
             if (palette is not null)
@@ -149,9 +162,12 @@ public sealed class ActiveSceneScope : IDisposable
     {
         if (IsDisposed) return;
         foreach (var frame in sprite.Frames)
+        {
             textures[(false, sprite.SpriteId, frame.Index)] = activePalette is not null
                 ? ComposeIndexedTexture(frame, activePalette)
                 : frame.Texture;
+            indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+        }
     }
 
     public void ApplyPalette(Color[] palette)
@@ -182,6 +198,21 @@ public sealed class ActiveSceneScope : IDisposable
             : throw new InvalidDataException($"native texture missing: {command.Source}/{command.ResourceId}/{command.FrameIndex}");
     }
 
+    /// <summary>Resolves the cached RG8 indexed texture (R = palette index, G = alpha) for Route C LUT rendering.</summary>
+    public Texture2D IndexedTextureFor(SceneDrawCommand command)
+    {
+        if (IsDisposed) throw new ObjectDisposedException(nameof(ActiveSceneScope));
+        bool tile = command.Source switch
+        {
+            SceneDrawSource.Background or SceneDrawSource.Cover => true,
+            SceneDrawSource.Leader or SceneDrawSource.Object => false,
+            _ => throw new InvalidDataException("unknown texture command source"),
+        };
+        return indexedTextures.TryGetValue((tile, command.ResourceId, command.FrameIndex), out var texture)
+            ? texture
+            : throw new InvalidDataException($"native indexed texture missing: {command.Source}/{command.ResourceId}/{command.FrameIndex}");
+    }
+
     public void Dispose()
     {
         if (IsDisposed) return;
@@ -195,6 +226,7 @@ public sealed class ActiveSceneScope : IDisposable
         sceneData = null;
         activeMap = null;
         textures.Clear();
+        indexedTextures.Clear();
         scenePalSprites.Clear();
     }
 
@@ -213,7 +245,7 @@ public sealed class ActiveSceneScope : IDisposable
             rgba[i * 4 + 2] = (byte)Math.Clamp((int)Math.Round(color.B * 255), 0, 255);
             rgba[i * 4 + 3] = (byte)Math.Clamp((int)Math.Round(color.A * frame.Alpha[i]), 0, 255);
         }
-        using var image = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rgba8, rgba);
+        var image = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rgba8, rgba);
         return ImageTexture.CreateFromImage(image);
     }
 

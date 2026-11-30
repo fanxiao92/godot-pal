@@ -15,7 +15,7 @@ internal sealed class NativeMapFixture : IDisposable
         var map = new PalMap { MapId = 12, Tiles = new PalTiles { MapId = 12 } };
         for (int i = 0; i < 4; i++)
         {
-            using var image = Image.CreateEmpty(40 + i, 24 + i, false, Image.Format.Rgba8);
+            var image = Image.CreateEmpty(40 + i, 24 + i, false, Image.Format.Rgba8);
             image.Fill(new Color(i == 0 ? 1 : 0, i == 1 ? 1 : 0, i == 2 ? 1 : 0, 1));
             map.Tiles.Frames.Add(new PalFrame { Index = i, Width = 40 + i, Height = 24 + i,
                 Texture = ImageTexture.CreateFromImage(image) });
@@ -37,7 +37,7 @@ internal sealed class NativeMapFixture : IDisposable
     }
     public string Save(Node? root = null)
     {
-        using var packed = new PackedScene();
+        var packed = new PackedScene();
         if (packed.Pack(root ?? Scene) != Error.Ok || ResourceSaver.Save(packed, Root + "/Scenes/Scene.tscn") != Error.Ok)
             throw new InvalidOperationException("Could not save synthetic native scene");
         return Root + "/Scenes/Scene.tscn";

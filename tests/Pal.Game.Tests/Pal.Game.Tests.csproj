@@ -14,6 +14,7 @@
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="Tests/Fixtures/BattleContextTestFixture.cs" />
     <Compile Include="../Fixtures/SyntheticWorldBundle.cs" Link="Tests/Fixtures/SyntheticWorldBundle.cs" />
     <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" />
+    <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="gdUnit4.api" Version="5.1.0-rc7" />
     <PackageReference Include="gdUnit4.test.adapter" Version="3.2.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Pal.Core.Audio;
 using Pal.Core.State;
 
 namespace Pal.Core.Battle;
@@ -14,6 +15,9 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
     private readonly ClassicBattleEndScript[] battleEndScripts;
+    private readonly bool isBossBattle;
+    private readonly List<BattleSfxEvent> lifecycleSfxEvents = new();
+    private AudioStateMachine? attachedAudio;
     private int battleEndScriptIndex = -1;
     private ClassicBattleSession? activeCombat;
     internal ClassicBattleSession? ActiveCombat => activeCombat;
@@ -78,6 +82,7 @@ public sealed class ClassicBattleLifecycleSession
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
         this.random = random;
         this.cashLiveState = cashLiveState;
+        this.isBossBattle = isBossBattle;
         foreach (var role in this.roles.Values)
         {
             // PAL_StartBattle's entry loop (battle.c 1568-1583): every zero-HP party member
@@ -101,6 +106,33 @@ public sealed class ClassicBattleLifecycleSession
         }
         activeCombat = combat;
         Current = View(combat.Current);
+    }
+
+    /// <summary>Attaches an <see cref="AudioStateMachine"/> to receive battle BGM transitions and SFX events.</summary>
+    public void AttachAudio(AudioStateMachine audio, bool startBattleMusic = true)
+    {
+        ArgumentNullException.ThrowIfNull(audio);
+        attachedAudio = audio;
+        activeCombat?.AttachAudio(audio);
+        if (startBattleMusic)
+            audio.EnterBattle();
+    }
+
+    /// <summary>Notifies the attached audio state machine that the battle scene has exited (battle.c:1849).</summary>
+    public void NotifyBattleExited() => attachedAudio?.ExitBattle();
+
+    /// <summary>Drains all queued combat and lifecycle SFX events in FIFO order.</summary>
+    public IReadOnlyList<BattleSfxEvent> DrainSfxEvents()
+    {
+        var combined = new List<BattleSfxEvent>();
+        if (activeCombat is not null)
+            combined.AddRange(activeCombat.DrainSfxEvents());
+        if (lifecycleSfxEvents.Count > 0)
+        {
+            combined.AddRange(lifecycleSfxEvents);
+            lifecycleSfxEvents.Clear();
+        }
+        return combined;
     }
 
     public void SelectAttack(int partyIndex, int enemySlot)
@@ -153,6 +185,27 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
+    /// <summary>Commits a cooperative magic action (合体技, fight.c:3856-4050) through the active combat owner.</summary>
+    public void SelectCooperativeMagic(int partyIndex, int targetSlot = -1)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectCooperativeMagic(partyIndex, targetSlot);
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Binds optional magic lookup tables used by cooperative magic, enemy magic, and visual projection.</summary>
+    public void BindMagicContext(
+        RuntimeObjectUnionTable? objectTable,
+        BattleMagicTable? magicTable,
+        IReadOnlyList<int>? battlefieldMagicEffects = null)
+    {
+        activeCombat?.BindMagicContext(objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    /// <summary>Projects full MAGIC visual metadata using the combat session's bound tables (or null when unbound).</summary>
+    public BattleMagicVisualSpec? ProjectBoundMagicVisual(int magicObjectId) =>
+        activeCombat?.ProjectBoundMagicVisual(magicObjectId);
+
     /// <summary>uibattle.c 1225-1252 (PAL_CLASSIC kKeyMenu): the classic cancel revert through
     /// the lifecycle's active combat owner; the published view follows the reopened member.</summary>
     public bool CancelSelection()
@@ -201,6 +254,7 @@ public sealed class ClassicBattleLifecycleSession
         {
             if (combat.Phase == ClassicBattlePhase.Won)
             {
+                attachedAudio?.EnterBattleVictory(isBossBattle, activeCombat.ExperienceGained > 0);
                 SettleGrowth(combat);
                 // battle.c 1334-1337: every enemy's post-victory script runs between the growth
                 // and the automatic recovery; the host executes one declared slot at a time.
@@ -213,6 +267,8 @@ public sealed class ClassicBattleLifecycleSession
                 FinishVictory(combat);
                 return;
             }
+            if (combat.Phase == ClassicBattlePhase.Lost)
+                attachedAudio?.EnterBattleDefeat();
             FinishSettlement(combat);
         }
         else Current = View(combat);
@@ -273,7 +329,11 @@ public sealed class ClassicBattleLifecycleSession
                 }
             }
             role.PrimaryExperience.Value = exp; // (WORD)dwExp: the remainder is always below the threshold
-            if (leveled) role.PrimaryExperience.Level = role.Level;
+            if (leveled)
+            {
+                role.PrimaryExperience.Level = role.Level;
+                lifecycleSfxEvents.Add(new BattleSfxEvent(BattleSfxKind.LevelUp, 0, ActorIndex: player.PartyIndex));
+            }
 
             // Hidden tracks (battle.c 1240-1262): (exp*count/total)*2 with the reference's integer
             // division order, one 1..2 stat draw per crossed threshold, fixed stat order.

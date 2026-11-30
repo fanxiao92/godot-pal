@@ -32,6 +32,16 @@ public sealed record ClassicBattlePlayer(int RoleId, int Hp, int MaxHp, int Atta
     /// (script.c 0x0030 reads the base PLAYERROLES words), so combat content declares them.</summary>
     public int MagicPower { get; init; }
     public int FleeRate { get; init; }
+    /// <summary>PLAYERROLES rgwCooperativeMagic object ID (0 = none; equipment rgwCooperativeMagic overrides).</summary>
+    public int CooperativeMagic { get; init; }
+    /// <summary>PLAYERROLES per-role implicit battle sound IDs (DATA.MKF chunk 3).</summary>
+    public int DeathSound { get; init; }
+    public int AttackSound { get; init; }
+    public int WeaponSound { get; init; }
+    public int CriticalSound { get; init; }
+    public int MagicSound { get; init; }
+    public int CoverSound { get; init; }
+    public int DyingSound { get; init; }
 }
 
 /// <summary>Enemy attack, defense and dexterity are signed table offsets, not effective panels.</summary>
@@ -57,8 +67,10 @@ public sealed record ClassicBattleEnemy(int Id, int Level, int Hp, int Attack, i
     /// <summary>e.wStealItem (0 = cash, >0 = item object ID) and e.nStealItem count for 0x006A stealFromEnemy.</summary>
     public int StealItem { get; init; }
     public int StealItemCount { get; init; }
-    /// <summary>e.wMagicRate for 0x0067 enemyUseMagic.</summary>
+    /// <summary>e.wMagicRate for 0x0067 enemyUseMagic and enemy magic execution.</summary>
     public int MagicRate { get; init; }
+    /// <summary>e.wMagicStrength (signed SHORT) for enemy magic damage (fight.c:4673).</summary>
+    public int MagicStrength { get; init; }
     /// <summary>rgObject[wObjectID].enemy.wResistanceToSorcery fallback when ObjectTable is not bound.</summary>
     public int ResistanceToSorcery { get; init; }
     /// <summary>e.wPoisonResistance and e.wElemResistance[5] for PAL_CalcMagicDamage (0x0042/0x0066).</summary>
@@ -69,6 +81,12 @@ public sealed record ClassicBattleEnemy(int Id, int Level, int Hp, int Attack, i
     /// reads the enemy table, draws action random, runs hooks or contributes rewards. A killed
     /// non-empty enemy keeps its slot identity and stays IsEmpty=false.</summary>
     public bool IsEmpty { get; init; }
+    /// <summary>ENEMY per-template implicit battle sound IDs (DATA.MKF chunk 1, signed words).</summary>
+    public int AttackSound { get; init; }
+    public int ActionSound { get; init; }
+    public int MagicSound { get; init; }
+    public int DeathSound { get; init; }
+    public int CallSound { get; init; }
 }
 
 public sealed record ClassicBattleDefinition(IReadOnlyList<ClassicBattlePlayer> Players, IReadOnlyList<ClassicBattleEnemy> Enemies);
@@ -95,6 +113,8 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
     public bool DualAttack { get; init; }
     /// <summary>Party index of the member that covered the enemy strike (fight.c:4959-4973); null when nobody covered.</summary>
     public int? CovererPartyIndex { get; init; }
+    /// <summary>Magic object ID when this action was a player/cooperative/enemy magic cast; null for physical attacks.</summary>
+    public int? MagicObjectId { get; init; }
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {
@@ -123,6 +143,8 @@ public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp,
     public bool IsDefending { get; init; }
     /// <summary>script.c 0x0031 temporary battle sprite override written into rgEquipmentEffect[kBodyPartExtra].</summary>
     public int BattleSpriteOverride { get; init; }
+    /// <summary>Effective cooperative magic object ID (PAL_GetPlayerCooperativeMagic: equipment override or base).</summary>
+    public int CooperativeMagic { get; init; }
 }
 public sealed record ClassicBattleEnemyView(int Slot, int Id, int Hp)
 {
@@ -194,5 +216,6 @@ public sealed record ClassicBattleView(ClassicBattlePhase Phase, int Round, int 
     /// <summary>Raw BATTLERESULT word written by 0x0089 setBattleResult (or 0x0069 enemyEscape).</summary>
     public int? ScriptBattleResult { get; init; }
     public BattleSimulatedMagicEvent? LastSimulatedMagic { get; init; }
+    public BattleCooperativeMagicResult? LastCooperativeMagic { get; init; }
     public BattleStealResult? LastStealResult { get; init; }
 }

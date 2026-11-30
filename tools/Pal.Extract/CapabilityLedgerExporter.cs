@@ -30,17 +30,39 @@ public static class CapabilityLedgerExporter
         new(0x0010, "✅ Main.Dynamic/Main (AdvanceTriggerTick)", ["src/Pal.Game/Scripts/Main.Dynamic.cs", "src/Pal.Game/Scripts/Main.cs"]),
         new(0x0026, "✅ Main.Story + PalShopView", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/UI/PalShopView.cs"]),
         new(0x0027, "✅ Main.Story + PalShopView", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/UI/PalShopView.cs"]),
-        new(0x003B, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
-        new(0x003C, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
-        new(0x003D, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
+        new(0x0035, "✅ PalOffscreenCompositor + Main.World (震屏)", ["src/Pal.Game/Scripts/Rendering/PalOffscreenCompositor.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0036, "✅ Main.Cutscene + PalCutscenePlayer (RNG)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x0037, "✅ Main.Cutscene + PalCutscenePlayer (RNG)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x003B, "✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动)", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
+        new(0x003C, "✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动)", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
+        new(0x003D, "✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动)", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
         new(0x003E, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"]),
-        new(0x0043, "⚠️ 仅状态/存档,无音频播放", ["src/Pal.Game/Scripts/Main.Story.cs"]),
+        new(0x0043, "✅ Main.Story + PalAudioHost (AudioStateMachine)", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/Audio/PalAudioHost.cs"]),
+        new(0x0045, "✅ Main.Story + PalAudioHost (Battle BGM)", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/Audio/PalAudioHost.cs"]),
+        new(0x0047, "✅ Main.Story + PalAudioHost (SFX)", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/Audio/PalAudioHost.cs"]),
         new(0x004E, "✅ Main.Story (PendingLostReload)", ["src/Pal.Game/Scripts/Main.Story.cs"]),
-        new(0x004F, "✅ Main.Story (StoryRedPalette)", ["src/Pal.Game/Scripts/Main.Story.cs"]),
-        new(0x0050, "✅ Main.Dynamic/Main (PendingTransition)", ["src/Pal.Game/Scripts/Main.Dynamic.cs", "src/Pal.Game/Scripts/Main.cs"]),
+        new(0x004F, "✅ PalLutPaletteController + Main.Story (LUT红淡)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.Story.cs"]),
+        new(0x0050, "✅ PalLutPaletteController + Main.World (LUT淡出)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0051, "✅ PalLutPaletteController + Main.World (LUT淡入)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0053, "✅ PalLutPaletteController + Main.World (昼调色板)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0054, "✅ PalLutPaletteController + Main.World (夜调色板)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
         new(0x0059, "✅ Main.World (两阶段切场)", ["src/Pal.Game/Scripts/Main.World.cs"]),
-        new(0x0073, "✅ Main.Dynamic/Main (PendingTransition)", ["src/Pal.Game/Scripts/Main.Dynamic.cs", "src/Pal.Game/Scripts/Main.cs"]),
+        new(0x0071, "✅ PalOffscreenCompositor + Main.World (背景水波)", ["src/Pal.Game/Scripts/Rendering/PalOffscreenCompositor.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0073, "✅ PalLutPaletteController + Main.World (交错切场淡变)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0076, "✅ Main.Cutscene + PalCutscenePlayer (FBP)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x0077, "✅ Main.Story + PalAudioHost (停止BGM)", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/Audio/PalAudioHost.cs"]),
+        new(0x0080, "✅ PalLutPaletteController + Main.World (昼夜切换)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x008B, "✅ PalLutPaletteController + Main.World (切调色板)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x008C, "✅ PalLutPaletteController + Main.World (纯色淡变)", ["src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x008E, "✅ PalOffscreenCompositor + Main.World (屏缓冲恢复)", ["src/Pal.Game/Scripts/Rendering/PalOffscreenCompositor.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x0092, "✅ PalStoryBattleView (WIN95施法演出)", ["src/Pal.Game/Scripts/Battle/PalStoryBattleView.cs"]),
+        new(0x0096, "✅ Main.Cutscene + PalCutscenePlayer (WIN95具名)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
         new(0x0099, "✅ Main.World (场景地图切换)", ["src/Pal.Game/Scripts/Main.World.cs"]),
+        new(0x00A0, "✅ Main.Cutscene + PalCutscenePlayer (WIN95结局)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x00A3, "✅ Main.Story + PalAudioHost (CD/RIX BGM)", ["src/Pal.Game/Scripts/Main.Story.cs", "src/Pal.Game/Scripts/Audio/PalAudioHost.cs"]),
+        new(0x00A4, "✅ Main.Cutscene + PalCutscenePlayer (WIN95具名)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x00A5, "✅ Main.Cutscene + PalCutscenePlayer (WIN95具名)", ["src/Pal.Game/Scripts/Main.Cutscene.cs", "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs"]),
+        new(0x00A6, "✅ PalOffscreenCompositor + Main.World (屏缓冲备份)", ["src/Pal.Game/Scripts/Rendering/PalOffscreenCompositor.cs", "src/Pal.Game/Scripts/Main.World.cs"]),
         new(0xFFFF, "✅ PalTriggerDialogue + PalDialogueDisplay", ["src/Pal.Game/Scripts/Dialogue/PalTriggerDialogue.cs", "src/Pal.Game/Scripts/Dialogue/PalDialogueDisplay.cs"])
     ];
 
@@ -67,13 +89,14 @@ public static class CapabilityLedgerExporter
             ]),
         new(
             "`battle.c` / `fight.c`",
-            "回合战斗、公式、AI、结算",
-            "`BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter`",
+            "回合战斗、公式、AI、法术特效、结算",
+            "`BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter`, `BattleEffectSpriteDecoder`",
             "`Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState`",
             "`Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation`",
-            "✅ M4/M6/M8 经典战斗与战斗内脚本闭环",
+            "✅ M4/M6/M8/M9 经典战斗、战斗内脚本、合体技/敌方法术与法术特效闭环",
             [
                 "tools/Pal.Extract/BattleDataProjector.cs",
+                "tools/Pal.Extract/BattleEffectSpriteDecoder.cs",
                 "src/Pal.Core/Battle/ClassicBattleSession.cs",
                 "src/Pal.Core/Battle/ClassicBattleLifecycleSession.cs",
                 "src/Pal.Core/State/PartyPoisonState.cs",
@@ -154,14 +177,17 @@ public static class CapabilityLedgerExporter
             ]),
         new(
             "`palette.c` / `video.c`",
-            "调色板、淡入淡出、视口",
+            "调色板、淡入淡出、离屏波浪/屏缓冲、视口",
             "`PaletteDecoder`, `FbpImageDecoder`",
-            "`Events/TriggerScriptSession` (`fadeToRed`/`fadeOut`/`fadeScene`)",
-            "`Main.Story` (`StoryRedPalette`), `Dialogue/PalDialoguePaletteSurface`",
-            "⚠️ 静态调色板+红淡/过场（待水火循环/震屏）",
+            "`Events/TriggerScriptSession`, `Events/DynamicEventWorld` (调色板/屏效/屏缓冲状态机)",
+            "`Rendering/PalLutPaletteController`, `Rendering/PalOffscreenCompositor`, `Rendering/PalIndexedTextureFactory`, `Rendering/PalIndexedDrawLayer`, `Dialogue/PalDialoguePaletteSurface`",
+            "✅ M9 路线 C 索引调色板 LUT、320×200 离屏波浪/屏缓冲与全 10 条屏效闭环",
             [
                 "tools/Pal.Extract/PaletteDecoder.cs",
-                "src/Pal.Game/Scripts/Main.Story.cs",
+                "src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs",
+                "src/Pal.Game/Scripts/Rendering/PalOffscreenCompositor.cs",
+                "src/Pal.Game/Scripts/Rendering/PalIndexedTextureFactory.cs",
+                "src/Pal.Game/Scripts/Rendering/PalIndexedDrawLayer.cs",
                 "src/Pal.Game/Scripts/Dialogue/PalDialoguePaletteSurface.cs"
             ]),
         new(
@@ -190,19 +216,38 @@ public static class CapabilityLedgerExporter
         new(
             "`audio.c` / `sound.c` / `rixplay.cpp`",
             "RIX 音乐、音效",
-            "❌ 未实现",
-            "`Events/TriggerScriptSession` (`TriggerMusicState` 仅记录字)",
-            "❌ 无音频播放",
-            "❌ 仅状态透传与存档",
-            []),
+            "`AudioExporter`, `RixSequencer`, `Opl2Synth`, `WavPcmCodec`",
+            "`Audio/AudioStateMachine`, `Events/TriggerScriptSession`",
+            "`Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Main.Story`",
+            "✅ M9 纯 .NET RIX/OPL2 合成、Sounds.mkf 导出与全量音频运行时",
+            [
+                "tools/Pal.Extract/AudioExporter.cs",
+                "tools/Pal.Extract/RixSequencer.cs",
+                "tools/Pal.Extract/Opl2Synth.cs",
+                "tools/Pal.Extract/WavPcmCodec.cs",
+                "src/Pal.Core/Audio/AudioStateMachine.cs",
+                "src/Pal.Game/Scripts/Audio/PalAudioHost.cs",
+                "src/Pal.Game/Scripts/Resources/PalAudioManifest.cs"
+            ]),
         new(
             "`ending.c` / `aviplay.c` / `rngplay.c`",
-            "RNG 过场动画、AVI、结局",
-            "❌ 未实现",
-            "❌ 未实现",
-            "❌ 未实现",
-            "❌ 未开工",
-            [])
+            "RNG 过场动画、可选 AVI、标题主菜单与结局",
+            "`RngMovieExtractor`, `CutsceneExporter`, `FbpImageDecoder`",
+            "`Cutscene/IndexedCanvas64K`, `Cutscene/RngBytecodeDecoder`, `Cutscene/EndingSequenceSession`",
+            "`Cutscene/PalCutscenePlayer`, `Cutscene/PalTitleMenuController`, `Cutscene/PalCutsceneVideoHelper`, `Resources/PalCutsceneManifest`, `Main.Cutscene`",
+            "✅ M9 RNG/FBP/可选 AVI 过场、98 柔情版标题主菜单与 0x00A0 结局闭环",
+            [
+                "tools/Pal.Extract/RngMovieExtractor.cs",
+                "tools/Pal.Extract/CutsceneExporter.cs",
+                "src/Pal.Core/Cutscene/IndexedCanvas64K.cs",
+                "src/Pal.Core/Cutscene/RngBytecodeDecoder.cs",
+                "src/Pal.Core/Cutscene/EndingSequenceSession.cs",
+                "src/Pal.Game/Scripts/Cutscene/PalCutscenePlayer.cs",
+                "src/Pal.Game/Scripts/Cutscene/PalTitleMenuController.cs",
+                "src/Pal.Game/Scripts/Cutscene/PalCutsceneVideoHelper.cs",
+                "src/Pal.Game/Scripts/Resources/PalCutsceneManifest.cs",
+                "src/Pal.Game/Scripts/Main.Cutscene.cs"
+            ])
     ];
 
     public static string RenderMarkdown(string? repoRoot = null)
@@ -234,7 +279,7 @@ public static class CapabilityLedgerExporter
             .ToArray();
         int inactiveCount = total - activeDescriptors.Length;
 
-        string scriptCoverageText = $"✅ M8 脚本闭环 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto; {inactiveCount} 条 M9-Deferred)";
+        string scriptCoverageText = $"✅ M9 脚本闭环 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto; {trigMissing + autoMissing} 条未实现)";
 
         var sb = new StringBuilder(32 * 1024);
         void Line(string text = "")

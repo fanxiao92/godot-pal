@@ -25,7 +25,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
         bool fleeEscape = false, bool menuEquip = false, bool menuItems = false, bool menuMagic = false,
         bool menuItemsBitmaps = false, bool menuItemsBitmapsMissingBinding = false,
         bool menuShop = false, bool menuShopBitmapsMissingBinding = false, bool menuShopEmptyBag = false,
-        bool controlFlow = false)
+        bool controlFlow = false, int? cooperativeMagic = null)
     {
         if (heterogeneousEnemies && scenario != "PartyWin")
             throw new ArgumentException("Heterogeneous enemy art requires the two-slot PartyWin author.", nameof(heterogeneousEnemies));
@@ -87,7 +87,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 : GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/Scenes/Scene.tscn"), Path.Combine(output, "Static/Scenes/Scene.tscn"));
             if (ownedStatic) File.Copy(Path.Combine(scenarioStatic, "Exploration.tres"), Path.Combine(output, "Static/Exploration.tres"));
             string numbers = Path.Combine(source, "Numbers");
-            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow)
+            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null)
             {
                 // Owned sibling, not an extra directory in strict Story input. Original author bytes stay read-only.
                 numericInput = Path.Combine(Path.GetTempPath(), "pal-story-numeric-" + Guid.NewGuid().ToString("N"));
@@ -194,6 +194,10 @@ internal sealed class AuthoredStoryFixture : IDisposable
                     data["players"]![0]!["attackAll"] = true;
                     data["players"]![0]!["dexterity"] = 999;
                     foreach (int slot in new[] { 1, 3 }) team["enemies"]![slot]!["hp"] = 21;
+                }
+                if (cooperativeMagic is int coopMagicId)
+                {
+                    data["players"]![0]!["cooperativeMagic"] = coopMagicId;
                 }
                 if (menuEquip)
                 {

@@ -1,0 +1,707 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Audio;
+using Pal.Core.Battle;
+using Pal.Core.State;
+using Pal.Game.Audio;
+using Pal.Game.Editor;
+using Pal.Game.Profiles;
+using Pal.Game.Resources;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M9-5 (#310) Headless integration tests under --audio-driver Dummy:
+/// - Offline PrepareAudio -> binary AudioStreamWav (.res) + PalAudioManifest.tres checked roundtrip
+/// - Seamless BGM forward loop bounds and mono 16-bit PCM fidelity
+/// - PalAudioHost BGM fade-in/out volume, track switching, mute toggles, and concurrent SFX pool
+/// - Main (--world-manifest + --audio-manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
+/// - ClassicBattleLifecycleSession attached to AudioStateMachine + PalAudioHost emitting battle BGM and implicit SFX probes.</summary>
+[TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
+[TestCategory("Audio")]
+public class AudioPipelineAndHostTests
+{
+    [TestCase(Timeout = 15000)]
+    public void PrepareAudio_and_NativeAudioManifest_roundtrip_preserves_pcm_and_seamless_loop_bounds()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 2205, 1102, 2205)],
+            sfxSpecs: [(45, 22050, 1102), (78, 11025, 551)]);
+
+        var manifest = NativeAudioManifest.Load(audio.ManifestUri);
+        AssertThat(manifest.Manifest.FormatVersion).IsEqual(1);
+        AssertThat(manifest.Manifest.BundleSha256).IsEqual(audio.PrepareResult.BundleSha256);
+        AssertThat(manifest.BgmTracksById.Count).IsEqual(2);
+        AssertThat(manifest.SfxTracksById.Count).IsEqual(2);
+        AssertThat(manifest.HasBgm(5)).IsTrue();
+        AssertThat(manifest.HasBgm(999)).IsFalse();
+        AssertThat(manifest.HasSfx(45)).IsTrue();
+        AssertThat(manifest.HasSfx(999)).IsFalse();
+
+        AudioStreamWav bgm5 = manifest.LoadBgmStream(5)!;
+        AssertThat(bgm5).IsNotNull();
+        AssertThat(bgm5.Format).IsEqual(AudioStreamWav.FormatEnum.Format16Bits);
+        AssertThat(bgm5.Stereo).IsFalse();
+        AssertThat(bgm5.MixRate).IsEqual(22050);
+        AssertThat(bgm5.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Forward);
+        AssertThat(bgm5.LoopBegin).IsEqual(2205);
+        AssertThat(bgm5.LoopEnd).IsEqual(4410);
+        AssertThat(bgm5.Data.SequenceEqual(audio.ExpectedBgmPcm[5])).IsTrue();
+
+        AudioStreamWav sfx78 = manifest.LoadSfxStream(78)!;
+        AssertThat(sfx78).IsNotNull();
+        AssertThat(sfx78.Format).IsEqual(AudioStreamWav.FormatEnum.Format16Bits);
+        AssertThat(sfx78.Stereo).IsFalse();
+        AssertThat(sfx78.MixRate).IsEqual(11025);
+        AssertThat(sfx78.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Disabled);
+        AssertThat(sfx78.LoopBegin).IsEqual(0);
+        AssertThat(sfx78.LoopEnd).IsEqual(0);
+        AssertThat(sfx78.Data.SequenceEqual(audio.ExpectedSfxPcm[78])).IsTrue();
+
+        // Fail-closed on missing manifest URI
+        AssertThrown(() => NativeAudioManifest.Load(audio.OutputUri + "/MissingManifest.tres"))
+            .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_drives_bgm_fade_switching_mute_and_concurrent_sfx_pool_under_dummy_driver()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 2205), (78, 22050, 2205)]);
+
+        var manifest = NativeAudioManifest.Load(audio.ManifestUri);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost(sfxPoolSize: 4);
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+
+        host.Bind(state, manifest);
+
+        // 0x0043 setMusic(5, 0) -> immediate looping BGM 5 at unity gain
+        state.ApplySetMusic(5, 0);
+        host.Sync(0.0);
+        PalAudioHostSnapshot s1 = host.GetSnapshot();
+        AssertThat(s1.CurrentBgmId).IsEqual(5);
+        AssertThat(s1.BgmLoop).IsTrue();
+        AssertThat(s1.IsPlaying).IsTrue();
+        AssertThat(s1.BgmStreamLoaded).IsTrue();
+        AssertThat(s1.BgmStreamUri).EndsWith("/Bgm/bgm_0005.res");
+        AssertThat(s1.FadePhase).IsEqual(AudioFadePhase.Idle);
+        AssertThat(s1.EffectiveGain).IsEqual(1.0);
+        AssertThat(s1.BgmVolumeDb).IsEqual(0.0f);
+
+        // 0x0043 setMusic(9, 3) -> 3.0s serial fade-out (1.5s) -> switch -> fade-in (1.5s)
+        // Wait: 0x0043 mode=3 skips fade when musicId==9 per original script.c; test explicit PlayMusic(9, true, 3.0)
+        state.PlayMusic(9, loop: true, fadeSeconds: 3.0);
+        host.Sync(0.75);
+        PalAudioHostSnapshot sMidOut = host.GetSnapshot();
+        AssertThat(sMidOut.CurrentBgmId).IsEqual(5);
+        AssertThat(sMidOut.PendingBgmId).IsEqual(9);
+        AssertThat(sMidOut.FadePhase).IsEqual(AudioFadePhase.FadingOut);
+        AssertThat(sMidOut.CurrentGain).IsBetween(0.49, 0.51);
+        AssertThat(sMidOut.BgmVolumeDb).IsLess(-5.0f);
+
+        // Cross fade-out boundary into fade-in of BGM 9
+        host.Sync(0.75);
+        PalAudioHostSnapshot sSwitch = host.GetSnapshot();
+        AssertThat(sSwitch.CurrentBgmId).IsEqual(9);
+        AssertThat(sSwitch.PendingBgmId).IsNull();
+        AssertThat(sSwitch.FadePhase).IsEqual(AudioFadePhase.FadingIn);
+        AssertThat(sSwitch.BgmStreamLoaded).IsTrue();
+        AssertThat(sSwitch.BgmStreamUri).EndsWith("/Bgm/bgm_0009.res");
+
+        // Complete fade-in
+        host.Sync(1.5);
+        PalAudioHostSnapshot sDone = host.GetSnapshot();
+        AssertThat(sDone.CurrentBgmId).IsEqual(9);
+        AssertThat(sDone.FadePhase).IsEqual(AudioFadePhase.Idle);
+        AssertThat(sDone.EffectiveGain).IsEqual(1.0);
+        AssertThat(sDone.BgmVolumeDb).IsEqual(0.0f);
+
+        // Mute toggle silences BGM output while preserving track identity
+        state.SetMusicEnabled(false);
+        host.Sync(0.0);
+        PalAudioHostSnapshot sMuted = host.GetSnapshot();
+        AssertThat(sMuted.CurrentBgmId).IsEqual(9);
+        AssertThat(sMuted.MusicEnabled).IsFalse();
+        AssertThat(sMuted.EffectiveGain).IsEqual(0.0);
+        AssertThat(sMuted.BgmVolumeDb).IsEqual(PalAudioHost.SilenceDb);
+        state.SetMusicEnabled(true);
+        host.Sync(0.0);
+
+        // Concurrent SFX pool dispatches multiple simultaneous one-shots across distinct slots
+        state.PlaySound(45, AudioSoundSource.Script, "0x0047");
+        state.PlaySound(78, AudioSoundSource.Battle, "BattleUiReady");
+        state.PlaySound(45, AudioSoundSource.Script, "0x0047");
+        host.Sync(0.0);
+
+        PalAudioHostSnapshot sSfx = host.GetSnapshot();
+        AssertThat(sSfx.TotalSfxDispatched).IsEqual(3L);
+        AssertThat(sSfx.RecentSfxEvents.Count).IsEqual(3);
+        AssertThat(sSfx.RecentSfxEvents[0].SoundId).IsEqual(45);
+        AssertThat(sSfx.RecentSfxEvents[0].StreamLoaded).IsTrue();
+        AssertThat(sSfx.RecentSfxEvents[0].StreamUri).EndsWith("/Sfx/sfx_0045.res");
+        AssertThat(sSfx.RecentSfxEvents[1].SoundId).IsEqual(78);
+        AssertThat(sSfx.RecentSfxEvents[1].Source).IsEqual(AudioSoundSource.Battle);
+        AssertThat(sSfx.RecentSfxEvents[1].Tag).IsEqual("BattleUiReady");
+        AssertThat(sSfx.RecentSfxEvents[1].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[0].PoolSlot);
+        AssertThat(sSfx.RecentSfxEvents[2].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[1].PoolSlot);
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task World_host_wires_all_five_audio_opcodes_to_audio_host_observable_snapshot()
+    {
+        // Scene 1 onEnter (L0001):
+        //   L0001: 0x0043 setMusic(5, 0)
+        //   L0002: 0x0045 setBattleMusic(11)
+        //   L0003: 0x0047 playSound(45)
+        //   L0004: end keep
+        // Object 1 Search trigger (L0005):
+        //   L0005: 0x00A3 playCdMusic(track=7, musicId=9)  -> CD unavailable, falls back to RIX 9
+        //   L0006: 0x0077 stopMusic(fadeUnits=1)           -> clears persisted music, starts 1.5s fade-out
+        //   L0007: end keep
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 1102)]);
+
+        using var worldFixture = new AudioWorldFixture(
+            scene1OnEnter: 1,
+            obj1Trigger: 5,
+            commandsJson: BuildFiveAudioOpcodesCommands());
+
+        string saveRoot = "user://m9-audio-opcodes-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", worldFixture.ManifestUri,
+            "--audio-manifest", audio.ManifestUri,
+            "--story-language", "en",
+            "--save-directory", saveRoot,
+            "--battle-seed", "19");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            AssertThat(host.Main.AudioHost).IsNotNull();
+
+            // Wait for onEnter to run 0x0043, 0x0045, 0x0047
+            await host.Wait(() =>
+            {
+                var snap = host.Main.AudioSnapshot;
+                return snap is not null
+                    && snap.CurrentBgmId == 5
+                    && snap.BattleMusicId == 11
+                    && snap.TotalSfxDispatched >= 1;
+            }, 5000);
+
+            PalAudioHostSnapshot afterEnter = host.Main.AudioSnapshot!;
+            AssertThat(afterEnter.CurrentBgmId).IsEqual(5);
+            AssertThat(afterEnter.PersistedMusicId).IsEqual(5);
+            AssertThat(afterEnter.BattleMusicId).IsEqual(11);
+            AssertThat(afterEnter.BgmStreamLoaded).IsTrue();
+            AssertThat(afterEnter.BgmStreamUri).EndsWith("/Bgm/bgm_0005.res");
+            AssertThat(afterEnter.RecentSfxEvents.Any(e => e.SoundId == 45 && e.Source == AudioSoundSource.Script && e.Tag == "0x0047" && e.StreamLoaded)).IsTrue();
+
+            // Observe 0x00A3 (fallback to BGM 9) + 0x0077 (fade-out to 0) on Search trigger
+            bool sawFadingOutFromBgm9 = false;
+            void ObserveAudio()
+            {
+                var snap = host.Main.AudioSnapshot;
+                if (snap is { CurrentBgmId: 9, FadePhase: AudioFadePhase.FadingOut, PersistedMusicId: 0 })
+                    sawFadingOutFromBgm9 = true;
+            }
+            host.Main.UpdateCompleted += ObserveAudio;
+            try
+            {
+                host.Tap(Key.Space);
+                await host.Wait(() => sawFadingOutFromBgm9, 5000);
+                // Wait for 0x0077 fade-out (1.5s half-fade) to finish silencing BGM
+                await host.Wait(() => host.Main.AudioSnapshot is { CurrentBgmId: 0, IsPlaying: false, FadePhase: AudioFadePhase.Idle }, 5000);
+            }
+            finally
+            {
+                host.Main.UpdateCompleted -= ObserveAudio;
+            }
+
+            PalAudioHostSnapshot afterStop = host.Main.AudioSnapshot!;
+            AssertThat(sawFadingOutFromBgm9).IsTrue();
+            AssertThat(afterStop.CurrentBgmId).IsEqual(0);
+            AssertThat(afterStop.PersistedMusicId).IsEqual(0);
+            AssertThat(afterStop.IsPlaying).IsFalse();
+            AssertThat(afterStop.BgmStreamLoaded).IsFalse();
+        }
+        finally
+        {
+            CleanUserDir(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task Battle_lifecycle_attached_to_audio_host_emits_bgm_transitions_and_implicit_battle_sfx_probes()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs:
+            [
+                (5, 22050, 2205, 1102, 2205),   // World BGM
+                (33, 22050, 2205, 1102, 2205),  // Battle BGM
+                (AudioStateMachine.NormalBattleWinMusicId, 22050, 2205, 1102, 2205), // Victory fanfare (3)
+            ],
+            sfxSpecs:
+            [
+                (BattleSfxIds.EnemiesCleared, 22050, 551),
+                (BattleSfxIds.BattleUiReady, 22050, 551),
+                (101, 22050, 551), // Player attack
+                (102, 22050, 551), // Player critical
+                (103, 22050, 551), // Player weapon
+                (204, 22050, 551), // Enemy death
+            ]);
+
+        var manifest = NativeAudioManifest.Load(audio.ManifestUri);
+        var state = new AudioStateMachine();
+        state.ApplySetMusic(5, 0);
+        state.ApplySetBattleMusic(33);
+
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+
+        var role = new BattleRoleSnapshot(
+            0, 1, 100, 100, 50, 50,
+            new BattleExperienceSnapshot(0, 1, 0),
+            new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal)
+            {
+                ["health"] = new(0, 1, 0),
+                ["magic"] = new(0, 1, 0),
+                ["attack"] = new(0, 1, 0),
+                ["magicPower"] = new(0, 1, 0),
+                ["defense"] = new(0, 1, 0),
+                ["dexterity"] = new(0, 1, 0),
+                ["flee"] = new(0, 1, 0),
+            },
+            [0, 0, 0, 0, 0, 0],
+            new int[32],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0],
+            0);
+        int[] levelExp = Enumerable.Range(0, 100).Select(i => Math.Max(1, i * 50)).ToArray();
+        var growth = new ClassicBattleGrowthData(levelExp, []);
+        var player = new ClassicBattlePlayer(0, 100, 100, 120, 20, 80)
+        {
+            AttackSound = 101,
+            CriticalSound = 102,
+            WeaponSound = 103,
+        };
+        var enemy = new ClassicBattleEnemy(20, Level: 1, Hp: 10, Attack: 10, Defense: 0, Dexterity: 1, PhysicalResistance: 0)
+        {
+            ObjectId = 20,
+            Experience = 120,
+            Cash = 50,
+            DeathSound = 204,
+        };
+
+        var lifecycle = new ClassicBattleLifecycleSession(role, player, enemy, growth, new DeterministicBattleRandom(5, 0, 0, 1));
+        lifecycle.AttachAudio(state, startBattleMusic: true);
+        host.Sync(0.0);
+
+        PalAudioHostSnapshot battleStart = host.GetSnapshot();
+        AssertThat(battleStart.CurrentBgmId).IsEqual(33);
+        AssertThat(battleStart.BgmStreamUri).EndsWith("/Bgm/bgm_0033.res");
+
+        lifecycle.SelectAttack(0, 0);
+        AssertThat(lifecycle.ResolveNextAction()).IsTrue();
+        host.Sync(0.0);
+
+        PalAudioHostSnapshot battleWon = host.GetSnapshot();
+        AssertThat(battleWon.CurrentBgmId).IsEqual(AudioStateMachine.NormalBattleWinMusicId);
+        AssertThat(battleWon.BgmLoop).IsFalse();
+        AssertThat(battleWon.BgmStreamUri).EndsWith("/Bgm/bgm_0003.res");
+        AssertThat(battleWon.RecentSfxEvents.Any(e => (e.SoundId == 101 || e.SoundId == 102) && e.Source == AudioSoundSource.Battle && e.StreamLoaded)).IsTrue();
+        AssertThat(battleWon.RecentSfxEvents.Any(e => e.SoundId == 103 && e.Source == AudioSoundSource.Battle && e.StreamLoaded)).IsTrue();
+        AssertThat(battleWon.RecentSfxEvents.Any(e => e.SoundId == 204 && e.Source == AudioSoundSource.Battle && e.StreamLoaded)).IsTrue();
+        AssertThat(battleWon.RecentSfxEvents.Any(e => e.SoundId == BattleSfxIds.EnemiesCleared && e.Source == AudioSoundSource.Battle && e.StreamLoaded)).IsTrue();
+
+        lifecycle.NotifyBattleExited();
+        host.Sync(1.0);
+        PalAudioHostSnapshot restored = host.GetSnapshot();
+        AssertThat(restored.CurrentBgmId).IsEqual(5);
+        AssertThat(restored.BgmLoop).IsTrue();
+        AssertThat(restored.BgmStreamUri).EndsWith("/Bgm/bgm_0005.res");
+    }
+
+    private static string BuildFiveAudioOpcodesCommands()
+    {
+        var cmds = new JsonArray();
+        const int total = 8;
+        AddCmd(cmds, 0, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        AddCmd(cmds, 1, 0x0043, """{"op":"setMusic","musicId":5,"mode":0}""", total);
+        AddCmd(cmds, 2, 0x0045, """{"op":"setBattleMusic","battleMusicId":11}""", total);
+        AddCmd(cmds, 3, 0x0047, """{"op":"playSound","soundId":45}""", total);
+        AddCmd(cmds, 4, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        AddCmd(cmds, 5, 0x00A3, """{"op":"playCdMusic","track":7,"musicId":9}""", total);
+        AddCmd(cmds, 6, 0x0077, """{"op":"stopMusic","fadeUnits":1}""", total);
+        AddCmd(cmds, 7, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        return cmds.ToJsonString();
+    }
+
+    private static void AddCmd(JsonArray cmds, int index, int opcode, string bodyJson, int total)
+    {
+        var node = JsonNode.Parse(bodyJson)!.AsObject();
+        node["label"] = $"L{index:D4}";
+        node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+        node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+        cmds.Add(node);
+    }
+
+    private sealed class DeterministicBattleRandom(params int[] ints) : IBattleRandom
+    {
+        private int index;
+        public int NextInclusive(int from, int to)
+        {
+            if (from == to) return from;
+            int raw = index < ints.Length ? ints[index++] : from;
+            return Math.Clamp(raw, from, to);
+        }
+        public float NextInclusive(float from, float to) => from;
+    }
+
+    private static void CleanUserDir(string userUri)
+    {
+        string path = ProjectSettings.GlobalizePath(userUri);
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+    }
+
+    /// <summary>100% synthetic WAV + audio-manifest.json fixture run through production PrepareAudio.Prepare.</summary>
+    private sealed class SyntheticAudioFixture : IDisposable
+    {
+        private readonly string inputDir;
+        private readonly string outputDir;
+
+        public string OutputUri { get; }
+        public string ManifestUri => PrepareResult.ManifestUri;
+        public PrepareAudioResult PrepareResult { get; }
+        public Dictionary<int, byte[]> ExpectedBgmPcm { get; } = new();
+        public Dictionary<int, byte[]> ExpectedSfxPcm { get; } = new();
+
+        public SyntheticAudioFixture(
+            (int Id, int SampleRate, int SampleCount, int LoopBegin, int LoopEnd)[] bgmSpecs,
+            (int Id, int SampleRate, int SampleCount)[] sfxSpecs)
+        {
+            string id = Guid.NewGuid().ToString("N");
+            inputDir = Path.Combine(Path.GetTempPath(), "pal-audio-game-test-" + id);
+            OutputUri = "res://Assets/RuntimeTests/audio-" + id;
+            outputDir = ProjectSettings.GlobalizePath(OutputUri);
+
+            Directory.CreateDirectory(Path.Combine(inputDir, "bgm"));
+            Directory.CreateDirectory(Path.Combine(inputDir, "sfx"));
+
+            var bgmJson = new List<object>();
+            foreach (var spec in bgmSpecs)
+            {
+                (byte[] wav, byte[] pcm) = BuildSyntheticWav(spec.SampleRate, spec.SampleCount, 330.0 + spec.Id * 15.0);
+                ExpectedBgmPcm[spec.Id] = pcm;
+                string rel = $"bgm/bgm_{spec.Id:D4}.wav";
+                File.WriteAllBytes(Path.Combine(inputDir, rel), wav);
+                bgmJson.Add(new
+                {
+                    id = spec.Id,
+                    wavPath = rel,
+                    format = "pcm_s16le",
+                    sampleRate = spec.SampleRate,
+                    channels = 1,
+                    bitsPerSample = 16,
+                    sampleCount = spec.SampleCount,
+                    durationSeconds = Math.Round(spec.SampleCount / (double)spec.SampleRate, 6),
+                    loop = new { mode = "forward", renderPasses = 2, beginSample = spec.LoopBegin, endSample = spec.LoopEnd, ticksPerPass = 7, tickRateHz = 70 },
+                    rhythmMode = false,
+                    instrumentCount = 1,
+                    sourceArchive = "mus.mkf",
+                    sourceChunkBytes = 64,
+                    sourceSha256 = new string('a', 64),
+                    wavSha256 = Convert.ToHexStringLower(SHA256.HashData(wav))
+                });
+            }
+
+            var sfxJson = new List<object>();
+            foreach (var spec in sfxSpecs)
+            {
+                (byte[] wav, byte[] pcm) = BuildSyntheticWav(spec.SampleRate, spec.SampleCount, 700.0 + spec.Id * 5.0);
+                ExpectedSfxPcm[spec.Id] = pcm;
+                string rel = $"sfx/sfx_{spec.Id:D4}.wav";
+                File.WriteAllBytes(Path.Combine(inputDir, rel), wav);
+                sfxJson.Add(new
+                {
+                    id = spec.Id,
+                    wavPath = rel,
+                    format = "pcm_s16le",
+                    sampleRate = spec.SampleRate,
+                    channels = 1,
+                    bitsPerSample = 16,
+                    sourceBitsPerSample = 16,
+                    normalizedFrom8BitUnsigned = false,
+                    sampleCount = spec.SampleCount,
+                    durationSeconds = Math.Round(spec.SampleCount / (double)spec.SampleRate, 6),
+                    loop = new { mode = "none", beginSample = 0, endSample = 0 },
+                    sourceArchive = "sounds.mkf",
+                    sourceChunkBytes = wav.Length,
+                    sourceSha256 = new string('b', 64),
+                    wavSha256 = Convert.ToHexStringLower(SHA256.HashData(wav))
+                });
+            }
+
+            File.WriteAllText(Path.Combine(inputDir, "audio-manifest.json"), JsonSerializer.Serialize(new
+            {
+                formatVersion = 1,
+                command = "export-audio",
+                selection = new
+                {
+                    bgm = "explicit",
+                    bgmIds = bgmSpecs.Select(s => s.Id).ToArray(),
+                    sfx = "explicit",
+                    sfxIds = sfxSpecs.Select(s => s.Id).ToArray()
+                },
+                sources = new
+                {
+                    musMkf = new { archive = "mus.mkf", byteLength = 512, sha256 = new string('1', 64), chunkCount = 40 },
+                    soundsMkf = new { archive = "sounds.mkf", byteLength = 1024, sha256 = new string('2', 64), chunkCount = 300 }
+                },
+                bgm = bgmJson,
+                emptyBgmIds = Array.Empty<int>(),
+                sfx = sfxJson,
+                emptySfxIds = Array.Empty<int>(),
+                summary = new
+                {
+                    bgmExported = bgmSpecs.Length,
+                    bgmEmpty = 0,
+                    sfxExported = sfxSpecs.Length,
+                    sfxEmpty = 0,
+                    sfxUpgradedFrom8Bit = 0
+                }
+            }));
+
+            PrepareResult = PrepareAudio.Prepare(inputDir, outputDir);
+        }
+
+        private static (byte[] Wav, byte[] Pcm) BuildSyntheticWav(int sampleRate, int sampleCount, double freqHz)
+        {
+            int dataBytes = sampleCount * 2;
+            byte[] pcm = new byte[dataBytes];
+            for (int i = 0; i < sampleCount; i++)
+            {
+                short sample = (short)Math.Round(Math.Sin(2.0 * Math.PI * freqHz * i / sampleRate) * 10000.0);
+                BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2, 2), sample);
+            }
+
+            byte[] wav = new byte[44 + dataBytes];
+            Encoding.ASCII.GetBytes("RIFF").CopyTo(wav, 0);
+            BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4, 4), 36 + dataBytes);
+            Encoding.ASCII.GetBytes("WAVE").CopyTo(wav, 8);
+            Encoding.ASCII.GetBytes("fmt ").CopyTo(wav, 12);
+            BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(16, 4), 16);
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(20, 2), 1);
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(22, 2), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(24, 4), sampleRate);
+            BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(28, 4), sampleRate * 2);
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(32, 2), 2);
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(34, 2), 16);
+            Encoding.ASCII.GetBytes("data").CopyTo(wav, 36);
+            BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(40, 4), dataBytes);
+            Buffer.BlockCopy(pcm, 0, wav, 44, dataBytes);
+            return (wav, pcm);
+        }
+
+        public void Dispose()
+        {
+            var errors = new List<Exception>();
+            foreach (string dir in new[] { inputDir, outputDir })
+            {
+                try
+                {
+                    if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                }
+                catch (Exception ex) { errors.Add(ex); }
+            }
+            if (errors.Count > 0) throw new AggregateException(errors);
+        }
+    }
+
+    /// <summary>Minimal synthetic single-scene PalWorldManifest fixture for testing the 5 audio opcodes in Main.</summary>
+    private sealed class AudioWorldFixture : IDisposable
+    {
+        private const string FakeSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        public string RootUri { get; }
+        public string ManifestUri => RootUri + "/WorldManifest.tres";
+
+        public AudioWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson)
+        {
+            RootUri = "res://Assets/RuntimeTests/audio-world-" + Guid.NewGuid().ToString("N");
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+
+            var pal0Day = new PalPalette
+            {
+                PaletteId = 0, Lighting = "day", SelectedLighting = "day",
+                Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
+            };
+            Save(pal0Day, "Palettes/Palette-0.tres");
+
+            var map1 = SaveMap(1);
+            var sprites = new Dictionary<int, PalSprite>();
+            var spriteUris = new Godot.Collections.Dictionary<int, string>();
+            foreach (int sid in new[] { 1, 2, 3, 4, 5, 6, 10 })
+            {
+                string rel = $"Sprites/Sprite-{sid}.tres";
+                sprites[sid] = SaveSprite(sid, rel);
+                spriteUris[sid] = RootUri + "/" + rel;
+            }
+
+            var globalObjs = new[]
+            {
+                new PalGlobalEventObject
+                {
+                    OwnerId = 1, X = 144, Y = 120, State = 1, VanishTime = 0, Layer = 0,
+                    TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1, Direction = 0, CurrentFrame = 0,
+                }
+            };
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+
+            var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            int instructionCount = parsedCmds.Count;
+            string indexText = $$"""
+                {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"},"files":["world"]}
+                """;
+            string fileText = $$"""
+                {"formatVersion":1,"profile":"faithful","fileId":"world","entries":[],"commands":{{commandsJson}}}
+                """;
+            var archive = new PalEventArchive
+            {
+                FormatVersion = 1,
+                SourceIdentity = FakeSha,
+                InstructionCount = instructionCount,
+                IndexText = indexText,
+            };
+            archive.EventFiles["world"] = fileText;
+            Save(archive, "EventArchive.tres");
+
+            var scene1 = new PalSceneData
+            {
+                SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0,
+                WEventObjectIndex = 0, NextEventObjectIndex = 1, BundleSha256 = FakeSha,
+                SpriteIds = [10], Map = map1, Palette = pal0Day,
+            };
+            scene1.Sprites.Add(sprites[10]);
+            Save(scene1, "Scenes/Scene-1.tres");
+
+            var baseline = new PalWorldNewGameBaseline
+            {
+                FormatVersion = 1, SceneId = 1, EnteringScene = true,
+                PartyOffsetX = 160, PartyOffsetY = 112, PartyRoleIds = [0],
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                baseline.Roles.Add(new PalWorldRoleBaseline
+                {
+                    RoleId = r, SpriteNum = r + 1, Level = r + 1, MaxHp = 100, Hp = 100, MaxMp = 50, Mp = 50,
+                    Equipment = new int[6], AttackStrength = 20, MagicStrength = 15, Defense = 10,
+                    Dexterity = 12, FleeRate = 10, WalkFrames = 3, Magic = [],
+                });
+            }
+
+            var manifest = new PalWorldManifest
+            {
+                FormatVersion = 1,
+                BundleSha256 = FakeSha,
+                ScenesSelection = "1",
+                TotalSceneCount = 1,
+                SelectedSceneIds = [1],
+                DefaultPaletteId = 0,
+                DefaultLighting = "day",
+                SpriteUris = spriteUris,
+                PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3],
+                PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
+                FollowerSpriteIds = [],
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
+                EventArchiveUri = RootUri + "/EventArchive.tres",
+                NewGameBaseline = baseline,
+            };
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            Save(manifest, "WorldManifest.tres");
+        }
+
+        private PalMap SaveMap(int mapId)
+        {
+            var tiles = new PalTiles { MapId = mapId };
+            for (int f = 0; f < 2; f++)
+            {
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
+                tiles.Frames.Add(new PalFrame
+                {
+                    Index = f, Width = 32, Height = 15,
+                    Indices = Enumerable.Repeat((byte)(0x10 + f), 32 * 15).ToArray(),
+                    Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(),
+                    Texture = ImageTexture.CreateFromImage(img),
+                });
+            }
+            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            const int cells = 16384;
+            var topFrames = new int[cells];
+            Array.Fill(topFrames, -1);
+            var map = new PalMap
+            {
+                MapId = mapId, Width = 64, Height = 128, HalfRows = 2,
+                DecodedByteLength = 65536, CellOrder = "[y,x,h]",
+                Tiles = tiles,
+                RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
+                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+            };
+            return Save(map, $"Maps/Map-{mapId}.tres");
+        }
+
+        private PalSprite SaveSprite(int spriteId, string rel)
+        {
+            var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
+            for (int f = 0; f < 12; f++)
+            {
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                img.Fill(new Color(0.5f, 0.5f, 0.5f, 1f));
+                sprite.Frames.Add(new PalFrame
+                {
+                    Index = f, SourceOffset = f * 16, Width = 16, Height = 24,
+                    Indices = Enumerable.Repeat((byte)(0x40 + f), 16 * 24).ToArray(),
+                    Alpha = Enumerable.Repeat((byte)255, 16 * 24).ToArray(),
+                    Texture = ImageTexture.CreateFromImage(img),
+                });
+            }
+            return Save(sprite, rel);
+        }
+
+        private T Save<T>(T resource, string rel) where T : Resource
+        {
+            string uri = RootUri + "/" + rel;
+            string full = ProjectSettings.GlobalizePath(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            var err = ResourceSaver.Save(resource, uri);
+            if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
+            resource.TakeOverPath(uri);
+            return resource;
+        }
+
+        public void Dispose()
+        {
+            string full = ProjectSettings.GlobalizePath(RootUri);
+            if (Directory.Exists(full)) Directory.Delete(full, true);
+        }
+    }
+}

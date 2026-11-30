@@ -1,4 +1,6 @@
+using Pal.Core.Audio;
 using Pal.Core.Battle;
+using Pal.Core.Cutscene;
 using Pal.Core.State;
 using Pal.Core.Exploration;
 using Pal.Core.Dialogue;
@@ -53,6 +55,9 @@ public sealed class DynamicEventWorld
     private readonly Dictionary<int, int> playerSpriteNumbers = new();
     private readonly List<TriggerSoundRequest> soundRequests = new();
     private readonly List<TriggerMagicCastAnimationRequest> magicCastAnimationRequests = new();
+    private readonly List<ScreenBufferOperation> screenBufferOperations = new();
+    private int paletteApplyRevision;
+    private int screenBufferRevision;
     private readonly bool isCampaignWorld;
 
     /// <summary>Event objects belonging to the currently active scene (in legacy single-scene mode, all objects).</summary>
@@ -83,8 +88,14 @@ public sealed class DynamicEventWorld
     public IReadOnlyList<int> Followers { get; internal set; } = [];
     /// <summary>script.c 0x004A wNumBattleField word; 0 until a verb writes it.</summary>
     public int Battlefield { get; internal set; }
-    /// <summary>script.c 0x0045 wNumBattleMusic word (M8-ObservableStub state pass-through).</summary>
-    public int BattleMusic { get; internal set; }
+    /// <summary>Explicit-time audio control state machine (BGM tracks, fades, CD fallback, SFX queue).</summary>
+    public AudioStateMachine Audio { get; } = new();
+    /// <summary>script.c 0x0045 wNumBattleMusic word (synchronized with Audio.BattleMusicId).</summary>
+    public int BattleMusic
+    {
+        get => Audio.BattleMusicId;
+        internal set => Audio.ApplySetBattleMusic(value);
+    }
     /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
     public int CollectValue { get; set; }
     /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
@@ -93,10 +104,38 @@ public sealed class DynamicEventWorld
     public int ScreenWave { get; internal set; }
     /// <summary>global.h sWaveProgression (transient runtime phase; never persisted, zeroed on load).</summary>
     public int ScreenWaveProgression { get; internal set; }
+    /// <summary>Transient 0..31 phase counter for PAL_ApplyWave (never persisted).</summary>
+    public int ScreenWavePhase { get; internal set; }
+    /// <summary>global.h wNumPalette (transient runtime palette ID set by 0x008B; never persisted in PlayerSaveV2).</summary>
+    public int PaletteId { get; internal set; }
     /// <summary>global.h fNightPalette (default false).</summary>
     public bool NightPalette { get; internal set; }
-    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x0093&gt;=0).</summary>
+    /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x008C/0x0093&gt;=0).</summary>
     public bool NeedToFadeIn { get; internal set; }
+    /// <summary>True when host palette changes (0x0053/0x0054/0x008B) are not gated by NeedToFadeIn.</summary>
+    public bool CanApplyPaletteImmediately => !NeedToFadeIn;
+    /// <summary>Immediate day-half palette apply request armed by 0x008B when !NeedToFadeIn.</summary>
+    public ScreenPaletteApplyRequest? PendingPaletteApply { get; internal set; }
+    /// <summary>video.c g_wShakeTime (transient; never persisted).</summary>
+    public int ShakeTime { get; internal set; }
+    /// <summary>video.c g_wShakeLevel (transient; never persisted).</summary>
+    public int ShakeLevel { get; internal set; }
+    /// <summary>Incremented when 0x0035(times=0) or 0x008E requests an immediate VIDEO_UpdateScreen(NULL).</summary>
+    public int ScreenRefreshRevision { get; internal set; }
+    /// <summary>True after 0x00A6 backupScreen records a screen backup into gpScreenBak (transient).</summary>
+    public bool HasScreenBackup { get; internal set; }
+    /// <summary>Incremented on every 0x00A6 backupScreen.</summary>
+    public int ScreenBackupRevision { get; internal set; }
+    /// <summary>Incremented on every 0x008E restoreScreen.</summary>
+    public int ScreenRestoreRevision { get; internal set; }
+    /// <summary>Incremented on every WIN95 0x0076 showFbp clear-screen.</summary>
+    public int ScreenClearRevision { get; internal set; }
+    /// <summary>global.h iCurPlayingRNG: current RNG movie ID selected by 0x0036 setPlayingRng.</summary>
+    public int CurrentPlayingRng { get; internal set; }
+    /// <summary>Single authoritative 64 KB 8-bit indexed cutscene canvas (RNG/FBP/dialogue backup).</summary>
+    public IndexedCanvas64K CutsceneCanvas { get; } = new();
+    /// <summary>Last FadeToRed explicit-time spec recorded by 0x004F.</summary>
+    public ScreenTransitionSpec? LastFadeToRedSpec { get; internal set; }
     /// <summary>global.h wChaseRange (default 1; 0 paused, 3 sped up).</summary>
     public int ChaseRange { get; internal set; } = 1;
     /// <summary>global.h wChasespeedChangeCycles countdown (resets ChaseRange to 1 on reaching 0).</summary>
@@ -162,12 +201,28 @@ public sealed class DynamicEventWorld
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
         Followers = Array.AsReadOnly(source.Followers.ToArray());
         Battlefield = source.Battlefield;
-        BattleMusic = source.BattleMusic;
+        Audio = source.Audio.Clone();
         CollectValue = source.CollectValue;
         ScreenWave = source.ScreenWave;
         ScreenWaveProgression = source.ScreenWaveProgression;
+        ScreenWavePhase = source.ScreenWavePhase;
+        PaletteId = source.PaletteId;
         NightPalette = source.NightPalette;
         NeedToFadeIn = source.NeedToFadeIn;
+        PendingPaletteApply = source.PendingPaletteApply;
+        paletteApplyRevision = source.paletteApplyRevision;
+        ShakeTime = source.ShakeTime;
+        ShakeLevel = source.ShakeLevel;
+        ScreenRefreshRevision = source.ScreenRefreshRevision;
+        HasScreenBackup = source.HasScreenBackup;
+        ScreenBackupRevision = source.ScreenBackupRevision;
+        ScreenRestoreRevision = source.ScreenRestoreRevision;
+        ScreenClearRevision = source.ScreenClearRevision;
+        CurrentPlayingRng = source.CurrentPlayingRng;
+        CutsceneCanvas = source.CutsceneCanvas.Clone();
+        screenBufferRevision = source.screenBufferRevision;
+        screenBufferOperations.AddRange(source.screenBufferOperations);
+        LastFadeToRedSpec = source.LastFadeToRedSpec;
         ChaseRange = source.ChaseRange;
         ChaseSpeedChangeCycles = source.ChaseSpeedChangeCycles;
         FrameNumber = source.FrameNumber;
@@ -241,6 +296,7 @@ public sealed class DynamicEventWorld
             NightPalette = false,
             NeedToFadeIn = false
         };
+        world.Audio.StartNewGame();
         return new NewGameWorldBundle(world, roleLiveState, cash, inventory);
     }
 
@@ -371,9 +427,131 @@ public sealed class DynamicEventWorld
         activeObjects = ResolveActiveObjects();
         if (activeSceneSprites is not null)
             AttachActiveSceneSprites(activeSceneSprites);
+        ScreenWave = 0;
+        ScreenWaveProgression = 0;
+        ScreenWavePhase = 0;
+        Audio.OnSceneTransition();
         EnteringScene = true;
         WorldChanged?.Invoke();
         return true;
+    }
+
+    /// <summary>script.c 0x0035: VIDEO_ShakeScreen(times, level == 0 ? 4 : level); times == 0 refreshes screen.</summary>
+    public void SetScreenShake(int times, int level)
+    {
+        ShakeTime = Math.Max(0, times);
+        ShakeLevel = level == 0 ? 4 : level;
+        if (ShakeTime == 0)
+            ScreenRefreshRevision++;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Advances one screen-refresh shake step (video.c parity: odd -> -level, even -> +level, decrement).</summary>
+    public ScreenShakeStep StepScreenShake()
+    {
+        if (ShakeTime <= 0)
+            return new ScreenShakeStep(0, 0, false);
+        int offsetY = (ShakeTime & 1) != 0 ? -ShakeLevel : ShakeLevel;
+        ShakeTime--;
+        return new ScreenShakeStep(offsetY, ShakeTime, true);
+    }
+
+    /// <summary>script.c 0x0071: sets wScreenWave (WORD) and sWaveProgression (SHORT).</summary>
+    public void SetScreenWave(int level, int progression)
+    {
+        ScreenWave = level & 0xFFFF;
+        ScreenWaveProgression = (short)progression;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Advances one frame of scene.c PAL_ApplyWave: applies progression, resets at 0 or &gt;=256, advances phase.</summary>
+    public ScreenWaveFrame StepScreenWave()
+    {
+        int next = (ScreenWave + ScreenWaveProgression) & 0xFFFF;
+        if (next == 0 || next >= 256)
+        {
+            ScreenWave = 0;
+            ScreenWaveProgression = 0;
+            return new ScreenWaveFrame(0, ScreenWavePhase, false);
+        }
+        ScreenWave = next;
+        int phase = ScreenWavePhase;
+        ScreenWavePhase = (ScreenWavePhase + 1) & 31;
+        return new ScreenWaveFrame(ScreenWave, phase, true);
+    }
+
+    /// <summary>script.c 0x0053/0x0054/0x0080: updates fNightPalette without flushing screen.</summary>
+    public void SetNightPalette(bool nightPalette)
+    {
+        NightPalette = nightPalette;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x008B: sets transient wNumPalette; if !NeedToFadeIn, queues immediate day-half apply.</summary>
+    public void SetPalette(int paletteId)
+    {
+        PaletteId = paletteId & 0xFFFF;
+        if (!NeedToFadeIn)
+            PendingPaletteApply = new ScreenPaletteApplyRequest(++paletteApplyRevision, PaletteId, NightPalette: false);
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Host receipt for PendingPaletteApply armed by 0x008B.</summary>
+    public bool AcknowledgePaletteApply(int revision)
+    {
+        if (PendingPaletteApply is not { } pending || pending.Revision != revision) return false;
+        PendingPaletteApply = null;
+        return true;
+    }
+
+    /// <summary>scene.c PAL_MakeScene: consumes fNeedToFadeIn when the host restores the scene palette upon returning to exploration.</summary>
+    public bool ConsumeNeedToFadeIn()
+    {
+        if (!NeedToFadeIn) return false;
+        NeedToFadeIn = false;
+        return true;
+    }
+
+    /// <summary>script.c 0x00A6: records a screen backup intent into gpScreenBak.</summary>
+    public void RequestScreenBackup()
+    {
+        HasScreenBackup = true;
+        ScreenBackupRevision++;
+        screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Backup));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x008E: records a screen restore + refresh intent from gpScreenBak.</summary>
+    public void RequestScreenRestore()
+    {
+        ScreenRestoreRevision++;
+        ScreenRefreshRevision++;
+        screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Restore));
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>script.c 0x0076 (WIN95): clears the 64 KB cutscene canvas to black and refreshes screen.</summary>
+    public void RequestClearScreen()
+    {
+        CutsceneCanvas.Clear(0);
+        ScreenClearRevision++;
+        ScreenRefreshRevision++;
+        WorldChanged?.Invoke();
+    }
+
+    /// <summary>Drains queued 0x00A6/0x008E screen-buffer operations in exact execution order.</summary>
+    public IReadOnlyList<ScreenBufferOperation> DrainScreenBufferOperations()
+    {
+        if (screenBufferOperations.Count == 0) return [];
+        var copy = screenBufferOperations.ToArray();
+        screenBufferOperations.Clear();
+        return copy;
+    }
+
+    /// <summary>Records 0x004F FadeToRed explicit-time spec on the world.</summary>
+    internal void RecordFadeToRed()
+    {
+        LastFadeToRedSpec = ScreenTransitionSpec.FadeToRed(PaletteId, NightPalette);
     }
 
     /// <summary>Binds on-demand loaded SceneSprite metadata to active scene objects.</summary>
@@ -831,11 +1009,23 @@ public sealed class DynamicEventWorld
     internal bool DoesObjectStateMatch(int objectId, int state, TriggerPosition position) =>
         Require(objectId, position).State == state;
 
-    /// <summary>M8-ObservableStub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
-    internal void SetBattleMusic(int battleMusicId) => BattleMusic = battleMusicId;
-    internal void RecordSound(TriggerPosition position, int soundId) => soundRequests.Add(new(position, soundId));
-    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds) => LastStopMusicRequest = new(position, fadeSeconds);
-    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId) => LastCdMusicRequest = new(position, track, fallbackMusicId);
+    /// <summary>Audio state-machine and observable stub recorders (0x0045, 0x0047, 0x0077, 0x00A3, 0x0092).</summary>
+    internal void SetBattleMusic(int battleMusicId) => Audio.ApplySetBattleMusic(battleMusicId);
+    internal void RecordSound(TriggerPosition position, int soundId)
+    {
+        soundRequests.Add(new(position, soundId));
+        Audio.PlaySound(soundId, AudioSoundSource.Script, "0x0047");
+    }
+    internal void RecordStopMusic(TriggerPosition position, int fadeSeconds, int fadeUnits)
+    {
+        LastStopMusicRequest = new(position, fadeSeconds);
+        Audio.ApplyStopMusic(fadeUnits);
+    }
+    internal void RecordCdMusic(TriggerPosition position, int track, int fallbackMusicId)
+    {
+        LastCdMusicRequest = new(position, track, fallbackMusicId);
+        Audio.ApplyPlayCdMusic(track, fallbackMusicId);
+    }
     internal void RecordMagicCastAnimation(TriggerPosition position, int playerOperand) => magicCastAnimationRequests.Add(new(position, playerOperand));
 
     /// <summary>Host update ownership for a world-wired trigger call: advances one parked
@@ -1280,6 +1470,10 @@ public sealed class DynamicEventSession
     public TriggerTransitionRequest? PendingAutoTransition { get; private set; }
     /// <summary>Pending reload parked by requestReload (0x004E) in auto context.</summary>
     public TriggerLostReloadRequest? PendingAutoLostReload { get; private set; }
+    /// <summary>Pending ending sequence parked by quitGame (0x00A0) in auto context.</summary>
+    public TriggerEndingRequest? PendingAutoEnding { get; private set; }
+    /// <summary>Pending shop menu parked by showBuyMenu (0x0026) or showSellMenu (0x0027) in auto context.</summary>
+    public TriggerShopRequest? PendingAutoShopRequest { get; private set; }
 
     /// <summary>Host hook (script.c 0x001D/0x0022): publish one role's current HP/MP words from
     /// the pre-battle profile before the party-vital verbs can execute.</summary>
@@ -1289,7 +1483,8 @@ public sealed class DynamicEventSession
     /// <summary>The success flag of the last completed call (script.c g_fScriptSuccess).</summary>
     public bool? LastScriptSuccess { get; private set; }
     public bool BlocksSceneUpdates => Phase != DynamicEventPhase.Exploring
-        || PendingAutoTransition is not null || PendingAutoLostReload is not null;
+        || PendingAutoTransition is not null || PendingAutoLostReload is not null
+        || PendingAutoEnding is not null || PendingAutoShopRequest is not null;
 
     /// <summary>Multi-scene world constructor: binds an existing campaign DynamicEventWorld (e.g. from CreateNewGame).</summary>
     public DynamicEventSession(DynamicEventWorld world, StaticSceneRules rules, TriggerEventCollection events,
@@ -1403,6 +1598,13 @@ public sealed class DynamicEventSession
         return true;
     }
 
+    public bool AcknowledgeAutoShop(Guid requestId)
+    {
+        if (PendingAutoShopRequest is not { } req || req.Id != requestId) return false;
+        PendingAutoShopRequest = null;
+        return true;
+    }
+
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
     private void ValidateAutoClosure(int startAddress, int ownerObjectId)
@@ -1509,7 +1711,8 @@ public sealed class DynamicEventSession
         if (hasUpdated && unchecked((int)(nextDeadline - ticksMilliseconds)) > 0) return false;
         nextDeadline = unchecked(ticksMilliseconds + 100);
         hasUpdated = true;
-        if (PendingAutoTransition is not null || PendingAutoLostReload is not null) return false;
+        if (PendingAutoTransition is not null || PendingAutoLostReload is not null
+            || PendingAutoEnding is not null || PendingAutoShopRequest is not null) return false;
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
@@ -1668,7 +1871,8 @@ public sealed class DynamicEventSession
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
             || Phase == DynamicEventPhase.Trigger
-            || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+            || PendingAutoTransition is not null || PendingAutoLostReload is not null
+            || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
             return true;
 
         world.TickChaseSpeedCycles();
@@ -1737,7 +1941,8 @@ public sealed class DynamicEventSession
         bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
         foreach (var obj in world.Objects)
         {
-            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null)
+            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null
+                || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
                 return;
             if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
                 return;
@@ -1872,8 +2077,15 @@ public sealed class DynamicEventSession
                         PendingAutoLostReload = reload;
                         return 0;
                     }
+                    if (outcome.Ending is { } ending)
+                    {
+                        PendingAutoEnding = ending;
+                        return 0;
+                    }
                     if (outcome.Transition is { } transition)
                         PendingAutoTransition = transition;
+                    if (outcome.Shop is { } shopRequest)
+                        PendingAutoShopRequest = shopRequest;
                     return outcome.NextAddress;
                 }
             }

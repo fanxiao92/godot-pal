@@ -63,8 +63,9 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world
-  --scope <name>         assets prepare/status: default (E2E scenes, prepare:v2) or full (all scenes, prepare:v2-full)
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio|cutscenes
+  --mode <name>          assets prepare (fire-effects): fire|effect|summon (default fire)
+  --scope <name>         assets prepare/status: default (E2E scenes + T3 audio subset, prepare:v3) or full (all scenes + all audio, prepare:v3-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -90,7 +91,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'scope', 'input', 'output',
+        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
@@ -375,6 +376,7 @@ function Invoke-GameTarget {
         [string]$ArtifactsDir,
         [hashtable]$State
     )
+    Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
 
     $parts = [Collections.Generic.List[string]]::new()
@@ -482,7 +484,10 @@ function Resolve-E2EScenarioFiles {
         'battle-closure',
         'save-load-restore',
         'dynamic-scene',
-        'world-new-game-cross-scene'
+        'world-new-game-cross-scene',
+        'm9a-rendering-and-audio',
+        'm9b-title-cutscene-and-ending',
+        'm9b-battle-spell-vfx'
     )
     if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
         $list = [Collections.Generic.List[string]]::new()
@@ -543,12 +548,14 @@ function Invoke-E2ETarget {
         for ($phaseIdx = 0; $phaseIdx -lt $phaseCount; $phaseIdx++) {
             $stepName = if ($phaseCount -gt 1) { "e2e-$scenarioName-phase$phaseIdx" } else { "e2e-$scenarioName" }
             $prevEnv = @{
-                PAL_E2E_SCENARIO_PATH = $env:PAL_E2E_SCENARIO_PATH
-                PAL_E2E_PHASE_INDEX   = $env:PAL_E2E_PHASE_INDEX
-                PAL_E2E_ARTIFACTS_DIR = $env:PAL_E2E_ARTIFACTS_DIR
-                PAL_E2E_GOLDEN_DIR    = $env:PAL_E2E_GOLDEN_DIR
-                PAL_E2E_UPDATE_GOLDEN = $env:PAL_E2E_UPDATE_GOLDEN
-                PAL_E2E_COMMIT_SHA    = $env:PAL_E2E_COMMIT_SHA
+                PAL_E2E_SCENARIO_PATH     = $env:PAL_E2E_SCENARIO_PATH
+                PAL_E2E_PHASE_INDEX       = $env:PAL_E2E_PHASE_INDEX
+                PAL_E2E_ARTIFACTS_DIR     = $env:PAL_E2E_ARTIFACTS_DIR
+                PAL_E2E_GOLDEN_DIR        = $env:PAL_E2E_GOLDEN_DIR
+                PAL_E2E_UPDATE_GOLDEN     = $env:PAL_E2E_UPDATE_GOLDEN
+                PAL_E2E_COMMIT_SHA        = $env:PAL_E2E_COMMIT_SHA
+                PAL_E2E_AUDIO_MANIFEST    = $env:PAL_E2E_AUDIO_MANIFEST
+                PAL_E2E_CUTSCENE_MANIFEST = $env:PAL_E2E_CUTSCENE_MANIFEST
             }
             $stepFailed = $false
             try {
@@ -558,6 +565,8 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_GOLDEN_DIR = $cacheInfo.GoldensDir
                 $env:PAL_E2E_UPDATE_GOLDEN = if ($UpdateGolden) { '1' } else { '0' }
                 $env:PAL_E2E_COMMIT_SHA = $commitSha
+                $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
+                $env:PAL_E2E_CUTSCENE_MANIFEST = $cacheInfo.CutsceneManifestUri
 
                 Invoke-DotnetTestStep -Name $stepName `
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
@@ -644,6 +653,16 @@ function Invoke-E2ETarget {
         $State.Status = 'failed'
         throw $firstFailure
     }
+}
+
+function Ensure-GodotImportCache {
+    param([string]$GodotPathOpt = '')
+    $gameCache = Join-Path $script:RepoRoot 'src/Pal.Game/.godot'
+    $testsCache = Join-Path $script:RepoRoot 'tests/Pal.Game.Tests/.godot'
+    if ((Test-Path -LiteralPath $gameCache -PathType Container) -and (Test-Path -LiteralPath $testsCache -PathType Container)) {
+        return
+    }
+    Invoke-GodotImportWarmup -GodotPathOpt $GodotPathOpt
 }
 
 function Invoke-GodotImportWarmup {
@@ -898,6 +917,7 @@ try {
                 'game' {
                     # Partition into two disjoint Godot sessions: Profiles+Prepare (775 tests) vs Runtime/Scene/Process (321 tests),
                     # so neither process accumulates 930+ tests of RefCounted Gen2 wrappers (avoids Godot 4.7.2 mono_object_disposed_baseref GC crash).
+                    Ensure-GodotImportCache -GodotPathOpt $godotOpt
                     $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
@@ -960,6 +980,8 @@ try {
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
+                        'audio'          = 'scripts/Prepare-Audio.ps1'
+                        'cutscenes'      = 'scripts/Prepare-Cutscenes.ps1'
                     }
                     if (-not $scriptMap.ContainsKey($kind)) {
                         $state.Status = 'error'
@@ -970,6 +992,18 @@ try {
                         throw 'assets prepare requires --input <dir> and --output <dir>.'
                     }
                     $prepArgs = @('-InputPath', [string]$parsed.Flags['input'], '-OutputPath', [string]$parsed.Flags['output'])
+                    if ($parsed.Flags.ContainsKey('mode')) {
+                        if ($kind -ne 'fire-effects') {
+                            $state.Status = 'error'
+                            throw "Option '--mode' is only supported for assets prepare --kind fire-effects."
+                        }
+                        $modeOpt = ([string]$parsed.Flags['mode']).Trim().ToLowerInvariant()
+                        if ($modeOpt -notin @('fire', 'effect', 'summon')) {
+                            $state.Status = 'error'
+                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon>."
+                        }
+                        $prepArgs += @('-Mode', $modeOpt)
+                    }
                     if ($kind -eq 'battle-context') {
                         if (-not $parsed.Flags.ContainsKey('static-resources') -or -not $parsed.Flags.ContainsKey('static-profile')) {
                             $state.Status = 'error'

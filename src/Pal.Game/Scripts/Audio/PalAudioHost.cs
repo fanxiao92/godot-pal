@@ -1,0 +1,351 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Pal.Core.Audio;
+using Pal.Game.Profiles;
+using Pal.Game.Resources;
+
+namespace Pal.Game.Audio;
+
+/// <summary>One dispatched SFX event recorded by <see cref="PalAudioHost"/> for deterministic T1/T3 probes.</summary>
+public sealed record PalAudioSfxRecord(
+    long Sequence,
+    int SoundId,
+    AudioSoundSource Source,
+    string? Tag,
+    bool StreamLoaded,
+    string? StreamUri,
+    int PoolSlot);
+
+/// <summary>Read-only runtime audio host snapshot for deterministic assertions under --audio-driver Dummy and GPU runs.</summary>
+public sealed record PalAudioHostSnapshot(
+    int CurrentBgmId,
+    int? PendingBgmId,
+    bool BgmLoop,
+    int? CdTrack,
+    bool IsPlaying,
+    bool BgmStreamLoaded,
+    string? BgmStreamUri,
+    bool BgmPlayerPlaying,
+    AudioFadePhase FadePhase,
+    double CurrentGain,
+    double EffectiveGain,
+    float BgmVolumeDb,
+    bool MusicEnabled,
+    bool SoundEnabled,
+    int PersistedMusicId,
+    int PersistedMusicMode,
+    int BattleMusicId,
+    int ActiveSfxVoiceCount,
+    long TotalSfxDispatched,
+    IReadOnlyList<PalAudioSfxRecord> RecentSfxEvents);
+
+/// <summary>Godot audio playback host consuming <see cref="AudioStateMachine"/> and <see cref="NativeAudioManifest"/>.
+/// Drives one BGM <see cref="AudioStreamPlayer"/> (track switching, seamless loop, fade-in/out volume)
+/// and a concurrent pool of one-shot SFX <see cref="AudioStreamPlayer"/> voices, while exposing a
+/// read-only observable state snapshot for T1/T3 verification under --audio-driver Dummy.</summary>
+public partial class PalAudioHost : Node
+{
+    public const int DefaultSfxPoolSize = 8;
+    public const int DefaultRecentSfxCapacity = 64;
+    public const float SilenceDb = -80.0f;
+
+    private readonly AudioStreamPlayer bgmPlayer;
+    private readonly AudioStreamPlayer[] sfxPool;
+    private readonly List<PalAudioSfxRecord> recentSfxEvents = new();
+    private readonly int recentSfxCapacity;
+
+    private int activeBgmId = -1;
+    private bool activeBgmLoop;
+    private string? activeStreamUri;
+    private int sfxPoolCursor;
+    private long totalSfxDispatched;
+
+    public AudioStateMachine? StateMachine { get; private set; }
+    public NativeAudioManifest? Manifest { get; private set; }
+    public AudioStreamPlayer BgmPlayer => bgmPlayer;
+    public IReadOnlyList<AudioStreamPlayer> SfxPlayers => sfxPool;
+    public int SfxPoolSize => sfxPool.Length;
+
+    public PalAudioHost() : this(DefaultSfxPoolSize, DefaultRecentSfxCapacity)
+    {
+    }
+
+    public PalAudioHost(int sfxPoolSize, int recentSfxCapacity = DefaultRecentSfxCapacity)
+    {
+        if (sfxPoolSize < 1)
+            throw new ArgumentOutOfRangeException(nameof(sfxPoolSize), "SFX pool size must be at least 1.");
+        if (recentSfxCapacity < 1)
+            throw new ArgumentOutOfRangeException(nameof(recentSfxCapacity), "Recent SFX capacity must be at least 1.");
+
+        Name = "PalAudioHost";
+        this.recentSfxCapacity = recentSfxCapacity;
+
+        bgmPlayer = new AudioStreamPlayer
+        {
+            Name = "BgmPlayer",
+            VolumeDb = SilenceDb,
+        };
+        bgmPlayer.Finished += OnBgmPlayerFinished;
+        AddChild(bgmPlayer);
+
+        sfxPool = new AudioStreamPlayer[sfxPoolSize];
+        for (int i = 0; i < sfxPoolSize; i++)
+        {
+            var voice = new AudioStreamPlayer
+            {
+                Name = $"SfxPlayer{i}",
+                VolumeDb = 0.0f,
+            };
+            sfxPool[i] = voice;
+            AddChild(voice);
+        }
+    }
+
+    public override void _Ready()
+    {
+        if (StateMachine is not null)
+            Sync(0.0);
+    }
+
+    /// <summary>Binds this host to a Core <see cref="AudioStateMachine"/> and an optional native <see cref="NativeAudioManifest"/>.</summary>
+    public void Bind(AudioStateMachine stateMachine, NativeAudioManifest? manifest = null)
+    {
+        ArgumentNullException.ThrowIfNull(stateMachine);
+        StateMachine = stateMachine;
+        Manifest = manifest;
+        activeBgmId = -1;
+        activeBgmLoop = false;
+        activeStreamUri = null;
+        if (bgmPlayer.Playing)
+            bgmPlayer.Stop();
+        bgmPlayer.Stream = null;
+        bgmPlayer.VolumeDb = SilenceDb;
+        Sync(0.0);
+    }
+
+    /// <summary>Replaces the loaded native audio manifest and re-syncs the active track.</summary>
+    public void SetManifest(NativeAudioManifest? manifest)
+    {
+        Manifest = manifest;
+        activeBgmId = -1;
+        Sync(0.0);
+    }
+
+    /// <summary>Advances the bound <see cref="AudioStateMachine"/> by <paramref name="deltaSeconds"/>,
+    /// applies BGM track/loop/fade gain to <see cref="BgmPlayer"/>, and dispatches all drained SFX events
+    /// to the concurrent <see cref="SfxPlayers"/> pool.</summary>
+    public void Sync(double deltaSeconds)
+    {
+        if (StateMachine is null)
+            return;
+
+        if (deltaSeconds > 0.0)
+            StateMachine.Advance(deltaSeconds);
+
+        AudioStateSnapshot core = StateMachine.GetSnapshot();
+        ApplyBgmState(core);
+        DispatchPendingSounds();
+    }
+
+    /// <summary>Returns an immutable read-only snapshot of the audio host state.</summary>
+    public PalAudioHostSnapshot GetSnapshot()
+    {
+        AudioStateSnapshot core = StateMachine?.GetSnapshot() ?? new AudioStateSnapshot(
+            MusicId: 0,
+            PendingMusicId: null,
+            Loop: false,
+            PendingLoop: false,
+            CdTrack: null,
+            FadePhase: AudioFadePhase.Idle,
+            CurrentGain: 0.0,
+            EffectiveGain: 0.0,
+            IsPlaying: false,
+            MusicEnabled: true,
+            SoundEnabled: true,
+            PersistedMusicId: 0,
+            PersistedMusicMode: 0,
+            BattleMusicId: 0,
+            PendingSoundCount: 0);
+
+        int activeVoices = 0;
+        for (int i = 0; i < sfxPool.Length; i++)
+        {
+            if (sfxPool[i].Playing)
+                activeVoices++;
+        }
+
+        return new PalAudioHostSnapshot(
+            CurrentBgmId: core.MusicId,
+            PendingBgmId: core.PendingMusicId,
+            BgmLoop: core.Loop,
+            CdTrack: core.CdTrack,
+            IsPlaying: core.IsPlaying,
+            BgmStreamLoaded: bgmPlayer.Stream is not null,
+            BgmStreamUri: activeStreamUri,
+            BgmPlayerPlaying: bgmPlayer.Playing,
+            FadePhase: core.FadePhase,
+            CurrentGain: core.CurrentGain,
+            EffectiveGain: core.EffectiveGain,
+            BgmVolumeDb: bgmPlayer.VolumeDb,
+            MusicEnabled: core.MusicEnabled,
+            SoundEnabled: core.SoundEnabled,
+            PersistedMusicId: core.PersistedMusicId,
+            PersistedMusicMode: core.PersistedMusicMode,
+            BattleMusicId: core.BattleMusicId,
+            ActiveSfxVoiceCount: activeVoices,
+            TotalSfxDispatched: totalSfxDispatched,
+            RecentSfxEvents: recentSfxEvents.ToArray());
+    }
+
+    public override void _ExitTree()
+    {
+        bgmPlayer.Finished -= OnBgmPlayerFinished;
+        if (bgmPlayer.Playing)
+            bgmPlayer.Stop();
+        for (int i = 0; i < sfxPool.Length; i++)
+        {
+            if (sfxPool[i].Playing)
+                sfxPool[i].Stop();
+        }
+    }
+
+    private void ApplyBgmState(AudioStateSnapshot core)
+    {
+        bool trackChanged = core.MusicId != activeBgmId || core.Loop != activeBgmLoop;
+        if (trackChanged)
+        {
+            activeBgmId = core.MusicId;
+            activeBgmLoop = core.Loop;
+
+            if (activeBgmId <= 0)
+            {
+                if (bgmPlayer.Playing)
+                    bgmPlayer.Stop();
+                bgmPlayer.Stream = null;
+                activeStreamUri = null;
+            }
+            else if (Manifest is not null && Manifest.BgmTracksById.TryGetValue(activeBgmId, out PalAudioTrackRecord? record))
+            {
+                AudioStreamWav? wav = Manifest.LoadBgmStream(activeBgmId);
+                if (wav is not null)
+                {
+                    if (activeBgmLoop)
+                    {
+                        wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+                        wav.LoopBegin = record.LoopEnabled ? record.LoopBeginSample : 0;
+                        wav.LoopEnd = record.LoopEnabled ? record.LoopEndSample : record.SampleCount;
+                    }
+                    else
+                    {
+                        wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
+                    }
+
+                    bgmPlayer.Stream = wav;
+                    activeStreamUri = record.StreamUri;
+                    bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain);
+                    if (IsInsideTree())
+                        bgmPlayer.Play();
+                }
+                else
+                {
+                    if (bgmPlayer.Playing)
+                        bgmPlayer.Stop();
+                    bgmPlayer.Stream = null;
+                    activeStreamUri = null;
+                }
+            }
+            else
+            {
+                if (bgmPlayer.Playing)
+                    bgmPlayer.Stop();
+                bgmPlayer.Stream = null;
+                activeStreamUri = null;
+            }
+        }
+        else if (activeBgmId > 0 && bgmPlayer.Stream is not null && !bgmPlayer.Playing && IsInsideTree() && core.IsPlaying)
+        {
+            bgmPlayer.Play();
+        }
+
+        bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain);
+        if (!core.IsPlaying && bgmPlayer.Playing)
+            bgmPlayer.Stop();
+    }
+
+    private void DispatchPendingSounds()
+    {
+        if (StateMachine is null)
+            return;
+
+        IReadOnlyList<AudioSoundEvent> events = StateMachine.DrainSounds();
+        if (events.Count == 0)
+            return;
+
+        for (int i = 0; i < events.Count; i++)
+        {
+            AudioSoundEvent evt = events[i];
+            int slot = SelectSfxSlot();
+            AudioStreamWav? wav = Manifest?.LoadSfxStream(evt.SoundId);
+            string? uri = Manifest is not null && Manifest.SfxTracksById.TryGetValue(evt.SoundId, out var rec)
+                ? rec.StreamUri
+                : null;
+
+            if (wav is not null)
+            {
+                AudioStreamPlayer player = sfxPool[slot];
+                player.Stream = wav;
+                player.VolumeDb = 0.0f;
+                if (IsInsideTree())
+                    player.Play();
+            }
+
+            totalSfxDispatched++;
+            recentSfxEvents.Add(new PalAudioSfxRecord(
+                Sequence: totalSfxDispatched,
+                SoundId: evt.SoundId,
+                Source: evt.Source,
+                Tag: evt.Tag,
+                StreamLoaded: wav is not null,
+                StreamUri: uri,
+                PoolSlot: slot));
+
+            if (recentSfxEvents.Count > recentSfxCapacity)
+                recentSfxEvents.RemoveAt(0);
+        }
+    }
+
+    private int SelectSfxSlot()
+    {
+        for (int i = 0; i < sfxPool.Length; i++)
+        {
+            int idx = (sfxPoolCursor + i) % sfxPool.Length;
+            if (!sfxPool[idx].Playing)
+            {
+                sfxPoolCursor = (idx + 1) % sfxPool.Length;
+                return idx;
+            }
+        }
+
+        int fallback = sfxPoolCursor;
+        sfxPoolCursor = (sfxPoolCursor + 1) % sfxPool.Length;
+        return fallback;
+    }
+
+    private void OnBgmPlayerFinished()
+    {
+        if (StateMachine is { Loop: false, MusicId: > 0 })
+        {
+            StateMachine.NotifyTrackFinished();
+            activeBgmId = 0;
+            activeStreamUri = null;
+        }
+    }
+
+    public static float GainToDb(double linearGain)
+    {
+        if (linearGain <= 0.0001)
+            return SilenceDb;
+        return (float)Math.Clamp(Mathf.LinearToDb(linearGain), SilenceDb, 0.0);
+    }
+}

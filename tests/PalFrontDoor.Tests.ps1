@@ -297,16 +297,60 @@ try {
     Assert-Equal 1 $bcRes.ExitCode 'battle-context without --static-resources/--static-profile must exit 1'
     Assert-True ($bcRes.StdErr -match '--static-resources' -and $bcRes.StdErr -match '--static-profile') 'battle-context error must name required static flags'
 
+    # Verify cutscenes kind and fire-effects --mode signature forwarding
+    Assert-True ($helpRes.StdOut -match 'cutscenes' -and $helpRes.StdOut -match '--mode') 'help output must document cutscenes kind and --mode option'
+    $cutOut = Join-Path $workDir 'assets-cutscenes-out'
+    $cutRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--out', $cutOut)
+    Assert-Equal 1 $cutRes.ExitCode 'cutscenes without --input/--output must exit 1'
+    Assert-True ($cutRes.StdErr -match '--input' -and $cutRes.StdErr -match '--output') 'cutscenes error must name required --input/--output flags (proving kind is accepted)'
+    $badModeOut = Join-Path $workDir 'assets-bad-mode-out'
+    $badModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'fire-effects', '--input', 'a', '--output', 'b', '--mode', 'bogus', '--out', $badModeOut)
+    Assert-Equal 1 $badModeRes.ExitCode 'fire-effects with invalid --mode must exit 1'
+    Assert-True ($badModeRes.StdErr -match 'fire\|effect\|summon') 'invalid --mode error must list allowed values'
+    $wrongKindModeOut = Join-Path $workDir 'assets-wrong-kind-mode-out'
+    $wrongKindModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--input', 'a', '--output', 'b', '--mode', 'fire', '--out', $wrongKindModeOut)
+    Assert-Equal 1 $wrongKindModeRes.ExitCode '--mode on non-fire-effects kind must exit 1'
+    Assert-True ($wrongKindModeRes.StdErr -match 'fire-effects') 'misplaced --mode error must name fire-effects'
+
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
-    # Verify prepare:v2 / prepare:v2-full cache key isolation and --scope validation
+    # Verify prepare:v3 / prepare:v3-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
-    Assert-Equal 'v2' $defScope.VersionTag 'default T3 prepare scope must use v2'
+    Assert-Equal 'v3' $defScope.VersionTag 'default T3 prepare scope must use v3'
+    Assert-Equal 'v3-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v3-r2 for M9-B outputs'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneRngIds) -and $defScope.CutsceneRngIds -ne 'all') 'default T3 prepare scope must select fast RNG subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneFbpIds) -and $defScope.CutsceneFbpIds -ne 'all') 'default T3 prepare scope must select fast FBP subset'
+    Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
-    Assert-Equal 'v2-full' $fullScope.VersionTag 'full T3 prepare scope must use v2-full'
+    Assert-Equal 'v3-full' $fullScope.VersionTag 'full T3 prepare scope must use v3-full'
+    Assert-Equal 'v3-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v3-full-r2'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
+    Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
+    Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
+    Assert-Equal 'all' $fullScope.CutsceneRngIds 'full T3 prepare scope must select all RNG cutscenes'
+    Assert-Equal 'all' $fullScope.CutsceneFbpIds 'full T3 prepare scope must select all FBP bitmaps'
+    Assert-Equal $true $fullScope.TranscodeVideos 'full T3 prepare scope must enable optional AVI->OGV transcode'
+
+    # Verify mus.mkf, sounds.mkf, and rng.mkf affect Get-T3RawDataHash
+    $hashDir = Join-Path $workDir 't3-hash-raw'
+    [void][IO.Directory]::CreateDirectory($hashDir)
+    foreach ($req in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
+        [IO.File]::WriteAllBytes((Join-Path $hashDir $req), [byte[]]@(1, 2, 3, 4))
+    }
+    $hashBase = Get-T3RawDataHash -RawDataDir $hashDir
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'mus.mkf'), [byte[]]@(1, 2, 3, 5))
+    $hashMus = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashBase -cne $hashMus) 'Get-T3RawDataHash must include mus.mkf'
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'sounds.mkf'), [byte[]]@(1, 2, 3, 6))
+    $hashSounds = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashMus -cne $hashSounds) 'Get-T3RawDataHash must include sounds.mkf'
+    [IO.File]::WriteAllBytes((Join-Path $hashDir 'rng.mkf'), [byte[]]@(9, 8, 7, 6))
+    $hashRng = Get-T3RawDataHash -RawDataDir $hashDir
+    Assert-True ($hashSounds -cne $hashRng) 'Get-T3RawDataHash must include rng.mkf'
     $badScopeOut = Join-Path $workDir 'assets-bad-scope-out'
     $badScopeRes = Invoke-Pal @('assets', 'status', '--scope', 'bogus', '--out', $badScopeOut)
     Assert-Equal 1 $badScopeRes.ExitCode 'assets status --scope bogus must exit 1'
@@ -423,6 +467,21 @@ try {
     Assert-Equal 0 $archRes.ExitCode "pal.ps1 test check-arch must exit 0; stderr=$($archRes.Stderr)"
     Assert-True ($archRes.Stdout -match 'PASS check-arch') "check-arch stdout must report PASS; got: $($archRes.Stdout)"
     Pass 'test check-arch runs syntax, boundary, hygiene, map, ledger, and guardrail build end-to-end'
+
+    # Case 26: every scripts/Prepare-*.ps1 (except optional Prepare-CutsceneVideos.ps1) is registered in pal.ps1 assets prepare
+    $palText = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+    $excludedPrepareScripts = @('Prepare-CutsceneVideos.ps1')
+    $prepareScripts = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -Filter 'Prepare-*.ps1' | Select-Object -ExpandProperty Name)
+    Assert-True ($prepareScripts.Count -gt 0) 'scripts/Prepare-*.ps1 must exist'
+    $missingFromPal = @()
+    foreach ($psName in $prepareScripts) {
+        if ($psName -in $excludedPrepareScripts) { continue }
+        if ($palText -notmatch [regex]::Escape("scripts/$psName")) {
+            $missingFromPal += $psName
+        }
+    }
+    Assert-Equal 0 $missingFromPal.Count "Unregistered Prepare-*.ps1 in pal.ps1 assets prepare: $($missingFromPal -join ', ')"
+    Pass 'all scripts/Prepare-*.ps1 entrypoints are registered in pal.ps1 assets prepare'
 
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."

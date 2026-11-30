@@ -277,7 +277,7 @@ public class NativeExplorationProfileTests
             {
                 AssertThat(command.FrameIndex).IsEqual(9);
                 AssertThat(texture.GetSize()).IsEqual(new Godot.Vector2(11, 19));
-                using var image = texture.GetImage();
+                var image = texture.GetImage();
                 AssertThat(image.GetPixel(0, 0)).IsEqual(Godot.Colors.Magenta);
             }
             else AssertThat(texture.GetSize()).IsEqual(new Godot.Vector2(40, 24));

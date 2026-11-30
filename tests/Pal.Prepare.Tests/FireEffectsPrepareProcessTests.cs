@@ -58,6 +58,109 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         Assert.Equal(before, Snapshot(Input));
     }
 
+    [Fact]
+    public async Task Editor_publishes_data_chunk10_effect_sprite_via_effect_args()
+    {
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "10"));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "10", "0.png"), Png(2, 2, (x, y) => (180, 90, 40, 255)));
+        File.WriteAllText(Path.Combine(Input, "sprites", "10.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            chunk = 10,
+            source = new { archive = "data.mkf", chunk = 10, encoding = "uncompressed", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+            decodedByteLength = 16,
+            frameCount = 1,
+            frames = new object[]
+            {
+                new { index = 0, sourceOffset = 4, width = 2, height = 2, png = "sprites/10/0.png", indices = B64(12, 13, 14, 15), alpha = B64(255, 255, 255, 255) },
+            }
+        }));
+        File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            command = "export-battle-images",
+            parameters = new { archive = "effect" },
+            sources = new object[]
+            {
+                new { name = "data.mkf", byteLength = 2048, sha256 = new string('a', 64) },
+                new { name = "pat.mkf", byteLength = 768, sha256 = new string('2', 64) },
+            },
+            palette = new { archive = "pat.mkf", chunk = 0, lighting = "day", usage = "PNG colorization only; frame indices and alpha are authoritative" },
+            chunks = new object[]
+            {
+                new { index = 10, byteLength = 16, sha256 = new string('b', 64), compression = "raw", decodedByteLength = 16, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/10.json" },
+            },
+            totals = new { chunks = 1, decodedChunks = 1, emptyChunks = 0, frames = 1, files = 2 },
+        }));
+
+        var result = await Editor("--effect-input", Input, "--effect-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains(Marker + "1", result.Text);
+        Assert.Equal(new[] { "Sprites/10.tres", "Textures/10/0.tres" }, Files(output));
+    }
+
+    [Fact]
+    public async Task Editor_publishes_f_mkf_summon_sprites_chunk10_plus_via_summon_args()
+    {
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "2"));
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "11"));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "2", "0.png"), Png(2, 1, (x, y) => (100, 100, 100, 255)));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "11", "0.png"), Png(2, 2, (x, y) => (200, 120, 60, 255)));
+        File.WriteAllText(Path.Combine(Input, "sprites", "2.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            chunk = 2,
+            source = new { archive = "f.mkf", chunk = 2, encoding = "Windows YJ2", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+            decodedByteLength = 12,
+            frameCount = 1,
+            frames = new object[]
+            {
+                new { index = 0, sourceOffset = 4, width = 2, height = 1, png = "sprites/2/0.png", indices = B64(5, 6), alpha = B64(255, 255) },
+            }
+        }));
+        File.WriteAllText(Path.Combine(Input, "sprites", "11.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            chunk = 11,
+            source = new { archive = "f.mkf", chunk = 11, encoding = "Windows YJ2", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+            decodedByteLength = 16,
+            frameCount = 1,
+            frames = new object[]
+            {
+                new { index = 0, sourceOffset = 4, width = 2, height = 2, png = "sprites/11/0.png", indices = B64(20, 21, 22, 23), alpha = B64(255, 255, 255, 255) },
+            }
+        }));
+        File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            command = "export-battle-images",
+            parameters = new { archive = "f" },
+            sources = new object[]
+            {
+                new { name = "f.mkf", byteLength = 4096, sha256 = new string('c', 64) },
+                new { name = "pat.mkf", byteLength = 768, sha256 = new string('2', 64) },
+            },
+            palette = new { archive = "pat.mkf", chunk = 0, lighting = "day", usage = "PNG colorization only; frame indices and alpha are authoritative" },
+            chunks = new object[]
+            {
+                new { index = 2, byteLength = 14, sha256 = new string('d', 64), compression = "yj2", decodedByteLength = 12, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/2.json" },
+                new { index = 11, byteLength = 18, sha256 = new string('e', 64), compression = "yj2", decodedByteLength = 16, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/11.json" },
+            },
+            totals = new { chunks = 2, decodedChunks = 2, emptyChunks = 0, frames = 2, files = 4 },
+        }));
+
+        var result = await Editor("--summon-input", Input, "--summon-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains(Marker + "1", result.Text);
+        // Only summon chunk >= 10 (wSummonEffect + 10) is published; player chunk 2 is excluded.
+        Assert.Equal(new[] { "Sprites/11.tres", "Textures/11/0.tres" }, Files(output));
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("extra")]
@@ -84,6 +187,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
     [InlineData("duplicate")]
     [InlineData("unknown")]
     [InlineData("timeout")]
+    [InlineData("mode")]
     public async Task Wrapper_rejects_invalid_arguments_with_exit_two_before_tool_resolution(string kind)
     {
         string[] args = kind switch
@@ -91,6 +195,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
             "missing" => ["-InputPath", Input],
             "duplicate" => ["-InputPath", Input, "-InputPath", Input, "-OutputPath", output],
             "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Unknown", "value"],
+            "mode" => ["-InputPath", Input, "-OutputPath", output, "-Mode", "bogus"],
             _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "601"]
         };
         var result = await Wrapper(args);

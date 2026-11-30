@@ -10,8 +10,8 @@
 | 维度 | 已完整支持 (`✅`) | 受限/部分 (`⚠️`) | 未实现 (`❌`) | 适用总数 | 覆盖率 |
 |---|---:|---:|---:|---:|---:|
 | 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |
-| `Pal.Core` `trigger` 执行器 | 140 | 9 | 15 | 164 | 90.9% |
-| `Pal.Core` `auto` 执行器 | 134 | 5 | 17 | 156 | 89.1% |
+| `Pal.Core` `trigger` 执行器 | 164 | 0 | 0 | 164 | 100.0% |
+| `Pal.Core` `auto` 执行器 | 156 | 0 | 0 | 156 | 100.0% |
 
 图例：`✅` 已实现 · `⚠️` 条件受限/部分实现（括号注明边界） · `❌` 未实现 · `—` 原版该执行器不适用（`TriggerSwitchOnly`/`AutoSwitchOnly`）。
 
@@ -19,22 +19,22 @@
 
 | `sdlpal` 模块 | 职责 | `Pal.Extract` (离线) | `Pal.Core` (纯逻辑) | `Pal.Game` (宿主/表现) | 阶段状态 |
 |---|---|---|---|---|---|
-| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/SharedScriptInterpreter`, `Events/CampaignWorldTypes`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic`, `Main.World` | ✅ M8 脚本闭环 (149/164 trigger, 139/156 auto; 15 条 M9-Deferred) |
-| `battle.c` / `fight.c` | 回合战斗、公式、AI、结算 | `BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter` | `Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState` | `Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation` | ✅ M4/M6/M8 经典战斗与战斗内脚本闭环 |
+| `script.c` | 字节码解释器 (trigger/auto) | `OpcodeRegistry`, `EventArchive` | `Events/TriggerScriptSession`, `Events/DynamicEventSession`, `Events/SharedScriptInterpreter`, `Events/CampaignWorldTypes`, `Events/TriggerEventCollection`, `Events/TriggerNamedContentProfile` | `Dialogue/PalTriggerDialogue`, `Main.Story`, `Main.Dynamic`, `Main.World` | ✅ M9 脚本闭环 (164/164 trigger, 156/156 auto; 0 条未实现) |
+| `battle.c` / `fight.c` | 回合战斗、公式、AI、法术特效、结算 | `BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter`, `BattleEffectSpriteDecoder` | `Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState` | `Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation` | ✅ M4/M6/M8/M9 经典战斗、战斗内脚本、合体技/敌方法术与法术特效闭环 |
 | `scene.c` / `map.c` | 瓦片地图、精灵绘制、碰撞 | `MapExporter`, `SceneExporter`, `SceneBundleExporter`, `WorldBundleExporter`, `SpriteDecoder` | `Exploration/StaticSceneRules`, `Exploration/SceneMetadata`, `Events/DynamicEventSession`, `Events/CampaignWorldTypes` | `Resources/PalMapScene`, `Resources/PalWorldManifest`, `Map/NativeSceneLoader`, `Map/NativeMapValidation`, `Main.World` | ✅ M8 全场景世界索引、两阶段切换与确定性卸载 |
 | `play.c` | 探索主循环、行走、NPC 交互 | — | `Exploration/ExplorationSession`, `Exploration/ExplorationInput`, `Events/NpcInteractionSession`, `Events/DynamicEventSession` | `Main`, `Main.Dynamic`, `Main.Story`, `Main.World` | ✅ M8 全场景探索、Search/Touch 调度与 auto 巡逻 |
 | `game.c` / `global.c` | 全局状态、数据表、存档 | `DataGameData`, `DataTables`, `ObjectUnionTable`, `WorldBundleExporter` | `State/RoleLiveState`, `State/InventoryLiveState`, `State/CashLiveState`, `Events/CampaignWorldTypes`, `Save/PlayerSaveContract`, `Save/PlayerSaveJson`, `Save/PlayerSaveRestorePlan`, `Save/PlayerSaveWorldRestorePlan`, `Save/ExplorationSaveGate` | `PlayerSaveStorage`, `Main.Story`, `Main.World` | ✅ M8 正常新游戏、全局世界状态与 PlayerSaveV2 跨场景稀疏存档 |
 | `ui.c` / `uigame.c` / `itemmenu.c` / `magicmenu.c` | 探索菜单、状态、装备、物品、法术、商店 | `BallImageDecoder`, `DataTables` | `Menu/ExplorationMenuSession`, `Menu/ExplorationShopSession` | `UI/PalMenuView`, `UI/PalShopView` | ✅ 探索菜单/装备/物品/法术/商店/系统 |
 | `text.c` / `font.c` | 对话框、控制符、点阵字库 | `DialogueLanguageExporter`, `DialogueFontExporter`, `DialogueImageExporter` | `Dialogue/DialogueDisplaySession`, `Dialogue/DialogueTextTokenizer`, `Dialogue/DialogueLanguagePackage` | `Dialogue/PalDialogueDisplay`, `Dialogue/PalDialoguePaletteSurface` | ✅ 中/英双语对话与点阵渲染 |
-| `palette.c` / `video.c` | 调色板、淡入淡出、视口 | `PaletteDecoder`, `FbpImageDecoder` | `Events/TriggerScriptSession` (`fadeToRed`/`fadeOut`/`fadeScene`) | `Main.Story` (`StoryRedPalette`), `Dialogue/PalDialoguePaletteSurface` | ⚠️ 静态调色板+红淡/过场（待水火循环/震屏） |
+| `palette.c` / `video.c` | 调色板、淡入淡出、离屏波浪/屏缓冲、视口 | `PaletteDecoder`, `FbpImageDecoder` | `Events/TriggerScriptSession`, `Events/DynamicEventWorld` (调色板/屏效/屏缓冲状态机) | `Rendering/PalLutPaletteController`, `Rendering/PalOffscreenCompositor`, `Rendering/PalIndexedTextureFactory`, `Rendering/PalIndexedDrawLayer`, `Dialogue/PalDialoguePaletteSurface` | ✅ M9 路线 C 索引调色板 LUT、320×200 离屏波浪/屏缓冲与全 10 条屏效闭环 |
 | `res.c` / `yj1.c` | MKF 归档、YJ1/YJ2 解压 | `MkfArchive`, `Yj2Decoder`, `ArchiveInspector` | —（墙后零 MKF） | —（墙后零 MKF） | ✅ 离线提取全覆盖 |
 | `input.c` | 键盘输入映射与防重入 | — | `Exploration/ExplorationInput` | `Main` | ✅ 方向/确认/取消/战斗快捷键 |
-| `audio.c` / `sound.c` / `rixplay.cpp` | RIX 音乐、音效 | ❌ 未实现 | `Events/TriggerScriptSession` (`TriggerMusicState` 仅记录字) | ❌ 无音频播放 | ❌ 仅状态透传与存档 |
-| `ending.c` / `aviplay.c` / `rngplay.c` | RNG 过场动画、AVI、结局 | ❌ 未实现 | ❌ 未实现 | ❌ 未实现 | ❌ 未开工 |
+| `audio.c` / `sound.c` / `rixplay.cpp` | RIX 音乐、音效 | `AudioExporter`, `RixSequencer`, `Opl2Synth`, `WavPcmCodec` | `Audio/AudioStateMachine`, `Events/TriggerScriptSession` | `Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Main.Story` | ✅ M9 纯 .NET RIX/OPL2 合成、Sounds.mkf 导出与全量音频运行时 |
+| `ending.c` / `aviplay.c` / `rngplay.c` | RNG 过场动画、可选 AVI、标题主菜单与结局 | `RngMovieExtractor`, `CutsceneExporter`, `FbpImageDecoder` | `Cutscene/IndexedCanvas64K`, `Cutscene/RngBytecodeDecoder`, `Cutscene/EndingSequenceSession` | `Cutscene/PalCutscenePlayer`, `Cutscene/PalTitleMenuController`, `Cutscene/PalCutsceneVideoHelper`, `Resources/PalCutsceneManifest`, `Main.Cutscene` | ✅ M9 RNG/FBP/可选 AVI 过场、98 柔情版标题主菜单与 0x00A0 结局闭环 |
 
-## 3. 已接入运行时 Opcode 速览（150 条）
+## 3. 已接入运行时 Opcode 速览（165 条）
 
-> Agent 规划运行时切片时先扫本节；未列出的 15 条具名指令均处于「离线已转写、运行时未实现（`❌`）」，明细见第 4 节。
+> Agent 规划运行时切片时先扫本节；未列出的 0 条具名指令均处于「离线已转写、运行时未实现（`❌`）」，明细见第 4 节。
 
 | Opcode | Op | Executor | Successor | `Pal.Extract` | `Core:trigger` | `Core:auto` | `Pal.Game` 宿主 |
 |---|---|---|---|---|---|---|---|
@@ -76,8 +76,8 @@
 | `0x0023` | `removeEquipment` | `Shared` | `Sequential` | ✅ | ✅ (Role/Equip/Inv) | ✅ (Role/Equip/Inv) | ✅ Core状态直通 |
 | `0x0024` | `setAutoEntry` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0025` | `setTriggerEntry` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0026` | `showBuyMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ❌ | ✅ Main.Story + PalShopView |
-| `0x0027` | `showSellMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ❌ | ✅ Main.Story + PalShopView |
+| `0x0026` | `showBuyMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ✅ (Shop) | ✅ Main.Story + PalShopView |
+| `0x0027` | `showSellMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ✅ (Shop) | ✅ Main.Story + PalShopView |
 | `0x0028` | `applyPoisonToEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle/Rng) | ✅ (Battle/Rng) | ✅ Core状态直通 |
 | `0x0029` | `applyPoisonToPlayer` | `Shared` | `Sequential` | ✅ | ✅ (Poison/Rng) | ✅ (Poison/Rng) | ✅ Core状态直通 |
 | `0x002A` | `curePoisonByObjectIdForEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -90,32 +90,37 @@
 | `0x0031` | `changeBattleSprite` | `Shared` | `Sequential` | ✅ | ✅ (Battle/Equip) | ✅ (Battle/Equip) | ✅ Core状态直通 |
 | `0x0033` | `collectEnemyForItems` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
 | `0x0034` | `transformCollectedEnemies` | `Shared` | `ConditionalJump` | ✅ | ✅ (World/Inv/Rng) | ✅ (World/Inv/Rng) | ✅ Core状态直通 |
+| `0x0035` | `shakeScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (震屏) |
+| `0x0036` | `setPlayingRng` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (RNG) |
+| `0x0037` | `playRng` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (RNG) |
 | `0x0038` | `teleportParty` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0039` | `drainHpFromEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x003A` | `playerFlee` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x003B` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
-| `0x003C` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
-| `0x003D` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
+| `0x003B` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
+| `0x003C` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
+| `0x003D` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
 | `0x003E` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
 | `0x003F` | `rideEventObjectSlow` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0040` | `setTriggerMode` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0041` | `markFailed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0042` | `simulateMagic` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (State) | ✅ (State) | ⚠️ 仅状态/存档,无音频播放 |
+| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (AudioStateMachine) |
 | `0x0044` | `rideEventObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (Battle BGM) |
 | `0x0046` | `setPartyPos` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (SFX) |
 | `0x0049` | `setState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004A` | `setBattlefield` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004B` | `nullifyObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004C` | `chasePlayer` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004D` | `waitForAnyKey` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x004E` | `requestReload` | `Shared` | `Stop` | ✅ | ✅ | ✅ | ✅ Main.Story (PendingLostReload) |
-| `0x004F` | `fadeToRed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Story (StoryRedPalette) |
-| `0x0050` | `fadeOut` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Dynamic/Main (PendingTransition) |
-| `0x0051` | `fadeIn` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x004F` | `fadeToRed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ PalLutPaletteController + Main.Story (LUT红淡) |
+| `0x0050` | `fadeOut` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (LUT淡出) |
+| `0x0051` | `fadeIn` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (LUT淡入) |
 | `0x0052` | `hide` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0053` | `useDayPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (昼调色板) |
+| `0x0054` | `useNightPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (夜调色板) |
 | `0x0055` | `addMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0056` | `removeMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0057` | `setMagicBaseDamageByMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/Magic) | ✅ (Role/Magic) | ✅ Core状态直通 |
@@ -144,10 +149,12 @@
 | `0x006E` | `moveParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x006F` | `syncState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0070` | `partyWalkToSlow` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0073` | `fadeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Dynamic/Main (PendingTransition) |
+| `0x0071` | `waveScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (背景水波) |
+| `0x0073` | `fadeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (交错切场淡变) |
 | `0x0074` | `partyHpNotFullJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x0075` | `setParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0076` | `showFbp` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (FBP) |
+| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (停止BGM) |
 | `0x0078` | `noop` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0079` | `roleInPartyJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x007A` | `partyWalkTo` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -156,6 +163,7 @@
 | `0x007D` | `moveObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x007E` | `setObjectLayer` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x007F` | `moveViewport` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0080` | `toggleDayNightPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (昼夜切换) |
 | `0x0081` | `notFacingObjectJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0082` | `walkToFastest` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0083` | `objectOutOfZoneJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -166,15 +174,18 @@
 | `0x0088` | `setMagicBaseDamageByCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash/Magic) | ✅ (Cash/Magic) | ✅ Core状态直通 |
 | `0x0089` | `setBattleResult` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x008A` | `enableAutoBattle` | `Shared` | `Sequential` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
+| `0x008B` | `setPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (切调色板) |
+| `0x008C` | `colorFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (纯色淡变) |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
-| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ 仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲） | — | ✅ Core状态直通 |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalOffscreenCompositor + Main.World (屏缓冲恢复) |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ PalStoryBattleView (WIN95施法演出) |
 | `0x0093` | `sceneFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0094` | `stateMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0095` | `sceneMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x0096` | `showEndingAnimation` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
 | `0x0097` | `rideEventObjectFast` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0098` | `setFollower` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (场景地图切换) |
@@ -183,16 +194,20 @@
 | `0x009C` | `enemyDivide` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x009E` | `enemySummon` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x009F` | `enemyTransform` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
+| `0x00A0` | `quitGame` | `Shared` | `Stop` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95结局) |
 | `0x00A1` | `gatherParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x00A2` | `randomBranch` | `Shared` | `RandomBranch` | ✅ | ✅ (Rng) | ✅ (Rng) | ✅ Core状态直通 |
-| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (CD/RIX BGM) |
+| `0x00A4` | `scrollFbp` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
+| `0x00A5` | `showFbpWithEffectSprite` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
+| `0x00A6` | `backupScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (屏缓冲备份) |
 | `0x00A7` | `advanceEntry` | `AutoSwitchOnly` | `Sequential` | ✅ | — | ✅ | ✅ Core状态直通 |
 | `0xFFFF` | `showDialog` | `BothSwitchesDiffer` | `MessageSpan` | ✅ | ✅ | ✅ (DOS跳过) | ✅ PalTriggerDialogue + PalDialogueDisplay |
 
 ## 4. 全量 Opcode 明细（165 条，按地址升序）
 
 <details>
-<summary>展开查看全部 165 条具名指令（含 15 条尚未接入运行时的指令）</summary>
+<summary>展开查看全部 165 条具名指令（含 0 条尚未接入运行时的指令）</summary>
 
 | Opcode | Op | Executor | Successor | `Extract` | `Core:trigger` | `Core:auto` | `Pal.Game` |
 |---|---|---|---|---|---|---|---|
@@ -234,8 +249,8 @@
 | `0x0023` | `removeEquipment` | `Shared` | `Sequential` | ✅ | ✅ (Role/Equip/Inv) | ✅ (Role/Equip/Inv) | ✅ Core状态直通 |
 | `0x0024` | `setAutoEntry` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0025` | `setTriggerEntry` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0026` | `showBuyMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ❌ | ✅ Main.Story + PalShopView |
-| `0x0027` | `showSellMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ❌ | ✅ Main.Story + PalShopView |
+| `0x0026` | `showBuyMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ✅ (Shop) | ✅ Main.Story + PalShopView |
+| `0x0027` | `showSellMenu` | `Shared` | `Sequential` | ✅ | ✅ (Shop) | ✅ (Shop) | ✅ Main.Story + PalShopView |
 | `0x0028` | `applyPoisonToEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle/Rng) | ✅ (Battle/Rng) | ✅ Core状态直通 |
 | `0x0029` | `applyPoisonToPlayer` | `Shared` | `Sequential` | ✅ | ✅ (Poison/Rng) | ✅ (Poison/Rng) | ✅ Core状态直通 |
 | `0x002A` | `curePoisonByObjectIdForEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
@@ -248,37 +263,37 @@
 | `0x0031` | `changeBattleSprite` | `Shared` | `Sequential` | ✅ | ✅ (Battle/Equip) | ✅ (Battle/Equip) | ✅ Core状态直通 |
 | `0x0033` | `collectEnemyForItems` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
 | `0x0034` | `transformCollectedEnemies` | `Shared` | `ConditionalJump` | ✅ | ✅ (World/Inv/Rng) | ✅ (World/Inv/Rng) | ✅ Core状态直通 |
-| `0x0035` | `shakeScreen` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0036` | `setPlayingRng` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0037` | `playRng` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x0035` | `shakeScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (震屏) |
+| `0x0036` | `setPlayingRng` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (RNG) |
+| `0x0037` | `playRng` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (RNG) |
 | `0x0038` | `teleportParty` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0039` | `drainHpFromEnemy` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x003A` | `playerFlee` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x003B` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
-| `0x003C` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
-| `0x003D` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ RngWord=0 | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
+| `0x003B` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
+| `0x003C` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
+| `0x003D` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动) |
 | `0x003E` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay |
 | `0x003F` | `rideEventObjectSlow` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0040` | `setTriggerMode` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0041` | `markFailed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0042` | `simulateMagic` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (State) | ✅ (State) | ⚠️ 仅状态/存档,无音频播放 |
+| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (AudioStateMachine) |
 | `0x0044` | `rideEventObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (Battle BGM) |
 | `0x0046` | `setPartyPos` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (SFX) |
 | `0x0049` | `setState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004A` | `setBattlefield` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004B` | `nullifyObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004C` | `chasePlayer` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x004D` | `waitForAnyKey` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x004E` | `requestReload` | `Shared` | `Stop` | ✅ | ✅ | ✅ | ✅ Main.Story (PendingLostReload) |
-| `0x004F` | `fadeToRed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Story (StoryRedPalette) |
-| `0x0050` | `fadeOut` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Dynamic/Main (PendingTransition) |
-| `0x0051` | `fadeIn` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x004F` | `fadeToRed` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ PalLutPaletteController + Main.Story (LUT红淡) |
+| `0x0050` | `fadeOut` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (LUT淡出) |
+| `0x0051` | `fadeIn` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (LUT淡入) |
 | `0x0052` | `hide` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0053` | `useDayPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0054` | `useNightPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x0053` | `useDayPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (昼调色板) |
+| `0x0054` | `useNightPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (夜调色板) |
 | `0x0055` | `addMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0056` | `removeMagic` | `Shared` | `Sequential` | ✅ | ✅ (Role) | ✅ (Role) | ✅ Core状态直通 |
 | `0x0057` | `setMagicBaseDamageByMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/Magic) | ✅ (Role/Magic) | ✅ Core状态直通 |
@@ -307,12 +322,12 @@
 | `0x006E` | `moveParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x006F` | `syncState` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0070` | `partyWalkToSlow` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0071` | `waveScreen` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0073` | `fadeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Dynamic/Main (PendingTransition) |
+| `0x0071` | `waveScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (背景水波) |
+| `0x0073` | `fadeScene` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (交错切场淡变) |
 | `0x0074` | `partyHpNotFullJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x0075` | `setParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0076` | `showFbp` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
+| `0x0076` | `showFbp` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.Cutscene + PalCutscenePlayer (FBP) |
+| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (停止BGM) |
 | `0x0078` | `noop` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Core状态直通 |
 | `0x0079` | `roleInPartyJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x007A` | `partyWalkTo` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -321,7 +336,7 @@
 | `0x007D` | `moveObject` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x007E` | `setObjectLayer` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x007F` | `moveViewport` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0080` | `toggleDayNightPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x0080` | `toggleDayNightPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (昼夜切换) |
 | `0x0081` | `notFacingObjectJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0082` | `walkToFastest` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0083` | `objectOutOfZoneJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
@@ -332,18 +347,18 @@
 | `0x0088` | `setMagicBaseDamageByCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash/Magic) | ✅ (Cash/Magic) | ✅ Core状态直通 |
 | `0x0089` | `setBattleResult` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x008A` | `enableAutoBattle` | `Shared` | `Sequential` | ✅ | ✅ (Battle/World) | ✅ (Battle/World) | ✅ Core状态直通 |
-| `0x008B` | `setPalette` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x008C` | `colorFade` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x008B` | `setPalette` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (切调色板) |
+| `0x008C` | `colorFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalLutPaletteController + Main.World (纯色淡变) |
 | `0x008D` | `increaseLevel` | `Shared` | `Sequential` | ✅ | ✅ (Role/Rng) | ✅ (Role/Rng) | ✅ Core状态直通 |
-| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ⚠️ 仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲） | — | ✅ Core状态直通 |
+| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalOffscreenCompositor + Main.World (屏缓冲恢复) |
 | `0x008F` | `halveCash` | `Shared` | `Sequential` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x0090` | `setObjectScript` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0091` | `notFirstOfKindJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:事件透传 | ⚠️ M8桩:事件透传 | ✅ Core状态直通 |
+| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ PalStoryBattleView (WIN95施法演出) |
 | `0x0093` | `sceneFade` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0094` | `stateMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0095` | `sceneMatchJump` | `Shared` | `ConditionalJump` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
-| `0x0096` | `showEndingAnimation` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x0096` | `showEndingAnimation` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
 | `0x0097` | `rideEventObjectFast` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0098` | `setFollower` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x0099` | `changeSceneMap` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Main.World (场景地图切换) |
@@ -352,13 +367,13 @@
 | `0x009C` | `enemyDivide` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x009E` | `enemySummon` | `Shared` | `ConditionalJump` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
 | `0x009F` | `enemyTransform` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ Core状态直通 |
-| `0x00A0` | `quitGame` | `Shared` | `Stop` | ✅ | ❌ | ❌ | ❌ |
+| `0x00A0` | `quitGame` | `Shared` | `Stop` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95结局) |
 | `0x00A1` | `gatherParty` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
 | `0x00A2` | `randomBranch` | `Shared` | `RandomBranch` | ✅ | ✅ (Rng) | ✅ (Rng) | ✅ Core状态直通 |
-| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ⚠️ M8桩:状态透传 | ⚠️ M8桩:状态透传 | ✅ Core状态直通 |
-| `0x00A4` | `scrollFbp` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x00A5` | `showFbpWithEffectSprite` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
-| `0x00A6` | `backupScreen` | `Shared` | `Sequential` | ✅ | ❌ | ❌ | ❌ |
+| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost (CD/RIX BGM) |
+| `0x00A4` | `scrollFbp` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
+| `0x00A5` | `showFbpWithEffectSprite` | `Shared` | `Sequential` | ✅ | ✅ | ✅ | ✅ Main.Cutscene + PalCutscenePlayer (WIN95具名) |
+| `0x00A6` | `backupScreen` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ PalOffscreenCompositor + Main.World (屏缓冲备份) |
 | `0x00A7` | `advanceEntry` | `AutoSwitchOnly` | `Sequential` | ✅ | — | ✅ | ✅ Core状态直通 |
 | `0xFFFF` | `showDialog` | `BothSwitchesDiffer` | `MessageSpan` | ✅ | ✅ | ✅ (DOS跳过) | ✅ PalTriggerDialogue + PalDialogueDisplay |
 

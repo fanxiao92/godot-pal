@@ -223,8 +223,9 @@ public class MultiSceneWorldHostTests
             // Write a v1 save ("formatVersion": 1) into Slot 2 and try to load it -> fail-closed closable terminal!
             var storage = host.Main.SaveStorage!;
             string v1Json = """{"formatVersion":1,"saveSlot":2,"savedTimes":1,"contentIdentity":"0000000000000000000000000000000000000000000000000000000000000000"}""";
-            using (var file = Godot.FileAccess.Open(storage.SlotPath(2), Godot.FileAccess.ModeFlags.Write))
-                file!.StoreBuffer(Encoding.UTF8.GetBytes(v1Json));
+            var file = Godot.FileAccess.Open(storage.SlotPath(2), Godot.FileAccess.ModeFlags.Write);
+            try { file!.StoreBuffer(Encoding.UTF8.GetBytes(v1Json)); }
+            finally { file?.Close(); }
 
             var scene3ScopeBeforeV1 = host.Main.ActiveScene!;
             await LoadSlotViaMenu(host, slot: 2);
@@ -670,7 +671,7 @@ public class MultiSceneWorldHostTests
             var tiles = new PalTiles { MapId = mapId };
             for (int f = 0; f < 2; f++)
             {
-                using var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
                 img.Fill(new Color(mapId == 1 ? 0.2f : 0.6f, 0.3f, 0.4f, 1f));
                 tiles.Frames.Add(new PalFrame
                 {
@@ -699,7 +700,7 @@ public class MultiSceneWorldHostTests
             var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
             for (int f = 0; f < 12; f++)
             {
-                using var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
                 img.Fill(new Color((spriteId * 17 % 255) / 255f, 0.5f, 0.5f, 1f));
                 sprite.Frames.Add(new PalFrame
                 {

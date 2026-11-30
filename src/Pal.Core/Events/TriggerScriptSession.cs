@@ -1,3 +1,4 @@
+using Pal.Core.Cutscene;
 using Pal.Core.State;
 using Pal.Core.Dialogue;
 using Pal.Core.Battle;
@@ -5,7 +6,7 @@ using Pal.Core.Battle;
 namespace Pal.Core.Events;
 
 public enum TriggerScriptPhase { Ready, WaitingForDisplay, Completed, WaitingForBattle, WaitingForLostReload,
-    WaitingForSceneWait, WaitingForMovement, WaitingForTransition, WaitingForShop, WaitingForConfirm }
+    WaitingForSceneWait, WaitingForMovement, WaitingForTransition, WaitingForShop, WaitingForConfirm, WaitingForEnding }
 
 /// <summary>Which call frame a walked address belongs to: the outer event, a paused battle's role
 /// hook (fight.c 768-880) or an enemy post-victory script (battle.c 1334-1337).</summary>
@@ -34,13 +35,11 @@ public sealed class TriggerScriptSession
             new(0x0008, "advanceEntry", OpcodeSupportLevel.Full),
             new(0x0009, "waitUpdate", OpcodeSupportLevel.Full, "World"),
             new(0x000A, "confirmNoJump", OpcodeSupportLevel.Full),
-            new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
-            new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
-            new(0x003B, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
-            new(0x003C, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
-            new(0x003D, "setDialog", OpcodeSupportLevel.Partial, "RngWord=0"),
+            new(0x003B, "setDialog", OpcodeSupportLevel.Full),
+            new(0x003C, "setDialog", OpcodeSupportLevel.Full),
+            new(0x003D, "setDialog", OpcodeSupportLevel.Full),
             new(0x003E, "setDialog", OpcodeSupportLevel.Full),
-            new(0x008E, "restoreScreen", OpcodeSupportLevel.Partial, "仅重置对话上下文，不含帧缓冲恢复（M9 补齐 0x00A6/0x008E 屏缓冲）"),
+            new(0x008E, "restoreScreen", OpcodeSupportLevel.Full),
             new(0xFFFF, "showDialog", OpcodeSupportLevel.Full)
         ];
         return new System.Collections.ObjectModel.ReadOnlyDictionary<int, OpcodeCapability>(
@@ -86,7 +85,8 @@ public sealed class TriggerScriptSession
     public bool BlocksSceneUpdates => Phase is TriggerScriptPhase.WaitingForDisplay or TriggerScriptPhase.WaitingForBattle
         or TriggerScriptPhase.WaitingForLostReload or TriggerScriptPhase.WaitingForSceneWait
         or TriggerScriptPhase.WaitingForMovement or TriggerScriptPhase.WaitingForTransition
-        or TriggerScriptPhase.WaitingForShop or TriggerScriptPhase.WaitingForConfirm;
+        or TriggerScriptPhase.WaitingForShop or TriggerScriptPhase.WaitingForConfirm
+        or TriggerScriptPhase.WaitingForEnding;
     public Guid CallId { get; private set; }
     /// <summary>The interaction request which actually started this call; null for legacy callers.</summary>
     public Guid? SourceRequestId { get; private set; }
@@ -115,6 +115,10 @@ public sealed class TriggerScriptSession
     /// <summary>The parked 0x000A yes/no confirmation menu (script.c PAL_ConfirmMenu); the host
     /// receipts exactly this request with confirmed=true (advance) or false (jump to NoAddress).</summary>
     public TriggerConfirmRequest? PendingConfirm { get; private set; }
+    /// <summary>The parked 0x00A0 quitGame ending sequence (WIN95 PAL_EndingScreen, excluding PAL_AdditionalCredits).</summary>
+    public TriggerEndingRequest? PendingEnding { get; private set; }
+    /// <summary>True once a 0x00A0 ending sequence has completed and been acknowledged by the host.</summary>
+    public bool EndingCompleted { get; private set; }
     /// <summary>script.c g_fScriptSuccess: true at each start; markFailed (0x0041) clears it and
     /// the completion receipt carries the flag so callers observe the saved result.</summary>
     public bool ScriptSuccess { get; private set; }
@@ -122,6 +126,8 @@ public sealed class TriggerScriptSession
     public TriggerMusicState? Music { get; private set; }
     /// <summary>True after the fadeToRed transition (script.c 0x004F game-over fade).</summary>
     public bool FadedToRed { get; private set; }
+    /// <summary>Count of 0x008E restoreScreen commands executed in this session (includes frame-buffer restore intent).</summary>
+    public int ScreenRestoreCount { get; private set; }
     /// <summary>The battle's paused role hook (fight.c 768-880) awaiting StartBattleHook; the paused combat
     /// is the only source of this state, never a host-written input.</summary>
     public ClassicBattleRoleHook? PendingBattleHook => PendingBattle?.Lifecycle.Current.Combat.PendingRoleHook;
@@ -550,11 +556,13 @@ public sealed class TriggerScriptSession
         return true;
     }
 
-    /// <summary>Receipts the host's completed redraw/fade presentation exactly once.</summary>
+    /// <summary>Receipts the host's completed redraw/fade/magic-cast presentation exactly once.</summary>
     public bool AcknowledgeTransition(Guid requestId)
     {
         if (Phase != TriggerScriptPhase.WaitingForTransition || PendingTransition is not { } request || request.Id != requestId)
             return false;
+        if (request.MagicCastSegment is not null)
+            ActiveBattle?.MarkFightersUpdated();
         PendingTransition = null;
         Continue();
         return true;
@@ -581,6 +589,19 @@ public sealed class TriggerScriptSession
         _address = confirmed ? request.YesAddress : request.NoAddress;
         PendingConfirm = null;
         Continue();
+        return true;
+    }
+
+    /// <summary>Receipts completion of the parked 0x00A0 ending sequence once EndingSequenceSession.IsCompleted.</summary>
+    public bool AcknowledgeEnding(Guid requestId)
+    {
+        if (Phase != TriggerScriptPhase.WaitingForEnding || PendingEnding is not { } request || request.Id != requestId)
+            return false;
+        if (!request.Session.IsCompleted)
+            throw new InvalidOperationException("Cannot acknowledge ending before EndingSequenceSession has completed.");
+        PendingEnding = null;
+        EndingCompleted = true;
+        Complete();
         return true;
     }
 
@@ -986,6 +1007,10 @@ public sealed class TriggerScriptSession
                 or "setObjectGesture" or "changeHpMp" or "revivePlayer"
                 or "setAutoEntry" or "setTriggerEntry" or "setBattlefield" or "fadeOut" or "fadeIn" or "setParty"
                 or "noop" or "setStateRange" or "changeScene" or "changeSceneMap" or "sceneFade" or "fadeToScene"
+                or "shakeScreen" or "useDayPalette" or "useNightPalette" or "waveScreen"
+                or "toggleDayNightPalette" or "setPalette" or "colorFade" or "backupScreen"
+                or "setPlayingRng" or "playRng" or "showFbp" or "showEndingAnimation"
+                or "scrollFbp" or "showFbpWithEffectSprite"
                 or "setBattleMusic" or "playSound" or "stopMusic" or "playCdMusic" or "showMagicCastAnimation")
             {
                 // #52 / M8-3 dynamic-story verbs: non-branching word writes/transitions/movements.
@@ -1008,10 +1033,10 @@ public sealed class TriggerScriptSession
                             new WalkFrame(Next(command), item.Caller, item.Frames), item.EndSlot));
                 }
             }
-            else if (command.Op == "requestReload")
+            else if (command.Op is "requestReload" or "quitGame")
             {
-                // script.c 0x004E stops the whole script (return 0); nothing after it runs,
-                // so the walk does not continue past the reload boundary.
+                // script.c 0x004E / 0x00A0 stop the whole script; nothing after them runs,
+                // so the walk does not continue past the stop boundary.
             }
             else if (command.Op == "boostStat" && item.Context == TriggerScriptContext.RoleHook)
             {
@@ -1036,7 +1061,7 @@ public sealed class TriggerScriptSession
                 requirements?.Displays.Add(new(content.Block, content.References));
                 pending.Push(item with { Address = address });
             }
-            else if (command.Op == "setDialog" && (command.Box == "centerWindow" || (command.Box is "upper" or "lower" or "center" && command.RngWord == 0)))
+            else if (command.Op == "setDialog" && command.Box is "centerWindow" or "upper" or "lower" or "center")
             {
                 if (command.PortraitId != 0) requirements?.Portraits.Add(command.PortraitId);
                 pending.Push(item with { Address = Next(command) });
@@ -1250,16 +1275,47 @@ public sealed class TriggerScriptSession
                     PendingConfirm = new TriggerConfirmRequest(Guid.NewGuid(), command.Position, Next(command), command.TargetAddress!.Value);
                     Phase = TriggerScriptPhase.WaitingForConfirm;
                     return;
-                case "setDialog" when command.Box is "upper" or "lower" && command.RngWord == 0:
-                    Context = Context with { Box = command.Box, PortraitId = command.PortraitId, Color = command.Color == 0 ? Context.Color : command.Color };
+                case "setDialog" when command.Box is "upper" or "lower":
+                {
+                    bool playingRng = Context.PlayingRng;
+                    if (command.RngWord != 0)
+                    {
+                        // text.c:1271-1275: backup RNG still frame before drawing portrait and enter RNG dialog mode.
+                        _world?.CutsceneCanvas.Backup();
+                        _world?.RequestScreenBackup();
+                        playingRng = true;
+                    }
+                    Context = Context with
+                    {
+                        Box = command.Box,
+                        PortraitId = command.PortraitId,
+                        Color = command.Color == 0 ? Context.Color : command.Color,
+                        PlayingRng = playingRng
+                    };
                     _address = Next(command);
                     break;
+                }
                 case "setDialog" when command.Box is "centerWindow" or "center":
+                {
+                    bool playingRng = Context.PlayingRng;
+                    if (command.Box == "center" && command.RngWord != 0)
+                    {
+                        _world?.CutsceneCanvas.Backup();
+                        _world?.RequestScreenBackup();
+                        playingRng = true;
+                    }
                     // text.c: the centered boxes carry no portrait; the plain center box is the
                     // retail game-over presentation (e.g. the Lost branch after fadeToRed).
-                    Context = Context with { Box = command.Box, PortraitId = 0, Color = command.Color == 0 ? Context.Color : command.Color };
+                    Context = Context with
+                    {
+                        Box = command.Box,
+                        PortraitId = 0,
+                        Color = command.Color == 0 ? Context.Color : command.Color,
+                        PlayingRng = playingRng
+                    };
                     _address = Next(command);
                     break;
+                }
                 case "randomJump" when _battleRandom is not null:
                     // script.c 3301-3312: the production draw is taken when at or above the rate; the
                     // other successor stays untouched, consuming exactly one draw per jump command.
@@ -1319,6 +1375,8 @@ public sealed class TriggerScriptSession
                 case "restoreScreen":
                     // script.c 0x008E: PAL_ClearDialog(TRUE) + VIDEO_RestoreScreen + VIDEO_UpdateScreen.
                     Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
+                    ScreenRestoreCount++;
+                    _world?.RequestScreenRestore();
                     _address = Next(command);
                     break;
                 case "showDialog":
@@ -1342,12 +1400,21 @@ public sealed class TriggerScriptSession
                     Phase = TriggerScriptPhase.WaitingForSceneWait;
                     return;
                 case "redraw" when _world is not null:
-                    // script.c 0x0005: redraw + delay 60ms units (0 -> 1); the world stays frozen.
+                {
+                    // script.c 0x0005: when PAL_DialogIsPlayingRNG(), restore RNG backup frame instead of redrawing map
+                    // so subsequent 0x0037 playRng overlays on the preserved still frame.
+                    bool restoreRngBackup = Context.PlayingRng;
+                    if (restoreRngBackup)
+                    {
+                        _world.CutsceneCanvas.Restore();
+                        _world.RequestScreenRestore();
+                    }
                     PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "redraw",
-                        (command.Frames == 0 ? 1 : command.Frames) * 60);
+                        (command.Frames == 0 ? 1 : command.Frames) * 60, RestoreRngBackup: restoreRngBackup);
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForTransition;
                     return;
+                }
                 case "showBuyMenu" when CashLiveState is not null && InventoryLiveState is not null && _battleContent?.ShopObjects.Count > 0:
                     // script.c 0x0026: the script blocks inside PAL_BuyMenu until the player
                     // cancels; the host owns the menu over the shared cash/inventory owners.
@@ -1420,6 +1487,12 @@ public sealed class TriggerScriptSession
                     {
                         PendingLostReload = reload;
                         Phase = TriggerScriptPhase.WaitingForLostReload;
+                        return;
+                    }
+                    if (outcome.Ending is { } ending)
+                    {
+                        PendingEnding = ending;
+                        Phase = TriggerScriptPhase.WaitingForEnding;
                         return;
                     }
                     if (outcome.Transition is { } transition)
@@ -1605,8 +1678,14 @@ public enum TriggerMovementKind { NpcWalk, PartyWalk, RideEventObject }
 /// the world's update owner advances one step per due tick until arrival.</summary>
 public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, int ObjectId, int TargetX, int TargetY, int NextAddress,
     int Speed = 3, bool UseFrameParity = false, TriggerMovementKind Kind = TriggerMovementKind.NpcWalk);
-/// <summary>The parked 0x0005 redraw (delay in milliseconds) or 0x0073 scene fade (mode word).</summary>
-public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter);
+/// <summary>The parked presentation transition (0x0005 redraw, 0x0037 playRng, 0x0050/0x0051/0x0073/0x0080/0x008C/0x0093/0x009B fades,
+/// 0x004D waitForAnyKey, 0x0085 delay, or 0x0092 showMagicCastAnimation), optionally carrying a unified explicit-time
+/// ScreenTransitionSpec, RngPlaybackSpec, or BattleMagicCastSegmentSpec.</summary>
+public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter,
+    ScreenTransitionSpec? ScreenTransition = null, RngPlaybackSpec? RngPlayback = null, bool RestoreRngBackup = false,
+    BattleMagicCastSegmentSpec? MagicCastSegment = null);
+/// <summary>The parked 0x00A0 quitGame ending sequence (WIN95 PAL_EndingScreen, excluding PAL_AdditionalCredits).</summary>
+public sealed record TriggerEndingRequest(Guid Id, TriggerPosition Position, EndingSequenceSession Session);
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
 /// row (StoreId = lprgStore index), otherwise PAL_SellMenu over the player's bag (StoreId 0).</summary>
 public sealed record TriggerShopRequest(Guid Id, TriggerPosition Position, bool IsBuy, int StoreId);

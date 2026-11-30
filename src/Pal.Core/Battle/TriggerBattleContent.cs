@@ -74,6 +74,14 @@ public sealed class TriggerBattleContent
     /// <summary>Explicit shared-wallet seed (battle-data.json $.cash); null keeps the legacy
     /// no-cash-owner capability rejection (#131's checked immutable initial value).</summary>
     public uint? InitialCash { get; }
+    /// <summary>Projected DATA.MKF chunk 4 MAGIC visual + numeric records (optional battle-data.json $.magics).</summary>
+    public IReadOnlyList<BattleMagicRecord> Magics { get; }
+
+    /// <summary>Creates a mutable BattleMagicTable seeded from <see cref="Magics"/>.</summary>
+    public BattleMagicTable CreateMagicTable() => new(Magics.Select(m => new BattleMagicRecord(
+        m.MagicNumber, m.BaseDamage, m.Elemental, m.CostMp, m.SoundId,
+        m.Effect, m.Type, m.XOffset, m.YOffset, m.LayerOffset, m.SummonEffect,
+        m.Speed, m.KeepEffect, m.FireDelay, m.EffectTimes, m.Shake, m.Wave)));
 
     [JsonIgnore] public BattleRoleSnapshot InitialRole => Single(InitialRoles.Values);
     [JsonIgnore] public ClassicBattlePlayer Player => Single(Players);
@@ -98,7 +106,8 @@ public sealed class TriggerBattleContent
         IReadOnlyList<BattleMagicMenuBinding>? magicMenu = null,
         IReadOnlyList<BattleShopObjectBinding>? shopObjects = null,
         IReadOnlyList<BattleShopStoreBinding>? stores = null,
-        uint? initialCash = null)
+        uint? initialCash = null,
+        IReadOnlyList<BattleMagicRecord>? magics = null)
     {
         ArgumentNullException.ThrowIfNull(roles); ArgumentNullException.ThrowIfNull(players);
         ArgumentNullException.ThrowIfNull(growth); ArgumentNullException.ThrowIfNull(teams);
@@ -138,6 +147,9 @@ public sealed class TriggerBattleContent
         ShopObjects = shop;
         Stores = CopyStores(stores, shop);
         InitialCash = initialCash;
+        Magics = magics is null || magics.Count == 0
+            ? Array.Empty<BattleMagicRecord>()
+            : Array.AsReadOnly(magics.ToArray());
         // rgObject item.wBitmap is one word per object: a use-menu and a shop-object binding of
         // the same object must agree, or the items page and the shop page would draw different
         // chunks for the same object (itemmenu.c/uigame.c read the single wBitmap word).

@@ -140,7 +140,7 @@ public static class PlayerSaveWorldRestorePlan
             world.SetObjectScript(row.ObjectId, row.Entry, row.SlotIndex);
 
         world.Battlefield = saved.Battlefield;
-        world.BattleMusic = saved.BattleMusic;
+        world.Audio.RestoreFromSave(saved.Music, saved.BattleMusic);
         world.CollectValue = saved.CollectValue;
         world.ScreenWave = saved.ScreenWave;
         world.ScreenWaveProgression = 0; // sWaveProgression is transient and always zeroed on load.

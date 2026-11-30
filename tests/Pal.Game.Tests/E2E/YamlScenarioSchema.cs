@@ -103,7 +103,10 @@ public sealed class YamlScenarioStep
 {
     /// <summary>
     /// Supported actions: wait, key_tap, key_hold, advance_dialogue,
-    /// battle_attack_rounds, assert, capture, probe_dump.
+    /// battle_attack_rounds, assert, capture, probe_dump,
+    /// set_wave, set_shake, set_night_palette, apply_color_fade,
+    /// backup_screen, restore_screen, set_fade_step,
+    /// audio_play_bgm, audio_play_sfx, audio_stop_bgm.
     /// </summary>
     public string Action { get; set; } = "";
     public string? Name { get; set; }
@@ -117,4 +120,32 @@ public sealed class YamlScenarioStep
     public int MaxRounds { get; set; } = 200;
     public int SettleFrames { get; set; } = 2;
     public double? TolerancePercent { get; set; }
+    public int Level { get; set; } = 0;
+    public int Progression { get; set; } = 0;
+    public int OffsetY { get; set; } = 0;
+    public bool Night { get; set; } = false;
+    public int ColorIndex { get; set; } = 0;
+    public int Step { get; set; } = -1;
+    public int BgmId { get; set; } = 0;
+    public int SfxId { get; set; } = 0;
+    public bool Loop { get; set; } = true;
+    public double FadeSeconds { get; set; } = 0.0;
+    // M9-B (#316) cutscene / ending / battle spell VFX step parameters:
+    public int RngId { get; set; } = 0;
+    public int StartFrame { get; set; } = 0;
+    public int EndFrame { get; set; } = 4;
+    public int SpeedFps { get; set; } = 16;
+    public int StepMs { get; set; } = 250;
+    public int EffectId { get; set; } = 0;
+    public int SummonChunk { get; set; } = 0;
+    public string? MagicType { get; set; }
+    public bool CasterIsPlayer { get; set; } = true;
+    public int TargetSlot { get; set; } = 0;
+    public int Shake { get; set; } = 0;
+    public int Wave { get; set; } = 0;
+    public bool KeepEffect { get; set; } = false;
+    public int LayerOffset { get; set; } = 0;
+    public string? FireEffectUri { get; set; }
+    public string? SummonSpriteUri { get; set; }
+    public string? EffectSpriteUri { get; set; }
 }

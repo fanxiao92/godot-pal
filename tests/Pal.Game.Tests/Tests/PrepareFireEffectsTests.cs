@@ -81,8 +81,8 @@ public class PrepareFireEffectsTests
             AssertThat(sprite.Source["encoding"].AsString()).IsEqual("Windows YJ2");
             AssertThat(sprite.Source["frameLayout"].AsString()).IsEqual(FrameLayout);
             // The published texture carries the package PNG's literal colorized pixels.
-            using (var pixels = sprite.Frames.Single(frame => frame.Index == 0).Texture.GetImage())
             {
+                var pixels = sprite.Frames.Single(frame => frame.Index == 0).Texture.GetImage();
                 var pixel = pixels.GetPixel(0, 0);
                 AssertThat((pixel.R8, pixel.G8, pixel.B8, pixel.A8)).IsEqual((160, 80, 40, 255));
             }
@@ -95,7 +95,7 @@ public class PrepareFireEffectsTests
                 AssertThat(frame.SourceOffset).IsEqual(4);
                 AssertThat(frame.Indices.SequenceEqual(new byte[] { 11, 0 })).IsTrue();
                 AssertThat(frame.Alpha.SequenceEqual(new byte[] { 255, 0 })).IsTrue();
-                using var image = frame.Texture.GetImage();
+                var image = frame.Texture.GetImage();
                 var corner = image.GetPixel(0, 0);
                 AssertThat((corner.R8, corner.G8, corner.B8, corner.A8)).IsEqual((163, 80, 43, 255));
             }
@@ -247,7 +247,7 @@ public class PrepareFireEffectsTests
     // declared pixels), never by loading the published target resources.
     private static Texture2D ExpectedTexture(string uri, int width, int height, (int R, int G, int B, int A) color)
     {
-        using var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(new Color(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f));
         var texture = ImageTexture.CreateFromImage(image);
         texture.TakeOverPath(uri);

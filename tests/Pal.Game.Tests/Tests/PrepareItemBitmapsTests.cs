@@ -74,8 +74,8 @@ public class PrepareItemBitmapsTests
             AssertThat(sprite.Source["encoding"].AsString()).IsEqual(BallEncoding);
             AssertThat(sprite.Source["frameLayout"].AsString()).IsEqual(FrameLayout);
             // The published texture carries the package PNG's literal colorized pixels.
-            using (var pixels = frame.Texture.GetImage())
             {
+                var pixels = frame.Texture.GetImage();
                 var pixel = pixels.GetPixel(0, 0);
                 AssertThat((pixel.R8, pixel.G8, pixel.B8, pixel.A8)).IsEqual((150, 90, 60, 255));
             }
@@ -227,7 +227,7 @@ public class PrepareItemBitmapsTests
     // declared pixels), never by loading the published target resources.
     private static Texture2D ExpectedTexture(string uri, int width, int height, (int R, int G, int B, int A) color)
     {
-        using var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(new Color(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f));
         var texture = ImageTexture.CreateFromImage(image);
         texture.TakeOverPath(uri);

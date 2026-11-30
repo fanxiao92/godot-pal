@@ -52,8 +52,6 @@ public sealed class ModernBattleContentTests
     [InlineData("teams.0.enemies.0.poisons.0", 1)]
     [InlineData("teams.0.enemies.0.turnStartScript", 1)]
     [InlineData("teams.0.enemies.0.readyScript", 1)]
-    [InlineData("teams.0.enemies.0.magicId", 1)]
-    [InlineData("teams.0.enemies.0.magicId", 65535)]
     [InlineData("teams.0.enemies.0.dualMove", 1)]
     [InlineData("teams.0.enemies.0.attackEquivItem", 1)]
     [InlineData("teams.0.enemies.0.attackEquivItemRate", 1)]
@@ -164,7 +162,7 @@ public sealed class ModernBattleContentTests
     }
 
     [Theory]
-    [InlineData("cooperativeMagic", 351, false)]
+    [InlineData("cooperativeMagic", 351, true)]
     [InlineData("battleSprite", 6, false)]
     [InlineData("attackAll", 0, true)]
     [InlineData("cooperativeMagic", 0, true)]
@@ -1002,7 +1000,6 @@ public sealed class ModernBattleContentTests
     [InlineData("teams.0.enemies.0.turnStartScript")]
     [InlineData("teams.0.enemies.0.readyScript")]
     [InlineData("teams.0.enemies.0.battleEndScript")]
-    [InlineData("teams.0.enemies.0.magicId")]
     [InlineData("teams.0.enemies.0.dualMove")]
     [InlineData("teams.0.enemies.0.attackEquivItem")]
     [InlineData("teams.0.enemies.0.attackEquivItemRate")]

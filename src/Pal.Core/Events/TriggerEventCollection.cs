@@ -952,7 +952,62 @@ public sealed class TriggerEventCollection
                 case "enemyEscape":
                 case "enableAutoBattle":
                 case "restoreScreen":
+                case "useDayPalette":
+                case "useNightPalette":
+                case "backupScreen":
+                case "showEndingAnimation":
+                case "quitGame":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    break;
+                case "setPlayingRng":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "rngId");
+                    break;
+                case "playRng":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Frame = EventJson.Word(node, "startFrame");
+                    command.Frames = EventJson.Word(node, "endFrame");
+                    command.Speed = EventJson.Word(node, "speed");
+                    break;
+                case "showFbp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.FadeSpeed = EventJson.Word(node, "fade");
+                    break;
+                case "scrollFbp":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.Speed = EventJson.Word(node, "speed");
+                    break;
+                case "showFbpWithEffectSprite":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "fbpId");
+                    command.ObjectId = EventJson.Word(node, "effectSprite");
+                    command.FadeSpeed = EventJson.Word(node, "fade");
+                    break;
+                case "shakeScreen":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Frames = EventJson.Word(node, "times");
+                    command.Value = EventJson.Word(node, "level");
+                    break;
+                case "waveScreen":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "level");
+                    command.Amount = EventJson.Number(node, "progression");
+                    break;
+                case "toggleDayNightPalette":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "paletteOnly");
+                    break;
+                case "setPalette":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "paletteId");
+                    break;
+                case "colorFade":
+                    command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);
+                    command.Value = EventJson.Word(node, "color");
+                    command.FadeOutDelay = EventJson.Word(node, "delay");
+                    command.Scope = EventJson.Word(node, "fromColor");
                     break;
                 case "enemyHpAboveJump":
                     command.ContentReferences = TriggerNamedContentProfile.Validate(node, op, opcode);

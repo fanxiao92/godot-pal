@@ -62,6 +62,7 @@ public sealed partial class ClassicBattleSession
         {
             experienceGained += enemies[slot].Experience;
             cashGained += enemies[slot].Cash;
+            EmitBattleSfx(BattleSfxKind.EnemyDeath, enemies[slot].DeathSound, targetIndex: slot);
         }
     }
 
@@ -96,6 +97,7 @@ public sealed partial class ClassicBattleSession
     public bool TryPlayerScriptFlee()
     {
         if (isBossBattle) return false;
+        EmitBattleSfx(BattleSfxKind.PlayerEscape, BattleSfxIds.Escape, actorIndex: movingPlayerIndex);
         Finish(ClassicBattlePhase.Escaped);
         Publish();
         return true;
@@ -277,6 +279,7 @@ public sealed partial class ClassicBattleSession
                     ? runEnemyPoisonScript(enemyScript, scriptCaller)
                     : enemyScript;
                 enemyPoisons[slot][j] = new PoisonSlot(poisonId, returnedEntry);
+                EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: slot);
                 return;
             }
         }
@@ -341,7 +344,290 @@ public sealed partial class ClassicBattleSession
         int baseAttack = movingPlayerIndex >= 0 && movingPlayerIndex < basePlayers.Length
             ? basePlayers[movingPlayerIndex].Attack : 0;
         int w = unchecked((ushort)(damageUnits * 5 + baseAttack * random.NextInclusive(0, 3)));
+        EmitBattleSfx(BattleSfxKind.GatherPower, BattleSfxIds.GatherPower, actorIndex: movingPlayerIndex, targetIndex: callerSlot);
         return SimulateMagic(callerSlot, magicObjectId, w, objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    /// <summary>Number of PAL_BattleUpdateFighters() boundaries completed (e.g. via 0x0092 ack).</summary>
+    public int FightersUpdateCount { get; private set; }
+
+    /// <summary>Records completion of a PAL_BattleUpdateFighters() step boundary.</summary>
+    public void MarkFightersUpdated() => FightersUpdateCount++;
+
+    /// <summary>
+    /// Validates 0x0092 playerOperand (0 = skip pre-magic, 1..PartyCount = 1-based party slot),
+    /// triggers WIN95 frame-0 rgwMagicSound when applicable, and returns the structured segment spec.
+    /// </summary>
+    public BattleMagicCastSegmentSpec BeginMagicCastAnimation(int playerOperand)
+    {
+        int? partyIndex = null;
+        int? roleId = null;
+        int preMagicSound = 0;
+        bool includePreMagic = playerOperand != 0;
+
+        if (includePreMagic)
+        {
+            int idx = playerOperand - 1;
+            if (idx < 0 || idx >= players.Length)
+                throw new InvalidDataException($"0x0092 showMagicCastAnimation: 1-based party slot {playerOperand} is outside active party size {players.Length}.");
+            partyIndex = idx;
+            roleId = players[idx].RoleId;
+            preMagicSound = players[idx].MagicSound;
+            NotifyPlayerMagicCast(idx);
+        }
+
+        return new BattleMagicCastSegmentSpec(
+            PartyIndex: partyIndex,
+            RoleId: roleId,
+            IncludePreMagicAnim: includePreMagic,
+            PreMagicFrames: includePreMagic ? BattleMagicCastSegmentSpec.CanonicalPreMagicFrames : 0,
+            PreMagicSoundId: preMagicSound,
+            PostPreMagicPlayerFrame: includePreMagic ? BattleMagicCastSegmentSpec.CanonicalPostPreMagicFrame : -1,
+            PartyColorShiftSteps: BattleMagicCastSegmentSpec.CanonicalColorShiftSteps,
+            RequiresBackupScreen: true,
+            RequiresUpdateFighters: true,
+            FadeOuterPasses: BattleSpellFrameClock.BattleFadeOuterPasses,
+            FadeInterleavePhases: BattleSpellFrameClock.BattleFadeInterleavePhases,
+            FadeStepMs: BattleSpellFrameClock.BattleFadeStepMs);
+    }
+
+    /// <summary>Projects full MAGIC visual metadata (including wType==9 summon chained reverse lookup).</summary>
+    public BattleMagicVisualSpec? ProjectMagicVisual(
+        int magicObjectId,
+        RuntimeObjectUnionTable objectTable,
+        BattleMagicTable magicTable) =>
+        BattleMagicVisualProjector.Project(magicObjectId, objectTable, magicTable);
+
+    /// <summary>Projects full MAGIC visual metadata using tables previously passed to <see cref="BindMagicContext"/>.</summary>
+    public BattleMagicVisualSpec? ProjectBoundMagicVisual(int magicObjectId) =>
+        boundObjectTable is not null && boundMagicTable is not null
+            ? ProjectMagicVisual(magicObjectId, boundObjectTable, boundMagicTable)
+            : null;
+
+    /// <summary>fight.c:3856-4050 kBattleActionCoopMagic: settles cooperative magic HP cost (floor 1),
+    /// combined party strength ((Attack + MagicPower) / 4), and single/all enemy magic damage.</summary>
+    public BattleCooperativeMagicResult ExecuteCooperativeMagic(
+        int casterPartyIndex,
+        int targetSlot = -1,
+        RuntimeObjectUnionTable? objectTable = null,
+        BattleMagicTable? magicTable = null,
+        IReadOnlyList<int>? battlefieldMagicEffects = null)
+    {
+        if (casterPartyIndex < 0 || casterPartyIndex >= players.Length)
+            throw new ArgumentOutOfRangeException(nameof(casterPartyIndex));
+
+        int magicObjectId = cooperativeMagic[casterPartyIndex];
+        if (magicObjectId == 0)
+            throw new InvalidOperationException($"Party index {casterPartyIndex} has no cooperative magic configured.");
+
+        var effectiveObjectTable = objectTable ?? boundObjectTable;
+        var effectiveMagicTable = magicTable ?? boundMagicTable;
+        var effectiveBattlefield = battlefieldMagicEffects ?? boundBattlefieldMagicEffects;
+
+        MagicObjectInfo? magicObj = effectiveObjectTable?.GetMagic(magicObjectId);
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
+        BattleMagicRecord? magicRec = effectiveMagicTable is not null && effectiveMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
+
+        NotifyCooperativeMagic(casterPartyIndex, magicRec?.SoundId ?? 0);
+
+        // Living responsive contributors (PAL_CLASSIC: caster + all alive non-disabled party members).
+        var contributors = new List<int>();
+        for (int i = 0; i < players.Length; i++)
+        {
+            if (playerHp[i] <= 0) continue;
+            if (i != casterPartyIndex && Unresponsive(i)) continue;
+            contributors.Add(i);
+        }
+
+        int hpCost = magicRec?.CostMp ?? 0;
+        int combinedStr = 0;
+        foreach (int idx in contributors)
+        {
+            int nextHp = playerHp[idx] - hpCost;
+            playerHp[idx] = nextHp <= 0 ? 1 : nextHp;
+            combinedStr += EffectivePanel(players[idx].Attack, boostAttack[idx]);
+            combinedStr += EffectivePanel(players[idx].MagicPower, boostMagicPower[idx]);
+        }
+        int str = combinedStr / 4;
+
+        bool hitAll = targetSlot == AllTargets
+            || magicObj?.IsApplyToAll == true
+            || (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal);
+
+        int resolvedTarget = hitAll ? AllTargets : targetSlot;
+        if (!hitAll && (resolvedTarget < 0 || resolvedTarget >= enemyCount || !IsValidEnemySlot(resolvedTarget) || enemyHp[resolvedTarget] == 0))
+        {
+            resolvedTarget = -1;
+            for (int i = 0; i < enemyCount; i++)
+                if (IsValidEnemySlot(i) && enemyHp[i] > 0) { resolvedTarget = i; break; }
+        }
+
+        var damageBySlot = new Dictionary<int, int>();
+        var actionRecords = new List<ClassicBattleAction>();
+        if (hitAll)
+        {
+            for (int i = 0; i < enemyCount; i++)
+            {
+                if (!IsValidEnemySlot(i) || enemyHp[i] == 0) continue;
+                int dmg = Math.Max(1, CalcMagicDamageAgainstEnemy(i, str, magicRec, effectiveBattlefield));
+                ApplyEnemyDamage(i, dmg);
+                damageBySlot[i] = dmg;
+                actionRecords.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[i].Id, dmg, false, false)
+                { ActorIndex = casterPartyIndex, TargetIndex = i, AttackAll = true, MagicObjectId = magicObjectId });
+            }
+        }
+        else if (resolvedTarget >= 0 && IsValidEnemySlot(resolvedTarget) && enemyHp[resolvedTarget] > 0)
+        {
+            int dmg = Math.Max(1, CalcMagicDamageAgainstEnemy(resolvedTarget, str, magicRec, effectiveBattlefield));
+            ApplyEnemyDamage(resolvedTarget, dmg);
+            damageBySlot[resolvedTarget] = dmg;
+            actionRecords.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[resolvedTarget].Id, dmg, false, false)
+            { ActorIndex = casterPartyIndex, TargetIndex = resolvedTarget, MagicObjectId = magicObjectId });
+        }
+
+        lastCooperativeMagic = new BattleCooperativeMagicResult(
+            casterPartyIndex, magicObjectId, resolvedTarget, Array.AsReadOnly(contributors.ToArray()), damageBySlot);
+        if (actionRecords.Count > 0)
+        {
+            Current = Current with
+            {
+                LastAction = actionRecords[^1],
+                LastActionTargets = Array.AsReadOnly(actionRecords.ToArray())
+            };
+        }
+        Publish();
+        return lastCooperativeMagic;
+    }
+
+    /// <summary>fight.c:4656-4855 PAL_BattleEnemyPerformAction enemy magic branch.
+    /// Returns true if the enemy performed a magic action (or 0xFFFF no-op sentinel), false to fall through to physical attack.</summary>
+    private bool TryPerformEnemyMagic(int enemySlot)
+    {
+        int magicObjectId = enemyMagicIds[enemySlot];
+        int magicRate = enemyMagicRates[enemySlot];
+        if (magicObjectId == 0 || magicRate <= 0 || enemyStatuses[enemySlot][StatusSilence] != 0)
+            return false;
+
+        if (random.NextInclusive(0, 9) >= magicRate)
+            return false;
+
+        // fight.c:4663: wMagic == 0xFFFF -> do nothing (skips physical attack).
+        if (magicObjectId == 0xFFFF)
+            return true;
+
+        if (boundMagicTable is null)
+            return false;
+
+        MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
+        if (!boundMagicTable.TryGet(magicNumber, out var magicRec) || magicRec is null)
+            return false;
+
+        var enemy = enemies[enemySlot];
+        int str = Math.Max(0, enemy.MagicStrength + (enemy.Level + 6) * 6);
+        NotifyEnemyMagicCast(enemySlot, magicRec.SoundId);
+
+        bool hitAll = (BattleMagicType)magicRec.Type != BattleMagicType.Normal || magicObj?.IsApplyToAll == true;
+        int singleTarget = -1;
+        if (!hitAll)
+        {
+            do { singleTarget = random.NextInclusive(0, players.Length - 1); } while (playerHp[singleTarget] == 0);
+        }
+
+        var autoDefend = new bool[players.Length];
+        if (hitAll)
+        {
+            for (int i = 0; i < players.Length; i++)
+            {
+                if (playerHp[i] > 0 && !Unresponsive(i) && random.NextInclusive(0, 2) == 0)
+                    autoDefend[i] = true;
+            }
+        }
+        else if (!Unresponsive(singleTarget) && random.NextInclusive(0, 2) == 0)
+        {
+            autoDefend[singleTarget] = true;
+        }
+
+        var records = new List<ClassicBattleAction>();
+        if ((short)magicRec.BaseDamage > 0)
+        {
+            int start = hitAll ? 0 : singleTarget;
+            int end = hitAll ? players.Length : singleTarget + 1;
+            for (int i = start; i < end; i++)
+            {
+                if (playerHp[i] == 0) continue;
+                var player = players[i];
+                int def = EffectivePanel(player.Defense, boostDefense[i]);
+                // fight.c:4792-4799: player resistances are 100 + resistance, multiplier = 20.
+                int sDamage = CalcMagicDamage(str, def, [100, 100, 100, 100, 100], 100, 20, magicRec, boundBattlefieldMagicEffects);
+                int divisor = ((defending[i] ? 2 : 1) * (playerStatuses[i][StatusProtect] > 0 ? 2 : 1)) + (autoDefend[i] ? 1 : 0);
+                if (divisor > 0) sDamage /= divisor;
+                int damage = Math.Clamp(sDamage, 0, playerHp[i]);
+                int prevHp = playerHp[i];
+                playerHp[i] -= damage;
+                if (prevHp > 0 && playerHp[i] == 0)
+                    EmitBattleSfx(BattleSfxKind.PlayerDeath, player.DeathSound, actorIndex: enemySlot, targetIndex: i);
+                records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, player.RoleId, damage, false, autoDefend[i])
+                { ActorIndex = enemySlot, TargetIndex = i, AttackAll = hitAll, MagicObjectId = magicObjectId });
+            }
+        }
+
+        if (records.Count > 0)
+        {
+            Current = Current with
+            {
+                LastAction = records[^1],
+                LastActionTargets = Array.AsReadOnly(records.ToArray())
+            };
+        }
+        return true;
+    }
+
+    private int CalcMagicDamageAgainstEnemy(int slot, int magicStrength, BattleMagicRecord? magicRec,
+        IReadOnlyList<int>? battlefieldMagicEffects)
+    {
+        var enemy = enemies[slot];
+        int def = enemy.Defense + (enemy.Level + 6) * 4;
+        if (def < 0) def = 0;
+        return CalcMagicDamage(magicStrength, def, enemy.ElementalResistance, enemy.PoisonResistance, 1, magicRec, battlefieldMagicEffects);
+    }
+
+    private int CalcMagicDamage(
+        int magicStrength,
+        int defense,
+        IReadOnlyList<int> elementalResistance,
+        int poisonResistance,
+        int resistanceMultiplier,
+        BattleMagicRecord? magicRec,
+        IReadOnlyList<int>? battlefieldMagicEffects)
+    {
+        int str = unchecked((ushort)(magicStrength * random.NextInclusive(10f, 11f)));
+        str /= 10;
+        short sDamage = BaseDamage(str, defense);
+        sDamage = (short)(sDamage / 4);
+        sDamage = unchecked((short)(sDamage + (magicRec?.BaseDamage ?? 0)));
+
+        int elem = magicRec?.Elemental ?? 0;
+        if (elem != 0)
+        {
+            if (elem > 5)
+            {
+                sDamage = (short)(sDamage * (10 - ((float)poisonResistance / resistanceMultiplier)));
+            }
+            else
+            {
+                int elemRes = elem - 1 < elementalResistance.Count ? elementalResistance[elem - 1] : 0;
+                sDamage = (short)(sDamage * (10 - ((float)elemRes / resistanceMultiplier)));
+            }
+            sDamage = (short)(sDamage / 5);
+            if (elem <= 5)
+            {
+                int bfEffect = battlefieldMagicEffects is not null && elem - 1 < battlefieldMagicEffects.Count
+                    ? battlefieldMagicEffects[elem - 1] : 0;
+                sDamage = (short)(sDamage * (10 + bfEffect) / 10);
+            }
+        }
+        return sDamage < 0 ? 0 : sDamage;
     }
 
     /// <summary>script.c 0x0042 / fight.c 5301 PAL_BattleSimulateMagic.</summary>
@@ -350,8 +636,10 @@ public sealed partial class ClassicBattleSession
         IReadOnlyList<int>? battlefieldMagicEffects = null)
     {
         MagicObjectInfo? magicObj = objectTable?.GetMagic(magicObjectId);
-        int magicNumber = magicObj?.MagicId ?? 0;
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
         BattleMagicRecord? magicRec = magicTable is not null && magicTable.TryGet(magicNumber, out var rec) ? rec : null;
+        if (magicRec is { SoundId: not 0 })
+            EmitBattleSfx(BattleSfxKind.MagicEffect, magicRec.SoundId, targetIndex: targetSlot);
 
         if (magicObj?.IsApplyToAll == true)
         {
@@ -456,6 +744,7 @@ public sealed partial class ClassicBattleSession
     /// <summary>script.c 0x0069 / battle.c 1376 PAL_BattleEnemyEscape: terminates battle with result 0.</summary>
     public void EnemyEscape()
     {
+        EmitBattleSfx(BattleSfxKind.EnemyEscape, BattleSfxIds.Escape);
         scriptBattleResult = 0;
         Finish(ClassicBattlePhase.Won);
         Publish();
@@ -557,6 +846,7 @@ public sealed partial class ClassicBattleSession
                 needed--;
             }
         }
+        EmitBattleSfx(BattleSfxKind.EnemySummon, BattleSfxIds.EnemySummon, actorIndex: callerSlot);
         Publish();
         return true;
     }
@@ -571,6 +861,7 @@ public sealed partial class ClassicBattleSession
         ClassicBattleEnemy template = ResolveEnemyTemplate(objectId, callerSlot, objectTable, enemyTemplates);
         InitEnemySlot(callerSlot, template);
         enemyHp[callerSlot] = preservedHp;
+        EmitBattleSfx(BattleSfxKind.EnemyTransform, BattleSfxIds.EnemyTransform, actorIndex: callerSlot);
         Publish();
         return true;
     }

@@ -45,7 +45,7 @@ internal sealed class StaticSceneFixture : IDisposable
     private static PalFrame Frame(int index, int width, int height, Color color,
         bool coverHoles = false, bool topHole = false, bool leaderHole = false)
     {
-        using var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(color);
         if (coverHoles)
             for (int y = 10; y < 16; y++) for (int x = 13; x < 18; x++) image.SetPixel(x, y, Colors.Transparent);

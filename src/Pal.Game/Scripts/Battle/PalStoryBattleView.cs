@@ -4,13 +4,27 @@ using System.IO;
 using System.Linq;
 using Godot;
 using Pal.Core;
-using Pal.Game.Profiles;
-using Pal.Game.Resources;
+using Pal.Core.Audio;
 using Pal.Core.Battle;
+using Pal.Game.Profiles;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
 public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement }
+
+public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect }
+
+/// <summary>One Y-sorted battle sprite entry emitted in DrawSnapshot (battle.c:434-501).</summary>
+public readonly record struct StoryBattleSpriteDrawEntry(
+    StoryBattleSpriteKind Kind,
+    int SlotOrIndex,
+    int Frame,
+    Vector2 Position,
+    short LayerOffset,
+    int SortY,
+    int ColorShift);
 
 /// <summary>Indexed native art and authored WORD labels. Main alone advances combat and presentation.</summary>
 public partial class PalStoryBattleView : Node2D
@@ -21,6 +35,10 @@ public partial class PalStoryBattleView : Node2D
     public const int ExpWord = 60006, CashWord = 60007, LevelUpWord = 60008, LearnedMagicWord = 60009;
     // #51 failed escape label (fight.c 4168 BATTLE_LABEL_ESCAPEFAIL); authored WORD, not retail SDL id 31.
     public const int EscapeFailWord = 60010;
+
+    private const int LogicalWidth = PalOffscreenCompositor.LogicalWidth;
+    private const int LogicalHeight = PalOffscreenCompositor.LogicalHeight;
+
     private CheckedStoryProfile story = null!;
     private CheckedBattleVisualProfile visual = null!;
     private CheckedBattleVisualTeam team = null!;
@@ -30,20 +48,76 @@ public partial class PalStoryBattleView : Node2D
     public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + numbers.Count;
     private readonly Dictionary<(bool Player, int Slot, int Frame, int Shift), ImageTexture> frames = new();
     private ImageTexture background = null!;
+
+    // Route C 8-bit indexed LUT & offscreen wave/shake/fade compositor (#309/#315).
+    private PalOffscreenCompositor? compositor;
+    private bool ownsCompositor;
+    private AudioStateMachine? audioStateMachine;
+    private byte[] battleBackgroundIndices = [];
+    private byte[] battleBackgroundAlpha = [];
+    private ImageTexture? indexedBackground;
+    private readonly Dictionary<(int Member, int Frame), ImageTexture> indexedPlayerFrames = new();
+    private readonly Dictionary<(int Slot, int Frame), ImageTexture> indexedEnemyFrames = new();
+    private readonly Dictionary<(int Member, int Frame), ImageTexture> indexedAttackEffects = new();
+    private readonly Dictionary<(int Member, int Frame), ImageTexture> indexedPreMagicEffects = new();
+    private readonly Dictionary<(int EffectId, int Frame), ImageTexture> indexedFireEffects = new();
+    private readonly Dictionary<int, PalSprite> runtimeFireSprites = new();
+    private readonly Dictionary<(int ChunkIndex, int Frame), ImageTexture> indexedSummonFrames = new();
+    private readonly List<int> dispatchedSfxIds = new();
+
     private ClassicBattleView combat = null!;
     private StoryBattlePresentation mode;
     private int highlightedSlot;
     private StoryPlayerAttackSnapshot? playerPresentation;
     private StoryPlayerFleeSnapshot? fleePresentation;
     private IReadOnlyList<StoryPlayerFleeSnapshot>? escapePresentation;
+    private StoryBattleSpellSnapshot? spellPresentation;
+    private StoryBattleCastSegmentSnapshot? castSegmentPresentation;
+    private int activeBaseScreenWave;
+    private int activeWavePhase;
     private int[] idleFrames = [];
     private int[] idleCounters = [];
     private readonly Dictionary<(int Member, int Frame), ImageTexture> effects = new();
     private readonly Dictionary<(StoryNumberColor Color, int Digit), ImageTexture> numbers = new();
+
+    public PalOffscreenCompositor? Compositor => compositor;
+    public event Action<int>? SfxRequested;
+    public int PersistentBackgroundBakeCount { get; private set; }
+    public ReadOnlySpan<byte> PersistentBackgroundIndices => battleBackgroundIndices;
+    public IReadOnlyList<int> DispatchedSfxIds => dispatchedSfxIds;
     public StoryEnemyAttackSnapshot? EnemyPresentation { get; private set; }
     public int DisplayedPlayerHp => DrawSnapshot.DisplayedPlayerHp;
     public int DisplayedEnemyHp => DrawSnapshot.DisplayedEnemyHp;
     public bool ResultVisible => DrawSnapshot.ResultVisible;
+
+    public void AttachCompositor(PalOffscreenCompositor externalCompositor)
+    {
+        ArgumentNullException.ThrowIfNull(externalCompositor);
+        compositor = externalCompositor;
+        ownsCompositor = false;
+    }
+
+    public void AttachAudio(AudioStateMachine? audio)
+    {
+        audioStateMachine = audio;
+    }
+
+    /// <summary>Registers a FIRE.MKF native PalSprite for Route C rendering and persistent background baking.</summary>
+    public void RegisterFireEffectSprite(int effectId, PalSprite sprite)
+    {
+        ArgumentNullException.ThrowIfNull(sprite);
+        runtimeFireSprites[effectId] = sprite;
+        foreach (var frame in sprite.Frames)
+            indexedFireEffects[(effectId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+    }
+
+    /// <summary>Registers an F.MKF summon PalSprite (chunkIndex = wSummonEffect + 10) for Route C rendering.</summary>
+    public void RegisterSummonSprite(int chunkIndex, PalSprite sprite)
+    {
+        ArgumentNullException.ThrowIfNull(sprite);
+        foreach (var frame in sprite.Frames)
+            indexedSummonFrames[(chunkIndex, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+    }
 
     internal static void ValidateUi(CheckedStoryProfile story)
     {
@@ -56,10 +130,12 @@ public partial class PalStoryBattleView : Node2D
         }
         ValidateText(story.Font, "0123456789:/ ");
     }
+
     private static void ValidateText(PalDialogueFont font, string text)
     {
         foreach (var rune in text.EnumerateRunes()) if (rune.Value != ' ') _ = font.GetGlyph(rune.Value).IsSet(0, 0);
     }
+
     public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
     {
         this.story = story; this.visual = visual; team = visual.Teams[enemyTeamId];
@@ -97,8 +173,63 @@ public partial class PalStoryBattleView : Node2D
                 var frame = group[digit];
                 numbers.Add((color, digit), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
             }
+
+        InitializeRouteCResources();
         ZIndex = 100; TextureFilter = TextureFilterEnum.Nearest;
     }
+
+    private void InitializeRouteCResources()
+    {
+        battleBackgroundIndices = team.Background.PaletteIndices.ToArray();
+        battleBackgroundAlpha = team.Background.Alpha.ToArray();
+        PersistentBackgroundBakeCount = 0;
+        indexedBackground = PalIndexedTextureFactory.CreateRg8FromIndices(team.Background.Width, team.Background.Height, battleBackgroundIndices, battleBackgroundAlpha);
+
+        for (int member = 0; member < visual.Players.Count; member++)
+        {
+            foreach (var frame in visual.Players[member].PlayerSprite.Frames)
+                indexedPlayerFrames[(member, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            for (int i = 0; i < visual.Players[member].AttackEffectFrames.Count; i++)
+            {
+                var frame = visual.Players[member].AttackEffectFrames[i];
+                indexedAttackEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            }
+            var preFrames = visual.Players[member].ResolvedPreMagicEffectFrames;
+            for (int i = 0; i < preFrames.Count; i++)
+            {
+                var frame = preFrames[i];
+                indexedPreMagicEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            }
+        }
+
+        for (int slot = 0; slot < team.EnemySlots.Count; slot++)
+        {
+            if (team.EnemySlots[slot].IsEmpty) continue;
+            foreach (var frame in team.EnemySlots[slot].EnemySprite!.Frames)
+                indexedEnemyFrames[(slot, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+        }
+
+        foreach (var kv in visual.FireEffectSprites)
+            foreach (var frame in kv.Value.Frames)
+                indexedFireEffects[(kv.Key, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+
+        foreach (var kv in visual.SummonSprites)
+            foreach (var frame in kv.Value.Frames)
+                indexedSummonFrames[(kv.Key, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+
+        if (compositor is null)
+        {
+            compositor = new PalOffscreenCompositor
+            {
+                ZIndex = -1,
+                ZAsRelative = true,
+            };
+            ownsCompositor = true;
+            AddChild(compositor);
+        }
+        compositor.Palette.SetPalette(story.Palette.ToArray());
+    }
+
     private ImageTexture Texture(int width, int height, byte[] indices, byte[] alpha, int shift = 0, int? enemySlot = null)
     {
         var bytes = new byte[indices.Length * 4];
@@ -108,17 +239,22 @@ public partial class PalStoryBattleView : Node2D
             bytes[i * 4] = (byte)Mathf.RoundToInt(c.R * 255); bytes[i * 4 + 1] = (byte)Mathf.RoundToInt(c.G * 255);
             bytes[i * 4 + 2] = (byte)Mathf.RoundToInt(c.B * 255); bytes[i * 4 + 3] = alpha[i];
         }
-        using var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, bytes);
+        var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, bytes);
         var result = ImageTexture.CreateFromImage(image);
         owned.Add(result);
         TextureOwned?.Invoke(enemySlot, result);
         return result;
     }
+
     public void Present(ClassicBattleView combat, StoryBattlePresentation mode, IReadOnlyList<StoryEnemyIdleState> enemyIdle,
         StoryEnemyAttackSnapshot? enemyPresentation = null, StoryPlayerAttackSnapshot? playerPresentation = null,
         IReadOnlyList<StoryNumberDigit>? numberDigits = null, int? feedbackWord = null, int highlightedEnemySlot = 0,
         string? settlementLine = null, StoryPlayerFleeSnapshot? fleePresentation = null,
-        IReadOnlyList<StoryPlayerFleeSnapshot>? escapePresentation = null)
+        IReadOnlyList<StoryPlayerFleeSnapshot>? escapePresentation = null,
+        StoryBattleSpellSnapshot? spellPresentation = null,
+        StoryBattleCastSegmentSnapshot? castSegmentPresentation = null,
+        int baseScreenWave = 0,
+        int wavePhase = 0)
     {
         this.combat = combat; this.mode = mode;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
@@ -127,10 +263,68 @@ public partial class PalStoryBattleView : Node2D
         EnemyPresentation = enemyPresentation; this.playerPresentation = playerPresentation;
         this.fleePresentation = fleePresentation;
         this.escapePresentation = escapePresentation;
+        this.spellPresentation = spellPresentation;
+        this.castSegmentPresentation = castSegmentPresentation;
+        activeBaseScreenWave = baseScreenWave;
+        activeWavePhase = wavePhase;
         NumberDigits = numberDigits ?? Array.Empty<StoryNumberDigit>();
         FeedbackWord = feedbackWord;
         SettlementLine = settlementLine;
-        BuildDrawSnapshot(); QueueRedraw();
+
+        ApplyPersistentBackgroundBakeIfDue();
+        DispatchTriggeredSfx();
+        BuildDrawSnapshot();
+        SubmitToRouteCCompositor();
+        QueueRedraw();
+    }
+
+    private void ApplyPersistentBackgroundBakeIfDue()
+    {
+        if (spellPresentation is not { ShouldBakePersistentBackground: true } spell) return;
+        int effectiveWave = activeBaseScreenWave + spell.AddedWave;
+        if (effectiveWave >= 9) return;
+        if (!visual.FireEffectSprites.TryGetValue(spell.FireEffectId, out var fireSprite)
+            && !runtimeFireSprites.TryGetValue(spell.FireEffectId, out fireSprite)) return;
+        var frame = fireSprite.Frames.FirstOrDefault(f => f.Index == spell.FireFrameIndex);
+        if (frame is null) return;
+
+        bool bakedAny = false;
+        foreach (var anchor in spell.Anchors)
+        {
+            int dstLeft = (int)MathF.Round(anchor.X) - frame.Width / 2;
+            int dstTop = (int)MathF.Round(anchor.Y) - frame.Height;
+            for (int sy = 0; sy < frame.Height; sy++)
+            {
+                int dy = dstTop + sy;
+                if (dy < 0 || dy >= LogicalHeight) continue;
+                for (int sx = 0; sx < frame.Width; sx++)
+                {
+                    int dx = dstLeft + sx;
+                    if (dx < 0 || dx >= LogicalWidth) continue;
+                    int srcIdx = sy * frame.Width + sx;
+                    if (frame.Alpha[srcIdx] < 128) continue;
+                    int dstIdx = dy * LogicalWidth + dx;
+                    battleBackgroundIndices[dstIdx] = frame.Indices[srcIdx];
+                    battleBackgroundAlpha[dstIdx] = 255;
+                    bakedAny = true;
+                }
+            }
+        }
+
+        if (bakedAny && indexedBackground is not null)
+        {
+            PalIndexedTextureFactory.UpdateRg8FromIndices(indexedBackground, LogicalWidth, LogicalHeight, battleBackgroundIndices, battleBackgroundAlpha);
+            PersistentBackgroundBakeCount++;
+        }
+    }
+
+    private void DispatchTriggeredSfx()
+    {
+        int? sfx = spellPresentation?.TriggeredSoundId ?? castSegmentPresentation?.TriggeredSoundId;
+        if (sfx is not int soundId || soundId == 0) return;
+        dispatchedSfxIds.Add(soundId);
+        audioStateMachine?.PlaySound(soundId, AudioSoundSource.Battle, tag: "battle-spell-vfx");
+        SfxRequested?.Invoke(soundId);
     }
 
     public IReadOnlyList<StoryNumberDigit> NumberDigits { get; private set; } = Array.Empty<StoryNumberDigit>();
@@ -138,6 +332,7 @@ public partial class PalStoryBattleView : Node2D
     /// <summary>The current victory-settlement line (authored WORD labels plus numbers); null outside Settlement.</summary>
     public string? SettlementLine { get; private set; }
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
+
     private void BuildDrawSnapshot()
     {
         // Either side can have multiple actors independently; scalar fields project actor zero.
@@ -156,15 +351,11 @@ public partial class PalStoryBattleView : Node2D
         IReadOnlyList<StoryStruckEnemy>? struckEnemies = null;
         if (fleePresentation is { } fleeing)
         {
-            // fight.c 4153-4171: the failed escaper steps +4/+2 three times, then stands at
-            // frame 1 under the escape-fail label; no strike, effect or result frame shows.
             pf = fleeing.Frame;
             player = visual.Players[0].PlayerPosition + fleeing.Offset;
         }
         if (escapePresentation is { } walking && walking.Count > 0)
         {
-            // battle.c 1458-1528: the successful escape walks every living member off-screen;
-            // the single-pair projection follows the sole member (multi-member draws below).
             pf = walking[0].Frame;
             player = visual.Players[0].PlayerPosition + walking[0].Offset;
         }
@@ -187,18 +378,255 @@ public partial class PalStoryBattleView : Node2D
             pf = partyPlayers[0].Frame; player = partyPlayers[0].Position; playerShift = partyPlayers[0].ColorShift;
             ef = partyEnemies[0].Frame; enemy = partyEnemies[0].Position; enemyShift = partyEnemies[0].ColorShift;
         }
-        else if (combat.BlowOffset != 0)
+        else
         {
-            enemy += new Vector2(combat.BlowOffset, combat.BlowOffset / 2);
+            if (combat.BlowOffset != 0)
+                enemy += new Vector2(combat.BlowOffset, combat.BlowOffset / 2);
+            ApplySinglePlayerSpellOrCastOverrides(ref pf, ref player, ref playerShift);
         }
+
+        int bgShift = spellPresentation?.BackgroundColorShift ?? 0;
+        int activeWave = activeBaseScreenWave + (spellPresentation?.AddedWave ?? 0);
+        int shakeY = spellPresentation?.ShakeOffsetY ?? 0;
+        int fadeStep = castSegmentPresentation is { FadeStep: >= 0 } castFade
+            ? castFade.FadeStep
+            : (spellPresentation?.FadeStep ?? -1);
+        int? activeSfx = spellPresentation?.TriggeredSoundId ?? castSegmentPresentation?.TriggeredSoundId;
+
+        var sortedSprites = BuildSortedSprites(party, partyPlayers, partyEnemies, pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, struckEnemies);
+
         DrawSnapshot = new(pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, php, ehp, result, idleCounters[0])
-        { EnemyIdleFrames = Array.AsReadOnly(idleFrames), EnemyIdleCounters = Array.AsReadOnly(idleCounters), NumberDigits = NumberDigits, FeedbackWord = FeedbackWord, PartyPlayers = partyPlayers, PartyEnemies = partyEnemies,
+        {
+            EnemyIdleFrames = Array.AsReadOnly(idleFrames),
+            EnemyIdleCounters = Array.AsReadOnly(idleCounters),
+            NumberDigits = NumberDigits,
+            FeedbackWord = FeedbackWord,
+            PartyPlayers = partyPlayers,
+            PartyEnemies = partyEnemies,
             SelectingPlayer = party ? combat.SelectingPlayerIndex : null,
             EnemyVisible = IsEnemyVisible(0),
             PartyVisible = !combat.IsPartyHidden,
             BlowOffset = combat.BlowOffset,
             AutoBattle = combat.AutoBattle,
-            PartyBoosts = BoostSums(combat), StruckEnemies = struckEnemies };
+            PartyBoosts = BoostSums(combat),
+            StruckEnemies = struckEnemies,
+            BackgroundColorShift = bgShift,
+            WaveLevel = activeWave,
+            WavePhase = activeWavePhase,
+            ShakeOffsetY = shakeY,
+            FadeStep = fadeStep,
+            ActiveSfxId = activeSfx,
+            DispatchedSfxIds = dispatchedSfxIds.ToArray(),
+            PersistentBackgroundBakeCount = PersistentBackgroundBakeCount,
+            SortedSprites = sortedSprites,
+            ActiveSpell = spellPresentation,
+            ActiveCastSegment = castSegmentPresentation,
+        };
+    }
+
+    private void ApplySinglePlayerSpellOrCastOverrides(ref int pf, ref Vector2 player, ref int playerShift)
+    {
+        if (castSegmentPresentation is { } cast)
+        {
+            if (cast.CasterPartyIndex == 0)
+            {
+                if (cast.CasterFrameOverride is int frameOverride) pf = frameOverride;
+                player += cast.CasterPositionOffset;
+            }
+            if (cast.PartyColorShifts.Count > 0 && cast.PartyColorShifts[0] != 0)
+                playerShift = cast.PartyColorShifts[0];
+        }
+        if (spellPresentation is { } spell && spell.PlayerColorShifts.Count > 0 && spell.PlayerColorShifts[0] != 0)
+            playerShift = spell.PlayerColorShifts[0];
+    }
+
+    private StoryBattleSpriteDrawEntry[] BuildSortedSprites(
+        bool party,
+        StoryActorDraw[] partyPlayers,
+        StoryActorDraw[] partyEnemies,
+        int pf,
+        int ef,
+        Vector2 player,
+        Vector2 enemy,
+        int playerShift,
+        int enemyShift,
+        int? fx,
+        Vector2 fxPosition,
+        IReadOnlyList<StoryStruckEnemy>? struckEnemies)
+    {
+        var entries = new List<StoryBattleSpriteDrawEntry>();
+
+        // 1. Enemies (battle.c:384-387)
+        if (party)
+        {
+            for (int slot = 0; slot < partyEnemies.Length; slot++)
+            {
+                var enemyDraw = partyEnemies[slot];
+                if (!enemyDraw.Visible) continue;
+                entries.Add(new StoryBattleSpriteDrawEntry(
+                    StoryBattleSpriteKind.Enemy, slot, enemyDraw.Frame, enemyDraw.Position,
+                    0, (int)MathF.Round(enemyDraw.Position.Y), enemyDraw.ColorShift));
+            }
+        }
+        else if (IsEnemyVisible(0))
+        {
+            entries.Add(new StoryBattleSpriteDrawEntry(
+                StoryBattleSpriteKind.Enemy, 0, ef, enemy,
+                0, (int)MathF.Round(enemy.Y), enemyShift));
+        }
+
+        // 2. Summon god OR Party players (battle.c:389-405)
+        if (spellPresentation is { SummonChunkIndex: >= 0 } summon)
+        {
+            entries.Add(new StoryBattleSpriteDrawEntry(
+                StoryBattleSpriteKind.Summon, summon.SummonChunkIndex, summon.SummonFrameIndex, summon.SummonPosition,
+                0, (int)MathF.Round(summon.SummonPosition.Y), summon.SummonColorShift ? 1 : 0));
+        }
+        else if (!combat.IsPartyHidden)
+        {
+            if (party)
+            {
+                for (int member = 0; member < partyPlayers.Length; member++)
+                {
+                    var memberDraw = partyPlayers[member];
+                    entries.Add(new StoryBattleSpriteDrawEntry(
+                        StoryBattleSpriteKind.Player, member, memberDraw.Frame, memberDraw.Position,
+                        0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift));
+                }
+            }
+            else
+            {
+                entries.Add(new StoryBattleSpriteDrawEntry(
+                    StoryBattleSpriteKind.Player, 0, pf, player,
+                    0, (int)MathF.Round(player.Y), playerShift));
+            }
+        }
+
+        // 3. Active spell effect sprites (fight.c:2540/2755/2781/2813/2980/3006/3038)
+        if (spellPresentation is { FireEffectId: >= 0 } activeSpell && activeSpell.Anchors.Count > 0)
+        {
+            for (int a = 0; a < activeSpell.Anchors.Count; a++)
+            {
+                var anchor = activeSpell.Anchors[a];
+                int sortY = (int)MathF.Round(anchor.Y) + activeSpell.LayerOffset;
+                entries.Add(new StoryBattleSpriteDrawEntry(
+                    StoryBattleSpriteKind.Magic, activeSpell.FireEffectId, activeSpell.FireFrameIndex,
+                    anchor, activeSpell.LayerOffset, sortY, 0));
+            }
+        }
+
+        // Sort exact SDLPAL PAL_BattleSortSpriteObjecByPos (battle.c:434-469):
+        // primary SortY ascending, tie-break Position.X descending.
+        for (int i = 0; i < entries.Count; i++)
+        {
+            for (int j = i + 1; j < entries.Count; j++)
+            {
+                var a = entries[i];
+                var b = entries[j];
+                if (a.SortY > b.SortY || (a.SortY == b.SortY && a.Position.X < b.Position.X))
+                {
+                    entries[i] = b;
+                    entries[j] = a;
+                }
+            }
+        }
+
+        // Two-pass color-shift overlay (battle.c:494-501): unshifted first, color-shifted on top.
+        var ordered = new List<StoryBattleSpriteDrawEntry>(entries.Count + 4);
+        for (int i = 0; i < entries.Count; i++)
+            if (entries[i].ColorShift == 0) ordered.Add(entries[i]);
+        for (int i = 0; i < entries.Count; i++)
+            if (entries[i].ColorShift != 0) ordered.Add(entries[i]);
+
+        // 4. Pre-magic startup effect (fight.c:2436, blitted over scene at caster position)
+        if (castSegmentPresentation is { PreMagicEffectFrame: int preFx, CasterPartyIndex: int casterIdx })
+        {
+            Vector2 casterPos = party && casterIdx < partyPlayers.Length
+                ? partyPlayers[casterIdx].Position
+                : player;
+            ordered.Add(new StoryBattleSpriteDrawEntry(
+                StoryBattleSpriteKind.PreMagic, casterIdx, preFx, casterPos,
+                0, (int)MathF.Round(casterPos.Y), 0));
+        }
+
+        // 5. Normal physical attack FX (fight.c:2029/2173)
+        if (fx is { } effect)
+        {
+            int actingMember = combat.LastAction is { Attacker: ClassicBattleSide.Player, ActorIndex: var actor } ? actor : 0;
+            if (struckEnemies is { } multi)
+            {
+                foreach (var struck in multi)
+                    ordered.Add(new StoryBattleSpriteDrawEntry(
+                        StoryBattleSpriteKind.AttackEffect, actingMember, effect, struck.EffectPosition,
+                        0, (int)MathF.Round(struck.EffectPosition.Y), 0));
+            }
+            else
+            {
+                ordered.Add(new StoryBattleSpriteDrawEntry(
+                    StoryBattleSpriteKind.AttackEffect, actingMember, effect, fxPosition,
+                    0, (int)MathF.Round(fxPosition.Y), 0));
+            }
+        }
+
+        return ordered.ToArray();
+    }
+
+    private void SubmitToRouteCCompositor()
+    {
+        if (compositor is null || indexedBackground is null) return;
+
+        var shown = DrawSnapshot;
+        var resolved = new List<(Texture2D Texture, Vector2 TopLeft, int ColorShift)>(shown.SortedSprites.Count);
+        for (int i = 0; i < shown.SortedSprites.Count; i++)
+        {
+            var entry = shown.SortedSprites[i];
+            ImageTexture? tex = ResolveIndexedTexture(entry);
+            if (tex is null) continue;
+            var topLeft = entry.Position - new Vector2(tex.GetWidth() / 2f, tex.GetHeight());
+            resolved.Add((tex, topLeft, entry.ColorShift));
+        }
+
+        compositor.SubmitBattleLayers(indexedBackground, shown.BackgroundColorShift, resolved);
+        compositor.SetWave(shown.WaveLevel, shown.WavePhase);
+        compositor.SetShakeOffsetY(shown.ShakeOffsetY);
+
+        bool backupRequested = (spellPresentation?.BackupScreenRequested == true)
+            || (castSegmentPresentation?.BackupScreenRequested == true);
+        if (backupRequested)
+            compositor.BackupScreen();
+
+        compositor.SetFadeStep(shown.FadeStep);
+    }
+
+    private ImageTexture? ResolveIndexedTexture(StoryBattleSpriteDrawEntry entry)
+    {
+        switch (entry.Kind)
+        {
+            case StoryBattleSpriteKind.Player:
+                if (indexedPlayerFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var pTex)) return pTex;
+                if (indexedPlayerFrames.TryGetValue((0, entry.Frame), out pTex)) return pTex;
+                indexedPlayerFrames.TryGetValue((0, 0), out pTex);
+                return pTex;
+            case StoryBattleSpriteKind.Enemy:
+                if (indexedEnemyFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var eTex)) return eTex;
+                if (indexedEnemyFrames.TryGetValue((0, entry.Frame), out eTex)) return eTex;
+                indexedEnemyFrames.TryGetValue((0, 0), out eTex);
+                return eTex;
+            case StoryBattleSpriteKind.Summon:
+                indexedSummonFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var sTex);
+                return sTex;
+            case StoryBattleSpriteKind.Magic:
+                indexedFireEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var mTex);
+                return mTex;
+            case StoryBattleSpriteKind.PreMagic:
+                indexedPreMagicEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var pmTex);
+                return pmTex;
+            case StoryBattleSpriteKind.AttackEffect:
+                indexedAttackEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var fxTex);
+                return fxTex;
+            default:
+                return null;
+        }
     }
 
     private StoryPlayerFleeSnapshot? EscapeWalk(int partyIndex)
@@ -229,25 +657,18 @@ public partial class PalStoryBattleView : Node2D
         for (int i = 0; i < draws.Length; i++)
         {
             var member = combat.Players[i];
-            // fight.c:5012-5022: while a member covers, it steps next to the target with the
-            // defend frame 3 instead of the target reacting.
             if (action is { Attacker: ClassicBattleSide.Enemy, CovererPartyIndex: var coverer } && coverer == i
                 && EnemyPresentation is not null)
                 draws[i] = new(3, origins[action.TargetIndex] + new Vector2(-24, -12), 0, member.Hp);
             else if (fleePresentation is { } fleeingMember && fleeingMember.PartyIndex == i)
                 draws[i] = new(fleeingMember.Frame, origins[i] + fleeingMember.Offset, 0, member.Hp);
             else if (EscapeWalk(i) is { } walking)
-                // battle.c 1493-1516: each living member walks off at its own party-column step;
-                // the dead stay visible at their home positions through the walk-off and leave
-                // the screen with the party at the final removal frame (battle.c 1519-1526).
                 draws[i] = new(walking.Frame, origins[i] + walking.Offset, 0, member.Hp);
             else if (action is { Attacker: ClassicBattleSide.Enemy, TargetIndex: var target, CovererPartyIndex: null }
                 && target == i && EnemyPresentation is { } incoming)
                 draws[i] = new(incoming.PlayerFrame, incoming.PlayerPosition, incoming.PlayerColorShift, incoming.DisplayedPlayerHp);
             else
             {
-                // fight.c 977-980: the defend frame 3 replaces only the plain rest gesture —
-                // dying/dead members keep their own frames and an acting member keeps its pose.
                 int frame = StoryEnemyAttackPresentation.RestFrame(member.Hp, story.BattleContent.Players[i].MaxHp);
                 if (frame == 0 && member.IsDefending) frame = 3;
                 draws[i] = action is { Attacker: ClassicBattleSide.Player, ActorIndex: var actor } && actor == i
@@ -255,6 +676,20 @@ public partial class PalStoryBattleView : Node2D
                     ? new(acting.PlayerFrame, acting.PlayerPosition, 0, member.Hp)
                     : new(frame, origins[i], 0, member.Hp);
             }
+
+            if (castSegmentPresentation is { } cast)
+            {
+                if (cast.CasterPartyIndex == i)
+                {
+                    if (cast.CasterFrameOverride is int frameOverride)
+                        draws[i] = draws[i] with { Frame = frameOverride };
+                    draws[i] = draws[i] with { Position = draws[i].Position + cast.CasterPositionOffset };
+                }
+                if (i < cast.PartyColorShifts.Count && cast.PartyColorShifts[i] != 0)
+                    draws[i] = draws[i] with { ColorShift = cast.PartyColorShifts[i] };
+            }
+            if (spellPresentation is { } spell && i < spell.PlayerColorShifts.Count && spell.PlayerColorShifts[i] != 0)
+                draws[i] = draws[i] with { ColorShift = spell.PlayerColorShifts[i] };
         }
         return draws;
     }
@@ -270,8 +705,6 @@ public partial class PalStoryBattleView : Node2D
             Vector2 basePos = i < team.EnemySlots.Count
                 ? team.EnemySlots[i].EnemyPosition
                 : team.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
-            // fight.c 2173-2256: an all-target strike moves, shifts and reveals every struck
-            // enemy together; the un-struck slots keep their idle gesture.
             if (playerPresentation is { StruckEnemies: { } struck } && struck.Any(x => x.Slot == i))
             {
                 var struckSlot = struck.Single(x => x.Slot == i);
@@ -290,9 +723,6 @@ public partial class PalStoryBattleView : Node2D
         return draws;
     }
 
-    // fight.c post-action check removes the KO'ed instance, not every slot sharing its ID.
-    // Core resolves damage before feedback; keep every struck target visible until its animation
-    // ends — an all-target strike strikes several slots at once (fight.c 2173-2190).
     private bool IsEnemyVisible(int slot) => combat.Enemies[slot].Hp > 0
         || (mode == StoryBattlePresentation.Feedback && playerPresentation is not null
             && combat.LastActionTargets.Any(record => record.Attacker == ClassicBattleSide.Player && record.TargetIndex == slot));
@@ -300,24 +730,28 @@ public partial class PalStoryBattleView : Node2D
     public override void _Draw()
     {
         if (combat is null) return;
-        DrawTexture(background, Vector2.Zero);
         var shown = DrawSnapshot;
+
+        // Route C PalOffscreenCompositor (ZIndex = -1) renders background, wave, Y-sorted indexed
+        // sprites with dynamic color_shift (0..10), fade-in, and vertical shake. Fallback only if detached.
+        if (compositor is null)
+        {
+            DrawTexture(background, Vector2.Zero);
+            foreach (var entry in shown.SortedSprites)
+            {
+                if (entry.Kind == StoryBattleSpriteKind.Enemy)
+                    Sprite(false, entry.Frame, entry.Position, entry.ColorShift, entry.SlotOrIndex);
+                else if (entry.Kind == StoryBattleSpriteKind.Player)
+                    Sprite(true, entry.Frame, entry.Position, entry.ColorShift, entry.SlotOrIndex);
+                else if (entry.Kind == StoryBattleSpriteKind.AttackEffect
+                    && effects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var fxTex))
+                    DrawTexture(fxTex, entry.Position - new Vector2(fxTex.GetWidth() / 2, fxTex.GetHeight()));
+            }
+        }
+
+        // Demo selectors: palette caret under the selecting member and highlighted slot.
         if (shown.PartyEnemies.Count > 0)
         {
-            for (int slot = 0; slot < shown.PartyEnemies.Count; slot++)
-            {
-                var enemyDraw = shown.PartyEnemies[slot];
-                if (enemyDraw.Visible) Sprite(false, enemyDraw.Frame, enemyDraw.Position, enemyDraw.ColorShift, slot);
-            }
-            if (shown.PartyVisible)
-            {
-                for (int member = 0; member < shown.PartyPlayers.Count; member++)
-                {
-                    var memberDraw = shown.PartyPlayers[member];
-                    Sprite(true, memberDraw.Frame, memberDraw.Position, memberDraw.ColorShift, member);
-                }
-            }
-            // Demo selectors: palette caret under the selecting member and highlighted slot.
             if (mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
                 && shown.SelectingPlayer is { } selecting)
                 DrawRect(new Rect2(shown.PartyPlayers[selecting].Position - new Vector2(6, 3), new Vector2(12, 2)), story.Palette[79]);
@@ -327,29 +761,10 @@ public partial class PalStoryBattleView : Node2D
                 DrawRect(new Rect2(shown.PartyEnemies[highlighted].Position - new Vector2(6, 3), new Vector2(12, 2)), story.Palette[79]);
             }
         }
-        else
-        {
-            if (shown.EnemyVisible) Sprite(false, shown.EnemyFrame, shown.EnemyPosition, shown.EnemyColorShift);
-            if (shown.PartyVisible) Sprite(true, shown.PlayerFrame, shown.PlayerPosition, shown.PlayerColorShift);
-        }
-        if (shown.EffectFrame is { } effect)
-        {
-            // fight.c:2029: the acting member's own battle sprite resolves the effect group.
-            int actingMember = combat.LastAction is { Attacker: ClassicBattleSide.Player, ActorIndex: var actor } ? actor : 0;
-            var texture = effects[(actingMember, effect)];
-            if (shown.StruckEnemies is { } multi)
-            {
-                // fight.c 2173-2190: the same FX frame blits at every struck enemy's own position.
-                foreach (var struck in multi)
-                    DrawTexture(texture, struck.EffectPosition - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
-            }
-            else
-                DrawTexture(texture, shown.EffectPosition - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
-        }
+
         DrawRect(new Rect2(0, 174, 320, shown.PartyBoosts.Count > 0 ? 33 : 26), new Color(0, 0, 0, .9f));
         if (shown.PartyEnemies.Count > 0)
         {
-            // Per-actor HP panel: members then enemy slots, slash-separated in slot order.
             Text(story.SelectedWords[HpWord] + ":" + string.Join("/", shown.PartyPlayers.Select(p => p.Hp))
                 + "/" + string.Join("/", shown.PartyEnemies.Select(e => e.Hp)), new Vector2(4, 176));
         }
@@ -367,12 +782,12 @@ public partial class PalStoryBattleView : Node2D
         Text(label, new Vector2(155, 176));
         if (mode == StoryBattlePresentation.Settlement && SettlementLine is { } settlement)
         {
-            // The reference draws the settlement boxes over the battle screen (battle.c 1019-1032).
             DrawRect(new Rect2(20, 62, 280, 28), new Color(0, 0, 0, .92f));
             Text(settlement, new Vector2(28, 71));
         }
         foreach (var digit in shown.NumberDigits) DrawTexture(numbers[(digit.Color, digit.Digit)], digit.Position);
     }
+
     private void Sprite(bool player, int frame, Vector2 bottomCenter, int shift = 0, int slot = 0)
     {
         if (!frames.TryGetValue((player, slot, frame, shift), out var texture)
@@ -381,6 +796,7 @@ public partial class PalStoryBattleView : Node2D
             return;
         DrawTexture(texture, bottomCenter - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
     }
+
     private void Text(string text, Vector2 position)
     {
         foreach (var rune in text.EnumerateRunes())
@@ -392,8 +808,42 @@ public partial class PalStoryBattleView : Node2D
             position.X += glyph.Width;
         }
     }
+
     public override void _ExitTree() { ReleaseTextures(); }
-    public void ReleaseTextures() { foreach (var texture in owned) texture.Dispose(); owned.Clear(); frames.Clear(); effects.Clear(); numbers.Clear(); NumberDigits = Array.Empty<StoryNumberDigit>(); FeedbackWord = null; SettlementLine = null; fleePresentation = null; escapePresentation = null; }
+
+    public void ReleaseTextures()
+    {
+        // Drop C# references to RefCounted ImageTextures without calling .Dispose().
+        owned.Clear();
+        frames.Clear();
+        effects.Clear();
+        numbers.Clear();
+        indexedBackground = null;
+        indexedPlayerFrames.Clear();
+        indexedEnemyFrames.Clear();
+        indexedAttackEffects.Clear();
+        indexedPreMagicEffects.Clear();
+        indexedFireEffects.Clear();
+        runtimeFireSprites.Clear();
+        indexedSummonFrames.Clear();
+        battleBackgroundIndices = [];
+        battleBackgroundAlpha = [];
+        dispatchedSfxIds.Clear();
+        NumberDigits = Array.Empty<StoryNumberDigit>();
+        FeedbackWord = null;
+        SettlementLine = null;
+        fleePresentation = null;
+        escapePresentation = null;
+        spellPresentation = null;
+        castSegmentPresentation = null;
+        if (ownsCompositor && compositor is not null && GodotObject.IsInstanceValid(compositor))
+        {
+            compositor.GetParent()?.RemoveChild(compositor);
+            compositor.Free();
+        }
+        compositor = null;
+        ownsCompositor = false;
+    }
 }
 
 /// <summary>fight.c 4153-4171: the failed escaper's stepped frame/offset for one pose.</summary>
@@ -419,6 +869,18 @@ public readonly record struct StoryBattleDrawSnapshot(int PlayerFrame, int Enemy
     // Per-member role-hook boost sums; empty while no boost register is set.
     public IReadOnlyList<int> PartyBoosts { get; init; } = Array.Empty<int>();
     public int? SelectingPlayer { get; init; }
+    // M9-10 (#315) observable Route C LUT / spell VFX / Y-Sort / 0x0092 state:
+    public int BackgroundColorShift { get; init; }
+    public int WaveLevel { get; init; }
+    public int WavePhase { get; init; }
+    public int ShakeOffsetY { get; init; }
+    public int FadeStep { get; init; } = -1;
+    public int? ActiveSfxId { get; init; }
+    public IReadOnlyList<int> DispatchedSfxIds { get; init; } = Array.Empty<int>();
+    public int PersistentBackgroundBakeCount { get; init; }
+    public IReadOnlyList<StoryBattleSpriteDrawEntry> SortedSprites { get; init; } = Array.Empty<StoryBattleSpriteDrawEntry>();
+    public StoryBattleSpellSnapshot? ActiveSpell { get; init; }
+    public StoryBattleCastSegmentSnapshot? ActiveCastSegment { get; init; }
 }
 
 /// <summary>One drawn battle actor: frame, bottom-center position, palette shift and displayed HP.</summary>

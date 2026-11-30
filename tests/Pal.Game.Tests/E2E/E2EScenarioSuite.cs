@@ -75,7 +75,7 @@ public class E2EHarnessSmokeTests
         Directory.CreateDirectory(gold);
         try
         {
-            using var imgA = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+            var imgA = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
             imgA.Fill(new Color(0.1f, 0.2f, 0.3f, 1f));
             for (int x = 0; x < 160; x++)
                 for (int y = 0; y < 100; y++)
@@ -97,7 +97,7 @@ public class E2EHarnessSmokeTests
             AssertThat(matched.DiffPercent).IsEqual(0.0);
 
             // 4. Forged image exceeding tolerance fails and emits diff.png
-            using var imgB = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+            var imgB = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
             imgB.Fill(new Color(0.9f, 0.1f, 0.1f, 1f));
             imgB.SetPixel(0, 0, new Color(0.0f, 0.0f, 0.0f, 1f));
             var failed = GoldenComparator.CompareOrUpdate(imgB, "smoke", "1", "01-frame", 1.0, art, gold, updateGolden: false, "abc1234");
@@ -110,5 +110,152 @@ public class E2EHarnessSmokeTests
         {
             if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         }
+    }
+
+    [TestCase]
+    public void Audio_manifest_forwarding_and_m9a_probe_fields_work_headless()
+    {
+        string[] worldArgs = ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres"];
+        string[] forwarded = YamlE2ERunner.ResolveSessionArgs(worldArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(forwarded.Length).IsEqual(4);
+        AssertThat(forwarded[2]).IsEqual("--audio-manifest");
+        AssertThat(forwarded[3]).IsEqual("res://Assets/T3Real/Audio/PalAudioManifest.tres");
+
+        // Must not duplicate when already specified
+        string[] noDup = YamlE2ERunner.ResolveSessionArgs(forwarded, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(noDup.Length).IsEqual(4);
+
+        // Must not append to static acceptance args
+        string[] staticArgs = ["--m3-static-resources", "res://Assets/T3Real/Scene4"];
+        string[] untouched = YamlE2ERunner.ResolveSessionArgs(staticArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
+        AssertThat(untouched.Length).IsEqual(2);
+
+        // ProbeSnapshot evaluates M9-A compositor/palette/audio fields cleanly
+        var snap = new ProbeSnapshot
+        {
+            WorldPaletteId = 0,
+            WorldNightPalette = true,
+            CompositorActive = true,
+            CompositorWaveLevel = 10,
+            CompositorShakeOffsetY = -6,
+            CompositorFadeStep = 36,
+            CompositorHasBackup = true,
+            CompositorIsShowingBackup = false,
+            CompositorBackupCount = 1,
+            CompositorRestoreCount = 1,
+            CompositorBgCommands = 40,
+            CompositorFgCommands = 8,
+            CompositorLutUpdates = 3,
+            AudioActive = true,
+            AudioBgmId = 4,
+            AudioBgmLoop = true,
+            AudioIsPlaying = true,
+            AudioBgmStreamLoaded = true,
+            AudioBgmPlayerPlaying = true,
+            AudioFadePhase = "Idle",
+            AudioTotalSfxDispatched = 2,
+            AudioLastSfxId = 1,
+            AudioLastSfxLoaded = true,
+        };
+        AssertThat(snap.Evaluate("compositor.active == true && compositor.waveLevel == 10 && compositor.bgCommands > 0 && compositor.fgCommands > 0", out _)).IsTrue();
+        AssertThat(snap.Evaluate("compositor.shakeOffsetY != 0 && compositor.fadeStep == 36 && compositor.hasBackup == true && compositor.backupCount >= 1 && compositor.restoreCount >= 1", out _)).IsTrue();
+        AssertThat(snap.Evaluate("world.nightPalette == true && world.paletteId == 0 && compositor.lutUpdates >= 2", out _)).IsTrue();
+        AssertThat(snap.Evaluate("audio.active == true && audio.bgmId == 4 && audio.bgmStreamLoaded == true && audio.bgmPlayerPlaying == true && audio.totalSfxDispatched >= 2 && audio.lastSfxId == 1 && audio.lastSfxLoaded == true", out _)).IsTrue();
+
+        // Canonical M9-A YAML scenario parses cleanly
+        string scenariosDir = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios"));
+        string m9aYaml = Path.Combine(scenariosDir, "m9a-rendering-and-audio.yaml");
+        AssertThat(File.Exists(m9aYaml)).IsTrue();
+        var doc = YamlScenarioDocument.Parse(File.ReadAllText(m9aYaml, Encoding.UTF8));
+        AssertThat(doc.Name).IsEqual("m9a-rendering-and-audio");
+        AssertThat(doc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
+    }
+
+    [TestCase]
+    public void Cutscene_manifest_forwarding_and_m9b_probe_fields_and_yaml_work_headless()
+    {
+        string[] worldArgs = ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres"];
+        string[] forwarded = YamlE2ERunner.ResolveSessionArgs(
+            worldArgs,
+            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
+            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres",
+            envVideoDirectory: "res://Assets/T3Real/CutsceneVideos");
+        AssertThat(forwarded.Length).IsEqual(8);
+        AssertThat(forwarded[2]).IsEqual("--audio-manifest");
+        AssertThat(forwarded[4]).IsEqual("--cutscene-manifest");
+        AssertThat(forwarded[5]).IsEqual("res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(forwarded[6]).IsEqual("--video-directory");
+        AssertThat(forwarded[7]).IsEqual("res://Assets/T3Real/CutsceneVideos");
+
+        // Must not duplicate when already specified
+        string[] noDup = YamlE2ERunner.ResolveSessionArgs(
+            forwarded,
+            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
+            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres",
+            envVideoDirectory: "res://Assets/T3Real/CutsceneVideos");
+        AssertThat(noDup.Length).IsEqual(8);
+
+        // Must not append --cutscene-manifest to story battle args
+        string[] storyArgs = ["--story-profile", "res://Assets/T3Real/BattleStory/Story/Story.tres"];
+        string[] storyMerged = YamlE2ERunner.ResolveSessionArgs(
+            storyArgs,
+            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
+            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(storyMerged.Length).IsEqual(4);
+        AssertThat(storyMerged[2]).IsEqual("--audio-manifest");
+
+        // M9-B ProbeSnapshot fields evaluate cleanly
+        var snap = new ProbeSnapshot
+        {
+            TitleActive = true,
+            TitlePhase = "MainMenu",
+            TitleSelectedOption = "LoadGame",
+            TitleSelectedLoadSlot = 1,
+            TitleHasLogoOrRng6 = true,
+            TitleHasTitleSplash = true,
+            TitleHasMainMenuFbp = true,
+            CutsceneActive = true,
+            CutsceneOverlayVisible = true,
+            CutsceneRngFramesPresented = 4,
+            CutsceneFbpFramesPresented = 2,
+            CutsceneCanvasHasBackup = true,
+            CutsceneCanvasFirstPixel = 0,
+            WorldPlayingRngFlag = true,
+            WorldScreenClearRevision = 1,
+            EndingActive = false,
+            EndingCompleted = true,
+            EndingCompletedCount = 1,
+            EndingStopped = true,
+            EndingSignalCount = 1,
+            EndingStepsExecuted = 20,
+            BattleBgColorShift = 5,
+            BattleWaveLevel = 2,
+            BattlePersistentBakeCount = 1,
+            BattleSortedSpriteCount = 4,
+            BattleSortedSpritesOrdered = true,
+            BattleHasMagicSprite = true,
+            BattleHasSummonSprite = true,
+            BattleCastSegmentPhase = "PreMagic",
+            BattleDispatchedSfxCount = 2,
+        };
+        AssertThat(snap.Evaluate("title.active == true && title.phase == MainMenu && title.selectedOption == LoadGame && title.hasMainMenuFbp == true", out _)).IsTrue();
+        AssertThat(snap.Evaluate("cutscene.active == true && cutscene.rngFramesPresented >= 2 && cutscene.canvasHasBackup == true && world.playingRngFlag == true && world.screenClearRevision >= 1", out _)).IsTrue();
+        AssertThat(snap.Evaluate("ending.completed == true && ending.stopped == true && ending.signalCount == 1 && ending.stepsExecuted >= 10", out _)).IsTrue();
+        AssertThat(snap.Evaluate("battle.sortedSpritesOrdered == true && battle.hasMagicSprite == true && battle.hasSummonSprite == true && battle.bgColorShift != 0 && battle.persistentBakeCount >= 1 && battle.castSegmentPhase == PreMagic", out _)).IsTrue();
+
+        // Canonical M9-B YAML scenarios parse cleanly
+        string scenariosDir = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios"));
+        string m9bTitleYaml = Path.Combine(scenariosDir, "m9b-title-cutscene-and-ending.yaml");
+        string m9bBattleYaml = Path.Combine(scenariosDir, "m9b-battle-spell-vfx.yaml");
+        AssertThat(File.Exists(m9bTitleYaml)).IsTrue();
+        AssertThat(File.Exists(m9bBattleYaml)).IsTrue();
+
+        var titleDoc = YamlScenarioDocument.Parse(File.ReadAllText(m9bTitleYaml, Encoding.UTF8));
+        AssertThat(titleDoc.Name).IsEqual("m9b-title-cutscene-and-ending");
+        AssertThat(titleDoc.Phases.Count).IsEqual(3);
+
+        var battleDoc = YamlScenarioDocument.Parse(File.ReadAllText(m9bBattleYaml, Encoding.UTF8));
+        AssertThat(battleDoc.Name).IsEqual("m9b-battle-spell-vfx");
+        AssertThat(battleDoc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
     }
 }

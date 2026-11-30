@@ -1,0 +1,535 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Godot;
+using Pal.Core.Battle;
+using Pal.Core.Cutscene;
+using Pal.Core.Dialogue;
+using Pal.Core.Events;
+using Pal.Core.Exploration;
+using Pal.Core.Menu;
+using Pal.Core.Save;
+using Pal.Core.State;
+using Pal.Game.Cutscene;
+using Pal.Game.Map;
+using Pal.Game.Profiles;
+using Pal.Game.Rendering;
+
+namespace Pal.Game;
+
+/// <summary>M9-9 (#314) cutscene player, WIN95 intro/Title Main Menu, RNG/dialog coordination,
+/// and 0x00A0 ending host wiring for --world-manifest.</summary>
+public partial class Main
+{
+    private enum TitleInputKey { Up, Down, Confirm, Cancel }
+
+    private NativeCutsceneManifest? worldCutsceneManifest;
+    private PalCutscenePlayer? worldCutscenePlayer;
+    private PalTitleMenuController? worldTitleMenu;
+    private PalTitleMenuOverlay? worldTitleMenuOverlay;
+    private bool worldTitleMenuEnabled;
+    private readonly Queue<TitleInputKey> pendingTitleKeys = new();
+    private uint worldTitleLastTickMs;
+
+    private Guid worldRngTransitionId;
+    private uint worldRngLastTickMs;
+    private int worldLastClearScreenCount;
+
+    private TriggerEndingRequest? worldEndingRequest;
+    private uint worldEndingLastTickMs;
+    private bool pendingWorldEndingAnyKey;
+
+    /// <summary>Active Route C cutscene player in --world-manifest mode.</summary>
+    public PalCutscenePlayer? WorldCutscenePlayer => worldCutscenePlayer;
+    /// <summary>Loaded native PalCutsceneManifest in --world-manifest mode, if configured.</summary>
+    public NativeCutsceneManifest? WorldCutsceneManifest => worldCutsceneManifest;
+    /// <summary>Active WIN95 Title Main Menu controller when launched with --title-menu.</summary>
+    public PalTitleMenuController? WorldTitleMenu => worldTitleMenu;
+    /// <summary>Visible Godot UI overlay for the WIN95 Title Main Menu and 5-slot Load Save list.</summary>
+    public PalTitleMenuOverlay? WorldTitleMenuOverlay => worldTitleMenuOverlay;
+    /// <summary>Read-only snapshot of the Title Main Menu, or null if not configured with --title-menu.</summary>
+    public TitleMenuSnapshot? TitleMenuSnapshot => worldTitleMenu?.GetSnapshot();
+    /// <summary>True while a 0x00A0 ending sequence is executing.</summary>
+    public bool WorldEndingActive => worldEndingRequest is not null;
+    /// <summary>True once a 0x00A0 ending sequence has completed.</summary>
+    public bool WorldEndingCompleted { get; private set; }
+    /// <summary>How many 0x00A0 ending sequences have completed in this host.</summary>
+    public int WorldEndingCompletedCount { get; private set; }
+    /// <summary>True when a 0x00A0 ending completed in direct --world-manifest automation mode and the host stopped without calling GetTree().Quit().</summary>
+    public bool WorldEndingStopped { get; private set; }
+    /// <summary>Raised when a 0x00A0 ending sequence completes (both in title-menu mode and automation mode).</summary>
+    public event Action? EndingCompleted;
+
+    private void InitializeWorldCutsceneAndTitle(
+        GameSceneConfiguration selected,
+        PalOffscreenCompositor compositor,
+        DynamicEventWorld world,
+        PlayerSaveStorage saveStorage)
+    {
+        worldCutsceneManifest = selected.CutsceneManifest is not null
+            ? NativeCutsceneManifest.Load(selected.CutsceneManifest)
+            : null;
+        worldCutscenePlayer = new PalCutscenePlayer(compositor, worldCutsceneManifest, selected.VideoDirectory);
+        worldTitleMenuEnabled = selected.TitleMenu;
+        worldLastClearScreenCount = world.ScreenClearRevision;
+        worldRngTransitionId = Guid.Empty;
+        worldEndingRequest = null;
+        pendingWorldEndingAnyKey = false;
+        WorldEndingCompleted = false;
+        WorldEndingCompletedCount = 0;
+        WorldEndingStopped = false;
+        pendingTitleKeys.Clear();
+
+        if (selected.TitleMenu)
+        {
+            worldTitleMenu = new PalTitleMenuController(
+                worldCutscenePlayer,
+                compositor,
+                world.Audio,
+                slot =>
+                {
+                    try { return saveStorage.ReadSlot(slot) is not null; }
+                    catch (InvalidDataException) { return false; }
+                });
+            worldTitleMenuOverlay = new PalTitleMenuOverlay();
+            AddChild(worldTitleMenuOverlay);
+            worldTitleMenu.StartIntroSequence();
+            SyncWorldTitleMenuOverlay();
+            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            GD.Print($"PAL_TITLE_MENU_STARTED:phase={worldTitleMenu.Phase};cutsceneManifest={selected.CutsceneManifest ?? "none"}");
+        }
+        else
+        {
+            worldTitleMenu = null;
+            worldTitleMenuOverlay = null;
+        }
+    }
+
+    private void SyncWorldTitleMenuOverlay()
+    {
+        if (worldTitleMenuOverlay is null || !GodotObject.IsInstanceValid(worldTitleMenuOverlay))
+            return;
+
+        if (worldTitleMenu is null || worldCompositor is null)
+        {
+            worldTitleMenuOverlay.Visible = false;
+            return;
+        }
+
+        worldTitleMenuOverlay.UpdateFromSnapshot(
+            worldTitleMenu.GetSnapshot(),
+            worldCompositor.Palette.CopyActivePalette());
+    }
+
+    private bool HandleWorldCutsceneOrTitleInput(InputEventKey key)
+    {
+        if (WorldEndingStopped)
+        {
+            if (key.Pressed) GetViewport().SetInputAsHandled();
+            return true;
+        }
+
+        if (worldEndingRequest is not null)
+        {
+            if (key.Pressed)
+            {
+                if (!key.Echo) pendingWorldEndingAnyKey = true;
+                GetViewport().SetInputAsHandled();
+            }
+            return true;
+        }
+
+        if (worldTitleMenu is { Phase: not TitleMenuPhase.Playing })
+        {
+            if (key.Pressed && !key.Echo)
+            {
+                if (key.Keycode is Key.Up or Key.W)
+                    pendingTitleKeys.Enqueue(TitleInputKey.Up);
+                else if (key.Keycode is Key.Down or Key.S)
+                    pendingTitleKeys.Enqueue(TitleInputKey.Down);
+                else if (key.Keycode is Key.Enter or Key.Space or Key.KpEnter
+                    || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right))
+                    pendingTitleKeys.Enqueue(TitleInputKey.Confirm);
+                else if (key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0)
+                    pendingTitleKeys.Enqueue(TitleInputKey.Cancel);
+            }
+            if (key.Pressed) GetViewport().SetInputAsHandled();
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool ProcessWorldTitleMenuIfActive()
+    {
+        if (worldTitleMenu is not { Phase: not TitleMenuPhase.Playing } title)
+            return false;
+
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        int deltaMs = Math.Max(0, unchecked((int)(now - worldTitleLastTickMs)));
+        worldTitleLastTickMs = now;
+
+        while (pendingTitleKeys.Count > 0)
+        {
+            switch (pendingTitleKeys.Dequeue())
+            {
+                case TitleInputKey.Up: title.PressUp(); break;
+                case TitleInputKey.Down: title.PressDown(); break;
+                case TitleInputKey.Confirm: title.PressConfirm(); break;
+                case TitleInputKey.Cancel: title.PressCancel(); break;
+            }
+        }
+
+        title.Advance(deltaMs);
+        SyncWorldTitleMenuOverlay();
+
+        if (title.NewGameRequested)
+        {
+            StartFreshNewGameFromTitleMenu();
+            return true;
+        }
+
+        if (title.LoadSlotRequested is int slot)
+        {
+            TryLoadSlotFromTitleMenu(slot);
+            SyncWorldTitleMenuOverlay();
+            return true;
+        }
+
+        return true;
+    }
+
+    private void StartFreshNewGameFromTitleMenu()
+    {
+        if (worldManifest is null || worldTitleMenu is null) return;
+        RebuildWorldToNewGameBaseline();
+        worldTitleMenu.EnterPlaying();
+        SyncWorldTitleMenuOverlay();
+        RenderWorldScene(clearRestoreOverlay: true);
+        GD.Print($"PAL_TITLE_NEW_GAME_STARTED:scene={dynamicSession!.World.SceneId};map={worldActiveScene!.MapId}");
+    }
+
+    private void TryLoadSlotFromTitleMenu(int slot)
+    {
+        if (worldManifest is null || worldTitleMenu is null || storySaveStorage is null) return;
+
+        byte[]? bytes;
+        try { bytes = storySaveStorage.ReadSlot(slot); }
+        catch (InvalidDataException error)
+        {
+            worldTitleMenu.ReportLoadError(error.Message);
+            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            return;
+        }
+        if (bytes is null)
+        {
+            worldTitleMenu.ReportLoadError("slot-missing");
+            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason=slot-missing");
+            return;
+        }
+
+        PlayerSaveV2 save;
+        try { save = PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity); }
+        catch (InvalidDataException error)
+        {
+            worldTitleMenu.ReportLoadError(error.Message);
+            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            return;
+        }
+
+        try
+        {
+            CommitWorldLoadedSession(slot, save);
+        }
+        catch (InvalidDataException error)
+        {
+            worldTitleMenu.ReportLoadError(error.Message);
+            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            return;
+        }
+
+        worldTitleMenu.EnterPlaying();
+        GD.Print($"PAL_TITLE_LOAD_STARTED:slot={slot};scene={dynamicSession!.World.SceneId};map={worldActiveScene!.MapId}");
+    }
+
+    private void RebuildWorldToNewGameBaseline()
+    {
+        var manifest = worldManifest!;
+        var baseline = manifest.Manifest.NewGameBaseline;
+        var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign);
+        var world = newGame.World;
+        var roles = newGame.RoleLiveState;
+        var cash = newGame.CashLiveState;
+        var inventory = newGame.InventoryLiveState;
+        var restoreContent = manifest.BuildSaveRestoreContent();
+        var equipment = BattleEquipmentState.Initialize(
+            roles.Roles.Keys.Order().Select(id => roles.Roles[id].Equipment).ToArray(),
+            restoreContent.EquipmentObjects);
+        var zeroPoisons = Enumerable.Repeat(new PoisonSlot(0, 0), PlayerSaveContract.PoisonCapacity).ToArray();
+        var poisons = new PartyPoisonState(
+            world.PartyRoles,
+            world.PartyRoles.Select(_ => (IReadOnlyList<PoisonSlot>)zeroPoisons).ToArray(),
+            restoreContent.PoisonLevels);
+
+        var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
+        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null);
+        candidateScope.MapScene.Visible = false;
+        DynamicEventSession newSession;
+        ExplorationMenuSession newMenu;
+        StaticScenePlan initialPlan;
+        try
+        {
+            world.AttachActiveSceneSprites(candidateScope.SceneSprites);
+            var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
+            TriggerScriptSession.UpdateAllEquipments(
+                manifest.Events, language, manifest.ObjectTable, roles, equipment, inventory, poisons, world, worldRandom);
+            newSession = new DynamicEventSession(
+                world, candidateScope.Rules, manifest.Events, language, worldRandom,
+                cash, inventory, equipment, poisons, manifest.ObjectTable);
+            initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
+            candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
+            newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
+        }
+        catch
+        {
+            candidateScope.Dispose();
+            throw;
+        }
+
+        SwapActiveSceneScope(candidateScope);
+        dynamicBoundDisplay = Guid.Empty;
+        roleLiveState = roles;
+        worldEquipment = equipment;
+        worldPoisons = poisons;
+        worldInventory = inventory;
+        worldCash = cash;
+        if (worldCompositor is not null)
+        {
+            worldCompositor.Palette.SetPalette(paletteRgb);
+            worldCompositor.SetWave(0, 0);
+            worldCompositor.SetShakeOffsetY(0);
+            worldCompositor.SetFadeStep(-1);
+            worldCompositor.SubmitScenePlan(initialPlan, candidateScope.IndexedTextureFor);
+            SyncWorldPaletteColorsFromLut();
+        }
+        worldAppliedPaletteId = baseline.PaletteId;
+        worldAppliedNightPalette = world.NightPalette;
+        worldTriggerTransition = null;
+        worldAutoTransition = null;
+        worldFadeToRedSession = null;
+        worldAppliedFadeToRedSpec = null;
+        worldWaveActive = false;
+        worldRngTransitionId = Guid.Empty;
+        worldLastClearScreenCount = world.ScreenClearRevision;
+        worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
+        worldSaveCount = 0;
+        dynamicSession = newSession;
+        audioHost?.Bind(world.Audio, audioHost.Manifest);
+        menu = newMenu;
+        WorldRenderPlan = initialPlan;
+        WorldLoadFailureTerminal = false;
+        WorldLoadFailure = null;
+        worldDrawn = false;
+        worldConfirmRequestId = Guid.Empty;
+        pendingWorldConfirmDecision = null;
+        pendingWorldAnyKey = false;
+        menuOpenPressed = false;
+        pendingMenuKeys.Clear();
+    }
+
+    private bool StepWorldRngTransition(
+        TriggerTransitionRequest transition,
+        RngPlaybackSpec rngSpec,
+        Func<Guid, bool> acknowledge,
+        Action? onAcknowledged)
+    {
+        if (worldCutscenePlayer is null || dynamicSession is null)
+            return false;
+
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        var world = dynamicSession.World;
+
+        if (worldRngTransitionId != transition.Id)
+        {
+            worldRngTransitionId = transition.Id;
+            worldRngLastTickMs = now;
+            bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn);
+            if (world.NeedToFadeIn && world.ConsumeNeedToFadeIn() && worldCompositor is not null)
+            {
+                var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
+                worldCompositor.Palette.SetPalette(rgb);
+                SyncWorldPaletteColorsFromLut();
+                worldAppliedPaletteId = world.PaletteId;
+                worldAppliedNightPalette = world.NightPalette;
+            }
+            if (!running)
+            {
+                worldRngTransitionId = Guid.Empty;
+                _ = acknowledge(transition.Id);
+                onAcknowledged?.Invoke();
+            }
+            return true;
+        }
+
+        int deltaMs = Math.Max(0, unchecked((int)(now - worldRngLastTickMs)));
+        worldRngLastTickMs = now;
+        var step = worldCutscenePlayer.AdvanceRngPlayback(deltaMs);
+        if (step.Completed)
+        {
+            worldRngTransitionId = Guid.Empty;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+        }
+        return true;
+    }
+
+    private void SyncWorldCutsceneClearAndOverlay(DynamicEventWorld world)
+    {
+        if (worldCutscenePlayer is null) return;
+
+        // 0x0076 showFbp (WIN95 clear screen)
+        if (world.ScreenClearRevision != worldLastClearScreenCount)
+        {
+            worldLastClearScreenCount = world.ScreenClearRevision;
+            worldCutscenePlayer.PresentCanvas(world.CutsceneCanvas);
+        }
+
+        // When trigger finishes cleanly (not in ending, not in title menu, not playing RNG), hide cutscene overlay back to map
+        if (dynamicSession?.Trigger is null
+            && worldEndingRequest is null
+            && !WorldEndingStopped
+            && worldTitleMenu is not { Phase: not TitleMenuPhase.Playing }
+            && !worldCutscenePlayer.IsRngPlaying
+            && worldCutscenePlayer.IsOverlayVisible)
+        {
+            worldCutscenePlayer.ClearOverlay();
+            RenderWorldScene(clearRestoreOverlay: true);
+        }
+    }
+
+    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active --world-manifest host.</summary>
+    public bool StartWorldEndingForHost(int rngId = 0)
+    {
+        if (worldCutscenePlayer is null || dynamicSession is null || worldEndingRequest is not null || WorldEndingStopped)
+            return false;
+
+        var session = new EndingSequenceSession(rngId);
+        worldEndingRequest = new TriggerEndingRequest(Guid.NewGuid(), new TriggerPosition("host", "0x00A0", 0), session);
+        worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        pendingWorldEndingAnyKey = false;
+        worldCutscenePlayer.StartEnding(
+            session,
+            dynamicSession.World.CutsceneCanvas,
+            dynamicSession.World.Audio,
+            LoadWorldPaletteRgbOrDefault);
+        GD.Print($"PAL_WORLD_ENDING_STARTED:position=0;rng={rngId}");
+        return true;
+    }
+
+    /// <summary>Deterministically advances the active 0x00A0 ending sequence by <paramref name="deltaMs"/>
+    /// through the exact production completion path (emits EndingCompleted and sets WorldEndingStopped).</summary>
+    public bool StepWorldEndingForHost(int deltaMs, bool anyKeyPressed = false)
+    {
+        if (WorldEndingStopped || worldEndingRequest is null || worldCutscenePlayer is null)
+            return false;
+
+        worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        bool completed = worldCutscenePlayer.AdvanceEnding(Math.Max(0, deltaMs), anyKeyPressed);
+        if (completed)
+            CompleteActiveWorldEnding();
+        return completed;
+    }
+
+    private void CompleteActiveWorldEnding()
+    {
+        if (worldEndingRequest is null || worldCutscenePlayer is null) return;
+        var finished = worldEndingRequest;
+        worldEndingRequest = null;
+        _ = dynamicSession?.Trigger?.AcknowledgeEnding(finished.Id);
+
+        WorldEndingCompleted = true;
+        WorldEndingCompletedCount++;
+        string mode = worldTitleMenuEnabled ? "title-menu" : "automation";
+        GD.Print($"PAL_WORLD_ENDING_COMPLETED:mode={mode};steps={worldCutscenePlayer.EndingStepsExecuted}");
+        EndingCompleted?.Invoke();
+
+        if (worldTitleMenuEnabled && worldTitleMenu is not null)
+        {
+            // Normal play: return cleanly to Title Main Menu
+            RebuildWorldToNewGameBaseline();
+            worldTitleMenu = new PalTitleMenuController(
+                worldCutscenePlayer,
+                worldCompositor!,
+                dynamicSession!.World.Audio,
+                slot =>
+                {
+                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
+                    catch (InvalidDataException) { return false; }
+                });
+            worldTitleMenu.EnterMainMenu();
+            SyncWorldTitleMenuOverlay();
+            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
+        }
+        else
+        {
+            // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
+            WorldEndingStopped = true;
+        }
+    }
+
+    private bool ProcessWorldEndingIfActive()
+    {
+        if (WorldEndingStopped)
+            return true;
+
+        if (worldEndingRequest is null)
+        {
+            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForEnding, PendingEnding: { } pending })
+                return false;
+
+            worldEndingRequest = pending;
+            worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            pendingWorldEndingAnyKey = false;
+            worldCutscenePlayer!.StartEnding(
+                pending.Session,
+                dynamicSession.World.CutsceneCanvas,
+                dynamicSession.World.Audio,
+                LoadWorldPaletteRgbOrDefault);
+            GD.Print($"PAL_WORLD_ENDING_STARTED:position={pending.Position};rng={dynamicSession.World.CurrentPlayingRng}");
+        }
+
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        int deltaMs = Math.Max(0, unchecked((int)(now - worldEndingLastTickMs)));
+        worldEndingLastTickMs = now;
+        bool anyKey = pendingWorldEndingAnyKey;
+        pendingWorldEndingAnyKey = false;
+
+        bool completed = worldCutscenePlayer!.AdvanceEnding(deltaMs, anyKey);
+        if (!completed)
+            return true;
+
+        CompleteActiveWorldEnding();
+        return true;
+    }
+
+    private void ReleaseWorldCutsceneAndTitle()
+    {
+        if (worldTitleMenuOverlay is not null && GodotObject.IsInstanceValid(worldTitleMenuOverlay))
+        {
+            worldTitleMenuOverlay.GetParent()?.RemoveChild(worldTitleMenuOverlay);
+            worldTitleMenuOverlay.Free();
+        }
+        worldTitleMenuOverlay = null;
+        worldCutscenePlayer?.Dispose();
+        worldCutscenePlayer = null;
+        worldCutsceneManifest = null;
+        worldTitleMenu = null;
+        worldTitleMenuEnabled = false;
+        pendingTitleKeys.Clear();
+        worldRngTransitionId = Guid.Empty;
+        worldLastClearScreenCount = 0;
+        worldEndingRequest = null;
+        pendingWorldEndingAnyKey = false;
+    }
+}

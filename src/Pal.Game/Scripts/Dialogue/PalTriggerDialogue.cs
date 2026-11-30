@@ -141,6 +141,15 @@ public partial class PalTriggerDialogue : Node
         return true;
     }
 
+    /// <summary>Receipts a completed host transition/0x0092 MagicCastSegment performance
+    /// (TriggerScriptSession.AcknowledgeTransition -> ActiveBattle.MarkFightersUpdated).</summary>
+    public bool AcknowledgeTransition(Guid requestId)
+    {
+        if (Session is null || !Session.AcknowledgeTransition(requestId)) return false;
+        BindPendingDisplay();
+        return true;
+    }
+
     /// <summary>Runs the paused battle's role-hook script on the real display (fight.c 768-880);
     /// the parked outer call stays on its startBattle command until the hook completes.</summary>
     public void StartBattleHook()

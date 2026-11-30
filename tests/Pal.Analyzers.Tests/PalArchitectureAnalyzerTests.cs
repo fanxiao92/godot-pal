@@ -16,6 +16,7 @@ public sealed class PalArchitectureAnalyzerTests
         {
             MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(System.Runtime.CompilerServices.InternalsVisibleToAttribute).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(System.Diagnostics.Process).Assembly.Location),
         };
         var compilation = CSharpCompilation.Create(
             assemblyName,
@@ -127,5 +128,89 @@ public sealed class PalArchitectureAnalyzerTests
             }
             """);
         Assert.DoesNotContain(good, x => x.Id == PalArchitectureAnalyzer.ProductionTestHookId);
+    }
+
+    [Fact]
+    public async Task PAL0004_rejects_using_and_Dispose_on_Godot_RefCounted_and_allows_non_RefCounted()
+    {
+        const string godotStub = """
+            namespace Godot
+            {
+                public class GodotObject : System.IDisposable { public void Dispose() {} }
+                public class RefCounted : GodotObject {}
+                public class Resource : RefCounted {}
+                public class Image : Resource {}
+                public class Node : GodotObject {}
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            namespace Pal.Game.Rendering;
+            public sealed class BadUsage
+            {
+                public void Run()
+                {
+                    using var img = new Godot.Image();
+                    using (var res = new Godot.Resource()) {}
+                    var img2 = new Godot.Image();
+                    img2.Dispose();
+                    Godot.Image? img3 = null;
+                    img3?.Dispose();
+                }
+            }
+            """);
+        var pal4 = bad.Where(x => x.Id == PalArchitectureAnalyzer.GodotRefCountedDisposeId).ToArray();
+        Assert.Equal(4, pal4.Length);
+        Assert.All(pal4, d => Assert.Contains("自修复指引", d.GetMessage()));
+
+        var good = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            namespace Pal.Game.Rendering;
+            public sealed class GoodUsage
+            {
+                public void Run()
+                {
+                    var img = new Godot.Image();
+                    using var node = new Godot.Node();
+                    _ = img;
+                }
+            }
+            """);
+        Assert.DoesNotContain(good, x => x.Id == PalArchitectureAnalyzer.GodotRefCountedDisposeId);
+    }
+
+    [Fact]
+    public async Task PAL0005_rejects_System_Diagnostics_Process_in_PalGame_runtime_and_allows_Editor()
+    {
+        var bad = await AnalyzeAsync("Pal.Game",
+            """
+            using System.Diagnostics;
+            namespace Pal.Game.Cutscene;
+            public sealed class VideoHelper
+            {
+                public void Transcode()
+                {
+                    var psi = new ProcessStartInfo("ffmpeg");
+                    Process.Start(psi);
+                }
+            }
+            """);
+        var pal5 = bad.Where(x => x.Id == PalArchitectureAnalyzer.RuntimeProcessForbiddenId).ToArray();
+        Assert.NotEmpty(pal5);
+        Assert.All(pal5, d => Assert.Contains("自修复指引", d.GetMessage()));
+
+        var goodEditor = await AnalyzeAsync("Pal.Game",
+            """
+            using System.Diagnostics;
+            namespace Pal.Game.Editor;
+            public sealed class PrepareTool
+            {
+                public ProcessStartInfo Create() => new ProcessStartInfo("ffmpeg");
+            }
+            """);
+        Assert.DoesNotContain(goodEditor, x => x.Id == PalArchitectureAnalyzer.RuntimeProcessForbiddenId);
     }
 }

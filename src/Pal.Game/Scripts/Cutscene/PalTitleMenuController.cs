@@ -1,0 +1,393 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Pal.Core.Audio;
+using Pal.Core.Cutscene;
+using Pal.Core.Save;
+using Pal.Game.Profiles;
+using Pal.Game.Rendering;
+
+namespace Pal.Game.Cutscene;
+
+/// <summary>Phases of the WIN95 (98 柔情版) startup intro and Title Main Menu sequence (main.c:178-456, uigame.c:83-238).</summary>
+public enum TitleMenuPhase
+{
+    Inactive,
+    IntroLogo,
+    IntroTitleSplash,
+    MainMenu,
+    LoadSlotSelect,
+    Playing
+}
+
+/// <summary>WIN95 Title Main Menu option indices ("新的故事" / "旧的回忆").</summary>
+public enum TitleMenuOption
+{
+    NewGame = 0,
+    LoadGame = 1
+}
+
+/// <summary>Read-only observable snapshot of the Title Main Menu for deterministic T1/T3 assertions.</summary>
+public sealed record TitleMenuSnapshot(
+    TitleMenuPhase Phase,
+    TitleMenuOption SelectedOption,
+    int SelectedLoadSlot,
+    bool[] SlotOccupied,
+    string? LastLoadError,
+    bool HasFbpLogoOrRng6,
+    bool HasTitleSplashAssets,
+    bool HasMainMenuFbp,
+    IReadOnlyList<string> AviFallbacks);
+
+/// <summary>WIN95 (98 柔情版) intro sequence and Title Main Menu controller (M9-9 #314):
+///   1.avi (fallback: RNG 6 trademark splash)
+///   -> 2.avi (fallback: FBP 3/4 + white crane MGO 0x49 + title text MGO 0x47)
+///   -> Main Menu (FBP 2: "新的故事" -> 3.avi fallback -> New Game; "旧的回忆" -> 5-slot load menu).
+/// All visual frames route uniformly through <see cref="PalCutscenePlayer"/> and <see cref="PalOffscreenCompositor"/>.</summary>
+public sealed class PalTitleMenuController
+{
+    public const int TrademarkRngId = 6;
+    public const int MainMenuFbpId = 2;
+    public const int TitleSplashFbpPrimaryId = 3;
+    public const int TitleSplashFbpSecondaryId = 4;
+    public const int TitleTextMgoId = 0x47; // 71
+    public const int WhiteCraneMgoId = 0x49; // 73
+    public const int TitleBgmMusicId = 0x32; // 50 (main.c PAL_SplashScreen / PAL_OpeningMenu)
+    public const int TitleCdTrack = 4;
+    public const int SlotCount = 5;
+
+    private enum TitleVideoStage { None, Intro1, Intro2, NewGame3 }
+
+    private readonly PalCutscenePlayer player;
+    private readonly PalOffscreenCompositor compositor;
+    private readonly AudioStateMachine audio;
+    private readonly IndexedCanvas64K canvas = new();
+    private readonly Func<int, bool> isSlotOccupied;
+    private readonly List<string> aviFallbacks = new();
+
+    private int splashElapsedMs;
+    private int craneFrameIndex;
+    private bool logoRngStarted;
+    private TitleVideoStage activeVideoStage = TitleVideoStage.None;
+    private bool[] slotOccupied = new bool[SlotCount];
+
+    public TitleMenuPhase Phase { get; private set; } = TitleMenuPhase.Inactive;
+    public TitleMenuOption SelectedOption { get; private set; } = TitleMenuOption.NewGame;
+    public int SelectedLoadSlot { get; private set; } = 1;
+    public string? LastLoadError { get; private set; }
+    public bool NewGameRequested { get; private set; }
+    public int? LoadSlotRequested { get; private set; }
+    public bool IsPlayingVideo => activeVideoStage != TitleVideoStage.None;
+    public IReadOnlyList<string> AviFallbacks => aviFallbacks;
+
+    public PalTitleMenuController(
+        PalCutscenePlayer player,
+        PalOffscreenCompositor compositor,
+        AudioStateMachine audio,
+        Func<int, bool> isSlotOccupied)
+    {
+        this.player = player ?? throw new ArgumentNullException(nameof(player));
+        this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
+        this.audio = audio ?? throw new ArgumentNullException(nameof(audio));
+        this.isSlotOccupied = isSlotOccupied ?? throw new ArgumentNullException(nameof(isSlotOccupied));
+    }
+
+    /// <summary>Starts the full WIN95 intro sequence: 1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2.</summary>
+    public void StartIntroSequence()
+    {
+        NewGameRequested = false;
+        LoadSlotRequested = null;
+        LastLoadError = null;
+        SelectedOption = TitleMenuOption.NewGame;
+        SelectedLoadSlot = 1;
+        splashElapsedMs = 0;
+        craneFrameIndex = 0;
+        logoRngStarted = false;
+        activeVideoStage = TitleVideoStage.None;
+
+        // Step 1: 1.avi -> real VideoStreamPlayer playback if available, else fallback to RNG 6 trademark splash
+        if (player.TryStartAviPlayback("1.avi", out _))
+        {
+            Phase = TitleMenuPhase.IntroLogo;
+            activeVideoStage = TitleVideoStage.Intro1;
+            return;
+        }
+        aviFallbacks.Add("1.avi");
+
+        if (player.Manifest?.HasRngMovie(TrademarkRngId) == true)
+        {
+            Phase = TitleMenuPhase.IntroLogo;
+            canvas.Clear(0);
+            logoRngStarted = player.StartRngPlayback(
+                new RngPlaybackSpec(TrademarkRngId, StartFrame: 0, EndFrame: -1, SpeedFps: 16, IsSkippable: true),
+                canvas,
+                needToFadeIn: false);
+            if (!logoRngStarted)
+                EnterTitleSplash();
+        }
+        else
+        {
+            EnterTitleSplash();
+        }
+    }
+
+    /// <summary>Enters the Title Main Menu directly (e.g. when returning after 0x00A0 ending completion).</summary>
+    public void EnterMainMenu()
+    {
+        NewGameRequested = false;
+        LoadSlotRequested = null;
+        LastLoadError = null;
+        SelectedOption = TitleMenuOption.NewGame;
+        SelectedLoadSlot = 1;
+        activeVideoStage = TitleVideoStage.None;
+        player.StopVideoPlayback();
+        RefreshSlotOccupancy();
+        Phase = TitleMenuPhase.MainMenu;
+        audio.ApplyPlayCdMusic(TitleCdTrack, TitleBgmMusicId);
+        RenderMainMenuBackground();
+    }
+
+    /// <summary>Marks gameplay active and hides the title menu overlay.</summary>
+    public void EnterPlaying()
+    {
+        Phase = TitleMenuPhase.Playing;
+        NewGameRequested = false;
+        LoadSlotRequested = null;
+        LastLoadError = null;
+        activeVideoStage = TitleVideoStage.None;
+        player.StopVideoPlayback();
+        player.ClearOverlay();
+    }
+
+    public void ReportLoadError(string reason)
+    {
+        LoadSlotRequested = null;
+        LastLoadError = reason;
+        RefreshSlotOccupancy();
+    }
+
+    public void Advance(int deltaMs)
+    {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            if (player.UpdateVideoPlayback(skipRequested: false))
+                CompleteActiveVideoStage();
+            return;
+        }
+
+        if (Phase == TitleMenuPhase.IntroLogo)
+        {
+            if (!logoRngStarted)
+            {
+                EnterTitleSplash();
+                return;
+            }
+            var step = player.AdvanceRngPlayback(Math.Max(0, deltaMs));
+            if (step.Completed)
+                EnterTitleSplash();
+            return;
+        }
+
+        if (Phase == TitleMenuPhase.IntroTitleSplash)
+        {
+            splashElapsedMs += Math.Max(0, deltaMs);
+            int nextCrane = splashElapsedMs / 150;
+            if (nextCrane != craneFrameIndex)
+            {
+                craneFrameIndex = nextCrane;
+                RenderTitleSplash();
+            }
+        }
+    }
+
+    public void PressUp()
+    {
+        if (Phase == TitleMenuPhase.MainMenu)
+        {
+            SelectedOption = SelectedOption == TitleMenuOption.NewGame
+                ? TitleMenuOption.LoadGame
+                : TitleMenuOption.NewGame;
+        }
+        else if (Phase == TitleMenuPhase.LoadSlotSelect)
+        {
+            SelectedLoadSlot = SelectedLoadSlot <= 1 ? SlotCount : SelectedLoadSlot - 1;
+            LastLoadError = null;
+        }
+    }
+
+    public void PressDown()
+    {
+        if (Phase == TitleMenuPhase.MainMenu)
+        {
+            SelectedOption = SelectedOption == TitleMenuOption.NewGame
+                ? TitleMenuOption.LoadGame
+                : TitleMenuOption.NewGame;
+        }
+        else if (Phase == TitleMenuPhase.LoadSlotSelect)
+        {
+            SelectedLoadSlot = SelectedLoadSlot >= SlotCount ? 1 : SelectedLoadSlot + 1;
+            LastLoadError = null;
+        }
+    }
+
+    public void PressConfirm()
+    {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            player.UpdateVideoPlayback(skipRequested: true);
+            CompleteActiveVideoStage();
+            return;
+        }
+
+        switch (Phase)
+        {
+            case TitleMenuPhase.IntroLogo:
+                EnterTitleSplash();
+                break;
+
+            case TitleMenuPhase.IntroTitleSplash:
+                EnterMainMenu();
+                break;
+
+            case TitleMenuPhase.MainMenu:
+                if (SelectedOption == TitleMenuOption.NewGame)
+                {
+                    // WIN95 New Game plays 3.avi if available before starting Scene 1
+                    if (player.TryStartAviPlayback("3.avi", out _))
+                    {
+                        activeVideoStage = TitleVideoStage.NewGame3;
+                        return;
+                    }
+                    aviFallbacks.Add("3.avi");
+                    NewGameRequested = true;
+                }
+                else
+                {
+                    RefreshSlotOccupancy();
+                    LastLoadError = null;
+                    Phase = TitleMenuPhase.LoadSlotSelect;
+                }
+                break;
+
+            case TitleMenuPhase.LoadSlotSelect:
+                LoadSlotRequested = SelectedLoadSlot;
+                break;
+        }
+    }
+
+    public void PressCancel()
+    {
+        if (activeVideoStage != TitleVideoStage.None)
+        {
+            player.UpdateVideoPlayback(skipRequested: true);
+            CompleteActiveVideoStage();
+            return;
+        }
+
+        switch (Phase)
+        {
+            case TitleMenuPhase.IntroLogo:
+                EnterTitleSplash();
+                break;
+
+            case TitleMenuPhase.IntroTitleSplash:
+                EnterMainMenu();
+                break;
+
+            case TitleMenuPhase.LoadSlotSelect:
+                LastLoadError = null;
+                Phase = TitleMenuPhase.MainMenu;
+                break;
+        }
+    }
+
+    public TitleMenuSnapshot GetSnapshot() => new(
+        Phase: Phase,
+        SelectedOption: SelectedOption,
+        SelectedLoadSlot: SelectedLoadSlot,
+        SlotOccupied: (bool[])slotOccupied.Clone(),
+        LastLoadError: LastLoadError,
+        HasFbpLogoOrRng6: player.Manifest?.HasRngMovie(TrademarkRngId) == true,
+        HasTitleSplashAssets: player.Manifest is { } m
+            && (m.HasFbpImage(TitleSplashFbpPrimaryId) || m.HasFbpImage(TitleSplashFbpSecondaryId)
+                || m.HasMgoSprite(TitleTextMgoId) || m.HasMgoSprite(WhiteCraneMgoId)),
+        HasMainMenuFbp: player.Manifest?.HasFbpImage(MainMenuFbpId) == true,
+        AviFallbacks: aviFallbacks.ToArray());
+
+    private void CompleteActiveVideoStage()
+    {
+        var finished = activeVideoStage;
+        activeVideoStage = TitleVideoStage.None;
+        switch (finished)
+        {
+            case TitleVideoStage.Intro1:
+                EnterTitleSplash();
+                break;
+            case TitleVideoStage.Intro2:
+                EnterMainMenu();
+                break;
+            case TitleVideoStage.NewGame3:
+                NewGameRequested = true;
+                break;
+        }
+    }
+
+    private void EnterTitleSplash()
+    {
+        logoRngStarted = false;
+        splashElapsedMs = 0;
+        craneFrameIndex = 0;
+        activeVideoStage = TitleVideoStage.None;
+
+        // Step 2: 2.avi -> real VideoStreamPlayer playback if available, else fallback to FBP 3/4 + white crane 0x49 + title text 0x47
+        if (player.TryStartAviPlayback("2.avi", out _))
+        {
+            Phase = TitleMenuPhase.IntroTitleSplash;
+            activeVideoStage = TitleVideoStage.Intro2;
+            return;
+        }
+        aviFallbacks.Add("2.avi");
+
+        Phase = TitleMenuPhase.IntroTitleSplash;
+        audio.ApplyPlayCdMusic(TitleCdTrack, TitleBgmMusicId);
+        RenderTitleSplash();
+    }
+
+    private void RenderTitleSplash()
+    {
+        canvas.Clear(0);
+        var fbp = player.Manifest?.LoadFbpImage(TitleSplashFbpPrimaryId)
+            ?? player.Manifest?.LoadFbpImage(TitleSplashFbpSecondaryId);
+        if (fbp is not null)
+            canvas.BlitFbp(fbp.Indices);
+
+        var overlays = new List<CutsceneSpriteOverlay>(2);
+        var crane = player.Manifest?.LoadMgoSprite(WhiteCraneMgoId);
+        if (crane is not null && crane.FrameCount > 0)
+            overlays.Add(new CutsceneSpriteOverlay(crane.GetFrame(craneFrameIndex % crane.FrameCount), 120, 96));
+
+        var titleText = player.Manifest?.LoadMgoSprite(TitleTextMgoId);
+        if (titleText is not null && titleText.FrameCount > 0)
+            overlays.Add(new CutsceneSpriteOverlay(titleText.GetFrame(0), 60, 24));
+
+        if (overlays.Count > 0)
+            player.PresentWithSprites(canvas.Pixels, overlays.ToArray());
+        else
+            player.PresentCanvas(canvas);
+    }
+
+    private void RenderMainMenuBackground()
+    {
+        canvas.Clear(0);
+        if (!player.ShowFbpImmediate(MainMenuFbpId, canvas))
+            player.PresentCanvas(canvas);
+    }
+
+    private void RefreshSlotOccupancy()
+    {
+        for (int i = 0; i < SlotCount; i++)
+        {
+            slotOccupied[i] = isSlotOccupied(i + 1);
+        }
+    }
+}

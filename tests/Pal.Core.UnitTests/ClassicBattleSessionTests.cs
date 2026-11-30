@@ -60,10 +60,10 @@ public sealed class ClassicBattleSessionTests
     }
 
     [Fact]
-    public void Unsupported_enemy_magic_is_rejected_before_random_or_input_mutation()
+    public void Unsupported_enemy_dual_move_is_rejected_before_random_or_input_mutation()
     {
         var data = Definition();
-        data = data with { Enemies = [data.Enemies[0] with { MagicId = 1 }] };
+        data = data with { Enemies = [data.Enemies[0] with { DualMove = 1 }] };
         var random = new ScriptedRandom([]);
         Assert.Throws<InvalidDataException>(() => new ClassicBattleSession(data, random));
         Assert.Equal(100, data.Enemies[0].Hp);
@@ -223,7 +223,6 @@ public sealed class ClassicBattleSessionTests
         foreach (var enemy in new[] {
             d.Enemies[0] with { Statuses = [1, 0, 0, 0, 0, 0, 0, 0, 0] }, d.Enemies[0] with { Poisons = [1] },
             d.Enemies[0] with { TurnStartScript = 1 }, d.Enemies[0] with { ReadyScript = 1 },
-            d.Enemies[0] with { MagicId = 1 },
             d.Enemies[0] with { DualMove = 1 }, d.Enemies[0] with { AttackEquivItem = 1 },
             d.Enemies[0] with { AttackEquivItemRate = 1 },
             d.Enemies[0] with { Hp = 0 }, d.Enemies[0] with { Hp = 32768 }, d.Enemies[0] with { PhysicalResistance = -1 },

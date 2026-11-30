@@ -121,7 +121,9 @@ public static class BattleDataProjector
                 MagicReference(magic, $"player-roles.json.records[0].magic[{slot}][{id}]");
                 magics.Add(magic);
             }
-            if (Read("cooperativeMagic") != 0) throw new InvalidDataException($"{From("cooperativeMagic")}: cooperative magic is unsupported by this physical projection.");
+            int cooperativeMagic = Read("cooperativeMagic");
+            MagicReference(cooperativeMagic, From("cooperativeMagic"));
+            Add(player, "cooperativeMagic", JsonValue.Create(cooperativeMagic), pp, From("cooperativeMagic"));
             Add(role, "magics", magics, rp, $"player-roles.json.records[0].magic[slot][{id}] (stored IDs, not casting capability)");
             int level = Read("level");
             var xp = new JsonObject { ["value"] = 0, ["level"] = level, ["count"] = 0 };
@@ -218,15 +220,17 @@ public static class BattleDataProjector
                 var enemy = new JsonObject();
                 Add(enemy, "id", JsonValue.Create(slot + 1), ep, $"{from}: runtime slot+1 battleId (FFFF skipped, 0 keeps a slot, duplicates retained)");
                 foreach (var (field, to) in new[] { ("level", "level"), ("health", "hp"), ("physicalResistance", "physicalResistance"),
-                    ("magicId", "magicId"), ("dualMove", "dualMove"), ("attackEquivItemId", "attackEquivItem"),
+                    ("magicId", "magicId"), ("magicRate", "magicRate"), ("dualMove", "dualMove"), ("attackEquivItemId", "attackEquivItem"),
                     ("attackEquivItemRate", "attackEquivItemRate"), ("exp", "experience"), ("cash", "cash") })
                 {
                     int value = StrictJson.Int(definition, field);
-                    if (field is "magicId" or "dualMove" or "attackEquivItemId" or "attackEquivItemRate" && value != 0)
+                    if (field is "dualMove" or "attackEquivItemId" or "attackEquivItemRate" && value != 0)
                         throw new InvalidDataException($"enemy.json.records[{enemyId}].{field} ({from}): unsupported physical capability; values including magic FFFF are never normalized.");
+                    if (field == "magicId" && value != 0 && value != 0xFFFF)
+                        MagicReference(value, $"enemy.json.records[{enemyId}].magicId ({from})");
                     Add(enemy, to, JsonValue.Create(value), ep, $"enemy.json.records[{enemyId}].{field}");
                 }
-                foreach (var (field, to) in new[] { ("attackStrength", "attack"), ("defense", "defense"), ("dexterity", "dexterity") })
+                foreach (var (field, to) in new[] { ("attackStrength", "attack"), ("magicStrength", "magicStrength"), ("defense", "defense"), ("dexterity", "dexterity") })
                     Add(enemy, to, JsonValue.Create((int)unchecked((short)StrictJson.Int(definition, field))), ep, $"enemy.json.records[{enemyId}].{field}: SHORT interpretation at physical consumption");
                 foreach (var (field, to) in new[] { ("scriptOnTurnStart", "turnStartScript"), ("scriptOnReady", "readyScript"), ("scriptOnBattleEnd", "battleEndScript") })
                 {
@@ -246,7 +250,37 @@ public static class BattleDataProjector
             Add(team, "teamId", JsonValue.Create(id), $"teams[{teamIndex}]", $"selection.teams[{teamIndex}]");
             outputTeams.Add(team);
         }
-        var numeric = new JsonObject { ["roles"] = outputRoles, ["players"] = players, ["growth"] = growth, ["teams"] = outputTeams };
+        var outputMagics = new JsonArray();
+        var magicRows = Records(docs, "magic");
+        for (int magicIndex = 0; magicIndex < magicRows.Count; magicIndex++)
+        {
+            JsonObject row = magicRows[magicIndex]!.AsObject();
+            string mp = $"magics[{magicIndex}]";
+            string srcPrefix = $"magic.json.records[{magicIndex}]";
+            var magic = new JsonObject();
+            Add(magic, "magicNumber", JsonValue.Create(magicIndex), mp, $"{srcPrefix} (index)");
+            int type = StrictJson.Int(row, "type");
+            Add(magic, "effect", JsonValue.Create(StrictJson.Int(row, "effect")), mp, $"{srcPrefix}.effect");
+            Add(magic, "type", JsonValue.Create(type), mp, $"{srcPrefix}.type");
+            Add(magic, "xOffset", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "xOffset"))), mp, $"{srcPrefix}.xOffset: SHORT interpretation");
+            Add(magic, "yOffset", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "yOffset"))), mp, $"{srcPrefix}.yOffset: SHORT interpretation");
+            if (type == (int)BattleMagicType.Summon)
+                Add(magic, "summonEffect", JsonValue.Create(StrictJson.Int(row, "summonEffect")), mp, $"{srcPrefix}.summonEffect");
+            else
+                Add(magic, "layerOffset", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "layerOffset"))), mp, $"{srcPrefix}.layerOffset: SHORT interpretation");
+            Add(magic, "speed", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "speed"))), mp, $"{srcPrefix}.speed: SHORT interpretation");
+            Add(magic, "keepEffect", JsonValue.Create(StrictJson.Int(row, "keepEffect")), mp, $"{srcPrefix}.keepEffect");
+            Add(magic, "fireDelay", JsonValue.Create(StrictJson.Int(row, "fireDelay")), mp, $"{srcPrefix}.fireDelay");
+            Add(magic, "effectTimes", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "effectTimes"))), mp, $"{srcPrefix}.effectTimes: SHORT interpretation");
+            Add(magic, "shake", JsonValue.Create(StrictJson.Int(row, "shake")), mp, $"{srcPrefix}.shake");
+            Add(magic, "wave", JsonValue.Create(StrictJson.Int(row, "wave")), mp, $"{srcPrefix}.wave");
+            Add(magic, "costMp", JsonValue.Create(StrictJson.Int(row, "costMp")), mp, $"{srcPrefix}.costMp");
+            Add(magic, "baseDamage", JsonValue.Create(StrictJson.Int(row, "baseDamage")), mp, $"{srcPrefix}.baseDamage");
+            Add(magic, "elemental", JsonValue.Create(StrictJson.Int(row, "elemental")), mp, $"{srcPrefix}.elemental");
+            Add(magic, "sound", JsonValue.Create((int)unchecked((short)StrictJson.Int(row, "sound"))), mp, $"{srcPrefix}.sound: SHORT interpretation");
+            outputMagics.Add(magic);
+        }
+        var numeric = new JsonObject { ["roles"] = outputRoles, ["players"] = players, ["growth"] = growth, ["teams"] = outputTeams, ["magics"] = outputMagics };
         Add(numeric, "formatVersion", JsonValue.Create(1), "", "modern-battle-data v1");
         string numericJson = numeric.ToJsonString(JsonOptions) + "\n";
         if (Utf8.GetByteCount(numericJson) > 16 * 1024 * 1024)
