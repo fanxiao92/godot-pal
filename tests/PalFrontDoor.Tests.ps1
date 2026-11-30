@@ -483,6 +483,27 @@ try {
     Assert-Equal 0 $missingFromPal.Count "Unregistered Prepare-*.ps1 in pal.ps1 assets prepare: $($missingFromPal -join ', ')"
     Pass 'all scripts/Prepare-*.ps1 entrypoints are registered in pal.ps1 assets prepare'
 
+    # Case 27: every Godot.NET.Sdk project under src/ and tests/ must reference Pal.Analyzers as an Analyzer
+    $godotProjects = @()
+    foreach ($scanRoot in @('src', 'tests')) {
+        $dir = Join-Path $repoRoot $scanRoot
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            $godotProjects += Get-ChildItem -LiteralPath $dir -Recurse -Filter '*.csproj' | Where-Object {
+                ([IO.File]::ReadAllText($_.FullName, $utf8)) -match 'Sdk="Godot\.NET\.Sdk'
+            }
+        }
+    }
+    Assert-True ($godotProjects.Count -ge 2) "Expected at least 2 Godot.NET.Sdk projects; found $($godotProjects.Count)"
+    $missingAnalyzer = @()
+    foreach ($proj in $godotProjects) {
+        $projText = [IO.File]::ReadAllText($proj.FullName, $utf8)
+        if ($projText -notmatch 'Pal\.Analyzers\.csproj' -or $projText -notmatch 'OutputItemType="Analyzer"') {
+            $missingAnalyzer += $proj.Name
+        }
+    }
+    Assert-Equal 0 $missingAnalyzer.Count "Godot.NET.Sdk project(s) missing Pal.Analyzers reference: $($missingAnalyzer -join ', ')"
+    Pass 'all Godot.NET.Sdk projects reference Pal.Analyzers as an Analyzer'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {
