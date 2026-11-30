@@ -32,6 +32,14 @@ public sealed class GameSceneConfiguration
     /// <summary>Optional native PalAudioManifest.tres URI (M9-5 #310) for runtime BGM/SFX playback
     /// with zero MKF and zero offline JSON.</summary>
     public string? AudioManifest { get; private init; }
+    /// <summary>Optional native PalCutsceneManifest.tres URI (M9-9 #314) for runtime RNG/FBP/MGO cutscenes,
+    /// title menu, and ending playback with zero MKF and zero offline JSON.</summary>
+    public string? CutsceneManifest { get; private init; }
+    /// <summary>Optional local res://Assets/... directory containing transcoded 1..6.ogv videos (M9-9 #314).</summary>
+    public string? VideoDirectory { get; private init; }
+    /// <summary>When true in --world-manifest mode, starts at the WIN95 intro sequence and Title Main Menu
+    /// instead of jumping directly into New Game Scene 1 (preserving --world-manifest automation direct entry by default).</summary>
+    public bool TitleMenu { get; private init; }
     internal ulong? BattleSeed { get; private init; }
     /// <summary>#224: the controlled user:// namespace the formal save chain writes its five
     /// manual slots into (default <c>user://saves</c>). A host-level directory selection like
@@ -47,11 +55,19 @@ public sealed class GameSceneConfiguration
 
     public static GameSceneConfiguration FromArguments(params string[] arguments)
     {
-        if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal)))
+        if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal) || a == "--title-menu"))
         {
-            string? worldManifest = null, dialogueDirectory = null, audioManifest = null, language = null, saveDirectory = null, seedText = null;
-            for (int i = 0; i < arguments.Length; i += 2)
+            string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, seedText = null;
+            bool titleMenu = false;
+            for (int i = 0; i < arguments.Length; )
             {
+                if (arguments[i] == "--title-menu")
+                {
+                    if (titleMenu) throw new InvalidDataException("World runtime: duplicate --title-menu");
+                    titleMenu = true;
+                    i += 1;
+                    continue;
+                }
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
                     throw new InvalidDataException("World runtime: missing value for " + arguments[i]);
                 switch (arguments[i])
@@ -59,16 +75,21 @@ public sealed class GameSceneConfiguration
                     case "--world-manifest" when worldManifest is null: worldManifest = arguments[i + 1]; break;
                     case "--dialogue-directory" when dialogueDirectory is null: dialogueDirectory = arguments[i + 1]; break;
                     case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
+                    case "--cutscene-manifest" when cutsceneManifest is null: cutsceneManifest = arguments[i + 1]; break;
+                    case "--video-directory" when videoDirectory is null: videoDirectory = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
                     default: throw new InvalidDataException("World runtime: duplicate, mixed, or unknown " + arguments[i]);
                 }
+                i += 2;
             }
             if (worldManifest is null) throw new InvalidDataException("World runtime requires --world-manifest");
             NativeExplorationProfile.ValidateUri(worldManifest);
             if (dialogueDirectory is not null) NativeExplorationProfile.ValidateUri(dialogueDirectory);
             if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
+            if (cutsceneManifest is not null) NativeExplorationProfile.ValidateUri(cutsceneManifest);
+            if (videoDirectory is not null) NativeExplorationProfile.ValidateUri(videoDirectory);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -84,6 +105,9 @@ public sealed class GameSceneConfiguration
                 WorldManifest = worldManifest,
                 WorldDialogueDirectory = dialogueDirectory,
                 AudioManifest = audioManifest,
+                CutsceneManifest = cutsceneManifest,
+                VideoDirectory = videoDirectory,
+                TitleMenu = titleMenu,
                 BattleSeed = seed,
                 SaveDirectory = saveDirectory ?? "user://saves"
             };
