@@ -303,14 +303,22 @@ try {
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
     Assert-Equal 'v3' $defScope.VersionTag 'default T3 prepare scope must use v3'
+    Assert-Equal 'v3-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v3-r2 for M9-B outputs'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneRngIds) -and $defScope.CutsceneRngIds -ne 'all') 'default T3 prepare scope must select fast RNG subset'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneFbpIds) -and $defScope.CutsceneFbpIds -ne 'all') 'default T3 prepare scope must select fast FBP subset'
+    Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v3-full' $fullScope.VersionTag 'full T3 prepare scope must use v3-full'
+    Assert-Equal 'v3-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v3-full-r2'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
     Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
     Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
+    Assert-Equal 'all' $fullScope.CutsceneRngIds 'full T3 prepare scope must select all RNG cutscenes'
+    Assert-Equal 'all' $fullScope.CutsceneFbpIds 'full T3 prepare scope must select all FBP bitmaps'
+    Assert-Equal $true $fullScope.TranscodeVideos 'full T3 prepare scope must enable optional AVI->OGV transcode'
 
     # Verify mus.mkf, sounds.mkf, and rng.mkf affect Get-T3RawDataHash
     $hashDir = Join-Path $workDir 't3-hash-raw'

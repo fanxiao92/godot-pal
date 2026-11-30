@@ -187,6 +187,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
     [InlineData("duplicate")]
     [InlineData("unknown")]
     [InlineData("timeout")]
+    [InlineData("mode")]
     public async Task Wrapper_rejects_invalid_arguments_with_exit_two_before_tool_resolution(string kind)
     {
         string[] args = kind switch
@@ -194,6 +195,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
             "missing" => ["-InputPath", Input],
             "duplicate" => ["-InputPath", Input, "-InputPath", Input, "-OutputPath", output],
             "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Unknown", "value"],
+            "mode" => ["-InputPath", Input, "-OutputPath", output, "-Mode", "bogus"],
             _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "601"]
         };
         var result = await Wrapper(args);

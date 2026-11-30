@@ -73,11 +73,52 @@ public sealed class ProbeSnapshot
     public int AudioTotalSfxDispatched { get; init; }
     public int? AudioLastSfxId { get; init; }
     public bool AudioLastSfxLoaded { get; init; }
+    // M9-B (#316) Title Menu, Cutscene/RNG, Ending, and Battle Spell VFX probes:
+    public bool TitleActive { get; init; }
+    public string? TitlePhase { get; init; }
+    public string? TitleSelectedOption { get; init; }
+    public int TitleSelectedLoadSlot { get; init; }
+    public bool TitleHasLogoOrRng6 { get; init; }
+    public bool TitleHasTitleSplash { get; init; }
+    public bool TitleHasMainMenuFbp { get; init; }
+    public string? TitleLastLoadError { get; init; }
+    public bool CutsceneActive { get; init; }
+    public bool CutsceneOverlayVisible { get; init; }
+    public int CutsceneActiveRngId { get; init; } = -1;
+    public bool CutsceneRngPlaying { get; init; }
+    public int CutsceneRngFramesPresented { get; init; }
+    public int CutsceneFbpFramesPresented { get; init; }
+    public bool CutsceneCanvasHasBackup { get; init; }
+    public int CutsceneCanvasFirstPixel { get; init; }
+    public int CutsceneCanvasBackupFirstPixel { get; init; }
+    public int WorldPlayingRng { get; init; }
+    public bool WorldPlayingRngFlag { get; init; }
+    public int WorldScreenClearRevision { get; init; }
+    public bool EndingActive { get; init; }
+    public bool EndingCompleted { get; init; }
+    public int EndingCompletedCount { get; init; }
+    public bool EndingStopped { get; init; }
+    public bool EndingWaitingForKey { get; init; }
+    public int EndingStepsExecuted { get; init; }
+    public int EndingSignalCount { get; init; }
+    public int BattleBgColorShift { get; init; }
+    public int BattleEnemyColorShift { get; init; }
+    public int BattleWaveLevel { get; init; }
+    public int BattleShakeOffsetY { get; init; }
+    public int BattleFadeStep { get; init; } = -1;
+    public int BattlePersistentBakeCount { get; init; }
+    public int BattleSortedSpriteCount { get; init; }
+    public bool BattleSortedSpritesOrdered { get; init; }
+    public bool BattleHasMagicSprite { get; init; }
+    public bool BattleHasSummonSprite { get; init; }
+    public bool BattleHasPreMagicSprite { get; init; }
+    public string? BattleCastSegmentPhase { get; init; }
+    public int BattleDispatchedSfxCount { get; init; }
     public Dictionary<int, WorldObjectProbe>? WorldObjects { get; init; }
 
     public sealed record WorldObjectProbe(int State, int X, int Y);
 
-    public static ProbeSnapshot Capture(Main main, int updates)
+    public static ProbeSnapshot Capture(Main main, int updates, int endingSignalCount = 0)
     {
         var exp = main.Exploration;
         var pendingDisplay = main.Dialogue?.Session?.PendingDisplay
@@ -88,10 +129,26 @@ public sealed class ProbeSnapshot
             ?? main.Display?.Current?.VisibleText.Length ?? 0;
         bool dialogueActive = pendingDisplay is not null;
         var battle = main.StoryBattle;
+        var battleDraw = main.StoryDrawSnapshot;
         var storage = main.SaveStorage;
         var comp = main.WorldCompositor;
         var audioSnap = main.AudioSnapshot;
         var lastSfx = audioSnap is { RecentSfxEvents.Count: > 0 } ? audioSnap.RecentSfxEvents[^1] : null;
+        var titleSnap = main.TitleMenuSnapshot;
+        var cutscene = main.WorldCutscenePlayer;
+        var world = main.Dynamic?.World;
+        bool sortedOrdered = true;
+        if (battleDraw is { SortedSprites.Count: > 1 } draw)
+        {
+            for (int i = 1; i < draw.SortedSprites.Count; i++)
+            {
+                if (draw.SortedSprites[i].SortY < draw.SortedSprites[i - 1].SortY)
+                {
+                    sortedOrdered = false;
+                    break;
+                }
+            }
+        }
 
         return new ProbeSnapshot
         {
@@ -159,6 +216,46 @@ public sealed class ProbeSnapshot
             AudioTotalSfxDispatched = (int)(audioSnap?.TotalSfxDispatched ?? 0),
             AudioLastSfxId = lastSfx?.SoundId,
             AudioLastSfxLoaded = lastSfx?.StreamLoaded ?? false,
+            TitleActive = main.WorldTitleMenu is not null,
+            TitlePhase = titleSnap?.Phase.ToString(),
+            TitleSelectedOption = titleSnap?.SelectedOption.ToString(),
+            TitleSelectedLoadSlot = titleSnap?.SelectedLoadSlot ?? 0,
+            TitleHasLogoOrRng6 = titleSnap?.HasFbpLogoOrRng6 ?? false,
+            TitleHasTitleSplash = titleSnap?.HasTitleSplashAssets ?? false,
+            TitleHasMainMenuFbp = titleSnap?.HasMainMenuFbp ?? false,
+            TitleLastLoadError = titleSnap?.LastLoadError,
+            CutsceneActive = cutscene is not null,
+            CutsceneOverlayVisible = cutscene?.IsOverlayVisible ?? false,
+            CutsceneActiveRngId = cutscene?.ActiveRngMovieId ?? -1,
+            CutsceneRngPlaying = cutscene?.IsRngPlaying ?? false,
+            CutsceneRngFramesPresented = cutscene?.RngFramesPresented ?? 0,
+            CutsceneFbpFramesPresented = cutscene?.FbpFramesPresented ?? 0,
+            CutsceneCanvasHasBackup = world?.CutsceneCanvas.HasBackup ?? false,
+            CutsceneCanvasFirstPixel = world is not null ? world.CutsceneCanvas.Pixels[0] : 0,
+            CutsceneCanvasBackupFirstPixel = world is { CutsceneCanvas.HasBackup: true } ? world.CutsceneCanvas.BackupPixels[0] : 0,
+            WorldPlayingRng = world?.CurrentPlayingRng ?? 0,
+            WorldPlayingRngFlag = main.Dynamic?.Trigger?.Context.PlayingRng ?? (world?.CutsceneCanvas.HasBackup ?? false),
+            WorldScreenClearRevision = world?.ScreenClearRevision ?? 0,
+            EndingActive = main.WorldEndingActive,
+            EndingCompleted = main.WorldEndingCompleted,
+            EndingCompletedCount = main.WorldEndingCompletedCount,
+            EndingStopped = main.WorldEndingStopped,
+            EndingWaitingForKey = cutscene?.WaitingForEndingKey ?? false,
+            EndingStepsExecuted = cutscene?.EndingStepsExecuted ?? 0,
+            EndingSignalCount = endingSignalCount,
+            BattleBgColorShift = battleDraw?.BackgroundColorShift ?? 0,
+            BattleEnemyColorShift = battleDraw?.EnemyColorShift ?? 0,
+            BattleWaveLevel = battleDraw?.WaveLevel ?? 0,
+            BattleShakeOffsetY = battleDraw?.ShakeOffsetY ?? 0,
+            BattleFadeStep = battleDraw?.FadeStep ?? -1,
+            BattlePersistentBakeCount = battleDraw?.PersistentBackgroundBakeCount ?? 0,
+            BattleSortedSpriteCount = battleDraw?.SortedSprites.Count ?? 0,
+            BattleSortedSpritesOrdered = sortedOrdered,
+            BattleHasMagicSprite = battleDraw?.SortedSprites.Any(s => s.Kind == Battle.StoryBattleSpriteKind.Magic) ?? false,
+            BattleHasSummonSprite = battleDraw?.SortedSprites.Any(s => s.Kind == Battle.StoryBattleSpriteKind.Summon) ?? false,
+            BattleHasPreMagicSprite = battleDraw?.SortedSprites.Any(s => s.Kind == Battle.StoryBattleSpriteKind.PreMagic) ?? false,
+            BattleCastSegmentPhase = battleDraw?.ActiveCastSegment?.Phase.ToString(),
+            BattleDispatchedSfxCount = battleDraw?.DispatchedSfxIds.Count ?? 0,
             WorldObjects = main.Dynamic?.World?.AllObjects
                 .ToDictionary(o => o.Id, o => new WorldObjectProbe(o.State, o.X, o.Y))
         };
@@ -248,6 +345,46 @@ public sealed class ProbeSnapshot
             "audio.totalSfxDispatched" => AudioTotalSfxDispatched,
             "audio.lastSfxId" => AudioLastSfxId,
             "audio.lastSfxLoaded" => AudioLastSfxLoaded,
+            "title.active" => TitleActive,
+            "title.phase" => TitlePhase,
+            "title.selectedOption" => TitleSelectedOption,
+            "title.selectedLoadSlot" => TitleSelectedLoadSlot,
+            "title.hasLogoOrRng6" => TitleHasLogoOrRng6,
+            "title.hasTitleSplash" => TitleHasTitleSplash,
+            "title.hasMainMenuFbp" => TitleHasMainMenuFbp,
+            "title.lastLoadError" => TitleLastLoadError,
+            "cutscene.active" => CutsceneActive,
+            "cutscene.overlayVisible" => CutsceneOverlayVisible,
+            "cutscene.activeRngId" => CutsceneActiveRngId,
+            "cutscene.rngPlaying" => CutsceneRngPlaying,
+            "cutscene.rngFramesPresented" => CutsceneRngFramesPresented,
+            "cutscene.fbpFramesPresented" => CutsceneFbpFramesPresented,
+            "cutscene.canvasHasBackup" => CutsceneCanvasHasBackup,
+            "cutscene.canvasFirstPixel" => CutsceneCanvasFirstPixel,
+            "cutscene.canvasBackupFirstPixel" => CutsceneCanvasBackupFirstPixel,
+            "world.playingRng" => WorldPlayingRng,
+            "world.playingRngFlag" => WorldPlayingRngFlag,
+            "world.screenClearRevision" => WorldScreenClearRevision,
+            "ending.active" => EndingActive,
+            "ending.completed" => EndingCompleted,
+            "ending.completedCount" => EndingCompletedCount,
+            "ending.stopped" => EndingStopped,
+            "ending.waitingForKey" => EndingWaitingForKey,
+            "ending.stepsExecuted" => EndingStepsExecuted,
+            "ending.signalCount" => EndingSignalCount,
+            "battle.bgColorShift" => BattleBgColorShift,
+            "battle.enemyColorShift" => BattleEnemyColorShift,
+            "battle.waveLevel" => BattleWaveLevel,
+            "battle.shakeOffsetY" => BattleShakeOffsetY,
+            "battle.fadeStep" => BattleFadeStep,
+            "battle.persistentBakeCount" => BattlePersistentBakeCount,
+            "battle.sortedSpriteCount" => BattleSortedSpriteCount,
+            "battle.sortedSpritesOrdered" => BattleSortedSpritesOrdered,
+            "battle.hasMagicSprite" => BattleHasMagicSprite,
+            "battle.hasSummonSprite" => BattleHasSummonSprite,
+            "battle.hasPreMagicSprite" => BattleHasPreMagicSprite,
+            "battle.castSegmentPhase" => BattleCastSegmentPhase,
+            "battle.dispatchedSfxCount" => BattleDispatchedSfxCount,
             _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
         };
     }

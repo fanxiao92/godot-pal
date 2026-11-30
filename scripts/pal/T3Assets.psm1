@@ -5,9 +5,13 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
 }
 
 $script:T3PrepareVersion = 'v3'
+$script:T3PrepareRevision = 2
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
-$script:T3DefaultBgmIds = '2,3,4,5,6,7,18'
+$script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26,50'
 $script:T3DefaultSfxIds = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'
+$script:T3DefaultCutsceneRngIds = '0,1,6'
+$script:T3DefaultCutsceneFbpIds = '2,3,4,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77'
+$script:T3DefaultCutsceneMgoIds = 'default'
 $script:CoreRawArchives = @(
     'sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf',
     'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf',
@@ -23,20 +27,30 @@ function Resolve-T3PrepareScope {
     switch ($normalized) {
         'default' {
             return [ordered]@{
-                Scope      = 'default'
-                VersionTag = $script:T3PrepareVersion
-                ScenesArg  = $script:T3DefaultWorldScenes
-                BgmIdsArg  = $script:T3DefaultBgmIds
-                SfxIdsArg  = $script:T3DefaultSfxIds
+                Scope           = 'default'
+                VersionTag      = $script:T3PrepareVersion
+                CacheDirSuffix  = "$($script:T3PrepareVersion)-r$($script:T3PrepareRevision)"
+                ScenesArg       = $script:T3DefaultWorldScenes
+                BgmIdsArg       = $script:T3DefaultBgmIds
+                SfxIdsArg       = $script:T3DefaultSfxIds
+                CutsceneRngIds  = $script:T3DefaultCutsceneRngIds
+                CutsceneFbpIds  = $script:T3DefaultCutsceneFbpIds
+                CutsceneMgoIds  = $script:T3DefaultCutsceneMgoIds
+                TranscodeVideos = $false
             }
         }
         'full' {
             return [ordered]@{
-                Scope      = 'full'
-                VersionTag = "$($script:T3PrepareVersion)-full"
-                ScenesArg  = 'all'
-                BgmIdsArg  = 'all'
-                SfxIdsArg  = 'all'
+                Scope           = 'full'
+                VersionTag      = "$($script:T3PrepareVersion)-full"
+                CacheDirSuffix  = "$($script:T3PrepareVersion)-full-r$($script:T3PrepareRevision)"
+                ScenesArg       = 'all'
+                BgmIdsArg       = 'all'
+                SfxIdsArg       = 'all'
+                CutsceneRngIds  = 'all'
+                CutsceneFbpIds  = 'all'
+                CutsceneMgoIds  = 'default'
+                TranscodeVideos = $true
             }
         }
         default {
@@ -115,46 +129,64 @@ function Get-T3CacheInfo {
         $rawHash = Get-T3RawDataHash -RawDataDir $rawDir
     } else {
         return [ordered]@{
-            Configured       = $false
-            RawHash          = $null
-            Scope            = $scopeInfo.Scope
-            WorldScenes      = $scopeInfo.ScenesArg
-            AudioBgmIds      = $scopeInfo.BgmIdsArg
-            AudioSfxIds      = $scopeInfo.SfxIdsArg
-            AudioManifestUri = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
-            PrepareVersion   = $scopeInfo.VersionTag
-            CacheKey         = $null
-            CacheRoot        = $cacheRoot
-            AssetsDir        = $null
-            GoldensDir       = $null
-            WorktreeLinkDir  = $worktreeLink
-            AssetsHit        = $false
-            GoldensHit       = $false
-            GoldenManifest   = $null
+            Configured          = $false
+            RawHash             = $null
+            Scope               = $scopeInfo.Scope
+            WorldScenes         = $scopeInfo.ScenesArg
+            AudioBgmIds         = $scopeInfo.BgmIdsArg
+            AudioSfxIds         = $scopeInfo.SfxIdsArg
+            CutsceneRngIds      = $scopeInfo.CutsceneRngIds
+            CutsceneFbpIds      = $scopeInfo.CutsceneFbpIds
+            CutsceneMgoIds      = $scopeInfo.CutsceneMgoIds
+            AudioManifestUri    = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
+            CutsceneManifestUri = 'res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres'
+            CutsceneVideoDirUri = 'res://Assets/T3Real/CutsceneVideos'
+            FireEffectsDirUri   = 'res://Assets/T3Real/FireEffects'
+            EffectSpriteDirUri  = 'res://Assets/T3Real/EffectSprite'
+            SummonSpritesDirUri = 'res://Assets/T3Real/SummonSprites'
+            PrepareVersion      = $scopeInfo.VersionTag
+            PrepareRevision     = $script:T3PrepareRevision
+            CacheKey            = $null
+            CacheRoot           = $cacheRoot
+            AssetsDir           = $null
+            GoldensDir          = $null
+            WorktreeLinkDir     = $worktreeLink
+            AssetsHit           = $false
+            GoldensHit          = $false
+            GoldenManifest      = $null
         }
     }
 
-    $assetsDir = Join-Path $cacheRoot "assets/$rawHash-$($scopeInfo.VersionTag)"
+    $assetsDir = Join-Path $cacheRoot "assets/$rawHash-$($scopeInfo.CacheDirSuffix)"
     $goldensDir = Join-Path $cacheRoot "goldens/$rawHash"
     $assetsManifest = Join-Path $assetsDir 'cache-manifest.json'
     $goldenManifest = Join-Path $goldensDir 'golden-manifest.json'
     return [ordered]@{
-        Configured       = $true
-        RawHash          = $rawHash
-        Scope            = $scopeInfo.Scope
-        WorldScenes      = $scopeInfo.ScenesArg
-        AudioBgmIds      = $scopeInfo.BgmIdsArg
-        AudioSfxIds      = $scopeInfo.SfxIdsArg
-        AudioManifestUri = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
-        PrepareVersion   = $scopeInfo.VersionTag
-        CacheKey         = "raw:sha256-$rawHash + prepare:$($scopeInfo.VersionTag)"
-        CacheRoot        = $cacheRoot
-        AssetsDir        = [IO.Path]::GetFullPath($assetsDir)
-        GoldensDir       = [IO.Path]::GetFullPath($goldensDir)
-        WorktreeLinkDir  = $worktreeLink
-        AssetsHit        = (Test-Path -LiteralPath $assetsManifest -PathType Leaf)
-        GoldensHit       = (Test-Path -LiteralPath $goldenManifest -PathType Leaf)
-        GoldenManifest   = [IO.Path]::GetFullPath($goldenManifest)
+        Configured          = $true
+        RawHash             = $rawHash
+        Scope               = $scopeInfo.Scope
+        WorldScenes         = $scopeInfo.ScenesArg
+        AudioBgmIds         = $scopeInfo.BgmIdsArg
+        AudioSfxIds         = $scopeInfo.SfxIdsArg
+        CutsceneRngIds      = $scopeInfo.CutsceneRngIds
+        CutsceneFbpIds      = $scopeInfo.CutsceneFbpIds
+        CutsceneMgoIds      = $scopeInfo.CutsceneMgoIds
+        AudioManifestUri    = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
+        CutsceneManifestUri = 'res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres'
+        CutsceneVideoDirUri = 'res://Assets/T3Real/CutsceneVideos'
+        FireEffectsDirUri   = 'res://Assets/T3Real/FireEffects'
+        EffectSpriteDirUri  = 'res://Assets/T3Real/EffectSprite'
+        SummonSpritesDirUri = 'res://Assets/T3Real/SummonSprites'
+        PrepareVersion      = $scopeInfo.VersionTag
+        PrepareRevision     = $script:T3PrepareRevision
+        CacheKey            = "raw:sha256-$rawHash + prepare:$($scopeInfo.VersionTag)"
+        CacheRoot           = $cacheRoot
+        AssetsDir           = [IO.Path]::GetFullPath($assetsDir)
+        GoldensDir          = [IO.Path]::GetFullPath($goldensDir)
+        WorktreeLinkDir     = $worktreeLink
+        AssetsHit           = (Test-Path -LiteralPath $assetsManifest -PathType Leaf)
+        GoldensHit          = (Test-Path -LiteralPath $goldenManifest -PathType Leaf)
+        GoldenManifest      = [IO.Path]::GetFullPath($goldenManifest)
     }
 }
 
@@ -376,6 +408,10 @@ function Initialize-T3Assets {
         $extEvents = Join-Path $tempRoot 'extract-events'
         $extWorld = Join-Path $tempRoot 'extract-world'
         $extAudio = Join-Path $tempRoot 'extract-audio'
+        $extCutscenes = Join-Path $tempRoot 'extract-cutscenes'
+        $extFire = Join-Path $tempRoot 'extract-fire'
+        $extEffect = Join-Path $tempRoot 'extract-effect'
+        $extSummon = Join-Path $tempRoot 'extract-summon'
         $refSdlpal = Join-Path $RepositoryRoot 'reference/sdlpal'
 
         Write-Host '==> Extracting real Scene 4 / Map 10 from PAL_RAW_DATA_DIR'
@@ -398,6 +434,18 @@ function Initialize-T3Assets {
         & dotnet run --no-build --project $extractProj --configuration Release -- export-audio --input $rawDir --output $extAudio --bgm-ids $scopeInfo.BgmIdsArg --sfx-ids $scopeInfo.SfxIdsArg | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "pal-extract export-audio failed (exit $LASTEXITCODE)." }
 
+        Write-Host "==> Exporting real cutscene bundle (rng=$($scopeInfo.CutsceneRngIds), fbp=$($scopeInfo.CutsceneFbpIds), mgo=$($scopeInfo.CutsceneMgoIds)) from PAL_RAW_DATA_DIR"
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-cutscenes --input $rawDir --output $extCutscenes --rng-ids $scopeInfo.CutsceneRngIds --fbp-ids $scopeInfo.CutsceneFbpIds --mgo-ids $scopeInfo.CutsceneMgoIds | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract export-cutscenes failed (exit $LASTEXITCODE)." }
+
+        Write-Host '==> Exporting real battle spell VFX (FIRE.MKF, DATA.MKF chunk 10 lpEffectSprite, F.MKF summon sprites)'
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-battle-images --input $rawDir --archive fire --output $extFire | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract export-battle-images --archive fire failed (exit $LASTEXITCODE)." }
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-battle-images --input $rawDir --archive effect --output $extEffect | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract export-battle-images --archive effect failed (exit $LASTEXITCODE)." }
+        & dotnet run --no-build --project $extractProj --configuration Release -- export-battle-images --input $rawDir --archive f --output $extSummon | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "pal-extract export-battle-images --archive f failed (exit $LASTEXITCODE)." }
+
         Write-Host '==> Preparing native Godot Scene 4 assets'
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-GameScene.ps1') `
             -InputPath $extScene4 -OutputPath (Join-Path $t3BuildDir 'Scene4') -GodotPath $godot | Out-Host
@@ -419,6 +467,32 @@ function Initialize-T3Assets {
         & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-Audio.ps1') `
             -InputPath $extAudio -OutputPath (Join-Path $t3BuildDir 'Audio') -GodotPath $godot -TimeoutSeconds $audioTimeout | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Prepare-Audio failed for T3 Audio (exit $LASTEXITCODE)." }
+
+        $cutsceneTimeout = if ($scopeInfo.Scope -eq 'full') { '600' } else { '180' }
+        Write-Host "==> Preparing native Godot cutscene assets ($($info.PrepareVersion))"
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-Cutscenes.ps1') `
+            -InputPath $extCutscenes -OutputPath (Join-Path $t3BuildDir 'Cutscenes') -GodotPath $godot -TimeoutSeconds $cutsceneTimeout | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-Cutscenes failed for T3 Cutscenes (exit $LASTEXITCODE)." }
+
+        if ($scopeInfo.TranscodeVideos) {
+            Write-Host "==> Optional AVI->OGV cutscene video transcoding ($($info.PrepareVersion); silent skip if ffmpeg/AVI absent)"
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-CutsceneVideos.ps1') `
+                -AviInputPath $rawDir -OutputPath (Join-Path $t3BuildDir 'CutsceneVideos') -TimeoutSeconds 180 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Prepare-CutsceneVideos failed for T3 CutsceneVideos (exit $LASTEXITCODE)." }
+        } else {
+            Write-Host '==> Skipping optional AVI->OGV transcode in default fast scope (use --scope full to transcode 1..6.avi)'
+        }
+
+        Write-Host "==> Preparing native Godot battle spell VFX assets (FIRE.MKF, lpEffectSprite, F.MKF summons)"
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
+            -InputPath $extFire -OutputPath (Join-Path $t3BuildDir 'FireEffects') -Mode fire -GodotPath $godot -TimeoutSeconds 300 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode fire) failed for T3 FireEffects (exit $LASTEXITCODE)." }
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
+            -InputPath $extEffect -OutputPath (Join-Path $t3BuildDir 'EffectSprite') -Mode effect -GodotPath $godot -TimeoutSeconds 120 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode effect) failed for T3 EffectSprite (exit $LASTEXITCODE)." }
+        & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
+            -InputPath $extSummon -OutputPath (Join-Path $t3BuildDir 'SummonSprites') -Mode summon -GodotPath $godot -TimeoutSeconds 180 | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode summon) failed for T3 SummonSprites (exit $LASTEXITCODE)." }
 
         Copy-DirectoryRecursive -SourceDir $extEvents -DestinationDir (Join-Path $t3BuildDir 'Events')
         Write-T3Scene4Profiles -T3RootDir $t3BuildDir -ExtractScene4Dir $extScene4
@@ -451,15 +525,23 @@ function Initialize-T3Assets {
         $stageCache = Join-Path $assetsParent ('.staging-' + [guid]::NewGuid().ToString('N'))
         Copy-DirectoryRecursive -SourceDir $t3BuildDir -DestinationDir $stageCache
         $cacheManifest = [ordered]@{
-            formatVersion  = 3
-            rawHash        = $info.RawHash
-            scope          = $scopeInfo.Scope
-            worldScenes    = $scopeInfo.ScenesArg
-            audioBgmIds    = $scopeInfo.BgmIdsArg
-            audioSfxIds    = $scopeInfo.SfxIdsArg
-            prepareVersion = $info.PrepareVersion
-            cacheKey       = $info.CacheKey
-            createdAtUtc   = [DateTime]::UtcNow.ToString('O')
+            formatVersion    = 3
+            prepareRevision  = $script:T3PrepareRevision
+            rawHash          = $info.RawHash
+            scope            = $scopeInfo.Scope
+            worldScenes      = $scopeInfo.ScenesArg
+            audioBgmIds      = $scopeInfo.BgmIdsArg
+            audioSfxIds      = $scopeInfo.SfxIdsArg
+            cutsceneRngIds   = $scopeInfo.CutsceneRngIds
+            cutsceneFbpIds   = $scopeInfo.CutsceneFbpIds
+            cutsceneMgoIds   = $scopeInfo.CutsceneMgoIds
+            cutsceneManifest = $info.CutsceneManifestUri
+            fireEffectsDir   = $info.FireEffectsDirUri
+            effectSpriteDir  = $info.EffectSpriteDirUri
+            summonSpritesDir = $info.SummonSpritesDirUri
+            prepareVersion   = $info.PrepareVersion
+            cacheKey         = $info.CacheKey
+            createdAtUtc     = [DateTime]::UtcNow.ToString('O')
         }
         [IO.File]::WriteAllText(
             (Join-Path $stageCache 'cache-manifest.json'),
