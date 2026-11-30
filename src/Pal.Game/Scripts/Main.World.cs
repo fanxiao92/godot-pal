@@ -171,6 +171,7 @@ public partial class Main
             AddChild(compositor);
             if (display is not null) AddChild(display);
             InitializeAudioHost(world.Audio, selected.AudioManifest);
+            InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
@@ -179,6 +180,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
             if (display is not null && GodotObject.IsInstanceValid(display))
             {
@@ -280,7 +282,11 @@ public partial class Main
         };
         dlgDisplay.BackgroundRestoreRequested += () =>
         {
-            if (Failure is null && !exited) RenderWorldScene();
+            if (Failure is not null || exited) return;
+            if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
+                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            else
+                RenderWorldScene();
         };
         dlgDisplay.UpdateCompleted += DynamicDisplayUpdated;
         display = dlgDisplay;
@@ -290,6 +296,7 @@ public partial class Main
     private bool HandleWorldInput(InputEventKey key)
     {
         if (worldManifest is null) return false;
+        if (HandleWorldCutsceneOrTitleInput(key)) return true;
 
         // 1. Closable load-failure terminal (e.g. v1 save fail-closed rejection)
         if (WorldLoadFailureTerminal)
@@ -374,6 +381,14 @@ public partial class Main
             return;
         }
 
+        // 1b. WIN95 Intro / Title Main Menu owns input & display until New Game or Load Save starts.
+        if (ProcessWorldTitleMenuIfActive())
+            return;
+
+        // 1c. 0x00A0 Ending sequence or automation-mode stopped state owns updates.
+        if (ProcessWorldEndingIfActive())
+            return;
+
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
             return;
@@ -392,6 +407,11 @@ public partial class Main
             CompleteWorldTransition();
             CompleteWorldAutoTransition();
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
+            SyncWorldCutsceneClearAndOverlay(world);
+
+            // Start 0x00A0 ending immediately if the tick just parked WaitingForEnding
+            if (ProcessWorldEndingIfActive())
+                return;
 
             // Check again if the tick armed a synchronous PendingSceneChange / PendingMapReload
             if (TryCommitPendingWorldTransitions())
@@ -624,6 +644,10 @@ public partial class Main
 
         uint now = unchecked((uint)Time.GetTicksMsec());
 
+        // 0x0037 playRng: deterministic RNG differential frame playback routed through Route C LUT overlay
+        if (transition.RngPlayback is { } rngSpec && StepWorldRngTransition(transition, rngSpec, acknowledge, onAcknowledged))
+            return;
+
         // Unified M9-1 / M9-4 ScreenTransitionSession -> Route C 256x1 LUT & 16-level 6-phase interlaced fade pipeline
         if (transition.ScreenTransition is { } spec && worldCompositor is not null)
         {
@@ -701,7 +725,10 @@ public partial class Main
             };
             deadline = unchecked(now + (uint)delay);
             if (deadline == 0) deadline = 1;
-            RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
+            if (transition.RestoreRngBackup && worldCutscenePlayer is not null && dynamicSession is not null)
+                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            else
+                RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
             return;
         }
         if (unchecked((int)(now - deadline)) < 0) return;
@@ -1188,6 +1215,7 @@ public partial class Main
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;
             worldRendererSubscribed = false;
         }
+        ReleaseWorldCutsceneAndTitle();
         worldActiveScene?.Dispose();
         worldActiveScene = null;
         if (worldCompositor is not null && GodotObject.IsInstanceValid(worldCompositor))

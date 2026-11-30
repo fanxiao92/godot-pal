@@ -102,9 +102,8 @@ public sealed class PalLutPaletteController : IDisposable
     {
         if (disposed) return;
         disposed = true;
-        lutImage?.Dispose();
+        // Drop C# references so Godot's RefCounted lifecycle releases Image/ImageTexture safely without racing GC finalizers.
         lutImage = null;
-        lutTexture?.Dispose();
         lutTexture = null;
     }
 }

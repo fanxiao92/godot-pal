@@ -1,0 +1,617 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+using Pal.Core.Audio;
+using Pal.Core.Cutscene;
+using Pal.Core.State;
+using Pal.Game.Profiles;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
+
+namespace Pal.Game.Cutscene;
+
+/// <summary>Overlay placement for compositing an 8-bit indexed MGO sprite frame onto the 320x200 cutscene buffer.</summary>
+public readonly record struct CutsceneSpriteOverlay(PalCutsceneSpriteFrame Frame, int X, int Y);
+
+/// <summary>Route C cutscene player (M9-9 #314):
+/// - Consumes M9-7's single 64 KB 8-bit indexed canvas (<see cref="IndexedCanvas64K"/>),
+///   <see cref="RngPlaybackSession"/>, and <see cref="EndingSequenceSession"/>;
+/// - Routes all RNG/FBP/MGO-overlay frames uniformly through M9-4's <see cref="PalOffscreenCompositor"/>
+///   256x1 RGBA8 LUT and wave pipeline;
+/// - Handles optional VideoStreamTheora (.ogv) playback with automatic graceful fallback to built-in
+///   RNG/FBP/Splash whenever ffmpeg/AVI/OGV is absent or running under --headless.</summary>
+public sealed class PalCutscenePlayer : IDisposable
+{
+    private static readonly int[] InterleavedPhaseOrder = [0, 3, 1, 5, 2, 4];
+
+    private readonly PalOffscreenCompositor compositor;
+    private readonly NativeCutsceneManifest? manifest;
+    private readonly string? videoDirectory;
+    private ImageTexture? canvasTexture;
+    private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
+    private readonly List<string> aviFallbackNames = new();
+
+    private RngPlaybackSession? activeRngSession;
+    private IndexedCanvas64K? activeRngCanvas;
+    private int activeRngMovieId = -1;
+
+    // Ending sequence state
+    private EndingSequenceSession? endingSession;
+    private IndexedCanvas64K? endingCanvas;
+    private AudioStateMachine? endingAudio;
+    private Func<int, bool, PaletteRgb[]>? endingPaletteLoader;
+    private RngPlaybackSession? endingRngSession;
+    private ScreenTransitionSession? endingTransitionSession;
+    private byte[]? endingFbpTarget;
+    private int endingFbpPass;
+    private int endingFbpPhase;
+    private int endingFbpAccumMs;
+    private int endingScrollLine;
+    private int endingScrollAccumMs;
+    private int endingAnimStep;
+    private int endingAnimAccumMs;
+    private int endingDelayRemainingMs;
+    private int endingEffectSpriteId;
+    private int endingEffectFrame;
+    private bool endingNeedToFadeIn;
+    private bool disposed;
+
+    public NativeCutsceneManifest? Manifest => manifest;
+    public bool IsOverlayVisible { get; private set; }
+    public int ActiveRngMovieId => activeRngMovieId;
+    public bool IsRngPlaying => activeRngSession is { IsCompleted: false };
+    public bool IsEndingActive => endingSession is { IsCompleted: false };
+    public bool IsEndingCompleted => endingSession is { IsCompleted: true };
+    public bool WaitingForEndingKey => endingSession?.CurrentStep?.Kind == EndingStepKind.WaitForAnyKey;
+    public int EndingStepsExecuted { get; private set; }
+    public int RngFramesPresented { get; private set; }
+    public int FbpFramesPresented { get; private set; }
+    public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
+    public EndingSequenceSession? EndingSession => endingSession;
+
+    public PalCutscenePlayer(
+        PalOffscreenCompositor compositor,
+        NativeCutsceneManifest? manifest = null,
+        string? videoDirectory = null)
+    {
+        this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
+        this.manifest = manifest;
+        this.videoDirectory = videoDirectory;
+    }
+
+    private ImageTexture EnsureCanvasTexture()
+    {
+        canvasTexture ??= PalIndexedTextureFactory.CreateRg8FromIndices(
+            IndexedCanvas64K.Width,
+            IndexedCanvas64K.Height,
+            compositeScratch);
+        return canvasTexture;
+    }
+
+    /// <summary>Probes optional .ogv playback for a WIN95 AVI name ("1.avi".."6.avi").
+    /// Records the fallback name and returns false when unavailable or --headless.</summary>
+    public bool TryProbeAvi(string aviName, out VideoStreamTheora? stream, out string? resolvedUri)
+    {
+        if (PalCutsceneVideoHelper.TryResolveVideoStream(aviName, videoDirectory, out resolvedUri, out stream))
+            return true;
+
+        aviFallbackNames.Add(aviName);
+        return false;
+    }
+
+    /// <summary>Uploads raw 64 KB 8-bit indexed pixels directly to the Route C compositor overlay.</summary>
+    public void PresentIndices(ReadOnlySpan<byte> indices)
+    {
+        var texture = EnsureCanvasTexture();
+        PalIndexedTextureFactory.UpdateRg8FromIndices(
+            texture,
+            IndexedCanvas64K.Width,
+            IndexedCanvas64K.Height,
+            indices);
+        compositor.SetFullScreenIndexedOverlay(texture);
+        IsOverlayVisible = true;
+    }
+
+    /// <summary>Uploads the authoritative 64 KB cutscene canvas to the Route C compositor overlay.</summary>
+    public void PresentCanvas(IndexedCanvas64K canvas)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        PresentIndices(canvas.Pixels);
+    }
+
+    /// <summary>Composites one or more 8-bit indexed MGO sprite frames (respecting Alpha != 0)
+    /// onto a 320x200 base indexed buffer and uploads the result through the Route C LUT overlay.</summary>
+    public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, params CutsceneSpriteOverlay[] overlays)
+    {
+        if (baseIndices.Length != IndexedCanvas64K.ByteLength)
+            throw new ArgumentException($"Expected {IndexedCanvas64K.ByteLength} base index bytes.", nameof(baseIndices));
+
+        baseIndices.CopyTo(compositeScratch);
+        for (int i = 0; i < overlays.Length; i++)
+        {
+            BlitSpriteToBuffer(compositeScratch, overlays[i].Frame, overlays[i].X, overlays[i].Y);
+        }
+
+        PresentIndices(compositeScratch);
+    }
+
+    /// <summary>Loads an FBP image from the cutscene manifest, blits it onto <paramref name="canvas"/>,
+    /// and presents it via Route C. Returns false if the FBP ID is not in the manifest.</summary>
+    public bool ShowFbpImmediate(int fbpId, IndexedCanvas64K canvas)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        var fbp = manifest?.LoadFbpImage(fbpId);
+        if (fbp is null) return false;
+
+        canvas.BlitFbp(fbp.Indices);
+        PresentCanvas(canvas);
+        FbpFramesPresented++;
+        return true;
+    }
+
+    /// <summary>Hides the full-screen cutscene overlay, returning visibility to the underlying scene/map.</summary>
+    public void ClearOverlay()
+    {
+        compositor.SetFullScreenIndexedOverlay(null);
+        IsOverlayVisible = false;
+    }
+
+    /// <summary>Starts 0x0037 playRng playback onto the shared 64 KB canvas.
+    /// Returns true if an active playback session is running, or false if the movie is absent/empty.</summary>
+    public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(canvas);
+
+        activeRngSession = null;
+        activeRngCanvas = canvas;
+        activeRngMovieId = spec.RngId;
+
+        var movie = manifest?.LoadRngMovie(spec.RngId);
+        if (movie is null || movie.FrameCount == 0)
+        {
+            // Missing or empty movie: keep canvas presented and complete immediately.
+            PresentCanvas(canvas);
+            return false;
+        }
+
+        activeRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, needToFadeIn);
+        var initial = activeRngSession.Advance(0);
+        if (initial.FramesRendered > 0)
+            RngFramesPresented += initial.FramesRendered;
+        PresentCanvas(canvas);
+        return !initial.Completed;
+    }
+
+    /// <summary>Advances active 0x0037 playRng playback by explicit milliseconds.</summary>
+    public RngPlaybackStepResult AdvanceRngPlayback(int deltaMs)
+    {
+        if (activeRngSession is null || activeRngCanvas is null)
+            return new RngPlaybackStepResult(0, -1, false, true);
+
+        var step = activeRngSession.Advance(Math.Max(0, deltaMs));
+        if (step.FramesRendered > 0)
+        {
+            RngFramesPresented += step.FramesRendered;
+            PresentCanvas(activeRngCanvas);
+        }
+
+        if (step.Completed)
+            activeRngSession = null;
+
+        return step;
+    }
+
+    /// <summary>Starts executing a WIN95 0x00A0 <see cref="EndingSequenceSession"/>.</summary>
+    public void StartEnding(
+        EndingSequenceSession session,
+        IndexedCanvas64K canvas,
+        AudioStateMachine audio,
+        Func<int, bool, PaletteRgb[]> paletteLoader)
+    {
+        endingSession = session ?? throw new ArgumentNullException(nameof(session));
+        endingCanvas = canvas ?? throw new ArgumentNullException(nameof(canvas));
+        endingAudio = audio ?? throw new ArgumentNullException(nameof(audio));
+        endingPaletteLoader = paletteLoader ?? throw new ArgumentNullException(nameof(paletteLoader));
+        ResetEndingStepState();
+        endingEffectSpriteId = 0;
+        endingEffectFrame = 0;
+        endingNeedToFadeIn = false;
+        EndingStepsExecuted = 0;
+    }
+
+    /// <summary>Advances the active <see cref="EndingSequenceSession"/> by explicit milliseconds.
+    /// Returns true once the ending sequence reaches <see cref="EndingSequenceSession.IsCompleted"/>.</summary>
+    public bool AdvanceEnding(int deltaMs, bool anyKeyPressed)
+    {
+        if (endingSession is null || endingCanvas is null || endingAudio is null || endingPaletteLoader is null)
+            return false;
+
+        int remainingMs = Math.Max(0, deltaMs);
+        int safetyGuard = 0;
+
+        while (!endingSession.IsCompleted && safetyGuard++ < 128)
+        {
+            EndingStep step = endingSession.CurrentStep!;
+            if (!StepEndingCurrent(step, ref remainingMs, ref anyKeyPressed))
+                break;
+        }
+
+        return endingSession.IsCompleted;
+    }
+
+    private bool StepEndingCurrent(EndingStep step, ref int deltaMs, ref bool anyKeyPressed)
+    {
+        var session = endingSession!;
+        var canvas = endingCanvas!;
+        var audio = endingAudio!;
+        var paletteLoader = endingPaletteLoader!;
+
+        switch (step.Kind)
+        {
+            case EndingStepKind.PlayAvi:
+            {
+                bool played = TryProbeAvi(step.AviName ?? "", out _, out _);
+                // Under --headless or missing OGV, played is false -> built-in WIN95 fallback.
+                CompleteEndingStep(succeeded: played);
+                return true;
+            }
+
+            case EndingStepKind.PlayCdOrMusic:
+            {
+                // No physical CD-Audio drive in Godot runtime: apply RIX fallback via AudioStateMachine.
+                audio.ApplyPlayCdMusic(step.CdTrack, step.MusicId);
+                CompleteEndingStep(succeeded: false);
+                return true;
+            }
+
+            case EndingStepKind.PlayMusic:
+                audio.PlayMusic(step.MusicId, step.LoopMusic, step.FadeSeconds);
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.StopMusic:
+                audio.ApplyStopMusic(step.FadeSeconds);
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.SetEffectSprite:
+                endingEffectSpriteId = step.MgoSpriteId;
+                endingEffectFrame = 0;
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.SetPalette:
+                compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.SetPaletteDeferred:
+                endingNeedToFadeIn = step.NeedToFadeIn;
+                if (!endingNeedToFadeIn)
+                    compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.ClearNeedToFadeIn:
+                endingNeedToFadeIn = false;
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.ClearScreen:
+                canvas.Clear(0);
+                PresentCanvas(canvas);
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.BackupScreen:
+                canvas.Backup();
+                compositor.BackupScreen();
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.PlayRng:
+            {
+                if (endingRngSession is null)
+                {
+                    var spec = step.RngSpec!;
+                    var movie = manifest?.LoadRngMovie(spec.RngId);
+                    if (movie is null || movie.FrameCount == 0)
+                    {
+                        CompleteEndingStep(succeeded: true);
+                        return true;
+                    }
+                    endingRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, endingNeedToFadeIn);
+                    endingNeedToFadeIn = false;
+                }
+
+                var result = endingRngSession.Advance(deltaMs);
+                deltaMs = 0;
+                if (result.FramesRendered > 0)
+                {
+                    RngFramesPresented += result.FramesRendered;
+                    PresentCanvas(canvas);
+                }
+                if (result.Completed)
+                {
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                return false;
+            }
+
+            case EndingStepKind.ShowFbp:
+            {
+                if (endingFbpTarget is null)
+                {
+                    var fbp = manifest?.LoadFbpImage(step.FbpId);
+                    if (fbp is null)
+                    {
+                        CompleteEndingStep(succeeded: true);
+                        return true;
+                    }
+                    endingFbpTarget = fbp.Indices;
+                    endingFbpPass = 0;
+                    endingFbpPhase = 0;
+                    endingFbpAccumMs = 0;
+
+                    if (step.FadeSpeed <= 0)
+                    {
+                        canvas.BlitFbp(endingFbpTarget);
+                        PresentEndingWithEffectSprite(canvas);
+                        FbpFramesPresented++;
+                        CompleteEndingStep(succeeded: true);
+                        return true;
+                    }
+                }
+
+                int stepIntervalMs = Math.Max(1, step.FadeSpeed);
+                endingFbpAccumMs += deltaMs;
+                deltaMs = 0;
+
+                while (endingFbpPass < 16 && endingFbpAccumMs >= stepIntervalMs)
+                {
+                    endingFbpAccumMs -= stepIntervalMs;
+                    canvas.BlendFbpInterleavedStep(endingFbpTarget, endingFbpPass, InterleavedPhaseOrder[endingFbpPhase]);
+                    endingFbpPhase++;
+                    if (endingFbpPhase >= 6)
+                    {
+                        endingFbpPhase = 0;
+                        endingFbpPass++;
+                        endingEffectFrame++;
+                    }
+                }
+
+                PresentEndingWithEffectSprite(canvas);
+                FbpFramesPresented++;
+
+                if (endingFbpPass >= 16)
+                {
+                    if (!step.SkipFinalBlit)
+                    {
+                        canvas.BlitFbp(endingFbpTarget);
+                        PresentEndingWithEffectSprite(canvas);
+                    }
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                return false;
+            }
+
+            case EndingStepKind.ScrollFbp:
+            {
+                if (endingFbpTarget is null)
+                {
+                    var fbp = manifest?.LoadFbpImage(step.FbpId);
+                    if (fbp is null)
+                    {
+                        CompleteEndingStep(succeeded: true);
+                        return true;
+                    }
+                    canvas.Backup();
+                    endingFbpTarget = fbp.Indices;
+                    endingScrollLine = 0;
+                    endingScrollAccumMs = 0;
+                }
+
+                int intervalMs = Math.Max(1, 800 / Math.Max(1, step.ScrollSpeed));
+                endingScrollAccumMs += deltaMs;
+                deltaMs = 0;
+
+                while (endingScrollLine < 220 && endingScrollAccumMs >= intervalMs)
+                {
+                    endingScrollAccumMs -= intervalMs;
+                    endingScrollLine++;
+                    int clampedLine = Math.Min(endingScrollLine, IndexedCanvas64K.Height);
+                    canvas.ScrollFbpStep(endingFbpTarget, clampedLine, step.ScrollDown);
+                    endingEffectFrame++;
+                }
+
+                PresentEndingWithEffectSprite(canvas);
+                FbpFramesPresented++;
+
+                if (endingScrollLine >= 220)
+                {
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                return false;
+            }
+
+            case EndingStepKind.PlayEndingAnimation:
+            {
+                var upper = manifest?.LoadFbpImage(step.UpperFbpId);
+                var lower = manifest?.LoadFbpImage(step.LowerFbpId);
+                if (upper is null || lower is null)
+                {
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+
+                int totalSteps = Math.Max(1, step.StepCount);
+                int intervalMs = Math.Max(1, step.StepIntervalMs);
+                endingAnimAccumMs += deltaMs;
+                deltaMs = 0;
+
+                while (endingAnimStep < totalSteps && endingAnimAccumMs >= intervalMs)
+                {
+                    endingAnimAccumMs -= intervalMs;
+                    endingAnimStep++;
+                }
+
+                // Composite upper/lower FBP halves + optional beast/girl MGO sprites + wave
+                int splitRow = Math.Clamp(endingAnimStep / 2, 0, IndexedCanvas64K.Height);
+                canvas.BlitFbp(lower.Indices);
+                if (splitRow > 0)
+                {
+                    canvas.Backup();
+                    canvas.ScrollFbpStep(upper.Indices, splitRow, scrollDown: true);
+                }
+                compositor.SetWave(step.WaveLevel, endingAnimStep & 31);
+
+                var beast = manifest?.LoadMgoSprite(step.BeastMgoSpriteId);
+                var girl = manifest?.LoadMgoSprite(step.GirlMgoSpriteId);
+                var overlays = new List<CutsceneSpriteOverlay>(2);
+                if (beast is not null && beast.FrameCount > 0)
+                    overlays.Add(new CutsceneSpriteOverlay(beast.GetFrame(endingAnimStep % beast.FrameCount), 60, 40));
+                if (girl is not null && girl.FrameCount > 0)
+                    overlays.Add(new CutsceneSpriteOverlay(girl.GetFrame(endingAnimStep % girl.FrameCount), 180, 90));
+
+                if (overlays.Count > 0)
+                    PresentWithSprites(canvas.Pixels, overlays.ToArray());
+                else
+                    PresentCanvas(canvas);
+
+                if (endingAnimStep >= totalSteps)
+                {
+                    compositor.SetWave(0, 0);
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                return false;
+            }
+
+            case EndingStepKind.FadeOut:
+            case EndingStepKind.FadeIn:
+            case EndingStepKind.ColorFade:
+            {
+                if (step.Transition is null)
+                {
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+
+                if (endingTransitionSession is null)
+                {
+                    var src = compositor.Palette.CopyActivePalette();
+                    var dst = paletteLoader(step.Transition.PaletteId, step.Transition.TargetNightPalette);
+                    endingTransitionSession = ScreenTransitionSession.Start(step.Transition, src, dst);
+                    compositor.Palette.SetPalette(endingTransitionSession.CurrentPalette);
+                }
+
+                var result = endingTransitionSession.Advance(deltaMs);
+                deltaMs = 0;
+                if (result.PaletteChanged)
+                    compositor.Palette.SetPalette(endingTransitionSession.CurrentPalette);
+
+                if (result.Completed)
+                {
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                return false;
+            }
+
+            case EndingStepKind.WaitForAnyKey:
+                if (!anyKeyPressed)
+                    return false;
+                anyKeyPressed = false;
+                CompleteEndingStep(succeeded: true);
+                return true;
+
+            case EndingStepKind.Delay:
+                if (endingDelayRemainingMs <= 0)
+                    endingDelayRemainingMs = Math.Max(0, step.DelayMs);
+                if (deltaMs >= endingDelayRemainingMs)
+                {
+                    deltaMs -= endingDelayRemainingMs;
+                    endingDelayRemainingMs = 0;
+                    CompleteEndingStep(succeeded: true);
+                    return true;
+                }
+                endingDelayRemainingMs -= deltaMs;
+                deltaMs = 0;
+                return false;
+
+            default:
+                CompleteEndingStep(succeeded: true);
+                return true;
+        }
+    }
+
+    private void PresentEndingWithEffectSprite(IndexedCanvas64K canvas)
+    {
+        if (endingEffectSpriteId > 0 && manifest?.LoadMgoSprite(endingEffectSpriteId) is { FrameCount: > 0 } sprite)
+        {
+            var frame = sprite.GetFrame(endingEffectFrame % sprite.FrameCount);
+            PresentWithSprites(canvas.Pixels, new CutsceneSpriteOverlay(frame, 0, 0));
+        }
+        else
+        {
+            PresentCanvas(canvas);
+        }
+    }
+
+    private void CompleteEndingStep(bool succeeded)
+    {
+        ResetEndingStepState();
+        EndingStepsExecuted++;
+        endingSession!.AcknowledgeStep(succeeded);
+    }
+
+    private void ResetEndingStepState()
+    {
+        endingRngSession = null;
+        endingTransitionSession = null;
+        endingFbpTarget = null;
+        endingFbpPass = 0;
+        endingFbpPhase = 0;
+        endingFbpAccumMs = 0;
+        endingScrollLine = 0;
+        endingScrollAccumMs = 0;
+        endingAnimStep = 0;
+        endingAnimAccumMs = 0;
+        endingDelayRemainingMs = 0;
+    }
+
+    private static void BlitSpriteToBuffer(byte[] destination, PalCutsceneSpriteFrame frame, int originX, int originY)
+    {
+        ReadOnlySpan<byte> srcIndices = frame.Indices.Span;
+        ReadOnlySpan<byte> srcAlpha = frame.Alpha.Span;
+        for (int row = 0; row < frame.Height; row++)
+        {
+            int dstY = originY + row;
+            if ((uint)dstY >= IndexedCanvas64K.Height) continue;
+            int dstRowStart = dstY * IndexedCanvas64K.Width;
+            int srcRowStart = row * frame.Width;
+            for (int col = 0; col < frame.Width; col++)
+            {
+                int dstX = originX + col;
+                if ((uint)dstX >= IndexedCanvas64K.Width) continue;
+                int srcPos = srcRowStart + col;
+                if (srcAlpha[srcPos] != 0)
+                    destination[dstRowStart + dstX] = srcIndices[srcPos];
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        if (GodotObject.IsInstanceValid(compositor))
+            compositor.SetFullScreenIndexedOverlay(null);
+        // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.
+        canvasTexture = null;
+    }
+}
