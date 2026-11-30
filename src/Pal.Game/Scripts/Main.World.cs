@@ -243,27 +243,25 @@ public partial class Main
                 ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
         }
         var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        using (var d = DirAccess.Open(dir))
+        var d = DirAccess.Open(dir);
+        if (d is not null)
         {
-            if (d is not null)
+            d.ListDirBegin();
+            string entry = d.GetNext();
+            while (entry.Length > 0)
             {
-                d.ListDirBegin();
-                string entry = d.GetNext();
-                while (entry.Length > 0)
+                if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
                 {
-                    if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
+                    string numText = entry["Portrait-".Length..^".tres".Length];
+                    if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
                     {
-                        string numText = entry["Portrait-".Length..^".tres".Length];
-                        if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
-                        {
-                            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-                            if (img is not null) portraits[pid] = img;
-                        }
+                        var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                        if (img is not null) portraits[pid] = img;
                     }
-                    entry = d.GetNext();
                 }
-                d.ListDirEnd();
+                entry = d.GetNext();
             }
+            d.ListDirEnd();
         }
         dynamicFont = font;
         dynamicPrompts = prompts;

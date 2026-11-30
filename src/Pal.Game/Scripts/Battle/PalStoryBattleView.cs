@@ -266,7 +266,7 @@ public partial class PalStoryBattleView : Node2D
             bytes[i * 4] = (byte)Mathf.RoundToInt(c.R * 255); bytes[i * 4 + 1] = (byte)Mathf.RoundToInt(c.G * 255);
             bytes[i * 4 + 2] = (byte)Mathf.RoundToInt(c.B * 255); bytes[i * 4 + 3] = alpha[i];
         }
-        using var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, bytes);
+        var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, bytes);
         var result = ImageTexture.CreateFromImage(image);
         owned.Add(result);
         TextureOwned?.Invoke(enemySlot, result);

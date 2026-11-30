@@ -31,7 +31,7 @@ public static class PalIndexedTextureFactory
         var emptyRg = new byte[checked((int)(expected * 2))];
         for (int i = 0; i < expected; i++)
             emptyRg[i * 2 + 1] = 255;
-        using var fallbackImg = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rg8, emptyRg);
+        var fallbackImg = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rg8, emptyRg);
         return ImageTexture.CreateFromImage(fallbackImg);
     }
 
@@ -69,7 +69,7 @@ public static class PalIndexedTextureFactory
             }
         }
 
-        using var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
+        var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
         return ImageTexture.CreateFromImage(img);
     }
 
@@ -106,7 +106,7 @@ public static class PalIndexedTextureFactory
             }
         }
 
-        using var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
+        var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
         target.Update(img);
     }
 

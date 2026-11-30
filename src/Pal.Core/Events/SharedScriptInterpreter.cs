@@ -55,7 +55,8 @@ internal readonly record struct SharedExecutionOutcome(
     TriggerTransitionRequest? Transition = null,
     TriggerMovementRequest? Movement = null,
     TriggerLostReloadRequest? LostReload = null,
-    TriggerEndingRequest? Ending = null);
+    TriggerEndingRequest? Ending = null,
+    TriggerShopRequest? Shop = null);
 
 /// <summary>Shared PAL_InterpretInstruction dispatch layer (reference/sdlpal/script.c) reused by both
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
@@ -90,6 +91,8 @@ internal static class SharedScriptInterpreter
         new(0x0023, "removeEquipment", OpcodeSupportLevel.Full, "Role/Equip/Inv"),
         new(0x0024, "setAutoEntry", OpcodeSupportLevel.Full, "World"),
         new(0x0025, "setTriggerEntry", OpcodeSupportLevel.Full, "World"),
+        new(0x0026, "showBuyMenu", OpcodeSupportLevel.Full, "Shop"),
+        new(0x0027, "showSellMenu", OpcodeSupportLevel.Full, "Shop"),
         new(0x0028, "applyPoisonToEnemy", OpcodeSupportLevel.Full, "Battle/Rng"),
         new(0x0029, "applyPoisonToPlayer", OpcodeSupportLevel.Full, "Poison/Rng"),
         new(0x002A, "curePoisonByObjectIdForEnemy", OpcodeSupportLevel.Full, "Battle"),
@@ -327,6 +330,12 @@ internal static class SharedScriptInterpreter
             case "changeMp":
                 if (!caps.HasRoleOwner && !caps.HasWorld)
                     throw new InvalidDataException($"{command.Position}: {command.Op} requires a live-role or world owner in {contextLabel}.");
+                pushSuccessor(Next(command));
+                return true;
+            case "showBuyMenu":
+            case "showSellMenu":
+                if (!caps.HasCashOwner || !caps.HasInventoryOwner)
+                    throw new InvalidDataException($"{command.Position}: {command.Op} requires explicit cash and inventory owners in {contextLabel}.");
                 pushSuccessor(Next(command));
                 return true;
             case "randomBranch":
@@ -621,6 +630,14 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             }
+            case "showBuyMenu" when ctx.CashLiveState is not null && ctx.InventoryLiveState is not null:
+                // script.c 0x0026: PAL_MakeScene + PAL_BuyMenu(operand0).
+                outcome = new(Next(command), Shop: new TriggerShopRequest(Guid.NewGuid(), command.Position, true, command.StoreId));
+                return true;
+            case "showSellMenu" when ctx.CashLiveState is not null && ctx.InventoryLiveState is not null:
+                // script.c 0x0027: PAL_MakeScene + PAL_SellMenu().
+                outcome = new(Next(command), Shop: new TriggerShopRequest(Guid.NewGuid(), command.Position, false, 0));
+                return true;
             case "addMagic" when roles is not null:
             {
                 int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;

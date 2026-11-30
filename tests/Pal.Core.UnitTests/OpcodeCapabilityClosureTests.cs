@@ -110,6 +110,8 @@ public sealed class OpcodeCapabilityClosureTests
             [0x0023] = """{"label":"L0001","op":"removeEquipment","playerRole":0,"partWord":0,"next":"L0002","source":{"index":1,"opcode":35,"operands":[0,0,0]}}""",
             [0x0024] = """{"label":"L0001","op":"setAutoEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":36,"operands":[0,0,0]}}""",
             [0x0025] = """{"label":"L0001","op":"setTriggerEntry","eventObjectId":0,"entry":0,"next":"L0002","source":{"index":1,"opcode":37,"operands":[0,0,0]}}""",
+            [0x0026] = """{"label":"L0001","op":"showBuyMenu","storeId":0,"next":"L0002","source":{"index":1,"opcode":38,"operands":[0,0,0]}}""",
+            [0x0027] = """{"label":"L0001","op":"showSellMenu","next":"L0002","source":{"index":1,"opcode":39,"operands":[0,0,0]}}""",
             [0x0028] = """{"label":"L0001","op":"applyPoisonToEnemy","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":40,"operands":[0,10,0]}}""",
             [0x0029] = """{"label":"L0001","op":"applyPoisonToPlayer","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":41,"operands":[0,10,0]}}""",
             [0x002A] = """{"label":"L0001","op":"curePoisonByObjectIdForEnemy","scope":0,"objectId":10,"next":"L0002","source":{"index":1,"opcode":42,"operands":[0,10,0]}}""",
@@ -398,5 +400,36 @@ public sealed class OpcodeCapabilityClosureTests
         Assert.Equal(OpcodeSupportLevel.Full, TriggerScriptSession.SupportedOpcodes[0x003B].Level);
         Assert.Equal(OpcodeSupportLevel.Full, TriggerScriptSession.SupportedOpcodes[0x003C].Level);
         Assert.Equal(OpcodeSupportLevel.Full, TriggerScriptSession.SupportedOpcodes[0x003D].Level);
+        Assert.Equal(164, TriggerScriptSession.SupportedOpcodes.Count);
+        Assert.Equal(156, DynamicEventSession.SupportedOpcodes.Count);
+    }
+
+    [Fact]
+    public void DynamicEventSession_executes_0x0026_and_0x0027_and_parks_PendingAutoShopRequest()
+    {
+        var buyEvents = BuildSingleCommandCollection(
+            """{"label":"L0001","op":"showBuyMenu","storeId":3,"next":"L0002","source":{"index":1,"opcode":38,"operands":[3,0,0]}}""",
+            isAutoEntry: true);
+        var buySession = CreateAutoSession(buyEvents);
+        buySession.Update(100);
+        Assert.NotNull(buySession.PendingAutoShopRequest);
+        Assert.True(buySession.PendingAutoShopRequest!.IsBuy);
+        Assert.Equal(3, buySession.PendingAutoShopRequest.StoreId);
+        Assert.True(buySession.BlocksSceneUpdates);
+        Assert.False(buySession.AcknowledgeAutoShop(Guid.NewGuid()));
+        Assert.True(buySession.AcknowledgeAutoShop(buySession.PendingAutoShopRequest.Id));
+        Assert.Null(buySession.PendingAutoShopRequest);
+        Assert.False(buySession.BlocksSceneUpdates);
+
+        var sellEvents = BuildSingleCommandCollection(
+            """{"label":"L0001","op":"showSellMenu","next":"L0002","source":{"index":1,"opcode":39,"operands":[0,0,0]}}""",
+            isAutoEntry: true);
+        var sellSession = CreateAutoSession(sellEvents);
+        sellSession.Update(100);
+        Assert.NotNull(sellSession.PendingAutoShopRequest);
+        Assert.False(sellSession.PendingAutoShopRequest!.IsBuy);
+        Assert.Equal(0, sellSession.PendingAutoShopRequest.StoreId);
+        Assert.True(sellSession.AcknowledgeAutoShop(sellSession.PendingAutoShopRequest.Id));
+        Assert.Null(sellSession.PendingAutoShopRequest);
     }
 }
