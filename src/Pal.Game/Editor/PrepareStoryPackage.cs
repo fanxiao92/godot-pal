@@ -89,6 +89,9 @@ public partial class PrepareStoryPackage : Node
                     .Concat(player.AttackEffectSpriteUri != "" ? new[] { player.AttackEffectSpriteUri } : Array.Empty<string>()))
                 .Concat(new[] { visual.PaletteUri })
                 .Concat(visual.NumberSpriteUri != "" ? new[] { visual.NumberSpriteUri } : Array.Empty<string>())
+                .Concat(visual.EffectSpriteUri != "" ? new[] { visual.EffectSpriteUri } : Array.Empty<string>())
+                .Concat(visual.FireEffectSpriteUris.Values)
+                .Concat(visual.SummonSpriteUris.Values)
                 .Concat(visual.Teams.SelectMany(t => new[] { t.BackgroundUri }.Concat(t.EnemySlots.Select(slot => slot.EnemySpriteUri).Where(uri => uri != "")))).ToArray();
             foreach (string root in new[] { story.StaticResources, story.DialogueDirectory })
             {
@@ -285,10 +288,70 @@ public partial class PrepareStoryPackage : Node
             }
         }
         var v = root.GetProperty("visual");
-        PropertiesWithOptional(v, new[] { "numberSpriteUri" }, "players", "paletteUri", "teams");
+        PropertiesWithOptional(v,
+            new[] { "numberSpriteUri", "effectSpriteUri", "fireEffects", "summonSprites", "magicVisuals" },
+            "players", "paletteUri", "teams");
         var visual = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = story.SourceIdentity,
             PaletteUri = Text(v, "paletteUri") };
         if (v.TryGetProperty("numberSpriteUri", out _)) visual.NumberSpriteUri = Text(v, "numberSpriteUri");
+        if (v.TryGetProperty("effectSpriteUri", out _)) visual.EffectSpriteUri = Text(v, "effectSpriteUri");
+        if (v.TryGetProperty("fireEffects", out JsonElement fireEffectsElement))
+        {
+            Require(fireEffectsElement.ValueKind == JsonValueKind.Array, "visual.fireEffects must be an array");
+            foreach (var entry in fireEffectsElement.EnumerateArray())
+            {
+                Properties(entry, "effectId", "uri");
+                int effectId = Word(entry, "effectId");
+                Require(!visual.FireEffectSpriteUris.ContainsKey(effectId), "duplicate visual.fireEffects effectId: " + effectId);
+                visual.FireEffectSpriteUris.Add(effectId, Text(entry, "uri"));
+            }
+        }
+        if (v.TryGetProperty("summonSprites", out JsonElement summonSpritesElement))
+        {
+            Require(summonSpritesElement.ValueKind == JsonValueKind.Array, "visual.summonSprites must be an array");
+            foreach (var entry in summonSpritesElement.EnumerateArray())
+            {
+                Properties(entry, "chunkIndex", "uri");
+                int chunkIndex = Word(entry, "chunkIndex", 10);
+                Require(!visual.SummonSpriteUris.ContainsKey(chunkIndex), "duplicate visual.summonSprites chunkIndex: " + chunkIndex);
+                visual.SummonSpriteUris.Add(chunkIndex, Text(entry, "uri"));
+            }
+        }
+        if (v.TryGetProperty("magicVisuals", out JsonElement magicVisualsElement))
+        {
+            Require(magicVisualsElement.ValueKind == JsonValueKind.Array, "visual.magicVisuals must be an array");
+            var visuals = new List<PalBattleMagicVisual>();
+            var seenIds = new HashSet<int>();
+            foreach (var entry in magicVisualsElement.EnumerateArray())
+            {
+                PropertiesWithOptional(entry, new[] { "followUpEffectObjectId" },
+                    "magicObjectId", "magicNumber", "type", "effect", "xOffset", "yOffset", "layerOffset",
+                    "summonEffect", "speed", "keepEffect", "fireDelay", "effectTimes", "shake", "wave", "soundId");
+                int objId = Word(entry, "magicObjectId");
+                Require(seenIds.Add(objId), "duplicate visual.magicVisuals magicObjectId: " + objId);
+                visuals.Add(new PalBattleMagicVisual
+                {
+                    MagicObjectId = objId,
+                    MagicNumber = Word(entry, "magicNumber"),
+                    MagicType = Word(entry, "type"),
+                    Effect = Word(entry, "effect"),
+                    XOffset = Short(entry, "xOffset"),
+                    YOffset = Short(entry, "yOffset"),
+                    LayerOffset = Short(entry, "layerOffset"),
+                    SummonEffect = Word(entry, "summonEffect"),
+                    Speed = Short(entry, "speed"),
+                    KeepEffect = Word(entry, "keepEffect"),
+                    FireDelay = Word(entry, "fireDelay"),
+                    EffectTimes = Short(entry, "effectTimes"),
+                    Shake = Word(entry, "shake"),
+                    Wave = Word(entry, "wave"),
+                    SoundId = Short(entry, "soundId"),
+                    FollowUpEffectObjectId = entry.TryGetProperty("followUpEffectObjectId", out _)
+                        ? Word(entry, "followUpEffectObjectId") : -1,
+                });
+            }
+            visual.MagicVisuals = visuals.ToArray();
+        }
         // Typed per-role bindings in party order; the legacy scalar player declaration is
         // rejected here (missing/unknown field), never folded or reinterpreted at runtime.
         var playersElement = v.GetProperty("players");
@@ -298,11 +361,12 @@ public partial class PrepareStoryPackage : Node
         {
             try
             {
-                PropertiesWithOptional(player, new[] { "attackEffectSpriteUri", "attackEffectIndex" }, "roleId", "playerSpriteUri", "playerPosition");
+                PropertiesWithOptional(player, new[] { "attackEffectSpriteUri", "attackEffectIndex", "preMagicEffectIndex" }, "roleId", "playerSpriteUri", "playerPosition");
                 var binding = new PalBattleVisualPlayer { RoleId = Word(player, "roleId"),
                     PlayerSpriteUri = Text(player, "playerSpriteUri"), PlayerPosition = Position(player, "playerPosition") };
                 if (player.TryGetProperty("attackEffectSpriteUri", out _)) binding.AttackEffectSpriteUri = Text(player, "attackEffectSpriteUri");
                 if (player.TryGetProperty("attackEffectIndex", out _)) binding.AttackEffectIndex = Word(player, "attackEffectIndex");
+                if (player.TryGetProperty("preMagicEffectIndex", out _)) binding.PreMagicEffectIndex = Word(player, "preMagicEffectIndex");
                 Require((binding.AttackEffectSpriteUri != "") == player.TryGetProperty("attackEffectIndex", out _),
                     "attack effect fields must be paired");
                 return binding;
@@ -391,6 +455,12 @@ public partial class PrepareStoryPackage : Node
     {
         int number = Int(value, key);
         Require(number >= minimum && number <= ushort.MaxValue, key + " requires WORD in " + minimum + "..65535");
+        return number;
+    }
+    private static int Short(JsonElement value, string key)
+    {
+        int number = Int(value, key);
+        Require(number >= short.MinValue && number <= short.MaxValue, key + " requires SHORT in -32768..32767");
         return number;
     }
     private static Vector2I Position(JsonElement value, string key)

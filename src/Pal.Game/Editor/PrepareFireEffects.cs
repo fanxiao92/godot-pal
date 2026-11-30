@@ -34,8 +34,15 @@ public partial class PrepareFireEffects : Node
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
-            Require(args.Length == 4 && args[0] == "--fire-input" && args[2] == "--fire-output", "invalid fire-effects prepare arguments");
-            var mapping = Prepare(args[1], args[3]);
+            IReadOnlyDictionary<int, string> mapping;
+            if (args.Length == 4 && args[0] == "--fire-input" && args[2] == "--fire-output")
+                mapping = Prepare(args[1], args[3]);
+            else if (args.Length == 4 && args[0] == "--effect-input" && args[2] == "--effect-output")
+                mapping = PrepareEffectSprite(args[1], args[3]);
+            else if (args.Length == 4 && args[0] == "--summon-input" && args[2] == "--summon-output")
+                mapping = PrepareSummonSprites(args[1], args[3]);
+            else
+                throw new InvalidDataException("invalid fire-effects prepare arguments");
             GD.Print(Marker + mapping.Count);
             GetTree().Quit(0);
         }
@@ -47,7 +54,27 @@ public partial class PrepareFireEffects : Node
     /// project Assets, every published sprite is read back through the production checked
     /// loader before success is reported, and failures remove only files this call created.
     /// Returns the FIRE chunk -> native sprite URI mapping for decoded chunks only.</summary>
-    public static IReadOnlyDictionary<int, string> Prepare(string inputDirectory, string outputDirectory)
+    public static IReadOnlyDictionary<int, string> Prepare(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "fire", ArchiveName, "yj2", Encoding, minChunkIndex: 0);
+
+    /// <summary>Publishes native DATA.MKF chunk 10 (lpEffectSprite) from export-battle-images --archive effect
+    /// (M9-8/M9-10 #313/#315). Returns chunk index (10) -> native PalSprite URI.</summary>
+    public static IReadOnlyDictionary<int, string> PrepareEffectSprite(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "effect", "data.mkf", "raw", "uncompressed", minChunkIndex: 0);
+
+    /// <summary>Publishes native F.MKF summon god sprites (wSummonEffect + 10, chunk index >= 10) from
+    /// export-battle-images --archive f (M9-10 #315). Returns F.MKF chunk index -> native PalSprite URI.</summary>
+    public static IReadOnlyDictionary<int, string> PrepareSummonSprites(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "f", "f.mkf", "yj2", Encoding, minChunkIndex: 10);
+
+    private static IReadOnlyDictionary<int, string> PrepareArchive(
+        string inputDirectory,
+        string outputDirectory,
+        string archiveParam,
+        string archiveFileName,
+        string decodedCompression,
+        string spriteEncoding,
+        int minChunkIndex)
     {
         string input = Normalize(inputDirectory), output = Normalize(outputDirectory);
         var createdDirectories = new List<string>();
@@ -61,14 +88,17 @@ public partial class PrepareFireEffects : Node
             output = Normalize(Path.Combine(assets, relative));
             string outputUri = "res://Assets/" + relative.Replace('\\', '/');
             CheckOutput(output);
-            FirePackage package = ReadPackage(input);
+            FirePackage package = ReadPackage(input, archiveParam, archiveFileName, decodedCompression, spriteEncoding);
             Dictionary<string, string> inputState = SnapshotInput(input);
 
             CreateOwnedDirectory(output, createdDirectories);
             CreateOwnedDirectory(Path.Combine(output, "Sprites"), createdDirectories);
             CreateOwnedDirectory(Path.Combine(output, "Textures"), createdDirectories);
             var mapping = new SortedDictionary<int, string>();
-            foreach (FireChunk chunk in package.Chunks.Where(entry => entry.Compression == "yj2"))
+            var selectedChunks = package.Chunks
+                .Where(entry => entry.Compression == decodedCompression && entry.Index >= minChunkIndex)
+                .ToArray();
+            foreach (FireChunk chunk in selectedChunks)
             {
                 string spriteUri = outputUri + "/Sprites/" + chunk.Index + ".tres";
                 string textureDirectory = Path.Combine(output, "Textures", chunk.Index.ToString());
@@ -99,7 +129,7 @@ public partial class PrepareFireEffects : Node
                     SpriteId = chunk.Index,
                     DecodedByteLength = chunk.DecodedByteLength,
                     FrameCount = chunk.FrameCount,
-                    Source = SourceDeclaration(chunk.Index),
+                    Source = SourceDeclaration(archiveFileName, chunk.Index, spriteEncoding),
                     Frames = nativeFrames,
                 };
                 Require(ResourceSaver.Save(native, spriteUri) == Error.Ok, "could not save native fire sprite: " + spriteUri);
@@ -110,7 +140,7 @@ public partial class PrepareFireEffects : Node
 
             // Checked readback through the production loader: expectations are built from
             // the validated package data, never from the published target resources.
-            foreach (FireChunk chunk in package.Chunks.Where(entry => entry.Compression == "yj2"))
+            foreach (FireChunk chunk in selectedChunks)
             {
                 string spriteUri = mapping[chunk.Index];
                 var expected = new PalSprite
@@ -118,7 +148,7 @@ public partial class PrepareFireEffects : Node
                     SpriteId = chunk.Index,
                     DecodedByteLength = chunk.DecodedByteLength,
                     FrameCount = chunk.FrameCount,
-                    Source = SourceDeclaration(chunk.Index),
+                    Source = SourceDeclaration(archiveFileName, chunk.Index, spriteEncoding),
                 };
                 var hashes = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -181,7 +211,12 @@ public partial class PrepareFireEffects : Node
     // are cross-checked, PNG previews must decode with the declared dimensions, and the
     // actual file set must match the declared set exactly. Rejected packages never reach
     // publication.
-    private static FirePackage ReadPackage(string input)
+    private static FirePackage ReadPackage(
+        string input,
+        string archiveParam,
+        string archiveFileName,
+        string decodedCompression,
+        string spriteEncoding)
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (string path in Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
@@ -207,14 +242,14 @@ public partial class PrepareFireEffects : Node
         Text(root, "profile", "index.json", "faithful");
         Text(root, "command", "index.json", "export-battle-images");
         var parameters = Fields(root["parameters"], "index.json.parameters", "archive");
-        Text(parameters, "archive", "index.json.parameters", "fire");
+        Text(parameters, "archive", "index.json.parameters", archiveParam);
         Require(root["sources"].ValueKind == JsonValueKind.Array && root["sources"].GetArrayLength() == 2,
-            "index.json.sources must declare exactly " + ArchiveName + " and " + PaletteName);
+            "index.json.sources must declare exactly " + archiveFileName + " and " + PaletteName);
         for (int source = 0; source < 2; source++)
         {
             string path = "index.json.sources[" + source + "]";
             var entry = Fields(root["sources"][source], path, "name", "byteLength", "sha256");
-            Text(entry, "name", path, source == 0 ? ArchiveName : PaletteName);
+            Text(entry, "name", path, source == 0 ? archiveFileName : PaletteName);
             _ = Integer(entry, "byteLength", path, 1, int.MaxValue);
             _ = Hex64(entry, "sha256", path);
         }
@@ -235,8 +270,9 @@ public partial class PrepareFireEffects : Node
             Require(element.ValueKind == JsonValueKind.Object, path + " must be a JSON object");
             string? compression = element.TryGetProperty("compression", out JsonElement value)
                 && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-            Require(compression is "yj2" or "empty", path + ".compression must be \"yj2\" or \"empty\"");
-            var entry = Fields(element, path, compression == "yj2"
+            Require(compression == decodedCompression || compression == "empty",
+                path + ".compression must be \"" + decodedCompression + "\" or \"empty\"");
+            var entry = Fields(element, path, compression == decodedCompression
                 ? new[] { "index", "byteLength", "sha256", "compression", "decodedByteLength", "frameCount", "decodedFrameCount", "sprite" }
                 : new[] { "index", "byteLength", "sha256", "compression" });
             int chunkIndex = Integer(entry, "index", path, 0, ushort.MaxValue);
@@ -254,12 +290,12 @@ public partial class PrepareFireEffects : Node
             int frameCount = Integer(entry, "frameCount", path, 1, 4096);
             int decodedFrameCount = Integer(entry, "decodedFrameCount", path, frameCount, 4096);
             _ = Text(entry, "sprite", path, "sprites/" + chunkIndex + ".json");
-            chunks.Add(new(chunkIndex, chunkSha256, "yj2", decodedByteLength, frameCount,
-                ReadSpriteFrames(chunkIndex, decodedByteLength, frameCount, decodedFrameCount, ReadFile)));
+            chunks.Add(new(chunkIndex, chunkSha256, decodedCompression, decodedByteLength, frameCount,
+                ReadSpriteFrames(chunkIndex, archiveFileName, spriteEncoding, decodedByteLength, frameCount, decodedFrameCount, ReadFile)));
         }
 
         var totals = Fields(root["totals"], "index.json.totals", "chunks", "decodedChunks", "emptyChunks", "frames", "files");
-        int decodedChunks = chunks.Count(chunk => chunk.Compression == "yj2");
+        int decodedChunks = chunks.Count(chunk => chunk.Compression == decodedCompression);
         int frameTotal = chunks.Sum(chunk => chunk.Frames.Count);
         Require(Integer(totals, "chunks", "index.json.totals", 0, int.MaxValue) == chunks.Count,
             "index.json.totals.chunks must match the chunk entries");
@@ -273,7 +309,7 @@ public partial class PrepareFireEffects : Node
             "index.json.totals.files must match the exported PNG and sprite document count");
 
         var declared = new HashSet<string>(StringComparer.Ordinal) { "index.json" };
-        foreach (FireChunk chunk in chunks.Where(entry => entry.Compression == "yj2"))
+        foreach (FireChunk chunk in chunks.Where(entry => entry.Compression == decodedCompression))
         {
             declared.Add("sprites/" + chunk.Index + ".json");
             foreach (FireFrame frame in chunk.Frames) declared.Add(frame.Png);
@@ -285,14 +321,14 @@ public partial class PrepareFireEffects : Node
             string[] parts = Relative(input, directory).Split('/');
             Require(parts.Length == 1 && parts[0] == "sprites"
                 || parts.Length == 2 && parts[0] == "sprites" && int.TryParse(parts[1], out int owner)
-                    && chunks.Any(chunk => chunk.Index == owner && chunk.Compression == "yj2"),
+                    && chunks.Any(chunk => chunk.Index == owner && chunk.Compression == decodedCompression),
                 "unexpected directory in fire package: " + Relative(input, directory));
         }
         return new FirePackage(chunks);
     }
 
-    private static List<FireFrame> ReadSpriteFrames(int chunkIndex, int decodedByteLength, int frameCount,
-        int decodedFrameCount, Func<string, byte[]> readFile)
+    private static List<FireFrame> ReadSpriteFrames(int chunkIndex, string archiveFileName, string spriteEncoding,
+        int decodedByteLength, int frameCount, int decodedFrameCount, Func<string, byte[]> readFile)
     {
         string spritePath = "sprites/" + chunkIndex + ".json";
         using var document = ParseJson(readFile(spritePath), spritePath);
@@ -303,10 +339,10 @@ public partial class PrepareFireEffects : Node
         Require(Integer(fields, "chunk", spritePath, 0, ushort.MaxValue) == chunkIndex,
             spritePath + ".chunk must match the index chunk " + chunkIndex);
         var source = Fields(fields["source"], spritePath + ".source", "archive", "chunk", "encoding", "frameLayout");
-        Text(source, "archive", spritePath + ".source", ArchiveName);
+        Text(source, "archive", spritePath + ".source", archiveFileName);
         Require(Integer(source, "chunk", spritePath + ".source", 0, ushort.MaxValue) == chunkIndex,
             spritePath + ".source.chunk must match the index chunk " + chunkIndex);
-        Text(source, "encoding", spritePath + ".source", Encoding);
+        Text(source, "encoding", spritePath + ".source", spriteEncoding);
         Text(source, "frameLayout", spritePath + ".source", FrameLayout);
         Require(Integer(fields, "decodedByteLength", spritePath, 1, MaximumDecodedChunkBytes) == decodedByteLength,
             spritePath + ".decodedByteLength must match the index chunk");
@@ -342,11 +378,11 @@ public partial class PrepareFireEffects : Node
         return frames;
     }
 
-    private static Godot.Collections.Dictionary SourceDeclaration(int chunkIndex) => new()
+    private static Godot.Collections.Dictionary SourceDeclaration(string archiveFileName, int chunkIndex, string spriteEncoding) => new()
     {
-        ["archive"] = ArchiveName,
+        ["archive"] = archiveFileName,
         ["chunk"] = chunkIndex,
-        ["encoding"] = Encoding,
+        ["encoding"] = spriteEncoding,
         ["frameLayout"] = FrameLayout,
     };
 

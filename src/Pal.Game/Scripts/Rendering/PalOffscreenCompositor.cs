@@ -33,6 +33,9 @@ public partial class PalOffscreenCompositor : Node2D
 
     private readonly PalIndexedDrawLayer bgLayer;
     private readonly PalIndexedDrawLayer fgLayer;
+    private readonly Node2D battleSpriteHost;
+    private readonly List<TextureRect> battleSpritePool = new();
+    private readonly Dictionary<int, ShaderMaterial> shiftMaterialCache = new();
     private readonly TextureRect bgWaveRect;
     private readonly TextureRect backupCopyRect;
     private readonly TextureRect fullScreenOverlayRect;
@@ -44,6 +47,7 @@ public partial class PalOffscreenCompositor : Node2D
     public TextureRect FinalDisplay { get; }
 
     public bool IsHeadless { get; }
+    public int BackgroundColorShift { get; private set; }
     public int WaveLevel { get; private set; }
     public int WavePhase { get; private set; }
     public int ShakeOffsetY { get; private set; }
@@ -54,6 +58,7 @@ public partial class PalOffscreenCompositor : Node2D
     public int RestoreCount { get; private set; }
     public int BackgroundCommandCount => bgLayer.CommandCount;
     public int ForegroundCommandCount => fgLayer.CommandCount;
+    public int BattleSpriteCount { get; private set; }
 
     public PalOffscreenCompositor()
     {
@@ -108,6 +113,15 @@ public partial class PalOffscreenCompositor : Node2D
             Material = fgIndexMaterial,
         };
         CompositeIndexViewport.AddChild(fgLayer);
+
+        battleSpriteHost = new Node2D
+        {
+            Name = "BattleIndexedSpriteHost",
+            TextureFilter = TextureFilterEnum.Nearest,
+            Visible = false,
+        };
+        CompositeIndexViewport.AddChild(battleSpriteHost);
+        shiftMaterialCache[0] = fgIndexMaterial;
 
         fullScreenOverlayMaterial = CreateIndexedMaterial(0);
         fullScreenOverlayRect = new TextureRect
@@ -186,8 +200,87 @@ public partial class PalOffscreenCompositor : Node2D
                 fg.Add(item);
         }
 
+        SetBackgroundColorShift(0);
+        ClearBattleSprites();
         bgLayer.SetCommands(bg.ToArray());
         fgLayer.SetCommands(fg.ToArray());
+    }
+
+    /// <summary>Updates sBackgroundColorShift on BgIndexViewport's indexed write material.</summary>
+    public void SetBackgroundColorShift(int colorShift)
+    {
+        BackgroundColorShift = colorShift;
+        bgIndexMaterial.SetShaderParameter("color_shift", colorShift);
+    }
+
+    /// <summary>Submits battle background RG8 (affected by sBackgroundColorShift and PAL_ApplyWave)
+    /// and Y-sorted foreground RG8 sprites with per-sprite dynamic color_shift (0..10) into Route C.</summary>
+    public void SubmitBattleLayers(
+        Texture2D backgroundRg8,
+        int backgroundColorShift,
+        IReadOnlyList<(Texture2D Texture, Vector2 TopLeft, int ColorShift)> foregroundSprites)
+    {
+        ArgumentNullException.ThrowIfNull(backgroundRg8);
+        ArgumentNullException.ThrowIfNull(foregroundSprites);
+
+        SetBackgroundColorShift(backgroundColorShift);
+        bgLayer.SetCommands([(backgroundRg8, Vector2.Zero)]);
+        fgLayer.Clear();
+
+        battleSpriteHost.Visible = true;
+        int count = foregroundSprites.Count;
+        BattleSpriteCount = count;
+        while (battleSpritePool.Count < count)
+        {
+            var rect = new TextureRect
+            {
+                Name = $"BattleSprite{battleSpritePool.Count}",
+                StretchMode = TextureRect.StretchModeEnum.Keep,
+                TextureFilter = TextureFilterEnum.Nearest,
+                Visible = false,
+            };
+            battleSpriteHost.AddChild(rect);
+            battleSpritePool.Add(rect);
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            var (tex, topLeft, shift) = foregroundSprites[i];
+            var rect = battleSpritePool[i];
+            rect.Position = topLeft;
+            rect.Size = tex.GetSize();
+            rect.Texture = tex;
+            rect.Material = GetOrCreateShiftMaterial(shift);
+            rect.Visible = true;
+        }
+
+        for (int i = count; i < battleSpritePool.Count; i++)
+        {
+            battleSpritePool[i].Visible = false;
+            battleSpritePool[i].Texture = null;
+        }
+    }
+
+    /// <summary>Clears battle foreground sprites when leaving battle or submitting a world scene plan.</summary>
+    public void ClearBattleSprites()
+    {
+        BattleSpriteCount = 0;
+        battleSpriteHost.Visible = false;
+        for (int i = 0; i < battleSpritePool.Count; i++)
+        {
+            battleSpritePool[i].Visible = false;
+            battleSpritePool[i].Texture = null;
+        }
+    }
+
+    private ShaderMaterial GetOrCreateShiftMaterial(int colorShift)
+    {
+        if (!shiftMaterialCache.TryGetValue(colorShift, out var material))
+        {
+            material = CreateIndexedMaterial(colorShift);
+            shiftMaterialCache[colorShift] = material;
+        }
+        return material;
     }
 
     /// <summary>Displays or clears a 320x200 RG8 indexed full-screen overlay (for FBP / RNG cutscenes).</summary>

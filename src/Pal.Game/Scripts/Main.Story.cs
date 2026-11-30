@@ -94,6 +94,8 @@ public partial class Main
     private uint presentationNow;
     private StoryEnemyAttackPresentation? enemyPresentation;
     private IStoryPlayerStrikePresentation? playerPresentation;
+    private StoryBattleSpellPresentation? storySpellPresentation;
+    private StoryBattleMagicCastDriver? storyCastSegmentDriver;
     private int effectEnemyHeight;
     private StoryEnemyIdleState[]? enemyIdle;
     private List<string>? settlementLines;
@@ -126,6 +128,9 @@ public partial class Main
     public int? StoryDisplayedPlayerHp => storyView?.DisplayedPlayerHp;
     public int? StoryDisplayedEnemyHp => storyView?.DisplayedEnemyHp;
     public bool StoryResultVisible => storyView?.ResultVisible ?? false;
+    public StoryBattleSpellSnapshot? StorySpellSnapshot => storySpellPresentation?.Current;
+    public StoryBattleCastSegmentSnapshot? StoryCastSegmentSnapshot => storyCastSegmentDriver?.Current;
+    public int StoryBattleCastSegmentCompletions { get; private set; }
 
     private void InitializeStory(GameSceneConfiguration selected)
     {
@@ -346,7 +351,10 @@ public partial class Main
             outerClock = StoryBattlePoseClock.Start(now); outerDue = false;
             storyRequest = pending; storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
             if (storyWorld is not null)
+            {
                 pending.Lifecycle.AttachAudio(storyWorld.Audio, startBattleMusic: true);
+                view.AttachAudio(storyWorld.Audio);
+            }
             storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
             StoryBattleMode = StoryBattlePresentation.AttackMenu;
             Display!.SetProcess(false);
@@ -573,6 +581,32 @@ public partial class Main
                 }
                 break;
             case StoryBattlePresentation.HookDialogue:
+                // M9-10 (#315): consume M9-8 0x0092 MagicCastSegment performance (17-frame pre-magic
+                // + 5-frame party color shift + backup/update/16ms fade-in) and acknowledge Core at completion.
+                if (Dialogue?.Session?.PendingTransition is { MagicCastSegment: { } castSpec } castTransition)
+                {
+                    if (storyCastSegmentDriver is null || storyCastSegmentDriver.TransitionRequestId != castTransition.Id)
+                    {
+                        storyCastSegmentDriver = new StoryBattleMagicCastDriver(
+                            castTransition.Id, castSpec, lifecycle.Current.Combat.Players.Count, now);
+                    }
+                    else
+                    {
+                        storyCastSegmentDriver.Advance(now);
+                    }
+                    storyView!.Present(lifecycle.Current.Combat, StoryBattleMode.Value, enemyIdle!,
+                        highlightedEnemySlot: storyTargetSlot,
+                        castSegmentPresentation: storyCastSegmentDriver.Current);
+                    if (storyCastSegmentDriver.IsCompleted)
+                    {
+                        Guid ackId = castTransition.Id;
+                        storyCastSegmentDriver = null;
+                        if (!Dialogue.AcknowledgeTransition(ackId))
+                            throw new InvalidOperationException("0x0092 MagicCastSegment acknowledgement was not owned by the active trigger.");
+                        StoryBattleCastSegmentCompletions++;
+                    }
+                    return true;
+                }
                 // The hook script runs on the real display; its completion acknowledges the paused
                 // battle (TriggerScriptSession.Complete), which is observed through the combat phase.
                 // A battle-end script keeps the Won combat phase, so its running record gates the end.
@@ -781,6 +815,7 @@ public partial class Main
         RemoveChild(storyView!); storyView!.Free(); storyView = null;
         mapScene!.Visible = true; RestoreStoryMap();
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
+        storySpellPresentation = null; storyCastSegmentDriver = null;
         request!.Lifecycle.NotifyBattleExited();
         if (!Dialogue!.AcknowledgeBattle(request.Id, completion))
             throw new InvalidOperationException("Story battle completion was not owned by the active trigger.");
@@ -831,6 +866,7 @@ public partial class Main
         }
         storyView = null; storyRequest = null; storyTeam = null; StoryBattleMode = null; battleConfirm = false; storyCancel = false; resumeStoryDisplay = false;
         enemyPresentation = null; playerPresentation = null; enemyIdle = null; outerDue = false;
+        storySpellPresentation = null; storyCastSegmentDriver = null; StoryBattleCastSegmentCompletions = 0;
         storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
         storyFlee = false; storyDefend = false; storyLastFleeAttempt = null; fleeOrigin = null; fleePartyIndex = -1; fleeEscaped = false; storyRedStep = -1;
         settlementLines = null; settlementStage = 0; settlementPresented = false;

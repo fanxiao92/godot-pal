@@ -62,6 +62,33 @@ public static class NativeBattleVisualProfile
                 bool memberEffect = entry.AttackEffectSpriteUri != "" || entry.AttackEffectIndex != -1;
                 Require(!memberEffect || (!string.IsNullOrWhiteSpace(entry.AttackEffectSpriteUri) && Word(entry.AttackEffectIndex)),
                     memberPath + ": attack effect requires paired SpriteUri and WORD AttackEffectIndex");
+                Require(entry.PreMagicEffectIndex == -1 || Word(entry.PreMagicEffectIndex),
+                    memberPath + ": PreMagicEffectIndex must be -1 (absent) or WORD");
+            }
+            if (native.EffectSpriteUri != "")
+                Require(!string.IsNullOrWhiteSpace(native.EffectSpriteUri), "visual EffectSpriteUri must be empty or a valid URI");
+            if (native.FireEffectSpriteUris is not null)
+                foreach (var kv in native.FireEffectSpriteUris)
+                    Require(Word(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value),
+                        $"visual FireEffectSpriteUris[{kv.Key}] requires WORD effect ID and nonempty URI");
+            if (native.SummonSpriteUris is not null)
+                foreach (var kv in native.SummonSpriteUris)
+                    Require(kv.Key is >= 10 and <= ushort.MaxValue && !string.IsNullOrWhiteSpace(kv.Value),
+                        $"visual SummonSpriteUris[{kv.Key}] requires F.MKF chunk index >= 10 (wSummonEffect + 10) and nonempty URI");
+            if (native.MagicVisuals is not null)
+            {
+                var seenMagicObjectIds = new HashSet<int>();
+                for (int mi = 0; mi < native.MagicVisuals.Length; mi++)
+                {
+                    var mv = native.MagicVisuals[mi];
+                    Require(mv is not null, $"visual MagicVisuals[{mi}] is null");
+                    Require(Word(mv!.MagicObjectId) && seenMagicObjectIds.Add(mv.MagicObjectId),
+                        $"visual MagicVisuals[{mi}]: invalid or duplicate MagicObjectId");
+                    Require(Word(mv.MagicNumber), $"visual MagicVisuals[{mi}]: MagicNumber must be WORD");
+                    Require(Word(mv.Effect), $"visual MagicVisuals[{mi}]: Effect must be WORD");
+                    Require(mv.FollowUpEffectObjectId == -1 || Word(mv.FollowUpEffectObjectId),
+                        $"visual MagicVisuals[{mi}]: FollowUpEffectObjectId must be -1 or WORD");
+                }
             }
             Require(native.Teams is not null && native.Teams.All(x => x is not null), "visual Teams contains null");
             var teams = new Dictionary<int, PalBattleVisualTeam>();
@@ -118,6 +145,9 @@ public static class NativeBattleVisualProfile
                 .Concat(declared.Where(x => x!.AttackEffectSpriteUri != "").Select(x => x!.AttackEffectSpriteUri))
                 .Concat(new[] { native.PaletteUri })
                 .Concat(native.NumberSpriteUri != "" ? new[] { native.NumberSpriteUri } : Array.Empty<string>())
+                .Concat(native.EffectSpriteUri != "" ? new[] { native.EffectSpriteUri } : Array.Empty<string>())
+                .Concat(native.FireEffectSpriteUris is not null ? native.FireEffectSpriteUris.Values : Array.Empty<string>())
+                .Concat(native.SummonSpriteUris is not null ? native.SummonSpriteUris.Values : Array.Empty<string>())
                 .Concat(teams.Values.SelectMany(x => new[] { x.BackgroundUri }.Concat(x.EnemySlots.Select(slot => slot.EnemySpriteUri).Where(uri => uri != ""))))
                 .Concat(Dependencies(uri)).ToArray();
             Require(!hashes.ContainsKey(uri), "visual root cannot hash itself");
@@ -130,6 +160,35 @@ public static class NativeBattleVisualProfile
                 var expected = new Color(paletteResource.Rgb[i * 3] / 255f, paletteResource.Rgb[i * 3 + 1] / 255f, paletteResource.Rgb[i * 3 + 2] / 255f);
                 Require(expected == palette[i], "visual palette must match active story palette");
             }
+            PalSprite? effectSprite = native.EffectSpriteUri != "" ? ReadAndValidateSprite(native.EffectSpriteUri) : null;
+            var fireEffectSprites = new Dictionary<int, PalSprite>();
+            if (native.FireEffectSpriteUris is not null)
+                foreach (var kv in native.FireEffectSpriteUris)
+                    fireEffectSprites.Add(kv.Key, ReadAndValidateSprite(kv.Value));
+            var summonSprites = new Dictionary<int, PalSprite>();
+            if (native.SummonSpriteUris is not null)
+                foreach (var kv in native.SummonSpriteUris)
+                    summonSprites.Add(kv.Key, ReadAndValidateSprite(kv.Value));
+
+            var magicVisuals = new Dictionary<int, BattleMagicVisualSpec>();
+            if (native.MagicVisuals is { Length: > 0 })
+            {
+                var rawByObjectId = native.MagicVisuals.ToDictionary(m => m.MagicObjectId);
+                BattleMagicVisualSpec ResolveMagic(int objectId, HashSet<int> visiting)
+                {
+                    if (magicVisuals.TryGetValue(objectId, out var cached)) return cached;
+                    var raw = rawByObjectId[objectId];
+                    BattleMagicVisualSpec? followUp = null;
+                    if (raw.FollowUpEffectObjectId >= 0 && rawByObjectId.ContainsKey(raw.FollowUpEffectObjectId) && visiting.Add(raw.FollowUpEffectObjectId))
+                        followUp = ResolveMagic(raw.FollowUpEffectObjectId, visiting);
+                    var resolved = raw.ToCoreSpec(followUp);
+                    magicVisuals[objectId] = resolved;
+                    return resolved;
+                }
+                foreach (var mv in native.MagicVisuals)
+                    ResolveMagic(mv.MagicObjectId, [mv.MagicObjectId]);
+            }
+
             var players = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer[declared.Length];
             for (int member = 0; member < declared.Length; member++)
             {
@@ -144,9 +203,22 @@ public static class NativeBattleVisualProfile
                     if (effect is not null)
                         Require(Enumerable.Range(entry.AttackEffectIndex * 3, 3).All(effect.Frames.Select(x => x.Index).ToHashSet().Contains),
                             "attack effect references unaddressable frames");
+                    PalFrame[] preMagicFrames = Array.Empty<PalFrame>();
+                    if (entry.PreMagicEffectIndex >= 0)
+                    {
+                        var sourceEffect = effectSprite ?? effect
+                            ?? throw new InvalidDataException("PreMagicEffectIndex requires EffectSpriteUri or AttackEffectSpriteUri");
+                        int startFrame = entry.PreMagicEffectIndex * 10 + 15;
+                        var frameSet = sourceEffect.Frames.Select(x => x.Index).ToHashSet();
+                        Require(Enumerable.Range(startFrame, 10).All(frameSet.Contains),
+                            $"pre-magic effect index {entry.PreMagicEffectIndex} references unaddressable frames {startFrame}..{startFrame + 9}");
+                        preMagicFrames = Enumerable.Range(startFrame, 10)
+                            .Select(index => sourceEffect.Frames.Single(frame => frame.Index == index)).ToArray();
+                    }
                     players[member] = new(entry.RoleId, entry.PlayerPosition, sprite, entry.AttackEffectIndex, effect,
                         Array.AsReadOnly(effect is null ? Array.Empty<PalFrame>() : Enumerable.Range(entry.AttackEffectIndex * 3, 3)
-                            .Select(index => effect.Frames.Single(frame => frame.Index == index)).ToArray()));
+                            .Select(index => effect.Frames.Single(frame => frame.Index == index)).ToArray()),
+                        entry.PreMagicEffectIndex, Array.AsReadOnly(preMagicFrames));
                 }
                 catch (InvalidDataException error)
                 {
@@ -189,7 +261,8 @@ public static class NativeBattleVisualProfile
                 checkedTeams.Add(team.TeamId, new(team.TeamId, slots, background));
             }
             foreach (string path in hashes.Keys) CheckFile(path, hashes);
-            return new(native, paletteResource, numbers, players, checkedTeams, hashes);
+            return new(native, paletteResource, numbers, players, checkedTeams, hashes,
+                effectSprite, fireEffectSprites, summonSprites, magicVisuals);
         }
         catch (InvalidDataException error) { throw new InvalidDataException(uri + ": " + error.Message, error); }
         catch (Exception error) when (error is ArgumentException or NullReferenceException or InvalidCastException or InvalidOperationException)
@@ -458,10 +531,13 @@ public sealed class CheckedBattleVisualProfile
     public IReadOnlyList<CheckedBattleVisualPlayer> Players { get; }
 
     /// <summary>Per-role checked binding: one party position's RoleId, own sprite, own
-    /// reference-layout column and own attack-effect frames.</summary>
+    /// reference-layout column and own attack-effect / pre-magic-effect frames.</summary>
     public sealed record CheckedBattleVisualPlayer(int RoleId, Vector2I PlayerPosition, PalSprite PlayerSprite,
-        int AttackEffectIndex, PalSprite? AttackEffectSprite, IReadOnlyList<PalFrame> AttackEffectFrames)
+        int AttackEffectIndex, PalSprite? AttackEffectSprite, IReadOnlyList<PalFrame> AttackEffectFrames,
+        int PreMagicEffectIndex = -1, IReadOnlyList<PalFrame>? PreMagicEffectFrames = null)
     {
+        public IReadOnlyList<PalFrame> ResolvedPreMagicEffectFrames => PreMagicEffectFrames ?? Array.Empty<PalFrame>();
+
         public void RequireReferencePresentation()
         {
             if (AttackEffectSprite is null) throw new InvalidDataException("reference presentation requires attack effect metadata");
@@ -479,6 +555,14 @@ public sealed class CheckedBattleVisualProfile
     }
     public IReadOnlyDictionary<int, CheckedBattleVisualTeam> Teams { get; }
     public IReadOnlyDictionary<string, string> ResourceSha256 { get; }
+    /// <summary>Optional DATA.MKF chunk 10 (lpEffectSprite) native sprite.</summary>
+    public PalSprite? EffectSprite { get; }
+    /// <summary>Optional FIRE.MKF chunk index -&gt; native PalSprite mapping.</summary>
+    public IReadOnlyDictionary<int, PalSprite> FireEffectSprites { get; }
+    /// <summary>Optional F.MKF summon chunk index (wSummonEffect + 10) -&gt; native PalSprite mapping.</summary>
+    public IReadOnlyDictionary<int, PalSprite> SummonSprites { get; }
+    /// <summary>Optional MAGIC object ID -&gt; full projected BattleMagicVisualSpec mapping.</summary>
+    public IReadOnlyDictionary<int, BattleMagicVisualSpec> MagicVisuals { get; }
 
     /// <summary>Reference bottom-center player origins for the actual party size
     /// (battle.c:27-31 g_rgPlayerPos): the per-role bindings' validated columns.</summary>
@@ -490,7 +574,9 @@ public sealed class CheckedBattleVisualProfile
         _ => throw new InvalidOperationException("Unsupported party size " + partyCount + ".")
     };
     internal CheckedBattleVisualProfile(PalBattleVisualProfile native, PalPalette palette, PalSprite? numbers,
-        CheckedBattleVisualPlayer[] players, Dictionary<int, CheckedBattleVisualTeam> teams, Dictionary<string, string> hashes)
+        CheckedBattleVisualPlayer[] players, Dictionary<int, CheckedBattleVisualTeam> teams, Dictionary<string, string> hashes,
+        PalSprite? effectSprite = null, Dictionary<int, PalSprite>? fireEffectSprites = null,
+        Dictionary<int, PalSprite>? summonSprites = null, Dictionary<int, BattleMagicVisualSpec>? magicVisuals = null)
     {
         SourceIdentity = native.SourceIdentity; Palette = palette;
         Players = Array.AsReadOnly(players);
@@ -500,6 +586,10 @@ public sealed class CheckedBattleVisualProfile
             Enumerable.Range(start, 10).Select(index => numbers.Frames.Single(frame => frame.Index == index)).ToArray());
         Teams = new ReadOnlyDictionary<int, CheckedBattleVisualTeam>(new Dictionary<int, CheckedBattleVisualTeam>(teams));
         ResourceSha256 = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(hashes, StringComparer.Ordinal));
+        EffectSprite = effectSprite;
+        FireEffectSprites = new ReadOnlyDictionary<int, PalSprite>(fireEffectSprites ?? new Dictionary<int, PalSprite>());
+        SummonSprites = new ReadOnlyDictionary<int, PalSprite>(summonSprites ?? new Dictionary<int, PalSprite>());
+        MagicVisuals = new ReadOnlyDictionary<int, BattleMagicVisualSpec>(magicVisuals ?? new Dictionary<int, BattleMagicVisualSpec>());
     }
 }
 
