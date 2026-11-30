@@ -8,15 +8,18 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Pal.Analyzers;
 
-/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274).
+/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305 retro).
 /// Enforces PAL0001 (4 directional layer invariants), PAL0002 (InternalsVisibleTo allowlist),
-/// and PAL0003 (no test-only switches/hooks in production src/).</summary>
+/// PAL0003 (no test-only switches/hooks in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
+/// and PAL0005 (no System.Diagnostics.Process in Pal.Game runtime).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
     public const string LayerViolationId = "PAL0001";
     public const string FriendAssemblyViolationId = "PAL0002";
     public const string ProductionTestHookId = "PAL0003";
+    public const string GodotRefCountedDisposeId = "PAL0004";
+    public const string RuntimeProcessForbiddenId = "PAL0005";
 
     public static readonly DiagnosticDescriptor LayerViolationRule = new(
         id: LayerViolationId,
@@ -43,8 +46,29 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor GodotRefCountedDisposeRule = new(
+        id: GodotRefCountedDisposeId,
+        title: "Do not use C# using or Dispose on Godot.RefCounted resources",
+        messageFormat: "违规事实：对 Godot RefCounted 资源类型 '{0}' 使用了 C# using 或显式 Dispose()。架构理由：Godot 4.7.2 .NET 下对 RefCounted 显式释放会与后台 GC.RunFinalizers() 产生 gchandle.is_released() 致命竞态崩溃（0xC000001D）。自修复指引：移除 using 或 .Dispose()，仅在必要时将 C# 引用置空，交由 Godot 原生引用计数自动回收。",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor RuntimeProcessForbiddenRule = new(
+        id: RuntimeProcessForbiddenId,
+        title: "External process execution is forbidden in Pal.Game runtime",
+        messageFormat: "违规事实：运行时代码 {0} 引用了进程启动类型 {1}。架构理由：三段单向管道严禁在 src/Pal.Game/Scripts/ 运行时内启动外部进程或执行离线转换。自修复指引：请将外部工具调用移至 tools/ 或 scripts/ 离线准备管线，运行时仅消费准备好的 Godot 原生资源。",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(LayerViolationRule, FriendAssemblyViolationRule, ProductionTestHookRule);
+        ImmutableArray.Create(
+            LayerViolationRule,
+            FriendAssemblyViolationRule,
+            ProductionTestHookRule,
+            GodotRefCountedDisposeRule,
+            RuntimeProcessForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -54,6 +78,9 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationAction(AnalyzeCompilationAttributes);
         context.RegisterSyntaxNodeAction(AnalyzeUsingDirective, SyntaxKind.UsingDirective);
         context.RegisterSyntaxNodeAction(AnalyzeQualifiedOrIdentifierType, SyntaxKind.IdentifierName, SyntaxKind.QualifiedName);
+        context.RegisterSyntaxNodeAction(AnalyzeUsingStatementForRefCounted, SyntaxKind.UsingStatement);
+        context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
+        context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
     }
 
@@ -130,6 +157,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         if (string.IsNullOrEmpty(callerNs)) return;
 
         SymbolInfo info = context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken);
+        CheckRuntimeProcessForbidden(context, context.Node.GetLocation(), callerNs, info.Symbol);
+
         string? targetNs = info.Symbol switch
         {
             INamedTypeSymbol t => t.ContainingNamespace?.ToDisplayString(),
@@ -143,8 +172,134 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         CheckLayerRule(context, context.Node.GetLocation(), callerNs, targetNs!);
     }
 
+    private static void CheckRuntimeProcessForbidden(
+        SyntaxNodeAnalysisContext context,
+        Location location,
+        string callerNs,
+        ISymbol? symbol)
+    {
+        if (!string.Equals(context.Compilation.AssemblyName, "Pal.Game", StringComparison.Ordinal)) return;
+        if (IsInNamespace(callerNs, "Pal.Game.Editor")) return;
+
+        INamedTypeSymbol? type = symbol switch
+        {
+            INamedTypeSymbol t => t,
+            IMethodSymbol m => m.ContainingType,
+            IPropertySymbol p => p.ContainingType,
+            IFieldSymbol f => f.ContainingType,
+            _ => null
+        };
+        if (type is null) return;
+
+        string fullName = type.ToDisplayString();
+        if (fullName is "System.Diagnostics.Process" or "System.Diagnostics.ProcessStartInfo")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                RuntimeProcessForbiddenRule,
+                location,
+                callerNs,
+                fullName));
+        }
+    }
+
+    private static void AnalyzeUsingStatementForRefCounted(SyntaxNodeAnalysisContext context)
+    {
+        var usingStmt = (UsingStatementSyntax)context.Node;
+        if (usingStmt.Declaration is not null)
+        {
+            foreach (VariableDeclaratorSyntax variable in usingStmt.Declaration.Variables)
+            {
+                if (context.SemanticModel.GetDeclaredSymbol(variable, context.CancellationToken) is ILocalSymbol local
+                    && DerivesFromGodotRefCounted(local.Type))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        GodotRefCountedDisposeRule,
+                        usingStmt.UsingKeyword.GetLocation(),
+                        local.Type.ToDisplayString()));
+                }
+            }
+        }
+        else if (usingStmt.Expression is not null)
+        {
+            ITypeSymbol? exprType = context.SemanticModel.GetTypeInfo(usingStmt.Expression, context.CancellationToken).Type;
+            if (DerivesFromGodotRefCounted(exprType))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    GodotRefCountedDisposeRule,
+                    usingStmt.UsingKeyword.GetLocation(),
+                    exprType!.ToDisplayString()));
+            }
+        }
+    }
+
+    private static void AnalyzeLocalUsingForRefCounted(SyntaxNodeAnalysisContext context)
+    {
+        var localDecl = (LocalDeclarationStatementSyntax)context.Node;
+        if (localDecl.UsingKeyword == default) return;
+
+        foreach (VariableDeclaratorSyntax variable in localDecl.Declaration.Variables)
+        {
+            if (context.SemanticModel.GetDeclaredSymbol(variable, context.CancellationToken) is ILocalSymbol local
+                && DerivesFromGodotRefCounted(local.Type))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    GodotRefCountedDisposeRule,
+                    localDecl.UsingKeyword.GetLocation(),
+                    local.Type.ToDisplayString()));
+            }
+        }
+    }
+
+    private static void AnalyzeDisposeInvocationForRefCounted(SyntaxNodeAnalysisContext context)
+    {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        if (invocation.ArgumentList.Arguments.Count != 0) return;
+
+        string? invokedName = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax mb => mb.Name.Identifier.ValueText,
+            IdentifierNameSyntax id => id.Identifier.ValueText,
+            _ => null
+        };
+        if (!string.Equals(invokedName, "Dispose", StringComparison.Ordinal)) return;
+
+        ITypeSymbol? receiverType = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax ma => context.SemanticModel.GetTypeInfo(ma.Expression, context.CancellationToken).Type,
+            MemberBindingExpressionSyntax when invocation.Parent is ConditionalAccessExpressionSyntax ca
+                => context.SemanticModel.GetTypeInfo(ca.Expression, context.CancellationToken).Type,
+            _ => null
+        };
+        if (receiverType is null)
+        {
+            SymbolInfo sym = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken);
+            if (sym.Symbol is IMethodSymbol method)
+                receiverType = method.ReceiverType ?? method.ContainingType;
+        }
+
+        if (DerivesFromGodotRefCounted(receiverType))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                GodotRefCountedDisposeRule,
+                invocation.GetLocation(),
+                receiverType!.ToDisplayString()));
+        }
+    }
+
+    private static bool DerivesFromGodotRefCounted(ITypeSymbol? type)
+    {
+        for (ITypeSymbol? cur = type; cur is not null; cur = cur.BaseType)
+        {
+            if (string.Equals(cur.ToDisplayString(), "Godot.RefCounted", StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
     private static void CheckLayerRule(SyntaxNodeAnalysisContext context, Location location, string callerNs, string targetNs)
     {
+        if (context.Compilation.AssemblyName is not ("Pal.Core" or "Pal.Game")) return;
         if (string.Equals(callerNs, targetNs, StringComparison.Ordinal)) return;
 
         // Rule 1: Formal domains must not depend on Pal.Core.Legacy

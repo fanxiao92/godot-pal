@@ -200,7 +200,7 @@ public class SyntheticFirstBattleClosureTests
             echoInvariant = CaptureStableBusinessState(); // arm before actual engine dispatch
             try
             {
-                using var input = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true, Echo = true };
+                var input = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true, Echo = true };
                 scene.PushViewportInput(input);
                 await scene.WaitFor(() => echoObserved, "first Main completion after Enter echo");
                 if (observationError is not null) throw observationError;
@@ -1060,7 +1060,7 @@ public class SyntheticFirstBattleClosureTests
     private static void AssertNativeRandomFork()
     {
         const ulong seed = 928451;
-        using var native = new RandomNumberGenerator { Seed = seed };
+        var native = new RandomNumberGenerator { Seed = seed };
         using var source = new Pal.Game.Battle.GodotBattleRandom(seed);
         for (int i = 0; i < 7; i++)
         {
@@ -1072,7 +1072,7 @@ public class SyntheticFirstBattleClosureTests
         using var second = source.Fork();
         try
         {
-            using var expected = new RandomNumberGenerator { Seed = native.Seed, State = native.State };
+            var expected = new RandomNumberGenerator { Seed = native.Seed, State = native.State };
             for (int i = 0; i < 12; i++)
             {
                 AssertThat(first.NextInclusive(-100, 100)).IsEqual(expected.RandiRange(-100, 100));

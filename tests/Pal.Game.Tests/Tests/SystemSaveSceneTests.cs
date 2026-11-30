@@ -95,11 +95,13 @@ public class SystemSaveSceneTests
             string slotPath = storage.SlotPath(2);
             AssertThat(slotPath.EndsWith("/slot2.json")).IsTrue();
             byte[] bytes;
-            using (var file = FileAccess.Open(slotPath, FileAccess.ModeFlags.Read))
+            var file = FileAccess.Open(slotPath, FileAccess.ModeFlags.Read);
+            try
             {
                 AssertThat(file).IsNotNull();
                 bytes = file!.GetBuffer(checked((long)file.GetLength()));
             }
+            finally { file?.Close(); }
             var save = PlayerSaveJson.Decode(bytes, identity);
             AssertThat(save.FormatVersion).IsEqual(PlayerSaveContract.CurrentVersion);
             AssertThat(save.SaveSlot).IsEqual(2);
@@ -184,19 +186,23 @@ public class SystemSaveSceneTests
             AssertThat(faulted.WriteSlot(3, bytes).Published).IsTrue();
             byte[] replacement = [1, 2, 3];
 
-            using (var blocker = FileAccess.Open(occupiedRoot, FileAccess.ModeFlags.Write))
+            var blocker = FileAccess.Open(occupiedRoot, FileAccess.ModeFlags.Write);
+            try
             {
                 blocker!.StoreBuffer(replacement);
             }
+            finally { blocker?.Close(); }
             var namespaceBlocked = new PlayerSaveStorage(occupiedRoot);
             var namespaceFailed = namespaceBlocked.WriteSlot(1, bytes);
             AssertThat(namespaceFailed.Published).IsFalse();
             AssertThat(namespaceFailed.Reason).IsEqual("namespace-create");
-            using (var blockerCheck = FileAccess.Open(occupiedRoot, FileAccess.ModeFlags.Read))
+            var blockerCheck = FileAccess.Open(occupiedRoot, FileAccess.ModeFlags.Read);
+            try
             {
                 AssertThat(Enumerable.SequenceEqual(
                     blockerCheck!.GetBuffer(checked((long)blockerCheck.GetLength())), replacement)).IsTrue();
             }
+            finally { blockerCheck?.Close(); }
 
             AssertThat(DirAccess.MakeDirRecursiveAbsolute(faulted.Root + "/slot3.json.tmp") == Error.Ok).IsTrue();
             var failed = faulted.WriteSlot(3, replacement);
@@ -248,7 +254,7 @@ public class SystemSaveSceneTests
 
     private static void RemoveDirectoryRecursive(string directory)
     {
-        using var dir = DirAccess.Open(directory);
+        var dir = DirAccess.Open(directory);
         if (dir is null) return;
         dir.ListDirBegin();
         string entry = dir.GetNext();

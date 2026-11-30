@@ -104,7 +104,7 @@ public class TriggerDialogueFixtureTests
     public async Task Basic_required_portrait_uses_native_file_identity_and_transactional_staging(string fault)
     {
         using var files = new SyntheticFiles();
-        using var scene = Scene();
+        var scene = Scene();
         switch (fault)
         {
             case "missing-file": File.Delete(files.PathFor("Portrait-059.tres")); break;
@@ -272,7 +272,7 @@ public class TriggerDialogueFixtureTests
         using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
         var display = (PalDialogueDisplay)runner.Scene()!;
         var trigger = new PalTriggerDialogue(); display.AddChild(trigger);
-        using var scene = Scene();
+        var scene = Scene();
         trigger.Initialize(display, files.Root + "/index.json", files.Root, Palette(), scene);
         InvalidDataException? failure = null;
         try { trigger.Start("scene-004", "npc", 60); }
@@ -300,7 +300,7 @@ public class TriggerDialogueFixtureTests
         using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
         var display = (PalDialogueDisplay)runner.Scene()!;
         var trigger = new PalTriggerDialogue(); display.AddChild(trigger);
-        using var scene = Scene();
+        var scene = Scene();
         trigger.Initialize(display, files.Root + "/index.json", files.Root, Palette(), scene);
         trigger.Start("scene-004", "npc", 60);
         AssertThat(display.Session is not null).IsTrue();
@@ -425,7 +425,7 @@ public class TriggerDialogueFixtureTests
     public void Missing_invalid_and_unsupported_resources_reject_without_display(string fault, string diagnostic)
     {
         using var files = new SyntheticFiles();
-        using var scene = Scene();
+        var scene = Scene();
         string language = "zh-Hans";
         switch (fault)
         {
@@ -466,7 +466,7 @@ public class TriggerDialogueFixtureTests
         using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
         var display = (PalDialogueDisplay)runner.Scene()!;
         var trigger = new PalTriggerDialogue(); display.AddChild(trigger);
-        using var scene = Scene();
+        var scene = Scene();
         InvalidDataException? failure = null;
         try { trigger.Initialize(display, files.Root + "/index.json", files.Root, Palette(), scene); }
         catch (InvalidDataException error) { failure = error; }

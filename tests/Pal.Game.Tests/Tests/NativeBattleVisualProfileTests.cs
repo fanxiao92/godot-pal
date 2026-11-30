@@ -739,7 +739,7 @@ public class NativeBattleVisualProfileTests
             AssertThat(ResourceSaver.Save(new Resource(), unused)).IsEqual(Error.Ok);
             hashes.Add(unused, Godot.FileAccess.GetSha256(unused)); Reject("manifest"); hashes.Remove(unused);
             // These are ordinary native textures, not an invented PNG/import/cache certificate.
-            using var image = Image.CreateEmpty(11, 19, false, Image.Format.Rgba8);
+            var image = Image.CreateEmpty(11, 19, false, Image.Format.Rgba8);
             image.Fill(Colors.Magenta);
             string firstUri = root + "/FirstTexture.tres", secondUri = root + "/SecondTexture.tres";
             AssertThat(ResourceSaver.Save(ImageTexture.CreateFromImage(image), firstUri)).IsEqual(Error.Ok);
@@ -767,7 +767,7 @@ public class NativeBattleVisualProfileTests
             Reject("native type"); // Same URI and dimensions, independently expected AtlasTexture type.
             expected.Frames[0].Texture = ImageTexture.CreateFromImage(image);
             Reject("Texture", "user://intentionally-invalid.tres"); // Invalid expected path wins before target I/O.
-            using var small = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
+            var small = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
             string smallUri = root + "/Small.tres";
             AssertThat(ResourceSaver.Save(ImageTexture.CreateFromImage(small), smallUri)).IsEqual(Error.Ok);
             expected.Frames[0].Texture = ResourceLoader.Load<Texture2D>(smallUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
@@ -850,7 +850,7 @@ public class NativeBattleVisualProfileTests
             }
             // Actual PNG bytes without a prepared remap must fail before the loader/importer can run.
             string png = root + "/Unprepared.png";
-            using var image = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
+            var image = Image.CreateEmpty(2, 1, false, Image.Format.Rgba8);
             image.Fill(Colors.Magenta);
             AssertThat(image.SavePng(ProjectSettings.GlobalizePath(png))).IsEqual(Error.Ok);
             AssertThat(Godot.FileAccess.FileExists(png + ".import")).IsFalse();

@@ -400,7 +400,7 @@ public class NativeBattleContentTests
     [TestCase]
     public void ProjectionFieldsWithoutPresenceRejectThroughLegacyCreateCore()
     {
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         native.ProjectionReceiptSha256 = new string('a', 64);
         InvalidDataException? error = null;
         try { NativeBattleContent.CreateCore(native, "projection-presence.tres"); }
@@ -419,7 +419,7 @@ public class NativeBattleContentTests
         var source = ProjectionSource(inputs, roles, teams, slots);
         inputs[0] = new("wrong", "", 0); roles[0] = 2; teams[0] = 2;
         slots[0] = new(2, 0, 0, "wrong");
-        using var native = NativeBattleContent.Write(ProjectionContent(), source);
+        var native = NativeBattleContent.Write(ProjectionContent(), source);
         var checkedContent = NativeBattleContent.CreateChecked(native, "projection-valid.tres");
         AssertProjection(checkedContent);
         string root = "res://Tests/RuntimeBattleContent/" + Guid.NewGuid().ToString("N");
@@ -455,7 +455,7 @@ public class NativeBattleContentTests
             new string('0', 64), 1, new string('f', 64), 1, ProjectionInputs(), [roleId], [0], [
             new(0, 0, 65535, "skip-FFFF"), new(0, 1, 1, "loaded", 0, 0, 1),
             new(0, 2, 65535, "skip-FFFF"), new(0, 3, 65535, "skip-FFFF"), new(0, 4, 65535, "skip-FFFF")]);
-        using var native = NativeBattleContent.Write(content, source);
+        var native = NativeBattleContent.Write(content, source);
         var result = NativeBattleContent.CreateChecked(native);
         AssertThat(result.ProjectedSource!.RoleIds.ToArray()).IsEqual(new[] { roleId });
         AssertThat(result.Content.Players.Count).IsEqual(1);
@@ -465,10 +465,10 @@ public class NativeBattleContentTests
     [TestCase]
     public void ProjectionAbsentStaysNullAcrossOldAndCheckedSaveLoad()
     {
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         AssertThat(NativeBattleContent.CreateChecked(native).ProjectedSource is null).IsTrue();
         AssertThat(NativeBattleContent.CreateCore(native).Player.RoleId).IsEqual(1);
-        using var explicitNull = NativeBattleContent.Write(Data(), null);
+        var explicitNull = NativeBattleContent.Write(Data(), null);
         AssertThat(explicitNull.ProjectionFormatVersion).IsEqual(-1);
         AssertThat(explicitNull.ProjectionReceiptByteLength).IsEqual(-1L);
         AssertThat(explicitNull.ProjectionNumericByteLength).IsEqual(-1L);
@@ -501,7 +501,7 @@ public class NativeBattleContentTests
     [TestCase("null-string")]
     public void ProjectionAbsentRejectsEveryNonDefaultField(string field)
     {
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         switch (field)
         {
             case "version": native.ProjectionFormatVersion = 0; break;
@@ -601,7 +601,7 @@ public class NativeBattleContentTests
     [TestCase("native-enemy-hook", "battleEndScript")]
     public void ProjectionSelectedRejectsMalformedMetadataOrPhysicalCapabilityThroughBothReads(string defect, string cause)
     {
-        using var native = NativeBattleContent.Write(ProjectionContent(), ProjectionSource());
+        var native = NativeBattleContent.Write(ProjectionContent(), ProjectionSource());
         switch (defect)
         {
             case "half-declared": native.ProjectionFormatVersion = -1; break;
@@ -732,7 +732,7 @@ public class NativeBattleContentTests
         var content = new TriggerBattleContent([data.InitialRole], [data.Player],
             new Dictionary<int, ClassicBattleGrowthData> { [data.Player.RoleId] = data.Growth },
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = enemies });
-        using var native = NativeBattleContent.Write(content);
+        var native = NativeBattleContent.Write(content);
         var checkedResult = NativeBattleContent.CreateChecked(native, "five-slot-native.tres");
         AssertThat(checkedResult.ProjectedSource is null).IsTrue();
         AssertThat(checkedResult.Content.EnemyTeams[18].Select(enemy => enemy.Id).ToArray()).IsEqual(new[] { 7, 7, 7, 7, 7 });
@@ -788,7 +788,7 @@ public class NativeBattleContentTests
     {
         // #141 (T13c): empty-0 receipt rows ride the native seven-word transport and bind the
         // numeric mixed runtime slots in order; loaded battle ids stay runtime slot + 1 (#210/#140).
-        using var native = NativeBattleContent.Write(MixedEmptyContent(), MixedEmptySource());
+        var native = NativeBattleContent.Write(MixedEmptyContent(), MixedEmptySource());
         var checkedResult = NativeBattleContent.CreateChecked(native, "empty-zero-projection.tres");
         var slots = checkedResult.ProjectedSource!.EnemySlots;
         AssertThat(string.Join("|", slots.Select(x => $"{x.TeamId},{x.SourceSlot},{x.ObjectId},{x.Disposition},{x.EnemyId},{x.CompactSlot},{x.BattleId}")))
@@ -819,7 +819,7 @@ public class NativeBattleContentTests
     {
         // #141: the two empty kinds never merge or swap slots: structural row spelling and the
         // per-slot numeric binding are both rejected with the EnemySlots diagnostics.
-        using var native = NativeBattleContent.Write(MixedEmptyContent(), MixedEmptySource());
+        var native = NativeBattleContent.Write(MixedEmptyContent(), MixedEmptySource());
         switch (defect)
         {
             case "row-loaded-where-empty":
@@ -877,7 +877,7 @@ public class NativeBattleContentTests
                 [0] = enemies.Select(enemy => enemy with { }).ToArray() });
         BattleProjectionEnemySlot[] Slots(int teamId) => Enumerable.Range(0, 5)
             .Select(slot => new BattleProjectionEnemySlot(teamId, slot, 97, "loaded", 0, slot, slot + 1)).ToArray();
-        using var native = NativeBattleContent.Write(content,
+        var native = NativeBattleContent.Write(content,
             ProjectionSource(ProjectionInputs(), [4, 0], [65535, 0], [.. Slots(65535), .. Slots(0)]));
         var checkedResult = NativeBattleContent.CreateChecked(native, "five-slot-projection.tres");
         var source = checkedResult.ProjectedSource!;
@@ -891,7 +891,7 @@ public class NativeBattleContentTests
     [TestCase]
     public void ProjectionBadSavedResourceCannotBypassLegacyLoad()
     {
-        using var native = NativeBattleContent.Write(ProjectionContent(), ProjectionSource());
+        var native = NativeBattleContent.Write(ProjectionContent(), ProjectionSource());
         native.ProjectionNumericByteLength = 0;
         string root = "res://Tests/RuntimeBattleContent/" + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
@@ -1134,7 +1134,7 @@ public class NativeBattleContentTests
     [TestCase]
     public void NameObjectNativeCanonicalValueRejects()
     {
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         AssertThat(native.Players[0].HasNameObjectId).IsFalse();
         AssertThat(native.Players[0].NameObjectId).IsEqual(0);
         native.Players[0].NameObjectId = 7;
@@ -1145,7 +1145,7 @@ public class NativeBattleContentTests
     [TestCase(65536)]
     public void NameObjectNativeWordValueRejects(int value)
     {
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         native.Players[0].HasNameObjectId = true;
         native.Players[0].NameObjectId = value;
         AssertNameNativeRejection(native, "players[0].nameObjectId", "0..65535");
@@ -1160,7 +1160,7 @@ public class NativeBattleContentTests
             [initial.Player with { RoleId = 4 }, initial.Player],
             new Dictionary<int, ClassicBattleGrowthData> { [4] = initial.Growth, [1] = initial.Growth },
             initial.EnemyTeams);
-        using var native = NativeBattleContent.Write(content);
+        var native = NativeBattleContent.Write(content);
         native.Players[mappedIndex].HasNameObjectId = true;
         native.Players[mappedIndex].NameObjectId = 37;
         AssertNameNativeRejection(native, "players", "nameObjectId", "declared together");
@@ -1177,7 +1177,7 @@ public class NativeBattleContentTests
             [initial.Player with { RoleId = 4 }, initial.Player],
             new Dictionary<int, ClassicBattleGrowthData> { [4] = initial.Growth, [1] = initial.Growth },
             initial.EnemyTeams);
-        using var native = NativeBattleContent.Write(content);
+        var native = NativeBattleContent.Write(content);
         foreach (var player in native.Players)
         {
             player.HasNameObjectId = true;
@@ -1194,7 +1194,7 @@ public class NativeBattleContentTests
     public void LegacyNativePlayerWithoutNameExportsRemainsUnmapped()
     {
         // Write a legacy valid source first: the A guard must not prevent constructing this fixture.
-        using var native = NativeBattleContent.Write(Data());
+        var native = NativeBattleContent.Write(Data());
         native.Players[0].HasNameObjectId = true;
         native.Players[0].NameObjectId = 37;
         native.Players[0].DyingScript = 123;
@@ -1586,7 +1586,7 @@ public class NativeBattleContentTests
     private static void AssertNameNativeRoundtrip(TriggerBattleContent content, int first, int second)
     {
         ModernBattleContent.Validate(content);
-        using var native = NativeBattleContent.Write(content);
+        var native = NativeBattleContent.Write(content);
         AssertThat(native.Players.All(player => player.HasNameObjectId)).IsTrue();
         AssertThat(native.Players.Select(player => player.NameObjectId).ToArray()).IsEqual(new[] { first, second });
         AssertThat(native.Players.Select(player => player.DyingScript).ToArray()).IsEqual(new[] { 123, 123 });

@@ -263,7 +263,7 @@ public class NpcInteractionHostTests
         profile.SetPalette(fixture.Scene, palette);
         foreach (var command in profile.Plan.Commands)
         {
-            using var image = profile.TextureFor(command).GetImage();
+            var image = profile.TextureFor(command).GetImage();
             AssertThat(image.GetPixel(0, 0)).IsEqual(Colors.Red);
             AssertThat(image.GetPixel(1, 0)).IsEqual(Colors.Green);
             AssertThat(image.GetPixel(2, 0).A).IsEqual(0f);
@@ -272,7 +272,7 @@ public class NpcInteractionHostTests
         profile.SetPalette(fixture.Scene, palette);
         foreach (var command in profile.Plan.Commands)
         {
-            using var image = profile.TextureFor(command).GetImage();
+            var image = profile.TextureFor(command).GetImage();
             AssertThat(image.GetPixel(0, 0)).IsEqual(Colors.Blue);
         }
     }

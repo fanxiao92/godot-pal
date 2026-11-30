@@ -16,7 +16,7 @@ internal sealed class ExplorationFixture : IDisposable
         sprite.Frames.Clear();
         for (int i = 0; i < sprite.FrameCount; i++)
         {
-            using var image = Image.CreateEmpty(11 + i, 19 + i, false, Image.Format.Rgba8);
+            var image = Image.CreateEmpty(11 + i, 19 + i, false, Image.Format.Rgba8);
             image.Fill(i % 3 == 0 ? Colors.Magenta : i % 3 == 1 ? Colors.Cyan : Colors.Yellow);
             sprite.Frames.Add(new PalFrame { Index = i, Width = 11 + i, Height = 19 + i,
                 Texture = ImageTexture.CreateFromImage(image) });
@@ -44,7 +44,7 @@ internal sealed class ExplorationFixture : IDisposable
     private static PalFrame Frame(int index, int width, int height, Color color,
         bool cover = false, bool top = false, bool leader = false)
     {
-        using var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(color);
         if (cover)
             for (int y = 10; y < 16; y++) for (int x = 13; x < 18; x++) image.SetPixel(x, y, Colors.Transparent);

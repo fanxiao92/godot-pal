@@ -2240,8 +2240,10 @@ public class StoryRoundtripSceneTests
                 {
                     failures++;
                     // Snapshot at the production failure boundary, before test cleanup.
+                    // ImageTexture is Godot.RefCounted (PAL0004 forbids C# Dispose), so once PalStoryBattleView drops its
+                    // references only this test's `captured` list may hold a reference (refcount <= 1).
                     releasedAtFailure = captured.Select(item => !GodotObject.IsInstanceValid(item.Texture)
-                        && GodotObject.InstanceFromId(item.Id) is null).ToArray();
+                        || item.Texture.GetReferenceCount() <= 1).ToArray();
                     referencesAtFailure = partial!.TextureReferenceCount;
                     failedViewValid = GodotObject.IsInstanceValid(partial);
                     partialChildrenAtFailure = main.GetChildren().OfType<PalStoryBattleView>().Count();
@@ -2288,7 +2290,8 @@ public class StoryRoundtripSceneTests
             // A genuine RED must not leave task-owned ObjectDB entries in the shared host.
             int rescued = 0;
             foreach (var item in captured)
-                if (GodotObject.IsInstanceValid(item.Texture)) { item.Texture.Dispose(); rescued++; }
+                if (GodotObject.IsInstanceValid(item.Texture)) rescued++;
+            captured.Clear();
             if (partial is not null && GodotObject.IsInstanceValid(partial)) partial.Free();
             GD.Print($"PAL_136_PARTIAL_RESCUE:{rescued}");
         }
@@ -2335,7 +2338,7 @@ public class StoryRoundtripSceneTests
         AssertThat(GodotObject.IsInstanceValid(healthyMain)).IsFalse();
         AssertThat(healthyTextures.Count > captured.Count).IsTrue();
         AssertThat(healthyTextures.All(t => !GodotObject.IsInstanceValid(t.Texture)
-            && GodotObject.InstanceFromId(t.Id) is null)).IsTrue();
+            || t.Texture.GetReferenceCount() <= 1)).IsTrue();
         AssertThat(fixture.Snapshot().SequenceEqual(before)).IsTrue();
         GD.Print($"PAL_136_HEALTHY_RELEASED:{healthyTextures.Count}; source/output hashes unchanged");
     }
@@ -2787,7 +2790,7 @@ public class StoryRoundtripSceneTests
     [TestCase]
     public void NativeWordsRemainOptionalAndCopyWordZeroBlankDataWithoutSharingMutableStorage()
     {
-        using var language = new Pal.Game.Resources.PalDialogueLanguage();
+        var language = new Pal.Game.Resources.PalDialogueLanguage();
         AssertThat(language.ToCorePackage().Language).IsEqual("zh-Hans");
         AssertThat(language.CopyWords().Count).IsEqual(0);
         language.Words[0] = "";

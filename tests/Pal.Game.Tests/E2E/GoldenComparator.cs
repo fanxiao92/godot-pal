@@ -122,40 +122,37 @@ public static class GoldenComparator
         }
 
         string goldenSha = Sha256File(goldenPath);
-        using var golden = new Image();
+        var golden = new Image();
         if (golden.Load(goldenPath) != Error.Ok)
             throw new IOException($"Failed to load golden image: {goldenPath}");
 
         var (diffPercent, diffImage) = ComputeDiff(actual, golden);
-        using (diffImage)
+        bool passed = diffPercent <= tolerancePercent;
+        string? diffRelPath = null;
+        if (!passed)
         {
-            bool passed = diffPercent <= tolerancePercent;
-            string? diffRelPath = null;
-            if (!passed)
-            {
-                string diffDir = Path.Combine(artifactsDir, "diffs", scenarioName);
-                Directory.CreateDirectory(diffDir);
-                string diffFullPath = Path.Combine(diffDir, frameName + "-diff.png");
-                if (diffImage.SavePng(diffFullPath) != Error.Ok)
-                    throw new IOException($"Failed to save diff image: {diffFullPath}");
-                diffRelPath = Path.GetRelativePath(artifactsDir, diffFullPath).Replace('\\', '/');
-            }
-
-            return new FrameComparisonResult
-            {
-                FrameName = frameName,
-                Status = passed ? "passed" : "failed",
-                Error = passed ? null : $"Golden diff {diffPercent:0.###}% exceeds tolerance {tolerancePercent:0.###}%.",
-                ActualPath = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/'),
-                ActualSha256 = actualSha,
-                GoldenSha256 = goldenSha,
-                DiffPath = diffRelPath,
-                DiffPercent = Math.Round(diffPercent, 4),
-                TolerancePercent = tolerancePercent,
-                Width = actual.GetWidth(),
-                Height = actual.GetHeight()
-            };
+            string diffDir = Path.Combine(artifactsDir, "diffs", scenarioName);
+            Directory.CreateDirectory(diffDir);
+            string diffFullPath = Path.Combine(diffDir, frameName + "-diff.png");
+            if (diffImage.SavePng(diffFullPath) != Error.Ok)
+                throw new IOException($"Failed to save diff image: {diffFullPath}");
+            diffRelPath = Path.GetRelativePath(artifactsDir, diffFullPath).Replace('\\', '/');
         }
+
+        return new FrameComparisonResult
+        {
+            FrameName = frameName,
+            Status = passed ? "passed" : "failed",
+            Error = passed ? null : $"Golden diff {diffPercent:0.###}% exceeds tolerance {tolerancePercent:0.###}%.",
+            ActualPath = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/'),
+            ActualSha256 = actualSha,
+            GoldenSha256 = goldenSha,
+            DiffPath = diffRelPath,
+            DiffPercent = Math.Round(diffPercent, 4),
+            TolerancePercent = tolerancePercent,
+            Width = actual.GetWidth(),
+            Height = actual.GetHeight()
+        };
     }
 
     public static (double DiffPercent, Image DiffImage) ComputeDiff(Image actual, Image golden)
@@ -211,11 +208,11 @@ public static class GoldenComparator
         int sheetW = cols * cellW + (cols + 1) * pad;
         int sheetH = rows * cellH + (rows + 1) * pad;
 
-        using var sheet = Image.CreateEmpty(sheetW, sheetH, false, Image.Format.Rgba8);
+        var sheet = Image.CreateEmpty(sheetW, sheetH, false, Image.Format.Rgba8);
         sheet.Fill(new Color(0.12f, 0.12f, 0.14f, 1f));
         for (int i = 0; i < pngs.Count; i++)
         {
-            using var tile = new Image();
+            var tile = new Image();
             if (tile.Load(pngs[i]) != Error.Ok) continue;
             int col = i % cols;
             int row = i / cols;

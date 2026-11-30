@@ -123,7 +123,7 @@ public partial class PrepareScene : Node
         });
         Save(data, "Scenes/Scene.tres");
         using var root = new PalMapScene { Name = "MapScene", Data = data };
-        using var packed = new PackedScene();
+        var packed = new PackedScene();
         Require(packed.Pack(root) == Error.Ok, "could not pack native map scene");
         Save(packed, "Scenes/Scene.tscn");
     }

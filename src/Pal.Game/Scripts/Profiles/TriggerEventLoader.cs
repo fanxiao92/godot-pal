@@ -58,9 +58,11 @@ public static class TriggerEventLoader
     private static string ReadUtf8(string path)
     {
         if (!Godot.FileAccess.FileExists(path)) throw new InvalidDataException($"Missing modern event file: {path}");
-        using var file = Godot.FileAccess.Open(path, Godot.FileAccess.ModeFlags.Read)
+        var file = Godot.FileAccess.Open(path, Godot.FileAccess.ModeFlags.Read)
             ?? throw new InvalidDataException($"Cannot read modern event file {path}: {Godot.FileAccess.GetOpenError()}");
-        byte[] bytes = file.GetBuffer((long)file.GetLength());
+        byte[] bytes;
+        try { bytes = file.GetBuffer((long)file.GetLength()); }
+        finally { file.Close(); }
         try { return new UTF8Encoding(false, true).GetString(bytes); }
         catch (DecoderFallbackException error) { throw new InvalidDataException($"{path}: invalid UTF-8.", error); }
     }

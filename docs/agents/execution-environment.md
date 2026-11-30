@@ -11,7 +11,7 @@
 - 优先直接调用已有入口，参数按实际白名单传递。步骤多或采证不是新增通用 wrapper 的理由；LRA 仅使用所提供的受限工具，原生命令由 host 的 `io.ts` 以 `shell:false`、独立 argv 执行，文本按 UTF-8 读取，检查双流保留原件。
 - Windows PowerShell 脚本优先 `pwsh -NoProfile -NonInteractive -File <script> <args>`。含空格路径、Unicode 与每个参数保持独立，不跨 Bash/PowerShell/Python 多层拼接长脚本。普通文档直接 write，已有文件用精确 edit 保全原内容。
 - 确需批量校验/结构化转换时，先写局部临时脚本再执行；不用 heredoc/stdin 喂解释器，不为展示原生日志引入 Python 或强制 Python 依赖。
-- PowerShell 数组 JSON 用 `ConvertTo-Json -InputObject $rows`，确保零/一/多项均为数组。Godot 进程检查复用 LRA `engine-processes.ps1`（仅 PID/Name、显式 UTF-8）；仅在本次引擎授权与适用守卫流程中调用，不以环境采集为由探测或启动引擎。
+- PowerShell 数组 JSON 用 `ConvertTo-Json -InputObject $rows`，确保零/一/多项均为数组。Godot 进程检查复用 LRA [engine-processes.ps1](../../tools/long-running-agent/engine-processes.ps1)（仅 PID/Name、显式 UTF-8）；仅在本次引擎授权与适用守卫流程中调用，不以环境采集为由探测或启动引擎。
 - Unicode 输出直接保存原件；控制台显示编码问题与被测命令失败分开报告。采证只列所需字段，不转储环境变量、凭据、私人全局上下文或全机进程详情。
 - 回合经济：互相独立的读/搜索在一回合内并行批调用；同一文件多个不相邻区块合并为一次 edit；先批读定位、再批编辑，减少串行往返。验证命令按声明逐条执行，不合并语义。
 

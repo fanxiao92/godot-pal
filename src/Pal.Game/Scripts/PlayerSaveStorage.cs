@@ -73,11 +73,10 @@ public sealed class PlayerSaveStorage
         string temp = target + ".tmp";
         string backup = target + ".bak";
         if (!MakeRoot()) return new(false, "namespace-create");
-        using (var writer = FileAccess.Open(temp, FileAccess.ModeFlags.Write))
-        {
-            if (writer is null) return new(false, "temp-open");
-            writer.StoreBuffer(bytes);
-        } // FileAccess flushes and closes on dispose; the read-back below is the verification.
+        var writer = FileAccess.Open(temp, FileAccess.ModeFlags.Write);
+        if (writer is null) return new(false, "temp-open");
+        try { writer.StoreBuffer(bytes); }
+        finally { writer.Close(); } // FileAccess flushes and closes deterministically without RefCounted Dispose.
         byte[]? written = ReadAll(temp);
         if (written is null) { TryRemoveOwnFile(temp); return new(false, "temp-readback"); }
         if (!written.AsSpan().SequenceEqual(bytes)) { TryRemoveOwnFile(temp); return new(false, "temp-mismatch"); }
@@ -129,13 +128,17 @@ public sealed class PlayerSaveStorage
     private static byte[]? ReadAll(string path)
     {
         if (!FileAccess.FileExists(path)) return null;
-        using var file = FileAccess.Open(path, FileAccess.ModeFlags.Read);
+        var file = FileAccess.Open(path, FileAccess.ModeFlags.Read);
         if (file is null) return null;
-        ulong length = file.GetLength();
-        if (length > (ulong)PlayerSaveContract.MaxFileBytes)
-            throw new InvalidDataException(
-                $"{path}: the slot file is {length} bytes, over the frozen {PlayerSaveContract.MaxFileBytes}-byte pre-decode cap; rejected before reading.");
-        return length == 0 ? [] : file.GetBuffer(checked((long)length));
+        try
+        {
+            ulong length = file.GetLength();
+            if (length > (ulong)PlayerSaveContract.MaxFileBytes)
+                throw new InvalidDataException(
+                    $"{path}: the slot file is {length} bytes, over the frozen {PlayerSaveContract.MaxFileBytes}-byte pre-decode cap; rejected before reading.");
+            return length == 0 ? [] : file.GetBuffer(checked((long)length));
+        }
+        finally { file.Close(); }
     }
 
     /// <summary>Removes one of this adapter's own artifacts. A foreign blocker at that path

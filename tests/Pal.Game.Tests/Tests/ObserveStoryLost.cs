@@ -68,10 +68,10 @@ public partial class ObserveStoryLost : Node
 
     private static void Tap(Key key)
     {
-        using var press = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true };
+        var press = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = true };
         Input.ParseInputEvent(press);
         Input.FlushBufferedEvents();
-        using var release = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = false };
+        var release = new InputEventKey { Keycode = key, PhysicalKeycode = key, Pressed = false };
         Input.ParseInputEvent(release);
         Input.FlushBufferedEvents();
     }

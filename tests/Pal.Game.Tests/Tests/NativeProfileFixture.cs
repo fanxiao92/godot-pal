@@ -28,7 +28,7 @@ internal sealed class NativeProfileFixture : IDisposable
             { ["name"] = "data.mkf", ["sha256"] = new string('b', 64), ["length"] = 900 });
         var sprite = new PalSprite { SpriteId = 17, FrameCount = 1, DecodedByteLength = 100,
             Source = new Godot.Collections.Dictionary { ["archive"] = "mgo.mkf", ["chunk"] = 17 } };
-        using var image = Image.CreateEmpty(11, 19, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(11, 19, false, Image.Format.Rgba8);
         image.Fill(Colors.Magenta);
         sprite.Frames.Add(new PalFrame { Index = 0, Width = 11, Height = 19,
             Texture = ImageTexture.CreateFromImage(image) });

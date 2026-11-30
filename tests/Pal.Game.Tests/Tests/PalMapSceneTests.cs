@@ -71,8 +71,8 @@ public class PalMapSceneTests
     public void UpdateRequiresInitializationAndInitializationCannotBeRepeated()
     {
         var scene = new PalMapScene();
-        using var image = Image.CreateEmpty(3, 5, false, Image.Format.Rgba8);
-        using var texture = ImageTexture.CreateFromImage(image);
+        var image = Image.CreateEmpty(3, 5, false, Image.Format.Rgba8);
+        var texture = ImageTexture.CreateFromImage(image);
         var plan = new StaticScenePlan(0, 0, 0, 0, []);
         try
         {
@@ -95,8 +95,8 @@ public class PalMapSceneTests
     public void UpdateResolvesAllNativeTexturesAndPropagatesFailureBeforeAcceptingAnotherPlan(string failure)
     {
         var scene = new PalMapScene();
-        using var image = Image.CreateEmpty(3, 5, false, Image.Format.Rgba8);
-        using var texture = ImageTexture.CreateFromImage(image);
+        var image = Image.CreateEmpty(3, 5, false, Image.Format.Rgba8);
+        var texture = ImageTexture.CreateFromImage(image);
         var initial = new StaticScenePlan(0, 0, 0, 0,
             [new(SceneDrawSource.Leader, 17, 0, 5, 7, 0, 0)]);
         var next = initial with { Commands = [new(SceneDrawSource.Leader, 17, 0, 11, 13, 0, 0),

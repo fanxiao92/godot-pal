@@ -13,7 +13,7 @@ internal static class SceneRunnerInput
             else runner.SimulateKeyRelease(key);
             return;
         }
-        using var input = new InputEventKey { Keycode = key, Pressed = pressed, Echo = echo, Location = location };
+        var input = new InputEventKey { Keycode = key, Pressed = pressed, Echo = echo, Location = location };
         runner.Scene()?.GetViewport().PushInput(input);
     }
 }

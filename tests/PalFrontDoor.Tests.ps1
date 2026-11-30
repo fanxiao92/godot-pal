@@ -468,6 +468,21 @@ try {
     Assert-True ($archRes.Stdout -match 'PASS check-arch') "check-arch stdout must report PASS; got: $($archRes.Stdout)"
     Pass 'test check-arch runs syntax, boundary, hygiene, map, ledger, and guardrail build end-to-end'
 
+    # Case 26: every scripts/Prepare-*.ps1 (except optional Prepare-CutsceneVideos.ps1) is registered in pal.ps1 assets prepare
+    $palText = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+    $excludedPrepareScripts = @('Prepare-CutsceneVideos.ps1')
+    $prepareScripts = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -Filter 'Prepare-*.ps1' | Select-Object -ExpandProperty Name)
+    Assert-True ($prepareScripts.Count -gt 0) 'scripts/Prepare-*.ps1 must exist'
+    $missingFromPal = @()
+    foreach ($psName in $prepareScripts) {
+        if ($psName -in $excludedPrepareScripts) { continue }
+        if ($palText -notmatch [regex]::Escape("scripts/$psName")) {
+            $missingFromPal += $psName
+        }
+    }
+    Assert-Equal 0 $missingFromPal.Count "Unregistered Prepare-*.ps1 in pal.ps1 assets prepare: $($missingFromPal -join ', ')"
+    Pass 'all scripts/Prepare-*.ps1 entrypoints are registered in pal.ps1 assets prepare'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

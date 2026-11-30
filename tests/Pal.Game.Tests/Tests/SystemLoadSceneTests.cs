@@ -104,8 +104,9 @@ public class SystemLoadSceneTests
             var slot2 = PlayerSaveJson.Decode(storage.ReadSlot(2)!, identity);
             var crafted = new PlayerSaveV2(slot2.FormatVersion, saveSlot: 4, slot2.SavedTimes, slot2.ContentIdentity,
                 slot2.Roles, slot2.PartyRoleIds, slot2.Inventory, slot2.Cash, slot2.World);
-            using (var file = FileAccess.Open(storage.SlotPath(5), FileAccess.ModeFlags.Write))
-                file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted));
+            var file = FileAccess.Open(storage.SlotPath(5), FileAccess.ModeFlags.Write);
+            try { file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted)); }
+            finally { file?.Close(); }
             await LoadThroughFormalMenu(host, fromSlot: 3, toSlot: 5);
             AssertThat(host.Main.CurrentRecoverySlot).IsEqual(5);
             AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)320, (short)320));
@@ -164,8 +165,9 @@ public class SystemLoadSceneTests
                     saved.World.BattleMusic, saved.World.CollectValue, saved.World.ScreenWave,
                     saved.World.ChaseRange, saved.World.ChaseSpeedChangeCycles, saved.World.NightPalette,
                     saved.World.Followers, saved.World.Trail));
-            using (var file = FileAccess.Open(storage.SlotPath(4), FileAccess.ModeFlags.Write))
-                file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted));
+            var file = FileAccess.Open(storage.SlotPath(4), FileAccess.ModeFlags.Write);
+            try { file!.StoreBuffer(PlayerSaveJson.EncodeToUtf8(crafted)); }
+            finally { file?.Close(); }
 
             await LoadThroughFormalMenu(host, fromSlot: 2, toSlot: 4);
             AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
@@ -242,8 +244,9 @@ public class SystemLoadSceneTests
             AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)304, (short)312));
             var dialogueBefore = host.Main.Dialogue;
             // A corrupted slot 4 file this test owns (never a real player's slot).
-            using (var file = FileAccess.Open(storage.SlotPath(4), FileAccess.ModeFlags.Write))
-                file!.StoreBuffer(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE });
+            var file = FileAccess.Open(storage.SlotPath(4), FileAccess.ModeFlags.Write);
+            try { file!.StoreBuffer(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE }); }
+            finally { file?.Close(); }
 
             // A missing slot rejects: no file, no read, no switch — the layer un-parks for
             // browsing, the original session and the current recovery slot stay untouched and
@@ -425,8 +428,9 @@ public class SystemLoadSceneTests
             if (kind == "corrupt-archive")
             {
                 // A corrupted slot-2 file this test owns (never a real player's slot).
-                using (var file = FileAccess.Open(storage.SlotPath(2), FileAccess.ModeFlags.Write))
-                    file!.StoreBuffer(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE });
+                var file = FileAccess.Open(storage.SlotPath(2), FileAccess.ModeFlags.Write);
+                try { file!.StoreBuffer(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE }); }
+                finally { file?.Close(); }
             }
             else if (kind == "missing-file")
             {
@@ -461,8 +465,9 @@ public class SystemLoadSceneTests
                             saved.Cash, saved.World);
                     bytes = PlayerSaveJson.EncodeToUtf8(crafted);
                 }
-                using (var file = FileAccess.Open(storage.SlotPath(2), FileAccess.ModeFlags.Write))
-                    file!.StoreBuffer(bytes);
+                var file = FileAccess.Open(storage.SlotPath(2), FileAccess.ModeFlags.Write);
+                try { file!.StoreBuffer(bytes); }
+                finally { file?.Close(); }
             }
             var dialogueBefore = host.Main.Dialogue;
 
@@ -662,7 +667,7 @@ public class SystemLoadSceneTests
 
     private static void RemoveDirectoryRecursive(string directory)
     {
-        using var dir = DirAccess.Open(directory);
+        var dir = DirAccess.Open(directory);
         if (dir is null) return;
         dir.ListDirBegin();
         string entry = dir.GetNext();

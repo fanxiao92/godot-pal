@@ -453,7 +453,7 @@ public partial class ExplorationObserver : Node
         bool gpu = !string.IsNullOrEmpty(OS.GetEnvironment("PAL_EXPLORATION_GPU_EVIDENCE"));
         if (gpu)
         {
-            using var initial = await Readback("dynamic-start");
+            var initial = await Readback("dynamic-start");
             Pixels(initial, [(155, 99, Colors.Blue), (164, 99, Colors.Green), (159, 101, Colors.Magenta),
                 (158, 101, Colors.Red), (172, 101, Colors.Blue), (178, 108, Colors.Magenta)]);
         }
@@ -474,7 +474,7 @@ public partial class ExplorationObserver : Node
         Check((obj.ObjectId, obj.FrameIndex, obj.Left, obj.Top) == (1, 0, 187, 92), "object world position and frame remain unchanged while camera moves");
         if (gpu)
         {
-            using var moved = await Readback("dynamic-south");
+            var moved = await Readback("dynamic-south");
             Color walking = expectedFrame == 1 ? Colors.Cyan : Colors.Yellow;
             Pixels(moved, [(155, 99, walking), (164, 99, walking), (154, 115, walking),
                 (153, 115, Colors.Red), (188, 93, Colors.Blue), (180, 91, Colors.Green),
@@ -483,7 +483,7 @@ public partial class ExplorationObserver : Node
         await Until(() => !main.Exploration!.IsWalking, "dynamic standing");
         if (gpu)
         {
-            using var standing = await Readback("dynamic-release");
+            var standing = await Readback("dynamic-release");
             Pixels(standing, [(155, 97, Colors.Magenta), (158, 101, Colors.Red), (154, 115, Colors.Red),
                 (165, 115, Colors.Magenta), (166, 115, Colors.Red)]);
             await AtomicRenderer();
@@ -494,11 +494,11 @@ public partial class ExplorationObserver : Node
 
     private async Task AtomicRenderer()
     {
-        using var image = Image.CreateEmpty(4, 4, false, Image.Format.Rgba8);
+        var image = Image.CreateEmpty(4, 4, false, Image.Format.Rgba8);
         image.Fill(Colors.Cyan);
-        using var cyan = ImageTexture.CreateFromImage(image);
+        var cyan = ImageTexture.CreateFromImage(image);
         image.Fill(Colors.Green);
-        using var green = ImageTexture.CreateFromImage(image);
+        var green = ImageTexture.CreateFromImage(image);
         var scene = new PalMapScene();
         try
         {
@@ -512,7 +512,7 @@ public partial class ExplorationObserver : Node
             // Deliberately reversed SortY: renderer must consume final array order and exact Left/Top.
             scene.UpdateScene(Plan(new(SceneDrawSource.Leader, 17, 0, 20, 20, 999, 0),
                 new(SceneDrawSource.Cover, 12, 1, 20, 20, -999, 0)));
-            using var before = await Readback("renderer-before-reject");
+            var before = await Readback("renderer-before-reject");
             Pixels(before, [(20, 20, Colors.Green), (23, 23, Colors.Green), (10, 10, Colors.Red)]);
             bool rejected = false;
             try
@@ -522,7 +522,7 @@ public partial class ExplorationObserver : Node
             }
             catch (InvalidOperationException e) when (e.Message == "literal missing texture") { rejected = true; }
             Check(rejected, "missing texture update must throw publicly");
-            using var after = await Readback("renderer-after-reject");
+            var after = await Readback("renderer-after-reject");
             Check(before.GetData().SequenceEqual(after.GetData()), "all 64000 GPU pixels retained after partial resolution failure");
         }
         finally { scene.Free(); }
@@ -659,7 +659,7 @@ public partial class ExplorationObserver : Node
 
     private async Task IntegrationCapture(string evidence, string name)
     {
-        using var image = await Readback(name);
+        _ = await Readback(name);
         IntegrationState(evidence, "capture-" + name);
     }
 
@@ -685,7 +685,7 @@ public partial class ExplorationObserver : Node
     {
         string evidence = OS.GetEnvironment("PAL_EXPLORATION_GPU_EVIDENCE");
         if (string.IsNullOrEmpty(evidence)) return;
-        using var image = await Readback(name);
+        _ = await Readback(name);
     }
 
     private async Task<Image> Readback(string name)
@@ -769,7 +769,7 @@ public partial class ExplorationObserver : Node
 
     private void KeyEvent(Key key, bool pressed, bool echo = false)
     {
-        using var input = new InputEventKey { Keycode = key, Pressed = pressed, Echo = echo };
+        var input = new InputEventKey { Keycode = key, Pressed = pressed, Echo = echo };
         Input.ParseInputEvent(input);
         GD.Print($"INPUT:render={frame}:ticks={Time.GetTicksMsec()}:key={key}:pressed={pressed}:echo={echo}");
     }

@@ -813,12 +813,11 @@ public partial class PalStoryBattleView : Node2D
 
     public void ReleaseTextures()
     {
-        foreach (var texture in owned) texture.Dispose();
+        // Drop C# references to RefCounted ImageTextures without calling .Dispose().
         owned.Clear();
         frames.Clear();
         effects.Clear();
         numbers.Clear();
-        // Drop C# references to RefCounted Route C RG8 ImageTextures without calling .Dispose().
         indexedBackground = null;
         indexedPlayerFrames.Clear();
         indexedEnemyFrames.Clear();
