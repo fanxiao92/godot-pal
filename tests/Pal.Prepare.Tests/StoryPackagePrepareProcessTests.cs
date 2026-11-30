@@ -63,6 +63,51 @@ public sealed class StoryPackagePrepareProcessTests : IDisposable
         Assert.Equal(File.ReadAllBytes(Path.Combine(Input, "events", "story.json")), File.ReadAllBytes(Path.Combine(output, "Events", "story.json")));
     }
 
+    [Fact]
+    public async Task Editor_publishes_and_reloads_spell_vfx_effect_fire_summon_and_magic_visuals()
+    {
+        await WriteInput();
+        WriteSprite("Effect10.tres", 25);
+        WriteSprite("Fire5.tres", 2);
+        WriteSprite("Summon11.tres", 2);
+
+        var pkg = JsonNode.Parse(File.ReadAllText(Path.Combine(Input, "story-package.json")))!.AsObject();
+        var visual = pkg["visual"]!.AsObject();
+        visual["effectSpriteUri"] = Uri(native) + "/Effect10.tres";
+        visual["fireEffects"] = new JsonArray(new JsonObject { ["effectId"] = 5, ["uri"] = Uri(native) + "/Fire5.tres" });
+        visual["summonSprites"] = new JsonArray(new JsonObject { ["chunkIndex"] = 11, ["uri"] = Uri(native) + "/Summon11.tres" });
+        visual["magicVisuals"] = new JsonArray(
+            new JsonObject
+            {
+                ["magicObjectId"] = 301, ["magicNumber"] = 31, ["type"] = 9, ["effect"] = 32,
+                ["xOffset"] = -4, ["yOffset"] = 6, ["layerOffset"] = 0, ["summonEffect"] = 1,
+                ["speed"] = 2, ["keepEffect"] = 0, ["fireDelay"] = 0, ["effectTimes"] = -3,
+                ["shake"] = 0, ["wave"] = 0, ["soundId"] = 88, ["followUpEffectObjectId"] = 302
+            },
+            new JsonObject
+            {
+                ["magicObjectId"] = 302, ["magicNumber"] = 32, ["type"] = 3, ["effect"] = 5,
+                ["xOffset"] = 0, ["yOffset"] = -8, ["layerOffset"] = 20, ["summonEffect"] = 0,
+                ["speed"] = 4, ["keepEffect"] = 65535, ["fireDelay"] = 1, ["effectTimes"] = 2,
+                ["shake"] = 3, ["wave"] = 4, ["soundId"] = 77
+            });
+        visual["players"]![0]!.AsObject()["preMagicEffectIndex"] = 0;
+        File.WriteAllText(Path.Combine(Input, "story-package.json"), pkg.ToJsonString());
+
+        var editor = await Editor("--story-input", Input, "--story-output", output);
+        Assert.True(editor.ExitCode == 0, editor.Text);
+        Assert.Contains(Marker, editor.Text);
+        string visualTres = File.ReadAllText(Path.Combine(output, "Visual.tres"));
+        Assert.Contains("EffectSpriteUri = ", visualTres);
+        Assert.Contains("FireEffectSpriteUris = ", visualTres);
+        Assert.Contains("SummonSpriteUris = ", visualTres);
+        Assert.Contains("MagicVisuals = ", visualTres);
+        Assert.Contains("PreMagicEffectIndex = 0", visualTres);
+        Assert.Contains("Effect10.tres", visualTres);
+        Assert.Contains("Fire5.tres", visualTres);
+        Assert.Contains("Summon11.tres", visualTres);
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("extra")]
