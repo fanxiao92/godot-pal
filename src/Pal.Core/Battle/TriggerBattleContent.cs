@@ -76,6 +76,9 @@ public sealed class TriggerBattleContent
     public uint? InitialCash { get; }
     /// <summary>Projected DATA.MKF chunk 4 MAGIC visual + numeric records (optional battle-data.json $.magics).</summary>
     public IReadOnlyList<BattleMagicRecord> Magics { get; }
+    /// <summary>True when this content carries the full campaign roster (1..6 roles) and projects
+    /// the active 1..3 party roles from DynamicEventWorld.PartyRoles at battle start.</summary>
+    public bool IsFullRoster { get; }
 
     /// <summary>Creates a mutable BattleMagicTable seeded from <see cref="Magics"/>.</summary>
     public BattleMagicTable CreateMagicTable() => new(Magics.Select(m => new BattleMagicRecord(
@@ -107,16 +110,19 @@ public sealed class TriggerBattleContent
         IReadOnlyList<BattleShopObjectBinding>? shopObjects = null,
         IReadOnlyList<BattleShopStoreBinding>? stores = null,
         uint? initialCash = null,
-        IReadOnlyList<BattleMagicRecord>? magics = null)
+        IReadOnlyList<BattleMagicRecord>? magics = null,
+        bool allowFullRoster = false)
     {
         ArgumentNullException.ThrowIfNull(roles); ArgumentNullException.ThrowIfNull(players);
         ArgumentNullException.ThrowIfNull(growth); ArgumentNullException.ThrowIfNull(teams);
-        if (roles.Count is < 1 or > 3 || players.Count != roles.Count || roles.Any(x => x is null)
+        int maxRoles = allowFullRoster ? BattleEquipmentState.RoleCount : 3;
+        if (roles.Count < 1 || roles.Count > maxRoles || players.Count != roles.Count || roles.Any(x => x is null)
             || players.Any(x => x is null) || roles.Select(x => x.RoleId).Distinct().Count() != roles.Count
             || players.Select(x => x.RoleId).Distinct().Count() != players.Count
             || !roles.Select(x => x.RoleId).ToHashSet().SetEquals(players.Select(x => x.RoleId))
             || !growth.Keys.ToHashSet().SetEquals(players.Select(x => x.RoleId)) || growth.Values.Any(x => x is null))
-            throw new InvalidDataException("roles[0], players[0] and growth[0] require unique matching RoleId keys and one to three roles.");
+            throw new InvalidDataException($"roles[0], players[0] and growth[0] require unique matching RoleId keys and one to {maxRoles} roles.");
+        IsFullRoster = allowFullRoster;
         var byId = roles.ToDictionary(x => x.RoleId);
         foreach (var (player, index) in players.Select((x, i) => (x, i)))
             if (byId[player.RoleId].Hp != player.Hp || byId[player.RoleId].MaxHp != player.MaxHp)
@@ -257,8 +263,20 @@ public sealed class TriggerBattleContent
         : throw new InvalidDataException($"Missing battle team {enemyTeamId}.");
 
     internal IReadOnlyList<ClassicBattlePlayer> SettledPlayers(IReadOnlyDictionary<int, BattleRoleSnapshot> roles,
-        bool useCurrentEquipment = false) =>
-        Players.Select(x =>
+        bool useCurrentEquipment = false, IReadOnlyList<int>? partyRoleIds = null)
+    {
+        IEnumerable<ClassicBattlePlayer> selected;
+        if (partyRoleIds is null)
+        {
+            selected = Players;
+        }
+        else
+        {
+            var byRole = Players.ToDictionary(p => p.RoleId);
+            selected = partyRoleIds.Select(id => byRole.TryGetValue(id, out var p)
+                ? p : throw new InvalidDataException($"Trigger battle content is missing party role {id}."));
+        }
+        return selected.Select(x =>
         {
             BattleRoleSnapshot settled = roles[x.RoleId];
             var player = PanelDeclaredRoles.Contains(x.RoleId)
@@ -270,14 +288,33 @@ public sealed class TriggerBattleContent
             // projected separately by the existing lifecycle/combat constructors.
             return useCurrentEquipment ? player with { Equipment = settled.Equipment } : player;
         }).ToArray();
+    }
+
+    internal IReadOnlyDictionary<int, ClassicBattleGrowthData> GrowthForParty(IReadOnlyList<int>? partyRoleIds = null)
+    {
+        if (partyRoleIds is null) return GrowthByRole;
+        var map = new Dictionary<int, ClassicBattleGrowthData>(partyRoleIds.Count);
+        foreach (int id in partyRoleIds)
+        {
+            if (!GrowthByRole.TryGetValue(id, out var g))
+                throw new InvalidDataException($"Trigger battle content is missing growth data for party role {id}.");
+            map[id] = g;
+        }
+        return map;
+    }
 
     internal void Validate(int enemyTeamId, IReadOnlyDictionary<int, BattleRoleSnapshot> roles,
-        BattleEquipmentState? equipmentState = null)
+        BattleEquipmentState? equipmentState = null, IReadOnlyList<int>? partyRoleIds = null)
     {
-        if (roles.Values.Any(x => x.MaxHp > 32767))
+        var activeRoles = partyRoleIds is null
+            ? roles.Values.ToArray()
+            : partyRoleIds.Select(id => roles.TryGetValue(id, out var r)
+                ? r : throw new InvalidDataException($"Live roles are missing battle participant {id}.")).ToArray();
+        if (activeRoles.Any(x => x.MaxHp > 32767))
             throw new InvalidDataException("Trigger battle content requires maxHP <= 32767 for subsequent battles.");
-        ClassicBattleLifecycleSession.Validate(roles.Values.ToArray(),
-            SettledPlayers(roles, useCurrentEquipment: equipmentState is not null), Enemies(enemyTeamId), GrowthByRole,
+        ClassicBattleLifecycleSession.Validate(activeRoles,
+            SettledPlayers(roles, useCurrentEquipment: equipmentState is not null, partyRoleIds: partyRoleIds),
+            Enemies(enemyTeamId), GrowthForParty(partyRoleIds),
             equipmentState ?? BattleEquipmentState.Initialize(this));
     }
 

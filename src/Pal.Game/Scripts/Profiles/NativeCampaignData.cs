@@ -1,0 +1,631 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using Godot;
+using Pal.Core.Battle;
+using Pal.Core.Menu;
+using Pal.Core.Save;
+using Pal.Core.State;
+using Pal.Game.Battle;
+using Pal.Game.Resources;
+
+namespace Pal.Game.Profiles;
+
+/// <summary>Runtime loader &amp; adapter over prepared native PalCampaignData.tres and optional
+/// ABC/F/FIRE/EFFECT/BALL native sprite directories (M10-A4 #332, zero JSON/MKF at runtime).</summary>
+public sealed class NativeCampaignData
+{
+    private static readonly Vector2I[][] PlayerLayout =
+        [[new(240, 170)], [new(200, 176), new(256, 152)], [new(180, 180), new(234, 170), new(270, 146)]];
+
+    private static readonly IReadOnlyDictionary<int, string> DefaultZhWords = new Dictionary<int, string>
+    {
+        [PalStoryBattleView.AttackWord] = "攻击",
+        [PalStoryBattleView.TargetWord] = "目标",
+        [PalStoryBattleView.MissWord] = "失误",
+        [PalStoryBattleView.CriticalWord] = "会心",
+        [PalStoryBattleView.HpWord] = "体力",
+        [PalStoryBattleView.BoostWord] = "增益",
+        [PalStoryBattleView.ExpWord] = "经验",
+        [PalStoryBattleView.CashWord] = "金钱",
+        [PalStoryBattleView.LevelUpWord] = "升级",
+        [PalStoryBattleView.LearnedMagicWord] = "习得",
+        [PalStoryBattleView.EscapeFailWord] = "逃跑失败",
+        [ExplorationShopSession.ConfirmNoWord] = "否",
+        [ExplorationShopSession.ConfirmYesWord] = "是",
+        [ExplorationShopSession.ShopOwnedWord] = "持有",
+        [ExplorationShopSession.ShopPriceWord] = "价格",
+    };
+
+    private static readonly IReadOnlyDictionary<int, string> DefaultEnWords = new Dictionary<int, string>
+    {
+        [PalStoryBattleView.AttackWord] = "ATK",
+        [PalStoryBattleView.TargetWord] = "TGT",
+        [PalStoryBattleView.MissWord] = "MISS",
+        [PalStoryBattleView.CriticalWord] = "CRIT",
+        [PalStoryBattleView.HpWord] = "HP",
+        [PalStoryBattleView.BoostWord] = "BOOST",
+        [PalStoryBattleView.ExpWord] = "EXP",
+        [PalStoryBattleView.CashWord] = "CASH",
+        [PalStoryBattleView.LevelUpWord] = "LVUP",
+        [PalStoryBattleView.LearnedMagicWord] = "LEARN",
+        [PalStoryBattleView.EscapeFailWord] = "NO FLEE",
+        [ExplorationShopSession.ConfirmNoWord] = "NO",
+        [ExplorationShopSession.ConfirmYesWord] = "YES",
+        [ExplorationShopSession.ShopOwnedWord] = "OWNED",
+        [ExplorationShopSession.ShopPriceWord] = "PRICE",
+    };
+
+    private readonly Dictionary<int, PalCampaignRole> rolesById;
+    private readonly Dictionary<int, PalCampaignEnemy> enemiesById;
+    private readonly Dictionary<int, PalCampaignBattleField> battleFieldsById;
+    private readonly Dictionary<int, PalSprite> enemySpriteCache = new();
+    private readonly Dictionary<int, PalSprite> fighterSpriteCache = new();
+    private readonly Dictionary<int, PalSprite> fireSpriteCache = new();
+    private readonly Dictionary<int, PalSprite> itemBitmapCache = new();
+    private PalSprite? effectSpriteCache;
+    private bool effectSpriteAttempted;
+
+    public string CampaignDataUri { get; }
+    public PalCampaignData Data { get; }
+    public TriggerBattleContent BattleContent { get; }
+    public IReadOnlyList<int> StoreZeroItems { get; }
+    public BattleEnemyTemplateTable EnemyTemplates { get; }
+    public IReadOnlyDictionary<int, string> Words { get; }
+    public string? EnemySpritesDirectory { get; }
+    public string? FighterSpritesDirectory { get; }
+    public string? FireSpritesDirectory { get; }
+    public string? EffectSpritesDirectory { get; }
+    public string? ItemBitmapsDirectory { get; }
+
+    private NativeCampaignData(
+        string campaignDataUri,
+        PalCampaignData data,
+        TriggerBattleContent battleContent,
+        IReadOnlyList<int> storeZeroItems,
+        BattleEnemyTemplateTable enemyTemplates,
+        IReadOnlyDictionary<int, string> words,
+        Dictionary<int, PalCampaignRole> rolesById,
+        Dictionary<int, PalCampaignEnemy> enemiesById,
+        Dictionary<int, PalCampaignBattleField> battleFieldsById,
+        string? enemySpritesDirectory,
+        string? fighterSpritesDirectory,
+        string? fireSpritesDirectory,
+        string? effectSpritesDirectory,
+        string? itemBitmapsDirectory)
+    {
+        CampaignDataUri = campaignDataUri;
+        Data = data;
+        BattleContent = battleContent;
+        StoreZeroItems = storeZeroItems;
+        EnemyTemplates = enemyTemplates;
+        Words = words;
+        this.rolesById = rolesById;
+        this.enemiesById = enemiesById;
+        this.battleFieldsById = battleFieldsById;
+        EnemySpritesDirectory = enemySpritesDirectory?.TrimEnd('/');
+        FighterSpritesDirectory = fighterSpritesDirectory?.TrimEnd('/');
+        FireSpritesDirectory = fireSpritesDirectory?.TrimEnd('/');
+        EffectSpritesDirectory = effectSpritesDirectory?.TrimEnd('/');
+        ItemBitmapsDirectory = itemBitmapsDirectory?.TrimEnd('/');
+    }
+
+    public static NativeCampaignData Load(
+        string campaignDataUri,
+        string language,
+        string? enemySpritesDirectory = null,
+        string? fighterSpritesDirectory = null,
+        string? fireSpritesDirectory = null,
+        string? effectSpritesDirectory = null,
+        string? itemBitmapsDirectory = null)
+    {
+        NativeContentDependencies.ValidateUri(campaignDataUri);
+        if (!ResourceLoader.Exists(campaignDataUri))
+            throw new InvalidDataException($"{campaignDataUri}: native PalCampaignData resource missing.");
+        var data = ResourceLoader.Load(campaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalCampaignData
+            ?? throw new InvalidDataException($"{campaignDataUri}: expected PalCampaignData resource.");
+
+        if (data.Roles is null || data.Roles.Count == 0)
+            throw new InvalidDataException($"{campaignDataUri}: PalCampaignData requires at least one role.");
+
+        var rolesById = new Dictionary<int, PalCampaignRole>();
+        foreach (var r in data.Roles)
+        {
+            if (r is null) continue;
+            rolesById[r.RoleId] = r;
+        }
+
+        var objectsById = new Dictionary<int, PalCampaignObject>();
+        if (data.Objects is not null)
+        {
+            foreach (var obj in data.Objects)
+            {
+                if (obj is null) continue;
+                objectsById[obj.ObjectId] = obj;
+            }
+        }
+
+        var enemiesById = new Dictionary<int, PalCampaignEnemy>();
+        var enemyTemplatesList = new List<ClassicBattleEnemy>();
+        if (data.Enemies is not null)
+        {
+            foreach (var e in data.Enemies)
+            {
+                if (e is null) continue;
+                enemiesById[e.EnemyId] = e;
+                enemyTemplatesList.Add(BuildEnemy(e, objectId: 0, obj: null));
+            }
+        }
+
+        var battleFieldsById = new Dictionary<int, PalCampaignBattleField>();
+        if (data.BattleFields is not null)
+        {
+            foreach (var bf in data.BattleFields)
+            {
+                if (bf is null) continue;
+                battleFieldsById[bf.BattleFieldId] = bf;
+            }
+        }
+
+        // 1. Build words dictionary for selected language + fallback UI labels
+        var words = new Dictionary<int, string>();
+        var primaryWords = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase)
+            ? data.WordsEn
+            : data.WordsZhHans;
+        if (data.WordsDat is not null)
+            foreach (var kv in data.WordsDat)
+                if (!string.IsNullOrEmpty(kv.Value)) words[kv.Key] = kv.Value;
+        if (primaryWords is not null)
+            foreach (var kv in primaryWords)
+                if (!string.IsNullOrEmpty(kv.Value)) words[kv.Key] = kv.Value;
+        var uiDefaults = string.Equals(language, "en", StringComparison.OrdinalIgnoreCase)
+            ? DefaultEnWords : DefaultZhWords;
+        foreach (var kv in uiDefaults)
+            if (!words.ContainsKey(kv.Key)) words[kv.Key] = kv.Value;
+
+        // 2. Build 6-role snapshots, players, and growth tables
+        int[] levelUpExp = data.LevelUpExp is { Length: > 0 }
+            ? data.LevelUpExp
+            : Enumerable.Range(0, 100).Select(i => i * 100).ToArray();
+        var roleSnapshots = new List<BattleRoleSnapshot>();
+        var players = new List<ClassicBattlePlayer>();
+        var growthByRole = new Dictionary<int, ClassicBattleGrowthData>();
+        var panelDeclaredRoles = new List<int>();
+
+        foreach (var role in rolesById.Values.OrderBy(r => r.RoleId))
+        {
+            var equip = PadOrTruncate(role.Equipment, BattleEquipmentState.SlotCount);
+            var roleMagics = PadOrTruncate(role.Magics, PlayerSaveContract.MaxLearnedMagics);
+            var statuses = new int[BattleEquipmentState.StatusCount];
+            var exp = new BattleExperienceSnapshot(0, role.Level, 0);
+            var hidden = PlayerSaveContract.HiddenExperienceTrackNames.ToDictionary(k => k, _ => exp, StringComparer.Ordinal);
+            var elemRes = PadOrTruncate(role.ElementalResistance, 5);
+
+            var snapshot = new BattleRoleSnapshot(
+                role.RoleId, role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
+                exp, hidden, equip, roleMagics, statuses, role.CoveredBy,
+                role.AttackStrength, role.MagicStrength, role.Defense, role.Dexterity, role.FleeRate)
+            {
+                Avatar = role.Avatar,
+                BattleSprite = role.BattleSprite,
+                SpriteNum = role.SpriteNum,
+                NameWord = role.NameWord,
+                AttackAll = role.AttackAll,
+                PoisonResistance = role.PoisonResistance,
+                ElementalResistance = elemRes,
+                WalkFrames = role.WalkFrames,
+                CooperativeMagic = role.CooperativeMagic,
+            };
+            roleSnapshots.Add(snapshot);
+
+            int dyingScript = 0, friendDeathScript = 0;
+            if (objectsById.TryGetValue(role.NameWord, out var playerObj))
+            {
+                friendDeathScript = playerObj.PlayerScriptOnFriendDeath;
+                dyingScript = playerObj.PlayerScriptOnDying;
+            }
+            int? coveredBy = role.CoveredBy >= 0 && role.CoveredBy < BattleEquipmentState.RoleCount && role.CoveredBy != role.RoleId
+                ? role.CoveredBy : null;
+
+            players.Add(new ClassicBattlePlayer(
+                role.RoleId, role.Hp, role.MaxHp,
+                role.AttackStrength, role.Defense, role.Dexterity)
+            {
+                Equipment = equip,
+                Statuses = statuses,
+                Poisons = [],
+                NameObjectId = role.NameWord is >= 0 and <= 65535 ? role.NameWord : null,
+                DyingScript = dyingScript,
+                FriendDeathScript = friendDeathScript,
+                CoveredByRoleId = coveredBy,
+                AttackAll = role.AttackAll != 0,
+                MagicPower = role.MagicStrength,
+                FleeRate = role.FleeRate,
+                CooperativeMagic = role.CooperativeMagic,
+                DeathSound = role.DeathSound,
+                AttackSound = role.AttackSound,
+                WeaponSound = role.WeaponSound,
+                CriticalSound = role.CriticalSound,
+                MagicSound = role.MagicSound,
+                CoverSound = role.CoverSound,
+                DyingSound = role.DyingSound,
+            });
+            panelDeclaredRoles.Add(role.RoleId);
+
+            var learnable = new List<BattleLevelUpMagic>();
+            int magicCount = Math.Min(role.LevelUpMagicLevels?.Length ?? 0, role.LevelUpMagicIds?.Length ?? 0);
+            for (int i = 0; i < magicCount; i++)
+            {
+                int lv = role.LevelUpMagicLevels![i];
+                int mid = role.LevelUpMagicIds![i];
+                if (mid > 0) learnable.Add(new BattleLevelUpMagic(lv, mid));
+            }
+            growthByRole[role.RoleId] = new ClassicBattleGrowthData(levelUpExp, learnable);
+        }
+
+        // 3. Build enemy teams (1..5 slots per team; empty slots keep IsEmpty=true)
+        var enemyTeams = new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>>();
+        if (data.EnemyTeams is not null)
+        {
+            foreach (var team in data.EnemyTeams)
+            {
+                if (team is null || team.Enemies is null || team.Enemies.Length == 0) continue;
+                var slots = new List<ClassicBattleEnemy>();
+                bool hasAliveEnemy = false;
+                int count = Math.Min(5, team.Enemies.Length);
+                for (int s = 0; s < count; s++)
+                {
+                    int raw = team.Enemies[s];
+                    if (raw <= 0 || raw == 0xFFFF)
+                    {
+                        slots.Add(EmptyEnemySlot());
+                        continue;
+                    }
+                    PalCampaignObject? enemyObj = null;
+                    PalCampaignEnemy? enemyTemplate = null;
+                    if (objectsById.TryGetValue(raw, out var obj)
+                        && (string.Equals(obj.View, "enemy", StringComparison.OrdinalIgnoreCase) || enemiesById.ContainsKey(obj.EnemyId))
+                        && enemiesById.TryGetValue(obj.EnemyId, out var fromObj))
+                    {
+                        enemyObj = obj;
+                        enemyTemplate = fromObj;
+                    }
+                    else if (enemiesById.TryGetValue(raw, out var direct))
+                    {
+                        enemyTemplate = direct;
+                    }
+
+                    if (enemyTemplate is null || enemyTemplate.Health <= 0)
+                    {
+                        slots.Add(EmptyEnemySlot());
+                        continue;
+                    }
+
+                    slots.Add(BuildEnemy(enemyTemplate, objectId: enemyObj?.ObjectId ?? raw, obj: enemyObj));
+                    hasAliveEnemy = true;
+                }
+                if (hasAliveEnemy)
+                {
+                    // Trim trailing empty slots so single/small teams keep compact slot counts
+                    while (slots.Count > 1 && slots[^1].IsEmpty)
+                        slots.RemoveAt(slots.Count - 1);
+                    enemyTeams[team.TeamId] = slots;
+                }
+            }
+        }
+
+        // 4. Build shop objects & stores (Store 0 is alchemy; Stores 1..N are buy shops)
+        var shopObjects = new Dictionary<int, BattleShopObjectBinding>();
+        foreach (var obj in objectsById.Values)
+        {
+            if (obj.ObjectId is < 1 or > 65535) continue;
+            if (!string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase)) continue;
+            bool sellable = (obj.ItemFlags & (1 << 5)) != 0;
+            int price = Math.Clamp(obj.ItemPrice, 0, 65535);
+            int bitmap = Math.Clamp(obj.ItemBitmap, 0, 65535);
+            shopObjects[obj.ObjectId] = new BattleShopObjectBinding(obj.ObjectId, price, sellable, bitmap);
+            if (!words.ContainsKey(obj.ObjectId))
+                words[obj.ObjectId] = $"Item{obj.ObjectId}";
+        }
+
+        var stores = new List<BattleShopStoreBinding>();
+        if (data.Stores is not null)
+        {
+            foreach (var store in data.Stores)
+            {
+                if (store is null || store.StoreId < 1 || store.Items is null) continue;
+                var items = store.Items.Where(id => id is >= 1 and <= 65535).Take(9).ToArray();
+                if (items.Length == 0) continue;
+                foreach (int itemId in items)
+                {
+                    if (!shopObjects.ContainsKey(itemId))
+                        shopObjects[itemId] = new BattleShopObjectBinding(itemId, 0, false, 0);
+                    if (!words.ContainsKey(itemId))
+                        words[itemId] = $"Item{itemId}";
+                }
+                stores.Add(new BattleShopStoreBinding(store.StoreId, items));
+            }
+        }
+
+        // 5. Build magic records
+        var magics = new List<BattleMagicRecord>();
+        if (data.Magics is not null)
+        {
+            foreach (var m in data.Magics)
+            {
+                if (m is null || m.MagicId is < 0 or > 65535) continue;
+                magics.Add(new BattleMagicRecord(
+                    m.MagicId, m.BaseDamage, m.Elemental, m.CostMp, m.Sound,
+                    m.Effect, m.Type, m.XOffset, m.YOffset, m.LayerOffset, m.SummonEffect,
+                    m.Speed, m.KeepEffect, m.FireDelay, m.EffectTimes, m.Shake, m.Wave));
+            }
+        }
+
+        var battleContent = new TriggerBattleContent(
+            roleSnapshots,
+            players,
+            growthByRole,
+            enemyTeams,
+            panelDeclaredRoles: panelDeclaredRoles,
+            shopObjects: shopObjects.Values.ToArray(),
+            stores: stores,
+            magics: magics,
+            allowFullRoster: true);
+
+        int[] storeZeroItems = data.GetAlchemyItems().Where(id => id is >= 1 and <= 65535).ToArray();
+        var enemyTemplates = new BattleEnemyTemplateTable(enemyTemplatesList);
+
+        return new NativeCampaignData(
+            campaignDataUri,
+            data,
+            battleContent,
+            storeZeroItems,
+            enemyTemplates,
+            new ReadOnlyDictionary<int, string>(words),
+            rolesById,
+            enemiesById,
+            battleFieldsById,
+            enemySpritesDirectory,
+            fighterSpritesDirectory,
+            fireSpritesDirectory,
+            effectSpritesDirectory,
+            itemBitmapsDirectory);
+    }
+
+    public BattleMagicTable CreateMagicTable() => BattleContent.CreateMagicTable();
+
+    public IReadOnlyList<int>? GetBattlefieldMagicEffects(int battlefieldId) =>
+        battleFieldsById.TryGetValue(battlefieldId, out var bf) && bf.MagicEffect is { Length: > 0 }
+            ? bf.MagicEffect
+            : null;
+
+    public int GetBattlefieldScreenWave(int battlefieldId) =>
+        battleFieldsById.TryGetValue(battlefieldId, out var bf) ? bf.ScreenWave : 0;
+
+    /// <summary>Returns prepared BALL item bitmaps keyed by ObjectId when --item-bitmaps is configured,
+    /// or null when no item-bitmaps directory was supplied.</summary>
+    public IReadOnlyDictionary<int, PalSprite>? LoadItemBitmapsForObjects(IEnumerable<int> objectIds)
+    {
+        if (string.IsNullOrEmpty(ItemBitmapsDirectory)) return null;
+        var map = new Dictionary<int, PalSprite>();
+        foreach (int objectId in objectIds)
+        {
+            if (!BattleContent.ShopObjects.TryGetValue(objectId, out var binding) || binding.Bitmap <= 0)
+                continue;
+            var sprite = LoadSpriteCached(ItemBitmapsDirectory, binding.Bitmap, itemBitmapCache);
+            if (sprite is not null) map[objectId] = sprite;
+        }
+        return map;
+    }
+
+    /// <summary>Builds a CheckedBattleVisualProfile for the current active party (1..3 roles) and
+    /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites when configured, or clean 1x1
+    /// fallback frames when sprite directories are omitted in synthetic tests.</summary>
+    public CheckedBattleVisualProfile BuildBattleVisualProfile(
+        IReadOnlyList<int> partyRoleIds,
+        int enemyTeamId,
+        IReadOnlyList<Color> palette)
+    {
+        if (partyRoleIds.Count is < 1 or > 3)
+            throw new InvalidDataException($"Battle visual profile requires 1..3 party roles, got {partyRoleIds.Count}.");
+
+        var palPalette = new PalPalette { PaletteId = 0, SelectedLighting = "day", Rgb = ToRgbBytes(palette) };
+        var effectSprite = LoadEffectSprite();
+
+        var visualPlayers = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer[partyRoleIds.Count];
+        for (int i = 0; i < partyRoleIds.Count; i++)
+        {
+            int roleId = partyRoleIds[i];
+            int battleSpriteId = rolesById.TryGetValue(roleId, out var role) ? role.BattleSprite : roleId;
+            var fighterSprite = LoadSpriteCached(FighterSpritesDirectory, battleSpriteId, fighterSpriteCache)
+                ?? CreateFallbackSprite(battleSpriteId, frameCount: 12);
+            int atkIndex = roleId >= 0 && roleId < Data.BattleEffectAttackIndices.Length
+                ? Data.BattleEffectAttackIndices[roleId] : -1;
+            int preIndex = roleId >= 0 && roleId < Data.BattleEffectPreMagicIndices.Length
+                ? Data.BattleEffectPreMagicIndices[roleId] : -1;
+
+            IReadOnlyList<PalFrame> atkFrames = ResolveEffectFrames(effectSprite, atkIndex);
+            IReadOnlyList<PalFrame> preFrames = ResolveEffectFrames(effectSprite, preIndex);
+
+            visualPlayers[i] = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer(
+                roleId,
+                PlayerLayout[partyRoleIds.Count - 1][i],
+                fighterSprite,
+                atkIndex,
+                effectSprite,
+                atkFrames,
+                preIndex,
+                preFrames);
+        }
+
+        var enemies = BattleContent.EnemyTeams[enemyTeamId];
+        int maxEnemyIndex = Math.Clamp(enemies.Count - 1, 0, 4);
+        var visualSlots = new CheckedBattleVisualEnemySlot[enemies.Count];
+        for (int slot = 0; slot < enemies.Count; slot++)
+        {
+            var e = enemies[slot];
+            var pos = Data.GetEnemyPosition(slot, maxEnemyIndex);
+            if (pos == Vector2I.Zero)
+                pos = new Vector2I(72 + slot * 40, 120);
+            if (e.IsEmpty)
+            {
+                visualSlots[slot] = new CheckedBattleVisualEnemySlot(0, pos, null, 0, 0, 0, 0, 0) { IsEmpty = true };
+                continue;
+            }
+            var template = enemiesById.TryGetValue(e.Id, out var tmpl) ? tmpl : null;
+            int idleFrames = Math.Max(1, template?.IdleFrames ?? 1);
+            int idleSpeed = Math.Max(1, template?.IdleAnimSpeed ?? 1);
+            int magicFrames = Math.Max(0, template?.MagicFrames ?? 0);
+            int attackFrames = Math.Max(1, template?.AttackFrames ?? 1);
+            int actWait = Math.Max(0, template?.ActWaitFrames ?? 0);
+            int yOffset = template?.YPosOffset ?? 0;
+            var enemySprite = LoadSpriteCached(EnemySpritesDirectory, e.Id, enemySpriteCache)
+                ?? CreateFallbackSprite(e.Id, frameCount: Math.Max(1, idleFrames + magicFrames + attackFrames));
+
+            visualSlots[slot] = new CheckedBattleVisualEnemySlot(
+                e.Id,
+                new Vector2I(pos.X, pos.Y + yOffset),
+                enemySprite,
+                idleFrames,
+                idleSpeed,
+                magicFrames,
+                attackFrames,
+                actWait);
+        }
+
+        var bg = new PalDialogueIndexedImage
+        {
+            Width = 320,
+            Height = 200,
+            PaletteIndices = new byte[320 * 200],
+            Alpha = Enumerable.Repeat((byte)255, 320 * 200).ToArray(),
+        };
+
+        var team = new CheckedBattleVisualTeam(enemyTeamId, visualSlots, bg);
+        var teams = new Dictionary<int, CheckedBattleVisualTeam> { [enemyTeamId] = team };
+        var dummyProfile = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = CampaignDataUri };
+
+        return new CheckedBattleVisualProfile(
+            dummyProfile,
+            palPalette,
+            numbers: null,
+            visualPlayers,
+            teams,
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            effectSprite: effectSprite,
+            fireEffectSprites: fireSpriteCache,
+            summonSprites: null,
+            magicVisuals: null);
+    }
+
+    private PalSprite? LoadEffectSprite()
+    {
+        if (effectSpriteAttempted) return effectSpriteCache;
+        effectSpriteAttempted = true;
+        if (string.IsNullOrEmpty(EffectSpritesDirectory)) return null;
+        string uri = $"{EffectSpritesDirectory}/Sprites/10.tres";
+        if (ResourceLoader.Exists(uri))
+            effectSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        return effectSpriteCache;
+    }
+
+    private static PalSprite? LoadSpriteCached(string? directory, int chunkId, Dictionary<int, PalSprite> cache)
+    {
+        if (string.IsNullOrEmpty(directory) || chunkId < 0) return null;
+        if (cache.TryGetValue(chunkId, out var existing)) return existing;
+        string uri = $"{directory}/Sprites/{chunkId}.tres";
+        if (!ResourceLoader.Exists(uri)) return null;
+        var loaded = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        if (loaded is not null) cache[chunkId] = loaded;
+        return loaded;
+    }
+
+    private static IReadOnlyList<PalFrame> ResolveEffectFrames(PalSprite? effectSprite, int startIndex)
+    {
+        if (effectSprite is null || startIndex < 0) return Array.Empty<PalFrame>();
+        var list = new List<PalFrame>();
+        foreach (var frame in effectSprite.Frames)
+            if (frame.Index >= startIndex && frame.Index < startIndex + 3)
+                list.Add(frame);
+        return list;
+    }
+
+    private static PalSprite CreateFallbackSprite(int spriteId, int frameCount)
+    {
+        var frames = new Godot.Collections.Array<PalFrame>();
+        for (int i = 0; i < frameCount; i++)
+        {
+            frames.Add(new PalFrame
+            {
+                Index = i,
+                SourceOffset = 0,
+                Width = 1,
+                Height = 1,
+                Indices = [0],
+                Alpha = [0],
+            });
+        }
+        return new PalSprite
+        {
+            SpriteId = Math.Max(0, spriteId),
+            DecodedByteLength = frameCount,
+            FrameCount = frameCount,
+            Frames = frames,
+        };
+    }
+
+    private static ClassicBattleEnemy EmptyEnemySlot() =>
+        new(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true };
+
+    private static ClassicBattleEnemy BuildEnemy(PalCampaignEnemy e, int objectId, PalCampaignObject? obj) =>
+        new(e.EnemyId, e.Level, Math.Max(1, e.Health), e.AttackStrength, e.Defense, e.Dexterity, e.PhysicalResistance)
+        {
+            ObjectId = objectId,
+            MaxHealth = e.Health,
+            MagicId = e.MagicId,
+            MagicRate = e.MagicRate,
+            MagicStrength = e.MagicStrength,
+            DualMove = e.DualMove,
+            AttackEquivItem = e.AttackEquivItemId,
+            AttackEquivItemRate = e.AttackEquivItemRate,
+            Experience = e.Exp,
+            Cash = e.Cash,
+            CollectValue = e.CollectValue,
+            StealItem = e.StealItemId,
+            StealItemCount = e.StealItemCount,
+            PoisonResistance = e.PoisonResistance,
+            ElementalResistance = e.ElementalResistance is { Length: > 0 } ? e.ElementalResistance : Array.Empty<int>(),
+            ResistanceToSorcery = obj?.EnemyResistanceToSorcery ?? 0,
+            TurnStartScript = obj?.EnemyScriptOnTurnStart ?? 0,
+            BattleEndScript = obj?.EnemyScriptOnBattleEnd ?? 0,
+            ReadyScript = obj?.EnemyScriptOnReady ?? 0,
+            AttackSound = e.AttackSound,
+            ActionSound = e.ActionSound,
+            MagicSound = e.MagicSound,
+            DeathSound = e.DeathSound,
+            CallSound = e.CallSound,
+        };
+
+    private static int[] PadOrTruncate(int[]? source, int length)
+    {
+        var result = new int[length];
+        if (source is not null)
+            Array.Copy(source, result, Math.Min(source.Length, length));
+        return result;
+    }
+
+    private static byte[] ToRgbBytes(IReadOnlyList<Color> palette)
+    {
+        var rgb = new byte[768];
+        int count = Math.Min(256, palette.Count);
+        for (int i = 0; i < count; i++)
+        {
+            rgb[i * 3] = (byte)Mathf.RoundToInt(palette[i].R * 255f);
+            rgb[i * 3 + 1] = (byte)Mathf.RoundToInt(palette[i].G * 255f);
+            rgb[i * 3 + 2] = (byte)Mathf.RoundToInt(palette[i].B * 255f);
+        }
+        return rgb;
+    }
+}

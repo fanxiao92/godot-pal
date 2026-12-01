@@ -870,19 +870,20 @@ public sealed class TriggerScriptSession
             }
             if (command.Op == "startBattle" && battleContent is not null && item.Context == TriggerScriptContext.Event)
             {
-                if (rejectMappedBattlesWithoutWorld && battleContent.Players.Any(player => player.NameObjectId.HasValue))
+                var activeParty = battleContent.IsFullRoster && world is not null ? world.PartyRoles : null;
+                var candidatePlayers = battleContent.SettledPlayers(battleRoles!, useCurrentEquipment: equipmentState is not null, partyRoleIds: activeParty);
+                if (rejectMappedBattlesWithoutWorld && candidatePlayers.Any(player => player.NameObjectId.HasValue))
                     throw new InvalidDataException($"{command.Position}: a Name-mapped battle requires a bound world.");
-                if (validateNameMappings && battleContent.Players.Any(player => player.NameObjectId.HasValue))
+                if (validateNameMappings && candidatePlayers.Any(player => player.NameObjectId.HasValue))
                 {
-                    var players = battleContent.Players;
-                    if (players.Any(player => !player.NameObjectId.HasValue))
+                    if (candidatePlayers.Any(player => !player.NameObjectId.HasValue))
                         throw new InvalidDataException($"{command.Position}: nameObjectId must be declared together for all players.");
-                    foreach (var player in players)
+                    foreach (var player in candidatePlayers)
                         if (player.NameObjectId is < 0 or > 65535)
                             throw new InvalidDataException($"{command.Position}: nameObjectId must be a WORD (0..65535).");
-                    // TriggerBattleContent admits one to three players; equal Names own every
+                    // TriggerBattleContent admits one to three active players; equal Names own every
                     // shared slot, so all same-name members must declare identical hook seeds.
-                    foreach (var group in players.Where(p => p.NameObjectId.HasValue)
+                    foreach (var group in candidatePlayers.Where(p => p.NameObjectId.HasValue)
                         .GroupBy(p => p.NameObjectId!.Value))
                     {
                         if (group.Any(p => p.DyingScript != group.First().DyingScript))
@@ -891,7 +892,7 @@ public sealed class TriggerScriptSession
                             throw new InvalidDataException($"{command.Position}: players with the same nameObjectId must declare identical friendDeathScript seeds.");
                     }
                 }
-                try { battleContent.Validate(command.EnemyTeamId, battleRoles!, equipmentState); }
+                try { battleContent.Validate(command.EnemyTeamId, battleRoles!, equipmentState, activeParty); }
                 catch (InvalidDataException exception) { throw new InvalidDataException($"{command.Position}: {exception.Message}", exception); }
                 requirements?.Teams.Add(command.EnemyTeamId);
                 pending.Push(item with { Address = Next(command) });
@@ -899,7 +900,7 @@ public sealed class TriggerScriptSession
                 if (command.FleeAddress is { } flee) pending.Push(item with { Address = flee });
                 // fight.c 768-880: preflight the party's current Name-owned hook entries. A stored
                 // entry (including disabled WORD 0) wins; only a missing key uses the declared seed.
-                foreach (var player in battleContent.SettledPlayers(battleRoles!, useCurrentEquipment: equipmentState is not null))
+                foreach (var player in candidatePlayers)
                 {
                     int friendDeath = player.FriendDeathScript, dying = player.DyingScript;
                     if (currentObjectScripts is not null && player.NameObjectId is int nameObjectId)
@@ -1358,9 +1359,13 @@ public sealed class TriggerScriptSession
                 }
                 case "startBattle" when _battleContent is not null:
                     var battleRoles = BattleRoles!;
-                    var lifecycle = new ClassicBattleLifecycleSession(battleRoles.Values.ToArray(),
-                        _battleContent.SettledPlayers(battleRoles, useCurrentEquipment: EquipmentState is not null),
-                        _battleContent.Enemies(command.EnemyTeamId), _battleContent.GrowthByRole, _battleRandom!,
+                    var activeParty = _battleContent.IsFullRoster && _world is not null ? _world.PartyRoles : null;
+                    var partyRoleSnapshots = activeParty is null
+                        ? battleRoles.Values.ToArray()
+                        : activeParty.Select(id => battleRoles[id]).ToArray();
+                    var lifecycle = new ClassicBattleLifecycleSession(partyRoleSnapshots,
+                        _battleContent.SettledPlayers(battleRoles, useCurrentEquipment: EquipmentState is not null, partyRoleIds: activeParty),
+                        _battleContent.Enemies(command.EnemyTeamId), _battleContent.GrowthForParty(activeParty), _battleRandom!,
                         EquipmentState ?? BattleEquipmentState.Initialize(_battleContent), runEnemyBattleEndScripts: true, isBossBattle: command.IsBoss,
                         readRoleHookScript: _world is null ? null : ReadRoleHookScript, cashLiveState: CashLiveState);
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,

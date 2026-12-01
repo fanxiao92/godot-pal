@@ -127,11 +127,11 @@ public partial class Main
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
             var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
+            InitializeWorldCampaign(selected);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles, equipment, inventory, poisons, world, random);
-            var session = new DynamicEventSession(
-                world, scope.Rules, manifest.Events, language, random,
-                cash, inventory, equipment, poisons, manifest.ObjectTable);
+            var session = CreateWorldDynamicSession(
+                world, scope.Rules, manifest, language, random, cash, inventory, equipment, poisons);
 
             var initialPlan = BuildWorldRenderPlan(manifest, scope, session);
             scope.MapScene.InitializeScene(initialPlan, scope.TextureFor);
@@ -180,6 +180,7 @@ public partial class Main
         }
         catch
         {
+            ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
             if (display is not null && GodotObject.IsInstanceValid(display))
@@ -313,6 +314,9 @@ public partial class Main
             return true;
         }
 
+        // 1b. 0x0007 world battle owns battle input while active
+        if (HandleWorldCampaignInput(key)) return true;
+
         // 2. 0x004D waitForAnyKey owns any non-echo key press while parked
         if (IsWaitingForWorldAnyKey())
         {
@@ -387,6 +391,14 @@ public partial class Main
         if (ProcessWorldEndingIfActive())
             return;
 
+        // 1d. 0x004E lost reload, 0x0007 battle, and 0x0026/0x0027 shop own updates while active.
+        if (ProcessWorldLostReloadIfActive())
+            return;
+        if (ProcessWorldBattleIfActive())
+            return;
+        if (ProcessWorldShopIfActive())
+            return;
+
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
             return;
@@ -407,8 +419,14 @@ public partial class Main
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             SyncWorldCutsceneClearAndOverlay(world);
 
-            // Start 0x00A0 ending immediately if the tick just parked WaitingForEnding
+            // Start 0x00A0 ending, 0x004E lost reload, 0x0007 battle, or 0x0026/0x0027 shop immediately if the tick just parked on one
             if (ProcessWorldEndingIfActive())
+                return;
+            if (ProcessWorldLostReloadIfActive())
+                return;
+            if (ProcessWorldBattleIfActive())
+                return;
+            if (ProcessWorldShopIfActive())
                 return;
 
             // Check again if the tick armed a synchronous PendingSceneChange / PendingMapReload
@@ -986,6 +1004,8 @@ public partial class Main
     private bool WorldMenuOpenableState() =>
         worldManifest is not null && menu is { Mode: ExplorationMenuMode.Closed }
         && !WorldLoadFailureTerminal
+        && !WorldBattleActive
+        && shop is not { Mode: not ExplorationShopMode.Closed }
         && dynamicSession is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
@@ -1116,9 +1136,9 @@ public partial class Main
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles.Roles, roles.Equipment,
                 roles.Inventory, roles.Poisons, worldCandidate.World, worldRandom);
-            newSession = new DynamicEventSession(
-                worldCandidate.World, candidateScope.Rules, manifest.Events, language, worldRandom,
-                roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons, manifest.ObjectTable);
+            newSession = CreateWorldDynamicSession(
+                worldCandidate.World, candidateScope.Rules, manifest, language, worldRandom,
+                roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
@@ -1175,6 +1195,7 @@ public partial class Main
         pendingWorldAnyKey = false;
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
+        ResetWorldCampaignSessionState();
         if (sceneChanged) WorldSceneSwitches++;
         GD.Print($"PAL_WORLD_LOAD_COMPLETED:slot={slot};scene={newSession.World.SceneId};map={candidateScope.MapId};savedTimes={worldSaveCount}");
     }
@@ -1218,6 +1239,7 @@ public partial class Main
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;
             worldRendererSubscribed = false;
         }
+        ReleaseWorldCampaign();
         ReleaseWorldCutsceneAndTitle();
         worldActiveScene?.Dispose();
         worldActiveScene = null;
