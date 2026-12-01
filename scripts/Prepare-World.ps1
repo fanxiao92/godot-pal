@@ -20,8 +20,8 @@ if (-not $options.ContainsKey('-InputPath') -or -not $options.ContainsKey('-Outp
     exit 2
 }
 $timeout = 120
-if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options['-TimeoutSeconds'], [ref]$timeout) -or $timeout -lt 1 -or $timeout -gt 600)) {
-    [Console]::Error.WriteLine('Prepare-World argument error: -TimeoutSeconds must be 1..600.')
+if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options['-TimeoutSeconds'], [ref]$timeout) -or $timeout -lt 1 -or $timeout -gt 3600)) {
+    [Console]::Error.WriteLine('Prepare-World argument error: -TimeoutSeconds must be 1..3600.')
     exit 2
 }
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
@@ -105,7 +105,9 @@ try {
     if (-not $godot) { $godot = (Get-Command godot -ErrorAction Stop).Source }
     $godot = (Get-Command $godot -ErrorAction Stop).Source
     Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
+    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+        Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
+    }
     $common = @('--headless', '--path', $project, 'res://Editor/PrepareWorld.tscn', '--', '--world-input', $inputRoot, '--world-output', $outputRoot)
     if ($null -ne $eventsRoot) { $common += @('--world-events', $eventsRoot) }
     # Process 1: validate bundle and copy deduplicated PNGs.

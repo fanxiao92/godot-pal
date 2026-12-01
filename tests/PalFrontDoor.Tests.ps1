@@ -306,7 +306,7 @@ try {
     $badModeOut = Join-Path $workDir 'assets-bad-mode-out'
     $badModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'fire-effects', '--input', 'a', '--output', 'b', '--mode', 'bogus', '--out', $badModeOut)
     Assert-Equal 1 $badModeRes.ExitCode 'fire-effects with invalid --mode must exit 1'
-    Assert-True ($badModeRes.StdErr -match 'fire\|effect\|summon') 'invalid --mode error must list allowed values'
+    Assert-True ($badModeRes.StdErr -match 'fire\|effect\|summon\|abc\|f') 'invalid --mode error must list allowed values'
     $wrongKindModeOut = Join-Path $workDir 'assets-wrong-kind-mode-out'
     $wrongKindModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--input', 'a', '--output', 'b', '--mode', 'fire', '--out', $wrongKindModeOut)
     Assert-Equal 1 $wrongKindModeRes.ExitCode '--mode on non-fire-effects kind must exit 1'
@@ -318,7 +318,9 @@ try {
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
     Assert-Equal 'v3' $defScope.VersionTag 'default T3 prepare scope must use v3'
-    Assert-Equal 'v3-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v3-r2 for M9-B outputs'
+    Assert-Equal 'v3-r3' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v3-r3 for M10-A3 subdomain cache'
+    Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
+    Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
@@ -327,13 +329,54 @@ try {
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v3-full' $fullScope.VersionTag 'full T3 prepare scope must use v3-full'
-    Assert-Equal 'v3-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v3-full-r2'
+    Assert-Equal 'v3-full-r3' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v3-full-r3'
+    Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
+    Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/F/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
     Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
     Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
     Assert-Equal 'all' $fullScope.CutsceneRngIds 'full T3 prepare scope must select all RNG cutscenes'
     Assert-Equal 'all' $fullScope.CutsceneFbpIds 'full T3 prepare scope must select all FBP bitmaps'
     Assert-Equal $true $fullScope.TranscodeVideos 'full T3 prepare scope must enable optional AVI->OGV transcode'
+
+    # Verify per-subdomain incremental cache plan, isolation, and hit/miss behavior
+    $subRawHashes = @{
+        'sss.mkf' = 'sss.mkf|4|aaaa'; 'data.mkf' = 'data.mkf|4|bbbb'; 'map.mkf' = 'map.mkf|4|cccc'
+        'gop.mkf' = 'gop.mkf|4|dddd'; 'mgo.mkf' = 'mgo.mkf|4|eeee'; 'pat.mkf' = 'pat.mkf|4|ffff'
+        'rgm.mkf' = 'rgm.mkf|4|1111'; 'm_chs.slf' = 'm_chs.slf|4|2222'; 'm_eng.slf' = 'm_eng.slf|4|3333'
+        'mus.mkf' = 'mus.mkf|4|4444'; 'sounds.mkf' = 'sounds.mkf|4|5555'
+    }
+    $defPlan = Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes
+    $defPlanNames = @($defPlan | ForEach-Object { $_.Name })
+    Assert-True ('scene4' -in $defPlanNames -and 'story-packages' -in $defPlanNames) 'default plan must include legacy scene4 and story-packages'
+    Assert-True ('campaign-data' -notin $defPlanNames -and 'enemy-sprites' -notin $defPlanNames) 'default plan must omit full-only domains'
+
+    $fullPlan = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $subRawHashes
+    $fullPlanNames = @($fullPlan | ForEach-Object { $_.Name })
+    Assert-True ('scene4' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'full plan must skip legacy scene4 and story-packages'
+    Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
+
+    $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
+    [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
+    [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
+    $audioSub = @($fullPlan | Where-Object { $_.Name -eq 'audio' })[0]
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must miss before stamp written'
+    Write-T3SubdomainStamp -AssetsDir $subCacheDir -Subdomain $audioSub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must hit after stamp written'
+    $mutatedHashes = $subRawHashes.Clone()
+    $mutatedHashes['mus.mkf'] = 'mus.mkf|4|9999'
+    $fullPlanMut = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $mutatedHashes
+    $audioSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'audio' })[0]
+    $worldSubOrig = @($fullPlan | Where-Object { $_.Name -eq 'world' })[0]
+    $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
+    Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
+
+    # Verify test e2e forwards --scope to T3 scope validation
+    $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
+    $e2eScopeRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--out', $e2eScopeOut)
+    Assert-Equal 1 $e2eScopeRes.ExitCode 'test e2e --gpu --scope bogus must exit 1'
+    Assert-True ($e2eScopeRes.StdErr -match 'Unsupported T3 assets scope') 'test e2e must forward --scope to Resolve-T3PrepareScope'
 
     # Verify mus.mkf, sounds.mkf, and rng.mkf affect Get-T3RawDataHash
     $hashDir = Join-Path $workDir 't3-hash-raw'
