@@ -616,6 +616,9 @@ public class MultiSceneWorldHostTests
             runner.SimulateKeyRelease(key);
         }
 
+        internal void Hold(Key key) => runner.SimulateKeyPress(key);
+        internal void Release(Key key) => runner.SimulateKeyRelease(key);
+
         internal async Task Wait(Func<bool> condition, int maxFrames = 240)
         {
             int observed = Updates;
@@ -654,7 +657,7 @@ public class MultiSceneWorldHostTests
 
     /// <summary>Creates a GUID-isolated synthetic 3-scene native world under res://Assets/RuntimeTests/
     /// matching PrepareWorld's exact PalWorldManifest.tres schema (zero MKF, zero offline JSON).</summary>
-    private sealed class SyntheticNativeWorldFixture : IDisposable
+    internal sealed class SyntheticNativeWorldFixture : IDisposable
     {
         private const string FakeSha = "1111111111111111111111111111111111111111111111111111111111111111";
         public string RootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");

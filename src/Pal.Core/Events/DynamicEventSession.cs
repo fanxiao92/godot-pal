@@ -52,6 +52,7 @@ public sealed class DynamicEventWorld
     private readonly Dictionary<int, System.Tuple<int, int>> sceneScripts = new();
     private readonly Dictionary<(int ObjectId, int SlotIndex), int> objectScripts = new();
     private readonly PartyTrailSlot[] partyTrail = new PartyTrailSlot[5];
+    private readonly List<PartyMemberPose> partyMemberPoses = new();
     private readonly Dictionary<int, int> playerSpriteNumbers = new();
     private readonly List<TriggerSoundRequest> soundRequests = new();
     private readonly List<TriggerMagicCastAnimationRequest> magicCastAnimationRequests = new();
@@ -82,6 +83,12 @@ public sealed class DynamicEventWorld
     public int ViewportY => Leader.Y - PartyOffsetY;
     /// <summary>gpGlobals->rgTrail[5] party movement trail.</summary>
     public IReadOnlyList<PartyTrailSlot> PartyTrail => Array.AsReadOnly(partyTrail);
+    /// <summary>Resolved trailing party member and follower poses (scene.c PAL_UpdatePartyGestures).</summary>
+    public IReadOnlyList<PartyMemberPose> PartyMemberPoses => partyMemberPoses.AsReadOnly();
+    /// <summary>True when the latest party gesture update was a walking step (PAL_UpdatePartyGestures fWalking).</summary>
+    public bool IsPartyWalking { get; internal set; }
+    /// <summary>Monotonically incremented whenever 0x0075 setParty updates the active party composition.</summary>
+    public int PartyCompositionVersion { get; internal set; }
     /// <summary>script.c 0x0075 party roles (role+1 words); retained after the event.</summary>
     public IReadOnlyList<int> PartyRoles { get; internal set; } = [0];
     /// <summary>script.c 0x0098 followers (0..2 MGO sprite IDs).</summary>
@@ -145,7 +152,7 @@ public sealed class DynamicEventWorld
     /// <summary>script.c 0x0065 roleId -> MGO sprite number overrides.</summary>
     public IReadOnlyDictionary<int, int> PlayerSpriteNumbers =>
         new System.Collections.ObjectModel.ReadOnlyDictionary<int, int>(playerSpriteNumbers);
-    /// <summary>True after 0x0065 (reload!=0) or 0x0098 (followers>0) requests a host player-sprite reload.</summary>
+    /// <summary>True after 0x0065 (reload!=0), 0x0075 (setParty), or 0x0098 (followers>0) requests a host player-sprite reload.</summary>
     public bool PendingPlayerSpriteReload { get; internal set; }
     /// <summary>Two-phase scene change armed by 0x0059; committed via CommitSceneChange.</summary>
     public PendingSceneChangeRequest? PendingSceneChange { get; internal set; }
@@ -198,6 +205,9 @@ public sealed class DynamicEventWorld
         PartyOffsetX = source.PartyOffsetX;
         PartyOffsetY = source.PartyOffsetY;
         Array.Copy(source.partyTrail, partyTrail, partyTrail.Length);
+        partyMemberPoses.AddRange(source.partyMemberPoses);
+        IsPartyWalking = source.IsPartyWalking;
+        PartyCompositionVersion = source.PartyCompositionVersion;
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
         Followers = Array.AsReadOnly(source.Followers.ToArray());
         Battlefield = source.Battlefield;
@@ -371,6 +381,7 @@ public sealed class DynamicEventWorld
             throw new InvalidDataException($"Party trail requires exactly {partyTrail.Length} slots.");
         for (int i = 0; i < partyTrail.Length; i++)
             partyTrail[i] = trail[i];
+        SyncPartyMemberPosesFromTrail(preserveExistingPositions: false);
     }
 
     private IReadOnlyList<DynamicEventObject> ResolveActiveObjects()
@@ -681,6 +692,145 @@ public sealed class DynamicEventWorld
         partyTrail[0] = new PartyTrailSlot(x, y, direction);
     }
 
+    /// <summary>scene.c PAL_UpdatePartyGestures (lines 653-776): updates trailing party member
+    /// positions with formation offset + obstacle fallback and leader/follower step cadence.</summary>
+    internal void UpdatePartyGestures(bool walking, StaticSceneRules? rules = null)
+    {
+        IsPartyWalking = walking;
+        var effectiveRules = rules ?? ActiveRules;
+        int stepPhase = Leader.StepPhase;
+        int iStepFrameLeader = (stepPhase & 1) != 0 ? (stepPhase + 1) / 2 : 0;
+        int iStepFrameFollower = (stepPhase & 1) != 0 ? 3 - iStepFrameLeader : 0;
+
+        var previous = partyMemberPoses.ToArray();
+        partyMemberPoses.Clear();
+
+        if (walking)
+        {
+            var trail1 = partyTrail[1];
+            var trail2 = partyTrail[2];
+            for (int i = 1; i < PartyRoles.Count; i++)
+            {
+                int x = trail1.X;
+                int y = trail1.Y;
+                if (i == 2)
+                {
+                    x += trail1.Direction is 1 or 3 ? -16 : 16;
+                    y += 8;
+                }
+                else
+                {
+                    x += trail1.Direction is 0 or 1 ? 16 : -16;
+                    y += trail1.Direction is 1 or 2 ? 8 : -8;
+                }
+
+                if (effectiveRules is not null && effectiveRules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0))
+                {
+                    x = trail1.X;
+                    y = trail1.Y;
+                }
+
+                partyMemberPoses.Add(new PartyMemberPose(
+                    i, IsFollower: false, PartyRoles[i], x, y, trail2.Direction, iStepFrameLeader, stepPhase));
+            }
+
+            for (int fi = 0; fi < Followers.Count; fi++)
+            {
+                int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
+                var trail = partyTrail[trailSlot];
+                partyMemberPoses.Add(new PartyMemberPose(
+                    PartyRoles.Count + fi, IsFollower: true, Followers[fi], trail.X, trail.Y, trail.Direction,
+                    iStepFrameFollower, stepPhase));
+            }
+        }
+        else
+        {
+            for (int i = 1; i < PartyRoles.Count; i++)
+            {
+                var prev = Array.FindIndex(previous, p => !p.IsFollower && p.PartyIndex == i);
+                int x = prev >= 0 ? previous[prev].X : partyTrail[1].X;
+                int y = prev >= 0 ? previous[prev].Y : partyTrail[1].Y;
+                partyMemberPoses.Add(new PartyMemberPose(
+                    i, IsFollower: false, PartyRoles[i], x, y, partyTrail[2].Direction, StepFrame3: 0, StepFrame4: 0));
+            }
+
+            for (int fi = 0; fi < Followers.Count; fi++)
+            {
+                int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
+                var trail = partyTrail[trailSlot];
+                var prev = Array.FindIndex(previous, p => p.IsFollower && p.PartyIndex == PartyRoles.Count + fi);
+                int x = prev >= 0 ? previous[prev].X : trail.X;
+                int y = prev >= 0 ? previous[prev].Y : trail.Y;
+                partyMemberPoses.Add(new PartyMemberPose(
+                    PartyRoles.Count + fi, IsFollower: true, Followers[fi], x, y, trail.Direction,
+                    StepFrame3: 0, StepFrame4: 0));
+            }
+        }
+    }
+
+    private void SyncPartyMemberPosesFromTrail(bool preserveExistingPositions, bool gathered = false)
+    {
+        var previous = preserveExistingPositions ? partyMemberPoses.ToArray() : [];
+        partyMemberPoses.Clear();
+        IsPartyWalking = false;
+
+        for (int i = 1; i < PartyRoles.Count; i++)
+        {
+            int x, y, dir;
+            if (gathered)
+            {
+                x = Leader.X;
+                y = Leader.Y - 1;
+                dir = Leader.Direction;
+            }
+            else
+            {
+                var prev = Array.FindIndex(previous, p => !p.IsFollower && p.PartyIndex == i);
+                int slotIdx = Math.Min(i, partyTrail.Length - 1);
+                x = prev >= 0 ? previous[prev].X : partyTrail[slotIdx].X;
+                y = prev >= 0 ? previous[prev].Y : partyTrail[slotIdx].Y;
+                dir = partyTrail[2].Direction;
+            }
+            partyMemberPoses.Add(new PartyMemberPose(
+                i, IsFollower: false, PartyRoles[i], x, y, dir, StepFrame3: 0, StepFrame4: 0));
+        }
+
+        for (int fi = 0; fi < Followers.Count; fi++)
+        {
+            int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
+            var trail = partyTrail[trailSlot];
+            int x = gathered ? Leader.X : trail.X;
+            int y = gathered ? Leader.Y : trail.Y;
+            int dir = gathered ? Leader.Direction : trail.Direction;
+            partyMemberPoses.Add(new PartyMemberPose(
+                PartyRoles.Count + fi, IsFollower: true, Followers[fi], x, y, dir, StepFrame3: 0, StepFrame4: 0));
+        }
+    }
+
+    /// <summary>play.c:197-232: when a blocking event object overlaps the player, try pushing the
+    /// player one step starting from (obj.Direction + 1) % 4 across all 4 directions.</summary>
+    internal bool TryPushPlayerAwayFromBlocker(DynamicEventObject obj, StaticSceneRules? rules = null)
+    {
+        if (obj.State < 2 || obj.Initial.SpriteNumber == 0) return false;
+        if (Math.Abs(obj.X - Leader.X) + Math.Abs(obj.Y - Leader.Y) * 2 > 12) return false;
+
+        var effectiveRules = rules ?? ActiveRules;
+        int dir = (obj.Direction + 1) % 4;
+        for (int i = 0; i < 4; i++)
+        {
+            int x = Leader.X + (dir is 0 or 1 ? -16 : 16);
+            int y = Leader.Y + (dir is 1 or 2 ? -8 : 8);
+            if (effectiveRules is null || !effectiveRules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0))
+            {
+                Leader = Leader with { X = unchecked((short)x), Y = unchecked((short)y) };
+                WorldChanged?.Invoke();
+                return true;
+            }
+            dir = (dir + 1) % 4;
+        }
+        return false;
+    }
+
     /// <summary>script.c PAL_PartyWalkTo one tick (0x0070/0x007A/0x007B).</summary>
     internal bool StepPartyWalkTowards(int targetX, int targetY, int speed)
     {
@@ -689,6 +839,7 @@ public sealed class DynamicEventWorld
         if (xOffset == 0 && yOffset == 0)
         {
             Leader = Leader with { StepPhase = 0 };
+            UpdatePartyGestures(walking: false);
             WorldChanged?.Invoke();
             return true;
         }
@@ -706,6 +857,8 @@ public sealed class DynamicEventWorld
             Direction = dir,
             StepPhase = arrived ? 0 : (Leader.StepPhase + 1) % 4
         };
+        UpdatePartyGestures(walking: true);
+        if (arrived) UpdatePartyGestures(walking: false);
         WorldChanged?.Invoke();
         return arrived;
     }
@@ -726,6 +879,7 @@ public sealed class DynamicEventWorld
         Leader = Leader with { X = (short)nextX, Y = (short)nextY, Direction = dir };
         obj.X = unchecked((ushort)(obj.X + dx));
         obj.Y = unchecked((ushort)(obj.Y + dy));
+        UpdatePartyGestures(walking: true);
         WorldChanged?.Invoke();
         return nextX == targetX && nextY == targetY;
     }
@@ -818,13 +972,15 @@ public sealed class DynamicEventWorld
     internal void MoveParty(int xOffset, int yOffset, int layerUnits)
     {
         ShiftPartyTrail(Leader.X, Leader.Y, Leader.Direction);
+        bool moved = xOffset != 0 || yOffset != 0;
         Leader = Leader with
         {
             X = unchecked((short)(Leader.X + xOffset)),
             Y = unchecked((short)(Leader.Y + yOffset)),
             Layer = unchecked((ushort)(layerUnits * 8)),
-            StepPhase = xOffset != 0 || yOffset != 0 ? (Leader.StepPhase + 1) % 4 : Leader.StepPhase
+            StepPhase = moved ? (Leader.StepPhase + 1) % 4 : Leader.StepPhase
         };
+        UpdatePartyGestures(walking: moved);
         WorldChanged?.Invoke();
     }
 
@@ -834,6 +990,7 @@ public sealed class DynamicEventWorld
         var slot = new PartyTrailSlot(Leader.X, Leader.Y, Leader.Direction);
         for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = slot;
         Leader = Leader with { StepPhase = 0 };
+        SyncPartyMemberPosesFromTrail(preserveExistingPositions: false, gathered: true);
         WorldChanged?.Invoke();
     }
 
@@ -880,6 +1037,7 @@ public sealed class DynamicEventWorld
             Followers = Array.AsReadOnly([spriteNum0]);
             PendingPlayerSpriteReload = true;
         }
+        SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
         WorldChanged?.Invoke();
     }
 
@@ -1241,6 +1399,7 @@ public sealed class DynamicEventWorld
             tx += xOff;
             ty += yOff;
         }
+        SyncPartyMemberPosesFromTrail(preserveExistingPositions: false);
         WorldChanged?.Invoke();
     }
 
@@ -1253,11 +1412,16 @@ public sealed class DynamicEventWorld
     }
 
     /// <summary>script.c 0x0075: replace the party with operand+1 roles (0 = empty); the empty
-    /// party keeps role0 (the reference's Dream 2.11 behavior).</summary>
+    /// party keeps role0 (the reference's Dream 2.11 behavior). Arms PendingPlayerSpriteReload
+    /// and bumps PartyCompositionVersion so hosts reload sprites and refresh party menus.</summary>
     internal void SetParty(int role0, int role1, int role2)
     {
         var roles = new[] { role0, role1, role2 }.Where(r => r != 0).Select(r => r - 1).ToArray();
-        PartyRoles = roles.Length > 0 ? roles : [0];
+        PartyRoles = Array.AsReadOnly(roles.Length > 0 ? roles : [0]);
+        PendingPlayerSpriteReload = true;
+        PartyCompositionVersion++;
+        SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
+        WorldChanged?.Invoke();
     }
 
     /// <summary>script.c 0x0013: pCurrent x/y words.</summary>
@@ -1757,7 +1921,7 @@ public sealed class DynamicEventSession
                         world.CountVanishTimes();
                         world.RestoreNegativeStates();
                     }
-                    if (!world.EnteringScene) RunAutoScripts();
+                    if (!world.EnteringScene) RunAutoScripts(wait.RunTriggers);
                 }
                 if (wait.UpdateGestures) CycleLeaderGesture();
                 world.TickChaseSpeedCycles();
@@ -1880,7 +2044,7 @@ public sealed class DynamicEventSession
 
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
             return true;
-        RunAutoScripts();
+        RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
             || Phase == DynamicEventPhase.Trigger
@@ -1891,8 +2055,15 @@ public sealed class DynamicEventSession
         world.TickChaseSpeedCycles();
         world.AdvanceFrameNumber();
 
+        var prevLeader = Current.Leader;
         bool changed = input.Update(ticksMilliseconds);
-        if (changed) world.Leader = Current.Leader; // the walk moved the party; the world tracks it
+        if (changed)
+        {
+            if (Current.IsWalking)
+                world.ShiftPartyTrail(prevLeader.X, prevLeader.Y, Current.Leader.Direction);
+            world.Leader = Current.Leader; // the walk moved the party; the world tracks it
+            world.UpdatePartyGestures(Current.IsWalking, exploration.Rules);
+        }
 
         bool search = searchPressed;
         searchPressed = false;
@@ -1949,7 +2120,7 @@ public sealed class DynamicEventSession
         returnDeadline = unchecked(ticksMilliseconds + 50);
     }
 
-    private void RunAutoScripts()
+    private void RunAutoScripts(bool runTriggers)
     {
         bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
         foreach (var obj in world.Objects)
@@ -1959,9 +2130,19 @@ public sealed class DynamicEventSession
                 return;
             if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
                 return;
-            if (obj.State <= 0 || obj.VanishTime != 0 || obj.AutoEntry == 0) continue;
-            obj.AutoEntry = RunAutoOneTick(obj);
-            if (world.EnteringScene) return;
+            if (obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
+            {
+                obj.AutoEntry = RunAutoOneTick(obj);
+                if (world.EnteringScene) return;
+            }
+            if (runTriggers && !world.EnteringScene
+                && (wasInTrigger || Phase != DynamicEventPhase.Trigger)
+                && PendingAutoTransition is null && PendingAutoLostReload is null
+                && PendingAutoEnding is null && PendingAutoShopRequest is null
+                && obj.State >= 2 && obj.Initial.SpriteNumber != 0)
+            {
+                world.TryPushPlayerAwayFromBlocker(obj, BuildRules());
+            }
         }
     }
 
@@ -2081,7 +2262,8 @@ public sealed class DynamicEventSession
                         EquipmentState = equipmentState,
                         PartyPoisons = partyPoisons,
                         ObjectTable = objectTable,
-                        StoreZeroItems = storeZeroItems
+                        StoreZeroItems = storeZeroItems,
+                        ReplayEquipments = ReplayAutoEquipmentsIfBound
                     };
                     if (!SharedScriptInterpreter.TryExecute(command, in ctx, out var outcome))
                         throw new InvalidDataException($"{command.Position}: unsupported auto-script command '{command.Op}'.");
@@ -2126,7 +2308,22 @@ public sealed class DynamicEventSession
         Sprite = obj.Sprite ?? obj.Initial.Sprite,
     };
 
-    private void ApplyWorld() => exploration.ReplaceRules(BuildRules(), world.Leader);
+    private void ReplayAutoEquipmentsIfBound()
+    {
+        if (roleLiveState is not null && equipmentState is not null && objectTable is not null)
+        {
+            TriggerScriptSession.UpdateAllEquipments(
+                events, language, objectTable, roleLiveState, equipmentState,
+                inventoryLiveState, partyPoisons, world, random);
+        }
+    }
+
+    private void ApplyWorld()
+    {
+        var rules = BuildRules();
+        world.ActiveRules = rules;
+        exploration.ReplaceRules(rules, world.Leader);
+    }
 }
 
 /// <summary>Mutable party HP/MP words for one role (script.c 0x001D/0x0022 writes).</summary>
