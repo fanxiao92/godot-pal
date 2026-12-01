@@ -46,6 +46,17 @@ public sealed class DynamicSceneEntry(int sceneId, int mapId, int onEnter, int o
 /// <summary>One slot of gpGlobals->rgTrail[5] (global.h TRAIL).</summary>
 public readonly record struct PartyTrailSlot(int X, int Y, int Direction);
 
+/// <summary>Resolved trailing party member or follower position and gesture (scene.c PAL_UpdatePartyGestures).</summary>
+public readonly record struct PartyMemberPose(
+    int PartyIndex,
+    bool IsFollower,
+    int RoleOrSpriteId,
+    int X,
+    int Y,
+    int Direction,
+    int StepFrame3,
+    int StepFrame4);
+
 /// <summary>Two-phase scene switch request armed by 0x0059 changeScene; committed by the host via CommitSceneChange.</summary>
 public sealed record PendingSceneChangeRequest(int TargetSceneId, int TargetMapId, int OnEnter, int OnTeleport);
 

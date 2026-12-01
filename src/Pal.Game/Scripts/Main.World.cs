@@ -42,6 +42,7 @@ public partial class Main
     private Color[]? worldPalette;
     private int worldAppliedPaletteId;
     private bool worldAppliedNightPalette;
+    private int worldAppliedPartyCompositionVersion;
     private int worldSaveCount;
     private bool worldRendererSubscribed;
     private bool worldDrawn;
@@ -153,6 +154,7 @@ public partial class Main
             worldPalette = palette;
             worldAppliedPaletteId = baseline.PaletteId;
             worldAppliedNightPalette = world.NightPalette;
+            worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
             worldSaveCount = 0;
             SaveContentIdentity = manifest.SaveContentIdentity;
             storySaveStorage = saveStorage;
@@ -840,6 +842,15 @@ public partial class Main
             visualChanged = true;
         }
 
+        // 0x0075 setParty: refresh exploration menu member list whenever party composition changes
+        if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion)
+        {
+            worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
+            if (roleLiveState is not null && worldEquipment is not null && worldPoisons is not null)
+                menu = BuildWorldMenu(world.PartyRoles, roleLiveState, worldEquipment, worldPoisons);
+            visualChanged = true;
+        }
+
         // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
         if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
@@ -946,38 +957,67 @@ public partial class Main
         var leaderSprite = manifest.ResidentSceneSprites.TryGetValue(leaderSpriteId, out var resolvedLeaderSprite)
             ? resolvedLeaderSprite : leader.Sprite;
         var effectiveLeader = leader with { Sprite = leaderSprite };
-        int leaderWalkFrames = leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord;
-        int leaderStep = leader.StepPhase switch { 2 => 0, 3 => 2, _ => leader.StepPhase };
+        int leaderWalkFrames = manifest.RoleWalkFrames.TryGetValue(leaderRoleId, out int lwf) && lwf > 0
+            ? lwf
+            : (leader.WalkFramesWord == 0 ? 3 : leader.WalkFramesWord);
+        int leaderStep = world.IsPartyWalking
+            ? (leaderWalkFrames == 4
+                ? leader.StepPhase
+                : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
+            : 0;
         int leaderFrame = effectiveLeader.Direction * leaderWalkFrames + leaderStep;
         if (!leaderSprite.Frames.ContainsKey(leaderFrame))
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
         var extraActors = new List<PartyRenderActor>();
-        int trailIndex = 0;
-
-        // Additional party members (indices 1..N-1) follow along PartyTrail
-        for (int i = 1; i < world.PartyRoles.Count; i++)
+        if (world.PartyMemberPoses.Count > 0)
         {
-            int roleId = world.PartyRoles[i];
-            int sid = ResolveRoleSpriteId(manifest, world, roleId);
-            if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
-            var trail = trailIndex < world.PartyTrail.Count ? world.PartyTrail[trailIndex] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
-            trailIndex++;
-            int walkFrames = manifest.RoleWalkFrames.TryGetValue(roleId, out int wf) && wf > 0 ? wf : 3;
-            int frameIdx = trail.Direction * walkFrames + leaderStep;
-            if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
-            extraActors.Add(new PartyRenderActor(sid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
+            foreach (var pose in world.PartyMemberPoses)
+            {
+                if (!pose.IsFollower)
+                {
+                    int sid = ResolveRoleSpriteId(manifest, world, pose.RoleOrSpriteId);
+                    if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
+                    int walkFrames = manifest.RoleWalkFrames.TryGetValue(pose.RoleOrSpriteId, out int wf) && wf > 0 ? wf : 3;
+                    int step = walkFrames == 4 ? pose.StepFrame4 : pose.StepFrame3;
+                    int frameIdx = pose.Direction * walkFrames + step;
+                    if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
+                    extraActors.Add(new PartyRenderActor(sid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
+                }
+                else
+                {
+                    int followerSid = pose.RoleOrSpriteId;
+                    if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
+                    int frameIdx = pose.Direction * 3 + pose.StepFrame3;
+                    if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
+                    extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
+                }
+            }
         }
-
-        // Followers (0..2) follow behind the party members along PartyTrail
-        foreach (int followerSid in world.Followers)
+        else
         {
-            if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
-            var trail = trailIndex < world.PartyTrail.Count ? world.PartyTrail[trailIndex] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
-            trailIndex++;
-            int frameIdx = trail.Direction * 3 + leaderStep;
-            if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
-            extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
+            // Fallback before first gesture update (e.g. initial frame before any walk or 0x0075/0x0046)
+            for (int i = 1; i < world.PartyRoles.Count; i++)
+            {
+                int roleId = world.PartyRoles[i];
+                int sid = ResolveRoleSpriteId(manifest, world, roleId);
+                if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
+                var trail = world.PartyTrail.Count > 1 ? world.PartyTrail[1] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
+                int walkFrames = manifest.RoleWalkFrames.TryGetValue(roleId, out int wf) && wf > 0 ? wf : 3;
+                int frameIdx = trail.Direction * walkFrames;
+                if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
+                extraActors.Add(new PartyRenderActor(sid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
+            }
+            for (int fi = 0; fi < world.Followers.Count; fi++)
+            {
+                int followerSid = world.Followers[fi];
+                if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
+                int slotIdx = Math.Min(3 + fi, world.PartyTrail.Count - 1);
+                var trail = slotIdx >= 0 ? world.PartyTrail[slotIdx] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
+                int frameIdx = trail.Direction * 3;
+                if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
+                extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
+            }
         }
 
         return rules.BuildPlan(effectiveLeader, leaderFrame, extraActors, world.PartyOffsetX, world.PartyOffsetY);
@@ -1155,6 +1195,7 @@ public partial class Main
         }
         worldAppliedPaletteId = manifest.Manifest.DefaultPaletteId;
         worldAppliedNightPalette = save.World.NightPalette;
+        worldAppliedPartyCompositionVersion = newSession.World.PartyCompositionVersion;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
@@ -1239,6 +1280,7 @@ public partial class Main
         worldPalette = null;
         worldAppliedPaletteId = 0;
         worldAppliedNightPalette = false;
+        worldAppliedPartyCompositionVersion = 0;
         worldDrawn = false;
         worldTransitionDeadline = 0;
         worldAutoTransitionDeadline = 0;
