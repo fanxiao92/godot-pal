@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -80,6 +81,8 @@ public partial class Main
         public uint LastTickMs { get; set; } = startedAtMs;
     }
 
+    /// <summary>Loaded NativeWorldManifest in --world-manifest mode.</summary>
+    public NativeWorldManifest? WorldManifest => worldManifest;
     /// <summary>Currently active on-demand scene scope in --world-manifest mode.</summary>
     public ActiveSceneScope? ActiveScene => worldActiveScene;
     /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
@@ -99,6 +102,10 @@ public partial class Main
     public int WorldDialoguePaletteChangedCount { get; private set; }
     /// <summary>Total BackgroundRestoreRequested callbacks handled from the world PalDialogueDisplay.</summary>
     public int WorldDialogueBackgroundRestoreCount { get; private set; }
+    /// <summary>Total ActiveSceneScope instances deterministically disposed across scene switches, map reloads, save loads, and release.</summary>
+    public int ActiveSceneDisposedCount { get; private set; }
+    /// <summary>Elapsed wall-clock milliseconds of the last committed two-phase scene switch.</summary>
+    public double LastSceneSwitchMs { get; private set; }
     /// <summary>Last rendered StaticScenePlan (includes multi-party members and followers).</summary>
     public StaticScenePlan? WorldRenderPlan { get; private set; }
     /// <summary>Currently parked 0x000A confirm dialog request, if any.</summary>
@@ -150,7 +157,7 @@ public partial class Main
             compositor.Palette.SetPalette(paletteRgb);
             var palette = compositor.Palette.CopyActiveColors();
 
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null);
+            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: false);
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
@@ -169,7 +176,6 @@ public partial class Main
                 world, scope.Rules, manifest, language, random, cash, inventory, equipment, poisons);
 
             var initialPlan = BuildWorldRenderPlan(manifest, scope, session);
-            scope.MapScene.InitializeScene(initialPlan, scope.TextureFor);
             compositor.SubmitScenePlan(initialPlan, scope.IndexedTextureFor);
 
             var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
@@ -205,6 +211,8 @@ public partial class Main
             WorldMapReloads = 0;
             WorldDialoguePaletteChangedCount = 0;
             WorldDialogueBackgroundRestoreCount = 0;
+            ActiveSceneDisposedCount = 0;
+            LastSceneSwitchMs = 0.0;
             WorldLoadFailureTerminal = false;
             WorldLoadFailure = null;
 
@@ -542,10 +550,12 @@ public partial class Main
 
         if (world.PendingSceneChange is { } pending)
         {
+            var switchWatch = Stopwatch.StartNew();
             int targetSceneId = pending.TargetSceneId;
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
             // Phase 1: load & validate new ActiveSceneScope fail-closed before touching current scope
-            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, palette: null);
+            bool routeC = worldCompositor is not null;
+            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, palette: null, buildLegacyTextures: !routeC);
             candidate.MapScene.Visible = false;
             try
             {
@@ -561,7 +571,10 @@ public partial class Main
                     });
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                if (routeC)
+                    ValidateIndexedPlanTextures(candidate, previewPlan);
+                else
+                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
             }
             catch
             {
@@ -578,20 +591,26 @@ public partial class Main
             worldDrawn = false;
             WorldSceneSwitches++;
             RenderWorldScene();
-            GD.Print($"PAL_WORLD_SCENE_SWITCHED:scene={world.SceneId};map={candidate.MapId};switches={WorldSceneSwitches}");
+            switchWatch.Stop();
+            LastSceneSwitchMs = switchWatch.Elapsed.TotalMilliseconds;
+            GD.Print($"PAL_WORLD_SCENE_SWITCHED:scene={world.SceneId};map={candidate.MapId};switches={WorldSceneSwitches};ms={LastSceneSwitchMs:F2}");
             return true;
         }
 
         if (world.PendingMapReload is { } reload)
         {
             // Phase 1: load & validate reloaded map fail-closed
-            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, palette: null);
+            bool routeC = worldCompositor is not null;
+            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, palette: null, buildLegacyTextures: !routeC);
             candidate.MapScene.Visible = false;
             try
             {
                 var previewRules = candidate.Rules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                if (routeC)
+                    ValidateIndexedPlanTextures(candidate, previewPlan);
+                else
+                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
             }
             catch
             {
@@ -699,13 +718,23 @@ public partial class Main
         ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"
         || dynamicSession?.PendingAutoTransition?.Kind == "waitForAnyKey";
 
+    private static void ValidateIndexedPlanTextures(ActiveSceneScope scope, StaticScenePlan plan)
+    {
+        for (int i = 0; i < plan.Commands.Count; i++)
+            _ = scope.IndexedTextureFor(plan.Commands[i]);
+    }
+
     private void SwapActiveSceneScope(ActiveSceneScope candidate)
     {
         var oldScope = worldActiveScene;
         worldActiveScene = candidate;
         mapScene = candidate.MapScene;
         mapScene.Visible = false;
-        oldScope?.Dispose();
+        if (oldScope is not null)
+        {
+            oldScope.Dispose();
+            ActiveSceneDisposedCount++;
+        }
         AddChild(mapScene);
         if (worldCompositor is not null) MoveChild(worldCompositor, GetChildCount() - 1);
         if (menuView is not null && GodotObject.IsInstanceValid(menuView)) MoveChild(menuView, GetChildCount() - 1);
@@ -1520,8 +1549,10 @@ public partial class Main
                 _ = manifest.EnsureResidentSprite(roleSpriteId, out _);
         }
 
+        var loadSwitchWatch = Stopwatch.StartNew();
         var restoredPaletteRgb = manifest.LoadPaletteRgb(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);
-        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, palette: null);
+        bool routeC = worldCompositor is not null;
+        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, palette: null, buildLegacyTextures: !routeC);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -1549,7 +1580,10 @@ public partial class Main
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
+            if (routeC)
+                ValidateIndexedPlanTextures(candidateScope, restoredPlan);
+            else
+                candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
         }
         catch
@@ -1609,7 +1643,12 @@ public partial class Main
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
         ResetWorldCampaignSessionState();
-        if (sceneChanged) WorldSceneSwitches++;
+        if (sceneChanged)
+        {
+            WorldSceneSwitches++;
+            loadSwitchWatch.Stop();
+            LastSceneSwitchMs = loadSwitchWatch.Elapsed.TotalMilliseconds;
+        }
         GD.Print($"PAL_WORLD_LOAD_COMPLETED:slot={slot};scene={newSession.World.SceneId};map={candidateScope.MapId};savedTimes={worldSaveCount}");
     }
 
@@ -1724,8 +1763,12 @@ public partial class Main
         worldEquipmentObjects = null;
         ReleaseWorldCampaign();
         ReleaseWorldCutsceneAndTitle();
-        worldActiveScene?.Dispose();
-        worldActiveScene = null;
+        if (worldActiveScene is not null)
+        {
+            worldActiveScene.Dispose();
+            ActiveSceneDisposedCount++;
+            worldActiveScene = null;
+        }
         if (worldCompositor is not null && GodotObject.IsInstanceValid(worldCompositor))
         {
             worldCompositor.GetParent()?.RemoveChild(worldCompositor);

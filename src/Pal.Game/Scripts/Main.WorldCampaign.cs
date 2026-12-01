@@ -502,6 +502,8 @@ public partial class Main
             var view = StoryBattleViewFactory();
             try
             {
+                if (worldCompositor is not null)
+                    view.AttachCompositor(worldCompositor);
                 view.Initialize(palette, dynamicFont, worldCampaign.Words, maxHps, visual, pending.EnemyTeamId);
             }
             catch
@@ -553,7 +555,7 @@ public partial class Main
             ClearHeldExplorationDirections();
 
             Display?.SetProcess(false);
-            if (worldCompositor is not null) worldCompositor.Visible = false;
+            if (worldCompositor is not null) worldCompositor.Visible = true;
             AddChild(view);
             view.Present(pending.Lifecycle.Current.Combat, WorldBattleMode.Value, worldBattleEnemyIdle, highlightedEnemySlot: worldBattleTargetSlot);
             GD.Print($"PAL_WORLD_BATTLE_STARTED:team={pending.EnemyTeamId};boss={pending.IsBoss};party=[{string.Join(",", world.PartyRoles)}]");
@@ -1220,7 +1222,12 @@ public partial class Main
         }
 
         FreeWorldBattleView();
-        if (worldCompositor is not null) worldCompositor.Visible = true;
+        if (worldCompositor is not null)
+        {
+            worldCompositor.Visible = true;
+            if (worldPalette is not null)
+                worldCompositor.Palette.SetPalette(worldPalette);
+        }
         ClearWorldBattleState();
 
         request.Lifecycle.NotifyBattleExited();

@@ -9,6 +9,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.Save;
 using Pal.Core.State;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
@@ -31,10 +32,15 @@ public sealed class NativeWorldManifest
     public IReadOnlyDictionary<int, PalSprite> ResidentPalSprites => residentPalSprites;
     public IReadOnlyDictionary<int, SceneSprite> ResidentSceneSprites => residentSceneSprites;
     public string SaveContentIdentity => Manifest.BundleSha256;
+    /// <summary>Total RG8 indexed textures built for resident sprites across the lifetime of this manifest.</summary>
+    public int ResidentIndexedTextureBuildCount { get; private set; }
+    /// <summary>Total cached resident sprite RG8 indexed texture hits reused across scenes.</summary>
+    public int ResidentIndexedTextureCacheHits { get; private set; }
 
     private readonly Dictionary<int, PalSprite> residentPalSprites;
     private readonly Dictionary<int, SceneSprite> residentSceneSprites;
     private readonly Dictionary<(int PaletteId, bool Night), PaletteRgb[]> paletteRgbCache = new();
+    private readonly Dictionary<int, Dictionary<int, ImageTexture>> residentIndexedTextures = new();
 
     public int PaletteLoadDiskCount { get; private set; }
     public int PaletteCacheHitCount { get; private set; }
@@ -220,6 +226,29 @@ public sealed class NativeWorldManifest
         LoadSpriteInto(Manifest, spriteId, residentPalSprites, residentSceneSprites);
         palSprite = residentPalSprites[spriteId];
         return residentSceneSprites[spriteId];
+    }
+
+    /// <summary>Returns cached RG8 indexed textures (frameIndex -> ImageTexture) for a resident sprite,
+    /// building them once on first request and reusing them across all scene switches.</summary>
+    public IReadOnlyDictionary<int, ImageTexture> GetResidentIndexedTextures(int spriteId)
+    {
+        if (residentIndexedTextures.TryGetValue(spriteId, out var cached))
+        {
+            ResidentIndexedTextureCacheHits += cached.Count;
+            return cached;
+        }
+
+        if (!residentPalSprites.TryGetValue(spriteId, out var sprite))
+            _ = EnsureResidentSprite(spriteId, out sprite);
+
+        var built = new Dictionary<int, ImageTexture>(sprite.Frames.Count);
+        foreach (var frame in sprite.Frames)
+        {
+            built[frame.Index] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            ResidentIndexedTextureBuildCount++;
+        }
+        residentIndexedTextures[spriteId] = built;
+        return built;
     }
 
     public Color[] LoadPaletteColors(int paletteId, bool night)
