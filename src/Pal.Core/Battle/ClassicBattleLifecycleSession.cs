@@ -178,10 +178,11 @@ public sealed class ClassicBattleLifecycleSession
     }
 
     /// <summary>Commits a combat-script player action (magic, item use, or throw) through the active combat owner.</summary>
-    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction)
+    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction,
+        bool isMagic = false, bool isOffensiveMagic = true)
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
-        activeCombat.SelectScriptAction(partyIndex, targetSlot, executeAction);
+        activeCombat.SelectScriptAction(partyIndex, targetSlot, executeAction, isMagic, isOffensiveMagic);
         Current = View(activeCombat.Current);
     }
 
@@ -200,6 +201,15 @@ public sealed class ClassicBattleLifecycleSession
         IReadOnlyList<int>? battlefieldMagicEffects = null)
     {
         activeCombat?.BindMagicContext(objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    /// <summary>Binds optional party poison state and round-end poison script runners to the active combat session.</summary>
+    public void BindPoisonContext(
+        PartyPoisonState? partyPoisons = null,
+        Func<int, int, int>? runPlayerPoisonScript = null,
+        Func<int, int, int>? runEnemyPoisonScript = null)
+    {
+        activeCombat?.BindPoisonContext(partyPoisons, runPlayerPoisonScript, runEnemyPoisonScript);
     }
 
     /// <summary>Projects full MAGIC visual metadata using the combat session's bound tables (or null when unbound).</summary>
@@ -244,6 +254,8 @@ public sealed class ClassicBattleLifecycleSession
             role.HiddenExperience["health"].Count = player.Counts.Health;
             role.HiddenExperience["defense"].Count = player.Counts.Defense;
             role.HiddenExperience["flee"].Count = player.Counts.Flee;
+            for (int s = 0; s < role.Statuses.Length; s++)
+                role.Statuses[s] = s < player.Statuses.Count ? player.Statuses[s] : 0;
         }
     }
 

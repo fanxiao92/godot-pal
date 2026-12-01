@@ -93,6 +93,19 @@ public sealed record ClassicBattleDefinition(IReadOnlyList<ClassicBattlePlayer> 
 public enum ClassicBattlePhase { Selecting, Resolving, Won, Lost, Escaped, RoleHook }
 public enum ClassicBattleSide { Player, Enemy }
 public enum ClassicBattleHookKind { Dying, FriendDeath }
+/// <summary>PAL_CLASSIC battle status indices matching global.h tagSTATUS (0..8).</summary>
+public enum BattleStatus
+{
+    Confused = 0,
+    Paralyzed = 1,
+    Sleep = 2,
+    Silence = 3,
+    Puppet = 4,
+    Bravery = 5,
+    Protect = 6,
+    Haste = 7,
+    DualAttack = 8
+}
 /// <summary>One mid-battle role script paused on the fight.c 768-880 post-action check.
 /// Dying hooks carry the dying member's own script and role; friend-death hooks carry the
 /// coverer's script, party index and role (the caller PAL_RunTriggerScript receives).</summary>
@@ -115,6 +128,8 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
     public int? CovererPartyIndex { get; init; }
     /// <summary>Magic object ID when this action was a player/cooperative/enemy magic cast; null for physical attacks.</summary>
     public int? MagicObjectId { get; init; }
+    /// <summary>True when a confused actor attacked a member of its own side (fight.c:3760 AttackMate / fight.c:4591 confused enemy).</summary>
+    public bool FriendlyFire { get; init; }
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {
@@ -145,6 +160,10 @@ public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp,
     public int BattleSpriteOverride { get; init; }
     /// <summary>Effective cooperative magic object ID (PAL_GetPlayerCooperativeMagic: equipment override or base).</summary>
     public int CooperativeMagic { get; init; }
+    /// <summary>Active 9-word status counters (indices per <see cref="BattleStatus"/>); empty when all zero.</summary>
+    public IReadOnlyList<int> Statuses { get; init; } = [];
+    /// <summary>Active poison object IDs on this party member; empty when unpoisoned.</summary>
+    public IReadOnlyList<int> PoisonIds { get; init; } = [];
 }
 public sealed record ClassicBattleEnemyView(int Slot, int Id, int Hp)
 {

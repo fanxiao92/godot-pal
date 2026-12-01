@@ -897,4 +897,314 @@ public sealed partial class ClassicBattleSession
             ResistanceToSorcery = info?.ResistanceToSorcery ?? enemies[fallbackSlot].ResistanceToSorcery
         };
     }
+
+    /// <summary>Binds optional party poison state and round-end poison script runners
+    /// (fight.c:1620-1662: player poison scripts receive roleId; enemy poison scripts receive enemySlot).</summary>
+    public void BindPoisonContext(
+        PartyPoisonState? partyPoisons = null,
+        Func<int, int, int>? runPlayerPoisonScript = null,
+        Func<int, int, int>? runEnemyPoisonScript = null)
+    {
+        boundPartyPoisons = partyPoisons;
+        this.runPlayerPoisonScript = runPlayerPoisonScript;
+        this.runEnemyPoisonScript = runEnemyPoisonScript;
+        Publish();
+    }
+
+    /// <summary>Reads a player's active status turn counter (0 = inactive).</summary>
+    public int GetPlayerStatus(int partyIndex, BattleStatus status) =>
+        partyIndex >= 0 && partyIndex < players.Length ? playerStatuses[partyIndex][(int)status] : 0;
+
+    /// <summary>Reads an enemy's active status turn counter (0 = inactive).</summary>
+    public int GetEnemyStatus(int enemySlot, BattleStatus status) =>
+        IsValidEnemySlot(enemySlot) ? enemyStatuses[enemySlot][(int)status] : 0;
+
+    /// <summary>global.c PAL_SetPlayerStatus (PAL_CLASSIC): applies a battle status to a party member.</summary>
+    public bool TrySetPlayerStatus(int partyIndex, int status, int rounds)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return false;
+        int word = unchecked((ushort)rounds);
+        switch (status)
+        {
+            case StatusConfused:
+            case StatusDisabled:
+            case StatusSleep:
+            case StatusSilence:
+                if (playerStatuses[partyIndex][status] == 0)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            case StatusPuppet:
+                if (playerHp[partyIndex] != 0) return false;
+                if (playerStatuses[partyIndex][status] < word)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            case StatusBravery:
+            case StatusProtect:
+            case StatusHaste:
+            case StatusDualAttack:
+                if (playerHp[partyIndex] != 0 && playerStatuses[partyIndex][status] < word)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            default:
+                return false;
+        }
+        Publish();
+        return true;
+    }
+
+    /// <summary>Applies a battle status to a party member addressed by roleId.</summary>
+    public bool TrySetPlayerStatusByRole(int roleId, int status, int rounds)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        return partyIndex >= 0 && TrySetPlayerStatus(partyIndex, status, rounds);
+    }
+
+    /// <summary>global.c PAL_RemovePlayerStatus: clears a timed status (&lt;= 999) while preserving persistent equipment statuses (&gt;= 1000).</summary>
+    public void RemovePlayerStatus(int partyIndex, int status)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return;
+        if (playerStatuses[partyIndex][status] >= BattleEquipmentState.PersistentStatusFloor)
+            return;
+        playerStatuses[partyIndex][status] = 0;
+        Publish();
+    }
+
+    /// <summary>Clears a timed status on a party member addressed by roleId.</summary>
+    public void RemovePlayerStatusByRole(int roleId, int status)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        if (partyIndex >= 0) RemovePlayerStatus(partyIndex, status);
+    }
+
+    /// <summary>Clears a status on an enemy slot.</summary>
+    public void ClearEnemyStatus(int enemySlot, int status)
+    {
+        if (!IsValidEnemySlot(enemySlot) || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return;
+        enemyStatuses[enemySlot][status] = 0;
+        Publish();
+    }
+
+    /// <summary>Applies poison damage (or general direct damage) to a party member, clamping HP at 0 and emitting death SFX.</summary>
+    public void InflictDamageToPlayer(int partyIndex, int damage)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || damage <= 0 || playerHp[partyIndex] == 0)
+            return;
+        int prevHp = playerHp[partyIndex];
+        playerHp[partyIndex] = Math.Max(0, prevHp - damage);
+        if (prevHp > 0 && playerHp[partyIndex] == 0)
+            EmitBattleSfx(BattleSfxKind.PlayerDeath, players[partyIndex].DeathSound, targetIndex: partyIndex);
+        Publish();
+    }
+
+    /// <summary>Applies direct/poison damage to a party member addressed by roleId.</summary>
+    public void InflictDamageToPlayerByRole(int roleId, int damage)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        if (partyIndex >= 0) InflictDamageToPlayer(partyIndex, damage);
+    }
+
+    /// <summary>Adds a poison (objectId + round-end script entry) to a party member.</summary>
+    public bool ApplyPoisonToPlayer(int partyIndex, int poisonId, int scriptEntry = 0)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || poisonId is < 1 or > 65535)
+            return false;
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            bool added = boundPartyPoisons.TryAddPoison(roleId, poisonId, scriptEntry);
+            if (added) Publish();
+            return added;
+        }
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+            if (playerPoisons[partyIndex][j].PoisonId == poisonId) return false;
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+        {
+            if (playerPoisons[partyIndex][j].PoisonId == 0)
+            {
+                playerPoisons[partyIndex][j] = new PoisonSlot(poisonId, unchecked((ushort)scriptEntry));
+                Publish();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Removes a specific poison object ID from a party member.</summary>
+    public void CurePoisonForPlayer(int partyIndex, int poisonId)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length) return;
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            boundPartyPoisons.CureByKind(roleId, poisonId);
+            Publish();
+            return;
+        }
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+            if (playerPoisons[partyIndex][j].PoisonId == poisonId)
+                playerPoisons[partyIndex][j] = new PoisonSlot(0, 0);
+        Publish();
+    }
+
+    /// <summary>Adds a poison (objectId + round-end script entry) directly to an enemy slot (bypassing sorcery resistance roll).</summary>
+    public bool AddEnemyPoison(int enemySlot, int poisonId, int scriptEntry = 0)
+    {
+        if (!IsValidEnemySlot(enemySlot) || poisonId is < 1 or > 65535) return false;
+        for (int j = 0; j < MaxEnemyPoisons; j++)
+            if (enemyPoisons[enemySlot][j].PoisonId == poisonId) return false;
+        for (int j = 0; j < MaxEnemyPoisons; j++)
+        {
+            if (enemyPoisons[enemySlot][j].PoisonId == 0)
+            {
+                enemyPoisons[enemySlot][j] = new PoisonSlot(poisonId, unchecked((ushort)scriptEntry));
+                Publish();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private IReadOnlyList<int> GetPlayerPoisonIds(int partyIndex)
+    {
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            var boundSlots = boundPartyPoisons.Slots(roleId);
+            return boundSlots.Any(s => s.PoisonId != 0)
+                ? (IReadOnlyList<int>)Array.AsReadOnly(boundSlots.Where(s => s.PoisonId != 0).Select(s => s.PoisonId).ToArray())
+                : Array.Empty<int>();
+        }
+        return playerPoisons[partyIndex].Any(s => s.PoisonId != 0)
+            ? (IReadOnlyList<int>)Array.AsReadOnly(playerPoisons[partyIndex].Where(s => s.PoisonId != 0).Select(s => s.PoisonId).ToArray())
+            : Array.Empty<int>();
+    }
+
+    /// <summary>fight.c:3760-3854 kBattleActionAttackMate: confused player attacks a random living ally.</summary>
+    private void AttackMate(int partyIndex)
+    {
+        bool hasOtherAlive = false;
+        for (int i = 0; i < players.Length; i++)
+        {
+            if (i != partyIndex && playerHp[i] > 0)
+            {
+                hasOtherAlive = true;
+                break;
+            }
+        }
+        if (!hasOtherAlive) return;
+
+        int target;
+        do { target = random.NextInclusive(0, players.Length - 1); }
+        while (target == partyIndex || playerHp[target] == 0);
+
+        int str = EffectivePanel(players[partyIndex].Attack, boostAttack[partyIndex]);
+        int def = EffectivePanel(players[target].Defense, boostDefense[target]);
+        if (defending[target]) def = unchecked((ushort)(def * 2));
+
+        short damage = BaseDamage(str, def);
+        damage = (short)(damage / 2);
+        if (playerStatuses[target][StatusProtect] > 0) damage = (short)(damage / 2);
+        if (damage <= 0) damage = 1;
+        if (damage > playerHp[target]) damage = (short)playerHp[target];
+
+        EmitBattleSfx(BattleSfxKind.PlayerWeapon, players[partyIndex].WeaponSound, actorIndex: partyIndex, targetIndex: target);
+        int prevHp = playerHp[target];
+        playerHp[target] -= damage;
+        if (prevHp > 0 && playerHp[target] == 0)
+            EmitBattleSfx(BattleSfxKind.PlayerDeath, players[target].DeathSound, actorIndex: partyIndex, targetIndex: target);
+
+        var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, players[target].RoleId, damage, false, false)
+        { ActorIndex = partyIndex, TargetIndex = target, FriendlyFire = true };
+        Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+    }
+
+    /// <summary>fight.c:4591-4655: confused enemy picks a random living enemy; if different from itself, deals physical damage.</summary>
+    private void EnemyAttackConfused(int enemySlot)
+    {
+        int target;
+        do { target = random.NextInclusive(0, enemyCount - 1); }
+        while (!IsValidEnemySlot(target) || enemyHp[target] == 0);
+
+        if (target == enemySlot) return;
+
+        int str = enemies[enemySlot].Attack + (enemies[enemySlot].Level + 6) * 6;
+        int def = enemies[target].Defense + (enemies[target].Level + 6) * 4;
+        short baseDmg = BaseDamage(str, def);
+        int physRes = enemies[target].PhysicalResistance;
+        short damage = physRes != 0 ? (short)(baseDmg * 2 / physRes) : (short)(baseDmg * 2);
+        if (damage <= 0) damage = 1;
+
+        ApplyEnemyDamage(target, damage);
+        var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, enemies[target].Id, damage, false, false)
+        { ActorIndex = enemySlot, TargetIndex = target, FriendlyFire = true };
+        Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+    }
+
+    /// <summary>fight.c:1614-1662: end-of-round player poisons + status decrements, then enemy poisons + status decrements.</summary>
+    private void SettleEndOfRoundPoisonsAndStatuses()
+    {
+        for (int i = 0; i < players.Length; i++)
+        {
+            int roleId = players[i].RoleId;
+            bool useBound = boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId);
+            for (int j = 0; j < MaxPlayerPoisons; j++)
+            {
+                PoisonSlot slot = useBound ? boundPartyPoisons!.Slots(roleId)[j] : playerPoisons[i][j];
+                if (slot.PoisonId == 0) continue;
+                int scriptAddr = slot.ScriptEntry != 0
+                    ? slot.ScriptEntry
+                    : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 0) ?? 0);
+                if (scriptAddr != 0 && runPlayerPoisonScript is not null)
+                {
+                    int nextEntry = runPlayerPoisonScript(scriptAddr, roleId);
+                    if (useBound) boundPartyPoisons!.TryUpdateScriptEntry(roleId, j, nextEntry);
+                    else playerPoisons[i][j] = slot with { ScriptEntry = nextEntry };
+                    EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    if (Completion is not null) return;
+                }
+            }
+
+            // fight.c:1632-1638: decrement timed statuses (1..999); persistent equipment statuses (>= 1000) stay intact.
+            for (int s = 0; s < BattleEquipmentState.StatusCount; s++)
+            {
+                if (playerStatuses[i][s] > 0 && playerStatuses[i][s] < BattleEquipmentState.PersistentStatusFloor)
+                    playerStatuses[i][s]--;
+            }
+        }
+
+        var enemyPoisonRunner = runEnemyPoisonScript ?? runEnemyScript;
+        for (int i = 0; i < enemyCount; i++)
+        {
+            if (!IsValidEnemySlot(i) || enemyHp[i] == 0) continue;
+            for (int j = 0; j < MaxEnemyPoisons; j++)
+            {
+                PoisonSlot slot = enemyPoisons[i][j];
+                if (slot.PoisonId == 0) continue;
+                int scriptAddr = slot.ScriptEntry != 0
+                    ? slot.ScriptEntry
+                    : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 2) ?? 0);
+                if (scriptAddr != 0 && enemyPoisonRunner is not null)
+                {
+                    int nextEntry = enemyPoisonRunner(scriptAddr, i);
+                    enemyPoisons[i][j] = slot with { ScriptEntry = nextEntry };
+                    EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    if (Completion is not null) return;
+                    if (enemyHp[i] == 0) break;
+                }
+            }
+
+            // fight.c:1655-1661: decrement enemy timed statuses.
+            if (enemyHp[i] > 0)
+            {
+                for (int s = 0; s < BattleEquipmentState.StatusCount; s++)
+                {
+                    if (enemyStatuses[i][s] > 0 && enemyStatuses[i][s] < BattleEquipmentState.PersistentStatusFloor)
+                        enemyStatuses[i][s]--;
+                }
+            }
+        }
+    }
 }

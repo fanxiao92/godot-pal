@@ -121,6 +121,18 @@ public sealed class PartyPoisonState
         return true;
     }
 
+    /// <summary>Updates the stored wPoisonScript entry for an occupied poison slot after round-end
+    /// execution (fight.c:1624-1625).</summary>
+    public bool TryUpdateScriptEntry(int roleId, int slotIndex, int nextScriptEntry)
+    {
+        Role(roleId);
+        if (slotIndex is < 0 or >= Capacity || !Word(nextScriptEntry)) return false;
+        if (!slots.TryGetValue(roleId, out var row)) return false;
+        if (row[slotIndex].PoisonId == 0) return false;
+        row[slotIndex] = row[slotIndex] with { ScriptEntry = nextScriptEntry };
+        return true;
+    }
+
     /// <summary>global.c PAL_CurePoisonByKind (lines 1520-1564): zeroes any slot matching poisonId.</summary>
     public void CureByKind(int roleId, int poisonId)
     {
