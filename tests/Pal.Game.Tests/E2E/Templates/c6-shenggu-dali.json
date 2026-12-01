@@ -37,7 +37,7 @@
         "magic": { "value": 310, "level": 6, "count": 0 }
       },
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [364, 372],
+      "magics": [371, 372],
       "coveredByRoleId": 0,
       "attack": 208,
       "magicPower": 374,
@@ -93,7 +93,7 @@
         "dexterity": { "value": 280, "level": 6, "count": 0 }
       },
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [380, 384],
+      "magics": [380, 383],
       "coveredByRoleId": 0,
       "attack": 274,
       "magicPower": 318,

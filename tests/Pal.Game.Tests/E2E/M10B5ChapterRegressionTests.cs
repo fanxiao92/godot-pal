@@ -103,7 +103,18 @@ public class M10B5ChapterRegressionTests
             // 1. C1 Normal New Game from real Title Menu ("新的故事") -> Scene 1 -> Scene 2
             await AdvanceTitleToMainMenuAsync(host);
             AssertThat(host.Main.TitleMenuSnapshot!.SelectedOption).IsEqual(TitleMenuOption.NewGame);
-            host.Tap(Key.Enter);
+            // Selecting "新的故事" on full real assets may play 3.ogv (TitleVideoStage.NewGame3) while Phase stays MainMenu;
+            // tap Confirm once per frame until Playing is entered.
+            ulong newGameDeadline = Time.GetTicksMsec() + 30000;
+            while (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.Playing)
+            {
+                host.AssertHealthy();
+                if (Time.GetTicksMsec() > newGameDeadline)
+                    throw new TimeoutException($"Timed out entering Playing from NewGame; phase={host.Main.TitleMenuSnapshot.Phase}");
+                host.Tap(Key.Enter);
+                await host.AwaitFrame();
+                await host.AwaitFrame();
+            }
             await host.Wait(
                 () => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
                       && host.Main.Dynamic?.World.SceneId == 1,
@@ -312,7 +323,8 @@ public class M10B5ChapterRegressionTests
                         throw new TimeoutException(
                             $"C8 ending did not return to Title MainMenu within 90s; completed={host.Main.WorldEndingCompleted}; phase={host.Main.TitleMenuSnapshot?.Phase}");
 
-                    bool pressAny = host.Main.WorldCutscenePlayer!.WaitingForEndingKey;
+                    bool pressAny = host.Main.WorldCutscenePlayer!.WaitingForEndingKey
+                        || host.Main.WorldCutscenePlayer.IsVideoPlaying;
                     host.Main.StepWorldEndingForHost(600, anyKeyPressed: pressAny);
                     await host.AwaitFrame();
                 }
@@ -325,18 +337,25 @@ public class M10B5ChapterRegressionTests
                 AssertThat(host.Main.WorldSceneSwitches).IsEqual(0);
                 AssertThat(host.Main.WorldMapReloads).IsEqual(0);
 
-                // Start a SECOND fresh New Game from Title Main Menu
+                // Start a SECOND fresh New Game from Title Main Menu (skip 3.ogv if present on --scope full)
                 if (host.Main.TitleMenuSnapshot.SelectedOption != TitleMenuOption.NewGame)
                 {
                     host.Tap(Key.Up);
                     await host.Wait(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.NewGame);
                 }
-                host.Tap(Key.Enter);
-                await host.Wait(
-                    () => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
-                          && host.Main.Dynamic?.World.SceneId == 1
-                          && !host.Main.WorldCutscenePlayer!.IsOverlayVisible,
-                    timeoutMs: 25000);
+                ulong secondNewGameDeadline = Time.GetTicksMsec() + 25000UL;
+                while (!(host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
+                         && host.Main.Dynamic?.World.SceneId == 1
+                         && !host.Main.WorldCutscenePlayer!.IsOverlayVisible))
+                {
+                    host.AssertHealthy();
+                    if (Time.GetTicksMsec() > secondNewGameDeadline)
+                        throw new TimeoutException(
+                            $"C8 second New Game did not enter Scene 1 within 25s; phase={host.Main.TitleMenuSnapshot?.Phase}; scene={host.Main.Dynamic?.World.SceneId}");
+                    if (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.Playing)
+                        host.Tap(Key.Enter);
+                    await host.AwaitFrame();
+                }
 
                 AssertThat(host.Main.Failure).IsNull();
                 AssertThat(host.Main.CurrentRecoverySlot).IsNull();

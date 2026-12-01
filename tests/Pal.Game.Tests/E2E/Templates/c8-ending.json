@@ -17,7 +17,7 @@
         "defense": { "value": 470, "level": 8, "count": 0 }
       },
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [356, 360, 368, 374],
+      "magics": [356, 360, 361, 374],
       "coveredByRoleId": 0,
       "attack": 590,
       "magicPower": 460,
@@ -37,7 +37,7 @@
         "magic": { "value": 560, "level": 9, "count": 0 }
       },
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [364, 372, 378, 382],
+      "magics": [371, 372, 378, 382],
       "coveredByRoleId": 0,
       "attack": 395,
       "magicPower": 695,
@@ -75,7 +75,7 @@
         "health": { "value": 490, "level": 8, "count": 0 }
       },
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [376, 380, 384, 388],
+      "magics": [376, 380, 383, 388],
       "coveredByRoleId": 0,
       "attack": 460,
       "magicPower": 640,
@@ -93,7 +93,7 @@
       "primaryExperience": { "value": 52400, "level": 60, "count": 0 },
       "hiddenExperience": {},
       "equipment": [0, 0, 0, 0, 0, 0],
-      "magics": [380, 384],
+      "magics": [380, 383],
       "coveredByRoleId": 0,
       "attack": 495,
       "magicPower": 575,
