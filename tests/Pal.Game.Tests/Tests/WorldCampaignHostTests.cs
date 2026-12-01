@@ -167,7 +167,7 @@ public class WorldCampaignHostTests
         string commandsJson = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
-              {"label":"L0001","op":"changeCash","amount":300,"to":null,"next":"L0002","source":{"index":1,"opcode":30,"operands":[300,0,0]}},
+              {"label":"L0001","op":"changeCash","amount":300,"to":"L0000","next":"L0002","source":{"index":1,"opcode":30,"operands":[300,0,0]}},
               {"label":"L0002","op":"showBuyMenu","storeId":1,"next":"L0003","source":{"index":2,"opcode":38,"operands":[1,0,0]}},
               {"label":"L0003","op":"showSellMenu","next":"L0004","source":{"index":3,"opcode":39,"operands":[0,0,0]}},
               {"label":"L0004","op":"setState","eventObjectId":2,"state":7,"next":"L0005","source":{"index":4,"opcode":73,"operands":[2,7,0]}},
@@ -248,19 +248,24 @@ public class WorldCampaignHostTests
         {
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
 
-            // Save slot 1 via formal menu: Escape (Main) -> Down (System) -> Enter -> Enter (Save) -> Enter (Slot 1)
+            // Save slot 1 via formal menu: Escape (Main) -> Down (System) -> Enter (SystemItems) -> Enter (Save) -> Enter (Slot 1)
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.SystemItems);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.SystemMenu);
             host.Tap(Key.Enter);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.CurrentRecoverySlot == 1);
+            await host.Wait(() => host.Main.CurrentRecoverySlot == 1 && host.Main.Menu!.PendingSave is null);
             // Close menu
-            host.Tap(Key.Escape);
-            host.Tap(Key.Escape);
-            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            while (host.Main.Menu!.Mode != ExplorationMenuMode.Closed)
+            {
+                var prev = host.Main.Menu.Mode;
+                host.Tap(Key.Escape);
+                await host.Wait(() => host.Main.Menu.Mode != prev);
+            }
 
             // Trigger Obj 1 -> mutates obj 2 state to 8, then 0x004E reloads slot 1 (restoring obj 2 state to 2)
             host.Tap(Key.Enter);
@@ -391,7 +396,7 @@ public class WorldCampaignHostTests
                     MaxHp = 100, Hp = 100, MaxMp = 50, Mp = 50,
                     Equipment = new int[6],
                     AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
-                    WalkFrames = 3, Magic = [],
+                    WalkFrames = 3, Magic = new int[32],
                 });
             }
 

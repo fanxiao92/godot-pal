@@ -340,7 +340,12 @@ public sealed class NativeWorldManifest
             ["flee"] = exp,
         };
         int[] equipment = r.Equipment is { Length: 6 } ? r.Equipment.ToArray() : new int[6];
-        int[] magics = r.Magic is { Length: > 0 } ? r.Magic.Where(m => m != 0).ToArray() : [];
+        int[] magics = new int[PlayerSaveContract.MaxLearnedMagics];
+        if (r.Magic is { Length: > 0 })
+        {
+            int copyCount = Math.Min(r.Magic.Length, magics.Length);
+            Array.Copy(r.Magic, magics, copyCount);
+        }
         return new BattleRoleSnapshot(
             r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp,
             exp, hidden, equipment, magics, new int[PlayerSaveContract.RoleStatusCount],
