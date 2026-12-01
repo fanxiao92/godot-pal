@@ -1381,7 +1381,7 @@ public sealed class DynamicEventWorld
 
     /// <summary>script.c 0x0090: gpGlobals->g.rgObject[id].rgwData[2+slot] = value; cross-scene
     /// object script slots are retained data, never executed by this slice.</summary>
-    internal void SetObjectScript(int objectId, int value, int slotIndex) => objectScripts[(objectId, slotIndex)] = value;
+    public void SetObjectScript(int objectId, int value, int slotIndex) => objectScripts[(objectId, slotIndex)] = value;
 
     /// <summary>script.c 0x0046: the party/viewport is placed at the map tile and rgTrail[0..4]
     /// are initialized along the reverse facing offsets.</summary>
@@ -1872,6 +1872,11 @@ public sealed class DynamicEventSession
     public void Release(ExplorationKey key) => input.Release(key);
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
+
+    /// <summary>Creates a fresh TriggerScriptSession wired to this world session's shared live
+    /// owners (roles, equipment, inventory, cash, poisons, objectTable, battleContent, magics)
+    /// for host-initiated exploration menu scripts (item on-use, magic on-use/on-success).</summary>
+    public TriggerScriptSession CreateScriptSession() => CreateTriggerSession();
 
     private TriggerScriptSession CreateTriggerSession()
     {
