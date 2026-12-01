@@ -17,10 +17,15 @@ public static class WorldBundleExporter
     private const int OpcodeSetPlayerSprite = 0x0065;
     private const int OpcodeSetPalette = 0x008B;
     private const int OpcodeSetFollower = 0x0098;
+    private const int OpcodeChangeSceneMap = 0x0099;
+    private const int OpcodeQuitGame = 0x00A0;
     private const int MaxPlayerRoles = 6;
     private const int MaxPlayerEquipments = 6;
     private const int MaxPlayerMagics = 32;
     private const int NumMagicElementals = 5;
+
+    /// <summary>WIN95 PAL_EndingScreen palette chunk indices (EndingSequenceSession: 0, 4, 5, 8).</summary>
+    public static readonly IReadOnlyList<int> EndingPaletteIds = [0, 4, 5, 8];
 
     public static bool TryParseSceneSelection(string value, out WorldSceneSelection selection)
     {
@@ -89,6 +94,34 @@ public static class WorldBundleExporter
             ids.Add(Word(scriptChunk, offset + 2));
         }
         return [.. ids];
+    }
+
+    public static IReadOnlyList<int> CollectDynamicMapIds(byte[] scriptChunk, IReadOnlySet<int>? selectedSceneIds = null)
+    {
+        ValidateScriptChunk(scriptChunk);
+        var ids = new SortedSet<int>();
+        for (int i = 0; i < scriptChunk.Length / ScriptRecordBytes; i++)
+        {
+            int offset = i * ScriptRecordBytes;
+            if (Word(scriptChunk, offset) != OpcodeChangeSceneMap) continue;
+            int sceneId = Word(scriptChunk, offset + 2);
+            int mapNum = Word(scriptChunk, offset + 4);
+            if (mapNum == 0) continue;
+            if (selectedSceneIds is null || sceneId == 0 || selectedSceneIds.Contains(sceneId))
+                ids.Add(mapNum);
+        }
+        return [.. ids];
+    }
+
+    public static bool HasEndingScript(byte[] scriptChunk)
+    {
+        ValidateScriptChunk(scriptChunk);
+        for (int i = 0; i < scriptChunk.Length / ScriptRecordBytes; i++)
+        {
+            if (Word(scriptChunk, i * ScriptRecordBytes) == OpcodeQuitGame)
+                return true;
+        }
+        return false;
     }
 
     public static void Export(
@@ -241,9 +274,26 @@ public static class WorldBundleExporter
             foreach (int spriteNum in CollectPlayerOverrideSpriteIds(scriptRaw))
                 uniqueSpriteIds.Add(spriteNum);
 
-            // Deduplicated palettes: requested palette + any 0x008B setPalette references.
+            // Dynamic maps from 0x0099 (changeSceneMap) script instructions.
+            IReadOnlySet<int>? mapSceneFilter = selection.IsAll ? null : selectedSet;
+            foreach (int mapId in CollectDynamicMapIds(scriptRaw, mapSceneFilter))
+                uniqueMapIds.Add(mapId);
+
+            // Deduplicated palettes: requested palette + any 0x008B setPalette references + WIN95 ending palettes (0, 4, 5, 8).
+            // When 0x00A0 (quitGame / WIN95 ending) is present in SSS.MKF, all ending palettes are required (missing chunks fail).
+            // In --scenes all exports without 0x00A0, any non-empty ending palette chunk present in pat.mkf is also included.
             var uniquePaletteIds = new SortedSet<int> { paletteId };
             foreach (int pid in CollectScriptPaletteIds(scriptRaw)) uniquePaletteIds.Add(pid);
+            if (HasEndingScript(scriptRaw))
+            {
+                foreach (int pid in EndingPaletteIds) uniquePaletteIds.Add(pid);
+            }
+            else if (selection.IsAll)
+            {
+                foreach (int pid in EndingPaletteIds)
+                    if (pid < patArchive.Chunks.Count && patArchive.Chunks[pid].ByteLength > 0)
+                        uniquePaletteIds.Add(pid);
+            }
 
             var decodedPalettes = new SortedDictionary<int, (DecodedPalette Active, DecodedPalette Day, DecodedPalette? Night)>();
             foreach (int pid in uniquePaletteIds)

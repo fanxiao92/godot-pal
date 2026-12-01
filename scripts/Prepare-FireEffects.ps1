@@ -18,8 +18,8 @@ if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options[
     [Console]::Error.WriteLine('Prepare-FireEffects argument error: -TimeoutSeconds must be 1..600.'); exit 2
 }
 $mode = if ($options.ContainsKey('-Mode')) { $options['-Mode'].Trim().ToLowerInvariant() } else { 'fire' }
-if ($mode -notin @('fire','effect','summon')) {
-    [Console]::Error.WriteLine('Prepare-FireEffects argument error: -Mode must be fire, effect, or summon.'); exit 2
+if ($mode -notin @('fire','effect','summon','abc','f')) {
+    [Console]::Error.WriteLine('Prepare-FireEffects argument error: -Mode must be fire, effect, summon, abc, or f.'); exit 2
 }
 $inFlag = "--$mode-input"
 $outFlag = "--$mode-output"

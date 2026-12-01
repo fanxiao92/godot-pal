@@ -872,6 +872,29 @@ public sealed class ExportBattleImagesCliTests : IDisposable
         return scanlines.ToArray();
     }
 
+    [Fact]
+    public async Task Export_f_archive_covers_both_player_0_to_9_and_summon_10_plus_chunk_boundaries()
+    {
+        var chunks = Enumerable.Range(0, 12).Select(_ => Array.Empty<byte>()).ToArray();
+        chunks[0] = Compress(SingleFrameSprite);
+        chunks[9] = Compress(SentinelSprite);
+        chunks[10] = Compress(ExtraEntrySprite);
+        chunks[11] = Compress(SingleFrameSprite);
+        WriteArchive("F.mkf", chunks);
+
+        var result = await CliProcess.Run(directory, "export-battle-images", "--input", input, "--archive", "f", "--output", output);
+        Assert.True(result.ExitCode == 0, result.Stderr);
+
+        using var index = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "index.json")));
+        var decoded = index.RootElement.GetProperty("chunks").EnumerateArray()
+            .Where(c => c.GetProperty("compression").GetString() == "yj2")
+            .Select(c => c.GetProperty("index").GetInt32())
+            .ToArray();
+        Assert.Equal([0, 9, 10, 11], decoded);
+        foreach (int id in decoded)
+            Assert.True(File.Exists(Path.Combine(output, "sprites", $"{id}.json")));
+    }
+
     private void WriteArchive(string name, params byte[][] chunks) => MkfFixture.Write(input, name, chunks);
 
     private static byte[] Compress(byte[] raw)

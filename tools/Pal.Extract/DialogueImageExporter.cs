@@ -12,8 +12,6 @@ internal static class DialogueImageExporter
         using var archives = new DisposableArchives(MkfArchive.OpenRequired(input, ["RGM.MKF", "DATA.MKF"], maximumChunks: 4096));
         MkfArchive rgm = archives.Items[0];
         MkfArchive data = archives.Items[1];
-        byte[] portraitChunk = rgm.ReadChunk(59, MaximumImageBytes);
-        IndexedImage portrait = SpriteDecoder.DecodeRle(portraitChunk);
         byte[] promptChunk = data.ReadChunk(12, MaximumImageBytes);
         int frameCount = SpriteDecoder.GetFrameCount(promptChunk);
         if (frameCount < 2) throw new InvalidDataException("DATA.MKF chunk 12 must contain prompt frames 0, 1, and 2.");
@@ -21,9 +19,26 @@ internal static class DialogueImageExporter
         IndexedImage firstPrompt = SpriteDecoder.DecodeFrame(promptChunk, 1);
         IndexedImage secondPrompt = SpriteDecoder.DecodeFrame(promptChunk, 2);
 
+        var decodedPortraits = new List<(int ChunkIndex, string Id, IndexedImage Image)>();
+        foreach (MkfArchive.ChunkData chunk in rgm.Chunks)
+        {
+            byte[] raw = rgm.ReadChunk(chunk.Index, MaximumImageBytes);
+            if (raw.Length == 0) continue;
+            IndexedImage portrait = ExportSupport.DecodeResource(rgm.Name, chunk.Index, () => SpriteDecoder.DecodeRle(raw));
+            decodedPortraits.Add((chunk.Index, $"portrait-{chunk.Index:D3}", portrait));
+        }
+        if (decodedPortraits.Count == 0)
+            throw new InvalidDataException("RGM.MKF contains no non-empty portrait chunks.");
+
         string images = Path.Combine(destination, "images");
         Directory.CreateDirectory(images);
-        WriteImage(images, "portrait-059", portrait);
+        var portraitRecords = new List<PortraitRecord>(decodedPortraits.Count);
+        foreach ((int chunkIndex, string id, IndexedImage portrait) in decodedPortraits)
+        {
+            WriteImage(images, id, portrait);
+            portraitRecords.Add(new PortraitRecord(rgm.Name, chunkIndex, id + ".pimg"));
+        }
+        PortraitRecord primaryPortrait = portraitRecords.FirstOrDefault(p => p.sourceChunk == 59) ?? portraitRecords[0];
         WriteImage(images, "prompt-00", defaultPrompt);
         WriteImage(images, "prompt-01", firstPrompt);
         WriteImage(images, "prompt-02", secondPrompt);
@@ -36,10 +51,13 @@ internal static class DialogueImageExporter
                 new { file = rgm.Name, byteLength = rgm.ByteLength, sha256 = rgm.Sha256 },
                 new { file = data.Name, byteLength = data.ByteLength, sha256 = data.Sha256 }
             },
-            portrait = new { sourceArchive = rgm.Name, sourceChunk = 59, file = "portrait-059.pimg" },
+            portrait = primaryPortrait,
+            portraits = portraitRecords,
             prompt = new { sourceArchive = data.Name, sourceChunk = 12, frames = new[] { 0, 1, 2 } }
         });
     }
+
+    private sealed record PortraitRecord(string sourceArchive, int sourceChunk, string file);
 
     private static void WriteImage(string directory, string id, IndexedImage image)
     {

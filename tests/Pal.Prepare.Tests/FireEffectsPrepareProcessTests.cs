@@ -161,6 +161,115 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         Assert.Equal(new[] { "Sprites/11.tres", "Textures/11/0.tres" }, Files(output));
     }
 
+    [Fact]
+    public async Task Editor_publishes_all_f_mkf_player_and_summon_sprites_via_f_args()
+    {
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "0"));
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "9"));
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "10"));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "0", "0.png"), Png(2, 1, (x, y) => (100, 100, 100, 255)));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "9", "0.png"), Png(2, 1, (x, y) => (120, 110, 90, 255)));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "10", "0.png"), Png(2, 2, (x, y) => (200, 120, 60, 255)));
+        foreach (int id in new[] { 0, 9 })
+        {
+            File.WriteAllText(Path.Combine(Input, "sprites", $"{id}.json"), JsonSerializer.Serialize(new
+            {
+                formatVersion = 1,
+                profile = "faithful",
+                chunk = id,
+                source = new { archive = "f.mkf", chunk = id, encoding = "Windows YJ2", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+                decodedByteLength = 12,
+                frameCount = 1,
+                frames = new object[]
+                {
+                    new { index = 0, sourceOffset = 4, width = 2, height = 1, png = $"sprites/{id}/0.png", indices = B64(5, 6), alpha = B64(255, 255) },
+                }
+            }));
+        }
+        File.WriteAllText(Path.Combine(Input, "sprites", "10.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            chunk = 10,
+            source = new { archive = "f.mkf", chunk = 10, encoding = "Windows YJ2", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+            decodedByteLength = 16,
+            frameCount = 1,
+            frames = new object[]
+            {
+                new { index = 0, sourceOffset = 4, width = 2, height = 2, png = "sprites/10/0.png", indices = B64(20, 21, 22, 23), alpha = B64(255, 255, 255, 255) },
+            }
+        }));
+        File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            command = "export-battle-images",
+            parameters = new { archive = "f" },
+            sources = new object[]
+            {
+                new { name = "f.mkf", byteLength = 4096, sha256 = new string('c', 64) },
+                new { name = "pat.mkf", byteLength = 768, sha256 = new string('2', 64) },
+            },
+            palette = new { archive = "pat.mkf", chunk = 0, lighting = "day", usage = "PNG colorization only; frame indices and alpha are authoritative" },
+            chunks = new object[]
+            {
+                new { index = 0, byteLength = 14, sha256 = new string('a', 64), compression = "yj2", decodedByteLength = 12, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/0.json" },
+                new { index = 9, byteLength = 14, sha256 = new string('b', 64), compression = "yj2", decodedByteLength = 12, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/9.json" },
+                new { index = 10, byteLength = 18, sha256 = new string('e', 64), compression = "yj2", decodedByteLength = 16, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/10.json" },
+            },
+            totals = new { chunks = 3, decodedChunks = 3, emptyChunks = 0, frames = 3, files = 6 },
+        }));
+
+        var result = await Editor("--f-input", Input, "--f-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains(Marker + "3", result.Text);
+        Assert.Equal(new[] { "Sprites/0.tres", "Sprites/10.tres", "Sprites/9.tres", "Textures/0/0.tres", "Textures/10/0.tres", "Textures/9/0.tres" }, Files(output));
+    }
+
+    [Fact]
+    public async Task Editor_publishes_abc_mkf_enemy_sprites_via_abc_args()
+    {
+        Directory.CreateDirectory(Path.Combine(Input, "sprites", "1"));
+        File.WriteAllBytes(Path.Combine(Input, "sprites", "1", "0.png"), Png(2, 2, (x, y) => (180, 70, 50, 255)));
+        File.WriteAllText(Path.Combine(Input, "sprites", "1.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            chunk = 1,
+            source = new { archive = "abc.mkf", chunk = 1, encoding = "Windows YJ2", frameLayout = "PAL sprite WORD offset table + RLE frames" },
+            decodedByteLength = 16,
+            frameCount = 1,
+            frames = new object[]
+            {
+                new { index = 0, sourceOffset = 4, width = 2, height = 2, png = "sprites/1/0.png", indices = B64(1, 2, 3, 4), alpha = B64(255, 255, 255, 255) },
+            }
+        }));
+        File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 1,
+            profile = "faithful",
+            command = "export-battle-images",
+            parameters = new { archive = "abc" },
+            sources = new object[]
+            {
+                new { name = "abc.mkf", byteLength = 4096, sha256 = new string('a', 64) },
+                new { name = "pat.mkf", byteLength = 768, sha256 = new string('2', 64) },
+            },
+            palette = new { archive = "pat.mkf", chunk = 0, lighting = "day", usage = "PNG colorization only; frame indices and alpha are authoritative" },
+            chunks = new object[]
+            {
+                new { index = 0, byteLength = 0, sha256 = EmptySha256, compression = "empty" },
+                new { index = 1, byteLength = 18, sha256 = new string('d', 64), compression = "yj2", decodedByteLength = 16, frameCount = 1, decodedFrameCount = 1, sprite = "sprites/1.json" },
+            },
+            totals = new { chunks = 2, decodedChunks = 1, emptyChunks = 1, frames = 1, files = 2 },
+        }));
+
+        var result = await Editor("--abc-input", Input, "--abc-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains(Marker + "1", result.Text);
+        Assert.Equal(new[] { "Sprites/1.tres", "Textures/1/0.tres" }, Files(output));
+    }
+
     [Theory]
     [InlineData("missing")]
     [InlineData("extra")]
