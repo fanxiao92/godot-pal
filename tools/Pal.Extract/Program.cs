@@ -68,6 +68,23 @@ if (args.Length == 5 && args[0] == "export-data" && args[1] == "--input" && args
     }
 }
 
+if (args.Length == 5 && args[0] == "export-campaign-data" && args[1] == "--input" && args[3] == "--output"
+    && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal)
+    && !string.IsNullOrWhiteSpace(args[4]) && !args[4].StartsWith("--", StringComparison.Ordinal))
+{
+    try
+    {
+        CampaignDataExporter.Export(args[2], args[4]);
+        return 0;
+    }
+    catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine(exception is InvalidDataException ? $"Campaign data export failed: {exception.Message}"
+            : $"Campaign data export failed: unable to read input or write output ({exception.GetType().Name}).");
+        return 1;
+    }
+}
+
 if (args.Length == 9 && args[0] == "project-battle-data")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -342,7 +359,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
 
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -361,6 +378,7 @@ Console.WriteLine("""
            pal-extract export-events --input <directory> --output <directory>
            pal-extract rebuild-events --input <events-directory> --output <file>
            pal-extract export-data --input <directory> --output <new-or-empty-directory>
+           pal-extract export-campaign-data --input <directory> --output <new-or-empty-directory>
            pal-extract export-battle-images --input <directory> --archive <abc|ball|effect|f|fbp|fire> --output <new-or-empty-directory>
            pal-extract author-battle-context --input <author.json> --output <new-or-empty-directory>
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
@@ -392,6 +410,9 @@ Console.WriteLine("""
       export-data Extract the 13 registered read-only data tables (event-object, scene, store, enemy, enemy-team, player-roles, magic, battle-field, level-up-magic, battle-effect-index, enemy-pos, level-up-exp, object) and their index manifest.
                   Requires SSS.MKF and DATA.MKF in the input; writes a new or empty output directory.
                   All 13 frozen tables are registered (data-schema v1); this command never re-encodes tables.
+
+      export-campaign-data Extract complete 6-role campaign data tables (roles 0..5 with non-zero initial equipment and level-up magics, level-up exp, stores including store 0 alchemy, enemies with collectValue/dualMove/steal, enemy-teams, magics, battlefields, battle-effect-index, enemy-pos, full object union records) and optional vocabulary (m_chs.slf, m_eng.slf [BEGIN WORDS], WORD.DAT) into campaign-data.json.
+                           Requires SSS.MKF and DATA.MKF in the input; writes a new or empty output directory.
 
       project-battle-data Project caller-verified M5 Windows base tables to host-free physical numeric content.
                           IDs are unique decimal comma-lists; roles retain party order (one to three).
