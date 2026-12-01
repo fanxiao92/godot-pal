@@ -133,6 +133,7 @@ public partial class Main
         var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
         desktopSettingsStorage = settingsStorage;
         desktopSettings = settingsStorage.Load(DesktopSettings.Default);
+        ApplyFullscreenMode(desktopSettings.Fullscreen, forceOnStartup: true);
         SelectedLanguage = selected.Language;
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;
@@ -341,9 +342,7 @@ public partial class Main
         // 1. Closable load-failure terminal (e.g. v1 save fail-closed rejection)
         if (WorldLoadFailureTerminal)
         {
-            if (key.Pressed && !key.Echo
-                && (key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0
-                    or Key.Enter or Key.Space or Key.KpEnter))
+            if (key.Pressed && !key.Echo && (IsCancelKey(key) || IsConfirmKey(key)))
             {
                 pendingDismissWorldLoadFailure = true;
                 GetViewport().SetInputAsHandled();
@@ -391,15 +390,13 @@ public partial class Main
                 }
                 return true;
             }
-            if (key.Pressed && !key.Echo
-                && (key.Keycode is Key.Enter or Key.Space or Key.KpEnter
-                    || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right)))
+            if (key.Pressed && !key.Echo && IsConfirmKey(key))
             {
                 pendingWorldConfirmDecision = WorldConfirmSelectionIsYes;
                 GetViewport().SetInputAsHandled();
                 return true;
             }
-            if (key.Pressed && !key.Echo && key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0)
+            if (key.Pressed && !key.Echo && IsCancelKey(key))
             {
                 pendingWorldConfirmDecision = false;
                 GetViewport().SetInputAsHandled();
@@ -596,6 +593,7 @@ public partial class Main
                 worldConfirmRequestId = confirm.Id;
                 WorldConfirmSelectionIsYes = true;
                 pendingWorldConfirmDecision = null;
+                ClearHeldExplorationDirections();
             }
             SyncWorldConfirmView();
         }
@@ -1139,6 +1137,7 @@ public partial class Main
             {
                 if (menuOpenPressed && WorldMenuOpenableState())
                 {
+                    ClearHeldExplorationDirections();
                     menu.Open();
                     EnsureWorldMenuView();
                     PresentWorldMenu();
@@ -1458,6 +1457,7 @@ public partial class Main
 
     private void EnterWorldLoadFailureTerminal(ExplorationMenuLoadRequest pending, string reason)
     {
+        ClearHeldExplorationDirections();
         menu!.CompleteLoad(pending.Id, succeeded: false);
         WorldLoadFailureTerminal = true;
         WorldLoadFailure = reason;

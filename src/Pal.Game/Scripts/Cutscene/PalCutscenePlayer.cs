@@ -325,6 +325,12 @@ public sealed class PalCutscenePlayer : IDisposable
         return step;
     }
 
+    /// <summary>Stops active 0x0037 playRng playback immediately (e.g. player skip via confirm/cancel).</summary>
+    public void StopRngPlayback()
+    {
+        activeRngSession = null;
+    }
+
     /// <summary>Starts executing a WIN95 0x00A0 <see cref="EndingSequenceSession"/>.</summary>
     public void StartEnding(
         EndingSequenceSession session,

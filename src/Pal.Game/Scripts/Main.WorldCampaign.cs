@@ -100,6 +100,8 @@ public partial class Main
     public int WorldBattleSelectedMagicIndex => worldBattleMagicIndex;
     /// <summary>Currently highlighted index in ItemMenu.</summary>
     public int WorldBattleSelectedItemIndex => worldBattleItemIndex;
+    /// <summary>Currently highlighted enemy slot in TargetMenu.</summary>
+    public int WorldBattleSelectedTargetSlot => worldBattleTargetSlot;
     /// <summary>Currently highlighted ally party index in AllyTargetMenu.</summary>
     public int WorldBattleSelectedAllySlot => worldBattleAllySlot;
     /// <summary>Total completed 0x0007 world battles in this host.</summary>
@@ -184,17 +186,12 @@ public partial class Main
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
                 if (key.Pressed && !key.Echo
-                    && WorldBattleMode is StoryBattlePresentation.TargetMenu or StoryBattlePresentation.AllyTargetMenu
-                    && i / 2 is 1 or 3)
+                    && WorldBattleMode is StoryBattlePresentation.TargetMenu
+                        or StoryBattlePresentation.AllyTargetMenu
+                        or StoryBattlePresentation.MagicMenu
+                        or StoryBattlePresentation.ItemMenu)
                 {
-                    worldBattleCycle = i / 2 == 3 ? 1 : -1;
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (key.Pressed && !key.Echo
-                    && WorldBattleMode is StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu
-                    && i / 2 is 0 or 2)
-                {
-                    worldBattleCycle = i / 2 == 2 ? 1 : -1;
+                    worldBattleCycle = i / 2 is 0 or 3 ? 1 : -1;
                     GetViewport().SetInputAsHandled();
                 }
                 else if (key.Pressed && !key.Echo && key.Keycode == Key.D && WorldBattleMode == StoryBattlePresentation.AttackMenu)
@@ -218,9 +215,7 @@ public partial class Main
                 return true;
             }
 
-            if (key.Pressed && !key.Echo
-                && (key.Keycode is Key.Enter or Key.Space or Key.KpEnter
-                    || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right)))
+            if (key.Pressed && !key.Echo && IsConfirmKey(key))
             {
                 worldBattleConfirm = true;
                 GetViewport().SetInputAsHandled();
@@ -250,7 +245,7 @@ public partial class Main
                 GetViewport().SetInputAsHandled();
                 return true;
             }
-            if (key.Pressed && !key.Echo && key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0)
+            if (key.Pressed && !key.Echo && IsCancelKey(key))
             {
                 if (WorldBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
                     or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu)
@@ -359,6 +354,7 @@ public partial class Main
         }
         else
         {
+            ClearHeldExplorationDirections();
             WorldLoadFailureTerminal = true;
             WorldLoadFailure = reason;
         }
@@ -414,6 +410,7 @@ public partial class Main
             if (pending is null) return false;
 
             EnsureWorldShopSession();
+            ClearHeldExplorationDirections();
             if (pending.IsBuy) shop!.OpenBuy(pending.StoreId);
             else shop!.OpenSell();
 
@@ -553,6 +550,7 @@ public partial class Main
             worldBattleEnemyPresentation = null;
             worldBattlePlayerPresentation = null;
             WorldBattleMode = StoryBattlePresentation.AttackMenu;
+            ClearHeldExplorationDirections();
 
             Display?.SetProcess(false);
             if (worldCompositor is not null) worldCompositor.Visible = false;

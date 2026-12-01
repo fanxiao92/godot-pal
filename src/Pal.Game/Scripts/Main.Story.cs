@@ -361,6 +361,7 @@ public partial class Main
             storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
             storyLastPresentedSimulatedMagic = null; storySpellPresentation = null; storySpellWasEnemy = false;
             StoryBattleMode = StoryBattlePresentation.AttackMenu;
+            ClearHeldExplorationDirections();
             Display!.SetProcess(false);
             mapScene!.Visible = false; AddChild(view);
             view.Present(pending.Lifecycle.Current.Combat, StoryBattleMode.Value, enemyIdle, highlightedEnemySlot: storyTargetSlot);
@@ -1021,6 +1022,7 @@ public partial class Main
             {
                 if (menuOpenPressed && MenuOpenableState())
                 {
+                    ClearHeldExplorationDirections();
                     menu.Open();
                     menuView = new PalMenuView();
                     AddChild(menuView);
@@ -1337,6 +1339,7 @@ public partial class Main
             else if (Dialogue?.Session?.PendingShopRequest is { } request)
             {
                 if (shop is null) throw new InvalidDataException("The parked shop request has no bound shop context.");
+                ClearHeldExplorationDirections();
                 if (request.IsBuy) shop.OpenBuy(request.StoreId);
                 else shop.OpenSell();
                 shopRequestId = request.Id;

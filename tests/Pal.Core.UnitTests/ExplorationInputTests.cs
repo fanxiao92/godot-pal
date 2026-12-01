@@ -82,6 +82,28 @@ public class ExplorationInputTests
     }
 
     [Fact]
+    public void ClearHeldDirections_releases_all_held_keys_and_stops_walking()
+    {
+        var input = new ExplorationInput(new ExplorationSession(new StaticSceneRules(DrawMap()), Leader()));
+        input.Press(ExplorationKey.SouthPrimary);
+        input.Press(ExplorationKey.EastPrimary);
+        input.Press(ExplorationKey.EastAlternate);
+        Assert.True(input.Update(0));
+        AssertState(input, 336, 248, 3, 1, 10, true);
+
+        input.ClearHeldDirections();
+        Assert.True(input.Update(100));
+        AssertState(input, 336, 248, 3, 2, 9, false);
+        Assert.True(input.Update(200));
+        AssertState(input, 336, 248, 3, 0, 9, false);
+
+        // Fresh press after clearing works immediately on the next due tick
+        input.Press(ExplorationKey.EastPrimary);
+        Assert.True(input.Update(300));
+        AssertState(input, 352, 256, 3, 1, 10, true);
+    }
+
+    [Fact]
     public void Released_latest_direction_falls_back_on_the_next_normal_update()
     {
         var input = new ExplorationInput(new ExplorationSession(new StaticSceneRules(DrawMap()), Leader()));
