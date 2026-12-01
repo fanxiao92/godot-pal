@@ -54,7 +54,8 @@ public class FullscreenAndKeyConsistencyTests
             // Session 1: F11 toggles fullscreen on, persists to settings.json, and Alt still opens/cancels Menu
             using (var host = new MultiSceneWorldHostTests.WorldHost(selection))
             {
-                await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+                await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }
+                && !host.Main.Dynamic.World.EnteringScene);
                 AssertThat(host.Main.Fullscreen).IsFalse();
                 AssertThat(host.Main.DesktopSettings.Fullscreen).IsFalse();
 
@@ -108,12 +109,12 @@ public class FullscreenAndKeyConsistencyTests
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"addItem","itemId":151,"count":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[151,2,0]}},
               {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
-              {"label":"L0003","op":"showMessage","messageId":1,"next":"L0004","source":{"index":3,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0003","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0004","source":{"index":3,"opcode":65535,"operands":[1,0,0]}},
               {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
 
-        using var fixture = new SyntheticKeyConsistencyFixture(obj1Trigger: 1, commandsJson: commandsJson, item151OnUseEntry: 3);
+        using var fixture = new SyntheticKeyConsistencyFixture(obj1Trigger: 0, commandsJson: commandsJson, item151OnUseEntry: 3, scene1OnEnter: 1);
         string saveRoot = "user://m10-a12-item-dlg-" + Guid.NewGuid().ToString("N");
         var selection = GameSceneConfiguration.FromArguments(
             "--world-manifest", fixture.ManifestUri,
@@ -126,22 +127,23 @@ public class FullscreenAndKeyConsistencyTests
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null }
+                && !host.Main.Dynamic.World.EnteringScene);
 
-            // Trigger Object 1 to add 2x item 151 to the bag
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring, Trigger: null }
-                && host.Main.Menu!.ItemsView().Any(r => r.ObjectId == 151));
-
-            // Open Menu -> Items (entry 2) -> select item 151 -> confirm target -> enters ItemScript with dialogue
+            // Open Menu -> Items -> select item 151 -> confirm target -> enters ItemScript with dialogue
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
-            host.Tap(Key.Down);
-            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
-            host.Tap(Key.Down);
-            await host.Wait(() => host.Main.Menu!.SelectedEntry == 2);
+            int itemsEntry = host.Main.Menu!.Entries.ToList().FindIndex(e => e.Page == ExplorationMenuPage.Items);
+            AssertThat(itemsEntry).IsGreaterEqual(0);
+            while (host.Main.Menu!.SelectedEntry != itemsEntry)
+            {
+                int prev = host.Main.Menu.SelectedEntry;
+                host.Tap(Key.Down);
+                await host.Wait(() => host.Main.Menu.SelectedEntry != prev);
+            }
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
+            AssertThat(host.Main.Menu!.ItemsView().Any(r => r.ObjectId == 151)).IsTrue();
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.ItemTargets);
             host.Tap(Key.Enter);
@@ -154,7 +156,7 @@ public class FullscreenAndKeyConsistencyTests
 
             // Confirm key must NOT be swallowed by Main._Input; PalDialogueDisplay must receive it and finish
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items, maxFrames: 300);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.ItemTargets, maxFrames: 300);
             host.AssertHealthy();
         }
         finally
@@ -189,7 +191,8 @@ public class FullscreenAndKeyConsistencyTests
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }
+                && !host.Main.Dynamic.World.EnteringScene);
             short startX = host.Main.Exploration!.Leader.X;
             short startY = host.Main.Exploration.Leader.Y;
 
@@ -243,7 +246,8 @@ public class FullscreenAndKeyConsistencyTests
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }
+                && !host.Main.Dynamic.World.EnteringScene);
 
             // Open Menu -> System (last entry) -> Load (index 1) -> Slot 1 -> Enter
             host.Tap(Key.Escape);
@@ -299,7 +303,8 @@ public class FullscreenAndKeyConsistencyTests
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
         {
-            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring }
+                && !host.Main.Dynamic.World.EnteringScene);
             int initialX = host.Main.Exploration!.Leader.X;
 
             // Hold East (Right) until the leader actually moves
@@ -474,7 +479,7 @@ public class FullscreenAndKeyConsistencyTests
         public string DialogueDirUri => RootUri + "/Dialogue";
         public string CutsceneManifestUri => RootUri + "/Cutscenes/PalCutsceneManifest.tres";
 
-        public SyntheticKeyConsistencyFixture(int obj1Trigger, string commandsJson, int item151OnUseEntry = 1)
+        public SyntheticKeyConsistencyFixture(int obj1Trigger, string commandsJson, int item151OnUseEntry = 1, int scene1OnEnter = 0)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -514,7 +519,7 @@ public class FullscreenAndKeyConsistencyTests
 
             var scene1Data = new PalSceneData
             {
-                SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0,
+                SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0,
                 WEventObjectIndex = 0, NextEventObjectIndex = 2, BundleSha256 = FakeSha,
                 SpriteIds = [10, 11], Map = map1, Palette = palDay,
             };
@@ -556,7 +561,7 @@ public class FullscreenAndKeyConsistencyTests
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             Save(manifest, "WorldManifest.tres");
 
             // Campaign data: 2-enemy team 1, 2 offensive spells (201, 202), and item 151 (onUse = L0001)
