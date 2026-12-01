@@ -513,11 +513,19 @@ public sealed class BattleEquipmentState
     public ClassicBattlePlayer EffectivePlayer(ClassicBattlePlayer player)
     {
         ArgumentNullException.ThrowIfNull(player);
+        var elem = new int[5];
+        for (int i = 0; i < 5; i++)
+        {
+            int baseElem = i < player.ElementalResistance.Count ? player.ElementalResistance[i] : 0;
+            elem[i] = EffectiveElementalResistance(player.RoleId, i, baseElem);
+        }
         return player with
         {
             Attack = EffectiveAttack(player.RoleId, player.Attack),
             Defense = EffectiveDefense(player.RoleId, player.Defense),
-            Dexterity = EffectiveDexterity(player.RoleId, player.Dexterity)
+            Dexterity = EffectiveDexterity(player.RoleId, player.Dexterity),
+            PoisonResistance = EffectivePoisonResistance(player.RoleId, player.PoisonResistance),
+            ElementalResistance = Array.AsReadOnly(elem)
         };
     }
 

@@ -113,6 +113,7 @@ public sealed class NativeCampaignData
     public string CampaignDataUri { get; }
     public PalCampaignData Data { get; }
     public TriggerBattleContent BattleContent { get; }
+    public RuntimeObjectUnionTable? ObjectTable { get; }
     public IReadOnlyList<int> StoreZeroItems { get; }
     public BattleEnemyTemplateTable EnemyTemplates { get; }
     public IReadOnlyDictionary<int, string> Words { get; }
@@ -126,6 +127,7 @@ public sealed class NativeCampaignData
         string campaignDataUri,
         PalCampaignData data,
         TriggerBattleContent battleContent,
+        RuntimeObjectUnionTable? objectTable,
         IReadOnlyList<int> storeZeroItems,
         BattleEnemyTemplateTable enemyTemplates,
         IReadOnlyDictionary<int, string> words,
@@ -142,6 +144,7 @@ public sealed class NativeCampaignData
         CampaignDataUri = campaignDataUri;
         Data = data;
         BattleContent = battleContent;
+        ObjectTable = objectTable;
         StoreZeroItems = storeZeroItems;
         EnemyTemplates = enemyTemplates;
         Words = words;
@@ -288,6 +291,11 @@ public sealed class NativeCampaignData
                 MagicPower = role.MagicStrength,
                 FleeRate = role.FleeRate,
                 CooperativeMagic = role.CooperativeMagic,
+                Mp = role.Mp,
+                MaxMp = role.MaxMp,
+                Magics = roleMagics,
+                PoisonResistance = role.PoisonResistance,
+                ElementalResistance = elemRes,
                 DeathSound = role.DeathSound,
                 AttackSound = role.AttackSound,
                 WeaponSound = role.WeaponSound,
@@ -462,11 +470,13 @@ public sealed class NativeCampaignData
 
         int[] storeZeroItems = data.GetAlchemyItems().Where(id => id is >= 1 and <= 65535).ToArray();
         var enemyTemplates = new BattleEnemyTemplateTable(enemyTemplatesList);
+        RuntimeObjectUnionTable? objectTable = BuildObjectTable(objectsById);
 
         return new NativeCampaignData(
             campaignDataUri,
             data,
             battleContent,
+            objectTable,
             storeZeroItems,
             enemyTemplates,
             new ReadOnlyDictionary<int, string>(words),
@@ -479,6 +489,39 @@ public sealed class NativeCampaignData
             fireSpritesDirectory,
             effectSpritesDirectory,
             itemBitmapsDirectory);
+    }
+
+    private static RuntimeObjectUnionTable? BuildObjectTable(Dictionary<int, PalCampaignObject> objectsById)
+    {
+        if (objectsById.Count == 0) return null;
+        int maxId = objectsById.Keys.Max();
+        if (maxId < 0) return null;
+        var records = new ObjectUnionRecord[maxId + 1];
+        for (int i = 0; i <= maxId; i++)
+        {
+            if (!objectsById.TryGetValue(i, out var obj))
+            {
+                records[i] = new ObjectUnionRecord(i, ObjectUnionKind.Undetermined);
+                continue;
+            }
+            records[i] = obj.View switch
+            {
+                "player" => new ObjectUnionRecord(i, ObjectUnionKind.Player, Player: new PlayerObjectInfo(
+                    obj.PlayerScriptOnFriendDeath, obj.PlayerScriptOnDying)),
+                "item" => new ObjectUnionRecord(i, ObjectUnionKind.Item, Item: new ItemObjectInfo(
+                    obj.ItemBitmap, obj.ItemPrice, obj.ItemScriptOnUse, obj.ItemScriptOnEquip,
+                    obj.ItemScriptOnThrow, obj.ItemScriptDesc, obj.ItemFlags)),
+                "magic" => new ObjectUnionRecord(i, ObjectUnionKind.Magic, Magic: new MagicObjectInfo(
+                    obj.MagicNumber, obj.MagicScriptOnSuccess, obj.MagicScriptOnUse, obj.MagicScriptDesc, obj.MagicFlags)),
+                "enemy" => new ObjectUnionRecord(i, ObjectUnionKind.Enemy, Enemy: new EnemyObjectInfo(
+                    obj.EnemyId, obj.EnemyResistanceToSorcery, obj.EnemyScriptOnTurnStart,
+                    obj.EnemyScriptOnBattleEnd, obj.EnemyScriptOnReady)),
+                "poison" => new ObjectUnionRecord(i, ObjectUnionKind.Poison, Poison: new PoisonObjectInfo(
+                    obj.PoisonLevel, obj.PoisonColor, obj.PoisonPlayerScript, obj.PoisonEnemyScript)),
+                _ => new ObjectUnionRecord(i, ObjectUnionKind.Undetermined, RawWords: obj.RawWords),
+            };
+        }
+        return new RuntimeObjectUnionTable(records);
     }
 
     public BattleMagicTable CreateMagicTable() => BattleContent.CreateMagicTable();

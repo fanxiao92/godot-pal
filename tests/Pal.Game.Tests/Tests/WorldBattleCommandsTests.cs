@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Battle;
+using Pal.Core.Events;
+using Pal.Core.State;
+using Pal.Game.Battle;
+using Pal.Game.Resources;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M10-A8 (#336) formal --world-manifest + --campaign-data Game integration tests verifying
+/// first-class player Magic, Item, and Auto-Battle commands, target selection, resource consumption,
+/// effect execution, and battle settlement return.</summary>
+[TestSuite, RequireGodotRuntime]
+[TestCategory("MultiScene")]
+public class WorldBattleCommandsTests
+{
+    [TestCase(Timeout = 60000)]
+    public async Task World_battle_magic_item_and_auto_battle_commands_consume_resources_execute_and_settle()
+    {
+        // L0001: addItem item=101 count=2 (0x001F) -> gives player 2 healing herbs
+        // L0002: startBattle team=1, boss=false, loss=null, flee=null (0x0007)
+        // L0003: setState obj=2, state=5 (post-win marker)
+        // L0004: end keep
+        // L0005: changeHp scope=0 amount=30 (item 101 healing script!)
+        // L0006: end keep
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"addItem","objectId":101,"amount":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":false,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0003","op":"setState","eventObjectId":2,"state":5,"next":"L0004","source":{"index":3,"opcode":73,"operands":[2,5,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = new SyntheticBattleCommandsFixture(obj1Trigger: 1, commandsJson: commandsJson);
+        string saveRoot = "user://m10-a8-battle-cmds-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+
+            // Trigger battle (gives 2x item 101 then enters battle against 250-HP enemy)
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+
+            int mpBeforeMagic = host.Main.WorldBattle!.Current.Combat.Players[0].Mp;
+            int enemyHpBeforeMagic = host.Main.WorldBattle.Current.Combat.Enemies[0].Hp;
+            AssertThat(mpBeforeMagic).IsEqual(50);
+            AssertThat(enemyHpBeforeMagic).IsEqual(250);
+
+            // 1. Player Magic command: M -> MagicMenu -> Enter (select spell 201, cost 15 MP, baseDamage 60) -> TargetMenu -> Enter
+            host.Tap(Key.M);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+            AssertThat(host.Main.WorldBattleMagicChoices.Count).IsEqual(1);
+            AssertThat(host.Main.WorldBattleMagicChoices[0]).IsEqual(201);
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Combat.Round >= 1, maxFrames: 600);
+
+            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Mp).IsEqual(35);
+            AssertThat(host.Main.WorldBattle.Current.Combat.Enemies[0].Hp).IsLess(enemyHpBeforeMagic);
+
+            // 2. Player Item command: I -> ItemMenu -> Enter (select herb 101) -> AllyTargetMenu -> Enter
+            int hpBeforeItem = host.Main.WorldBattle.Current.Combat.Players[0].Hp;
+            int itemCountBefore = host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101);
+            AssertThat(itemCountBefore).IsEqual(2);
+
+            host.Tap(Key.I);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
+            AssertThat(host.Main.WorldBattleItemChoices.Contains(101)).IsTrue();
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AllyTargetMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Combat.Round >= 2, maxFrames: 600);
+
+            AssertThat(host.Main.Dynamic.Trigger.InventoryLiveState.GetAmount(101)).IsEqual(1);
+            // Healing script (+30) kept HP healthy even after enemy's turn
+            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Hp).IsGreaterEqual(hpBeforeItem);
+
+            // 3. Player Auto-Battle command: A -> auto-attacks until enemy is defeated -> Settlement -> Won!
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleAutoBattle || host.Main.WorldBattleMode == StoryBattlePresentation.Settlement || !host.Main.WorldBattleActive, maxFrames: 600);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement || !host.Main.WorldBattleActive, maxFrames: 1200);
+            if (host.Main.WorldBattleMode == StoryBattlePresentation.Settlement)
+            {
+                host.Tap(Key.Enter);
+                await host.Wait(() => !host.Main.WorldBattleActive, maxFrames: 600);
+            }
+
+            // Post-battle trigger script ran and set obj 2 state = 5
+            await host.Wait(() => host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 2).State == 5);
+            AssertThat(host.Main.WorldBattlesCompleted).IsEqual(1);
+            AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(ClassicBattlePhase.Won);
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    private static void CleanupNamespace(string saveRoot)
+    {
+        string path = ProjectSettings.GlobalizePath(saveRoot);
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+    }
+
+    private sealed class SyntheticBattleCommandsFixture : IDisposable
+    {
+        private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
+        public string RootUri { get; } = "res://Assets/RuntimeTests/WorldBattleCmds-" + Guid.NewGuid().ToString("N");
+        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+
+        public SyntheticBattleCommandsFixture(int obj1Trigger, string commandsJson)
+        {
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+
+            byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+
+            var map1 = SaveMap(1);
+            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
+            var sprites = new Dictionary<int, PalSprite>();
+            var spriteUris = new Godot.Collections.Dictionary<int, string>();
+            foreach (int sid in allSpriteIds)
+            {
+                string rel = $"Sprites/Sprite-{sid}.tres";
+                sprites[sid] = SaveSprite(sid, rel);
+                spriteUris[sid] = RootUri + "/" + rel;
+            }
+
+            var globalObjs = new[]
+            {
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
+            };
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+
+            var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            int instructionCount = parsedCmds.Count;
+            string indexText = $$"""
+                {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"files":["world"]}
+                """;
+            string fileText = $$"""
+                {"formatVersion":1,"profile":"faithful","fileId":"world","entries":[],"commands":{{commandsJson}}}
+                """;
+            var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
+            archive.EventFiles["world"] = fileText;
+            Save(archive, "EventArchive.tres");
+
+            var scene1Data = new PalSceneData
+            {
+                SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0,
+                WEventObjectIndex = 0, NextEventObjectIndex = 2, BundleSha256 = FakeSha,
+                SpriteIds = [10, 11], Map = map1, Palette = palDay,
+            };
+            scene1Data.Sprites.Add(sprites[10]);
+            scene1Data.Sprites.Add(sprites[11]);
+            Save(scene1Data, "Scenes/Scene-1.tres");
+
+            var baseline = new PalWorldNewGameBaseline
+            {
+                FormatVersion = 1, SceneId = 1, EnteringScene = true,
+                PartyOffsetX = 160, PartyOffsetY = 112, PartyRoleIds = [0],
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                int[] learned = new int[32];
+                learned[0] = 201; // Offensive fire spell
+                baseline.Roles.Add(new PalWorldRoleBaseline
+                {
+                    RoleId = r, SpriteNum = r + 1, Level = 1,
+                    MaxHp = 150, Hp = 100, MaxMp = 50, Mp = 50,
+                    Equipment = new int[6],
+                    AttackStrength = 100, MagicStrength = 60, Defense = 50, Dexterity = 80, FleeRate = 99,
+                    WalkFrames = 3, Magic = learned,
+                });
+            }
+
+            var manifest = new PalWorldManifest
+            {
+                FormatVersion = 1, BundleSha256 = FakeSha, ScenesSelection = "1",
+                TotalSceneCount = 1, SelectedSceneIds = [1], DefaultPaletteId = 0, DefaultLighting = "day",
+                SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [0, 0, 0, 0, 0, 0],
+                FollowerSpriteIds = [],
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
+                EventArchiveUri = RootUri + "/EventArchive.tres",
+                NewGameBaseline = baseline,
+            };
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            Save(manifest, "WorldManifest.tres");
+
+            var campaign = new PalCampaignData
+            {
+                FormatVersion = 1, Profile = "faithful", ObjectVariant = "win95", SourceSha256 = FakeSha,
+                LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
+                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                int[] learned = new int[32];
+                learned[0] = 201;
+                campaign.Roles.Add(new PalCampaignRole
+                {
+                    RoleId = r, BattleSprite = r, SpriteNum = r + 1, Level = 1,
+                    MaxHp = 150, Hp = 100, MaxMp = 50, Mp = 50,
+                    Equipment = new int[6], Magics = learned, ElementalResistance = [20, 0, 0, 0, 0],
+                    PoisonResistance = 10,
+                    AttackStrength = 100, MagicStrength = 60, Defense = 50, Dexterity = 80, FleeRate = 99,
+                    WalkFrames = 3,
+                });
+            }
+            campaign.Enemies.Add(new PalCampaignEnemy
+            {
+                EnemyId = 1, IdleFrames = 1, IdleAnimSpeed = 1, AttackFrames = 1,
+                Health = 250, Exp = 80, Cash = 150, Level = 1,
+                AttackStrength = 5, Defense = 5, Dexterity = 5, FleeRate = 1,
+                ElementalResistance = new int[5],
+            });
+            campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = [1] });
+            campaign.Magics.Add(new PalCampaignMagic
+            {
+                MagicId = 10, BaseDamage = 60, Elemental = 0, CostMp = 15,
+                Type = (int)BattleMagicType.Normal, Sound = 0, Effect = 0
+            });
+            // Item 101: usable + consuming (flags = (1<<0)|(1<<3) = 9), scriptOnUse = 5 (L0005: +30 HP)
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 50, 5, 0, 0, 0, 9] });
+            // Magic 201: magicNumber = 10, usableInBattle | usableToEnemy (flags = (1<<1)|(1<<3) = 10)
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "magic", RawWords = [10, 0, 0, 0, 0, 0, 10] });
+            campaign.WordsZhHans[101] = "止血草";
+            campaign.WordsZhHans[201] = "御剑术";
+            Save(campaign, "PalCampaignData.tres");
+        }
+
+        private PalMap SaveMap(int mapId)
+        {
+            var tiles = new PalTiles { MapId = mapId };
+            for (int f = 0; f < 2; f++)
+            {
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
+                tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
+            }
+            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            const int cells = 16384;
+            var topFrames = new int[cells];
+            Array.Fill(topFrames, -1);
+            var map = new PalMap
+            {
+                MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
+                Tiles = tiles, RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
+                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+            };
+            return Save(map, $"Maps/Map-{mapId}.tres");
+        }
+
+        private PalSprite SaveSprite(int spriteId, string rel)
+        {
+            var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
+            for (int f = 0; f < 12; f++)
+            {
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                img.Fill(new Color((spriteId * 17 % 255) / 255f, 0.5f, 0.5f, 1f));
+                sprite.Frames.Add(new PalFrame { Index = f, SourceOffset = f * 16, Width = 16, Height = 24, Indices = new byte[16 * 24], Alpha = Enumerable.Repeat((byte)255, 16 * 24).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
+            }
+            return Save(sprite, rel);
+        }
+
+        private T Save<T>(T resource, string rel) where T : Resource
+        {
+            string uri = RootUri + "/" + rel;
+            string full = ProjectSettings.GlobalizePath(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            var err = ResourceSaver.Save(resource, uri);
+            if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
+            resource.TakeOverPath(uri);
+            return resource;
+        }
+
+        public void Dispose()
+        {
+            string full = ProjectSettings.GlobalizePath(RootUri);
+            if (Directory.Exists(full)) Directory.Delete(full, true);
+        }
+    }
+}
