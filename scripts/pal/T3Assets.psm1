@@ -702,6 +702,13 @@ function Initialize-T3Assets {
     $rebuilt = [Collections.Generic.List[string]]::new()
     try {
         $env:PAL_PREPARE_SKIP_BUILD = '1'
+        # Keep Godot EditorFileSystem from re-scanning 100k+ pre-built native .tres/.res files in T3Real
+        # on every GdUnit4 --import invocation; runtime ResourceLoader.Load / FileAccess ignores .gdignore.
+        $gdignorePath = Join-Path $info.AssetsDir '.gdignore'
+        if (-not (Test-Path -LiteralPath $gdignorePath)) {
+            [IO.File]::WriteAllText($gdignorePath, '', [Text.UTF8Encoding]::new($false))
+        }
+
         Remove-T3WorktreeLinkOrDir -Path $t3BuildDir
         [void][IO.Directory]::CreateDirectory($t3BuildDir)
 
@@ -1012,6 +1019,13 @@ function Initialize-T3Assets {
             [Text.UTF8Encoding]::new($false)
         )
         [IO.File]::Move($manifestTmp, $manifestPath, $true)
+
+        # Keep Godot EditorFileSystem from re-scanning 100k+ pre-built native .tres/.res files in T3Real
+        # on every GdUnit4 --import invocation; runtime ResourceLoader.Load / FileAccess ignores .gdignore.
+        $gdignorePath = Join-Path $info.AssetsDir '.gdignore'
+        if (-not (Test-Path -LiteralPath $gdignorePath)) {
+            [IO.File]::WriteAllText($gdignorePath, '', [Text.UTF8Encoding]::new($false))
+        }
 
         Remove-T3WorktreeLinkOrDir -Path $t3BuildDir
         $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir
