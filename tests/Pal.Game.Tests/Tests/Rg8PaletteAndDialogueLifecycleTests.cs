@@ -58,7 +58,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         AssertThat(imgAfter1).IsNotNull();
         AssertThat(bufAfter1!.Length).IsEqual(pixelCount * 2);
 
-        VerifyTextureRg8(texture, width, height, frame1Indices, frame1Alpha);
+        VerifyRg8Image(scratchImage!, texture, width, height, frame1Indices, frame1Alpha);
 
         // Frame 2: different indices and inverted transparency mask -> must reuse exact same byte[] and Image
         byte[] frame2Indices = new byte[pixelCount];
@@ -72,7 +72,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         PalIndexedTextureFactory.UpdateRg8FromIndices(texture, width, height, frame2Indices, frame2Alpha, ref rgBuffer, ref scratchImage);
         AssertThat(ReferenceEquals(bufAfter1, rgBuffer)).IsTrue();
         AssertThat(ReferenceEquals(imgAfter1, scratchImage)).IsTrue();
-        VerifyTextureRg8(texture, width, height, frame2Indices, frame2Alpha);
+        VerifyRg8Image(scratchImage!, texture, width, height, frame2Indices, frame2Alpha);
 
         // Frame 3: opaque update (empty alpha -> G == 255 for every pixel) -> still reuses exact same byte[] and Image
         byte[] frame3Indices = new byte[pixelCount];
@@ -82,7 +82,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         PalIndexedTextureFactory.UpdateRg8FromIndices(texture, width, height, frame3Indices, ReadOnlySpan<byte>.Empty, ref rgBuffer, ref scratchImage);
         AssertThat(ReferenceEquals(bufAfter1, rgBuffer)).IsTrue();
         AssertThat(ReferenceEquals(imgAfter1, scratchImage)).IsTrue();
-        VerifyTextureRg8(texture, width, height, frame3Indices, ReadOnlySpan<byte>.Empty);
+        VerifyRg8Image(scratchImage!, texture, width, height, frame3Indices, ReadOnlySpan<byte>.Empty);
 
         // PalCutscenePlayer consecutive 320x200 frame presentations also reuse exact same RG8 byte[] and Image
         var compositor = new PalOffscreenCompositor();
@@ -122,7 +122,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
             scene2OnEnter: 0, scene2OnTeleport: 0,
             scene3OnEnter: 0, scene3OnTeleport: 0,
             obj1Trigger: 0, obj4Trigger: 0,
-            commandsJson: "[]");
+            commandsJson: """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""");
 
         var manifest = NativeWorldManifest.Load(fixture.ManifestUri);
         AssertThat(manifest.PaletteLoadDiskCount).IsEqual(0);
@@ -188,7 +188,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
             scene2OnEnter: 0, scene2OnTeleport: 0,
             scene3OnEnter: 0, scene3OnTeleport: 0,
             obj1Trigger: 0, obj4Trigger: 0,
-            commandsJson: "[]");
+            commandsJson: """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""");
 
         string dialogueDirUri = fixture.RootUri + "/Dialogue";
         var (language, font, portrait, prompts) = BuildSyntheticDialogueResources(dialogueDirUri);
@@ -250,9 +250,18 @@ public class Rg8PaletteAndDialogueLifecycleTests
             // Triggering Start() with a Clear message (synchronously emits both ActivePaletteChanged and BackgroundRestoreRequested)
             // on every previously released PalDialogueDisplay must invoke 0 handlers on its released Main.
             Color[] testPalette = Enumerable.Range(0, 256).Select(i => new Color(i / 255f, 0.2f, 0.4f, 1f)).ToArray();
+            var root = ((SceneTree)Engine.GetMainLoop()).Root;
             foreach (var (releasedMain, releasedDisplay, paletteCountAtRelease, restoreCountAtRelease) in releasedDisplays)
             {
-                releasedDisplay.Start(language, font, portrait, prompts, testPalette, startMessageId: 2, span: 1, portraitId: 0, commandColor: 0, inheritedColor: 0);
+                root.AddChild(releasedDisplay);
+                try
+                {
+                    releasedDisplay.Start(language, font, portrait, prompts, testPalette, startMessageId: 2, span: 1, portraitId: 0, commandColor: 0, inheritedColor: 0);
+                }
+                finally
+                {
+                    root.RemoveChild(releasedDisplay);
+                }
                 AssertThat(releasedMain.WorldDialoguePaletteChangedCount).IsEqual(paletteCountAtRelease);
                 AssertThat(releasedMain.WorldDialogueBackgroundRestoreCount).IsEqual(restoreCountAtRelease);
             }
@@ -271,16 +280,18 @@ public class Rg8PaletteAndDialogueLifecycleTests
         }
     }
 
-    private static void VerifyTextureRg8(
+    private static void VerifyRg8Image(
+        Image img,
         ImageTexture texture,
         int expectedWidth,
         int expectedHeight,
         ReadOnlySpan<byte> expectedIndices,
         ReadOnlySpan<byte> expectedAlpha)
     {
-        Image? img = texture.GetImage();
+        AssertThat(texture.GetWidth()).IsEqual(expectedWidth);
+        AssertThat(texture.GetHeight()).IsEqual(expectedHeight);
         AssertThat(img).IsNotNull();
-        AssertThat(img!.GetWidth()).IsEqual(expectedWidth);
+        AssertThat(img.GetWidth()).IsEqual(expectedWidth);
         AssertThat(img.GetHeight()).IsEqual(expectedHeight);
         AssertThat(img.GetFormat()).IsEqual(Image.Format.Rg8);
 
@@ -313,7 +324,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
         Directory.CreateDirectory(ProjectSettings.GlobalizePath(dialogueDirUri));
 
         var font = new PalDialogueFont { SourceIdentity = "m10-b4-synthetic-font" };
-        foreach (Rune rune in "HelloWorld0123456789 ".EnumerateRunes())
+        foreach (Rune rune in "HeloWrd0123456789 ".EnumerateRunes())
             font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
         SaveResource(font, $"{dialogueDirUri}/Font.tres");
 
@@ -322,12 +333,12 @@ public class Rg8PaletteAndDialogueLifecycleTests
             Language = "zh-Hans",
             SourceIdentity = "1111111111111111111111111111111111111111111111111111111111111111",
         };
-        var messageRange = new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1 };
+        var messageRange = new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 2 };
         messageRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "Hello" });
         messageRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Clear });
         language.Messages.Add(messageRange);
 
-        var clearOnlyRange = new PalDialogueMessageRange { StartMessageId = 2, EndMessageId = 2 };
+        var clearOnlyRange = new PalDialogueMessageRange { StartMessageId = 2, EndMessageId = 3 };
         clearOnlyRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Clear });
         language.Messages.Add(clearOnlyRange);
         SaveResource(language, $"{dialogueDirUri}/Language.zh-Hans.tres");

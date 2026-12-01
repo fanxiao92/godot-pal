@@ -141,10 +141,13 @@ public class SeedSaveAndTemplatesTests
             AssertThat(host.Main.SaveStorage!.SlotExists(1)).IsTrue();
 
             // Load Slot 1 through the REAL Title Menu flow: IntroLogo -> IntroTitleSplash -> MainMenu -> LoadGame -> Slot 1
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu);
+            // Advance any active intro phases one phase at a time until MainMenu is reached.
+            while (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.MainMenu)
+            {
+                var prevPhase = host.Main.TitleMenuSnapshot.Phase;
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase != prevPhase);
+            }
             host.Tap(Key.Down);
             await host.Wait(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
             host.Tap(Key.Enter);
@@ -190,7 +193,7 @@ public class SeedSaveAndTemplatesTests
                 await host.Wait(() => menu.SelectedSaveSlot > cur);
             }
             host.Tap(Key.Enter);
-            await host.Wait(() => menu.Mode == ExplorationMenuMode.Closed
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
                 && host.Main.CurrentRecoverySlot == 2
                 && host.Main.Dynamic!.World.SceneId == 2);
 
@@ -227,10 +230,13 @@ public class SeedSaveAndTemplatesTests
             AssertThat(written.Published).IsTrue();
 
             // 1. Real Title Menu Load must reject fail-closed and stay on LoadSlotSelect with LastLoadError.
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu);
+            // Advance any active intro phases one phase at a time until MainMenu is reached.
+            while (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.MainMenu)
+            {
+                var prevPhase = host.Main.TitleMenuSnapshot.Phase;
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.TitleMenuSnapshot!.Phase != prevPhase);
+            }
             host.Tap(Key.Down);
             await host.Wait(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
             host.Tap(Key.Enter);

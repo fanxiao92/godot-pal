@@ -202,7 +202,7 @@ public class SceneAndBattleResourceLifecycleTests
         const string commandsJson = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
-              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":false,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
               {"label":"L0002","op":"setState","eventObjectId":2,"state":0,"next":"L0003","source":{"index":2,"opcode":73,"operands":[2,0,0]}},
               {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
             ]

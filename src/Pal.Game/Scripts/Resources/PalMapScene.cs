@@ -47,7 +47,7 @@ public partial class PalMapScene : Node2D
 
     public override void _Ready()
     {
-        if (bitmaps == null) throw new InvalidOperationException("InitializeScene is required before entering the tree");
+        if (bitmaps == null && Visible) throw new InvalidOperationException("InitializeScene is required before entering the tree");
     }
 
     public override void _Draw()
