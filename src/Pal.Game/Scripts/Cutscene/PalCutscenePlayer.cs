@@ -22,6 +22,8 @@ public readonly record struct CutsceneSpriteOverlay(PalCutsceneSpriteFrame Frame
 ///   RNG/FBP/Splash whenever ffmpeg/AVI/OGV is absent or running under --headless.</summary>
 public sealed class PalCutscenePlayer : IDisposable
 {
+    public const int DefaultMaxAviFallbackNames = 64;
+
     private static readonly int[] InterleavedPhaseOrder = [0, 3, 1, 5, 2, 4];
 
     private readonly PalOffscreenCompositor compositor;
@@ -30,6 +32,8 @@ public sealed class PalCutscenePlayer : IDisposable
     private ImageTexture? canvasTexture;
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
+    private readonly HashSet<string> aviFallbackSet = new(StringComparer.OrdinalIgnoreCase);
+    private int maxAviFallbackNames;
 
     private VideoStreamPlayer? videoPlayer;
     private bool activeVideoPlaying;
@@ -75,17 +79,51 @@ public sealed class PalCutscenePlayer : IDisposable
     public int EndingStepsExecuted { get; private set; }
     public int RngFramesPresented { get; private set; }
     public int FbpFramesPresented { get; private set; }
+    public int MaxAviFallbackNames
+    {
+        get => maxAviFallbackNames;
+        set
+        {
+            if (value < 1)
+                throw new ArgumentOutOfRangeException(nameof(value), "MaxAviFallbackNames must be at least 1.");
+            maxAviFallbackNames = value;
+            TrimAviFallbackNames();
+        }
+    }
     public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
     public EndingSequenceSession? EndingSession => endingSession;
 
     public PalCutscenePlayer(
         PalOffscreenCompositor compositor,
         NativeCutsceneManifest? manifest = null,
-        string? videoDirectory = null)
+        string? videoDirectory = null,
+        int maxAviFallbackNames = DefaultMaxAviFallbackNames)
     {
+        if (maxAviFallbackNames < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxAviFallbackNames), "MaxAviFallbackNames must be at least 1.");
         this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
         this.manifest = manifest;
         this.videoDirectory = videoDirectory;
+        this.maxAviFallbackNames = maxAviFallbackNames;
+    }
+
+    private void RecordAviFallback(string aviName)
+    {
+        if (!aviFallbackSet.Add(aviName))
+            return;
+
+        aviFallbackNames.Add(aviName);
+        TrimAviFallbackNames();
+    }
+
+    private void TrimAviFallbackNames()
+    {
+        while (aviFallbackNames.Count > maxAviFallbackNames)
+        {
+            string oldest = aviFallbackNames[0];
+            aviFallbackNames.RemoveAt(0);
+            aviFallbackSet.Remove(oldest);
+        }
     }
 
     private ImageTexture EnsureCanvasTexture()
@@ -106,7 +144,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (!PalCutsceneVideoHelper.TryResolveVideoStream(aviName, videoDirectory, out resolvedUri, out VideoStreamTheora? stream)
             || stream is null)
         {
-            aviFallbackNames.Add(aviName);
+            RecordAviFallback(aviName);
             return false;
         }
 
@@ -119,7 +157,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (!playerNode.IsPlaying())
         {
             StopVideoPlayback();
-            aviFallbackNames.Add(aviName);
+            RecordAviFallback(aviName);
             return false;
         }
 
@@ -260,6 +298,8 @@ public sealed class PalCutscenePlayer : IDisposable
             IsOverlayVisible = false;
 
         aviFallbackNames.Clear();
+        aviFallbackSet.Clear();
+        manifest?.ClearTransientCache();
         activeRngSession = null;
         activeRngCanvas = null;
         activeRngMovieId = -1;

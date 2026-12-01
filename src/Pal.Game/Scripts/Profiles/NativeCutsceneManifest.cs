@@ -3,18 +3,24 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Godot;
+using Pal.Core.Collections;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
 /// <summary>Checked runtime loader for native PalCutsceneManifest.tres and binary (.res)
 /// PalRngMovie / PalFbpImage / PalCutsceneSprite resources.
-/// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
+/// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep)
+/// and bounds transient RNG/FBP/MGO residency with LRU eviction.</summary>
 public sealed class NativeCutsceneManifest
 {
-    private readonly Dictionary<int, PalRngMovie> loadedRngMovies = new();
-    private readonly Dictionary<int, PalFbpImage> loadedFbpImages = new();
-    private readonly Dictionary<int, PalCutsceneSprite> loadedMgoSprites = new();
+    public const int DefaultMaxCachedRngMovies = 2;
+    public const int DefaultMaxCachedFbpImages = 8;
+    public const int DefaultMaxCachedMgoSprites = 8;
+
+    private readonly BoundedLruCache<int, PalRngMovie> loadedRngMovies;
+    private readonly BoundedLruCache<int, PalFbpImage> loadedFbpImages;
+    private readonly BoundedLruCache<int, PalCutsceneSprite> loadedMgoSprites;
 
     public string ManifestUri { get; }
     public PalCutsceneManifest Manifest { get; }
@@ -24,6 +30,31 @@ public sealed class NativeCutsceneManifest
     public IReadOnlyDictionary<int, string> MgoSpriteUris { get; }
     public IReadOnlyDictionary<int, int> MgoFrameCounts { get; }
 
+    public int MaxCachedRngMovies
+    {
+        get => loadedRngMovies.MaxEntries;
+        set => loadedRngMovies.MaxEntries = value;
+    }
+
+    public int MaxCachedFbpImages
+    {
+        get => loadedFbpImages.MaxEntries;
+        set => loadedFbpImages.MaxEntries = value;
+    }
+
+    public int MaxCachedMgoSprites
+    {
+        get => loadedMgoSprites.MaxEntries;
+        set => loadedMgoSprites.MaxEntries = value;
+    }
+
+    public int CachedRngCount => loadedRngMovies.Count;
+    public int CachedFbpCount => loadedFbpImages.Count;
+    public int CachedMgoCount => loadedMgoSprites.Count;
+    public int RngEvictionCount => loadedRngMovies.EvictionCount;
+    public int FbpEvictionCount => loadedFbpImages.EvictionCount;
+    public int MgoEvictionCount => loadedMgoSprites.EvictionCount;
+
     private NativeCutsceneManifest(
         string manifestUri,
         PalCutsceneManifest manifest,
@@ -31,7 +62,10 @@ public sealed class NativeCutsceneManifest
         Dictionary<int, int> rngFrameCounts,
         Dictionary<int, string> fbpImageUris,
         Dictionary<int, string> mgoSpriteUris,
-        Dictionary<int, int> mgoFrameCounts)
+        Dictionary<int, int> mgoFrameCounts,
+        int maxCachedRngMovies,
+        int maxCachedFbpImages,
+        int maxCachedMgoSprites)
     {
         ManifestUri = manifestUri;
         Manifest = manifest;
@@ -40,9 +74,19 @@ public sealed class NativeCutsceneManifest
         FbpImageUris = fbpImageUris;
         MgoSpriteUris = mgoSpriteUris;
         MgoFrameCounts = mgoFrameCounts;
+        loadedRngMovies = new BoundedLruCache<int, PalRngMovie>(maxCachedRngMovies);
+        loadedFbpImages = new BoundedLruCache<int, PalFbpImage>(maxCachedFbpImages);
+        loadedMgoSprites = new BoundedLruCache<int, PalCutsceneSprite>(maxCachedMgoSprites);
     }
 
-    public static NativeCutsceneManifest Load(string manifestUri)
+    public static NativeCutsceneManifest Load(string manifestUri) =>
+        Load(manifestUri, DefaultMaxCachedRngMovies, DefaultMaxCachedFbpImages, DefaultMaxCachedMgoSprites);
+
+    public static NativeCutsceneManifest Load(
+        string manifestUri,
+        int maxCachedRngMovies,
+        int maxCachedFbpImages = DefaultMaxCachedFbpImages,
+        int maxCachedMgoSprites = DefaultMaxCachedMgoSprites)
     {
         NativeContentDependencies.ValidateUri(manifestUri);
         Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native cutscene manifest missing; prepare cutscene resources explicitly");
@@ -62,18 +106,35 @@ public sealed class NativeCutsceneManifest
         var mgoUris = ValidateUriMap(manifest.MgoSpriteUris, manifestUri, "MGO");
         var mgoCounts = ValidateCountMap(manifest.MgoFrameCounts, mgoUris, manifestUri, "MGO", minCount: 1);
 
-        return new NativeCutsceneManifest(manifestUri, manifest, rngUris, rngCounts, fbpUris, mgoUris, mgoCounts);
+        return new NativeCutsceneManifest(
+            manifestUri,
+            manifest,
+            rngUris,
+            rngCounts,
+            fbpUris,
+            mgoUris,
+            mgoCounts,
+            maxCachedRngMovies,
+            maxCachedFbpImages,
+            maxCachedMgoSprites);
     }
 
     public bool HasRngMovie(int movieId) => RngMovieUris.ContainsKey(movieId);
     public bool HasFbpImage(int fbpId) => FbpImageUris.ContainsKey(fbpId);
     public bool HasMgoSprite(int spriteId) => MgoSpriteUris.ContainsKey(spriteId);
 
+    public void ClearTransientCache()
+    {
+        loadedRngMovies.Clear();
+        loadedFbpImages.Clear();
+        loadedMgoSprites.Clear();
+    }
+
     public PalRngMovie? LoadRngMovie(int movieId)
     {
         if (!RngMovieUris.TryGetValue(movieId, out string? uri))
             return null;
-        if (loadedRngMovies.TryGetValue(movieId, out var cached))
+        if (loadedRngMovies.TryGet(movieId, out var cached))
             return cached;
 
         Require(ResourceLoader.Exists(uri), $"{uri}: missing native RNG movie resource");
@@ -95,7 +156,7 @@ public sealed class NativeCutsceneManifest
                 $"{uri}: FrameOffsets not monotonic at frame {i}");
         }
 
-        loadedRngMovies[movieId] = movie;
+        loadedRngMovies.Set(movieId, movie);
         return movie;
     }
 
@@ -103,7 +164,7 @@ public sealed class NativeCutsceneManifest
     {
         if (!FbpImageUris.TryGetValue(fbpId, out string? uri))
             return null;
-        if (loadedFbpImages.TryGetValue(fbpId, out var cached))
+        if (loadedFbpImages.TryGet(fbpId, out var cached))
             return cached;
 
         Require(ResourceLoader.Exists(uri), $"{uri}: missing native FBP image resource");
@@ -115,7 +176,7 @@ public sealed class NativeCutsceneManifest
         Require(fbp.Indices is not null && fbp.Indices.Length == PalFbpImage.ExpectedByteLength,
             $"{uri}: FBP Indices must be exactly {PalFbpImage.ExpectedByteLength} bytes");
 
-        loadedFbpImages[fbpId] = fbp;
+        loadedFbpImages.Set(fbpId, fbp);
         return fbp;
     }
 
@@ -123,7 +184,7 @@ public sealed class NativeCutsceneManifest
     {
         if (!MgoSpriteUris.TryGetValue(spriteId, out string? uri))
             return null;
-        if (loadedMgoSprites.TryGetValue(spriteId, out var cached))
+        if (loadedMgoSprites.TryGet(spriteId, out var cached))
             return cached;
 
         Require(ResourceLoader.Exists(uri), $"{uri}: missing native MGO cutscene sprite resource");
@@ -151,7 +212,7 @@ public sealed class NativeCutsceneManifest
                 $"{uri}: MGO sprite frame {i} pixel offset span mismatch");
         }
 
-        loadedMgoSprites[spriteId] = sprite;
+        loadedMgoSprites.Set(spriteId, sprite);
         return sprite;
     }
 

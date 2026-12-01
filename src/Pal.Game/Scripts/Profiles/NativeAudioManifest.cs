@@ -3,35 +3,77 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Godot;
+using Pal.Core.Collections;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
 
 /// <summary>Checked runtime loader for native PalAudioManifest.tres and binary AudioStreamWav (.res) tracks.
-/// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep).</summary>
+/// Strictly obeys the 3-stage unidirectional pipeline (zero MKF, zero offline JSON, CacheMode.IgnoreDeep)
+/// and bounds cached BGM/SFX streams with LRU eviction so evicted tracks reload cleanly on demand.</summary>
 public sealed class NativeAudioManifest
 {
-    private readonly Dictionary<int, AudioStreamWav> loadedBgmStreams = new();
-    private readonly Dictionary<int, AudioStreamWav> loadedSfxStreams = new();
+    public const int DefaultMaxCachedBgmTracks = 6;
+    public const int DefaultMaxCachedSfxTracks = 64;
+    public const long DefaultMaxCachedSfxBytes = 16 * 1024 * 1024;
+
+    private readonly BoundedLruCache<int, AudioStreamWav> loadedBgmStreams;
+    private readonly BoundedLruCache<int, AudioStreamWav> loadedSfxStreams;
 
     public string ManifestUri { get; }
     public PalAudioManifest Manifest { get; }
     public IReadOnlyDictionary<int, PalAudioTrackRecord> BgmTracksById { get; }
     public IReadOnlyDictionary<int, PalAudioTrackRecord> SfxTracksById { get; }
 
+    public int MaxCachedBgmTracks
+    {
+        get => loadedBgmStreams.MaxEntries;
+        set => loadedBgmStreams.MaxEntries = value;
+    }
+
+    public int MaxCachedSfxTracks
+    {
+        get => loadedSfxStreams.MaxEntries;
+        set => loadedSfxStreams.MaxEntries = value;
+    }
+
+    public long MaxCachedSfxBytes
+    {
+        get => loadedSfxStreams.MaxBytes!.Value;
+        set => loadedSfxStreams.MaxBytes = value;
+    }
+
+    public int CachedBgmCount => loadedBgmStreams.Count;
+    public int CachedSfxCount => loadedSfxStreams.Count;
+    public long CachedSfxBytes => loadedSfxStreams.TotalBytes;
+    public int BgmEvictionCount => loadedBgmStreams.EvictionCount;
+    public int SfxEvictionCount => loadedSfxStreams.EvictionCount;
+
     private NativeAudioManifest(
         string manifestUri,
         PalAudioManifest manifest,
         Dictionary<int, PalAudioTrackRecord> bgmTracksById,
-        Dictionary<int, PalAudioTrackRecord> sfxTracksById)
+        Dictionary<int, PalAudioTrackRecord> sfxTracksById,
+        int maxCachedBgmTracks,
+        int maxCachedSfxTracks,
+        long maxCachedSfxBytes)
     {
         ManifestUri = manifestUri;
         Manifest = manifest;
         BgmTracksById = bgmTracksById;
         SfxTracksById = sfxTracksById;
+        loadedBgmStreams = new BoundedLruCache<int, AudioStreamWav>(maxCachedBgmTracks);
+        loadedSfxStreams = new BoundedLruCache<int, AudioStreamWav>(maxCachedSfxTracks, maxCachedSfxBytes);
     }
 
-    public static NativeAudioManifest Load(string manifestUri)
+    public static NativeAudioManifest Load(string manifestUri) =>
+        Load(manifestUri, DefaultMaxCachedBgmTracks, DefaultMaxCachedSfxTracks, DefaultMaxCachedSfxBytes);
+
+    public static NativeAudioManifest Load(
+        string manifestUri,
+        int maxCachedBgmTracks,
+        int maxCachedSfxTracks = DefaultMaxCachedSfxTracks,
+        long maxCachedSfxBytes = DefaultMaxCachedSfxBytes)
     {
         NativeContentDependencies.ValidateUri(manifestUri);
         Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
@@ -46,7 +88,14 @@ public sealed class NativeAudioManifest
         var bgmById = ValidateTrackCollection(manifest.BgmTracks, manifest.BgmStreamUris, manifestUri, "BGM");
         var sfxById = ValidateTrackCollection(manifest.SfxTracks, manifest.SfxStreamUris, manifestUri, "SFX");
 
-        return new NativeAudioManifest(manifestUri, manifest, bgmById, sfxById);
+        return new NativeAudioManifest(
+            manifestUri,
+            manifest,
+            bgmById,
+            sfxById,
+            maxCachedBgmTracks,
+            maxCachedSfxTracks,
+            maxCachedSfxBytes);
     }
 
     public bool HasBgm(int musicId) => BgmTracksById.ContainsKey(musicId);
@@ -58,11 +107,11 @@ public sealed class NativeAudioManifest
         if (!BgmTracksById.TryGetValue(musicId, out var record))
             return null;
 
-        if (loadedBgmStreams.TryGetValue(musicId, out var cached))
+        if (loadedBgmStreams.TryGet(musicId, out var cached))
             return cached;
 
         var stream = LoadAndVerifyStream(record, "BGM");
-        loadedBgmStreams[musicId] = stream;
+        loadedBgmStreams.Set(musicId, stream, stream.Data?.Length ?? 0);
         return stream;
     }
 
@@ -71,12 +120,18 @@ public sealed class NativeAudioManifest
         if (!SfxTracksById.TryGetValue(soundId, out var record))
             return null;
 
-        if (loadedSfxStreams.TryGetValue(soundId, out var cached))
+        if (loadedSfxStreams.TryGet(soundId, out var cached))
             return cached;
 
         var stream = LoadAndVerifyStream(record, "SFX");
-        loadedSfxStreams[soundId] = stream;
+        loadedSfxStreams.Set(soundId, stream, stream.Data?.Length ?? 0);
         return stream;
+    }
+
+    public void ClearTransientCache()
+    {
+        loadedBgmStreams.Clear();
+        loadedSfxStreams.Clear();
     }
 
     private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, string kind)
