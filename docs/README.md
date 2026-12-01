@@ -38,6 +38,7 @@
 - [M6 完整战斗、菜单与存读档](milestones/m6/plan.md)（已交付并合入 `main`）：附 [M6-C 存档保留矩阵](milestones/m6/m6c-save-matrix.md)
 - [M8 全场景运行时](milestones/m8/plan.md)（已交付并合入 `main`）：正常新游戏开局、全场景 `trigger`/`auto`、两阶段切场、`PlayerSaveV2` 与战斗内脚本闭环
 - [M9 音视频与演出闭环](milestones/m9/plan.md)（已完成实施待评审与人工签收，PRD [#305](https://github.com/fanxiao92/godot-pal/issues/305)）：RIX/SFX 音频、路线 C 索引 LUT/离屏波浪屏缓冲、FBP/RNG/可选 AVI 过场、标题主菜单与结局、`FIRE.MKF`/`0x0092` 法术特效、合体技/敌方法术解封与 165 条具名 Opcode 运行时 `❌` 清零
+- [M10 全流程通关与桌面签收](milestones/m10/plan.md)（[PRD #327](https://github.com/fanxiao92/godot-pal/issues/327)）涵盖全量战役准备、八章主线回归、长跑与人工桌面通关验收。
 
 M7（agent 适配与验证基建，已交付并合入 `main`）规格与叶票归档见 GitHub Issue [#249](https://github.com/fanxiao92/godot-pal/issues/249)；原生 Harness 整备见 [#270](https://github.com/fanxiao92/godot-pal/issues/270)。
 
