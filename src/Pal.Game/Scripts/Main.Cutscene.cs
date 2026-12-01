@@ -309,7 +309,8 @@ public partial class Main
             restoreContent.PoisonLevels);
 
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
-        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null);
+        bool routeC = worldCompositor is not null;
+        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: !routeC);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -323,7 +324,10 @@ public partial class Main
             newSession = CreateWorldDynamicSession(
                 world, candidateScope.Rules, manifest, language, worldRandom, cash, inventory, equipment, poisons);
             initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
+            if (routeC)
+                ValidateIndexedPlanTextures(candidateScope, initialPlan);
+            else
+                candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
             newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
         }
         catch

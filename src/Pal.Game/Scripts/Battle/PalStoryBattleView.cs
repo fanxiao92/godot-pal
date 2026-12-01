@@ -49,8 +49,12 @@ public partial class PalStoryBattleView : Node2D
     // Instance-local observation runs only after this view owns the native texture.
     public Action<int?, ImageTexture>? TextureOwned { get; init; }
     public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + numbers.Count;
+    public int LegacyRgbaTextureCount => (background is not null ? 1 : 0) + frames.Count + effects.Count;
+    public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
+        + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
+        + indexedPreMagicEffects.Count + indexedFireEffects.Count + indexedSummonFrames.Count;
     private readonly Dictionary<(bool Player, int Slot, int Frame, int Shift), ImageTexture> frames = new();
-    private ImageTexture background = null!;
+    private ImageTexture? background;
 
     // Route C 8-bit indexed LUT & offscreen wave/shake/fade compositor (#309/#315).
     private PalOffscreenCompositor? compositor;
@@ -171,6 +175,29 @@ public partial class PalStoryBattleView : Node2D
         battlePlayerMaxHps = playerMaxHps;
         this.visual = visual;
         team = visual.Teams[enemyTeamId];
+
+        // Route C (PalOffscreenCompositor) renders battle background, actors, and attack FX from RG8
+        // indexed textures. Skip redundant legacy RGBA8 sprite/background construction when Route C
+        // is active (external compositor attached or no legacy TextureOwned observer is installed).
+        if (compositor is null && TextureOwned is not null)
+        {
+            BuildLegacyRgbaTextures();
+        }
+
+        foreach (var (color, group) in new[] { (StoryNumberColor.Yellow, visual.YellowNumberFrames),
+            (StoryNumberColor.Blue, visual.BlueNumberFrames), (StoryNumberColor.Cyan, visual.CyanNumberFrames) })
+            for (int digit = 0; digit < group.Count; digit++)
+            {
+                var frame = group[digit];
+                numbers.Add((color, digit), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
+            }
+
+        InitializeRouteCResources();
+        ZIndex = 100; TextureFilter = TextureFilterEnum.Nearest;
+    }
+
+    private void BuildLegacyRgbaTextures()
+    {
         background = Texture(team.Background.Width, team.Background.Height, team.Background.PaletteIndices, team.Background.Alpha);
         // Each member owns a texture set keyed by party position; shared sprites stay distinct bindings.
         for (int member = 0; member < visual.Players.Count; member++)
@@ -198,16 +225,6 @@ public partial class PalStoryBattleView : Node2D
                 var frame = visual.Players[member].AttackEffectFrames[i];
                 effects.Add((member, i), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
             }
-        foreach (var (color, group) in new[] { (StoryNumberColor.Yellow, visual.YellowNumberFrames),
-            (StoryNumberColor.Blue, visual.BlueNumberFrames), (StoryNumberColor.Cyan, visual.CyanNumberFrames) })
-            for (int digit = 0; digit < group.Count; digit++)
-            {
-                var frame = group[digit];
-                numbers.Add((color, digit), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
-            }
-
-        InitializeRouteCResources();
-        ZIndex = 100; TextureFilter = TextureFilterEnum.Nearest;
     }
 
     private void InitializeRouteCResources()
@@ -770,7 +787,7 @@ public partial class PalStoryBattleView : Node2D
 
         // Route C PalOffscreenCompositor (ZIndex = -1) renders background, wave, Y-sorted indexed
         // sprites with dynamic color_shift (0..10), fade-in, and vertical shake. Fallback only if detached.
-        if (compositor is null)
+        if (compositor is null && background is not null)
         {
             DrawTexture(background, Vector2.Zero);
             foreach (var entry in shown.SortedSprites)
@@ -866,6 +883,7 @@ public partial class PalStoryBattleView : Node2D
         frames.Clear();
         effects.Clear();
         numbers.Clear();
+        background = null;
         indexedBackground = null;
         indexedPlayerFrames.Clear();
         indexedEnemyFrames.Clear();
@@ -884,10 +902,21 @@ public partial class PalStoryBattleView : Node2D
         escapePresentation = null;
         spellPresentation = null;
         castSegmentPresentation = null;
-        if (ownsCompositor && compositor is not null && GodotObject.IsInstanceValid(compositor))
+        if (compositor is not null && GodotObject.IsInstanceValid(compositor))
         {
-            compositor.GetParent()?.RemoveChild(compositor);
-            compositor.Free();
+            if (ownsCompositor)
+            {
+                compositor.GetParent()?.RemoveChild(compositor);
+                compositor.Free();
+            }
+            else
+            {
+                compositor.ClearBattleSprites();
+                compositor.SetBackgroundColorShift(0);
+                compositor.SetWave(0, 0);
+                compositor.SetShakeOffsetY(0);
+                compositor.SetFadeStep(-1);
+            }
         }
         compositor = null;
         ownsCompositor = false;

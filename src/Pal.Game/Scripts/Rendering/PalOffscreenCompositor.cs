@@ -271,6 +271,7 @@ public partial class PalOffscreenCompositor : Node2D
         {
             battleSpritePool[i].Visible = false;
             battleSpritePool[i].Texture = null;
+            battleSpritePool[i].Material = null;
         }
     }
 

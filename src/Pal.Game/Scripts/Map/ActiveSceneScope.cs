@@ -21,6 +21,8 @@ public sealed class ActiveSceneScope : IDisposable
     private readonly Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures;
     private readonly List<PalSprite> scenePalSprites;
     private readonly IReadOnlyDictionary<int, PalSprite> residentPalSprites;
+    private readonly bool buildLegacyTextures;
+    private NativeWorldManifest? worldManifest;
     private PalSceneData? sceneData;
     private PalMap? activeMap;
     private PalMapScene? mapScene;
@@ -32,6 +34,8 @@ public sealed class ActiveSceneScope : IDisposable
     public StaticSceneRules Rules { get; }
     public IReadOnlyDictionary<int, SceneSprite> SceneSprites { get; }
     public bool IsDisposed { get; private set; }
+    public int LegacyTextureCount => textures.Count;
+    public int IndexedTextureCount => indexedTextures.Count;
 
     private ActiveSceneScope(
         int sceneId,
@@ -43,6 +47,8 @@ public sealed class ActiveSceneScope : IDisposable
         Dictionary<int, SceneSprite> sceneSprites,
         List<PalSprite> scenePalSprites,
         IReadOnlyDictionary<int, PalSprite> residentPalSprites,
+        NativeWorldManifest worldManifest,
+        bool buildLegacyTextures,
         Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures,
         Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures)
     {
@@ -55,6 +61,8 @@ public sealed class ActiveSceneScope : IDisposable
         SceneSprites = sceneSprites;
         this.scenePalSprites = scenePalSprites;
         this.residentPalSprites = residentPalSprites;
+        this.worldManifest = worldManifest;
+        this.buildLegacyTextures = buildLegacyTextures;
         this.textures = textures;
         this.indexedTextures = indexedTextures;
     }
@@ -66,7 +74,8 @@ public sealed class ActiveSceneScope : IDisposable
         NativeWorldManifest worldManifest,
         int sceneId,
         int? overrideMapId,
-        Color[]? palette = null)
+        Color[]? palette = null,
+        bool buildLegacyTextures = true)
     {
         ArgumentNullException.ThrowIfNull(worldManifest);
         Require(worldManifest.ScenesById.TryGetValue(sceneId, out var sceneRecord) && sceneRecord.Selected,
@@ -117,22 +126,30 @@ public sealed class ActiveSceneScope : IDisposable
 
         var textures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
         var indexedTextures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
-        foreach (var (frameIndex, texture) in tileTextures)
-            textures[(true, effectiveMapId, frameIndex)] = texture;
+        if (buildLegacyTextures)
+        {
+            foreach (var (frameIndex, texture) in tileTextures)
+                textures[(true, effectiveMapId, frameIndex)] = texture;
+        }
         foreach (var frame in effectiveMap.Tiles.Frames)
             indexedTextures[(true, effectiveMapId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
         foreach (var sprite in scenePalSprites)
             foreach (var frame in sprite.Frames)
             {
-                textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
+                if (buildLegacyTextures)
+                    textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
                 indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
             }
         foreach (var sprite in worldManifest.ResidentPalSprites.Values)
-            foreach (var frame in sprite.Frames)
+        {
+            if (buildLegacyTextures)
             {
-                textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
-                indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+                foreach (var frame in sprite.Frames)
+                    textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
             }
+            foreach (var (frameIndex, indexedTex) in worldManifest.GetResidentIndexedTextures(sprite.SpriteId))
+                indexedTextures[(false, sprite.SpriteId, frameIndex)] = indexedTex;
+        }
 
         var sceneMap = new SceneMap(
             effectiveMapId,
@@ -143,10 +160,11 @@ public sealed class ActiveSceneScope : IDisposable
         var mapNode = new PalMapScene { Data = loadedScene };
         var scope = new ActiveSceneScope(
             sceneId, effectiveMapId, loadedScene, effectiveMap, mapNode,
-            rules, sceneSprites, scenePalSprites, worldManifest.ResidentPalSprites, textures, indexedTextures);
+            rules, sceneSprites, scenePalSprites, worldManifest.ResidentPalSprites,
+            worldManifest, buildLegacyTextures, textures, indexedTextures);
         try
         {
-            if (palette is not null)
+            if (buildLegacyTextures && palette is not null)
                 scope.ApplyPalette(palette);
             return scope;
         }
@@ -161,18 +179,30 @@ public sealed class ActiveSceneScope : IDisposable
     public void RegisterResidentSprite(PalSprite sprite, Color[]? activePalette = null)
     {
         if (IsDisposed) return;
-        foreach (var frame in sprite.Frames)
+        if (buildLegacyTextures)
         {
-            textures[(false, sprite.SpriteId, frame.Index)] = activePalette is not null
-                ? ComposeIndexedTexture(frame, activePalette)
-                : frame.Texture;
-            indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            foreach (var frame in sprite.Frames)
+            {
+                textures[(false, sprite.SpriteId, frame.Index)] = activePalette is not null
+                    ? ComposeIndexedTexture(frame, activePalette)
+                    : frame.Texture;
+            }
+        }
+        if (worldManifest is not null)
+        {
+            foreach (var (frameIndex, indexedTex) in worldManifest.GetResidentIndexedTextures(sprite.SpriteId))
+                indexedTextures[(false, sprite.SpriteId, frameIndex)] = indexedTex;
+        }
+        else
+        {
+            foreach (var frame in sprite.Frames)
+                indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
         }
     }
 
     public void ApplyPalette(Color[] palette)
     {
-        if (IsDisposed) return;
+        if (IsDisposed || !buildLegacyTextures) return;
         Require(palette != null && palette.Length == 256, "Scene palette requires 256 colors");
         foreach (var frame in activeMap!.Tiles.Frames)
             textures[(true, MapId, frame.Index)] = ComposeIndexedTexture(frame, palette);
@@ -225,6 +255,7 @@ public sealed class ActiveSceneScope : IDisposable
         mapScene = null;
         sceneData = null;
         activeMap = null;
+        worldManifest = null;
         textures.Clear();
         indexedTextures.Clear();
         scenePalSprites.Clear();

@@ -328,7 +328,7 @@ public class WorldCampaignHostTests
         if (Directory.Exists(path)) Directory.Delete(path, true);
     }
 
-    private sealed class SyntheticWorldCampaignFixture : IDisposable
+    internal sealed class SyntheticWorldCampaignFixture : IDisposable
     {
         private const string FakeSha = "2222222222222222222222222222222222222222222222222222222222222222";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldCampaign-" + Guid.NewGuid().ToString("N");
