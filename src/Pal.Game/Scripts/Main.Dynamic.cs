@@ -120,7 +120,8 @@ public partial class Main
 
     private void BindDynamicDisplay()
     {
-        if (dynamicSession?.Trigger?.PendingDisplay is not { } request)
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request)
         {
             dynamicBoundDisplay = Guid.Empty;
             return;
@@ -135,14 +136,15 @@ public partial class Main
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
         if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
         // A synchronously completed display still carries its restoration effect.
-        if (dynamicSession.Trigger.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
     private void DynamicDisplayUpdated()
     {
-        if (dynamicSession?.Trigger?.PendingDisplay is not { } request
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request
             || request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
-        if (dynamicSession.Trigger.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
     /// <summary>Host presentation for the parked 0x0005/0x0073 transition: redraw the retained

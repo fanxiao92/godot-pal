@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using Godot;
 using Pal.Core.Battle;
+using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
@@ -37,6 +38,26 @@ public sealed class NativeCampaignData
         [ExplorationShopSession.ConfirmYesWord] = "是",
         [ExplorationShopSession.ShopOwnedWord] = "持有",
         [ExplorationShopSession.ShopPriceWord] = "价格",
+        [ExplorationMenuSession.StatusEntryWord] = "状态",
+        [ExplorationMenuSession.LevelWord] = "等级",
+        [ExplorationMenuSession.MpWord] = "真气",
+        [ExplorationMenuSession.AttackPowerWord] = "武术",
+        [ExplorationMenuSession.MagicPowerWord] = "灵力",
+        [ExplorationMenuSession.DefenseWord] = "防御",
+        [ExplorationMenuSession.DexterityWord] = "身法",
+        [ExplorationMenuSession.FleeRateWord] = "吉运",
+        [ExplorationMenuSession.EquipmentEntryWord] = "装备",
+        [ExplorationMenuSession.PartWordBase + 0] = "头戴",
+        [ExplorationMenuSession.PartWordBase + 1] = "身穿",
+        [ExplorationMenuSession.PartWordBase + 2] = "披挂",
+        [ExplorationMenuSession.PartWordBase + 3] = "手持",
+        [ExplorationMenuSession.PartWordBase + 4] = "脚穿",
+        [ExplorationMenuSession.PartWordBase + 5] = "佩戴",
+        [ExplorationMenuSession.ItemsEntryWord] = "物品",
+        [ExplorationMenuSession.MagicEntryWord] = "仙术",
+        [ExplorationMenuSession.SystemEntryWord] = "系统",
+        [ExplorationMenuSession.SaveItemWord] = "进度",
+        [ExplorationMenuSession.LoadItemWord] = "读取",
     };
 
     private static readonly IReadOnlyDictionary<int, string> DefaultEnWords = new Dictionary<int, string>
@@ -56,9 +77,30 @@ public sealed class NativeCampaignData
         [ExplorationShopSession.ConfirmYesWord] = "YES",
         [ExplorationShopSession.ShopOwnedWord] = "OWNED",
         [ExplorationShopSession.ShopPriceWord] = "PRICE",
+        [ExplorationMenuSession.StatusEntryWord] = "STATUS",
+        [ExplorationMenuSession.LevelWord] = "LV",
+        [ExplorationMenuSession.MpWord] = "MP",
+        [ExplorationMenuSession.AttackPowerWord] = "ATK",
+        [ExplorationMenuSession.MagicPowerWord] = "MAG",
+        [ExplorationMenuSession.DefenseWord] = "DEF",
+        [ExplorationMenuSession.DexterityWord] = "DEX",
+        [ExplorationMenuSession.FleeRateWord] = "FLEE",
+        [ExplorationMenuSession.EquipmentEntryWord] = "EQUIP",
+        [ExplorationMenuSession.PartWordBase + 0] = "HEAD",
+        [ExplorationMenuSession.PartWordBase + 1] = "BODY",
+        [ExplorationMenuSession.PartWordBase + 2] = "SHLD",
+        [ExplorationMenuSession.PartWordBase + 3] = "HAND",
+        [ExplorationMenuSession.PartWordBase + 4] = "FEET",
+        [ExplorationMenuSession.PartWordBase + 5] = "WEAR",
+        [ExplorationMenuSession.ItemsEntryWord] = "ITEM",
+        [ExplorationMenuSession.MagicEntryWord] = "MAGIC",
+        [ExplorationMenuSession.SystemEntryWord] = "SYSTEM",
+        [ExplorationMenuSession.SaveItemWord] = "SAVE",
+        [ExplorationMenuSession.LoadItemWord] = "LOAD",
     };
 
     private readonly Dictionary<int, PalCampaignRole> rolesById;
+    private readonly Dictionary<int, PalCampaignObject> objectsById;
     private readonly Dictionary<int, PalCampaignEnemy> enemiesById;
     private readonly Dictionary<int, PalCampaignBattleField> battleFieldsById;
     private readonly Dictionary<int, PalSprite> enemySpriteCache = new();
@@ -88,6 +130,7 @@ public sealed class NativeCampaignData
         BattleEnemyTemplateTable enemyTemplates,
         IReadOnlyDictionary<int, string> words,
         Dictionary<int, PalCampaignRole> rolesById,
+        Dictionary<int, PalCampaignObject> objectsById,
         Dictionary<int, PalCampaignEnemy> enemiesById,
         Dictionary<int, PalCampaignBattleField> battleFieldsById,
         string? enemySpritesDirectory,
@@ -103,6 +146,7 @@ public sealed class NativeCampaignData
         EnemyTemplates = enemyTemplates;
         Words = words;
         this.rolesById = rolesById;
+        this.objectsById = objectsById;
         this.enemiesById = enemiesById;
         this.battleFieldsById = battleFieldsById;
         EnemySpritesDirectory = enemySpritesDirectory?.TrimEnd('/');
@@ -316,18 +360,45 @@ public sealed class NativeCampaignData
             }
         }
 
-        // 4. Build shop objects & stores (Store 0 is alchemy; Stores 1..N are buy shops)
+        // 4. Build shop objects, use-menu bindings, magic-menu bindings, & stores
+        bool hasItemBitmaps = !string.IsNullOrEmpty(itemBitmapsDirectory);
         var shopObjects = new Dictionary<int, BattleShopObjectBinding>();
-        foreach (var obj in objectsById.Values)
+        var useMenu = new List<BattleUseMenuBinding>();
+        foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
         {
             if (obj.ObjectId is < 1 or > 65535) continue;
+            if (!words.ContainsKey(obj.ObjectId))
+                words[obj.ObjectId] = string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase)
+                    ? $"Magic{obj.ObjectId}"
+                    : $"Item{obj.ObjectId}";
             if (!string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase)) continue;
             bool sellable = (obj.ItemFlags & (1 << 5)) != 0;
             int price = Math.Clamp(obj.ItemPrice, 0, 65535);
-            int bitmap = Math.Clamp(obj.ItemBitmap, 0, 65535);
+            int bitmap = hasItemBitmaps ? Math.Clamp(obj.ItemBitmap, 0, 65535) : 0;
             shopObjects[obj.ObjectId] = new BattleShopObjectBinding(obj.ObjectId, price, sellable, bitmap);
-            if (!words.ContainsKey(obj.ObjectId))
-                words[obj.ObjectId] = $"Item{obj.ObjectId}";
+
+            bool usable = (obj.ItemFlags & (1 << 0)) != 0;
+            if (usable)
+            {
+                bool consuming = (obj.ItemFlags & (1 << 3)) != 0;
+                bool applyToAll = (obj.ItemFlags & (1 << 4)) != 0;
+                useMenu.Add(new BattleUseMenuBinding(obj.ObjectId, consuming, applyToAll, bitmap));
+            }
+        }
+
+        // Ensure every role has a resolvable display name word
+        foreach (var role in rolesById.Values)
+        {
+            int fallbackWord = ExplorationMenuSession.RoleNameWordBase + role.RoleId;
+            if (role.NameWord > 0 && words.ContainsKey(role.NameWord))
+            {
+                if (!words.ContainsKey(fallbackWord))
+                    words[fallbackWord] = words[role.NameWord];
+            }
+            else if (!words.ContainsKey(fallbackWord))
+            {
+                words[fallbackWord] = $"Role{role.RoleId}";
+            }
         }
 
         var stores = new List<BattleShopStoreBinding>();
@@ -349,18 +420,31 @@ public sealed class NativeCampaignData
             }
         }
 
-        // 5. Build magic records
+        // 5. Build magic records & exploration magic-menu bindings
         var magics = new List<BattleMagicRecord>();
+        var magicCostByNumber = new Dictionary<int, int>();
         if (data.Magics is not null)
         {
             foreach (var m in data.Magics)
             {
                 if (m is null || m.MagicId is < 0 or > 65535) continue;
+                magicCostByNumber[m.MagicId] = Math.Clamp(m.CostMp, 0, 65535);
                 magics.Add(new BattleMagicRecord(
                     m.MagicId, m.BaseDamage, m.Elemental, m.CostMp, m.Sound,
                     m.Effect, m.Type, m.XOffset, m.YOffset, m.LayerOffset, m.SummonEffect,
                     m.Speed, m.KeepEffect, m.FireDelay, m.EffectTimes, m.Shake, m.Wave));
             }
+        }
+
+        var magicMenu = new List<BattleMagicMenuBinding>();
+        foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
+        {
+            if (obj.ObjectId is < 1 or > 65535) continue;
+            if (!string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase)) continue;
+            int costMp = magicCostByNumber.TryGetValue(obj.MagicNumber, out int c) ? c : 0;
+            bool usableOutsideBattle = (obj.MagicFlags & (1 << 0)) != 0;
+            bool applyToAll = (obj.MagicFlags & (1 << 4)) != 0;
+            magicMenu.Add(new BattleMagicMenuBinding(obj.ObjectId, costMp, applyToAll, usableOutsideBattle));
         }
 
         var battleContent = new TriggerBattleContent(
@@ -369,6 +453,8 @@ public sealed class NativeCampaignData
             growthByRole,
             enemyTeams,
             panelDeclaredRoles: panelDeclaredRoles,
+            useMenu: useMenu,
+            magicMenu: magicMenu,
             shopObjects: shopObjects.Values.ToArray(),
             stores: stores,
             magics: magics,
@@ -385,6 +471,7 @@ public sealed class NativeCampaignData
             enemyTemplates,
             new ReadOnlyDictionary<int, string>(words),
             rolesById,
+            objectsById,
             enemiesById,
             battleFieldsById,
             enemySpritesDirectory,
@@ -404,6 +491,46 @@ public sealed class NativeCampaignData
     public int GetBattlefieldScreenWave(int battlefieldId) =>
         battleFieldsById.TryGetValue(battlefieldId, out var bf) ? bf.ScreenWave : 0;
 
+    /// <summary>Returns the display-name WORD id for a role, preferring its authored NameWord when
+    /// present in <see cref="Words"/> and falling back to RoleNameWordBase + roleId.</summary>
+    public int ResolveRoleNameWord(int roleId) =>
+        rolesById.TryGetValue(roleId, out var role) && role.NameWord > 0 && Words.ContainsKey(role.NameWord)
+            ? role.NameWord
+            : ExplorationMenuSession.RoleNameWordBase + roleId;
+
+    public int GetItemScriptOnUse(int objectId) =>
+        objectsById.TryGetValue(objectId, out var obj) ? obj.ItemScriptOnUse : 0;
+
+    public int GetItemScriptOnEquip(int objectId) =>
+        objectsById.TryGetValue(objectId, out var obj) ? obj.ItemScriptOnEquip : 0;
+
+    public int GetMagicScriptOnUse(int objectId) =>
+        objectsById.TryGetValue(objectId, out var obj) ? obj.MagicScriptOnUse : 0;
+
+    public int GetMagicScriptOnSuccess(int objectId) =>
+        objectsById.TryGetValue(objectId, out var obj) ? obj.MagicScriptOnSuccess : 0;
+
+    /// <summary>Builds equip-menu bindings and BattleEquipmentObject effect rows for all equipable
+    /// items (kItemFlagEquipable) by resolving each item's wScriptOnEquip in <paramref name="events"/>.</summary>
+    public (IReadOnlyList<BattleEquipMenuBinding> EquipMenu, IReadOnlyDictionary<int, BattleEquipmentObject> EquipmentObjects)
+        BuildEquipMenuContext(TriggerEventCollection events)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var equipMenu = new List<BattleEquipMenuBinding>();
+        var equipObjects = new Dictionary<int, BattleEquipmentObject>();
+        foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
+        {
+            if (obj.ObjectId is < 1 or > 65535) continue;
+            if (!string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase)) continue;
+            if ((obj.ItemFlags & (1 << 1)) == 0) continue; // kItemFlagEquipable
+            int roleMask = (obj.ItemFlags >> 6) & 0x3F;
+            var (binding, equipObj) = events.ResolveEquipmentScript(obj.ObjectId, obj.ItemScriptOnEquip, roleMask);
+            equipMenu.Add(binding);
+            equipObjects[obj.ObjectId] = equipObj;
+        }
+        return (equipMenu, equipObjects);
+    }
+
     /// <summary>Returns prepared BALL item bitmaps keyed by ObjectId when --item-bitmaps is configured,
     /// or null when no item-bitmaps directory was supplied.</summary>
     public IReadOnlyDictionary<int, PalSprite>? LoadItemBitmapsForObjects(IEnumerable<int> objectIds)
@@ -412,9 +539,11 @@ public sealed class NativeCampaignData
         var map = new Dictionary<int, PalSprite>();
         foreach (int objectId in objectIds)
         {
-            if (!BattleContent.ShopObjects.TryGetValue(objectId, out var binding) || binding.Bitmap <= 0)
-                continue;
-            var sprite = LoadSpriteCached(ItemBitmapsDirectory, binding.Bitmap, itemBitmapCache);
+            int bitmap = BattleContent.ShopObjects.TryGetValue(objectId, out var binding)
+                ? binding.Bitmap
+                : objectsById.TryGetValue(objectId, out var obj) ? Math.Clamp(obj.ItemBitmap, 0, 65535) : 0;
+            if (bitmap <= 0) continue;
+            var sprite = LoadSpriteCached(ItemBitmapsDirectory, bitmap, itemBitmapCache);
             if (sprite is not null) map[objectId] = sprite;
         }
         return map;

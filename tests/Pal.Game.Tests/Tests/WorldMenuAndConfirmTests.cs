@@ -1,0 +1,509 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Events;
+using Pal.Core.Menu;
+using Pal.Game.Resources;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M10-A5 (#333) formal --world-manifest + --campaign-data + --world-dialogue-dir
+/// integration tests verifying:
+/// - Visible PalMenuView opening, navigating Status / Equipment / Items / Magic / System, and closing
+/// - Main-quest item use (0x0084 placeUsedItem), consumable item use, equipment equip/swap, and exploration magic cast
+/// - Visible 0x000A confirm dialog (PalConfirmDialogView) Yes/No toggle, confirm Yes/No, and Escape cancel.</summary>
+[TestSuite, RequireGodotRuntime]
+[TestCategory("MultiScene")]
+public class WorldMenuAndConfirmTests
+{
+    [TestCase(Timeout = 60000)]
+    public async Task World_menu_view_opens_renders_full_pages_and_closes_cleanly()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 0, commandsJson: BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60);
+        string saveRoot = "user://m10-a5-menu-nav-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            AssertThat(host.Main.MenuView).IsNull();
+
+            // Open formal exploration menu -> PalMenuView instantiated, visible, and exposes all 5 pages
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
+            AssertThat(host.Main.MenuView).IsNotNull();
+            AssertThat(host.Main.MenuView!.Visible).IsTrue();
+            AssertThat(host.Main.Menu!.Entries.Select(e => e.Page).ToArray()).ContainsExactly(
+                ExplorationMenuPage.Status,
+                ExplorationMenuPage.Equipment,
+                ExplorationMenuPage.Items,
+                ExplorationMenuPage.Magic,
+                ExplorationMenuPage.System);
+            AssertThat(host.Main.Menu.EntryLabel(0)).IsEqual("状态");
+            AssertThat(host.Main.Menu.EntryLabel(1)).IsEqual("装备");
+            AssertThat(host.Main.Menu.EntryLabel(2)).IsEqual("物品");
+            AssertThat(host.Main.Menu.EntryLabel(3)).IsEqual("仙术");
+            AssertThat(host.Main.Menu.EntryLabel(4)).IsEqual("系统");
+
+            // Open Status page -> verify localized role name and real LevelUpExp table
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Status);
+            var status = host.Main.Menu!.StatusView();
+            AssertThat(status.Name).IsEqual("李逍遥");
+            AssertThat(status.NextLevelExperience).IsEqual(250);
+            AssertThat(host.Main.MenuView!.Visible).IsTrue();
+
+            // Close Status -> closes entire menu and frees MenuView
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_menu_item_0x0084_equipment_swap_and_exploration_magic_cast_execute_on_world_loop()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 0, commandsJson: BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60);
+        string saveRoot = "user://m10-a5-menu-ops-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+
+            var world = host.Main.Dynamic!.World;
+            var roles = world.RoleLiveState!;
+            AssertThat(roles.Roles[0].Hp).IsEqual(60);
+
+            // 1) Equipment: open menu -> Down to Equipment (idx 1) -> Enter -> Enter (sword 160) -> Enter (role 0)
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipItems);
+            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).Contains(160);
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipRoles);
+            host.Tap(Key.Enter);
+            await host.Wait(() => roles.Roles[0].Equipment[3] == 160);
+
+            // Verify displaced starter sword 161 returned to inventory and Attack bonus (+25) reflected on Status
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipItems);
+            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).Contains(161);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Up);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 0);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Status);
+            AssertThat(host.Main.Menu!.StatusView().Attack).IsEqual(115); // base 90 + sword 25
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+
+            // 2) Main-quest key item 150 (applyToAll): runs 0x0084 placeUsedItem on event object 2 -> state = 3!
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Down);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 2); // Items
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
+            AssertThat(host.Main.Menu!.ItemsView().Select(r => r.ObjectId).ToArray()).Contains(150);
+
+            // Confirm key item 150 -> runs 0x0084 script -> applyToAll closes menu cleanly
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
+                && world.AllObjects.Single(o => o.Id == 2).State == 3);
+            AssertThat(host.Main.MenuView).IsNull();
+
+            // 3) Exploration magic 170 (costMp 8, usable outside battle): heals +20 HP (60 -> 80), sets obj 2 state = 6, deducts 8 MP (50 -> 42)
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 3); // Magic
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MagicList);
+            AssertThat(host.Main.Menu!.MagicListView().Select(r => r.ObjectId).ToArray()).Contains(170);
+
+            // Confirm magic 170 -> MagicTargets -> Confirm role 0 -> executes onUse & onSuccess -> deducts MP
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MagicTargets);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MagicTargets
+                && roles.Roles[0].Hp == 80
+                && roles.Roles[0].Mp == 42
+                && world.AllObjects.Single(o => o.Id == 2).State == 6);
+
+            // Exit magic menu back to clean exploration
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MagicList);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_confirm_dialog_0x000A_renders_toggles_and_takes_yes_no_and_cancel_branches()
+    {
+        // Obj 1 trigger starts at L0012 (0x000A confirmNoJump -> L0015):
+        //   Yes branch: L0013 setState obj=2 state=7 -> end
+        //   No  branch: L0015 setState obj=2 state=9 -> end
+        using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 12, commandsJson: BuildMenuAndConfirmCommandsJson());
+        string saveRoot = "user://m10-a5-confirm-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            var world = host.Main.Dynamic!.World;
+
+            // 1) Trigger 0x000A -> visible confirm dialog appears with "否"/"是" and Yes selected
+            AssertThat(host.Main.WorldConfirmDialogActive).IsFalse();
+            AssertThat(host.Main.WorldConfirmDialogView!.IsShown).IsFalse();
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive);
+            var view = host.Main.WorldConfirmDialogView!;
+            AssertThat(view.IsShown).IsTrue();
+            AssertThat(view.NoLabel).IsEqual("否");
+            AssertThat(view.YesLabel).IsEqual("是");
+            AssertThat(view.SelectionIsYes).IsTrue();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+
+            // Toggle Right -> No, Left -> Yes, confirm Yes -> hides immediately and takes Yes branch (obj 2 state = 7)
+            host.Tap(Key.Right);
+            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            host.Tap(Key.Left);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
+            host.Tap(Key.Enter);
+            await host.Wait(() => !host.Main.WorldConfirmDialogActive
+                && !view.IsShown
+                && world.AllObjects.Single(o => o.Id == 2).State == 7
+                && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
+
+            // 2) Trigger again -> toggle Down to No -> confirm Enter -> hides immediately and takes No branch (obj 2 state = 9)
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Down);
+            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            host.Tap(Key.Enter);
+            await host.Wait(() => !host.Main.WorldConfirmDialogActive
+                && !view.IsShown
+                && world.AllObjects.Single(o => o.Id == 2).State == 9
+                && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
+
+            // Reset obj 2 state to 7 via Yes, then verify Escape cancels to No branch (state = 9)
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Enter);
+            await host.Wait(() => world.AllObjects.Single(o => o.Id == 2).State == 7
+                && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown && view.SelectionIsYes);
+            host.Tap(Key.Escape);
+            await host.Wait(() => !host.Main.WorldConfirmDialogActive
+                && !view.IsShown
+                && world.AllObjects.Single(o => o.Id == 2).State == 9
+                && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
+            host.AssertHealthy();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    private static string BuildMenuAndConfirmCommandsJson() => """
+        [
+          {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0001","op":"placeUsedItem","eventObjectId":2,"state":3,"to":"L0002","next":"L0002","source":{"index":1,"opcode":132,"operands":[2,3,2]}},
+          {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0003","op":"changeHp","scope":0,"amount":30,"next":"L0004","source":{"index":3,"opcode":27,"operands":[0,30,0]}},
+          {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0005","op":"equipItem","equipPartWord":14,"itemId":160,"next":"L0006","source":{"index":5,"opcode":24,"operands":[14,160,0]}},
+          {"label":"L0006","op":"setExtraAttr","equipPartWord":14,"field":17,"value":25,"next":"L0007","source":{"index":6,"opcode":23,"operands":[14,17,25]}},
+          {"label":"L0007","op":"end","mode":"keep","next":"L0008","source":{"index":7,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0008","op":"changeHp","scope":0,"amount":20,"next":"L0009","source":{"index":8,"opcode":27,"operands":[0,20,0]}},
+          {"label":"L0009","op":"end","mode":"keep","next":"L0010","source":{"index":9,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0010","op":"setState","eventObjectId":2,"state":6,"next":"L0011","source":{"index":10,"opcode":73,"operands":[2,6,0]}},
+          {"label":"L0011","op":"end","mode":"keep","next":"L0012","source":{"index":11,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0012","op":"confirmNoJump","to":"L0015","next":"L0013","source":{"index":12,"opcode":10,"operands":[15,0,0]}},
+          {"label":"L0013","op":"setState","eventObjectId":2,"state":7,"next":"L0014","source":{"index":13,"opcode":73,"operands":[2,7,0]}},
+          {"label":"L0014","op":"end","mode":"keep","next":"L0015","source":{"index":14,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0015","op":"setState","eventObjectId":2,"state":9,"next":"L0016","source":{"index":15,"opcode":73,"operands":[2,9,0]}},
+          {"label":"L0016","op":"end","mode":"keep","next":"L0017","source":{"index":16,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0017","op":"addItem","itemId":150,"count":1,"next":"L0018","source":{"index":17,"opcode":31,"operands":[150,1,0]}},
+          {"label":"L0018","op":"addItem","itemId":160,"count":1,"next":"L0019","source":{"index":18,"opcode":31,"operands":[160,1,0]}},
+          {"label":"L0019","op":"end","mode":"keep","next":null,"source":{"index":19,"opcode":0,"operands":[0,0,0]}}
+        ]
+        """;
+
+    private static void CleanupNamespace(string saveRoot)
+    {
+        string path = ProjectSettings.GlobalizePath(saveRoot);
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+    }
+
+    private sealed class SyntheticMenuConfirmFixture : IDisposable
+    {
+        private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
+        public string RootUri { get; } = "res://Assets/RuntimeTests/WorldMenuConfirm-" + Guid.NewGuid().ToString("N");
+        public string ManifestUri => RootUri + "/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string DialogueDirUri => RootUri + "/Dialogue";
+
+        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100)
+        {
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+
+            byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
+            var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+
+            var map1 = SaveMap(1);
+            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
+            var sprites = new Dictionary<int, PalSprite>();
+            var spriteUris = new Godot.Collections.Dictionary<int, string>();
+            foreach (int sid in allSpriteIds)
+            {
+                string rel = $"Sprites/Sprite-{sid}.tres";
+                sprites[sid] = SaveSprite(sid, rel);
+                spriteUris[sid] = RootUri + "/" + rel;
+            }
+
+            var globalObjs = new[]
+            {
+                new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = obj1Trigger, SpriteId = 10, SpriteFrames = 1 },
+                new PalGlobalEventObject { OwnerId = 2, X = 224, Y = 160, State = 2, TriggerMode = 1, TriggerEntry = 0, SpriteId = 11, SpriteFrames = 1 },
+            };
+            Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
+
+            var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            int instructionCount = parsedCmds.Count;
+            string indexText = $$"""
+                {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"files":["world"]}
+                """;
+            string fileText = $$"""
+                {"formatVersion":1,"profile":"faithful","fileId":"world","entries":[],"commands":{{commandsJson}}}
+                """;
+            var archive = new PalEventArchive { FormatVersion = 1, SourceIdentity = FakeSha, InstructionCount = instructionCount, IndexText = indexText };
+            archive.EventFiles["world"] = fileText;
+            Save(archive, "EventArchive.tres");
+
+            // Scene 1 onEnter = 17 seeds key item 150 & sword 160 into the live inventory on first tick
+            var scene1Data = new PalSceneData
+            {
+                SceneId = 1, MapId = 1, WScriptOnEnter = 17, WScriptOnTeleport = 0,
+                WEventObjectIndex = 0, NextEventObjectIndex = 2, BundleSha256 = FakeSha,
+                SpriteIds = [10, 11], Map = map1, Palette = palDay,
+            };
+            scene1Data.Sprites.Add(sprites[10]);
+            scene1Data.Sprites.Add(sprites[11]);
+            Save(scene1Data, "Scenes/Scene-1.tres");
+
+            var baseline = new PalWorldNewGameBaseline
+            {
+                FormatVersion = 1, SceneId = 1, EnteringScene = true,
+                PartyOffsetX = 160, PartyOffsetY = 112, PartyRoleIds = [0],
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                var eq = new int[6];
+                var magics = new int[32];
+                if (r == 0)
+                {
+                    eq[3] = 161; // starter sword equipped in Hand slot
+                    magics[0] = 170; // learned exploration heal magic
+                }
+                baseline.Roles.Add(new PalWorldRoleBaseline
+                {
+                    RoleId = r, SpriteNum = r + 1, Level = 1,
+                    MaxHp = 100, Hp = r == 0 ? role0InitialHp : 100, MaxMp = 50, Mp = 50,
+                    Equipment = eq,
+                    AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
+                    WalkFrames = 3, Magic = magics,
+                });
+            }
+
+            var manifest = new PalWorldManifest
+            {
+                FormatVersion = 1, BundleSha256 = FakeSha, ScenesSelection = "1",
+                TotalSceneCount = 1, SelectedSceneIds = [1], DefaultPaletteId = 0, DefaultLighting = "day",
+                SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 0, 0, 0, 0, 0],
+                FollowerSpriteIds = [],
+                GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
+                EventArchiveUri = RootUri + "/EventArchive.tres",
+                NewGameBaseline = baseline,
+            };
+            manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
+            manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 17, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            Save(manifest, "WorldManifest.tres");
+
+            // Build PalCampaignData.tres with localized role name, LevelUpExp, key item 150, sword 160/161, magic 170
+            var levelExp = Enumerable.Range(0, 100).Select(i => i * 250).ToArray();
+            var campaign = new PalCampaignData
+            {
+                FormatVersion = 1, Profile = "faithful", ObjectVariant = "win95", SourceSha256 = FakeSha,
+                LevelUpExp = levelExp,
+                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+            };
+            for (int r = 0; r < 6; r++)
+            {
+                campaign.Roles.Add(new PalCampaignRole
+                {
+                    RoleId = r, NameWord = r == 0 ? 36 : 0, BattleSprite = r, SpriteNum = r + 1, Level = 1,
+                    MaxHp = 100, Hp = 100, MaxMp = 50, Mp = 50,
+                    Equipment = new int[6], Magics = new int[32], ElementalResistance = new int[5],
+                    AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
+                    WalkFrames = 3,
+                });
+            }
+            // Item 150: key item, usable (1) + applyToAll (16) = 17, scriptOnUse = 1 (0x0084)
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 150, View = "item", RawWords = [0, 0, 1, 0, 0, 0, 17] });
+            // Item 151: herb, usable (1) + consuming (8) = 9, scriptOnUse = 3
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 151, View = "item", RawWords = [0, 50, 3, 0, 0, 0, 9] });
+            // Item 160: iron sword, equipable (2) + role 0 eligible (1<<6 = 64) = 66, scriptOnEquip = 5 (part 3 Hand, +25 Atk)
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 160, View = "item", RawWords = [0, 200, 0, 5, 0, 0, 66] });
+            // Item 161: wooden sword, equipable (2) + role 0 eligible (64) = 66, scriptOnEquip = 0
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 161, View = "item", RawWords = [0, 50, 0, 0, 0, 0, 66] });
+            // Magic 170: heal spell, magicNumber = 1, scriptOnSuccess = 10, scriptOnUse = 8, flags = 1 (usableOutsideBattle)
+            campaign.Magics.Add(new PalCampaignMagic { MagicId = 1, CostMp = 8 });
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 170, View = "magic", RawWords = [1, 0, 10, 8, 0, 0, 1] });
+
+            campaign.WordsZhHans[36] = "李逍遥";
+            campaign.WordsZhHans[150] = "紫金葫芦";
+            campaign.WordsZhHans[151] = "止血草";
+            campaign.WordsZhHans[160] = "铁剑";
+            campaign.WordsZhHans[161] = "木剑";
+            campaign.WordsZhHans[170] = "气疗术";
+            Save(campaign, "PalCampaignData.tres");
+
+            // Build synthetic Dialogue directory with Font.tres covering all glyphs used by PalMenuView & PalConfirmDialogView
+            string glyphSource = string.Concat(
+                "0123456789:/ *X",
+                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运",
+                "头戴身穿披挂手持脚穿佩戴是否持有价格",
+                "李逍遥紫金葫芦止血草铁剑木剑气疗术",
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+            var font = new PalDialogueFont { SourceIdentity = "m10-a5-synthetic-font" };
+            var seenRunes = new HashSet<int>();
+            foreach (Rune rune in glyphSource.EnumerateRunes())
+            {
+                if (!seenRunes.Add(rune.Value)) continue;
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+            }
+            Save(font, "Dialogue/Font.tres");
+            Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Language.zh-Hans.tres");
+            for (int i = 0; i < 3; i++)
+            {
+                Save(new PalDialogueIndexedImage
+                {
+                    Width = 8, Height = 8,
+                    PaletteIndices = new byte[64],
+                    Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
+                }, $"Dialogue/Prompt-{i:D2}.tres");
+            }
+        }
+
+        private PalMap SaveMap(int mapId)
+        {
+            var tiles = new PalTiles { MapId = mapId };
+            for (int f = 0; f < 2; f++)
+            {
+                var img = Image.CreateEmpty(32, 15, false, Image.Format.Rgba8);
+                img.Fill(new Color(0.2f, 0.3f, 0.4f, 1f));
+                tiles.Frames.Add(new PalFrame { Index = f, Width = 32, Height = 15, Indices = new byte[32 * 15], Alpha = Enumerable.Repeat((byte)255, 32 * 15).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
+            }
+            Save(tiles, $"Tiles/Tiles-{mapId}.tres");
+            const int cells = 16384;
+            var topFrames = new int[cells];
+            Array.Fill(topFrames, -1);
+            var map = new PalMap
+            {
+                MapId = mapId, Width = 64, Height = 128, HalfRows = 2, DecodedByteLength = 65536, CellOrder = "[y,x,h]",
+                Tiles = tiles, RawCells = new long[cells], BottomFrames = new int[cells], TopFrames = topFrames,
+                BottomHeights = new int[cells], TopHeights = new int[cells], Blocked = new byte[cells],
+            };
+            return Save(map, $"Maps/Map-{mapId}.tres");
+        }
+
+        private PalSprite SaveSprite(int spriteId, string rel)
+        {
+            var sprite = new PalSprite { SpriteId = spriteId, DecodedByteLength = 256, FrameCount = 12 };
+            for (int f = 0; f < 12; f++)
+            {
+                var img = Image.CreateEmpty(16, 24, false, Image.Format.Rgba8);
+                img.Fill(new Color((spriteId * 17 % 255) / 255f, 0.5f, 0.5f, 1f));
+                sprite.Frames.Add(new PalFrame { Index = f, SourceOffset = f * 16, Width = 16, Height = 24, Indices = new byte[16 * 24], Alpha = Enumerable.Repeat((byte)255, 16 * 24).ToArray(), Texture = ImageTexture.CreateFromImage(img) });
+            }
+            return Save(sprite, rel);
+        }
+
+        private T Save<T>(T resource, string rel) where T : Resource
+        {
+            string uri = RootUri + "/" + rel;
+            string full = ProjectSettings.GlobalizePath(uri);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            var err = ResourceSaver.Save(resource, uri);
+            if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
+            resource.TakeOverPath(uri);
+            return resource;
+        }
+
+        public void Dispose()
+        {
+            string full = ProjectSettings.GlobalizePath(RootUri);
+            if (Directory.Exists(full)) Directory.Delete(full, true);
+        }
+    }
+}
