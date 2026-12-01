@@ -187,6 +187,21 @@ public sealed class TriggerScriptSession
         }
     }
 
+    private (int NextEntry, bool Success) RunNestedBattleScript(int scriptAddress, int caller, ClassicBattleSession battle)
+    {
+        if (scriptAddress == 0) return (0, true);
+        TriggerScriptSession nested = _battleContent is not null && _roleLiveState is not null
+            ? ForSharedRoles(_events, _language, _battleContent, _battleRandom!, _roleLiveState, _world,
+                Context.Color, CashLiveState, InventoryLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
+            : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
+                _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
+        nested.MagicTable = MagicTable;
+        nested.EnemyTemplates = EnemyTemplates;
+        nested.BattlefieldMagicEffects = BattlefieldMagicEffects;
+        int nextEntry = nested.RunBattleScript(scriptAddress, caller, battle);
+        return (nextEntry, nested.ScriptSuccess);
+    }
+
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
         InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null,
@@ -892,7 +907,7 @@ public sealed class TriggerScriptSession
                             throw new InvalidDataException($"{command.Position}: players with the same nameObjectId must declare identical friendDeathScript seeds.");
                     }
                 }
-                try { battleContent.Validate(command.EnemyTeamId, battleRoles!, equipmentState, activeParty); }
+                try { battleContent.Validate(command.EnemyTeamId, battleRoles!, equipmentState, activeParty, enableCombatScripts: battleContent.IsFullRoster); }
                 catch (InvalidDataException exception) { throw new InvalidDataException($"{command.Position}: {exception.Message}", exception); }
                 requirements?.Teams.Add(command.EnemyTeamId);
                 pending.Push(item with { Address = Next(command) });
@@ -1358,20 +1373,42 @@ public sealed class TriggerScriptSession
                     break;
                 }
                 case "startBattle" when _battleContent is not null:
+                {
                     var battleRoles = BattleRoles!;
                     var activeParty = _battleContent.IsFullRoster && _world is not null ? _world.PartyRoles : null;
                     var partyRoleSnapshots = activeParty is null
                         ? battleRoles.Values.ToArray()
                         : activeParty.Select(id => battleRoles[id]).ToArray();
+                    bool useCombatScripts = _battleContent.IsFullRoster;
+                    Func<ClassicBattleSession, int, int, int>? enemyScriptRunner = useCombatScripts
+                        ? (combat, addr, slot) => RunNestedBattleScript(addr, slot, combat).NextEntry
+                        : null;
                     var lifecycle = new ClassicBattleLifecycleSession(partyRoleSnapshots,
                         _battleContent.SettledPlayers(battleRoles, useCurrentEquipment: EquipmentState is not null, partyRoleIds: activeParty),
                         _battleContent.Enemies(command.EnemyTeamId), _battleContent.GrowthForParty(activeParty), _battleRandom!,
                         EquipmentState ?? BattleEquipmentState.Initialize(_battleContent), runEnemyBattleEndScripts: true, isBossBattle: command.IsBoss,
-                        readRoleHookScript: _world is null ? null : ReadRoleHookScript, cashLiveState: CashLiveState);
+                        readRoleHookScript: _world is null ? null : ReadRoleHookScript, cashLiveState: CashLiveState,
+                        enableCombatScripts: useCombatScripts, runEnemyScript: enemyScriptRunner);
+                    if (ObjectTable is not null || MagicTable is not null || BattlefieldMagicEffects is not null)
+                        lifecycle.BindMagicContext(ObjectTable, MagicTable, BattlefieldMagicEffects);
+                    if (useCombatScripts && lifecycle.ActiveCombat is { } activeCombat)
+                    {
+                        lifecycle.BindPoisonContext(
+                            PartyPoisons,
+                            runPlayerPoisonScript: (addr, roleId) => RunNestedBattleScript(addr, roleId, activeCombat).NextEntry,
+                            runEnemyPoisonScript: (addr, slot) => RunNestedBattleScript(addr, slot, activeCombat).NextEntry);
+                        lifecycle.BindCommandContext(
+                            InventoryLiveState,
+                            runTriggerScript: (addr, callerId) => RunNestedBattleScript(addr, callerId, activeCombat),
+                            writeObjectScriptSlot: _world is null ? null : (objId, slotIdx, nextAddr) => _world.SetObjectScript(objId, slotIdx, nextAddr),
+                            objectScriptOverrides: _world?.ObjectScripts,
+                            roleLiveState: _roleLiveState);
+                    }
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,
                         Next(command), command.LossAddress, command.FleeAddress, lifecycle);
                     Phase = TriggerScriptPhase.WaitingForBattle;
                     return;
+                }
                 case "removeItem" when InventoryLiveState is not null && EquipmentState is not null && _roleLiveState is not null && PartyPoisons is not null:
                     // script.c 0x0020 does not write ScriptSuccess, even after allowed partial removal.
                     _address = EquipmentState.TryRemoveItem(command.ObjectId, command.Amount, command.TargetAddress is null,

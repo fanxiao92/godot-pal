@@ -12,7 +12,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
-public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement }
+public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu }
 
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect }
 
@@ -71,6 +71,8 @@ public partial class PalStoryBattleView : Node2D
     private ClassicBattleView combat = null!;
     private StoryBattlePresentation mode;
     private int highlightedSlot;
+    private int highlightedAlly;
+    public string? CommandMenuLabel { get; private set; }
     private StoryPlayerAttackSnapshot? playerPresentation;
     private StoryPlayerFleeSnapshot? fleePresentation;
     private IReadOnlyList<StoryPlayerFleeSnapshot>? escapePresentation;
@@ -284,12 +286,16 @@ public partial class PalStoryBattleView : Node2D
         StoryBattleSpellSnapshot? spellPresentation = null,
         StoryBattleCastSegmentSnapshot? castSegmentPresentation = null,
         int baseScreenWave = 0,
-        int wavePhase = 0)
+        int wavePhase = 0,
+        string? commandMenuLabel = null,
+        int highlightedAllySlot = 0)
     {
         this.combat = combat; this.mode = mode;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
         idleCounters = enemyIdle.Select(idle => (int)idle.Counter).ToArray();
         highlightedSlot = highlightedEnemySlot;
+        highlightedAlly = highlightedAllySlot;
+        CommandMenuLabel = commandMenuLabel;
         EnemyPresentation = enemyPresentation; this.playerPresentation = playerPresentation;
         this.fleePresentation = fleePresentation;
         this.escapePresentation = escapePresentation;
@@ -783,12 +789,18 @@ public partial class PalStoryBattleView : Node2D
         if (shown.PartyEnemies.Count > 0)
         {
             if (mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
+                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
                 && shown.SelectingPlayer is { } selecting)
                 DrawRect(new Rect2(shown.PartyPlayers[selecting].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
             if (mode == StoryBattlePresentation.TargetMenu)
             {
                 int highlighted = Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1);
                 DrawRect(new Rect2(shown.PartyEnemies[highlighted].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
+            }
+            if (mode == StoryBattlePresentation.AllyTargetMenu && shown.PartyPlayers.Count > 0)
+            {
+                int allyIdx = Math.Clamp(highlightedAlly, 0, shown.PartyPlayers.Count - 1);
+                DrawRect(new Rect2(shown.PartyPlayers[allyIdx].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
             }
         }
 
@@ -803,13 +815,15 @@ public partial class PalStoryBattleView : Node2D
             Text(WordOr(HpWord, "HP") + ":" + DisplayedPlayerHp + "/" + DisplayedEnemyHp, new Vector2(4, 176));
         if (shown.PartyBoosts.Count > 0)
             Text(WordOr(BoostWord, "BOOST") + ":" + string.Join("/", shown.PartyBoosts), new Vector2(4, 191));
-        string label = mode == StoryBattlePresentation.AttackMenu
-            ? shown.PartyEnemies.Count > 0 && shown.SelectingPlayer is { } picker
-                ? WordOr(AttackWord, "ATK") + ":" + (picker + 1) : WordOr(AttackWord, "ATK")
-            : mode == StoryBattlePresentation.TargetMenu
-                ? shown.PartyEnemies.Count > 0 ? WordOr(TargetWord, "TGT") + ":" + (Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1) + 1)
-                    : WordOr(TargetWord, "TGT") + ":" + team.EnemySlots[0].TargetId
-            : shown.FeedbackWord is { } word ? WordOr(word, "") : "";
+        string label = CommandMenuLabel is not null && mode is StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
+            ? CommandMenuLabel
+            : mode == StoryBattlePresentation.AttackMenu
+                ? shown.PartyEnemies.Count > 0 && shown.SelectingPlayer is { } picker
+                    ? WordOr(AttackWord, "ATK") + ":" + (picker + 1) : WordOr(AttackWord, "ATK")
+                : mode == StoryBattlePresentation.TargetMenu
+                    ? shown.PartyEnemies.Count > 0 ? WordOr(TargetWord, "TGT") + ":" + (Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1) + 1)
+                        : WordOr(TargetWord, "TGT") + ":" + team.EnemySlots[0].TargetId
+                : shown.FeedbackWord is { } word ? WordOr(word, "") : "";
         Text(label, new Vector2(155, 176));
         if (mode == StoryBattlePresentation.Settlement && SettlementLine is { } settlement)
         {

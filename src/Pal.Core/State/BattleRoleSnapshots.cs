@@ -64,6 +64,15 @@ public sealed class BattleRoleState
     public int[] Magics { get; set; }
     public int[] Statuses { get; }
     public int CoveredByRoleId { get; set; }
+    public int Avatar { get; set; }
+    public int BattleSprite { get; set; }
+    public int SpriteNum { get; set; }
+    public int NameWord { get; set; }
+    public int AttackAll { get; set; }
+    public int PoisonResistance { get; set; }
+    public int[] ElementalResistance { get; }
+    public int WalkFrames { get; set; }
+    public int CooperativeMagic { get; set; }
 
     internal BattleRoleState(BattleRoleSnapshot source)
     {
@@ -71,6 +80,9 @@ public sealed class BattleRoleState
             (source.RoleId, source.Level, source.Hp, source.MaxHp, source.Mp, source.MaxMp, source.CoveredByRoleId);
         (Attack, MagicPower, Defense, Dexterity, FleeRate) =
             (source.Attack, source.MagicPower, source.Defense, source.Dexterity, source.FleeRate);
+        (Avatar, BattleSprite, SpriteNum, NameWord, AttackAll, PoisonResistance, WalkFrames, CooperativeMagic) =
+            (source.Avatar, source.BattleSprite, source.SpriteNum, source.NameWord, source.AttackAll, source.PoisonResistance, source.WalkFrames, source.CooperativeMagic);
+        ElementalResistance = source.ElementalResistance is { Count: 5 } elem ? elem.ToArray() : new int[5];
         PrimaryExperience = new(source.PrimaryExperience);
         HiddenExperience = source.HiddenExperience.ToDictionary(pair => pair.Key, pair => new BattleExperienceState(pair.Value), StringComparer.Ordinal);
         Equipment = source.Equipment.ToArray();

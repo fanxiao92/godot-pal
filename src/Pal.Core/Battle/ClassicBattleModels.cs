@@ -34,6 +34,13 @@ public sealed record ClassicBattlePlayer(int RoleId, int Hp, int MaxHp, int Atta
     public int FleeRate { get; init; }
     /// <summary>PLAYERROLES rgwCooperativeMagic object ID (0 = none; equipment rgwCooperativeMagic overrides).</summary>
     public int CooperativeMagic { get; init; }
+    /// <summary>PLAYERROLES current/max MP and learned magic object IDs (up to 32 slots) for first-class battle magic commands.</summary>
+    public int Mp { get; init; }
+    public int MaxMp { get; init; }
+    public IReadOnlyList<int> Magics { get; init; } = [];
+    /// <summary>PLAYERROLES field 22 (rgwPoisonResistance) and fields 23..27 (rgwElementalResistance[5]).</summary>
+    public int PoisonResistance { get; init; }
+    public IReadOnlyList<int> ElementalResistance { get; init; } = [];
     /// <summary>PLAYERROLES per-role implicit battle sound IDs (DATA.MKF chunk 3).</summary>
     public int DeathSound { get; init; }
     public int AttackSound { get; init; }
@@ -128,11 +135,18 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
     public int? CovererPartyIndex { get; init; }
     /// <summary>Magic object ID when this action was a player/cooperative/enemy magic cast; null for physical attacks.</summary>
     public int? MagicObjectId { get; init; }
+    /// <summary>Item object ID when this action was a player item use or throw; null otherwise.</summary>
+    public int? ItemObjectId { get; init; }
+    /// <summary>True when a player magic/item action targeted an ally (or whole party) rather than enemies.</summary>
+    public bool TargetsAlly { get; init; }
     /// <summary>True when a confused actor attacked a member of its own side (fight.c:3760 AttackMate / fight.c:4591 confused enemy).</summary>
     public bool FriendlyFire { get; init; }
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {
+    /// <summary>Current and maximum MP for this party member during battle.</summary>
+    public int Mp { get; init; }
+    public int MaxMp { get; init; }
     /// <summary>The effective panel the session consumes (equipment and pending boosts included); published per party member.</summary>
     public int Attack { get; init; }
     public int Defense { get; init; }
@@ -200,6 +214,9 @@ public sealed record ClassicBattleCounts(int Attack, int Health)
     /// <summary>Performed defends this battle (fight.c 4113-4115: rgDefenseExp.wCount += 2 at the
     /// defend action's perform time); a pass never fakes it and a strike never adds it.</summary>
     public int Defense { get; init; }
+    /// <summary>Performed magic casts this battle (fight.c 4328-4329: rgMagicExp += 2..3, rgMagicPowerExp += 1).</summary>
+    public int Magic { get; init; }
+    public int MagicPower { get; init; }
 }
 /// <summary>One resolved flee attempt (fight.c 4119-4173): the reference always consumes the
 /// RandomLong(0, defense) draw, and a boss battle fails the escape regardless of the draw.</summary>

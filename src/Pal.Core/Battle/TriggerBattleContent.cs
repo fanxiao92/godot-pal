@@ -280,9 +280,13 @@ public sealed class TriggerBattleContent
         {
             BattleRoleSnapshot settled = roles[x.RoleId];
             var player = PanelDeclaredRoles.Contains(x.RoleId)
-                ? x with { Hp = settled.Hp, MaxHp = settled.MaxHp, Attack = settled.Attack, Defense = settled.Defense,
-                    Dexterity = settled.Dexterity, MagicPower = settled.MagicPower, FleeRate = settled.FleeRate }
-                : x with { Hp = settled.Hp, MaxHp = settled.MaxHp };
+                ? x with { Hp = settled.Hp, MaxHp = settled.MaxHp, Mp = settled.Mp, MaxMp = settled.MaxMp,
+                    Magics = settled.Magics, Attack = settled.Attack, Defense = settled.Defense,
+                    Dexterity = settled.Dexterity, MagicPower = settled.MagicPower, FleeRate = settled.FleeRate,
+                    PoisonResistance = settled.PoisonResistance, ElementalResistance = settled.ElementalResistance }
+                : x with { Hp = settled.Hp, MaxHp = settled.MaxHp, Mp = settled.Mp, MaxMp = settled.MaxMp,
+                    Magics = settled.Magics, PoisonResistance = settled.PoisonResistance,
+                    ElementalResistance = settled.ElementalResistance };
             // Only explicit current-equipment bindings may replace frozen gear. Keep the player
             // content's status gate; live role statuses and the current overlay are validated and
             // projected separately by the existing lifecycle/combat constructors.
@@ -304,7 +308,8 @@ public sealed class TriggerBattleContent
     }
 
     internal void Validate(int enemyTeamId, IReadOnlyDictionary<int, BattleRoleSnapshot> roles,
-        BattleEquipmentState? equipmentState = null, IReadOnlyList<int>? partyRoleIds = null)
+        BattleEquipmentState? equipmentState = null, IReadOnlyList<int>? partyRoleIds = null,
+        bool enableCombatScripts = false)
     {
         var activeRoles = partyRoleIds is null
             ? roles.Values.ToArray()
@@ -315,7 +320,8 @@ public sealed class TriggerBattleContent
         ClassicBattleLifecycleSession.Validate(activeRoles,
             SettledPlayers(roles, useCurrentEquipment: equipmentState is not null, partyRoleIds: partyRoleIds),
             Enemies(enemyTeamId), GrowthForParty(partyRoleIds),
-            equipmentState ?? BattleEquipmentState.Initialize(this));
+            equipmentState ?? BattleEquipmentState.Initialize(this),
+            enableCombatScripts);
     }
 
     private static T Single<T>(IEnumerable<T> source) => source.Count() == 1 ? source.Single()
