@@ -77,7 +77,7 @@ public sealed partial class PalConfirmDialogView : Node2D
 
         // uigame.c PAL_ConfirmMenu: centered two-row No/Yes box in 320x200 virtual space
         DrawRect(new Rect2(112, 96, 96, 40), bg, filled: true);
-        DrawRect(new Rect2(112, 96, 96, 40), border, width: 1);
+        DrawRect(new Rect2(112, 96, 96, 40), border, filled: false, width: 1);
 
         int selectedRow = SelectionIsYes ? 1 : 0;
         DrawRect(new Rect2(116, 106 + selectedRow * 18, 6, 6), highlight);

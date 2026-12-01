@@ -42,7 +42,15 @@ public static class WavPcmCodec
             offset += 8;
 
             if (chunkSize > (ulong)(riffEnd - offset))
+            {
+                // Retail Win95/98 sounds.mkf chunks (e.g., chunk 424) can carry odd-length 8-bit 'data'
+                // without a pad byte before a trailing metadata chunk ('LIST'/'INFO'), shifting the
+                // trailing header by 1 byte. Once both required 'fmt ' and 'data' chunks are decoded,
+                // stop scanning trailing metadata rather than rejecting valid PCM audio.
+                if (hasFmt && hasData && !chunkId.SequenceEqual("fmt "u8) && !chunkId.SequenceEqual("data"u8))
+                    break;
                 throw new InvalidDataException($"WAV chunk '{FormatChunkId(chunkId)}' extends beyond end of RIFF payload.");
+            }
 
             ReadOnlySpan<byte> payload = wavBytes.Slice(offset, (int)chunkSize);
 

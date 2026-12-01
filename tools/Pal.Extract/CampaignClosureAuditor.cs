@@ -295,7 +295,7 @@ public static partial class CampaignClosureAuditor
                 case OpcodeShowFbp:
                 case OpcodeScrollFbp:
                 case OpcodeShowFbpWithEffectSprite:
-                    requiredFbp.Add(p0);
+                    if (p0 != 0xFFFF) requiredFbp.Add(p0);
                     break;
                 case OpcodeShowDialog:
                     if (p0 > 0) requiredMessages.Add(p0);
@@ -384,7 +384,7 @@ public static partial class CampaignClosureAuditor
                 int summonEffect = StrictJson.Int(row, "summonEffect");
                 requiredFighterSprites.Add(summonEffect + 10);
             }
-            else if (effect > 0)
+            else if (effect > 0 && effect != 0xFFFF)
             {
                 requiredFireEffects.Add(effect);
             }
@@ -636,6 +636,22 @@ public static partial class CampaignClosureAuditor
             {
                 if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
                     ids.Add(id);
+            }
+            // Godot ResourceSaver omits default int properties (StoreId = 0) on PalCampaignStore sub-resources.
+            // Detect PalCampaignStore sub-resources that carry Items = PackedInt32Array(...) without StoreId = N.
+            if (!ids.Contains(0) && Regex.IsMatch(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)"""))
+            {
+                string storeExtId = Regex.Match(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)""").Groups[1].Value;
+                string[] blocks = text.Split("[sub_resource ", StringSplitOptions.RemoveEmptyEntries);
+                foreach (string block in blocks)
+                {
+                    if (block.Contains($"ExtResource(\"{storeExtId}\")", StringComparison.Ordinal)
+                        && !StoreIdRegex().IsMatch(block))
+                    {
+                        ids.Add(0);
+                        break;
+                    }
+                }
             }
             return ids;
         }
