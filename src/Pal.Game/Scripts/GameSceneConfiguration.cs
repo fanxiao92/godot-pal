@@ -74,6 +74,9 @@ public sealed class GameSceneConfiguration
     /// the battle seed — save content still never chooses a path; the slot number alone picks
     /// the file inside this one app-controlled namespace (#148 Story 53/Decision 21).</summary>
     internal string SaveDirectory { get; private init; } = "user://saves";
+    /// <summary>M10-A11 (#339): controlled user://*.json file path for atomic desktop settings
+    /// (default <c>user://settings.json</c>), completely decoupled from <see cref="SaveDirectory"/>.</summary>
+    public string SettingsPath { get; private init; } = DesktopSettingsStorage.DefaultPath;
     internal string Root { get; }
     internal string Profile { get; }
     internal bool StaticAcceptance { get; }
@@ -88,7 +91,7 @@ public sealed class GameSceneConfiguration
 
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal) || a == "--title-menu"))
         {
-            string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, seedText = null;
+            string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, settingsPath = null, seedText = null;
             string? campaignData = null, battleEnemySprites = null, battleFighterSprites = null, battleFireSprites = null, battleEffectSprites = null, itemBitmaps = null;
             bool titleMenu = false;
             for (int i = 0; i < arguments.Length; )
@@ -117,6 +120,7 @@ public sealed class GameSceneConfiguration
                     case "--item-bitmaps" when itemBitmaps is null: itemBitmaps = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
+                    case "--settings-path" when settingsPath is null: settingsPath = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
                     default: throw new InvalidDataException("World runtime: duplicate, mixed, or unknown " + arguments[i]);
                 }
@@ -137,6 +141,8 @@ public sealed class GameSceneConfiguration
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
+            if (settingsPath is not null && !DesktopSettingsStorage.IsValidSettingsPath(settingsPath))
+                throw new InvalidDataException("Settings path must be a controlled relative user://*.json file");
             ulong? seed = null;
             if (seedText is not null)
             {
@@ -159,7 +165,8 @@ public sealed class GameSceneConfiguration
                 ItemBitmaps = itemBitmaps,
                 TitleMenu = titleMenu,
                 BattleSeed = seed,
-                SaveDirectory = saveDirectory ?? "user://saves"
+                SaveDirectory = saveDirectory ?? "user://saves",
+                SettingsPath = settingsPath ?? DesktopSettingsStorage.DefaultPath
             };
         }
         if (arguments.Any(a => a.StartsWith("--dynamic-", StringComparison.Ordinal)))
@@ -235,7 +242,8 @@ public sealed class GameSceneConfiguration
         string? battleEffectSprites = null,
         string? itemBitmaps = null,
         string language = "zh-Hans",
-        string saveDirectory = "user://saves")
+        string saveDirectory = "user://saves",
+        string settingsPath = DesktopSettingsStorage.DefaultPath)
     {
         string resolvedWorld = worldManifest ?? DefaultWorldManifestUri;
         string resolvedDialogue = dialogueDirectory ?? DefaultDialogueDirectoryUri;
@@ -264,6 +272,8 @@ public sealed class GameSceneConfiguration
             throw new InvalidDataException("Story language must be zh-Hans or en");
         if (!PlayerSaveStorage.IsValidNamespace(saveDirectory))
             throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
+        if (!DesktopSettingsStorage.IsValidSettingsPath(settingsPath))
+            throw new InvalidDataException("Settings path must be a controlled relative user://*.json file");
 
         return new("", "", false, null, null, language)
         {
@@ -281,7 +291,8 @@ public sealed class GameSceneConfiguration
             ItemBitmaps = resolvedItemBitmaps,
             TitleMenu = true,
             BattleSeed = null,
-            SaveDirectory = saveDirectory
+            SaveDirectory = saveDirectory,
+            SettingsPath = settingsPath
         };
     }
 }

@@ -60,10 +60,23 @@ public partial class Main : Node2D
     private bool exited;
     private PalAudioHost? audioHost;
     private uint audioLastTickMs;
+    private DesktopSettingsStorage? desktopSettingsStorage;
+    private DesktopSettings desktopSettings = DesktopSettings.Default;
+    private int lastAppliedMenuSettingsRevision;
     public PalAudioHost? AudioHost => audioHost;
     public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
+    /// <summary>Atomic desktop-settings storage (<c>user://settings.json</c> by default), shared by M10-A11 audio and M10-A12 fullscreen.</summary>
+    public DesktopSettingsStorage? DesktopSettingsStorage => desktopSettingsStorage;
+    /// <summary>Current in-memory desktop settings (audio volumes/mutes + fullscreen).</summary>
+    public DesktopSettings DesktopSettings => desktopSettings;
+    /// <summary>Current persisted fullscreen preference hook for M10-A12.</summary>
+    public bool Fullscreen => desktopSettings.Fullscreen;
     public string? Failure { get; private set; }
     public event Action<string>? Failed;
+    /// <summary>Raised when the player confirms Quit Game in the System Menu; <see cref="GameStartup"/> handles process exit.</summary>
+    public event Action? QuitRequested;
+    /// <summary>Raised when the player confirms Return to Title in the System Menu.</summary>
+    public event Action? ReturnToTitleRequested;
     /// <summary>True once the 0x004E lost-reload boundary parked the story call: business
     /// advancement stops while the registered defeat-reload request waits for its processing
     /// boundary or the run stays in its closable failure terminal, distinct from an
@@ -780,6 +793,35 @@ public partial class Main : Node2D
         Failed?.Invoke(message);
     }
 
+    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (audio + fullscreen).
+    /// Shared entry point for System Menu audio changes (M10-A11) and F11 fullscreen persistence (M10-A12).</summary>
+    public DesktopSettingsWriteResult UpdateDesktopSettings(DesktopSettings updated)
+    {
+        ArgumentNullException.ThrowIfNull(updated);
+        desktopSettings = updated.Normalize();
+        audioHost?.ApplySettings(desktopSettings);
+        menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
+        return desktopSettingsStorage?.Save(desktopSettings)
+            ?? new DesktopSettingsWriteResult(false, "storage-not-initialized");
+    }
+
+    private static ExplorationSystemAudioSettings ToMenuAudioSettings(DesktopSettings settings) => new(
+        MusicMuted: settings.MusicMuted,
+        SoundMuted: settings.SoundMuted,
+        MasterVolumePercent: settings.MasterVolumePercent,
+        BgmVolumePercent: settings.BgmVolumePercent,
+        SfxVolumePercent: settings.SfxVolumePercent);
+
+    private static DesktopSettings ApplyMenuAudioSettings(DesktopSettings current, ExplorationSystemAudioSettings menuAudio) =>
+        current with
+        {
+            MasterVolume = DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
+            BgmVolume = DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
+            SfxVolume = DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
+            MusicMuted = menuAudio.MusicMuted,
+            SoundMuted = menuAudio.SoundMuted,
+        };
+
     private void InitializeAudioHost(AudioStateMachine stateMachine, string? audioManifestUri)
     {
         NativeAudioManifest? manifest = audioManifestUri is not null
@@ -787,6 +829,7 @@ public partial class Main : Node2D
             : null;
         var host = new PalAudioHost();
         AddChild(host);
+        host.ApplySettings(desktopSettings);
         host.Bind(stateMachine, manifest);
         audioHost = host;
         audioLastTickMs = unchecked((uint)Time.GetTicksMsec());
