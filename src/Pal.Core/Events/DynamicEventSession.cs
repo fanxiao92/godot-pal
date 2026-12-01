@@ -895,8 +895,21 @@ public sealed class DynamicEventWorld
     internal void SetPlayerSprite(int playerRole, int spriteNum, bool reload)
     {
         playerSpriteNumbers[playerRole] = spriteNum;
+        if (RoleLiveState is not null && RoleLiveState.Roles.ContainsKey(playerRole))
+            RoleLiveState.SetField(playerRole, 2, spriteNum);
         if (reload) PendingPlayerSpriteReload = true;
         WorldChanged?.Invoke();
+    }
+
+    /// <summary>M10-A9 save-restore write for a role's persisted 0x0065 sprite override.</summary>
+    internal void RestorePlayerSprite(int playerRole, int spriteNum)
+    {
+        bool changed = !playerSpriteNumbers.TryGetValue(playerRole, out int existing) || existing != spriteNum;
+        playerSpriteNumbers[playerRole] = spriteNum;
+        if (RoleLiveState is not null && RoleLiveState.Roles.ContainsKey(playerRole))
+            RoleLiveState.SetField(playerRole, 2, spriteNum);
+        if (changed && spriteNum > 0)
+            PendingPlayerSpriteReload = true;
     }
 
     /// <summary>script.c 0x004C PAL_MonsterChasePlayer.</summary>

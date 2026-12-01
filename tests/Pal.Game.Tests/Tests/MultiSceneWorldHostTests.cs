@@ -317,6 +317,128 @@ public class MultiSceneWorldHostTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task PlayerSaveV2_round_trips_music_role_sprite_object_layer_and_party_offset_on_real_world_entry()
+    {
+        // Script program (indices 0..10):
+        // L0000: end keep
+        // Scene 1 onEnter (L0001..L0005):
+        //   L0001: setMusic musicId=7, mode=0 (0x0043)
+        //   L0002: setPlayerSprite playerRole=0, spriteNum=21, reload=1 (0x0065)
+        //   L0003: setObjectLayer eventObjectId=2, layer=16 (0x007E)
+        //   L0004: moveViewport xOffset=6, yOffset=8, frames=65535 (0x007F -> PartyOffset=(128,96), Camera=(32,16))
+        //   L0005: end keep
+        // Obj 1 Search trigger (L0006..L0010): resets all four domains to distinct values before reload
+        //   L0006: setMusic musicId=2, mode=0 (0x0043)
+        //   L0007: setPlayerSprite playerRole=0, spriteNum=1, reload=1 (0x0065)
+        //   L0008: setObjectLayer eventObjectId=2, layer=0 (0x007E)
+        //   L0009: moveViewport xOffset=0, yOffset=0, frames=65535 (0x007F -> PartyOffset=(160,112), Camera=(0,0))
+        //   L0010: end keep
+        var cmds = new JsonArray();
+        void Add(int index, int opcode, string body, int total)
+        {
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = index == total - 1 ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
+            cmds.Add(node);
+        }
+        const int total = 11;
+        Add(0, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(1, 0x0043, """{"op":"setMusic","musicId":7,"mode":0}""", total);
+        Add(2, 0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":21,"reload":1}""", total);
+        Add(3, 0x007E, """{"op":"setObjectLayer","eventObjectId":2,"layer":16}""", total);
+        Add(4, 0x007F, """{"op":"moveViewport","xOffset":6,"yOffset":8,"frames":65535}""", total);
+        Add(5, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(6, 0x0043, """{"op":"setMusic","musicId":2,"mode":0}""", total);
+        Add(7, 0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":1,"reload":1}""", total);
+        Add(8, 0x007E, """{"op":"setObjectLayer","eventObjectId":2,"layer":0}""", total);
+        Add(9, 0x007F, """{"op":"moveViewport","xOffset":0,"yOffset":0,"frames":65535}""", total);
+        Add(10, 0x0000, """{"op":"end","mode":"keep"}""", total);
+
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 1, scene1OnTeleport: 0,
+            scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0,
+            obj1Trigger: 6, obj4Trigger: 0,
+            commandsJson: cmds.ToJsonString());
+
+        string saveRoot = "user://m10-a9-saveload-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--story-language", "en",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene
+                && host.Main.Dynamic.Trigger is null
+                && host.Main.Dynamic.World.PartyOffsetX == 128
+                && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
+
+            var liveWorld = host.Main.Dynamic!.World;
+            AssertThat(liveWorld.Audio.PersistedMusic).IsEqual(new TriggerMusicState(7, 0));
+            AssertThat(liveWorld.Audio.MusicId).IsEqual(7);
+            AssertThat(liveWorld.PlayerSpriteNumbers[0]).IsEqual(21);
+            AssertThat(liveWorld.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(16);
+            AssertThat(liveWorld.PartyOffsetX).IsEqual(128);
+            AssertThat(liveWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(host.Main.WorldRenderPlan!.Commands
+                .Where(c => c.Source == SceneDrawSource.Leader)
+                .Select(c => c.ResourceId)
+                .ToArray()).Contains(21);
+            AssertThat(host.Main.WorldRenderPlan.CameraX).IsEqual(32);
+            AssertThat(host.Main.WorldRenderPlan.CameraY).IsEqual(16);
+
+            // Save to Slot 1 during stable exploration (Trigger == null).
+            await SaveSlotViaMenu(host, slot: 1);
+            AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+
+            // Trigger Object 1 to mutate all four domains back to baseline/alternate values.
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Dynamic!.Trigger is null
+                && host.Main.Dynamic.World.PartyOffsetX == 160
+                && host.Main.Dynamic.World.Audio.MusicId == 2
+                && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
+
+            AssertThat(host.Main.Dynamic!.World.PlayerSpriteNumbers[0]).IsEqual(1);
+            AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(0);
+            AssertThat(host.Main.WorldRenderPlan!.CameraX).IsEqual(0);
+            AssertThat(host.Main.WorldRenderPlan.CameraY).IsEqual(0);
+
+            // Load Slot 1 via formal menu and assert all four domains are restored in live world + render plan.
+            await LoadSlotViaMenu(host, slot: 1);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
+                && host.Main.Dynamic!.World.PartyOffsetX == 128
+                && host.Main.Dynamic.World.Audio.MusicId == 7
+                && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
+
+            var restoredWorld = host.Main.Dynamic!.World;
+            AssertThat(restoredWorld.Audio.PersistedMusic).IsEqual(new TriggerMusicState(7, 0));
+            AssertThat(restoredWorld.Audio.MusicId).IsEqual(7);
+            AssertThat(restoredWorld.Audio.Loop).IsTrue();
+            AssertThat(restoredWorld.PlayerSpriteNumbers[0]).IsEqual(21);
+            AssertThat(restoredWorld.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(16);
+            AssertThat(DynamicEventSession.ObjectView(restoredWorld.Objects.Single(o => o.Id == 2)).Layer).IsEqual((short)16);
+            AssertThat(restoredWorld.PartyOffsetX).IsEqual(128);
+            AssertThat(restoredWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(host.Main.WorldRenderPlan!.Commands
+                .Where(c => c.Source == SceneDrawSource.Leader)
+                .Select(c => c.ResourceId)
+                .ToArray()).Contains(21);
+            AssertThat(host.Main.WorldRenderPlan.CameraX).IsEqual(32);
+            AssertThat(host.Main.WorldRenderPlan.CameraY).IsEqual(16);
+            AssertThat(host.Main.Failure).IsNull();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
     private static async Task SaveSlotViaMenu(WorldHost host, int slot)
     {
         var menu = host.Main.Menu!;

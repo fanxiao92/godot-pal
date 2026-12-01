@@ -151,6 +151,56 @@ public sealed class ExplorationSaveGateTests
     }
 
     [Fact]
+    public void Capture_reads_persisted_music_without_active_trigger_and_captures_sprite_layer_and_party_offset()
+    {
+        var fixture = new SaveFixture();
+        var gate = new ExplorationSaveGate(fixture.Roles, fixture.Inventory, fixture.Cash, fixture.World);
+        gate.NotifyProductionUpdateCommitted();
+
+        // Mutate role sprite (0x0065), object layer (0x007E), and party offset (0x007F) via real scripts.
+        var scriptJson = """
+            {
+              "formatVersion": 1, "profile": "faithful", "fileId": "shared",
+              "entries": [{ "id": "m10", "owner": { "type": "eventObject", "id": 5 }, "slot": "wTriggerScript", "kind": "trigger", "target": "L0001", "sourceAddress": 1 }],
+              "commands": [
+                { "label": "L0000", "op": "raw", "next": "L0001", "source": { "index": 0, "opcode": 134, "operands": [0, 0, 0] } },
+                { "label": "L0001", "op": "setMusic", "musicId": 14, "mode": 3, "next": "L0002", "source": { "index": 1, "opcode": 67, "operands": [14, 3, 0] } },
+                { "label": "L0002", "op": "setPlayerSprite", "playerRole": 0, "spriteNum": 21, "reload": 1, "next": "L0003", "source": { "index": 2, "opcode": 101, "operands": [0, 21, 1] } },
+                { "label": "L0003", "op": "setObjectLayer", "eventObjectId": 6, "layer": 16, "next": "L0004", "source": { "index": 3, "opcode": 126, "operands": [6, 16, 0] } },
+                { "label": "L0004", "op": "moveViewport", "xOffset": 6, "yOffset": 8, "frames": 65535, "next": "L0005", "source": { "index": 4, "opcode": 127, "operands": [6, 8, 65535] } },
+                { "label": "L0005", "op": "end", "mode": "keep", "next": null, "source": { "index": 5, "opcode": 0, "operands": [0, 0, 0] } }
+              ]
+            }
+            """;
+        var collection = TriggerEventCollection.Parse(
+            """{"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":6,"byteLength":48,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["shared"]}""",
+            new Dictionary<string, string> { ["shared"] = scriptJson });
+        var trigger = new TriggerScriptSession(collection, SaveFixture.Language(), fixture.World);
+        trigger.Start("shared", "m10", 5);
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+
+        var menu = fixture.Menu;
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+
+        // Pass Trigger: null (real stable exploration state!) — world.music MUST still be captured from world.Audio.PersistedMusic!
+        var outcome = gate.TryCapture(gate.CreateRequest(),
+            new ExplorationSaveActivity(null, Trigger: null, null, null, menu), 1, 2, "story/scene12@sha256:5e7f2c");
+        Assert.True(outcome.Captured);
+        var save = outcome.Save!;
+
+        Assert.Equal(new PlayerSaveMusic(14, 3), save.World.Music);
+        Assert.Equal(21, save.Roles[0].SpriteNum);
+        var obj6 = Assert.Single(save.World.Objects);
+        Assert.Equal(6, obj6.ObjectId);
+        Assert.Equal(16, obj6.Layer);
+        Assert.Equal(fixture.World.PartyOffsetX, save.World.PartyOffsetX);
+        Assert.Equal(fixture.World.PartyOffsetY, save.World.PartyOffsetY);
+    }
+
+    [Fact]
     public void Blocking_sessions_reject_with_locatable_reasons_and_no_state_effects()
     {
         var fixture = new SaveFixture();

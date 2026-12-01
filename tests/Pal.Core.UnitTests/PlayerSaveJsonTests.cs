@@ -348,6 +348,61 @@ public sealed class PlayerSaveJsonTests
         Assert.Contains("4294967295", cash.Message);
     }
 
+    [Fact]
+    public void Round_trips_m10_optional_fields_and_keeps_legacy_v2_json_backward_compatible()
+    {
+        // 1. Legacy M7/M8/M9 V2 JSON omitting spriteNum, layer, partyOffsetX, partyOffsetY decodes cleanly.
+        PlayerSaveV2 legacy = PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson), Fixture.Identity);
+        Assert.Equal(2, legacy.FormatVersion);
+        Assert.All(legacy.Roles, r => Assert.Null(r.SpriteNum));
+        Assert.All(legacy.World.Objects, o => Assert.Null(o.Layer));
+        Assert.Null(legacy.World.PartyOffsetX);
+        Assert.Null(legacy.World.PartyOffsetY);
+
+        // 2. Populated M10-A9 optional fields round-trip deterministically without changing formatVersion.
+        var baseSave = Fixture.Save();
+        var rolesWithSprites = baseSave.Roles.Select((r, idx) => new PlayerSaveRole(
+            r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp, r.PrimaryExperience, r.HiddenExperience,
+            r.Equipment, r.Magics, r.CoveredByRoleId, r.Attack, r.MagicPower, r.Defense, r.Dexterity, r.FleeRate,
+            spriteNum: idx == 0 ? 21 : idx == 1 ? 0 : null)).ToArray();
+        var objectsWithLayers = new[]
+        {
+            new PlayerSaveObject(60, 1450, 898, 2, 1, 1, 0, 1, 392, 0, 5, 11, layer: 16),
+            new PlayerSaveObject(3, 1920, 1000, 3, 0, -2, 800, 0, 0, 77, 0, 0, layer: -4),
+        };
+        var worldWithOffsets = new PlayerSaveWorld(
+            baseSave.World.SceneId, baseSave.World.Leader, objectsWithLayers,
+            baseSave.World.SceneScripts, baseSave.World.ObjectScripts, baseSave.World.Battlefield,
+            baseSave.World.Music, baseSave.World.BattleMusic, baseSave.World.CollectValue,
+            baseSave.World.ScreenWave, baseSave.World.ChaseRange, baseSave.World.ChaseSpeedChangeCycles,
+            baseSave.World.NightPalette, baseSave.World.Followers, baseSave.World.Trail,
+            partyOffsetX: 128, partyOffsetY: -24);
+        var save = new PlayerSaveV2(2, 2, 9, Fixture.Identity, rolesWithSprites, baseSave.PartyRoleIds,
+            baseSave.Inventory, baseSave.Cash, worldWithOffsets);
+
+        byte[] encoded = PlayerSaveJson.EncodeToUtf8(save);
+        PlayerSaveV2 decoded = PlayerSaveJson.Decode(encoded, Fixture.Identity);
+        Assert.Equal(2, decoded.FormatVersion);
+        Assert.Equal(21, decoded.Roles[0].SpriteNum);
+        Assert.Equal(0, decoded.Roles[1].SpriteNum);
+        Assert.Null(decoded.Roles[2].SpriteNum);
+        Assert.Equal(16, decoded.World.Objects[0].Layer);
+        Assert.Equal(-4, decoded.World.Objects[1].Layer);
+        Assert.Equal(128, decoded.World.PartyOffsetX);
+        Assert.Equal(-24, decoded.World.PartyOffsetY);
+        Assert.Equal(encoded, PlayerSaveJson.EncodeToUtf8(decoded));
+
+        // 3. Invalid JSON types / null literals for optional fields reject fail-closed.
+        Assert.StartsWith("$.roles[0].spriteNum", Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"fleeRate\":8}", "\"fleeRate\":8,\"spriteNum\":null}")), Fixture.Identity)).Message);
+        Assert.StartsWith("$.world.objects[0].layer", Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"triggerIdleCount\":11}", "\"triggerIdleCount\":11,\"layer\":\"2\"}")), Fixture.Identity)).Message);
+        Assert.StartsWith("$.world.partyOffsetX", Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"music\":{\"musicId\":3,\"mode\":1}}", "\"music\":{\"musicId\":3,\"mode\":1},\"partyOffsetX\":null}")), Fixture.Identity)).Message);
+        Assert.StartsWith("$.world.partyOffsetY", Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson.Replace("\"music\":{\"musicId\":3,\"mode\":1}}", "\"music\":{\"musicId\":3,\"mode\":1},\"partyOffsetY\":40000}")), Fixture.Identity)).Message);
+    }
+
     private static byte[] Bytes(string json) => Encoding.UTF8.GetBytes(json);
 
     private static class Fixture

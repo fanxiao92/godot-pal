@@ -70,5 +70,8 @@ public static class PlayerSaveRestorePlan
         role.HiddenExperience.ToDictionary(pair => pair.Key,
             pair => new BattleExperienceSnapshot(pair.Value.Value, pair.Value.Level, pair.Value.Count), StringComparer.Ordinal),
         role.Equipment, role.Magics, new int[PlayerSaveContract.RoleStatusCount], role.CoveredByRoleId,
-        role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate);
+        role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate)
+    {
+        SpriteNum = role.SpriteNum ?? 0,
+    };
 }
