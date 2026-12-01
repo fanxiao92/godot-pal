@@ -61,6 +61,30 @@ public partial class Main
     /// <summary>Raised when a 0x00A0 ending sequence completes (both in title-menu mode and automation mode).</summary>
     public event Action? EndingCompleted;
 
+    private static void ValidateDefaultLaunchRequiredAssets(GameSceneConfiguration selected)
+    {
+        if (!selected.IsDefaultLaunch)
+            return;
+
+        string dialogueDir = selected.WorldDialogueDirectory!.TrimEnd('/');
+        string[] required =
+        [
+            selected.WorldManifest!,
+            $"{dialogueDir}/Font.tres",
+            $"{dialogueDir}/Language.{selected.Language}.tres",
+            selected.AudioManifest!,
+            selected.CutsceneManifest!,
+            selected.CampaignData!,
+        ];
+        string[] missing = required.Where(uri => !ResourceLoader.Exists(uri)).ToArray();
+        if (missing.Length > 0)
+        {
+            throw new InvalidDataException(
+                $"Default 98 title launch requires prepared native assets, but missing: {string.Join(", ", missing)}. " +
+                "Run `./pal.ps1 assets prepare --scope full` (with PAL_RAW_DATA_DIR set) to prepare them.");
+        }
+    }
+
     private void InitializeWorldCutsceneAndTitle(
         GameSceneConfiguration selected,
         PalOffscreenCompositor compositor,
@@ -297,6 +321,7 @@ public partial class Main
         }
 
         SwapActiveSceneScope(candidateScope);
+        Display?.Clear();
         dynamicBoundDisplay = Guid.Empty;
         roleLiveState = roles;
         worldEquipment = equipment;
@@ -314,27 +339,45 @@ public partial class Main
         }
         worldAppliedPaletteId = baseline.PaletteId;
         worldAppliedNightPalette = world.NightPalette;
+        worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
+        worldTransitionDeadline = 0;
+        worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
+        worldFadeToRedLastTickMs = 0;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;
+        worldWaveLastTickMs = 0;
         worldRngTransitionId = Guid.Empty;
         worldLastClearScreenCount = world.ScreenClearRevision;
+        worldCutscenePlayer?.Reset();
         worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
         worldSaveCount = 0;
+        CurrentRecoverySlot = null;
+        WorldSceneSwitches = 0;
+        WorldMapReloads = 0;
         dynamicSession = newSession;
         audioHost?.Bind(world.Audio, audioHost.Manifest);
         menu = newMenu;
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
+        pendingDismissWorldLoadFailure = false;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
+        WorldConfirmSelectionIsYes = true;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
+        pendingTitleKeys.Clear();
+        pendingWorldEndingAnyKey = false;
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
+        WorldBattlesCompleted = 0;
+        LastWorldBattleOutcome = null;
+        WorldLostReloadDiagnostics = 0;
+        WorldLostReloadCompletions = 0;
+        WorldLostReloadFailure = null;
         ResetWorldCampaignSessionState();
     }
 

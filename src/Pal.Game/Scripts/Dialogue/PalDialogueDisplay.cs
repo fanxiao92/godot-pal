@@ -35,6 +35,19 @@ public partial class PalDialogueDisplay : Control
     public DialogueDisplaySession? Session => _session;
     public DialogueDisplaySnapshot? Current => _session?.Current;
 
+    /// <summary>Clears any active dialogue session and queued input, scheduling a blank redraw.</summary>
+    public void Clear()
+    {
+        _session = null;
+        _portrait = null;
+        _portraitId = 0;
+        _advancePressed = false;
+        _acceleratePressed = false;
+        _lastPaletteRotation = 0;
+        _box = "upper";
+        QueueRedraw();
+    }
+
     public void Start(
         PalDialogueLanguage language,
         PalDialogueFont font,

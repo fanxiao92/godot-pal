@@ -127,7 +127,7 @@ public partial class Main : Node2D
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
             selectedProfilePath = selected.WorldManifest ?? selected.DynamicProfile ?? selected.StoryProfile;
-            if (selected.WorldManifest is not null) { InitializeWorld(selected); return; }
+            if (selected.WorldManifest is not null) { ValidateDefaultLaunchRequiredAssets(selected); InitializeWorld(selected); return; }
             if (selected.DynamicProfile is not null) { InitializeDynamic(selected); return; }
             if (selected.StoryProfile is not null) { InitializeStory(selected); return; }
             string root = selected.Root, profile = selected.Profile, language = selected.Language;

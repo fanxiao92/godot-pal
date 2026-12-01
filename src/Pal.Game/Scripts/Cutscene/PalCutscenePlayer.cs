@@ -249,6 +249,36 @@ public sealed class PalCutscenePlayer : IDisposable
         IsOverlayVisible = false;
     }
 
+    /// <summary>Resets all playback sessions, counters, video state, overlay, and recorded AVI fallbacks
+    /// back to a pristine baseline (used when returning to Title Menu or starting a fresh New Game).</summary>
+    public void Reset()
+    {
+        StopVideoPlayback();
+        if (GodotObject.IsInstanceValid(compositor))
+            ClearOverlay();
+        else
+            IsOverlayVisible = false;
+
+        aviFallbackNames.Clear();
+        activeRngSession = null;
+        activeRngCanvas = null;
+        activeRngMovieId = -1;
+
+        endingSession = null;
+        endingCanvas = null;
+        endingAudio = null;
+        endingPaletteLoader = null;
+        ResetEndingStepState();
+        endingEffectSpriteId = 0;
+        endingEffectFrame = 0;
+        endingNeedToFadeIn = false;
+
+        EndingStepsExecuted = 0;
+        RngFramesPresented = 0;
+        FbpFramesPresented = 0;
+        Array.Clear(compositeScratch);
+    }
+
     /// <summary>Starts 0x0037 playRng playback onto the shared 64 KB canvas.
     /// Returns true if an active playback session is running, or false if the movie is absent/empty.</summary>
     public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn)

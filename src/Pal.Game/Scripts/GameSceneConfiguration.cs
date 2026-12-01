@@ -18,6 +18,21 @@ public sealed class GameSceneConfiguration
         DialogueProfile = dialogueProfile; BattleProfile = battleProfile; Language = language;
     }
 
+    /// <summary>Default prepared 98柔情版 native asset URIs produced by <c>./pal.ps1 assets prepare --scope full</c>.</summary>
+    public const string DefaultWorldManifestUri = "res://Assets/T3Real/World/WorldManifest.tres";
+    public const string DefaultDialogueDirectoryUri = "res://Assets/T3Real/Dialogue/Dialogue";
+    public const string DefaultAudioManifestUri = "res://Assets/T3Real/Audio/PalAudioManifest.tres";
+    public const string DefaultCutsceneManifestUri = "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres";
+    public const string DefaultVideoDirectoryUri = "res://Assets/T3Real/CutsceneVideos";
+    public const string DefaultCampaignDataUri = "res://Assets/T3Real/CampaignData/PalCampaignData.tres";
+    public const string DefaultBattleEnemySpritesUri = "res://Assets/T3Real/EnemySprites";
+    public const string DefaultBattleFighterSpritesUri = "res://Assets/T3Real/FighterSprites";
+    public const string DefaultBattleFireSpritesUri = "res://Assets/T3Real/FireEffects";
+    public const string DefaultBattleEffectSpritesUri = "res://Assets/T3Real/EffectSprite";
+    public const string DefaultItemBitmapsUri = "res://Assets/T3Real/ItemBitmaps";
+
+    /// <summary>True when selected via zero-argument default launch (M10-A10 #338) targeting the formal 98柔情版 title menu.</summary>
+    public bool IsDefaultLaunch { get; private init; }
     internal string? StoryProfile { get; private init; }
     internal string? VisualProfile { get; private init; }
     /// <summary>The #52 no-combat dynamic-scene selection: a checked story profile run through
@@ -68,6 +83,9 @@ public sealed class GameSceneConfiguration
 
     public static GameSceneConfiguration FromArguments(params string[] arguments)
     {
+        if (arguments.Length == 0)
+            return CreateDefault98TitleLaunch();
+
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal) || a == "--title-menu"))
         {
             string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, seedText = null;
@@ -201,5 +219,69 @@ public sealed class GameSceneConfiguration
         }
         var selected = NativeSceneLoader.Arguments(arguments);
         return new(selected.Root, selected.Profile, selected.StaticAcceptance, selected.DialogueProfile, selected.BattleProfile, selected.Language);
+    }
+
+    /// <summary>Creates the formal no-argument 98柔情版 Intro &amp; Title Menu campaign configuration (M10-A10 #338).</summary>
+    public static GameSceneConfiguration CreateDefault98TitleLaunch(
+        string? worldManifest = null,
+        string? dialogueDirectory = null,
+        string? audioManifest = null,
+        string? cutsceneManifest = null,
+        string? videoDirectory = null,
+        string? campaignData = null,
+        string? battleEnemySprites = null,
+        string? battleFighterSprites = null,
+        string? battleFireSprites = null,
+        string? battleEffectSprites = null,
+        string? itemBitmaps = null,
+        string language = "zh-Hans",
+        string saveDirectory = "user://saves")
+    {
+        string resolvedWorld = worldManifest ?? DefaultWorldManifestUri;
+        string resolvedDialogue = dialogueDirectory ?? DefaultDialogueDirectoryUri;
+        string resolvedAudio = audioManifest ?? DefaultAudioManifestUri;
+        string resolvedCutscene = cutsceneManifest ?? DefaultCutsceneManifestUri;
+        string resolvedVideo = videoDirectory ?? DefaultVideoDirectoryUri;
+        string resolvedCampaign = campaignData ?? DefaultCampaignDataUri;
+        string resolvedEnemySprites = battleEnemySprites ?? DefaultBattleEnemySpritesUri;
+        string resolvedFighterSprites = battleFighterSprites ?? DefaultBattleFighterSpritesUri;
+        string resolvedFireSprites = battleFireSprites ?? DefaultBattleFireSpritesUri;
+        string resolvedEffectSprites = battleEffectSprites ?? DefaultBattleEffectSpritesUri;
+        string resolvedItemBitmaps = itemBitmaps ?? DefaultItemBitmapsUri;
+
+        NativeExplorationProfile.ValidateUri(resolvedWorld);
+        NativeExplorationProfile.ValidateUri(resolvedDialogue);
+        NativeExplorationProfile.ValidateUri(resolvedAudio);
+        NativeExplorationProfile.ValidateUri(resolvedCutscene);
+        NativeExplorationProfile.ValidateUri(resolvedVideo);
+        NativeExplorationProfile.ValidateUri(resolvedCampaign);
+        NativeExplorationProfile.ValidateUri(resolvedEnemySprites);
+        NativeExplorationProfile.ValidateUri(resolvedFighterSprites);
+        NativeExplorationProfile.ValidateUri(resolvedFireSprites);
+        NativeExplorationProfile.ValidateUri(resolvedEffectSprites);
+        NativeExplorationProfile.ValidateUri(resolvedItemBitmaps);
+        if (language is not ("zh-Hans" or "en"))
+            throw new InvalidDataException("Story language must be zh-Hans or en");
+        if (!PlayerSaveStorage.IsValidNamespace(saveDirectory))
+            throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
+
+        return new("", "", false, null, null, language)
+        {
+            IsDefaultLaunch = true,
+            WorldManifest = resolvedWorld,
+            WorldDialogueDirectory = resolvedDialogue,
+            AudioManifest = resolvedAudio,
+            CutsceneManifest = resolvedCutscene,
+            VideoDirectory = resolvedVideo,
+            CampaignData = resolvedCampaign,
+            BattleEnemySprites = resolvedEnemySprites,
+            BattleFighterSprites = resolvedFighterSprites,
+            BattleFireSprites = resolvedFireSprites,
+            BattleEffectSprites = resolvedEffectSprites,
+            ItemBitmaps = resolvedItemBitmaps,
+            TitleMenu = true,
+            BattleSeed = null,
+            SaveDirectory = saveDirectory
+        };
     }
 }
