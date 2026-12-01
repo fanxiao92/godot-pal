@@ -131,22 +131,25 @@ public sealed class ExplorationSaveGate
             return new(ExplorationSaveRejection.NpcInteractionActive, null);
         if (activity.Menu is not { Mode: ExplorationMenuMode.SystemMenu })
             return new(ExplorationSaveRejection.MenuLayerNotSavable, null);
-        return new(ExplorationSaveRejection.None, Capture(saveSlot, savedTimes, contentIdentity, activity.Trigger));
+        return new(ExplorationSaveRejection.None, Capture(saveSlot, savedTimes, contentIdentity));
     }
 
     /// <summary>Reads every v2 snapshot domain from the bound owners in one pass: no script runs,
     /// no world tick, no randomness draw, no owner write. <c>$.world.objects</c> emits only the
     /// sparse delta of objects whose dynamic words differ from their static baseline.</summary>
-    private PlayerSaveV2 Capture(int saveSlot, int savedTimes, string contentIdentity, TriggerScriptSession? trigger)
+    private PlayerSaveV2 Capture(int saveSlot, int savedTimes, string contentIdentity)
     {
         var roleRows = roles.Roles.Keys.Order().Select(roleId =>
         {
             var role = roles.Roles[roleId];
+            int? spriteNum = world.PlayerSpriteNumbers.TryGetValue(roleId, out int worldSpriteNum)
+                ? worldSpriteNum
+                : (role.SpriteNum != 0 ? role.SpriteNum : null);
             return new PlayerSaveRole(roleId, role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
                 Experience(role.PrimaryExperience),
                 role.HiddenExperience.ToDictionary(pair => pair.Key, pair => Experience(pair.Value), StringComparer.Ordinal),
                 role.Equipment, role.Magics, role.CoveredByRoleId,
-                role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate);
+                role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate, spriteNum);
         }).ToArray();
         var inventoryRows = inventory.Slots
             .Where(slot => slot.ItemId != 0)
@@ -157,7 +160,7 @@ public sealed class ExplorationSaveGate
             .OrderBy(obj => obj.Id)
             .Select(obj => new PlayerSaveObject(obj.Id, obj.X, obj.Y, obj.Direction, obj.CurrentFrame,
                 obj.State, obj.VanishTime, obj.TriggerMode, obj.TriggerEntry, obj.AutoEntry, obj.AutoIdleCount,
-                obj.TriggerIdleCount))
+                obj.TriggerIdleCount, obj.Layer))
             .ToArray();
         var sceneScriptRows = world.Scenes.Keys.Union(world.SceneScripts.Keys).Order().Select(sceneId =>
         {
@@ -176,7 +179,7 @@ public sealed class ExplorationSaveGate
             world.ObjectScripts.Keys.OrderBy(key => key.ObjectId).ThenBy(key => key.SlotIndex)
                 .Select(key => new PlayerSaveObjectScript(key.ObjectId, key.SlotIndex, world.ObjectScripts[key])).ToArray(),
             world.Battlefield,
-            trigger?.Music is { } music ? new PlayerSaveMusic(music.MusicId, music.Mode) : null,
+            world.Audio.PersistedMusic is { } music ? new PlayerSaveMusic(music.MusicId, music.Mode) : null,
             world.BattleMusic,
             world.CollectValue,
             world.ScreenWave,
@@ -184,7 +187,9 @@ public sealed class ExplorationSaveGate
             world.ChaseSpeedChangeCycles,
             world.NightPalette,
             world.Followers,
-            trailRows);
+            trailRows,
+            world.PartyOffsetX,
+            world.PartyOffsetY);
         return new(PlayerSaveContract.CurrentVersion, saveSlot, savedTimes, contentIdentity,
             roleRows, world.PartyRoles, inventoryRows, cash.Cash, worldSnapshot);
     }
@@ -192,6 +197,7 @@ public sealed class ExplorationSaveGate
     private static bool IsModifiedObject(DynamicEventObject obj) =>
         obj.X != obj.Initial.X
         || obj.Y != obj.Initial.Y
+        || obj.Layer != obj.Initial.Layer
         || obj.Direction != obj.Initial.Direction
         || obj.CurrentFrame != obj.Initial.CurrentFrame
         || obj.State != obj.Initial.State

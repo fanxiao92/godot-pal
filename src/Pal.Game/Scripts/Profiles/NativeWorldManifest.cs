@@ -344,7 +344,10 @@ public sealed class NativeWorldManifest
         return new BattleRoleSnapshot(
             r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp,
             exp, hidden, equipment, magics, new int[PlayerSaveContract.RoleStatusCount],
-            r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate);
+            r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate)
+        {
+            SpriteNum = r.SpriteNum,
+        };
     }
 
     private static RuntimeObjectUnionTable BuildObjectUnionTable(PalEventArchive archive)

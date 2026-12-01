@@ -127,11 +127,14 @@ public sealed class PlayerSaveRole
     public int Defense { get; }
     public int Dexterity { get; }
     public int FleeRate { get; }
+    /// <summary>Optional M10-A9 role sprite override (PLAYERROLES rgwSpriteNum / 0x0065).
+    /// Null in older M7/M8/M9 v2 saves that omit it; restore falls back to static baseline.</summary>
+    public int? SpriteNum { get; }
 
     public PlayerSaveRole(int roleId, int level, int hp, int maxHp, int mp, int maxMp,
         PlayerSaveExperience primaryExperience, IReadOnlyDictionary<string, PlayerSaveExperience> hiddenExperience,
         IReadOnlyList<int> equipment, IReadOnlyList<int> magics, int coveredByRoleId,
-        int attack, int magicPower, int defense, int dexterity, int fleeRate)
+        int attack, int magicPower, int defense, int dexterity, int fleeRate, int? spriteNum = null)
     {
         if (roleId is < 0 or >= PlayerSaveContract.RoleCount)
             throw new InvalidDataException("$.roles.roleId: expected 0..5 (MAX_PLAYER_ROLES).");
@@ -158,6 +161,8 @@ public sealed class PlayerSaveRole
         if (attack is < 0 or > 65535 || magicPower is < 0 or > 65535 || defense is < 0 or > 65535
             || dexterity is < 0 or > 65535 || fleeRate is < 0 or > 65535)
             throw new InvalidDataException("$.roles.panel: permanent base panel words must be WORDs (0..65535).");
+        if (spriteNum is < 0 or > 65535)
+            throw new InvalidDataException("$.roles.spriteNum: expected a WORD (0..65535).");
         RoleId = roleId;
         Level = level;
         Hp = hp;
@@ -175,6 +180,7 @@ public sealed class PlayerSaveRole
         Defense = defense;
         Dexterity = dexterity;
         FleeRate = fleeRate;
+        SpriteNum = spriteNum;
     }
 }
 
@@ -266,10 +272,13 @@ public sealed class PlayerSaveObject
     public int AutoEntry { get; }
     public int AutoIdleCount { get; }
     public int TriggerIdleCount { get; }
+    /// <summary>Optional M10-A9 signed event-object layer (EVENTOBJECT.sLayer / 0x007E).
+    /// Null in older M7/M8/M9 v2 saves that omit it; restore preserves static baseline layer.</summary>
+    public int? Layer { get; }
 
     public PlayerSaveObject(int objectId, int x, int y, int direction, int currentFrame,
         int state, int vanishTime, int triggerMode, int triggerEntry, int autoEntry, int autoIdleCount,
-        int triggerIdleCount)
+        int triggerIdleCount, int? layer = null)
     {
         if (objectId is < 1 or > 65535)
             throw new InvalidDataException("$.world.objects.objectId: expected a one-based WORD (1..65535).");
@@ -285,6 +294,8 @@ public sealed class PlayerSaveObject
             throw new InvalidDataException("$.world.objects.autoIdleCount: expected a WORD (0..65535).");
         if (triggerIdleCount is < 0 or > 65535)
             throw new InvalidDataException("$.world.objects.triggerIdleCount: expected a WORD (0..65535).");
+        if (layer is < -32768 or > 32767)
+            throw new InvalidDataException("$.world.objects.layer: expected a signed SHORT (-32768..32767).");
         ObjectId = objectId;
         X = x;
         Y = y;
@@ -297,15 +308,17 @@ public sealed class PlayerSaveObject
         AutoEntry = autoEntry;
         AutoIdleCount = autoIdleCount;
         TriggerIdleCount = triggerIdleCount;
+        Layer = layer;
     }
 
     public override bool Equals(object? obj) => obj is PlayerSaveObject other
         && ObjectId == other.ObjectId && X == other.X && Y == other.Y && Direction == other.Direction
         && CurrentFrame == other.CurrentFrame && State == other.State && VanishTime == other.VanishTime
         && TriggerMode == other.TriggerMode && TriggerEntry == other.TriggerEntry && AutoEntry == other.AutoEntry
-        && AutoIdleCount == other.AutoIdleCount && TriggerIdleCount == other.TriggerIdleCount;
+        && AutoIdleCount == other.AutoIdleCount && TriggerIdleCount == other.TriggerIdleCount
+        && Layer == other.Layer;
     public override int GetHashCode() => HashCode.Combine(HashCode.Combine(ObjectId, X, Y, Direction, CurrentFrame, State),
-        HashCode.Combine(VanishTime, TriggerMode, TriggerEntry, AutoEntry, AutoIdleCount, TriggerIdleCount));
+        HashCode.Combine(VanishTime, TriggerMode, TriggerEntry, AutoEntry, AutoIdleCount, TriggerIdleCount, Layer));
 }
 
 /// <summary>One scene's retained map and enter/teleport script slots (reference SCENE wMapNum /
@@ -384,6 +397,11 @@ public sealed class PlayerSaveMusic
 /// Classic rules explicitly exclude bBattleSpeed; sWaveProgression is transient and zeroed on load.</summary>
 public sealed class PlayerSaveWorld
 {
+    /// <summary>Default gpGlobals->partyoffset X (global.c PAL_LoadDefaultGame).</summary>
+    public const int DefaultPartyOffsetX = 160;
+    /// <summary>Default gpGlobals->partyoffset Y (global.c PAL_LoadDefaultGame).</summary>
+    public const int DefaultPartyOffsetY = 112;
+
     public int SceneId { get; }
     public PlayerSaveLeader Leader { get; }
     public IReadOnlyList<PlayerSaveObject> Objects { get; }
@@ -399,12 +417,17 @@ public sealed class PlayerSaveWorld
     public bool NightPalette { get; }
     public IReadOnlyList<int> Followers { get; }
     public IReadOnlyList<PlayerSaveTrailSlot> Trail { get; }
+    /// <summary>Optional M10-A9 gpGlobals->partyoffset X (0x007F). Null in older v2 saves; restores to 160.</summary>
+    public int? PartyOffsetX { get; }
+    /// <summary>Optional M10-A9 gpGlobals->partyoffset Y (0x007F). Null in older v2 saves; restores to 112.</summary>
+    public int? PartyOffsetY { get; }
 
     public PlayerSaveWorld(int sceneId, PlayerSaveLeader leader, IReadOnlyList<PlayerSaveObject> objects,
         IReadOnlyList<PlayerSaveSceneScript> sceneScripts, IReadOnlyList<PlayerSaveObjectScript> objectScripts,
         int battlefield, PlayerSaveMusic? music,
         int battleMusic, int collectValue, int screenWave, int chaseRange, int chaseSpeedChangeCycles,
-        bool nightPalette, IReadOnlyList<int> followers, IReadOnlyList<PlayerSaveTrailSlot> trail)
+        bool nightPalette, IReadOnlyList<int> followers, IReadOnlyList<PlayerSaveTrailSlot> trail,
+        int? partyOffsetX = null, int? partyOffsetY = null)
     {
         if (sceneId is < 0 or > 65535)
             throw new InvalidDataException("$.world.sceneId: expected a WORD (0..65535).");
@@ -438,6 +461,10 @@ public sealed class PlayerSaveWorld
             throw new InvalidDataException($"$.world.followers: expected 0..{PlayerSaveContract.MaxFollowers} nonzero WORDs (1..65535).");
         if (trail is null || trail.Count != PlayerSaveContract.TrailLength || trail.Any(slot => slot is null))
             throw new InvalidDataException($"$.world.trail: expected exactly {PlayerSaveContract.TrailLength} non-null trail slots.");
+        if (partyOffsetX is < -32768 or > 32767)
+            throw new InvalidDataException("$.world.partyOffsetX: expected a signed SHORT (-32768..32767).");
+        if (partyOffsetY is < -32768 or > 32767)
+            throw new InvalidDataException("$.world.partyOffsetY: expected a signed SHORT (-32768..32767).");
         SceneId = sceneId;
         Leader = leader;
         Objects = Array.AsReadOnly(objects.ToArray());
@@ -453,6 +480,8 @@ public sealed class PlayerSaveWorld
         NightPalette = nightPalette;
         Followers = Array.AsReadOnly(followers.ToArray());
         Trail = Array.AsReadOnly(trail.ToArray());
+        PartyOffsetX = partyOffsetX;
+        PartyOffsetY = partyOffsetY;
     }
 }
 

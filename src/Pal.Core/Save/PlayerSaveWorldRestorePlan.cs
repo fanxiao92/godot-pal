@@ -64,7 +64,7 @@ public static class PlayerSaveWorldRestorePlan
         var world = DynamicEventWorld.ForHost(content.SceneRules, leader, saved.SceneId,
             currentRow.OnEnterEntry, currentRow.OnTeleportEntry, roles.Roles, roles.PartyRoleIds);
 
-        ApplyWorldOverlays(world, saved);
+        ApplyWorldOverlays(world, save);
 
         var restoredRules = content.SceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
         var exploration = new ExplorationSession(restoredRules, leader);
@@ -106,7 +106,7 @@ public static class PlayerSaveWorldRestorePlan
             content.ActiveSceneRules,
             content.Campaign.PlayerSpriteNumbers);
 
-        ApplyWorldOverlays(world, saved);
+        ApplyWorldOverlays(world, save);
 
         var restoredRules = content.ActiveSceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
         var exploration = new ExplorationSession(restoredRules, leader);
@@ -115,14 +115,23 @@ public static class PlayerSaveWorldRestorePlan
             saved.Music is { } music ? new TriggerMusicState(music.MusicId, music.Mode) : null);
     }
 
-    private static void ApplyWorldOverlays(DynamicEventWorld world, PlayerSaveWorld saved)
+    private static void ApplyWorldOverlays(DynamicEventWorld world, PlayerSaveV2 save)
     {
+        var saved = save.World;
+        foreach (var role in save.Roles)
+        {
+            if (role.SpriteNum is { } spriteNum)
+                world.RestorePlayerSprite(role.RoleId, spriteNum);
+        }
+
         foreach (var row in saved.Objects)
         {
             var obj = world.Find(row.ObjectId)
                 ?? throw new InvalidDataException($"$.world.objects.objectId: event object {row.ObjectId} is not in the prepared closure.");
             obj.X = row.X;
             obj.Y = row.Y;
+            if (row.Layer is { } layer)
+                obj.Layer = layer;
             obj.Direction = row.Direction;
             obj.CurrentFrame = row.CurrentFrame;
             obj.State = row.State;
@@ -139,6 +148,8 @@ public static class PlayerSaveWorldRestorePlan
         foreach (var row in saved.ObjectScripts)
             world.SetObjectScript(row.ObjectId, row.Entry, row.SlotIndex);
 
+        world.PartyOffsetX = saved.PartyOffsetX ?? PlayerSaveWorld.DefaultPartyOffsetX;
+        world.PartyOffsetY = saved.PartyOffsetY ?? PlayerSaveWorld.DefaultPartyOffsetY;
         world.Battlefield = saved.Battlefield;
         world.Audio.RestoreFromSave(saved.Music, saved.BattleMusic);
         world.CollectValue = saved.CollectValue;

@@ -29,6 +29,7 @@ public static class PlayerSaveJson
         "roleId", "level", "hp", "maxHp", "mp", "maxMp", "primaryExperience", "hiddenExperience",
         "equipment", "magics", "coveredByRoleId", "attack", "magicPower", "defense", "dexterity", "fleeRate",
     };
+    private static readonly string[] RoleOptionalFields = { "spriteNum" };
     private static readonly string[] ExperienceFields = { "value", "level", "count" };
     private static readonly string[] InventorySlotFields = { "itemId", "amount", "amountInUse" };
     private static readonly string[] LeaderFields = { "x", "y", "direction", "layer", "stepPhase" };
@@ -38,6 +39,7 @@ public static class PlayerSaveJson
         "objectId", "x", "y", "direction", "currentFrame", "state", "vanishTime",
         "triggerMode", "triggerEntry", "autoEntry", "autoIdleCount", "triggerIdleCount",
     };
+    private static readonly string[] ObjectOptionalFields = { "layer" };
     private static readonly string[] SceneScriptFields = { "sceneId", "mapId", "onEnterEntry", "onTeleportEntry" };
     private static readonly string[] ObjectScriptFields = { "objectId", "slotIndex", "entry" };
     private static readonly string[] MusicFields = { "musicId", "mode" };
@@ -47,7 +49,7 @@ public static class PlayerSaveJson
         "battleMusic", "collectValue", "screenWave", "chaseRange", "chaseSpeedChangeCycles",
         "nightPalette", "followers", "trail",
     };
-    private static readonly string[] WorldOptionalFields = { "music" };
+    private static readonly string[] WorldOptionalFields = { "music", "partyOffsetX", "partyOffsetY" };
 
     /// <summary>Encodes the frozen v2 snapshot as deterministic compact UTF-8 JSON (no BOM) in the
     /// frozen field order; hidden experience tracks are written in Ordinal key order so two equal
@@ -90,6 +92,8 @@ public static class PlayerSaveJson
                 writer.WriteNumber("defense", role.Defense);
                 writer.WriteNumber("dexterity", role.Dexterity);
                 writer.WriteNumber("fleeRate", role.FleeRate);
+                if (role.SpriteNum is { } spriteNum)
+                    writer.WriteNumber("spriteNum", spriteNum);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -132,6 +136,8 @@ public static class PlayerSaveJson
                 writer.WriteNumber("autoEntry", obj.AutoEntry);
                 writer.WriteNumber("autoIdleCount", obj.AutoIdleCount);
                 writer.WriteNumber("triggerIdleCount", obj.TriggerIdleCount);
+                if (obj.Layer is { } layer)
+                    writer.WriteNumber("layer", layer);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -183,6 +189,10 @@ public static class PlayerSaveJson
                 writer.WriteNumber("mode", music.Mode);
                 writer.WriteEndObject();
             }
+            if (save.World.PartyOffsetX is { } partyOffsetX)
+                writer.WriteNumber("partyOffsetX", partyOffsetX);
+            if (save.World.PartyOffsetY is { } partyOffsetY)
+                writer.WriteNumber("partyOffsetY", partyOffsetY);
             writer.WriteEndObject();
             writer.WriteEndObject();
         }
@@ -386,7 +396,7 @@ public static class PlayerSaveJson
 
     private static PlayerSaveRole Role(JsonElement element, string path)
     {
-        Keys(element, path, RoleFields);
+        Keys(element, path, RoleFields, RoleOptionalFields);
         JsonElement hiddenElement = ObjectField(element, "hiddenExperience", path);
         var hidden = new Dictionary<string, PlayerSaveExperience>(StringComparer.Ordinal);
         foreach (JsonProperty property in hiddenElement.EnumerateObject())
@@ -396,6 +406,9 @@ public static class PlayerSaveJson
                     $"{path}.hiddenExperience: expected at most {PlayerSaveContract.MaxHiddenExperienceTracks} named tracks.");
             hidden.Add(property.Name, Experience(property.Value, $"{path}.hiddenExperience.{property.Name}"));
         }
+        int? spriteNum = element.TryGetProperty("spriteNum", out JsonElement spriteNumElement)
+            ? Integer(spriteNumElement, path + ".spriteNum")
+            : null;
         return new PlayerSaveRole(
             Integer(element.GetProperty("roleId"), path + ".roleId"),
             Integer(element.GetProperty("level"), path + ".level"),
@@ -412,7 +425,8 @@ public static class PlayerSaveJson
             Integer(element.GetProperty("magicPower"), path + ".magicPower"),
             Integer(element.GetProperty("defense"), path + ".defense"),
             Integer(element.GetProperty("dexterity"), path + ".dexterity"),
-            Integer(element.GetProperty("fleeRate"), path + ".fleeRate"));
+            Integer(element.GetProperty("fleeRate"), path + ".fleeRate"),
+            spriteNum);
     }
 
     private static PlayerSaveWorld World(JsonElement element)
@@ -427,7 +441,10 @@ public static class PlayerSaveJson
         foreach (JsonElement objectElement in objectsElement.EnumerateArray())
         {
             string path = $"$.world.objects[{objectIndex++}]";
-            Keys(objectElement, path, ObjectFields);
+            Keys(objectElement, path, ObjectFields, ObjectOptionalFields);
+            int? layer = objectElement.TryGetProperty("layer", out JsonElement layerElement)
+                ? Integer(layerElement, path + ".layer")
+                : null;
             objects.Add(new PlayerSaveObject(
                 Integer(objectElement.GetProperty("objectId"), path + ".objectId"),
                 Integer(objectElement.GetProperty("x"), path + ".x"),
@@ -440,7 +457,8 @@ public static class PlayerSaveJson
                 Integer(objectElement.GetProperty("triggerEntry"), path + ".triggerEntry"),
                 Integer(objectElement.GetProperty("autoEntry"), path + ".autoEntry"),
                 Integer(objectElement.GetProperty("autoIdleCount"), path + ".autoIdleCount"),
-                Integer(objectElement.GetProperty("triggerIdleCount"), path + ".triggerIdleCount")));
+                Integer(objectElement.GetProperty("triggerIdleCount"), path + ".triggerIdleCount"),
+                layer));
         }
 
         JsonElement sceneScriptsElement = ArrayField(element, "sceneScripts", "$.world", PlayerSaveContract.MaxSceneScriptEntries);
@@ -499,6 +517,13 @@ public static class PlayerSaveJson
                 Integer(musicElement.GetProperty("mode"), "$.world.music.mode"));
         }
 
+        int? partyOffsetX = element.TryGetProperty("partyOffsetX", out JsonElement partyOffsetXElement)
+            ? Integer(partyOffsetXElement, "$.world.partyOffsetX")
+            : null;
+        int? partyOffsetY = element.TryGetProperty("partyOffsetY", out JsonElement partyOffsetYElement)
+            ? Integer(partyOffsetYElement, "$.world.partyOffsetY")
+            : null;
+
         return new PlayerSaveWorld(
             Integer(element.GetProperty("sceneId"), "$.world.sceneId"),
             new PlayerSaveLeader(
@@ -515,6 +540,6 @@ public static class PlayerSaveJson
             Integer(element.GetProperty("chaseRange"), "$.world.chaseRange"),
             Integer(element.GetProperty("chaseSpeedChangeCycles"), "$.world.chaseSpeedChangeCycles"),
             Boolean(element.GetProperty("nightPalette"), "$.world.nightPalette"),
-            followers, trail);
+            followers, trail, partyOffsetX, partyOffsetY);
     }
 }

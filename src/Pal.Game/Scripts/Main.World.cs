@@ -1079,12 +1079,17 @@ public partial class Main
         if (!manifest.ValidMapIds.Contains(effectiveMapId))
             throw new InvalidDataException($"$.world.sceneScripts.mapId: map {effectiveMapId} is not in the prepared map closure.");
 
-        // Ensure follower & party sprites are loaded before building candidate scope
+        // Ensure follower & overridden party role sprites (0x0065) are loaded before building candidate scope
         foreach (int followerSid in save.World.Followers)
         {
             if (!manifest.ValidFollowerSprites.Contains(followerSid))
                 throw new InvalidDataException($"$.world.followers: follower sprite {followerSid} is not in the prepared follower closure.");
             _ = manifest.EnsureResidentSprite(followerSid, out _);
+        }
+        foreach (var role in save.Roles)
+        {
+            if (role.SpriteNum is > 0 and int roleSpriteId)
+                _ = manifest.EnsureResidentSprite(roleSpriteId, out _);
         }
 
         var restoredPaletteRgb = manifest.LoadPaletteRgb(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);

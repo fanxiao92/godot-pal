@@ -237,6 +237,114 @@ public sealed class PlayerSaveWorldRestorePlanTests
     }
 
     [Fact]
+    public void Campaign_round_trip_restores_persisted_music_role_sprite_object_layer_and_party_offset()
+    {
+        var baseCampaign = CampaignFixture.Definition();
+        var baselineObjects = baseCampaign.AllObjects.Select(o => o.Id == 2 ? o with { Layer = 8 } : o).ToArray();
+        var campaign = baseCampaign with
+        {
+            AllObjects = baselineObjects,
+            PlayerSpriteNumbers = new Dictionary<int, int> { [0] = 1, [1] = 2, [2] = 3, [3] = 4, [4] = 5, [5] = 6 },
+        };
+        var bundle = DynamicEventWorld.CreateNewGame(campaign);
+
+        // Mutate all 4 M10-A9 fields via real script opcodes (including clearing obj 2's non-zero baseline layer 8 -> 0).
+        var eventsJson = """
+            {
+              "formatVersion": 1, "profile": "faithful", "fileId": "campaign",
+              "entries": [{ "id": "m10a9", "owner": { "type": "eventObject", "id": 1 }, "slot": "wTriggerScript", "kind": "trigger", "target": "L0001", "sourceAddress": 1 }],
+              "commands": [
+                { "label": "L0000", "op": "raw", "next": "L0001", "source": { "index": 0, "opcode": 134, "operands": [0, 0, 0] } },
+                { "label": "L0001", "op": "setMusic", "musicId": 11, "mode": 0, "next": "L0002", "source": { "index": 1, "opcode": 67, "operands": [11, 0, 0] } },
+                { "label": "L0002", "op": "setPlayerSprite", "playerRole": 0, "spriteNum": 21, "reload": 1, "next": "L0003", "source": { "index": 2, "opcode": 101, "operands": [0, 21, 1] } },
+                { "label": "L0003", "op": "setObjectLayer", "eventObjectId": 1, "layer": 16, "next": "L0004", "source": { "index": 3, "opcode": 126, "operands": [1, 16, 0] } },
+                { "label": "L0004", "op": "setObjectLayer", "eventObjectId": 2, "layer": 0, "next": "L0005", "source": { "index": 4, "opcode": 126, "operands": [2, 0, 0] } },
+                { "label": "L0005", "op": "moveViewport", "xOffset": 6, "yOffset": 8, "frames": 65535, "next": "L0006", "source": { "index": 5, "opcode": 127, "operands": [6, 8, 65535] } },
+                { "label": "L0006", "op": "end", "mode": "keep", "next": null, "source": { "index": 6, "opcode": 0, "operands": [0, 0, 0] } }
+              ]
+            }
+            """;
+        var events = TriggerEventCollection.Parse(
+            """{"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":7,"byteLength":56,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["campaign"]}""",
+            new Dictionary<string, string> { ["campaign"] = eventsJson });
+        var trigger = new TriggerScriptSession(events, Language(), bundle.World);
+        trigger.Start("campaign", "m10a9", 1);
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+
+        var gate = new ExplorationSaveGate(bundle.RoleLiveState, bundle.InventoryLiveState, bundle.CashLiveState, bundle.World);
+        gate.NotifyProductionUpdateCommitted();
+        var menu = CampaignFixture.SystemSaveMenu(bundle.RoleLiveState);
+        // Trigger is null during stable exploration!
+        var outcome = gate.TryCapture(gate.CreateRequest(),
+            new ExplorationSaveActivity(null, Trigger: null, null, null, menu), 1, 1, "campaign/m10@sha256:abcd");
+        Assert.True(outcome.Captured);
+
+        byte[] encoded = PlayerSaveJson.EncodeToUtf8(outcome.Save!);
+        PlayerSaveV2 decoded = PlayerSaveJson.Decode(encoded, "campaign/m10@sha256:abcd");
+        var roles = PlayerSaveRestorePlan.Build(decoded, CampaignFixture.RoleContent());
+        var restored = PlayerSaveWorldRestorePlan.BuildCampaignWorld(decoded,
+            new PlayerSaveCampaignRestoreContent(
+                campaign,
+                new StaticSceneRules(CampaignFixture.Map(101), campaign.AllObjects.Take(2).ToArray()),
+                WorldFixture.LeaderIdentity(),
+                new HashSet<int> { 101, 102, 202 },
+                new HashSet<int>()),
+            roles);
+
+        Assert.Equal(new TriggerMusicState(11, 0), restored.World.Audio.PersistedMusic);
+        Assert.Equal(11, restored.World.Audio.MusicId);
+        Assert.True(restored.World.Audio.Loop);
+        Assert.Equal(21, restored.World.PlayerSpriteNumbers[0]);
+        Assert.Equal(21, roles.Roles.Roles[0].SpriteNum);
+        Assert.True(restored.World.PendingPlayerSpriteReload);
+        Assert.Equal(16, restored.World.AllObjects.Single(o => o.Id == 1).Layer);
+        Assert.Equal(0, restored.World.AllObjects.Single(o => o.Id == 2).Layer);
+        Assert.Equal((short)16, restored.Exploration.Objects.Single(o => o.Id == 1).Layer);
+        Assert.Equal((short)0, restored.Exploration.Objects.Single(o => o.Id == 2).Layer);
+        Assert.Equal(128, restored.World.PartyOffsetX);
+        Assert.Equal(96, restored.World.PartyOffsetY);
+    }
+
+    [Fact]
+    public void Campaign_restore_falls_back_safely_when_older_v2_save_omits_optional_m10_fields()
+    {
+        var baseCampaign = CampaignFixture.Definition();
+        var baselineObjects = baseCampaign.AllObjects.Select(o => o.Id == 1 ? o with { Layer = 12 } : o).ToArray();
+        var campaign = baseCampaign with
+        {
+            AllObjects = baselineObjects,
+            PlayerSpriteNumbers = new Dictionary<int, int> { [0] = 1, [1] = 2, [2] = 3, [3] = 4, [4] = 5, [5] = 6 },
+        };
+
+        // Older M8/M9 save omits spriteNum, object layer, partyOffsetX, and partyOffsetY.
+        var legacySave = CampaignFixture.Save();
+        byte[] legacyBytes = PlayerSaveJson.EncodeToUtf8(legacySave);
+        string legacyText = System.Text.Encoding.UTF8.GetString(legacyBytes);
+        Assert.DoesNotContain("\"spriteNum\"", legacyText);
+        Assert.DoesNotContain("\"layer\":", legacyText.Split("\"objects\":[")[1].Split("],\"sceneScripts\"")[0]);
+        Assert.DoesNotContain("\"partyOffsetX\"", legacyText);
+        Assert.DoesNotContain("\"partyOffsetY\"", legacyText);
+
+        PlayerSaveV2 decoded = PlayerSaveJson.Decode(legacyBytes, legacySave.ContentIdentity);
+        var roles = PlayerSaveRestorePlan.Build(decoded, CampaignFixture.RoleContent());
+        var restored = PlayerSaveWorldRestorePlan.BuildCampaignWorld(decoded,
+            new PlayerSaveCampaignRestoreContent(
+                campaign,
+                new StaticSceneRules(CampaignFixture.Map(202), campaign.AllObjects.Skip(2).ToArray()),
+                WorldFixture.LeaderIdentity(),
+                new HashSet<int> { 101, 102, 202 },
+                new HashSet<int> { 12, 34 }),
+            roles);
+
+        // Baseline sprites preserved without triggering reload; object 1 keeps static baseline layer 12; offsets default to (160, 112).
+        Assert.Equal(1, restored.World.PlayerSpriteNumbers[0]);
+        Assert.False(restored.World.PendingPlayerSpriteReload);
+        Assert.Equal(12, restored.World.AllObjects.Single(o => o.Id == 1).Layer);
+        Assert.Equal(160, restored.World.PartyOffsetX);
+        Assert.Equal(112, restored.World.PartyOffsetY);
+    }
+
+    [Fact]
     public void Continued_exploration_starts_at_the_saved_position_on_a_new_scheduling_basis()
     {
         var fixture = new WorldFixture();
