@@ -34,6 +34,10 @@ public sealed class NativeWorldManifest
 
     private readonly Dictionary<int, PalSprite> residentPalSprites;
     private readonly Dictionary<int, SceneSprite> residentSceneSprites;
+    private readonly Dictionary<(int PaletteId, bool Night), PaletteRgb[]> paletteRgbCache = new();
+
+    public int PaletteLoadDiskCount { get; private set; }
+    public int PaletteCacheHitCount { get; private set; }
 
     private NativeWorldManifest(
         string manifestUri,
@@ -229,6 +233,13 @@ public sealed class NativeWorldManifest
 
     public PaletteRgb[] LoadPaletteRgb(int paletteId, bool night)
     {
+        var key = (paletteId, night);
+        if (paletteRgbCache.TryGetValue(key, out var cached))
+        {
+            PaletteCacheHitCount++;
+            return CopyPaletteRgb(cached);
+        }
+
         string? uri = null;
         if (night && Manifest.NightPaletteUris != null && Manifest.NightPaletteUris.TryGetValue(paletteId, out var nightUri))
             uri = nightUri;
@@ -239,10 +250,19 @@ public sealed class NativeWorldManifest
         Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
         var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
         Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
-        var result = new PaletteRgb[256];
+        var loaded = new PaletteRgb[256];
         for (int i = 0; i < 256; i++)
-            result[i] = new PaletteRgb(palette.Rgb[i * 3], palette.Rgb[i * 3 + 1], palette.Rgb[i * 3 + 2]);
-        return result;
+            loaded[i] = new PaletteRgb(palette.Rgb[i * 3], palette.Rgb[i * 3 + 1], palette.Rgb[i * 3 + 2]);
+        paletteRgbCache[key] = loaded;
+        PaletteLoadDiskCount++;
+        return CopyPaletteRgb(loaded);
+    }
+
+    private static PaletteRgb[] CopyPaletteRgb(PaletteRgb[] source)
+    {
+        var copy = new PaletteRgb[source.Length];
+        Array.Copy(source, copy, source.Length);
+        return copy;
     }
 
     public PlayerSaveRestoreContent BuildSaveRestoreContent()

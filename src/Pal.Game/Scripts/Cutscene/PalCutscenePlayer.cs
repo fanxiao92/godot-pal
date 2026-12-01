@@ -30,6 +30,7 @@ public sealed class PalCutscenePlayer : IDisposable
     private readonly NativeCutsceneManifest? manifest;
     private readonly string? videoDirectory;
     private ImageTexture? canvasTexture;
+    private readonly PalRg8FrameBuffer canvasRg8Buffer = new();
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
     private readonly HashSet<string> aviFallbackSet = new(StringComparer.OrdinalIgnoreCase);
@@ -90,6 +91,8 @@ public sealed class PalCutscenePlayer : IDisposable
             TrimAviFallbackNames();
         }
     }
+    public byte[]? CanvasRg8Buffer => canvasRg8Buffer.Buffer;
+    public Image? CanvasRg8Image => canvasRg8Buffer.Image;
     public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
     public EndingSequenceSession? EndingSession => endingSession;
 
@@ -229,7 +232,7 @@ public sealed class PalCutscenePlayer : IDisposable
     public void PresentIndices(ReadOnlySpan<byte> indices, bool applyWave = false)
     {
         var texture = EnsureCanvasTexture();
-        PalIndexedTextureFactory.UpdateRg8FromIndices(
+        canvasRg8Buffer.UpdateTexture(
             texture,
             IndexedCanvas64K.Width,
             IndexedCanvas64K.Height,
@@ -807,6 +810,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (GodotObject.IsInstanceValid(compositor))
             compositor.SetFullScreenIndexedOverlay(null);
         // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.
+        canvasRg8Buffer.Dispose();
         canvasTexture = null;
     }
 }

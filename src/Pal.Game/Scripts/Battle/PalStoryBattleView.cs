@@ -59,6 +59,7 @@ public partial class PalStoryBattleView : Node2D
     private byte[] battleBackgroundIndices = [];
     private byte[] battleBackgroundAlpha = [];
     private ImageTexture? indexedBackground;
+    private readonly PalRg8FrameBuffer backgroundRg8Buffer = new();
     private readonly Dictionary<(int Member, int Frame), ImageTexture> indexedPlayerFrames = new();
     private readonly Dictionary<(int Slot, int Frame), ImageTexture> indexedEnemyFrames = new();
     private readonly Dictionary<(int Member, int Frame), ImageTexture> indexedAttackEffects = new();
@@ -349,7 +350,7 @@ public partial class PalStoryBattleView : Node2D
 
         if (bakedAny && indexedBackground is not null)
         {
-            PalIndexedTextureFactory.UpdateRg8FromIndices(indexedBackground, LogicalWidth, LogicalHeight, battleBackgroundIndices, battleBackgroundAlpha);
+            backgroundRg8Buffer.UpdateTexture(indexedBackground, LogicalWidth, LogicalHeight, battleBackgroundIndices, battleBackgroundAlpha);
             PersistentBackgroundBakeCount++;
         }
     }
@@ -867,6 +868,7 @@ public partial class PalStoryBattleView : Node2D
         effects.Clear();
         numbers.Clear();
         indexedBackground = null;
+        backgroundRg8Buffer.Dispose();
         indexedPlayerFrames.Clear();
         indexedEnemyFrames.Clear();
         indexedAttackEffects.Clear();
