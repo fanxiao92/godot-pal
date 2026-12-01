@@ -284,9 +284,8 @@ public partial class Main
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles, equipment, inventory, poisons, world, worldRandom);
-            newSession = new DynamicEventSession(
-                world, candidateScope.Rules, manifest.Events, language, worldRandom,
-                cash, inventory, equipment, poisons, manifest.ObjectTable);
+            newSession = CreateWorldDynamicSession(
+                world, candidateScope.Rules, manifest, language, worldRandom, cash, inventory, equipment, poisons);
             initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
             newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
@@ -336,6 +335,7 @@ public partial class Main
         pendingWorldAnyKey = false;
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
+        ResetWorldCampaignSessionState();
     }
 
     private bool StepWorldRngTransition(

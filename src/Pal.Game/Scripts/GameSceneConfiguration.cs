@@ -40,6 +40,19 @@ public sealed class GameSceneConfiguration
     /// <summary>When true in --world-manifest mode, starts at the WIN95 intro sequence and Title Main Menu
     /// instead of jumping directly into New Game Scene 1 (preserving --world-manifest automation direct entry by default).</summary>
     public bool TitleMenu { get; private init; }
+    /// <summary>Optional native PalCampaignData.tres URI (M10-A1/A4 #329/#332) for runtime battle,
+    /// shop, growth, alchemy, and vocabulary tables in --world-manifest mode (zero JSON/MKF).</summary>
+    public string? CampaignData { get; private init; }
+    /// <summary>Optional native ABC.MKF enemy battle sprites directory (M10-A2/A4 #330/#332) containing Sprites/&lt;id&gt;.tres.</summary>
+    public string? BattleEnemySprites { get; private init; }
+    /// <summary>Optional native F.MKF fighter &amp; summon battle sprites directory (M10-A2/A4 #330/#332) containing Sprites/&lt;id&gt;.tres.</summary>
+    public string? BattleFighterSprites { get; private init; }
+    /// <summary>Optional native FIRE.MKF spell effect sprites directory containing Sprites/&lt;id&gt;.tres.</summary>
+    public string? BattleFireSprites { get; private init; }
+    /// <summary>Optional native DATA.MKF chunk 10 effect sprite directory containing Sprites/10.tres.</summary>
+    public string? BattleEffectSprites { get; private init; }
+    /// <summary>Optional native BALL.MKF item bitmaps directory (M10-A2/A4 #330/#332) containing Sprites/&lt;id&gt;.tres.</summary>
+    public string? ItemBitmaps { get; private init; }
     internal ulong? BattleSeed { get; private init; }
     /// <summary>#224: the controlled user:// namespace the formal save chain writes its five
     /// manual slots into (default <c>user://saves</c>). A host-level directory selection like
@@ -58,6 +71,7 @@ public sealed class GameSceneConfiguration
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal) || a == "--title-menu"))
         {
             string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, seedText = null;
+            string? campaignData = null, battleEnemySprites = null, battleFighterSprites = null, battleFireSprites = null, battleEffectSprites = null, itemBitmaps = null;
             bool titleMenu = false;
             for (int i = 0; i < arguments.Length; )
             {
@@ -77,6 +91,12 @@ public sealed class GameSceneConfiguration
                     case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
                     case "--cutscene-manifest" when cutsceneManifest is null: cutsceneManifest = arguments[i + 1]; break;
                     case "--video-directory" when videoDirectory is null: videoDirectory = arguments[i + 1]; break;
+                    case "--campaign-data" when campaignData is null: campaignData = arguments[i + 1]; break;
+                    case "--battle-enemy-sprites" when battleEnemySprites is null: battleEnemySprites = arguments[i + 1]; break;
+                    case "--battle-fighter-sprites" when battleFighterSprites is null: battleFighterSprites = arguments[i + 1]; break;
+                    case "--battle-fire-sprites" when battleFireSprites is null: battleFireSprites = arguments[i + 1]; break;
+                    case "--battle-effect-sprites" when battleEffectSprites is null: battleEffectSprites = arguments[i + 1]; break;
+                    case "--item-bitmaps" when itemBitmaps is null: itemBitmaps = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
@@ -90,6 +110,12 @@ public sealed class GameSceneConfiguration
             if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
             if (cutsceneManifest is not null) NativeExplorationProfile.ValidateUri(cutsceneManifest);
             if (videoDirectory is not null) NativeExplorationProfile.ValidateUri(videoDirectory);
+            if (campaignData is not null) NativeExplorationProfile.ValidateUri(campaignData);
+            if (battleEnemySprites is not null) NativeExplorationProfile.ValidateUri(battleEnemySprites);
+            if (battleFighterSprites is not null) NativeExplorationProfile.ValidateUri(battleFighterSprites);
+            if (battleFireSprites is not null) NativeExplorationProfile.ValidateUri(battleFireSprites);
+            if (battleEffectSprites is not null) NativeExplorationProfile.ValidateUri(battleEffectSprites);
+            if (itemBitmaps is not null) NativeExplorationProfile.ValidateUri(itemBitmaps);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -107,6 +133,12 @@ public sealed class GameSceneConfiguration
                 AudioManifest = audioManifest,
                 CutsceneManifest = cutsceneManifest,
                 VideoDirectory = videoDirectory,
+                CampaignData = campaignData,
+                BattleEnemySprites = battleEnemySprites,
+                BattleFighterSprites = battleFighterSprites,
+                BattleFireSprites = battleFireSprites,
+                BattleEffectSprites = battleEffectSprites,
+                ItemBitmaps = itemBitmaps,
                 TitleMenu = titleMenu,
                 BattleSeed = seed,
                 SaveDirectory = saveDirectory ?? "user://saves"

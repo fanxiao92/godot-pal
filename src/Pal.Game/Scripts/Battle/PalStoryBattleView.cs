@@ -39,7 +39,10 @@ public partial class PalStoryBattleView : Node2D
     private const int LogicalWidth = PalOffscreenCompositor.LogicalWidth;
     private const int LogicalHeight = PalOffscreenCompositor.LogicalHeight;
 
-    private CheckedStoryProfile story = null!;
+    private IReadOnlyList<Color> battlePalette = Array.Empty<Color>();
+    private PalDialogueFont? battleFont;
+    private IReadOnlyDictionary<int, string> battleWords = new Dictionary<int, string>();
+    private int[] battlePlayerMaxHps = [];
     private CheckedBattleVisualProfile visual = null!;
     private CheckedBattleVisualTeam team = null!;
     private readonly List<ImageTexture> owned = new();
@@ -138,7 +141,34 @@ public partial class PalStoryBattleView : Node2D
 
     public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
     {
-        this.story = story; this.visual = visual; team = visual.Teams[enemyTeamId];
+        ArgumentNullException.ThrowIfNull(story);
+        Initialize(
+            story.Palette,
+            story.Font,
+            story.SelectedWords,
+            story.BattleContent.Players.Select(p => p.MaxHp).ToArray(),
+            visual,
+            enemyTeamId);
+    }
+
+    public void Initialize(
+        IReadOnlyList<Color> palette,
+        PalDialogueFont? font,
+        IReadOnlyDictionary<int, string> words,
+        int[] playerMaxHps,
+        CheckedBattleVisualProfile visual,
+        int enemyTeamId)
+    {
+        ArgumentNullException.ThrowIfNull(palette);
+        ArgumentNullException.ThrowIfNull(words);
+        ArgumentNullException.ThrowIfNull(playerMaxHps);
+        ArgumentNullException.ThrowIfNull(visual);
+        battlePalette = palette;
+        battleFont = font;
+        battleWords = words;
+        battlePlayerMaxHps = playerMaxHps;
+        this.visual = visual;
+        team = visual.Teams[enemyTeamId];
         background = Texture(team.Background.Width, team.Background.Height, team.Background.PaletteIndices, team.Background.Alpha);
         // Each member owns a texture set keyed by party position; shared sprites stay distinct bindings.
         for (int member = 0; member < visual.Players.Count; member++)
@@ -227,7 +257,7 @@ public partial class PalStoryBattleView : Node2D
             ownsCompositor = true;
             AddChild(compositor);
         }
-        compositor.Palette.SetPalette(story.Palette.ToArray());
+        compositor.Palette.SetPalette(battlePalette.ToArray());
     }
 
     private ImageTexture Texture(int width, int height, byte[] indices, byte[] alpha, int shift = 0, int? enemySlot = null)
@@ -235,7 +265,7 @@ public partial class PalStoryBattleView : Node2D
         var bytes = new byte[indices.Length * 4];
         for (int i = 0; i < indices.Length; i++)
         {
-            Color c = story.Palette[StoryEnemyAttackPresentation.ShiftIndex(indices[i], shift)];
+            Color c = battlePalette[StoryEnemyAttackPresentation.ShiftIndex(indices[i], shift)];
             bytes[i * 4] = (byte)Mathf.RoundToInt(c.R * 255); bytes[i * 4 + 1] = (byte)Mathf.RoundToInt(c.G * 255);
             bytes[i * 4 + 2] = (byte)Mathf.RoundToInt(c.B * 255); bytes[i * 4 + 3] = alpha[i];
         }
@@ -341,7 +371,7 @@ public partial class PalStoryBattleView : Node2D
         var partyPlayers = party ? PlayerDraws(action) : Array.Empty<StoryActorDraw>();
         var partyEnemies = party ? EnemyDraws(action) : Array.Empty<StoryActorDraw>();
         Vector2 player = visual.Players[0].PlayerPosition, enemy = team.EnemySlots[0].EnemyPosition, fxPosition = Vector2.Zero;
-        int pf = StoryEnemyAttackPresentation.RestFrame(combat.PlayerHp, story.BattleContent.Players[0].MaxHp), ef = idleFrames[0];
+        int pf = StoryEnemyAttackPresentation.RestFrame(combat.PlayerHp, battlePlayerMaxHps[0]), ef = idleFrames[0];
         // fight.c 977-980 (UpdateFighters): a defending member holds the defend frame 3 for the
         // rest of its round; an active presentation below still overrides it.
         if (pf == 0 && combat.Players[0].IsDefending) pf = 3;
@@ -669,7 +699,7 @@ public partial class PalStoryBattleView : Node2D
                 draws[i] = new(incoming.PlayerFrame, incoming.PlayerPosition, incoming.PlayerColorShift, incoming.DisplayedPlayerHp);
             else
             {
-                int frame = StoryEnemyAttackPresentation.RestFrame(member.Hp, story.BattleContent.Players[i].MaxHp);
+                int frame = StoryEnemyAttackPresentation.RestFrame(member.Hp, battlePlayerMaxHps[i]);
                 if (frame == 0 && member.IsDefending) frame = 3;
                 draws[i] = action is { Attacker: ClassicBattleSide.Player, ActorIndex: var actor } && actor == i
                     && playerPresentation is { } acting
@@ -754,38 +784,41 @@ public partial class PalStoryBattleView : Node2D
         {
             if (mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
                 && shown.SelectingPlayer is { } selecting)
-                DrawRect(new Rect2(shown.PartyPlayers[selecting].Position - new Vector2(6, 3), new Vector2(12, 2)), story.Palette[79]);
+                DrawRect(new Rect2(shown.PartyPlayers[selecting].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
             if (mode == StoryBattlePresentation.TargetMenu)
             {
                 int highlighted = Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1);
-                DrawRect(new Rect2(shown.PartyEnemies[highlighted].Position - new Vector2(6, 3), new Vector2(12, 2)), story.Palette[79]);
+                DrawRect(new Rect2(shown.PartyEnemies[highlighted].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
             }
         }
 
         DrawRect(new Rect2(0, 174, 320, shown.PartyBoosts.Count > 0 ? 33 : 26), new Color(0, 0, 0, .9f));
+        string WordOr(int id, string fallback) => battleWords.TryGetValue(id, out string? value) ? value : fallback;
         if (shown.PartyEnemies.Count > 0)
         {
-            Text(story.SelectedWords[HpWord] + ":" + string.Join("/", shown.PartyPlayers.Select(p => p.Hp))
+            Text(WordOr(HpWord, "HP") + ":" + string.Join("/", shown.PartyPlayers.Select(p => p.Hp))
                 + "/" + string.Join("/", shown.PartyEnemies.Select(e => e.Hp)), new Vector2(4, 176));
         }
         else
-            Text(story.SelectedWords[HpWord] + ":" + DisplayedPlayerHp + "/" + DisplayedEnemyHp, new Vector2(4, 176));
+            Text(WordOr(HpWord, "HP") + ":" + DisplayedPlayerHp + "/" + DisplayedEnemyHp, new Vector2(4, 176));
         if (shown.PartyBoosts.Count > 0)
-            Text(story.SelectedWords[BoostWord] + ":" + string.Join("/", shown.PartyBoosts), new Vector2(4, 191));
+            Text(WordOr(BoostWord, "BOOST") + ":" + string.Join("/", shown.PartyBoosts), new Vector2(4, 191));
         string label = mode == StoryBattlePresentation.AttackMenu
             ? shown.PartyEnemies.Count > 0 && shown.SelectingPlayer is { } picker
-                ? story.SelectedWords[AttackWord] + ":" + (picker + 1) : story.SelectedWords[AttackWord]
+                ? WordOr(AttackWord, "ATK") + ":" + (picker + 1) : WordOr(AttackWord, "ATK")
             : mode == StoryBattlePresentation.TargetMenu
-                ? shown.PartyEnemies.Count > 0 ? story.SelectedWords[TargetWord] + ":" + (Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1) + 1)
-                    : story.SelectedWords[TargetWord] + ":" + team.EnemySlots[0].TargetId
-            : shown.FeedbackWord is { } word ? story.SelectedWords[word] : "";
+                ? shown.PartyEnemies.Count > 0 ? WordOr(TargetWord, "TGT") + ":" + (Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1) + 1)
+                    : WordOr(TargetWord, "TGT") + ":" + team.EnemySlots[0].TargetId
+            : shown.FeedbackWord is { } word ? WordOr(word, "") : "";
         Text(label, new Vector2(155, 176));
         if (mode == StoryBattlePresentation.Settlement && SettlementLine is { } settlement)
         {
             DrawRect(new Rect2(20, 62, 280, 28), new Color(0, 0, 0, .92f));
             Text(settlement, new Vector2(28, 71));
         }
-        foreach (var digit in shown.NumberDigits) DrawTexture(numbers[(digit.Color, digit.Digit)], digit.Position);
+        foreach (var digit in shown.NumberDigits)
+            if (numbers.TryGetValue((digit.Color, digit.Digit), out var numTex))
+                DrawTexture(numTex, digit.Position);
     }
 
     private void Sprite(bool player, int frame, Vector2 bottomCenter, int shift = 0, int slot = 0)
@@ -799,12 +832,13 @@ public partial class PalStoryBattleView : Node2D
 
     private void Text(string text, Vector2 position)
     {
+        if (battleFont is null) return;
         foreach (var rune in text.EnumerateRunes())
         {
             if (rune.Value == ' ') { position.X += 8; continue; }
-            var glyph = story.Font.GetGlyph(rune.Value);
+            var glyph = battleFont.GetGlyph(rune.Value);
             for (int y = 0; y < glyph.Height; y++) for (int x = 0; x < glyph.Width; x++)
-                if (glyph.IsSet(x, y)) DrawRect(new Rect2(position + new Vector2(x, y), Vector2.One), story.Palette[79]);
+                if (glyph.IsSet(x, y)) DrawRect(new Rect2(position + new Vector2(x, y), Vector2.One), battlePalette[79]);
             position.X += glyph.Width;
         }
     }

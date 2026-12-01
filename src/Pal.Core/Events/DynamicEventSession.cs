@@ -1627,6 +1627,10 @@ public sealed class DynamicEventSession
     private readonly PartyPoisonState? partyPoisons;
     private readonly RuntimeObjectUnionTable? objectTable;
     private readonly IReadOnlyList<int>? storeZeroItems;
+    private readonly TriggerBattleContent? battleContent;
+    private readonly BattleMagicTable? magicTable;
+    private readonly BattleEnemyTemplateTable? enemyTemplates;
+    private readonly Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver;
     private bool searchPressed;
     private uint nextDeadline;
     private bool hasUpdated;
@@ -1668,7 +1672,10 @@ public sealed class DynamicEventSession
         DialogueLanguagePackage language, IBattleRandom? random = null,
         CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
         BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null,
-        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null)
+        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null,
+        TriggerBattleContent? battleContent = null, BattleMagicTable? magicTable = null,
+        BattleEnemyTemplateTable? enemyTemplates = null,
+        Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(rules);
@@ -1684,6 +1691,10 @@ public sealed class DynamicEventSession
         this.partyPoisons = partyPoisons;
         this.objectTable = objectTable;
         this.storeZeroItems = storeZeroItems;
+        this.battleContent = battleContent;
+        this.magicTable = magicTable;
+        this.enemyTemplates = enemyTemplates;
+        this.battlefieldMagicEffectsResolver = battlefieldMagicEffectsResolver;
         this.world = world;
         this.world.ActiveRules = rules;
         exploration = new(rules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
@@ -1833,7 +1844,8 @@ public sealed class DynamicEventSession
                         int? callee = command.EventObjectId == 0 ? ownerObjectId
                             : command.EventObjectId == 0xffff ? null : command.EventObjectId;
                         TriggerScriptSession.ValidateCapabilityClosure(
-                            events, language, null, null, DialogueTextTokenizer.DefaultColor, target,
+                            events, language, battleContent, battleContent is not null ? roleLiveState?.Roles : null,
+                            DialogueTextTokenizer.DefaultColor, target,
                             hasCashOwner: cashLiveState is not null, hasInventoryOwner: inventoryLiveState is not null,
                             world: world, caller: callee, hasRandom: random is not null,
                             hasRoleOwner: roleLiveState is not null, hasEquipmentOwner: equipmentState is not null,
@@ -1861,16 +1873,30 @@ public sealed class DynamicEventSession
     // Each delivered search key-down (including OS repeat) is a transient press.
     public void PressSearch() => searchPressed = true;
 
+    private TriggerScriptSession CreateTriggerSession()
+    {
+        TriggerScriptSession trigger = battleContent is not null && random is not null && roleLiveState is not null
+            ? TriggerScriptSession.ForSharedRoles(events, language, battleContent, random, roleLiveState, world,
+                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState,
+                equipmentState: equipmentState, partyPoisons: partyPoisons,
+                objectTable: objectTable, storeZeroItems: storeZeroItems)
+            : new TriggerScriptSession(events, language, world,
+                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
+                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
+                objectTable: objectTable, storeZeroItems: storeZeroItems);
+        trigger.MagicTable = magicTable;
+        trigger.EnemyTemplates = enemyTemplates;
+        trigger.BattlefieldMagicEffects = battlefieldMagicEffectsResolver?.Invoke(world.Battlefield);
+        return trigger;
+    }
+
     /// <summary>Starts the bound trigger call for the pending search/touch request. The host starts it
     /// only after the searched/touched scene has actually been drawn (PAL_Search/Touch redraw boundary).</summary>
     public TriggerScriptSession StartTrigger(Guid requestId)
     {
         if (PendingTrigger is not { } request || request.Id != requestId || Trigger is not null)
             throw new InvalidOperationException("The pending search request does not match this trigger start.");
-        var trigger = new TriggerScriptSession(events, language, world,
-            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
-            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
-            objectTable: objectTable, storeZeroItems: storeZeroItems);
+        var trigger = CreateTriggerSession();
         if (entry is not null && entry.OwnerId == request.Caller && entry.SourceAddress == request.SourceAddress)
             trigger.Start(entry.FileId, entry.Id, request.Caller, requestId);
         else
@@ -1964,10 +1990,7 @@ public sealed class DynamicEventSession
             if (onEnter != 0)
             {
                 onEnterRan = true;
-                var enterTrigger = new TriggerScriptSession(events, language, world,
-                    cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
-                    roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                    objectTable: objectTable, storeZeroItems: storeZeroItems);
+                var enterTrigger = CreateTriggerSession();
                 enterTrigger.StartAtAddress(onEnter, 0xFFFF);
                 if (enterTrigger.Phase == TriggerScriptPhase.Completed)
                 {
@@ -2174,10 +2197,7 @@ public sealed class DynamicEventSession
                     if (target != 0)
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
-                        var trigger = new TriggerScriptSession(events, language, world,
-                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
-                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                            objectTable: objectTable, storeZeroItems: storeZeroItems);
+                        var trigger = CreateTriggerSession();
                         trigger.StartAtAddress(target, calleeCaller);
                         if (trigger.Phase == TriggerScriptPhase.Completed)
                         {
@@ -2221,10 +2241,7 @@ public sealed class DynamicEventSession
                     int onTeleport = world.GetSceneOnTeleport(world.EffectiveSceneId);
                     if (onTeleport != 0)
                     {
-                        var trigger = new TriggerScriptSession(events, language, world,
-                            cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
-                            roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                            objectTable: objectTable, storeZeroItems: storeZeroItems);
+                        var trigger = CreateTriggerSession();
                         trigger.StartAtAddress(onTeleport, 0xFFFF);
                         if (trigger.Phase == TriggerScriptPhase.Completed)
                         {
