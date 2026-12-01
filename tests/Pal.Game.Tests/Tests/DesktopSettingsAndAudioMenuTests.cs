@@ -174,7 +174,8 @@ public class DesktopSettingsAndAudioMenuTests
     [TestCase(Timeout = 60000)]
     public async Task System_menu_audio_persists_across_return_to_title_and_restart_and_raises_quit_event()
     {
-        using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 0, 0, "[]");
+        const string minimalCmds = """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""";
+        using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 0, 0, minimalCmds);
         string runId = Guid.NewGuid().ToString("N");
         string saveRoot = "user://m10-a11-saves-" + runId;
         string settingsDir = "user://m10-a11-run-" + runId;

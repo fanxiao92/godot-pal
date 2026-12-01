@@ -34,8 +34,8 @@ public class WorldBattleCommandsTests
         string commandsJson = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
-              {"label":"L0001","op":"addItem","objectId":101,"amount":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[101,2,0]}},
-              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":false,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0001","op":"addItem","itemId":101,"count":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
               {"label":"L0003","op":"setState","eventObjectId":2,"state":5,"next":"L0004","source":{"index":3,"opcode":73,"operands":[2,5,0]}},
               {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},

@@ -31,7 +31,7 @@ public class WorldMenuAndConfirmTests
         var selection = GameSceneConfiguration.FromArguments(
             "--world-manifest", fixture.ManifestUri,
             "--campaign-data", fixture.CampaignDataUri,
-            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--dialogue-directory", fixture.DialogueDirUri,
             "--story-language", "zh-Hans",
             "--save-directory", saveRoot,
             "--battle-seed", "1");
@@ -88,7 +88,7 @@ public class WorldMenuAndConfirmTests
         var selection = GameSceneConfiguration.FromArguments(
             "--world-manifest", fixture.ManifestUri,
             "--campaign-data", fixture.CampaignDataUri,
-            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--dialogue-directory", fixture.DialogueDirUri,
             "--story-language", "zh-Hans",
             "--save-directory", saveRoot,
             "--battle-seed", "1");
@@ -190,7 +190,7 @@ public class WorldMenuAndConfirmTests
         var selection = GameSceneConfiguration.FromArguments(
             "--world-manifest", fixture.ManifestUri,
             "--campaign-data", fixture.CampaignDataUri,
-            "--world-dialogue-dir", fixture.DialogueDirUri,
+            "--dialogue-directory", fixture.DialogueDirUri,
             "--story-language", "zh-Hans",
             "--save-directory", saveRoot,
             "--battle-seed", "1");

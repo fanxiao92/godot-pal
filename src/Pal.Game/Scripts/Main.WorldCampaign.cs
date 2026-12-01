@@ -155,7 +155,7 @@ public partial class Main
             inventory,
             equipment,
             poisons,
-            manifest.ObjectTable ?? campaign?.ObjectTable,
+            ResolveWorldObjectTable(manifest, campaign),
             storeZeroItems: campaign?.StoreZeroItems,
             battleContent: campaign?.BattleContent,
             magicTable: campaign?.CreateMagicTable(),
@@ -682,7 +682,7 @@ public partial class Main
                     var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle magic menu has no selecting party member.");
                     int magicObjId = worldBattleMagicChoices[worldBattleMagicIndex];
-                    var magicObj = (worldManifest?.ObjectTable ?? worldCampaign?.ObjectTable)?.GetMagic(magicObjId);
+                    var magicObj = ResolveWorldObjectTable(worldManifest, worldCampaign)?.GetMagic(magicObjId);
                     int magicNum = magicObj?.MagicId ?? magicObjId;
                     var magicTable = dynamicSession.Trigger?.MagicTable;
                     BattleMagicRecord? magicRec = magicTable is not null && magicTable.TryGet(magicNum, out var rec) ? rec : null;
@@ -739,7 +739,7 @@ public partial class Main
                     var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle item menu has no selecting party member.");
                     int itemObjId = worldBattleItemChoices[worldBattleItemIndex];
-                    var itemObj = (worldManifest?.ObjectTable ?? worldCampaign?.ObjectTable)?.GetItem(itemObjId);
+                    var itemObj = ResolveWorldObjectTable(worldManifest, worldCampaign)?.GetItem(itemObjId);
                     bool isThrow = itemObj is { IsThrowable: true, IsUsable: false };
                     bool applyAll = itemObj?.IsApplyToAll == true;
 
@@ -1074,12 +1074,15 @@ public partial class Main
             highlightedAllySlot: worldBattleAllySlot);
     }
 
+    private static RuntimeObjectUnionTable? ResolveWorldObjectTable(NativeWorldManifest? manifest, NativeCampaignData? campaign) =>
+        manifest?.ObjectTable is { Records.Count: > 0 } ? manifest.ObjectTable : campaign?.ObjectTable ?? manifest?.ObjectTable;
+
     private void PopulateWorldBattleMagicChoices(ClassicBattleLifecycleSession lifecycle, int partyIndex)
     {
         worldBattleMagicChoices.Clear();
         int roleId = lifecycle.Current.Combat.Players[partyIndex].RoleId;
         if (!lifecycle.Current.Roles.TryGetValue(roleId, out var role)) return;
-        var objTable = worldManifest?.ObjectTable ?? worldCampaign?.ObjectTable;
+        var objTable = ResolveWorldObjectTable(worldManifest, worldCampaign);
         foreach (int magicId in role.Magics)
         {
             if (magicId <= 0 || worldBattleMagicChoices.Contains(magicId)) continue;
@@ -1093,7 +1096,7 @@ public partial class Main
     {
         worldBattleItemChoices.Clear();
         if (worldInventory is null) return;
-        var objTable = worldManifest?.ObjectTable ?? worldCampaign?.ObjectTable;
+        var objTable = ResolveWorldObjectTable(worldManifest, worldCampaign);
         foreach (var slot in worldInventory.Slots)
         {
             if (slot.ItemId <= 0 || slot.Amount <= 0) continue;

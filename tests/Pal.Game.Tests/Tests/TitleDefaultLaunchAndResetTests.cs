@@ -124,13 +124,15 @@ public class TitleDefaultLaunchAndResetTests
             //   0x0000 end
             using var world = new SyntheticTwoSceneWorldFixture(
                 obj1Trigger: 1,
+                scene2OnEnter: 6,
                 commandsJson: BuildCommandsJson(
                     (0x0000, """{"op":"end","mode":"keep"}"""),
                     (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
                     (0x001E, """{"op":"changeCash","amount":500,"to":"L0000"}"""),
                     (0x0043, """{"op":"setMusic","musicId":7,"mode":0}"""),
-                    (0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":1}"""),
                     (0x0059, """{"op":"changeScene","sceneId":2}"""),
+                    (0x0000, """{"op":"end","mode":"keep"}"""),
+                    (0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":1}"""),
                     (0x0000, """{"op":"end","mode":"keep"}""")));
 
             var config = GameSceneConfiguration.FromArguments(
@@ -157,7 +159,9 @@ public class TitleDefaultLaunchAndResetTests
 
             // 3. Interact with Object 1 to mutate party, cash, music, map reload, and scene switch
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 2 && !host.Main.Dynamic.World.EnteringScene);
+            await host.Wait(() => host.Main.Dynamic!.World.SceneId == 2
+                && !host.Main.Dynamic.World.EnteringScene
+                && host.Main.WorldMapReloads >= 1);
             AssertThat(host.Main.WorldSceneSwitches).IsGreaterEqual(1);
             AssertThat(host.Main.WorldMapReloads).IsGreaterEqual(1);
             AssertThat(host.Main.Dynamic!.World.PartyRoles.ToArray()).ContainsExactly(0, 1);
@@ -317,6 +321,7 @@ public class TitleDefaultLaunchAndResetTests
             var manifest = new
             {
                 formatVersion = 1,
+                command = "export-cutscenes",
                 bundleSha256 = new string('a', 64),
                 rngSelection = "6",
                 fbpSelection = "2,3",
@@ -325,9 +330,9 @@ public class TitleDefaultLaunchAndResetTests
                 {
                     new
                     {
-                        id = 6, path = "rng/rng_0006.bin", format = "prng-v1", frameCount = 2,
+                        id = 6, binaryPath = "rng/rng_0006.bin", format = "prng-v1", width = 320, height = 200, frameCount = 2,
                         sourceArchive = "rng.mkf", sourceChunkBytes = 64,
-                        sourceSha256 = new string('1', 64), payloadSha256 = Sha256Hex(prng6)
+                        sourceSha256 = new string('1', 64), binarySha256 = Sha256Hex(prng6)
                     }
                 },
                 fbpImages = new object[]
@@ -354,9 +359,11 @@ public class TitleDefaultLaunchAndResetTests
             using var ms = new MemoryStream();
             using var bw = new BinaryWriter(ms);
             bw.Write((byte)'P'); bw.Write((byte)'R'); bw.Write((byte)'N'); bw.Write((byte)'G');
-            bw.Write((uint)1);
+            bw.Write((ushort)1);
+            bw.Write((ushort)0);
             bw.Write((uint)frames.Length);
-            foreach (var f in frames) { bw.Write((uint)f.Length); bw.Write(f); }
+            foreach (var f in frames) bw.Write((uint)f.Length);
+            foreach (var f in frames) bw.Write(f);
             return ms.ToArray();
         }
 
@@ -377,7 +384,7 @@ public class TitleDefaultLaunchAndResetTests
         public string RootUri { get; }
         public string ManifestUri => RootUri + "/WorldManifest.tres";
 
-        public SyntheticTwoSceneWorldFixture(int obj1Trigger, string commandsJson)
+        public SyntheticTwoSceneWorldFixture(int obj1Trigger, string commandsJson, int scene2OnEnter = 0)
         {
             RootUri = "res://Assets/RuntimeTests/reset-world-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
@@ -435,7 +442,7 @@ public class TitleDefaultLaunchAndResetTests
 
             var scene2 = new PalSceneData
             {
-                SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0,
+                SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0,
                 WEventObjectIndex = 1, NextEventObjectIndex = 1, BundleSha256 = FakeSha,
                 SpriteIds = [], Map = map1, Palette = pal0Day,
             };
@@ -477,7 +484,7 @@ public class TitleDefaultLaunchAndResetTests
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             Save(manifest, "WorldManifest.tres");
         }
 
