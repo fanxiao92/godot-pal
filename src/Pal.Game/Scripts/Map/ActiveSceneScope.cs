@@ -19,6 +19,7 @@ public sealed class ActiveSceneScope : IDisposable
 {
     private readonly Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures;
     private readonly Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures;
+    private readonly Dictionary<(bool Tile, int Id, int Frame), PalFrame> indexedFrameSources;
     private readonly List<PalSprite> scenePalSprites;
     private readonly IReadOnlyDictionary<int, PalSprite> residentPalSprites;
     private readonly bool buildLegacyTextures;
@@ -50,7 +51,8 @@ public sealed class ActiveSceneScope : IDisposable
         NativeWorldManifest worldManifest,
         bool buildLegacyTextures,
         Dictionary<(bool Tile, int Id, int Frame), Texture2D> textures,
-        Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures)
+        Dictionary<(bool Tile, int Id, int Frame), Texture2D> indexedTextures,
+        Dictionary<(bool Tile, int Id, int Frame), PalFrame> indexedFrameSources)
     {
         SceneId = sceneId;
         MapId = mapId;
@@ -65,6 +67,7 @@ public sealed class ActiveSceneScope : IDisposable
         this.buildLegacyTextures = buildLegacyTextures;
         this.textures = textures;
         this.indexedTextures = indexedTextures;
+        this.indexedFrameSources = indexedFrameSources;
     }
 
     /// <summary>Phase 1 of two-phase atomic scene switch (or 0x0099 hot map reload): loads and
@@ -84,7 +87,7 @@ public sealed class ActiveSceneScope : IDisposable
         Require(ResourceLoader.Exists(sceneRecord.SceneResourceUri),
             sceneRecord.SceneResourceUri + ": native Scene-{id}.tres missing");
 
-        var loadedScene = ResourceLoader.Load(sceneRecord.SceneResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSceneData;
+        var loadedScene = ResourceLoader.Load(sceneRecord.SceneResourceUri, cacheMode: ResourceLoader.CacheMode.Ignore) as PalSceneData;
         Require(loadedScene != null && loadedScene.SceneId == sceneId,
             sceneRecord.SceneResourceUri + ": expected PalSceneData with matching SceneId");
         Require(loadedScene.BundleSha256 == worldManifest.Manifest.BundleSha256,
@@ -102,7 +105,7 @@ public sealed class ActiveSceneScope : IDisposable
                 $"Map {effectiveMapId} for scene {sceneId} is not in world manifest");
             NativeContentDependencies.ValidateUri(mapRecord.MapResourceUri);
             Require(ResourceLoader.Exists(mapRecord.MapResourceUri), mapRecord.MapResourceUri + ": native Map-{id}.tres missing");
-            effectiveMap = ResourceLoader.Load(mapRecord.MapResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalMap
+            effectiveMap = ResourceLoader.Load(mapRecord.MapResourceUri, cacheMode: ResourceLoader.CacheMode.Ignore) as PalMap
                 ?? throw new InvalidDataException(mapRecord.MapResourceUri + ": expected PalMap");
             loadedScene.MapId = effectiveMapId;
             loadedScene.Map = effectiveMap;
@@ -126,19 +129,20 @@ public sealed class ActiveSceneScope : IDisposable
 
         var textures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
         var indexedTextures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
+        var indexedFrameSources = new Dictionary<(bool Tile, int Id, int Frame), PalFrame>();
         if (buildLegacyTextures)
         {
             foreach (var (frameIndex, texture) in tileTextures)
                 textures[(true, effectiveMapId, frameIndex)] = texture;
         }
         foreach (var frame in effectiveMap.Tiles.Frames)
-            indexedTextures[(true, effectiveMapId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            indexedFrameSources[(true, effectiveMapId, frame.Index)] = frame;
         foreach (var sprite in scenePalSprites)
             foreach (var frame in sprite.Frames)
             {
                 if (buildLegacyTextures)
                     textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
-                indexedTextures[(false, sprite.SpriteId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+                indexedFrameSources[(false, sprite.SpriteId, frame.Index)] = frame;
             }
         foreach (var sprite in worldManifest.ResidentPalSprites.Values)
         {
@@ -161,7 +165,7 @@ public sealed class ActiveSceneScope : IDisposable
         var scope = new ActiveSceneScope(
             sceneId, effectiveMapId, loadedScene, effectiveMap, mapNode,
             rules, sceneSprites, scenePalSprites, worldManifest.ResidentPalSprites,
-            worldManifest, buildLegacyTextures, textures, indexedTextures);
+            worldManifest, buildLegacyTextures, textures, indexedTextures, indexedFrameSources);
         try
         {
             if (buildLegacyTextures && palette is not null)
@@ -228,7 +232,8 @@ public sealed class ActiveSceneScope : IDisposable
             : throw new InvalidDataException($"native texture missing: {command.Source}/{command.ResourceId}/{command.FrameIndex}");
     }
 
-    /// <summary>Resolves the cached RG8 indexed texture (R = palette index, G = alpha) for Route C LUT rendering.</summary>
+    /// <summary>Resolves the cached RG8 indexed texture (R = palette index, G = alpha) for Route C LUT rendering,
+    /// materializing scene-local tile/sprite RG8 textures lazily on first draw.</summary>
     public Texture2D IndexedTextureFor(SceneDrawCommand command)
     {
         if (IsDisposed) throw new ObjectDisposedException(nameof(ActiveSceneScope));
@@ -238,9 +243,16 @@ public sealed class ActiveSceneScope : IDisposable
             SceneDrawSource.Leader or SceneDrawSource.Object => false,
             _ => throw new InvalidDataException("unknown texture command source"),
         };
-        return indexedTextures.TryGetValue((tile, command.ResourceId, command.FrameIndex), out var texture)
-            ? texture
-            : throw new InvalidDataException($"native indexed texture missing: {command.Source}/{command.ResourceId}/{command.FrameIndex}");
+        var key = (tile, command.ResourceId, command.FrameIndex);
+        if (indexedTextures.TryGetValue(key, out var texture))
+            return texture;
+        if (indexedFrameSources.TryGetValue(key, out var frame))
+        {
+            var created = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            indexedTextures[key] = created;
+            return created;
+        }
+        throw new InvalidDataException($"native indexed texture missing: {command.Source}/{command.ResourceId}/{command.FrameIndex}");
     }
 
     public void Dispose()
@@ -258,6 +270,7 @@ public sealed class ActiveSceneScope : IDisposable
         worldManifest = null;
         textures.Clear();
         indexedTextures.Clear();
+        indexedFrameSources.Clear();
         scenePalSprites.Clear();
     }
 

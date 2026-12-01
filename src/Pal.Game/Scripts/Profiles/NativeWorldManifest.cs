@@ -277,7 +277,7 @@ public sealed class NativeWorldManifest
         Require(!string.IsNullOrWhiteSpace(uri), $"Palette {paletteId} (night={night}) is missing from manifest");
         NativeContentDependencies.ValidateUri(uri!);
         Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
-        var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
+        var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.Reuse) as PalPalette;
         Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
         var loaded = new PaletteRgb[256];
         for (int i = 0; i < 256; i++)
@@ -367,7 +367,7 @@ public sealed class NativeWorldManifest
             $"Sprite {spriteId} URI missing from PalWorldManifest");
         NativeContentDependencies.ValidateUri(uri!);
         Require(ResourceLoader.Exists(uri!), uri + ": native sprite missing");
-        var sprite = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSprite;
+        var sprite = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.Reuse) as PalSprite;
         Require(sprite != null && sprite.SpriteId == spriteId, uri + ": expected PalSprite with matching SpriteId");
         var sceneSprite = ValidateAndConvertSprite(sprite);
         palSprites[spriteId] = sprite;
