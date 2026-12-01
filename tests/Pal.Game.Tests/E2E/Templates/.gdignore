@@ -1,0 +1,1 @@
+# Isolate E2E JSON save templates from Godot resource import and .uid generation.

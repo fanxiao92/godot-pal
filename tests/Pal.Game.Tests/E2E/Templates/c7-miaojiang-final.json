@@ -1,0 +1,162 @@
+{
+  "formatVersion": 2,
+  "saveSlot": 1,
+  "savedTimes": 7,
+  "contentIdentity": "__ACTIVE_MANIFEST_SHA256__",
+  "roles": [
+    {
+      "roleId": 0,
+      "level": 56,
+      "hp": 1680,
+      "maxHp": 1680,
+      "mp": 840,
+      "maxMp": 840,
+      "primaryExperience": { "value": 46500, "level": 56, "count": 0 },
+      "hiddenExperience": {
+        "attack": { "value": 480, "level": 8, "count": 0 },
+        "defense": { "value": 420, "level": 7, "count": 0 },
+        "dexterity": { "value": 460, "level": 8, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [356, 360, 368, 374],
+      "coveredByRoleId": 0,
+      "attack": 540,
+      "magicPower": 420,
+      "defense": 410,
+      "dexterity": 445,
+      "fleeRate": 280
+    },
+    {
+      "roleId": 1,
+      "level": 56,
+      "hp": 1460,
+      "maxHp": 1460,
+      "mp": 1180,
+      "maxMp": 1180,
+      "primaryExperience": { "value": 45800, "level": 56, "count": 0 },
+      "hiddenExperience": {
+        "magic": { "value": 510, "level": 8, "count": 0 },
+        "magicPower": { "value": 520, "level": 8, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [364, 372, 378, 382],
+      "coveredByRoleId": 0,
+      "attack": 360,
+      "magicPower": 640,
+      "defense": 355,
+      "dexterity": 400,
+      "fleeRate": 250
+    },
+    {
+      "roleId": 2,
+      "level": 50,
+      "hp": 1520,
+      "maxHp": 1520,
+      "mp": 720,
+      "maxMp": 720,
+      "primaryExperience": { "value": 38000, "level": 50, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [],
+      "coveredByRoleId": 0,
+      "attack": 510,
+      "magicPower": 380,
+      "defense": 385,
+      "dexterity": 430,
+      "fleeRate": 265
+    },
+    {
+      "roleId": 3,
+      "level": 56,
+      "hp": 1580,
+      "maxHp": 1580,
+      "mp": 1060,
+      "maxMp": 1060,
+      "primaryExperience": { "value": 45400, "level": 56, "count": 0 },
+      "hiddenExperience": {
+        "health": { "value": 440, "level": 7, "count": 0 },
+        "magicPower": { "value": 490, "level": 8, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [376, 380, 384, 388],
+      "coveredByRoleId": 0,
+      "attack": 420,
+      "magicPower": 590,
+      "defense": 380,
+      "dexterity": 435,
+      "fleeRate": 290
+    },
+    {
+      "roleId": 4,
+      "level": 56,
+      "hp": 1490,
+      "maxHp": 1490,
+      "mp": 980,
+      "maxMp": 980,
+      "primaryExperience": { "value": 45200, "level": 56, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [380, 384],
+      "coveredByRoleId": 0,
+      "attack": 460,
+      "magicPower": 530,
+      "defense": 365,
+      "dexterity": 495,
+      "fleeRate": 320
+    },
+    {
+      "roleId": 5,
+      "level": 50,
+      "hp": 1420,
+      "maxHp": 1420,
+      "mp": 680,
+      "maxMp": 680,
+      "primaryExperience": { "value": 37500, "level": 50, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [],
+      "coveredByRoleId": 0,
+      "attack": 450,
+      "magicPower": 360,
+      "defense": 350,
+      "dexterity": 410,
+      "fleeRate": 255
+    }
+  ],
+  "partyRoleIds": [0, 1, 3],
+  "inventory": [
+    { "itemId": 65, "amount": 20, "amountInUse": 0 },
+    { "itemId": 66, "amount": 15, "amountInUse": 0 },
+    { "itemId": 70, "amount": 10, "amountInUse": 0 }
+  ],
+  "cash": 80000,
+  "world": {
+    "sceneId": 260,
+    "leader": {
+      "x": 1152,
+      "y": 832,
+      "direction": 2,
+      "layer": 0,
+      "stepPhase": 0
+    },
+    "objects": [],
+    "sceneScripts": [],
+    "objectScripts": [],
+    "battlefield": 24,
+    "battleMusic": 25,
+    "collectValue": 180,
+    "screenWave": 0,
+    "chaseRange": 1,
+    "chaseSpeedChangeCycles": 0,
+    "nightPalette": false,
+    "followers": [],
+    "trail": [
+      { "x": 1152, "y": 832, "direction": 2 },
+      { "x": 1168, "y": 824, "direction": 2 },
+      { "x": 1184, "y": 816, "direction": 2 },
+      { "x": 1200, "y": 808, "direction": 2 },
+      { "x": 1216, "y": 800, "direction": 2 }
+    ],
+    "music": { "musicId": 44, "mode": 0 }
+  }
+}

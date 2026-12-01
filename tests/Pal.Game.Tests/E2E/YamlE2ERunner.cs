@@ -11,6 +11,7 @@ using GdUnit4;
 using Pal.Core.Battle;
 using Pal.Core.Cutscene;
 using Pal.Core.Dialogue;
+using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
 using Pal.Game.Resources;
@@ -32,6 +33,10 @@ public sealed class ScenarioRunResult
 
 public static class YamlE2ERunner
 {
+    /// <summary>Placeholder token replaced by live <see cref="Main.SaveContentIdentity"/> (or an
+    /// explicit negative-test override) when hydrating sparse <see cref="PlayerSaveV2"/> templates.</summary>
+    public const string ActiveManifestSha256Placeholder = "__ACTIVE_MANIFEST_SHA256__";
+
     public static async Task<ScenarioRunResult> RunAsync(
         YamlScenarioDocument doc,
         int phaseIndex,
@@ -327,6 +332,20 @@ public static class YamlE2ERunner
                             Path.Combine(probeDir, dumpName + ".json"),
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                             new UTF8Encoding(false));
+                        break;
+                    }
+                    case "seed_save":
+                    {
+                        if (string.IsNullOrWhiteSpace(step.Template))
+                            throw new InvalidDataException("seed_save requires a non-empty 'template' path.");
+                        SeedSaveFromTemplate(
+                            main,
+                            step.Template,
+                            step.Slot,
+                            step.SaveNamespace ?? session.SaveNamespace,
+                            step.ContentIdentity);
+                        result.Assertions.Add($"[seed_save] template={step.Template} slot={step.Slot} identityOverride={!string.IsNullOrWhiteSpace(step.ContentIdentity)}");
+                        await AwaitFrame();
                         break;
                     }
                     case "capture":
@@ -660,6 +679,86 @@ public static class YamlE2ERunner
         {
             RenderingServer.FramePostDraw -= OnPostDraw;
         }
+    }
+
+    public static string ResolveTemplatePath(string templatePath)
+    {
+        if (string.IsNullOrWhiteSpace(templatePath))
+            throw new ArgumentException("Template path cannot be empty.", nameof(templatePath));
+
+        if (templatePath.StartsWith("res://", StringComparison.Ordinal))
+            return Path.GetFullPath(ProjectSettings.GlobalizePath(templatePath));
+
+        if (Path.IsPathRooted(templatePath))
+            return Path.GetFullPath(templatePath);
+
+        string e2eRoot = Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E");
+        string candidate = Path.GetFullPath(Path.Combine(e2eRoot, templatePath));
+        if (File.Exists(candidate))
+            return candidate;
+
+        string resCandidate = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), templatePath));
+        if (File.Exists(resCandidate))
+            return resCandidate;
+
+        return candidate;
+    }
+
+    public static byte[] HydrateSaveTemplateBytes(string templatePath, string contentIdentity, int slot = 1)
+    {
+        if (string.IsNullOrWhiteSpace(contentIdentity))
+            throw new InvalidDataException("seed_save requires a non-empty contentIdentity.");
+
+        string resolvedPath = ResolveTemplatePath(templatePath);
+        if (!File.Exists(resolvedPath))
+            throw new FileNotFoundException($"seed_save template not found: '{templatePath}' (resolved: '{resolvedPath}').", resolvedPath);
+
+        string rawJson = File.ReadAllText(resolvedPath, Encoding.UTF8);
+        string hydratedJson = rawJson.Replace(ActiveManifestSha256Placeholder, contentIdentity, StringComparison.Ordinal);
+        byte[] hydratedBytes = Encoding.UTF8.GetBytes(hydratedJson);
+
+        // Strictly validate against PlayerSaveContract + PlayerSaveJson before publishing.
+        PlayerSaveV2 decoded = PlayerSaveJson.Decode(hydratedBytes, contentIdentity);
+        PlayerSaveV2 saveForSlot = decoded.SaveSlot == slot
+            ? decoded
+            : new PlayerSaveV2(
+                decoded.FormatVersion,
+                slot,
+                decoded.SavedTimes,
+                decoded.ContentIdentity,
+                decoded.Roles,
+                decoded.PartyRoleIds,
+                decoded.Inventory,
+                decoded.Cash,
+                decoded.World);
+
+        return PlayerSaveJson.EncodeToUtf8(saveForSlot);
+    }
+
+    public static PlayerSaveWriteResult SeedSaveFromTemplate(
+        Main main,
+        string templatePath,
+        int slot = 1,
+        string? saveNamespace = null,
+        string? contentIdentityOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(main);
+        string targetIdentity = !string.IsNullOrWhiteSpace(contentIdentityOverride)
+            ? contentIdentityOverride
+            : (main.SaveContentIdentity
+                ?? throw new InvalidOperationException("seed_save requires an active SaveContentIdentity on Main (or an explicit contentIdentity override)."));
+
+        string effectiveNamespace = !string.IsNullOrWhiteSpace(saveNamespace)
+            ? saveNamespace
+            : (main.SaveStorage?.Root ?? PlayerSaveStorage.DefaultRoot);
+
+        byte[] encodedBytes = HydrateSaveTemplateBytes(templatePath, targetIdentity, slot);
+        var storage = new PlayerSaveStorage(effectiveNamespace);
+        PlayerSaveWriteResult writeResult = storage.WriteSlot(slot, encodedBytes);
+        if (!writeResult.Published)
+            throw new IOException($"seed_save failed to write slot {slot} in '{effectiveNamespace}': {writeResult.Reason ?? "unknown"}.");
+
+        return writeResult;
     }
 
     public static string[] ResolveSessionArgs(
