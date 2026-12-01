@@ -10,9 +10,9 @@ namespace Pal.Game.Resources;
 [GlobalClass]
 public partial class PalCampaignData : Resource
 {
-    [Export] public int FormatVersion { get; set; } = 1;
-    [Export] public string Profile { get; set; } = "faithful-campaign";
-    [Export] public string ObjectVariant { get; set; } = "win95";
+    [Export] public int FormatVersion { get; set; }
+    [Export] public string Profile { get; set; } = "";
+    [Export] public string ObjectVariant { get; set; } = "";
     [Export] public string SourceSha256 { get; set; } = "";
     [Export] public string[] SourceFiles { get; set; } = System.Array.Empty<string>();
     [Export] public string[] SourceHashes { get; set; } = System.Array.Empty<string>();

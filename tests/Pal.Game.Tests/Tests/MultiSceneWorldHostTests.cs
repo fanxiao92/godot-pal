@@ -399,7 +399,8 @@ public class MultiSceneWorldHostTests
 
             // Trigger Object 1 to mutate all four domains back to baseline/alternate values.
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Dynamic!.Trigger is null
+            await host.Wait(() => host.Main.Dynamic!.Phase == DynamicEventPhase.Exploring
+                && host.Main.Dynamic.Trigger is null
                 && host.Main.Dynamic.World.PartyOffsetX == 160
                 && host.Main.Dynamic.World.Audio.MusicId == 2
                 && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
