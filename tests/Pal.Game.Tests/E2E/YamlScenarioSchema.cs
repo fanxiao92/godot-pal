@@ -9,6 +9,8 @@ public sealed class YamlScenarioDocument
     public string Name { get; set; } = "";
     public string Version { get; set; } = "1";
     public string Description { get; set; } = "";
+    /// <summary>Optional asset prepare scope requirement (e.g. "default" or "full").</summary>
+    public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
     public double TolerancePercent { get; set; } = 1.0;
 
@@ -103,10 +105,13 @@ public sealed class YamlScenarioStep
 {
     /// <summary>
     /// Supported actions: wait, key_tap, key_hold, advance_dialogue,
-    /// battle_attack_rounds, assert, capture, probe_dump,
+    /// battle_attack_rounds, assert, capture, probe_dump, seed_save,
     /// set_wave, set_shake, set_night_palette, apply_color_fade,
     /// backup_screen, restore_screen, set_fade_step,
-    /// audio_play_bgm, audio_play_sfx, audio_stop_bgm.
+    /// audio_play_bgm, audio_play_sfx, audio_stop_bgm,
+    /// play_rng, rng_dialog_backup, rng_restore_and_clear,
+    /// trigger_ending, advance_ending,
+    /// battle_demo_spell, battle_demo_0x0092, battle_clear_spell.
     /// </summary>
     public string Action { get; set; } = "";
     public string? Name { get; set; }
@@ -148,4 +153,9 @@ public sealed class YamlScenarioStep
     public string? FireEffectUri { get; set; }
     public string? SummonSpriteUri { get; set; }
     public string? EffectSpriteUri { get; set; }
+    // M10-B1 (#342) seed_save step parameters:
+    public string? Template { get; set; }
+    public int Slot { get; set; } = 1;
+    public string? ContentIdentity { get; set; }
+    public string? SaveNamespace { get; set; }
 }

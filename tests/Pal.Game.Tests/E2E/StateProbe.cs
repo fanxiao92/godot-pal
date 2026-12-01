@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Godot;
 using Pal.Core;
 
 namespace Pal.Game.Tests.E2E;
@@ -114,6 +115,12 @@ public sealed class ProbeSnapshot
     public bool BattleHasPreMagicSprite { get; init; }
     public string? BattleCastSegmentPhase { get; init; }
     public int BattleDispatchedSfxCount { get; init; }
+    // M10-B1 (#342) performance/memory/lifecycle probes (for B6 soak tests):
+    public long PerfStaticMemoryBytes { get; init; }
+    public long PerfOrphanNodeCount { get; init; }
+    public long PerfNodeCount { get; init; }
+    public long PerfVideoMemBytes { get; init; }
+    public long PerfGcHeapBytes { get; init; }
     public Dictionary<int, WorldObjectProbe>? WorldObjects { get; init; }
 
     public sealed record WorldObjectProbe(int State, int X, int Y);
@@ -256,6 +263,11 @@ public sealed class ProbeSnapshot
             BattleHasPreMagicSprite = battleDraw?.SortedSprites.Any(s => s.Kind == Battle.StoryBattleSpriteKind.PreMagic) ?? false,
             BattleCastSegmentPhase = battleDraw?.ActiveCastSegment?.Phase.ToString(),
             BattleDispatchedSfxCount = battleDraw?.DispatchedSfxIds.Count ?? 0,
+            PerfStaticMemoryBytes = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.MemoryStatic))),
+            PerfOrphanNodeCount = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount))),
+            PerfNodeCount = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.ObjectNodeCount))),
+            PerfVideoMemBytes = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.RenderVideoMemUsed))),
+            PerfGcHeapBytes = GC.GetTotalMemory(false),
             WorldObjects = main.Dynamic?.World?.AllObjects
                 .ToDictionary(o => o.Id, o => new WorldObjectProbe(o.State, o.X, o.Y))
         };
@@ -385,6 +397,11 @@ public sealed class ProbeSnapshot
             "battle.hasPreMagicSprite" => BattleHasPreMagicSprite,
             "battle.castSegmentPhase" => BattleCastSegmentPhase,
             "battle.dispatchedSfxCount" => BattleDispatchedSfxCount,
+            "perf.staticMemoryBytes" => PerfStaticMemoryBytes,
+            "perf.orphanNodeCount" => PerfOrphanNodeCount,
+            "perf.nodeCount" => PerfNodeCount,
+            "perf.videoMemBytes" => PerfVideoMemBytes,
+            "perf.gcHeapBytes" => PerfGcHeapBytes,
             _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
         };
     }
@@ -444,16 +461,18 @@ public sealed class ProbeSnapshot
                 _ => throw new ArgumentException($"Operator '{op}' is not valid for bool in '{expression}'.")
             };
         }
-        else if (actual is int i && int.TryParse(rawExpected, NumberStyles.Integer, CultureInfo.InvariantCulture, out int expInt))
+        else if ((actual is int || actual is long)
+            && long.TryParse(rawExpected, NumberStyles.Integer, CultureInfo.InvariantCulture, out long expLong))
         {
+            long actualLong = Convert.ToInt64(actual, CultureInfo.InvariantCulture);
             result = op switch
             {
-                "==" => i == expInt,
-                "!=" => i != expInt,
-                ">=" => i >= expInt,
-                "<=" => i <= expInt,
-                ">" => i > expInt,
-                "<" => i < expInt,
+                "==" => actualLong == expLong,
+                "!=" => actualLong != expLong,
+                ">=" => actualLong >= expLong,
+                "<=" => actualLong <= expLong,
+                ">" => actualLong > expLong,
+                "<" => actualLong < expLong,
                 _ => false
             };
         }
