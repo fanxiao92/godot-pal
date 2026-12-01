@@ -40,6 +40,7 @@ public partial class Main
     private CashLiveState? worldCash;
     private ExplorationSaveGate? worldSaveGate;
     private DialogueLanguagePackage? worldDialogueLanguage;
+    private PalDialogueDisplay? worldDialogueDisplay;
     private Color[]? worldPalette;
     private int worldAppliedPaletteId;
     private bool worldAppliedNightPalette;
@@ -94,6 +95,10 @@ public partial class Main
     public int WorldSceneSwitches { get; private set; }
     /// <summary>Total committed 0x0099 hot map reloads in this host.</summary>
     public int WorldMapReloads { get; private set; }
+    /// <summary>Total ActivePaletteChanged callbacks handled from the world PalDialogueDisplay.</summary>
+    public int WorldDialoguePaletteChangedCount { get; private set; }
+    /// <summary>Total BackgroundRestoreRequested callbacks handled from the world PalDialogueDisplay.</summary>
+    public int WorldDialogueBackgroundRestoreCount { get; private set; }
     /// <summary>Last rendered StaticScenePlan (includes multi-party members and followers).</summary>
     public StaticScenePlan? WorldRenderPlan { get; private set; }
     /// <summary>Currently parked 0x000A confirm dialog request, if any.</summary>
@@ -198,6 +203,8 @@ public partial class Main
             WorldRenderPlan = initialPlan;
             WorldSceneSwitches = 0;
             WorldMapReloads = 0;
+            WorldDialoguePaletteChangedCount = 0;
+            WorldDialogueBackgroundRestoreCount = 0;
             WorldLoadFailureTerminal = false;
             WorldLoadFailure = null;
 
@@ -215,6 +222,7 @@ public partial class Main
         }
         catch
         {
+            UnbindWorldDialogueDisplay();
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
             ReleaseAudioHost();
@@ -224,8 +232,6 @@ public partial class Main
             worldEquipmentObjects = null;
             if (display is not null && GodotObject.IsInstanceValid(display))
             {
-                display.Failed -= DisplayFailed;
-                display.UpdateCompleted -= DynamicDisplayUpdated;
                 display.GetParent()?.RemoveChild(display);
                 display.Free();
             }
@@ -313,25 +319,49 @@ public partial class Main
         dynamicBoundDisplay = Guid.Empty;
 
         var dlgDisplay = new PalDialogueDisplay();
-        dlgDisplay.Failed += DisplayFailed;
-        dlgDisplay.ActivePaletteChanged += colors =>
-        {
-            if (Failure is not null || exited || worldActiveScene is null) return;
-            worldPalette = colors.ToArray();
-            dynamicPalette = worldPalette;
-            worldCompositor?.Palette.SetPalette(worldPalette);
-        };
-        dlgDisplay.BackgroundRestoreRequested += () =>
-        {
-            if (Failure is not null || exited) return;
-            if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
-                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
-            else
-                RenderWorldScene();
-        };
-        dlgDisplay.UpdateCompleted += DynamicDisplayUpdated;
+        BindWorldDialogueDisplay(dlgDisplay);
         display = dlgDisplay;
         return langRes.ToCorePackage();
+    }
+
+    private void BindWorldDialogueDisplay(PalDialogueDisplay display)
+    {
+        UnbindWorldDialogueDisplay();
+        worldDialogueDisplay = display;
+        display.Failed += DisplayFailed;
+        display.ActivePaletteChanged += OnWorldDialoguePaletteChanged;
+        display.BackgroundRestoreRequested += OnWorldDialogueBackgroundRestoreRequested;
+        display.UpdateCompleted += DynamicDisplayUpdated;
+    }
+
+    private void UnbindWorldDialogueDisplay()
+    {
+        if (worldDialogueDisplay is null) return;
+        var display = worldDialogueDisplay;
+        worldDialogueDisplay = null;
+        display.Failed -= DisplayFailed;
+        display.ActivePaletteChanged -= OnWorldDialoguePaletteChanged;
+        display.BackgroundRestoreRequested -= OnWorldDialogueBackgroundRestoreRequested;
+        display.UpdateCompleted -= DynamicDisplayUpdated;
+    }
+
+    private void OnWorldDialoguePaletteChanged(Color[] colors)
+    {
+        if (Failure is not null || exited || worldActiveScene is null) return;
+        WorldDialoguePaletteChangedCount++;
+        worldPalette = colors.ToArray();
+        dynamicPalette = worldPalette;
+        worldCompositor?.Palette.SetPalette(worldPalette);
+    }
+
+    private void OnWorldDialogueBackgroundRestoreRequested()
+    {
+        if (Failure is not null || exited) return;
+        WorldDialogueBackgroundRestoreCount++;
+        if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
+            worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+        else
+            RenderWorldScene();
     }
 
     private bool HandleWorldInput(InputEventKey key)
@@ -1686,6 +1716,7 @@ public partial class Main
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;
             worldRendererSubscribed = false;
         }
+        UnbindWorldDialogueDisplay();
         FreeWorldMenuView();
         FreeWorldConfirmDialogView();
         ClearWorldMenuScript();
