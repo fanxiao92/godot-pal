@@ -23,6 +23,7 @@ internal sealed class WorldImportBundle : IDisposable
     internal readonly SortedDictionary<string, Image> Images = new(StringComparer.Ordinal);
     private readonly HashSet<string> artifacts = new(StringComparer.Ordinal);
     private readonly HashSet<string> dependencies = new(StringComparer.Ordinal);
+    internal const int MaximumArtifactCount = 1_048_576;
     private static readonly string[] ArchiveNames = { "data.mkf", "gop.mkf", "map.mkf", "mgo.mkf", "pat.mkf", "sss.mkf" };
 
     internal WorldImportBundle(string root) { Root = root; }
@@ -73,7 +74,7 @@ internal sealed class WorldImportBundle : IDisposable
         Require(Text(Manifest, "command") == "extract-world", "manifest command must be extract-world");
 
         var entries = Manifest.GetProperty("artifacts").EnumerateArray().ToArray();
-        Require(entries.Length is > 0 and <= 131072, "manifest artifact count is invalid");
+        Require(entries.Length is > 0 and <= MaximumArtifactCount, $"manifest artifact count is invalid ({entries.Length}; max {MaximumArtifactCount})");
         var paths = entries.Select(e => Text(e, "path")).ToArray();
         Require(paths.SequenceEqual(paths.Order(StringComparer.Ordinal)) && paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Length,
             "manifest artifacts must be unique and ordinal sorted");

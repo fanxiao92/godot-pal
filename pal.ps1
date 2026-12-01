@@ -63,9 +63,9 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio|cutscenes
-  --mode <name>          assets prepare (fire-effects): fire|effect|summon (default fire)
-  --scope <name>         assets prepare/status: default (E2E scenes + T3 audio subset, prepare:v3) or full (all scenes + all audio, prepare:v3-full)
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
+  --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
+  --scope <name>         assets prepare/status, test e2e: default (E2E scenes + T3 subset, prepare:v3) or full (all campaign domains, prepare:v3-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -520,6 +520,7 @@ function Invoke-E2ETarget {
         [switch]$UpdateGolden,
         [string]$ScenarioOpt,
         [string]$GodotPathOpt,
+        [string]$ScopeOpt = 'default',
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -527,7 +528,7 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
-    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt
+    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     $scenarioFiles = Resolve-E2EScenarioFiles -RepositoryRoot $script:RepoRoot -ScenarioOpt $ScenarioOpt
     $commitSha = Get-CurrentCommitSha -Root $script:RepoRoot
@@ -556,6 +557,8 @@ function Invoke-E2ETarget {
                 PAL_E2E_COMMIT_SHA        = $env:PAL_E2E_COMMIT_SHA
                 PAL_E2E_AUDIO_MANIFEST    = $env:PAL_E2E_AUDIO_MANIFEST
                 PAL_E2E_CUTSCENE_MANIFEST = $env:PAL_E2E_CUTSCENE_MANIFEST
+                PAL_E2E_CAMPAIGN_DATA     = $env:PAL_E2E_CAMPAIGN_DATA
+                PAL_E2E_SCOPE             = $env:PAL_E2E_SCOPE
             }
             $stepFailed = $false
             try {
@@ -567,6 +570,8 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_COMMIT_SHA = $commitSha
                 $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
                 $env:PAL_E2E_CUTSCENE_MANIFEST = $cacheInfo.CutsceneManifestUri
+                $env:PAL_E2E_CAMPAIGN_DATA = $cacheInfo.CampaignDataUri
+                $env:PAL_E2E_SCOPE = $cacheInfo.Scope
 
                 Invoke-DotnetTestStep -Name $stepName `
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
@@ -644,6 +649,7 @@ function Invoke-E2ETarget {
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $State.E2E = [ordered]@{
         cacheKey     = $cacheInfo.CacheKey
+        scope        = $cacheInfo.Scope
         updateGolden = [bool]$UpdateGolden
         contactSheet = $contactSheetRel
         checksums    = 'checksums.json'
@@ -851,9 +857,10 @@ try {
                 }
                 'e2e' {
                     $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
-                        -ScenarioOpt $scenarioOpt -GodotPathOpt $godotOpt `
+                        -ScenarioOpt $scenarioOpt -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }
                 { $_ -in @('full', 'all') } {
@@ -978,6 +985,7 @@ try {
                         'battle-context' = 'scripts/Prepare-BattleContext.ps1'
                         'fire-effects'   = 'scripts/Prepare-FireEffects.ps1'
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
+                        'campaign-data'  = 'scripts/Prepare-CampaignData.ps1'
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
                         'audio'          = 'scripts/Prepare-Audio.ps1'
@@ -998,9 +1006,9 @@ try {
                             throw "Option '--mode' is only supported for assets prepare --kind fire-effects."
                         }
                         $modeOpt = ([string]$parsed.Flags['mode']).Trim().ToLowerInvariant()
-                        if ($modeOpt -notin @('fire', 'effect', 'summon')) {
+                        if ($modeOpt -notin @('fire', 'effect', 'summon', 'abc', 'f')) {
                             $state.Status = 'error'
-                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon>."
+                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon|abc|f>."
                         }
                         $prepArgs += @('-Mode', $modeOpt)
                     }

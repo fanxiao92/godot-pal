@@ -357,9 +357,53 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
     }
 }
 
+if ((args.Length == 5 || args.Length == 7) && args[0] == "audit-campaign-closure")
+{
+    var options = new Dictionary<string, string>(StringComparer.Ordinal);
+    bool valid = true;
+    for (int i = 1; i < args.Length; i += 2)
+    {
+        if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1])
+            || args[i + 1].StartsWith("--", StringComparison.Ordinal)
+            || !options.TryAdd(args[i], args[i + 1]))
+        {
+            valid = false;
+            break;
+        }
+    }
+    if (valid
+        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output")
+        && options.TryGetValue("--raw", out var rawDir)
+        && options.TryGetValue("--prepared", out var preparedDir))
+    {
+        try
+        {
+            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir);
+            if (options.TryGetValue("--output", out var outputFile))
+            {
+                CampaignClosureAuditor.WriteReportJson(report, outputFile);
+                Console.Write(CampaignClosureAuditor.FormatSummary(report));
+            }
+            else
+            {
+                Console.WriteLine(CampaignClosureAuditor.ToJson(report).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                Console.Error.Write(CampaignClosureAuditor.FormatSummary(report));
+            }
+            return report.Passed ? 0 : 1;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException)
+        {
+            Console.Error.WriteLine(exception is InvalidDataException or JsonException
+                ? $"Campaign closure audit failed: {exception.Message}"
+                : $"Campaign closure audit failed: unable to read input or write output ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+}
+
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "audit-campaign-closure" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -384,6 +428,7 @@ Console.WriteLine("""
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
+           pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--output <report.json>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.
       inspect Read-only MKF inspection; reports structure and compression hints as JSON.

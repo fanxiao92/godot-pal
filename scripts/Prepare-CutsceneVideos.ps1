@@ -41,10 +41,18 @@ if (-not $ffmpeg) {
     exit 0
 }
 
+$searchDirs = @($AviInputPath)
+$aviSubdir = Get-ChildItem -LiteralPath $AviInputPath -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'avi' } | Select-Object -First 1
+if ($aviSubdir) { $searchDirs += $aviSubdir.FullName }
+
 $aviNames = @('1.avi', '2.avi', '3.avi', '4.avi', '5.avi', '6.avi')
 $found = @()
 foreach ($name in $aviNames) {
-    $match = Get-ChildItem -LiteralPath $AviInputPath -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq $name } | Select-Object -First 1
+    $match = $null
+    foreach ($dir in $searchDirs) {
+        $match = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq $name } | Select-Object -First 1
+        if ($match) { break }
+    }
     if ($match) { $found += @{ Avi = $match.FullName; Ogv = ($name -replace '\.avi$', '.ogv') } }
 }
 
