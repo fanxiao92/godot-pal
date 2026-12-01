@@ -130,6 +130,10 @@ public partial class Main
             restoreContent.PoisonLevels);
         var random = new GodotBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
+        var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
+        desktopSettingsStorage = settingsStorage;
+        desktopSettings = settingsStorage.Load(DesktopSettings.Default);
+        SelectedLanguage = selected.Language;
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         ActiveSceneScope? scope = null;
         PalOffscreenCompositor? compositor = null;
@@ -186,6 +190,7 @@ public partial class Main
             SelectedLanguage = selected.Language;
             dynamicSession = session;
             menu = worldMenu;
+            lastAppliedMenuSettingsRevision = 0;
             worldConfirmDialogView = confirmView;
             mapScene = scope.MapScene;
             Display = display;
@@ -253,6 +258,9 @@ public partial class Main
             mapScene = null;
             storySaveStorage = null;
             SaveContentIdentity = null;
+            desktopSettingsStorage = null;
+            desktopSettings = DesktopSettings.Default;
+            lastAppliedMenuSettingsRevision = 0;
             throw;
         }
     }
@@ -937,6 +945,7 @@ public partial class Main
             {
                 FreeWorldMenuView();
                 menu = BuildWorldMenu(world.PartyRoles, roleLiveState, worldEquipment, worldPoisons, worldInventory);
+                lastAppliedMenuSettingsRevision = 0;
             }
             visualChanged = true;
         }
@@ -1150,6 +1159,31 @@ public partial class Main
                 {
                     foreach (ExplorationMenuKey key in pendingMenuKeys)
                         menu.Press(key);
+
+                    if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
+                    {
+                        lastAppliedMenuSettingsRevision = menu.SystemSettingsRevision;
+                        DesktopSettings updated = ApplyMenuAudioSettings(desktopSettings, menu.SystemAudioSettings);
+                        DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
+                        if (write.Published)
+                            GD.Print($"PAL_DESKTOP_SETTINGS_SAVED:master={updated.MasterVolumePercent};bgm={updated.BgmVolumePercent};sfx={updated.SfxVolumePercent};musicMuted={updated.MusicMuted};soundMuted={updated.SoundMuted}");
+                        else
+                            GD.Print($"PAL_DESKTOP_SETTINGS_SAVE_FAILED:reason={write.Reason}");
+                    }
+
+                    if (menu.PendingReturnToTitle)
+                    {
+                        menu.AcknowledgeReturnToTitle();
+                        ReturnWorldToTitleMenu();
+                        return;
+                    }
+
+                    if (menu.PendingQuitGame)
+                    {
+                        menu.AcknowledgeQuitGame();
+                        GD.Print("PAL_QUIT_REQUESTED:source=system-menu");
+                        QuitRequested?.Invoke();
+                    }
 
                     if (menu.Mode == ExplorationMenuMode.ItemScript)
                         AdvanceWorldItemUse();
@@ -1531,6 +1565,7 @@ public partial class Main
         dynamicSession = newSession;
         audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
+        lastAppliedMenuSettingsRevision = 0;
         FreeWorldMenuView();
         ClearWorldMenuScript();
         WorldRenderPlan = restoredPlan;
@@ -1581,7 +1616,9 @@ public partial class Main
                 fallbackGrowth[roleId] = new ClassicBattleGrowthData(fallbackLevelTable, []);
                 fallbackMembers.Add(new ExplorationMenuMember(roleId, nameWord, true, r.Attack, r.MagicPower, r.Defense, r.Dexterity, r.FleeRate));
             }
-            return new ExplorationMenuSession(fallbackEntries, fallbackMembers, roles, equipment, fallbackGrowth, fallbackWords, poisons);
+            return new ExplorationMenuSession(fallbackEntries, fallbackMembers, roles, equipment, fallbackGrowth, fallbackWords, poisons,
+                systemSettings: ToMenuAudioSettings(desktopSettings),
+                systemLabels: ResolveWorldSystemMenuLabels());
         }
 
         var content = worldCampaign.BattleContent;
@@ -1632,8 +1669,15 @@ public partial class Main
             equipmentObjects: worldEquipMenu is { Count: > 0 } ? worldEquipmentObjects : null,
             inventory: effectiveInventory,
             useMenu: content.UseMenu.Count > 0 ? content.UseMenu : null,
-            magicMenu: content.MagicMenu.Count > 0 ? content.MagicMenu : null);
+            magicMenu: content.MagicMenu.Count > 0 ? content.MagicMenu : null,
+            systemSettings: ToMenuAudioSettings(desktopSettings),
+            systemLabels: ResolveWorldSystemMenuLabels());
     }
+
+    private ExplorationSystemMenuLabels ResolveWorldSystemMenuLabels() =>
+        string.Equals(SelectedLanguage, "en", StringComparison.OrdinalIgnoreCase)
+            ? ExplorationSystemMenuLabels.English
+            : ExplorationSystemMenuLabels.Chinese;
 
     private void ReleaseWorld()
     {
@@ -1683,6 +1727,9 @@ public partial class Main
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
         pendingDismissWorldLoadFailure = false;
+        desktopSettingsStorage = null;
+        desktopSettings = DesktopSettings.Default;
+        lastAppliedMenuSettingsRevision = 0;
         WorldRenderPlan = null;
     }
 }

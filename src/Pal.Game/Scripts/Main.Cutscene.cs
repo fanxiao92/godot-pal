@@ -312,7 +312,7 @@ public partial class Main
                 world, candidateScope.Rules, manifest, language, worldRandom, cash, inventory, equipment, poisons);
             initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
-            newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
+            newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
         }
         catch
         {
@@ -360,6 +360,8 @@ public partial class Main
         dynamicSession = newSession;
         audioHost?.Bind(world.Audio, audioHost.Manifest);
         menu = newMenu;
+        lastAppliedMenuSettingsRevision = 0;
+        FreeWorldMenuView();
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
@@ -500,25 +502,46 @@ public partial class Main
         if (worldTitleMenuEnabled && worldTitleMenu is not null)
         {
             // Normal play: return cleanly to Title Main Menu
-            RebuildWorldToNewGameBaseline();
-            worldTitleMenu = new PalTitleMenuController(
-                worldCutscenePlayer,
-                worldCompositor!,
-                dynamicSession!.World.Audio,
-                slot =>
-                {
-                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                });
-            worldTitleMenu.EnterMainMenu();
-            SyncWorldTitleMenuOverlay();
-            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            TransitionWorldToTitleMenu();
         }
         else
         {
             // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
             WorldEndingStopped = true;
         }
+    }
+
+    private void ReturnWorldToTitleMenu()
+    {
+        ReturnToTitleRequested?.Invoke();
+        if (worldTitleMenuEnabled && worldTitleMenu is not null)
+        {
+            TransitionWorldToTitleMenu();
+            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=title-menu");
+        }
+        else
+        {
+            RebuildWorldToNewGameBaseline();
+            RenderWorldScene(clearRestoreOverlay: true);
+            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=baseline-reset");
+        }
+    }
+
+    private void TransitionWorldToTitleMenu()
+    {
+        RebuildWorldToNewGameBaseline();
+        worldTitleMenu = new PalTitleMenuController(
+            worldCutscenePlayer!,
+            worldCompositor!,
+            dynamicSession!.World.Audio,
+            slot =>
+            {
+                try { return storySaveStorage?.ReadSlot(slot) is not null; }
+                catch (InvalidDataException) { return false; }
+            });
+        worldTitleMenu.EnterMainMenu();
+        SyncWorldTitleMenuOverlay();
+        worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
     }
 
     private bool ProcessWorldEndingIfActive()

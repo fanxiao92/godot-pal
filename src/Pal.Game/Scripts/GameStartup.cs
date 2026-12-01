@@ -21,6 +21,7 @@ public partial class GameStartup : Main
     public override void _Ready()
     {
         Failed += ExitOnFailure;
+        QuitRequested += ExitOnQuitRequested;
         GetWindow().MinSize = new Vector2I(320, 200);
         if (argumentError is not null)
         {
@@ -28,6 +29,13 @@ public partial class GameStartup : Main
             return;
         }
         base._Ready();
+    }
+
+    private void ExitOnQuitRequested()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GetTree().Quit(0);
     }
 
     private void ExitOnFailure(string message)
@@ -46,6 +54,7 @@ public partial class GameStartup : Main
     public override void _ExitTree()
     {
         Failed -= ExitOnFailure;
+        QuitRequested -= ExitOnQuitRequested;
         base._ExitTree();
     }
 }
