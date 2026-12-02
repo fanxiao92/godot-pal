@@ -203,9 +203,7 @@ internal static class GameProjectMount
         if (relativeDir.Equals("bin", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals("obj", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals(".godot", StringComparison.OrdinalIgnoreCase)
-            || relativeDir.Equals("gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase)
-            || relativeDir.Equals("Assets/RuntimeTests", StringComparison.OrdinalIgnoreCase)
-            || relativeDir.Equals("Assets/PrepareTests", StringComparison.OrdinalIgnoreCase))
+            || relativeDir.Equals("gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
