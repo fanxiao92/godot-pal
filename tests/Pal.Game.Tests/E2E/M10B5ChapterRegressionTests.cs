@@ -74,7 +74,7 @@ public class M10B5ChapterRegressionTests
     [TestCase(Timeout = 300000)]
     public async Task M10_B5_all_eight_chapters_C1_through_C8_load_and_advance_on_real_full_assets()
     {
-        GameProjectMount.EnsureMounted();
+        GameProjectMount.EnsureMounted(includeRealAssets: true);
         string runId = Guid.NewGuid().ToString("N");
         string saveNs = "user://m10-b5-chapters-" + runId;
         string settingsPath = "user://m10-b5-settings-" + runId + ".json";
