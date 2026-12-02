@@ -41,12 +41,8 @@ public sealed class ItemBitmapsPrepareProcessTests : IDisposable
         var result = await Editor("--ball-input", Input, "--ball-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "2", result.Text);
-        Assert.Equal(new[] { "Sprites", "Textures" }, TopLevel(output));
-        Assert.Equal(new[]
-        {
-            "Sprites/37.tres", "Sprites/41.tres",
-            "Textures/37/0.tres", "Textures/41/0.tres",
-        }, Files(output));
+        Assert.Equal(new[] { "Sprites" }, TopLevel(output));
+        Assert.Equal(new[] { "Sprites/37.res", "Sprites/41.res" }, Files(output));
         Assert.Equal(before, Snapshot(Input));
         string[] published = Snapshot(output);
         var collision = await Editor("--ball-input", Input, "--ball-output", output);
@@ -135,7 +131,7 @@ public sealed class ItemBitmapsPrepareProcessTests : IDisposable
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "2", prepared.Text);
         Assert.Contains("Prepared native Godot item bitmap sprites.", prepared.Text);
-        Assert.Equal(new[] { "Sprites", "Textures" }, TopLevel(output));
+        Assert.Equal(new[] { "Sprites" }, TopLevel(output));
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
         var collision = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);

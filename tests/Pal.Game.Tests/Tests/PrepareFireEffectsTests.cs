@@ -41,11 +41,11 @@ public class PrepareFireEffectsTests
             var mapping = PrepareFireEffects.Prepare(input, output);
 
             AssertThat(mapping.Keys.Order().SequenceEqual(new[] { 3, 7 })).IsTrue();
-            AssertThat(mapping[3]).IsEqual(root + "/Sprites/3.tres");
-            AssertThat(mapping[7]).IsEqual(root + "/Sprites/7.tres");
+            AssertThat(mapping[3]).IsEqual(root + "/Sprites/3.res");
+            AssertThat(mapping[7]).IsEqual(root + "/Sprites/7.res");
             AssertThat(Directory.GetFiles(output, "*", SearchOption.AllDirectories)
                 .Select(path => Path.GetRelativePath(output, path).Replace('\\', '/')).Order()
-                .SequenceEqual(new[] { "Sprites/3.tres", "Sprites/7.tres", "Textures/3/0.tres", "Textures/3/1.tres", "Textures/3/2.tres", "Textures/7/0.tres" })).IsTrue();
+                .SequenceEqual(new[] { "Sprites/3.res", "Sprites/7.res" })).IsTrue();
 
             // Compatibility production load: literal field identity, alias frame kept.
             var sprite = NativeBattleVisualProfile.LoadSprite(mapping[3]);
@@ -66,12 +66,7 @@ public class PrepareFireEffectsTests
                 AssertThat(frame.Height).IsEqual(height);
                 AssertThat(frame.Indices.SequenceEqual(indices)).IsTrue();
                 AssertThat(frame.Alpha.SequenceEqual(alpha)).IsTrue();
-                var texture = frame.Texture;
-                AssertThat(texture).IsNotNull();
-                AssertThat(texture.ResourcePath).IsEqual(root + "/Textures/3/" + index + ".tres");
-                AssertThat(texture.GetClass()).IsEqual("ImageTexture");
-                AssertThat(texture.GetWidth()).IsEqual(width);
-                AssertThat(texture.GetHeight()).IsEqual(height);
+                AssertThat(frame.Texture).IsNull();
             }
             AssertThat(sprite.Source.Count).IsEqual(4);
             AssertThat(sprite.Source["archive"].VariantType).IsEqual(Variant.Type.String);
@@ -80,12 +75,6 @@ public class PrepareFireEffectsTests
             AssertThat(sprite.Source["chunk"].AsInt32()).IsEqual(3);
             AssertThat(sprite.Source["encoding"].AsString()).IsEqual("Windows YJ2");
             AssertThat(sprite.Source["frameLayout"].AsString()).IsEqual(FrameLayout);
-            // The published texture carries the package PNG's literal colorized pixels.
-            {
-                var pixels = sprite.Frames.Single(frame => frame.Index == 0).Texture.GetImage();
-                var pixel = pixels.GetPixel(0, 0);
-                AssertThat((pixel.R8, pixel.G8, pixel.B8, pixel.A8)).IsEqual((160, 80, 40, 255));
-            }
             var small = NativeBattleVisualProfile.LoadSprite(mapping[7]);
             {
                 AssertThat(small.SpriteId).IsEqual(7);
@@ -95,9 +84,7 @@ public class PrepareFireEffectsTests
                 AssertThat(frame.SourceOffset).IsEqual(4);
                 AssertThat(frame.Indices.SequenceEqual(new byte[] { 11, 0 })).IsTrue();
                 AssertThat(frame.Alpha.SequenceEqual(new byte[] { 255, 0 })).IsTrue();
-                var image = frame.Texture.GetImage();
-                var corner = image.GetPixel(0, 0);
-                AssertThat((corner.R8, corner.G8, corner.B8, corner.A8)).IsEqual((163, 80, 43, 255));
+                AssertThat(frame.Texture).IsNull();
             }
             // Checked production load with an expectation built from the package declaration.
             var expected = new PalSprite
@@ -108,19 +95,20 @@ public class PrepareFireEffectsTests
                     ["archive"] = "fire.mkf", ["chunk"] = 3, ["encoding"] = "Windows YJ2", ["frameLayout"] = FrameLayout,
                 },
             };
-            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string uri in new[] { mapping[3], root + "/Textures/3/0.tres", root + "/Textures/3/1.tres", root + "/Textures/3/2.tres" })
-                hashes[uri] = Godot.FileAccess.GetSha256(uri);
-            foreach (var (index, offset, width, height, indices, alpha, color) in new[]
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                (0, 6, 4, 1, new byte[] { 7, 0, 0, 0 }, new byte[] { 255, 0, 0, 0 }, (160, 80, 40, 255)),
-                (1, 14, 1, 1, new byte[] { 9 }, new byte[] { 255 }, (161, 80, 41, 255)),
-                (2, 20, 1, 1, new byte[] { 4 }, new byte[] { 255 }, (162, 80, 42, 255)),
+                [mapping[3]] = Godot.FileAccess.GetSha256(mapping[3]),
+            };
+            foreach (var (index, offset, width, height, indices, alpha) in new[]
+            {
+                (0, 6, 4, 1, new byte[] { 7, 0, 0, 0 }, new byte[] { 255, 0, 0, 0 }),
+                (1, 14, 1, 1, new byte[] { 9 }, new byte[] { 255 }),
+                (2, 20, 1, 1, new byte[] { 4 }, new byte[] { 255 }),
             })
                 expected.Frames.Add(new PalFrame
                 {
                     Index = index, SourceOffset = offset, Width = width, Height = height, Indices = indices, Alpha = alpha,
-                    Texture = ExpectedTexture(root + "/Textures/3/" + index + ".tres", width, height, color),
+                    Texture = null!,
                 });
             AssertThat(NativeBattleVisualProfile.LoadSprite(mapping[3], expected, hashes).Frames.Count).IsEqual(3);
             // The generated resource participates in the production checked chain: a wrong

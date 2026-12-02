@@ -42,11 +42,11 @@ public class PrepareItemBitmapsTests
             var mapping = PrepareItemBitmaps.Prepare(input, output);
 
             AssertThat(mapping.Keys.Order().SequenceEqual(new[] { 37, 41 })).IsTrue();
-            AssertThat(mapping[37]).IsEqual(root + "/Sprites/37.tres");
-            AssertThat(mapping[41]).IsEqual(root + "/Sprites/41.tres");
+            AssertThat(mapping[37]).IsEqual(root + "/Sprites/37.res");
+            AssertThat(mapping[41]).IsEqual(root + "/Sprites/41.res");
             AssertThat(Directory.GetFiles(output, "*", SearchOption.AllDirectories)
                 .Select(path => Path.GetRelativePath(output, path).Replace('\\', '/')).Order()
-                .SequenceEqual(new[] { "Sprites/37.tres", "Sprites/41.tres", "Textures/37/0.tres", "Textures/41/0.tres" })).IsTrue();
+                .SequenceEqual(new[] { "Sprites/37.res", "Sprites/41.res" })).IsTrue();
 
             // Compatibility production load: literal field identity; one frame per chunk.
             var sprite = NativeBattleVisualProfile.LoadSprite(mapping[37]);
@@ -60,12 +60,7 @@ public class PrepareItemBitmapsTests
             AssertThat(frame.Height).IsEqual(3);
             AssertThat(frame.Indices.SequenceEqual(new byte[] { 37, 0, 41, 0, 42, 0, 43, 0, 44, 0, 45, 0 })).IsTrue();
             AssertThat(frame.Alpha.SequenceEqual(new byte[] { 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0 })).IsTrue();
-            var texture = frame.Texture;
-            AssertThat(texture).IsNotNull();
-            AssertThat(texture.ResourcePath).IsEqual(root + "/Textures/37/0.tres");
-            AssertThat(texture.GetClass()).IsEqual("ImageTexture");
-            AssertThat(texture.GetWidth()).IsEqual(4);
-            AssertThat(texture.GetHeight()).IsEqual(3);
+            AssertThat(frame.Texture).IsNull();
             AssertThat(sprite.Source.Count).IsEqual(4);
             AssertThat(sprite.Source["archive"].VariantType).IsEqual(Variant.Type.String);
             AssertThat(sprite.Source["archive"].AsString()).IsEqual("ball.mkf");
@@ -73,12 +68,6 @@ public class PrepareItemBitmapsTests
             AssertThat(sprite.Source["chunk"].AsInt32()).IsEqual(37);
             AssertThat(sprite.Source["encoding"].AsString()).IsEqual(BallEncoding);
             AssertThat(sprite.Source["frameLayout"].AsString()).IsEqual(FrameLayout);
-            // The published texture carries the package PNG's literal colorized pixels.
-            {
-                var pixels = frame.Texture.GetImage();
-                var pixel = pixels.GetPixel(0, 0);
-                AssertThat((pixel.R8, pixel.G8, pixel.B8, pixel.A8)).IsEqual((150, 90, 60, 255));
-            }
             var small = NativeBattleVisualProfile.LoadSprite(mapping[41]);
             {
                 AssertThat(small.SpriteId).IsEqual(41);
@@ -88,6 +77,7 @@ public class PrepareItemBitmapsTests
                 AssertThat(smallFrame.SourceOffset).IsEqual(6);
                 AssertThat(smallFrame.Indices.SequenceEqual(new byte[] { 41, 42, 43, 44 })).IsTrue();
                 AssertThat(smallFrame.Alpha.SequenceEqual(new byte[] { 255, 255, 0, 0 })).IsTrue();
+                AssertThat(smallFrame.Texture).IsNull();
             }
             // Checked production load with an expectation built from the package declaration.
             var expected = new PalSprite
@@ -98,15 +88,16 @@ public class PrepareItemBitmapsTests
                     ["archive"] = "ball.mkf", ["chunk"] = 37, ["encoding"] = BallEncoding, ["frameLayout"] = FrameLayout,
                 },
             };
-            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string uri in new[] { mapping[37], root + "/Textures/37/0.tres" })
-                hashes[uri] = Godot.FileAccess.GetSha256(uri);
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [mapping[37]] = Godot.FileAccess.GetSha256(mapping[37]),
+            };
             expected.Frames.Add(new PalFrame
             {
                 Index = 0, SourceOffset = 6, Width = 4, Height = 3,
                 Indices = [37, 0, 41, 0, 42, 0, 43, 0, 44, 0, 45, 0],
                 Alpha = [255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0],
-                Texture = ExpectedTexture(root + "/Textures/37/0.tres", 4, 3, (150, 90, 60, 255)),
+                Texture = null!,
             });
             AssertThat(NativeBattleVisualProfile.LoadSprite(mapping[37], expected, hashes).Frames.Count).IsEqual(1);
             // The generated resource participates in the production checked chain: a wrong

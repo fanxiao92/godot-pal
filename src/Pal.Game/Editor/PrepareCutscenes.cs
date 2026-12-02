@@ -115,7 +115,7 @@ public partial class PrepareCutscenes : Node
                     SourceSha256 = entry.SourceSha256,
                     BinarySha256 = entry.BinarySha256,
                 };
-                Require(ResourceSaver.Save(res, uri) == Error.Ok, "could not save native PalRngMovie: " + uri);
+                Require(ResourceSaver.Save(res, uri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native PalRngMovie: " + uri);
                 publishedFiles.Add(diskPath);
 
                 manifest.RngMovieUris[entry.Id] = uri;
@@ -141,7 +141,7 @@ public partial class PrepareCutscenes : Node
                     SourceSha256 = entry.SourceSha256,
                     IndicesSha256 = entry.IndicesSha256,
                 };
-                Require(ResourceSaver.Save(res, uri) == Error.Ok, "could not save native PalFbpImage: " + uri);
+                Require(ResourceSaver.Save(res, uri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native PalFbpImage: " + uri);
                 publishedFiles.Add(diskPath);
 
                 manifest.FbpImageUris[entry.Id] = uri;
@@ -169,7 +169,7 @@ public partial class PrepareCutscenes : Node
                     SourceSha256 = entry.SourceSha256,
                     SpriteSha256 = entry.SpriteSha256,
                 };
-                Require(ResourceSaver.Save(res, uri) == Error.Ok, "could not save native PalCutsceneSprite: " + uri);
+                Require(ResourceSaver.Save(res, uri, ResourceSaver.SaverFlags.Compress) == Error.Ok, "could not save native PalCutsceneSprite: " + uri);
                 publishedFiles.Add(diskPath);
 
                 manifest.MgoSpriteUris[entry.Id] = uri;

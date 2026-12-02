@@ -9,7 +9,7 @@ namespace Pal.Game.Map;
 
 internal static class NativeMapValidation
 {
-    internal static Dictionary<int, Texture2D> Textures(PalSceneData data)
+    internal static Dictionary<int, Texture2D?> Textures(PalSceneData data)
     {
         Require(data != null && data.Map != null, "PalSceneData.Map is required");
         var map = data!.Map;
@@ -19,7 +19,7 @@ internal static class NativeMapValidation
         return MapTextures(map);
     }
 
-    internal static Dictionary<int, Texture2D> MapTextures(PalMap map)
+    internal static Dictionary<int, Texture2D?> MapTextures(PalMap map)
     {
         Require(map != null && map.MapId > 0 && map.MapId <= ushort.MaxValue
             && map.Tiles != null && map.Tiles.MapId == map.MapId, "map/tiles MapId mismatch");
@@ -30,15 +30,25 @@ internal static class NativeMapValidation
         Require(map.TopFrames.Length == 16384, "invalid TopFrames array length");
         Require(map.BottomHeights.Length == 16384 && map.TopHeights.Length == 16384 && map.Blocked.Length == 16384,
             "invalid map heights/blocked array length");
-        var textures = new Dictionary<int, Texture2D>();
+        var textures = new Dictionary<int, Texture2D?>();
         Require(map.Tiles!.Frames.Count > 0 && map.Tiles.Frames.Count <= 4096, "invalid tile frame array length");
         foreach (var frame in map.Tiles.Frames)
         {
             Require(frame != null && frame.Index >= 0 && frame.Index < 4096 && !textures.ContainsKey(frame.Index), "invalid or duplicate tile frame index");
-            Require(frame!.Texture != null, $"tile frame {frame.Index}: texture is required");
-            Require(frame.Width > 0 && frame.Height > 0 && frame.Texture!.GetWidth() == frame.Width
-                && frame.Texture.GetHeight() == frame.Height, $"tile frame {frame.Index}: texture dimensions mismatch");
-            textures.Add(frame.Index, frame.Texture!);
+            Require(frame!.Width > 0 && frame.Height > 0, $"tile frame {frame.Index}: invalid dimensions");
+            long pixels = (long)frame.Width * frame.Height;
+            if (frame.Texture != null)
+            {
+                Require(frame.Texture.GetWidth() == frame.Width && frame.Texture.GetHeight() == frame.Height,
+                    $"tile frame {frame.Index}: texture dimensions mismatch");
+            }
+            else
+            {
+                Require(frame.Indices != null && frame.Alpha != null
+                    && frame.Indices.Length == pixels && frame.Alpha.Length == pixels,
+                    $"tile frame {frame.Index}: either Texture or authoritative Indices/Alpha planes are required");
+            }
+            textures.Add(frame.Index, frame.Texture);
         }
         for (int i = 0; i < 16384; i++)
         {
