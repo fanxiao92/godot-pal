@@ -8,10 +8,11 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace Pal.Analyzers;
 
-/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305 retro).
+/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305, M10 retro).
 /// Enforces PAL0001 (4 directional layer invariants), PAL0002 (InternalsVisibleTo allowlist),
 /// PAL0003 (no test-only switches/hooks in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
-/// and PAL0005 (no System.Diagnostics.Process in Pal.Game runtime).</summary>
+/// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime), and
+/// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -20,6 +21,24 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string ProductionTestHookId = "PAL0003";
     public const string GodotRefCountedDisposeId = "PAL0004";
     public const string RuntimeProcessForbiddenId = "PAL0005";
+    public const string GodotResourceExportDefaultId = "PAL0006";
+
+    private static readonly ImmutableHashSet<string> LegacyResourceExportDefaultAllowlist =
+        ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            "PalAudioManifest",
+            "PalCampaignObject",
+            "PalCutsceneManifest",
+            "PalCutsceneSprite",
+            "PalDialogueFont",
+            "PalDialogueGlyph",
+            "PalDialogueLanguage",
+            "PalEventArchive",
+            "PalFbpImage",
+            "PalMap",
+            "PalRngMovie",
+            "PalWorldManifest",
+            "PalWorldNewGameBaseline");
 
     public static readonly DiagnosticDescriptor LayerViolationRule = new(
         id: LayerViolationId,
@@ -62,13 +81,22 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor GodotResourceExportDefaultRule = new(
+        id: GodotResourceExportDefaultId,
+        title: "Avoid non-default scalar [Export] initializers on Godot.Resource",
+        messageFormat: "违规事实：Godot Resource 属性 '{0}.{1}' 声明了默认初始化值 {2}。架构理由：Godot 4 .tres 序列化会静默省略与 C# 默认值相等的 [Export] 字段，导致文本资源缺少显式键并在跨版本加载或静态审计时失真。自修复指引：请将 C# 默认值设为 0、\"\"、false 或负值哨兵（如 -1），由 Prepare 脚本显式写入业务值。",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
             FriendAssemblyViolationRule,
             ProductionTestHookRule,
             GodotRefCountedDisposeRule,
-            RuntimeProcessForbiddenRule);
+            RuntimeProcessForbiddenRule,
+            GodotResourceExportDefaultRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -81,6 +109,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeUsingStatementForRefCounted, SyntaxKind.UsingStatement);
         context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
         context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeResourceExportPropertyDefault, SyntaxKind.PropertyDeclaration);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
     }
 
@@ -371,6 +400,82 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             targetNs,
             "底座层（Pal.Core.Shared / Pal.Core.State / Pal.Game.Resources）不得反向依赖上层业务会话、加载器或视图层。",
             "请将共享值类型或接口下沉至底座层，或将依赖反转至上层调用方。"));
+    }
+
+    private static void AnalyzeResourceExportPropertyDefault(SyntaxNodeAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName != "Pal.Game") return;
+
+        var prop = (PropertyDeclarationSyntax)context.Node;
+        if (prop.Initializer?.Value is null) return;
+        if (!HasExportAttribute(prop.AttributeLists)) return;
+
+        var enclosingClass = prop.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+        if (enclosingClass is null) return;
+        if (LegacyResourceExportDefaultAllowlist.Contains(enclosingClass.Identifier.ValueText)) return;
+
+        INamedTypeSymbol? classSymbol = context.SemanticModel.GetDeclaredSymbol(enclosingClass, context.CancellationToken);
+        if (!IsGodotResourceType(classSymbol)) return;
+
+        if (IsForbiddenResourceExportDefault(prop.Initializer.Value))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                GodotResourceExportDefaultRule,
+                prop.Initializer.Value.GetLocation(),
+                enclosingClass.Identifier.ValueText,
+                prop.Identifier.ValueText,
+                prop.Initializer.Value.ToString()));
+        }
+    }
+
+    private static bool HasExportAttribute(SyntaxList<AttributeListSyntax> lists)
+    {
+        foreach (AttributeListSyntax list in lists)
+        {
+            foreach (AttributeSyntax attr in list.Attributes)
+            {
+                string name = attr.Name.ToString();
+                if (name is "Export" or "ExportAttribute" or "Godot.Export" or "Godot.ExportAttribute")
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsGodotResourceType(INamedTypeSymbol? type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.BaseType)
+        {
+            if (current.ToDisplayString() == "Godot.Resource")
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsForbiddenResourceExportDefault(ExpressionSyntax expr)
+    {
+        if (expr is LiteralExpressionSyntax literal)
+        {
+            if (literal.IsKind(SyntaxKind.TrueLiteralExpression))
+                return true;
+            if (literal.IsKind(SyntaxKind.StringLiteralExpression))
+                return literal.Token.ValueText.Length > 0;
+            if (literal.IsKind(SyntaxKind.NumericLiteralExpression))
+            {
+                return literal.Token.Value switch
+                {
+                    int i => i > 0,
+                    long l => l > 0,
+                    uint u => u > 0,
+                    ulong ul => ul > 0,
+                    float f => f > 0f,
+                    double d => d > 0d,
+                    decimal m => m > 0m,
+                    _ => false,
+                };
+            }
+        }
+        return false;
     }
 
     private static void AnalyzeProductionSymbol(SymbolAnalysisContext context)

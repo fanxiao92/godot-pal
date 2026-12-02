@@ -357,7 +357,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
     }
 }
 
-if ((args.Length == 5 || args.Length == 7) && args[0] == "audit-campaign-closure")
+if ((args.Length is 5 or 7 or 9) && args[0] == "audit-campaign-closure")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     bool valid = true;
@@ -372,13 +372,14 @@ if ((args.Length == 5 || args.Length == 7) && args[0] == "audit-campaign-closure
         }
     }
     if (valid
-        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output")
+        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output" or "--templates")
         && options.TryGetValue("--raw", out var rawDir)
         && options.TryGetValue("--prepared", out var preparedDir))
     {
         try
         {
-            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir);
+            options.TryGetValue("--templates", out var templatesDir);
+            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir, templatesDir);
             if (options.TryGetValue("--output", out var outputFile))
             {
                 CampaignClosureAuditor.WriteReportJson(report, outputFile);
@@ -428,7 +429,7 @@ Console.WriteLine("""
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
-           pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--output <report.json>]
+           pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--templates <templates-directory>] [--output <report.json>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.
       inspect Read-only MKF inspection; reports structure and compression hints as JSON.

@@ -57,6 +57,7 @@ Common Options:
   --all                  test affected: bypass incremental selection and run full
   --coverage             test unit: enable coverlet.collector XPlat Code Coverage
   --blame-hang           test game: enable --blame-hang-timeout 2m and normal console logger
+  --no-build             test game/e2e: pass --no-build to dotnet test (reuse pre-built binaries/pack)
   --scenario <name|path> test e2e: scenario name, YAML file path, or all (default all)
   --gpu                  test e2e: real GPU mode (required for T3 E2E)
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
@@ -95,7 +96,7 @@ function Parse-Options {
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
-    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
+    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
 
     $i = 0
     while ($i -lt $Tokens.Count) {
@@ -181,6 +182,7 @@ function Invoke-DotnetTestStep {
         [string]$CoveragePackage = '',
         [switch]$EmitJunit,
         [switch]$BlameHang,
+        [switch]$NoBuild,
         [string]$GodotExe = '',
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -199,6 +201,9 @@ function Invoke-DotnetTestStep {
     $argsList.Add($projFull)
     $argsList.Add('--configuration')
     $argsList.Add('Debug')
+    if ($NoBuild) {
+        $argsList.Add('--no-build')
+    }
     if ($RunSettingsRelPath) {
         $argsList.Add('--settings')
         $argsList.Add((Join-Path $script:RepoRoot $RunSettingsRelPath))
@@ -373,6 +378,7 @@ function Invoke-GameTarget {
         [switch]$IncludeRealAssets,
         [switch]$EmitJunit,
         [switch]$BlameHang,
+        [switch]$NoBuild,
         [string]$ArtifactsDir,
         [hashtable]$State
     )
@@ -400,7 +406,7 @@ function Invoke-GameTarget {
     Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
         -ArtifactsDir $ArtifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-        -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -GodotExe $godot -State $State
+        -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -NoBuild:$NoBuild -GodotExe $godot -State $State
 }
 
 function Invoke-LraTarget {
@@ -519,6 +525,8 @@ function Invoke-E2ETarget {
         [switch]$Gpu,
         [switch]$UpdateGolden,
         [string]$ScenarioOpt,
+        [string]$Filter = '',
+        [switch]$NoBuild,
         [string]$GodotPathOpt,
         [string]$ScopeOpt = 'default',
         [Parameter(Mandatory)][string]$ArtifactsDir,
@@ -530,6 +538,15 @@ function Invoke-E2ETarget {
     }
     $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+        Invoke-DotnetTestStep -Name 'e2e-filtered' `
+            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+            -ArtifactsDir $ArtifactsDir `
+            -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
+            -Filter $Filter -NoBuild:$NoBuild `
+            -GodotExe $godot -State $State
+        return
+    }
     $scenarioFiles = Resolve-E2EScenarioFiles -RepositoryRoot $script:RepoRoot -ScenarioOpt $ScenarioOpt
     $commitSha = Get-CurrentCommitSha -Root $script:RepoRoot
 
@@ -578,6 +595,7 @@ function Invoke-E2ETarget {
                     -ArtifactsDir $ArtifactsDir `
                     -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
                     -Filter 'FullyQualifiedName=Pal.Game.Tests.E2E.E2EScenarioSuite.Run_configured_yaml_scenario' `
+                    -NoBuild:$NoBuild `
                     -GodotExe $godot -State $State
             } catch {
                 $stepFailed = $true
@@ -841,7 +859,7 @@ try {
                     Invoke-IntegrationTarget -ProjectScope $projectOpt -Filter $filterOpt -GodotPathOpt $godotOpt -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    Invoke-GameTarget -Categories $parsed.Multi['category'].ToArray() -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -BlameHang:$parsed.Flags.ContainsKey('blame-hang') -ArtifactsDir $artifactsDir -State $state
+                    Invoke-GameTarget -Categories $parsed.Multi['category'].ToArray() -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -BlameHang:$parsed.Flags.ContainsKey('blame-hang') -NoBuild:$parsed.Flags.ContainsKey('no-build') -ArtifactsDir $artifactsDir -State $state
                 }
                 'lra' {
                     Invoke-LraTarget
@@ -860,7 +878,8 @@ try {
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
-                        -ScenarioOpt $scenarioOpt -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
+                        -ScenarioOpt $scenarioOpt -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
+                        -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }
                 { $_ -in @('full', 'all') } {

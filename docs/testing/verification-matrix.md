@@ -45,10 +45,11 @@ T0 映射规则由 [`tests/affected-map.psd1`](../../tests/affected-map.psd1) �
 # 预览增量选测决策（不执行测试）
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test affected --explain
 
-# 单独运行指定层或过滤用例
+# 单独运行指定层或过滤用例（仅改动测试代码时可先 --no-dependencies 编译再 --no-build 复用 GdUnit4 打包缓存）
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test unit --project core --filter "FullyQualifiedName~Battle"
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test integration --project prepare
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test game --category Smoke --blame-hang
+dotnet build tests/Pal.Game.Tests/Pal.Game.Tests.csproj --no-dependencies && pwsh -NoProfile -NonInteractive -File ./pal.ps1 test e2e --gpu --scope full --no-build --filter "FullyQualifiedName~M10_B5"
 
 # 固定版 Godot 定位 / 安装 / 导入预热
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot locate

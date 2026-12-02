@@ -76,12 +76,17 @@ public static partial class CampaignClosureAuditor
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public static CampaignClosureReport Audit(string rawDirectory, string preparedDirectory)
+    public static CampaignClosureReport Audit(
+        string rawDirectory,
+        string preparedDirectory,
+        string? templatesDirectory = null)
     {
         if (string.IsNullOrWhiteSpace(rawDirectory) || !Directory.Exists(rawDirectory))
             throw new InvalidDataException("Raw data directory does not exist.");
         if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
             throw new InvalidDataException("Prepared output directory does not exist.");
+        if (templatesDirectory is not null && (string.IsNullOrWhiteSpace(templatesDirectory) || !Directory.Exists(templatesDirectory)))
+            throw new InvalidDataException("Templates directory does not exist.");
 
         PathLinkGuard.RejectReparsePoints(rawDirectory, "Raw data directory links/reparse points are not supported.");
 
@@ -154,7 +159,8 @@ public static partial class CampaignClosureAuditor
                     optionalArchives.TryGetValue(archiveName, out MkfArchive? archive)
                     && chunkId >= 0 && chunkId < archive.Chunks.Count && archive.Chunks[chunkId].ByteLength == 0,
                 isArchiveChunkNonEmpty: (archiveName, chunkId) =>
-                    IsArchiveChunkNonEmpty(optionalArchives, archiveName, chunkId, defaultWhenAbsent: false));
+                    IsArchiveChunkNonEmpty(optionalArchives, archiveName, chunkId, defaultWhenAbsent: false),
+                templatesDirectory: templatesDirectory);
         }
         finally
         {
@@ -177,7 +183,8 @@ public static partial class CampaignClosureAuditor
         bool hasDataEffectSprite,
         CampaignClosureAvailability availability,
         Func<string, int, bool>? isArchiveChunkPresentAndEmpty = null,
-        Func<string, int, bool>? isArchiveChunkNonEmpty = null)
+        Func<string, int, bool>? isArchiveChunkNonEmpty = null,
+        string? templatesDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(availability);
         isArchiveChunkPresentAndEmpty ??= (_, _) => false;
@@ -348,14 +355,23 @@ public static partial class CampaignClosureAuditor
 
         var requiredEnemySprites = new SortedSet<int>();
         var requiredItemIcons = new SortedSet<int>();
+        var validItemObjectIds = new HashSet<int>();
+        var validMagicObjectIds = new HashSet<int>();
         for (int objId = 0; objId < objectRows.Count; objId++)
         {
             string view = StrictJson.String(objectRows[objId]!.AsObject(), "view");
             int word0 = Word(objectsRaw, objId * wordsPerObject * 2);
             if (view == "enemy" && word0 < enemyRows.Count)
                 requiredEnemySprites.Add(word0);
-            else if (view == "item" && word0 > 0)
-                requiredItemIcons.Add(word0);
+            else if (view == "item")
+            {
+                validItemObjectIds.Add(objId);
+                if (word0 > 0) requiredItemIcons.Add(word0);
+            }
+            else if (view == "magic")
+            {
+                validMagicObjectIds.Add(objId);
+            }
         }
         foreach (int teamId in requiredEnemyTeams)
         {
@@ -441,6 +457,16 @@ public static partial class CampaignClosureAuditor
             CheckIds("stores", requiredStores, availability.HasStore),
         };
 
+        if (!string.IsNullOrWhiteSpace(templatesDirectory))
+        {
+            AppendTemplateClosureCategories(
+                categories,
+                templatesDirectory,
+                totalSceneCount,
+                validMagicObjectIds,
+                validItemObjectIds);
+        }
+
         int totalRequired = categories.Sum(c => c.RequiredCount);
         int totalFound = categories.Sum(c => c.FoundCount);
         int totalMissing = categories.Sum(c => c.MissingCount);
@@ -514,6 +540,67 @@ public static partial class CampaignClosureAuditor
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
         string json = ToJson(report).ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
         File.WriteAllText(full, json, StrictUtf8);
+    }
+
+    private static void AppendTemplateClosureCategories(
+        List<ClosureCategoryReport> categories,
+        string templatesDirectory,
+        int totalSceneCount,
+        HashSet<int> validMagicObjectIds,
+        HashSet<int> validItemObjectIds)
+    {
+        string[] files = Directory.GetFiles(templatesDirectory, "*.json", SearchOption.TopDirectoryOnly)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (files.Length == 0)
+            throw new InvalidDataException($"No *.json PlayerSaveV2 templates found in templates directory.");
+
+        var templateScenes = new SortedSet<int>();
+        var templateMagics = new SortedSet<int>();
+        var templateItems = new SortedSet<int>();
+
+        foreach (string file in files)
+        {
+            JsonObject doc = JsonNode.Parse(File.ReadAllText(file, StrictUtf8))?.AsObject()
+                ?? throw new InvalidDataException($"{Path.GetFileName(file)}: expected JSON object.");
+
+            if (doc["world"] is JsonObject world && world["sceneId"] is JsonValue sceneVal && sceneVal.TryGetValue<int>(out int sid))
+                templateScenes.Add(sid);
+
+            if (doc["roles"] is JsonArray roles)
+            {
+                foreach (JsonNode? roleNode in roles)
+                {
+                    if (roleNode is not JsonObject roleObj) continue;
+                    if (roleObj["magics"] is JsonArray magics)
+                    {
+                        foreach (JsonNode? m in magics)
+                            if (m is JsonValue mv && mv.TryGetValue<int>(out int mid) && mid > 0)
+                                templateMagics.Add(mid);
+                    }
+                    if (roleObj["equipment"] is JsonArray equip)
+                    {
+                        foreach (JsonNode? e in equip)
+                            if (e is JsonValue ev && ev.TryGetValue<int>(out int eid) && eid > 0)
+                                templateItems.Add(eid);
+                    }
+                }
+            }
+
+            if (doc["inventory"] is JsonArray inventory)
+            {
+                foreach (JsonNode? invNode in inventory)
+                {
+                    if (invNode is not JsonObject invObj) continue;
+                    if (invObj["itemId"] is JsonValue iv && iv.TryGetValue<int>(out int iid) && iid > 0)
+                        templateItems.Add(iid);
+                }
+            }
+        }
+
+        categories.Add(CheckIds("templateScenes", templateScenes, id => id >= 1 && id <= totalSceneCount));
+        categories.Add(CheckIds("templateMagics", templateMagics, validMagicObjectIds.Contains));
+        categories.Add(CheckIds("templateItems", templateItems, validItemObjectIds.Contains));
     }
 
     private static ClosureCategoryReport CheckIds(string category, SortedSet<int> required, Func<int, bool> exists)
