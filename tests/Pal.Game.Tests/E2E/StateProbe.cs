@@ -125,9 +125,6 @@ public sealed class ProbeSnapshot
     public long PerfVideoMemBytes { get; init; }
     public long PerfGcHeapBytes { get; init; }
     // M12-1 (#375) L2 World Campaign & Real Godot UI/Compositor Visibility Probes:
-    public bool TitleOverlayVisible { get; init; }
-    public bool TitleVideoPlaying { get; init; }
-    public bool CutsceneVideoPlaying { get; init; }
     public bool WorldBattleActive { get; init; }
     public string? WorldBattleMode { get; init; }
     public int WorldBattleEnemyCount { get; init; }
@@ -341,9 +338,6 @@ public sealed class ProbeSnapshot
             PerfNodeCount = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.ObjectNodeCount))),
             PerfVideoMemBytes = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.RenderVideoMemUsed))),
             PerfGcHeapBytes = GC.GetTotalMemory(false),
-            TitleOverlayVisible = titleOverlayVisible,
-            TitleVideoPlaying = main.WorldTitleMenu?.IsPlayingVideo ?? false,
-            CutsceneVideoPlaying = cutscene?.IsVideoPlaying ?? false,
             WorldBattleActive = main.WorldBattleActive,
             WorldBattleMode = main.WorldBattleMode?.ToString(),
             WorldBattleEnemyCount = worldBattle?.Current.Combat.Enemies.Count ?? 0,
@@ -512,9 +506,6 @@ public sealed class ProbeSnapshot
             "perf.nodeCount" => PerfNodeCount,
             "perf.videoMemBytes" => PerfVideoMemBytes,
             "perf.gcHeapBytes" => PerfGcHeapBytes,
-            "title.overlayVisible" => TitleOverlayVisible,
-            "title.videoPlaying" => TitleVideoPlaying,
-            "cutscene.videoPlaying" => CutsceneVideoPlaying,
             "worldBattle.active" => WorldBattleActive,
             "worldBattle.mode" => WorldBattleMode,
             "worldBattle.enemyCount" => WorldBattleEnemyCount,
