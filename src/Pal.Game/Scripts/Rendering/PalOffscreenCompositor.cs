@@ -359,10 +359,24 @@ public partial class PalOffscreenCompositor : Node2D
             SetFadeStep(-1);
     }
 
-    public override void _ExitTree()
+    private bool offscreenResourcesDetached;
+
+    public override void _ExitTree() => DetachOffscreenResources();
+
+    public override void _Notification(int what)
     {
+        if (what == NotificationPredelete)
+            DetachOffscreenResources();
+    }
+
+    private void DetachOffscreenResources()
+    {
+        if (offscreenResourcesDetached) return;
+        offscreenResourcesDetached = true;
+
         // Detach all SubViewport ViewportTextures and Materials on the Godot main thread before
-        // child SubViewports are freed, preventing background GC finalization of ViewportTexture
+        // child SubViewports are freed (both when exiting the SceneTree and when freed directly
+        // without ever entering the tree), preventing background GC finalization of ViewportTexture
         // from touching /root off-thread (propagate_notification / mono_object_disposed_baseref).
         if (GodotObject.IsInstanceValid(BgIndexViewport))
             BgIndexViewport.RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled;
