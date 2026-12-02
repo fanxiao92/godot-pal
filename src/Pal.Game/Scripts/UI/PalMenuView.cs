@@ -262,7 +262,7 @@ public sealed partial class PalMenuView : Node2D
         {
             float height = entryLabels.Length * 18 + 8;
             DrawRect(new Rect2(6, 42, 104, height), palette[0], filled: true);
-            DrawRect(new Rect2(6, 42, 104, height), PaletteColor(0x4F), width: 1);
+            DrawRect(new Rect2(6, 42, 104, height), PaletteColor(0x4F), filled: false, width: 1);
             for (int index = 0; index < entryLabels.Length; index++)
             {
                 bool selected = index == selectedEntry;
@@ -272,7 +272,7 @@ public sealed partial class PalMenuView : Node2D
             return;
         }
         DrawRect(new Rect2(0, 0, 320, 200), palette[0], filled: true);
-        DrawRect(new Rect2(2, 2, 316, 196), PaletteColor(0x4F), width: 1);
+        DrawRect(new Rect2(2, 2, 316, 196), PaletteColor(0x4F), filled: false, width: 1);
         if (menu.Mode == ExplorationMenuMode.SystemItems)
         {
             // uigame.c PAL_SystemMenu + M10-A11 desktop audio/title/quit rows.

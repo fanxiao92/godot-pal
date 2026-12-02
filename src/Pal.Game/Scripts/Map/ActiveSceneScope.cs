@@ -87,7 +87,7 @@ public sealed class ActiveSceneScope : IDisposable
         Require(ResourceLoader.Exists(sceneRecord.SceneResourceUri),
             sceneRecord.SceneResourceUri + ": native Scene-{id}.tres missing");
 
-        var loadedScene = ResourceLoader.Load(sceneRecord.SceneResourceUri, cacheMode: ResourceLoader.CacheMode.Ignore) as PalSceneData;
+        var loadedScene = ResourceLoader.Load(sceneRecord.SceneResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalSceneData;
         Require(loadedScene != null && loadedScene.SceneId == sceneId,
             sceneRecord.SceneResourceUri + ": expected PalSceneData with matching SceneId");
         Require(loadedScene.BundleSha256 == worldManifest.Manifest.BundleSha256,
@@ -105,7 +105,7 @@ public sealed class ActiveSceneScope : IDisposable
                 $"Map {effectiveMapId} for scene {sceneId} is not in world manifest");
             NativeContentDependencies.ValidateUri(mapRecord.MapResourceUri);
             Require(ResourceLoader.Exists(mapRecord.MapResourceUri), mapRecord.MapResourceUri + ": native Map-{id}.tres missing");
-            effectiveMap = ResourceLoader.Load(mapRecord.MapResourceUri, cacheMode: ResourceLoader.CacheMode.Ignore) as PalMap
+            effectiveMap = ResourceLoader.Load(mapRecord.MapResourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalMap
                 ?? throw new InvalidDataException(mapRecord.MapResourceUri + ": expected PalMap");
             loadedScene.MapId = effectiveMapId;
             loadedScene.Map = effectiveMap;

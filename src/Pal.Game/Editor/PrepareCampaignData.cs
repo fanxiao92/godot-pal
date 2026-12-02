@@ -83,7 +83,7 @@ public partial class PrepareCampaignData : Node
             Require(ResourceSaver.Save(native, temporaryUri) == Error.Ok, "could not save native campaign data");
             Recheck(input, output, source, lease, hash, temporary);
 
-            PalCampaignData readback = ResourceLoader.Load<PalCampaignData>(temporaryUri, "", ResourceLoader.CacheMode.Ignore)
+            PalCampaignData readback = ResourceLoader.Load<PalCampaignData>(temporaryUri, "", ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("native campaign data readback returned null");
             VerifyReadback(native, readback);
             Recheck(input, output, source, lease, hash, temporary);
