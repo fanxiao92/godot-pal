@@ -1,4 +1,4 @@
-namespace Pal.Extract;
+namespace Pal.Core.Audio;
 
 /// <summary>
 /// Cleanroom Yamaha YM3812 (OPL2) 2-operator FM synthesizer implemented strictly from

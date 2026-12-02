@@ -1,3 +1,4 @@
+using Pal.Core.Audio;
 using Xunit;
 
 namespace Pal.Extract.Tests;

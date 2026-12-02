@@ -23,6 +23,7 @@
 - [ADR-0008：原生 Harness、模块拓扑与编译期架构机械护栏](adr/0008-native-harness-and-architecture-guardrails.md)
 - [ADR-0009：M9 音视频离线合成、路线 C 索引调色板离屏渲染与 WIN95 演出基线](adr/0009-m9-audio-video-and-indexed-lut-rendering.md)
 - [ADR-0010：Windows x64 纯引擎空壳分发与外部原生 `.pck` 资产挂载](adr/0010-windows-shell-export-and-external-pck-assets.md)
+- [ADR-0011：外部原生资产瘦身（运行期 RIX/OPL2 实时合成、剥离 Legacy 纹理与压缩 `.res`）](adr/0011-external-asset-size-optimization.md)
 
 领域术语见根目录 [GLOSSARY.md](../GLOSSARY.md)。
 

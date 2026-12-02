@@ -100,11 +100,11 @@ func _init() -> void:
 		printerr("failed to load manifest resources")
 		quit(1)
 		return
-	if a_res.get("FormatVersion") != 1 or a_res.get("PackKind") != "assets" or a_res.get("PrepareSignature") != expected_sig:
+	if a_res.get("FormatVersion") != 2 or a_res.get("PackKind") != "assets" or a_res.get("PrepareSignature") != expected_sig:
 		printerr("assets manifest mismatch")
 		quit(1)
 		return
-	if u_res.get("FormatVersion") != 1 or u_res.get("PackKind") != "audio" or u_res.get("PrepareSignature") != expected_sig:
+	if u_res.get("FormatVersion") != 2 or u_res.get("PackKind") != "audio" or u_res.get("PrepareSignature") != expected_sig:
 		printerr("audio manifest mismatch")
 		quit(1)
 		return

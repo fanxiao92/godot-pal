@@ -39,7 +39,7 @@ public class ExternalAssetPackMountTests
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 1,
+            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-test");
 
@@ -57,10 +57,10 @@ public class ExternalAssetPackMountTests
         staging.WriteValidBasePacks();
         // Optional patch without manifest -> allowed
         staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/T3Real/Packs/patch01-marker.txt", "p1");
-        // Optional patch with valid FormatVersion=1 manifest -> allowed
+        // Optional patch with valid FormatVersion=2 manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
-            formatVersion: 1,
+            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.PatchPackKind,
             prepareSignature: "sig-patch-02");
 
@@ -84,12 +84,12 @@ public class ExternalAssetPackMountTests
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
+            formatVersion: 1,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
-            prepareSignature: "sig-v2");
+            prepareSignature: "sig-v1");
         staging.WritePack(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 1,
+            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-audio");
 
@@ -103,7 +103,7 @@ public class ExternalAssetPackMountTests
 
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-assets.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("FormatVersion 2", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
@@ -159,12 +159,12 @@ public class ExternalAssetPackMountTests
         {
             WritePack(
                 ExternalAssetPackPolicy.AssetsPackFileName,
-                formatVersion: 1,
+                formatVersion: 2,
                 packKind: ExternalAssetPackPolicy.AssetsPackKind,
                 prepareSignature: "sig-assets");
             WritePack(
                 ExternalAssetPackPolicy.AudioPackFileName,
-                formatVersion: 1,
+                formatVersion: 2,
                 packKind: ExternalAssetPackPolicy.AudioPackKind,
                 prepareSignature: "sig-audio");
         }

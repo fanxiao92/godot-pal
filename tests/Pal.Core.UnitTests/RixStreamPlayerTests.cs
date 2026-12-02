@@ -1,0 +1,132 @@
+using System;
+using System.Buffers.Binary;
+using System.IO;
+using Pal.Core.Audio;
+using Xunit;
+
+namespace Pal.Core.UnitTests;
+
+public class RixStreamPlayerTests
+{
+    [Fact]
+    public void Streaming_pass1_and_pass2_match_RixSequencer_sample_for_sample_across_arbitrary_chunks()
+    {
+        byte[] rix = BuildSyntheticRix(
+            rhythmMode: false,
+            patternWords:
+            [
+                0x000A, // 10 ticks initial silence
+                0x9000, // Instrument 0 on ch 0
+                0xB07F, // Max volume
+                0xC045, // Note A4 (stays keyed on across 0x8000 loop boundary)
+                0x000A, // 10 ticks
+                0x8000  // Loop / EOF
+            ]);
+
+        RixRenderedAudio pass1Expected = RixSequencer.Render(rix, twoPassLoop: false);
+        RixRenderedAudio pass2Expected = RixSequencer.RenderTwoPassLoop(rix);
+        int passLength = pass1Expected.Samples.Length;
+        Assert.Equal(passLength, pass2Expected.Samples.Length);
+
+        var player = new RixStreamPlayer(rix, loop: true);
+        short[] combined = new short[passLength * 2];
+
+        // Render in odd-sized chunks to verify chunk boundary invariance.
+        int offset = 0;
+        int[] chunkSizes = [73, 512, 19, 1024, 315, 257];
+        int step = 0;
+        while (offset < combined.Length)
+        {
+            int size = Math.Min(chunkSizes[step++ % chunkSizes.Length], combined.Length - offset);
+            int written = player.RenderSamples(combined.AsSpan(offset, size));
+            Assert.Equal(size, written);
+            offset += written;
+        }
+
+        Assert.Equal(pass1Expected.Samples, combined[..passLength]);
+        Assert.Equal(pass2Expected.Samples, combined[passLength..]);
+        Assert.True(player.LoopWrapCount >= 1);
+        Assert.False(player.IsFinished);
+    }
+
+    [Fact]
+    public void Non_looping_stream_finishes_cleanly_and_zero_pads_tail()
+    {
+        byte[] rix = BuildSyntheticRix(
+            rhythmMode: false,
+            patternWords:
+            [
+                0x9000,
+                0xB07F,
+                0xC03C,
+                0x0004, // 4 * 315 = 1260 samples
+                0x8000
+            ]);
+
+        var player = new RixStreamPlayer(rix, loop: false);
+        short[] buffer = new short[2048];
+        Array.Fill(buffer, (short)1234);
+
+        int written = player.RenderSamples(buffer);
+        Assert.Equal(4 * RixSequencer.SamplesPerTick, written);
+        Assert.True(player.IsFinished);
+        Assert.All(buffer[written..], s => Assert.Equal((short)0, s));
+    }
+
+    [Fact]
+    public void Zero_tick_looping_pattern_terminates_instead_of_spinning_forever()
+    {
+        byte[] rix = BuildSyntheticRix(
+            rhythmMode: false,
+            patternWords: [0x9000, 0x8000]);
+
+        var player = new RixStreamPlayer(rix, loop: true);
+        short[] buffer = new short[256];
+        int written = player.RenderSamples(buffer);
+
+        Assert.Equal(0, written);
+        Assert.True(player.IsFinished);
+        Assert.All(buffer, s => Assert.Equal((short)0, s));
+    }
+
+    [Fact]
+    public void Validate_rejects_invalid_magic_and_accepts_valid_rix()
+    {
+        byte[] valid = BuildSyntheticRix(rhythmMode: false, patternWords: [0x0001, 0x8000]);
+        RixTrackInfo info = RixSequencer.Validate(valid);
+        Assert.False(info.RhythmMode);
+        Assert.Equal(1, info.InstrumentCount);
+        Assert.Equal(4, info.PatternByteLength);
+
+        byte[] invalid = [0x00, 0x00, 0x00, 0x00];
+        Assert.Throws<InvalidDataException>(() => RixSequencer.Validate(invalid));
+    }
+
+    private static byte[] BuildSyntheticRix(bool rhythmMode, ushort[] patternWords)
+    {
+        const int insOffset = 0x10;
+        const int insSize = 64;
+        int patternOffset = insOffset + insSize;
+        byte[] data = new byte[patternOffset + patternWords.Length * 2];
+
+        data[0] = 0xAA;
+        data[1] = 0x55;
+        data[2] = rhythmMode ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x08, 2), insOffset);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x0C, 2), (ushort)patternOffset);
+
+        // Simple audible carrier instrument: Mult=1, Attack=15, Decay=0, Sustain=0, Release=6, TL=0, ModTL=63
+        Span<byte> ins = data.AsSpan(insOffset, insSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice(1 * 2, 2), 1);  // Mod Mult
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice(8 * 2, 2), 63); // Mod TL (silent mod)
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 1) * 2, 2), 1);  // Car Mult
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 3) * 2, 2), 15); // Car Attack
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 7) * 2, 2), 6);  // Car Release
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 8) * 2, 2), 0);  // Car TL
+
+        for (int i = 0; i < patternWords.Length; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(patternOffset + i * 2, 2), patternWords[i]);
+
+        return data;
+    }
+}

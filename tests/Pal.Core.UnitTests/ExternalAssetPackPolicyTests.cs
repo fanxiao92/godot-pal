@@ -164,7 +164,7 @@ public class ExternalAssetPackPolicyTests
 
         ExternalAssetPackPolicy.ValidateManifest(
             requiredEntry,
-            new ExternalAssetPackManifestSnapshot(1, "assets", "sig-abc"),
+            new ExternalAssetPackManifestSnapshot(2, "assets", "sig-abc"),
             manifestResourceExists: true);
 
         var missingError = Assert.Throws<InvalidDataException>(
@@ -175,16 +175,16 @@ public class ExternalAssetPackPolicyTests
         var badVersionError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
                 requiredEntry,
-                new ExternalAssetPackManifestSnapshot(2, "assets", "sig-abc"),
+                new ExternalAssetPackManifestSnapshot(1, "assets", "sig-abc"),
                 manifestResourceExists: true));
-        Assert.Contains("FormatVersion 2", badVersionError.Message);
-        Assert.Contains("expected 1", badVersionError.Message);
+        Assert.Contains("FormatVersion 1", badVersionError.Message);
+        Assert.Contains("expected 2", badVersionError.Message);
         Assert.Contains("./pal.ps1 assets pack", badVersionError.Message);
 
         var badKindError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
                 requiredEntry,
-                new ExternalAssetPackManifestSnapshot(1, "audio", "sig-abc"),
+                new ExternalAssetPackManifestSnapshot(2, "audio", "sig-abc"),
                 manifestResourceExists: true));
         Assert.Contains("PackKind", badKindError.Message);
         Assert.Contains("./pal.ps1 assets pack", badKindError.Message);
@@ -202,10 +202,10 @@ public class ExternalAssetPackPolicyTests
         // Optional patch without manifest -> allowed
         ExternalAssetPackPolicy.ValidateManifest(patchEntry, null, manifestResourceExists: false);
 
-        // Optional patch with FormatVersion = 1 -> allowed
+        // Optional patch with FormatVersion = 2 -> allowed
         ExternalAssetPackPolicy.ValidateManifest(
             patchEntry,
-            new ExternalAssetPackManifestSnapshot(1, "patch", "sig-patch"),
+            new ExternalAssetPackManifestSnapshot(2, "patch", "sig-patch"),
             manifestResourceExists: true);
 
         // Optional patch with FormatVersion != 1 -> fail-closed

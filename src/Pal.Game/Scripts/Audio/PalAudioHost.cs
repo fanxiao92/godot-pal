@@ -43,7 +43,8 @@ public sealed record PalAudioHostSnapshot(
     double BgmVolume = 1.0,
     double SfxVolume = 1.0,
     bool MusicMuted = false,
-    bool SoundMuted = false);
+    bool SoundMuted = false,
+    bool BgmUsesRixSynth = false);
 
 /// <summary>Godot audio playback host consuming <see cref="AudioStateMachine"/> and <see cref="NativeAudioManifest"/>.
 /// Drives one BGM <see cref="AudioStreamPlayer"/> (track switching, seamless loop, fade-in/out volume)
@@ -54,15 +55,21 @@ public partial class PalAudioHost : Node
     public const int DefaultSfxPoolSize = 8;
     public const int DefaultRecentSfxCapacity = 64;
     public const float SilenceDb = -80.0f;
+    public const float RixGeneratorBufferSeconds = 0.4f;
+    private const int RixPushChunkFrames = 512;
 
     private readonly AudioStreamPlayer bgmPlayer;
     private readonly AudioStreamPlayer[] sfxPool;
     private readonly List<PalAudioSfxRecord> recentSfxEvents = new();
     private readonly int recentSfxCapacity;
+    private readonly short[] rixSampleScratch = new short[RixPushChunkFrames];
+    private readonly Vector2[] rixFrameScratch = new Vector2[RixPushChunkFrames];
 
     private int activeBgmId = -1;
     private bool activeBgmLoop;
     private string? activeStreamUri;
+    private RixStreamPlayer? activeRixPlayer;
+    private AudioStreamGeneratorPlayback? activeRixPlayback;
     private int sfxPoolCursor;
     private long totalSfxDispatched;
 
@@ -118,6 +125,11 @@ public partial class PalAudioHost : Node
             Sync(0.0);
     }
 
+    public override void _Process(double delta)
+    {
+        FillRixBuffer();
+    }
+
     /// <summary>Binds this host to a Core <see cref="AudioStateMachine"/> and an optional native <see cref="NativeAudioManifest"/>.
     /// Automatically replays <see cref="MusicMuted"/> / <see cref="SoundMuted"/> and reapplies bus/player gains so desktop
     /// audio settings survive New Game, Load Save, and Return to Title.</summary>
@@ -129,6 +141,8 @@ public partial class PalAudioHost : Node
         activeBgmId = -1;
         activeBgmLoop = false;
         activeStreamUri = null;
+        activeRixPlayer = null;
+        activeRixPlayback = null;
         if (bgmPlayer.Playing)
             bgmPlayer.Stop();
         bgmPlayer.Stream = null;
@@ -184,6 +198,7 @@ public partial class PalAudioHost : Node
 
         AudioStateSnapshot core = StateMachine.GetSnapshot();
         ApplyBgmState(core);
+        FillRixBuffer();
         DispatchPendingSounds();
     }
 
@@ -239,12 +254,15 @@ public partial class PalAudioHost : Node
             BgmVolume: BgmVolume,
             SfxVolume: SfxVolume,
             MusicMuted: MusicMuted,
-            SoundMuted: SoundMuted);
+            SoundMuted: SoundMuted,
+            BgmUsesRixSynth: activeRixPlayer is not null);
     }
 
     public override void _ExitTree()
     {
         bgmPlayer.Finished -= OnBgmPlayerFinished;
+        activeRixPlayer = null;
+        activeRixPlayback = null;
         if (bgmPlayer.Playing)
             bgmPlayer.Stop();
         for (int i = 0; i < sfxPool.Length; i++)
@@ -261,6 +279,8 @@ public partial class PalAudioHost : Node
         {
             activeBgmId = core.MusicId;
             activeBgmLoop = core.Loop;
+            activeRixPlayer = null;
+            activeRixPlayback = null;
 
             if (activeBgmId <= 0)
             {
@@ -271,32 +291,65 @@ public partial class PalAudioHost : Node
             }
             else if (Manifest is not null && Manifest.BgmTracksById.TryGetValue(activeBgmId, out PalAudioTrackRecord? record))
             {
-                AudioStreamWav? wav = Manifest.LoadBgmStream(activeBgmId);
-                if (wav is not null)
+                if (NativeAudioManifest.IsRixTrack(record))
                 {
-                    if (activeBgmLoop)
+                    PalRixTrack? rix = Manifest.LoadBgmRixTrack(activeBgmId);
+                    if (rix is not null)
                     {
-                        wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
-                        wav.LoopBegin = record.LoopEnabled ? record.LoopBeginSample : 0;
-                        wav.LoopEnd = record.LoopEnabled ? record.LoopEndSample : record.SampleCount;
+                        if (bgmPlayer.Playing)
+                            bgmPlayer.Stop();
+                        int sampleRate = rix.SampleRate > 0 ? rix.SampleRate : RixSequencer.OutputSampleRate;
+                        activeRixPlayer = new RixStreamPlayer(rix.RixBytes, sampleRate, loop: activeBgmLoop);
+                        bgmPlayer.Stream = new AudioStreamGenerator
+                        {
+                            MixRate = sampleRate,
+                            BufferLength = RixGeneratorBufferSeconds,
+                        };
+                        activeStreamUri = record.StreamUri;
+                        bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
+                        if (IsInsideTree())
+                        {
+                            bgmPlayer.Play();
+                            activeRixPlayback = bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
+                        }
                     }
                     else
                     {
-                        wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
+                        if (bgmPlayer.Playing)
+                            bgmPlayer.Stop();
+                        bgmPlayer.Stream = null;
+                        activeStreamUri = null;
                     }
-
-                    bgmPlayer.Stream = wav;
-                    activeStreamUri = record.StreamUri;
-                    bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
-                    if (IsInsideTree())
-                        bgmPlayer.Play();
                 }
                 else
                 {
-                    if (bgmPlayer.Playing)
-                        bgmPlayer.Stop();
-                    bgmPlayer.Stream = null;
-                    activeStreamUri = null;
+                    AudioStreamWav? wav = Manifest.LoadBgmStream(activeBgmId);
+                    if (wav is not null)
+                    {
+                        if (activeBgmLoop)
+                        {
+                            wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+                            wav.LoopBegin = record.LoopEnabled ? record.LoopBeginSample : 0;
+                            wav.LoopEnd = record.LoopEnabled ? record.LoopEndSample : record.SampleCount;
+                        }
+                        else
+                        {
+                            wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
+                        }
+
+                        bgmPlayer.Stream = wav;
+                        activeStreamUri = record.StreamUri;
+                        bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
+                        if (IsInsideTree())
+                            bgmPlayer.Play();
+                    }
+                    else
+                    {
+                        if (bgmPlayer.Playing)
+                            bgmPlayer.Stop();
+                        bgmPlayer.Stream = null;
+                        activeStreamUri = null;
+                    }
                 }
             }
             else
@@ -310,11 +363,50 @@ public partial class PalAudioHost : Node
         else if (activeBgmId > 0 && bgmPlayer.Stream is not null && !bgmPlayer.Playing && IsInsideTree() && core.IsPlaying)
         {
             bgmPlayer.Play();
+            if (activeRixPlayer is not null)
+                activeRixPlayback = bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
         }
 
         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
         if (!core.IsPlaying && bgmPlayer.Playing)
+        {
             bgmPlayer.Stop();
+            activeRixPlayback = null;
+        }
+    }
+
+    private void FillRixBuffer()
+    {
+        if (activeRixPlayer is null || !bgmPlayer.Playing)
+            return;
+
+        activeRixPlayback ??= bgmPlayer.GetStreamPlayback() as AudioStreamGeneratorPlayback;
+        if (activeRixPlayback is null)
+            return;
+
+        int framesAvailable = activeRixPlayback.GetFramesAvailable();
+        while (framesAvailable >= RixPushChunkFrames)
+        {
+            activeRixPlayer.RenderSamples(rixSampleScratch);
+            for (int i = 0; i < RixPushChunkFrames; i++)
+            {
+                float sample = rixSampleScratch[i] * (1.0f / 32768.0f);
+                rixFrameScratch[i] = new Vector2(sample, sample);
+            }
+
+            if (!activeRixPlayback.PushBuffer(rixFrameScratch))
+                break;
+
+            framesAvailable -= RixPushChunkFrames;
+            if (!activeBgmLoop && activeRixPlayer.IsFinished)
+            {
+                bgmPlayer.Stop();
+                activeRixPlayer = null;
+                activeRixPlayback = null;
+                OnBgmPlayerFinished();
+                break;
+            }
+        }
     }
 
     private void DispatchPendingSounds()
