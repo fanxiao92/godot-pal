@@ -985,7 +985,7 @@ try {
                     $dest = if ($parsed.Flags.ContainsKey('destination')) { [string]$parsed.Flags['destination'] } else { Join-Path ([IO.Path]::GetTempPath()) ('godot-4.7.2-' + [guid]::NewGuid().ToString('N')) }
                     $plat = if ($parsed.Flags.ContainsKey('platform')) { [string]$parsed.Flags['platform'] } else { 'auto' }
                     $exe = & (Join-Path $script:RepoRoot 'scripts/Get-Godot.ps1') -Destination $dest -Platform $plat
-                    if ($LASTEXITCODE -ne 0 -or -not $exe) { throw 'scripts/Get-Godot.ps1 failed.' }
+                    if ([string]::IsNullOrWhiteSpace([string]$exe)) { throw 'scripts/Get-Godot.ps1 failed.' }
                     Write-Output $exe
                     if ($env:GITHUB_ENV) {
                         [IO.File]::AppendAllText($env:GITHUB_ENV, "GODOT_BIN=$exe`n")
