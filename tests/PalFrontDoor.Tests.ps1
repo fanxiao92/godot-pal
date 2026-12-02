@@ -322,11 +322,11 @@ try {
 
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
-    # Verify prepare:v3 / prepare:v3-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation
+    # Verify prepare:v4 / prepare:v4-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
-    Assert-Equal 'v3' $defScope.VersionTag 'default T3 prepare scope must use v3'
-    Assert-Equal 'v3-r3' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v3-r3 for M10-A3 subdomain cache'
+    Assert-Equal 'v4' $defScope.VersionTag 'default T3 prepare scope must use v4'
+    Assert-Equal 'v4-r1' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r1 for ADR-0011 compressed cache'
     Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
     Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
@@ -336,8 +336,8 @@ try {
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneFbpIds) -and $defScope.CutsceneFbpIds -ne 'all') 'default T3 prepare scope must select fast FBP subset'
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
-    Assert-Equal 'v3-full' $fullScope.VersionTag 'full T3 prepare scope must use v3-full'
-    Assert-Equal 'v3-full-r3' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v3-full-r3'
+    Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
+    Assert-Equal 'v4-full-r1' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r1'
     Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
     Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/F/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'

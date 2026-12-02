@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Godot;
+using Pal.Core.Audio;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 
@@ -64,9 +65,10 @@ public partial class PrepareAudio : Node
             string bgmDir = Path.Combine(output, "Bgm");
             string sfxDir = Path.Combine(output, "Sfx");
 
+            bool hasRixTracks = package.BgmEntries.Any(e => string.Equals(e.Format, "rix", StringComparison.Ordinal));
             var manifest = new PalAudioManifest
             {
-                FormatVersion = 1,
+                FormatVersion = hasRixTracks ? 2 : 1,
                 BundleSha256 = package.ManifestSha256,
                 EmptyBgmIds = package.EmptyBgmIds,
                 EmptySfxIds = package.EmptySfxIds,
@@ -92,8 +94,26 @@ public partial class PrepareAudio : Node
                 string streamUri = $"{outputUri}/Bgm/{fileName}";
                 string diskPath = Path.Combine(bgmDir, fileName);
 
-                var stream = BuildAudioStreamWav(entry);
-                Require(ResourceSaver.Save(stream, streamUri) == Error.Ok, "could not save native BGM AudioStreamWav: " + streamUri);
+                bool isRix = string.Equals(entry.Format, "rix", StringComparison.Ordinal);
+                if (isRix)
+                {
+                    var track = new PalRixTrack
+                    {
+                        TrackId = entry.Id,
+                        SampleRate = entry.SampleRate,
+                        RixBytes = entry.PayloadBytes,
+                        SourceArchive = entry.SourceArchive,
+                        SourceSha256 = entry.SourceSha256,
+                    };
+                    Require(ResourceSaver.Save(track, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
+                        "could not save native BGM PalRixTrack: " + streamUri);
+                }
+                else
+                {
+                    var stream = BuildAudioStreamWav(entry);
+                    Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
+                        "could not save native BGM AudioStreamWav: " + streamUri);
+                }
                 publishedFiles.Add(diskPath);
 
                 manifest.BgmTracks.Add(new PalAudioTrackRecord
@@ -107,7 +127,8 @@ public partial class PrepareAudio : Node
                     LoopEndSample = entry.LoopEndSample,
                     SourceArchive = entry.SourceArchive,
                     SourceSha256 = entry.SourceSha256,
-                    WavSha256 = entry.WavSha256,
+                    WavSha256 = entry.PayloadSha256,
+                    Format = isRix ? "rix" : "wav",
                 });
                 manifest.BgmStreamUris[entry.Id] = streamUri;
             }
@@ -122,7 +143,8 @@ public partial class PrepareAudio : Node
                 string diskPath = Path.Combine(sfxDir, fileName);
 
                 var stream = BuildAudioStreamWav(entry);
-                Require(ResourceSaver.Save(stream, streamUri) == Error.Ok, "could not save native SFX AudioStreamWav: " + streamUri);
+                Require(ResourceSaver.Save(stream, streamUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
+                    "could not save native SFX AudioStreamWav: " + streamUri);
                 publishedFiles.Add(diskPath);
 
                 manifest.SfxTracks.Add(new PalAudioTrackRecord
@@ -136,7 +158,8 @@ public partial class PrepareAudio : Node
                     LoopEndSample = entry.LoopEndSample,
                     SourceArchive = entry.SourceArchive,
                     SourceSha256 = entry.SourceSha256,
-                    WavSha256 = entry.WavSha256,
+                    WavSha256 = entry.PayloadSha256,
+                    Format = "wav",
                 });
                 manifest.SfxStreamUris[entry.Id] = streamUri;
             }
@@ -154,14 +177,23 @@ public partial class PrepareAudio : Node
             Require(verified.SfxTracksById.Count == package.SfxEntries.Count, "SFX readback count mismatch");
             foreach (var entry in package.BgmEntries)
             {
-                var loaded = verified.LoadBgmStream(entry.Id);
-                Require(loaded is not null && loaded.Data.SequenceEqual(entry.PcmBytes),
-                    $"BGM {entry.Id} PCM readback mismatch");
+                if (string.Equals(entry.Format, "rix", StringComparison.Ordinal))
+                {
+                    var loadedRix = verified.LoadBgmRixTrack(entry.Id);
+                    Require(loadedRix is not null && loadedRix.RixBytes.SequenceEqual(entry.PayloadBytes),
+                        $"BGM {entry.Id} RIX readback mismatch");
+                }
+                else
+                {
+                    var loaded = verified.LoadBgmStream(entry.Id);
+                    Require(loaded is not null && loaded.Data.SequenceEqual(entry.PayloadBytes),
+                        $"BGM {entry.Id} PCM readback mismatch");
+                }
             }
             foreach (var entry in package.SfxEntries)
             {
                 var loaded = verified.LoadSfxStream(entry.Id);
-                Require(loaded is not null && loaded.Data.SequenceEqual(entry.PcmBytes),
+                Require(loaded is not null && loaded.Data.SequenceEqual(entry.PayloadBytes),
                     $"SFX {entry.Id} PCM readback mismatch");
             }
 
@@ -199,7 +231,7 @@ public partial class PrepareAudio : Node
         Format = AudioStreamWav.FormatEnum.Format16Bits,
         Stereo = false,
         MixRate = entry.SampleRate,
-        Data = entry.PcmBytes,
+        Data = entry.PayloadBytes,
         LoopMode = entry.LoopForward ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled,
         LoopBegin = entry.LoopForward ? entry.LoopBeginSample : 0,
         LoopEnd = entry.LoopForward ? entry.LoopEndSample : 0,
@@ -208,7 +240,8 @@ public partial class PrepareAudio : Node
     private sealed record ArchiveSourceInput(string Archive, long ByteLength, string Sha256, int ChunkCount);
     private sealed record AudioTrackInput(
         int Id,
-        string WavPath,
+        string Format,
+        string PayloadPath,
         int SampleRate,
         int SampleCount,
         bool LoopForward,
@@ -216,8 +249,8 @@ public partial class PrepareAudio : Node
         int LoopEndSample,
         string SourceArchive,
         string SourceSha256,
-        string WavSha256,
-        byte[] PcmBytes);
+        string PayloadSha256,
+        byte[] PayloadBytes);
     private sealed record AudioPackage(
         string ManifestSha256,
         List<ArchiveSourceInput> ArchiveSources,
@@ -252,8 +285,8 @@ public partial class PrepareAudio : Node
         JsonElement root = doc.RootElement;
         Require(root.ValueKind == JsonValueKind.Object, "audio-manifest.json root must be a JSON object");
 
-        int formatVersion = GetRequiredInt(root, "formatVersion", "audio-manifest.json", 1, 1);
-        Require(formatVersion == 1, "audio-manifest.json formatVersion must be 1");
+        int formatVersion = GetRequiredInt(root, "formatVersion", "audio-manifest.json", 1, 2);
+        Require(formatVersion is 1 or 2, "audio-manifest.json formatVersion must be 1 or 2");
         string command = GetRequiredString(root, "command", "audio-manifest.json");
         Require(string.Equals(command, "export-audio", StringComparison.Ordinal), "audio-manifest.json command must be export-audio");
 
@@ -302,13 +335,36 @@ public partial class PrepareAudio : Node
             int id = GetRequiredInt(item, "id", ctx, 0, ushort.MaxValue);
             Require(seenIds.Add(id), $"{ctx}: duplicate id {id}");
 
+            string format = GetRequiredString(item, "format", ctx);
+            if (string.Equals(format, "rix", StringComparison.Ordinal))
+            {
+                Require(isBgm, $"{ctx}: format 'rix' is only supported for BGM tracks");
+                string rixPath = GetRequiredString(item, "rixPath", ctx);
+                Require(!rixPath.StartsWith('/') && !rixPath.Contains("..", StringComparison.Ordinal) && !rixPath.Contains('\\'),
+                    $"{ctx}: invalid relative rixPath '{rixPath}'");
+                int sampleRate = GetRequiredInt(item, "sampleRate", ctx, 1, 192000);
+                string sourceArchive = GetRequiredString(item, "sourceArchive", ctx);
+                string sourceSha256 = GetRequiredHex64(item, "sourceSha256", ctx);
+                string rixSha256 = GetRequiredHex64(item, "rixSha256", ctx);
+
+                byte[] rixBytes = readFile(rixPath);
+                string actualSha = Sha256Hex(rixBytes);
+                Require(string.Equals(actualSha, rixSha256, StringComparison.Ordinal),
+                    $"{ctx}: rixSha256 mismatch for '{rixPath}'");
+                RixSequencer.Validate(rixBytes);
+
+                result.Add(new AudioTrackInput(
+                    id, "rix", rixPath, sampleRate, 0, true, 0, 0,
+                    sourceArchive, sourceSha256, rixSha256, rixBytes));
+                continue;
+            }
+
+            Require(string.Equals(format, "pcm_s16le", StringComparison.Ordinal), $"{ctx}: format must be 'pcm_s16le' or 'rix'");
             string wavPath = GetRequiredString(item, "wavPath", ctx);
             Require(!wavPath.StartsWith('/') && !wavPath.Contains("..", StringComparison.Ordinal) && !wavPath.Contains('\\'),
                 $"{ctx}: invalid relative wavPath '{wavPath}'");
 
-            string format = GetRequiredString(item, "format", ctx);
-            Require(string.Equals(format, "pcm_s16le", StringComparison.Ordinal), $"{ctx}: format must be pcm_s16le");
-            int sampleRate = GetRequiredInt(item, "sampleRate", ctx, 1, 192000);
+            int wavSampleRate = GetRequiredInt(item, "sampleRate", ctx, 1, 192000);
             int channels = GetRequiredInt(item, "channels", ctx, 1, 1);
             int bitsPerSample = GetRequiredInt(item, "bitsPerSample", ctx, 16, 16);
             int sampleCount = GetRequiredInt(item, "sampleCount", ctx, 0, int.MaxValue / 2);
@@ -324,23 +380,22 @@ public partial class PrepareAudio : Node
                 loopEnd = GetRequiredInt(loopEl, "endSample", ctx + ".loop", loopBegin, sampleCount);
             }
 
-            string sourceArchive = GetRequiredString(item, "sourceArchive", ctx);
-            string sourceSha256 = GetRequiredHex64(item, "sourceSha256", ctx);
+            string wavSourceArchive = GetRequiredString(item, "sourceArchive", ctx);
+            string wavSourceSha256 = GetRequiredHex64(item, "sourceSha256", ctx);
             string wavSha256 = GetRequiredHex64(item, "wavSha256", ctx);
 
             byte[] wavBytes = readFile(wavPath);
-            string actualSha = Sha256Hex(wavBytes);
-            Require(string.Equals(actualSha, wavSha256, StringComparison.Ordinal),
+            string actualWavSha = Sha256Hex(wavBytes);
+            Require(string.Equals(actualWavSha, wavSha256, StringComparison.Ordinal),
                 $"{ctx}: wavSha256 mismatch for '{wavPath}'");
 
-            byte[] pcmBytes = DecodeAndVerifyMono16Wav(wavBytes, sampleRate, sampleCount, wavPath);
+            byte[] pcmBytes = DecodeAndVerifyMono16Wav(wavBytes, wavSampleRate, sampleCount, wavPath);
             _ = channels;
             _ = bitsPerSample;
-            _ = isBgm;
 
             result.Add(new AudioTrackInput(
-                id, wavPath, sampleRate, sampleCount, loopForward, loopBegin, loopEnd,
-                sourceArchive, sourceSha256, wavSha256, pcmBytes));
+                id, "pcm_s16le", wavPath, wavSampleRate, sampleCount, loopForward, loopBegin, loopEnd,
+                wavSourceArchive, wavSourceSha256, wavSha256, pcmBytes));
         }
 
         return result;

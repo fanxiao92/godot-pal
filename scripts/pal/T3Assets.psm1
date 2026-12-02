@@ -4,8 +4,8 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSScriptRoot 'PalCommon.psm1') -Global
 }
 
-$script:T3PrepareVersion = 'v3'
-$script:T3PrepareRevision = 3
+$script:T3PrepareVersion = 'v4'
+$script:T3PrepareRevision = 1
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
 $script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26,50'
 $script:T3DefaultSfxIds = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'
@@ -220,7 +220,7 @@ function Get-T3SubdomainPlan {
     $plan.Add([ordered]@{
         Name          = 'effect-sprite'
         Subdir        = 'EffectSprite'
-        MarkerRelPath = 'EffectSprite/Sprites/10.tres'
+        MarkerRelPath = 'EffectSprite/Sprites/10.res'
         Hash          = New-SubdomainHash -Name 'effect-sprite' -ArchiveNames @('data.mkf', 'pat.mkf') -ParamsText 'mode=effect'
     })
     $plan.Add([ordered]@{

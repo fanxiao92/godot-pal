@@ -29,7 +29,7 @@
 | `palette.c` / `video.c` | 调色板、淡入淡出、离屏波浪/屏缓冲、视口 | `PaletteDecoder`, `FbpImageDecoder` | `Events/TriggerScriptSession`, `Events/DynamicEventWorld` (调色板/屏效/屏缓冲状态机) | `Rendering/PalLutPaletteController`, `Rendering/PalOffscreenCompositor`, `Rendering/PalIndexedTextureFactory`, `Rendering/PalIndexedDrawLayer`, `Dialogue/PalDialoguePaletteSurface` | ✅ M9 路线 C 索引调色板 LUT、320×200 离屏波浪/屏缓冲与全 10 条屏效闭环 |
 | `res.c` / `yj1.c` | MKF 归档、YJ1/YJ2 解压 | `MkfArchive`, `Yj2Decoder`, `ArchiveInspector` | —（墙后零 MKF） | —（墙后零 MKF） | ✅ 离线提取全覆盖 |
 | `input.c` | 键盘输入映射与防重入 | — | `Exploration/ExplorationInput` | `Main` | ✅ 方向/确认/取消/战斗快捷键 |
-| `audio.c` / `sound.c` / `rixplay.cpp` | RIX 音乐、音效 | `AudioExporter`, `RixSequencer`, `Opl2Synth`, `WavPcmCodec` | `Audio/AudioStateMachine`, `Events/TriggerScriptSession` | `Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Main.Story` | ✅ M9 纯 .NET RIX/OPL2 合成、Sounds.mkf 导出与全量音频运行时 |
+| `audio.c` / `sound.c` / `rixplay.cpp` | RIX 音乐、音效 | `AudioExporter`, `WavPcmCodec` | `Audio/AudioStateMachine`, `Audio/RixSequencer`, `Audio/Opl2Synth`, `Audio/RixStreamPlayer`, `Events/TriggerScriptSession` | `Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Resources/PalRixTrack`, `Main.Story` | ✅ M9/ADR-0011 纯 .NET RIX/OPL2 实时合成、Sounds.mkf 压缩导出与全量音频运行时 |
 | `ending.c` / `aviplay.c` / `rngplay.c` | RNG 过场动画、可选 AVI、标题主菜单与结局 | `RngMovieExtractor`, `CutsceneExporter`, `FbpImageDecoder` | `Cutscene/IndexedCanvas64K`, `Cutscene/RngBytecodeDecoder`, `Cutscene/EndingSequenceSession` | `Cutscene/PalCutscenePlayer`, `Cutscene/PalTitleMenuController`, `Cutscene/PalCutsceneVideoHelper`, `Resources/PalCutsceneManifest`, `Main.Cutscene` | ✅ M9 RNG/FBP/可选 AVI 过场、98 柔情版标题主菜单与 0x00A0 结局闭环 |
 
 ## 3. 已接入运行时 Opcode 速览（165 条）

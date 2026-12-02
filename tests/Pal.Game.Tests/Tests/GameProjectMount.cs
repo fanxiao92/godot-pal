@@ -17,6 +17,7 @@ internal static class GameProjectMount
         RegexOptions.Compiled);
 
     private static bool mountedWithRealAssets;
+    private static bool scriptsLookedUp;
     private static int stagedSamplesRefCount;
     private static bool stagedSamplesOwned;
     private static readonly List<Resource> pinnedSampleResources = [];
@@ -83,7 +84,18 @@ internal static class GameProjectMount
             throw new InvalidOperationException("ProjectSettings.LoadResourcePack failed for: " + zipPath);
         }
 
-        Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
+        if (!scriptsLookedUp)
+        {
+            try
+            {
+                Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
+            }
+            catch (ArgumentException ex) when (ex.Message.Contains("same key", StringComparison.OrdinalIgnoreCase))
+            {
+                // Godot already registered Pal.Game scripts in ScriptManagerBridge before EnsureMounted ran.
+            }
+            scriptsLookedUp = true;
+        }
         if (includeRealAssets) mountedWithRealAssets = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {

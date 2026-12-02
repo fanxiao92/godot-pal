@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json.Nodes;
+using Pal.Core.Audio;
 using Xunit;
 
 namespace Pal.Extract.Tests;
@@ -28,7 +29,7 @@ public class ExportAudioCliTests
         Assert.True(File.Exists(manifestPath));
         JsonObject manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
 
-        Assert.Equal(1, manifest["formatVersion"]!.GetValue<int>());
+        Assert.Equal(2, manifest["formatVersion"]!.GetValue<int>());
         Assert.Equal("export-audio", manifest["command"]!.GetValue<string>());
 
         JsonObject summary = manifest["summary"]!.AsObject();
@@ -42,27 +43,21 @@ public class ExportAudioCliTests
         Assert.Equal([1], manifest["emptyBgmIds"]!.AsArray().Select(n => n!.GetValue<int>()).ToArray());
         Assert.Equal([1], manifest["emptySfxIds"]!.AsArray().Select(n => n!.GetValue<int>()).ToArray());
 
-        // Verify BGM entries & WAV files.
+        // Verify BGM entries & raw validated RIX files (ADR-0011 runtime synthesis).
         JsonArray bgmArray = manifest["bgm"]!.AsArray();
         Assert.Equal(2, bgmArray.Count);
         JsonObject bgm0 = bgmArray[0]!.AsObject();
         Assert.Equal(0, bgm0["id"]!.GetValue<int>());
-        Assert.Equal("bgm/bgm_0000.wav", bgm0["wavPath"]!.GetValue<string>());
+        Assert.Equal("rix", bgm0["format"]!.GetValue<string>());
+        Assert.Equal("bgm/bgm_0000.rix", bgm0["rixPath"]!.GetValue<string>());
         Assert.Equal(22050, bgm0["sampleRate"]!.GetValue<int>());
-        Assert.Equal(1, bgm0["channels"]!.GetValue<int>());
-        Assert.Equal(16, bgm0["bitsPerSample"]!.GetValue<int>());
-        JsonObject bgm0Loop = bgm0["loop"]!.AsObject();
-        Assert.Equal("forward", bgm0Loop["mode"]!.GetValue<string>());
-        Assert.Equal(2, bgm0Loop["renderPasses"]!.GetValue<int>());
-        Assert.Equal(0, bgm0Loop["beginSample"]!.GetValue<int>());
-        Assert.Equal(bgm0["sampleCount"]!.GetValue<int>(), bgm0Loop["endSample"]!.GetValue<int>());
 
-        byte[] bgm0Wav = File.ReadAllBytes(Path.Combine(workspace.Output, "bgm", "bgm_0000.wav"));
-        DecodedWavPcm bgm0Decoded = WavPcmCodec.DecodeAndNormalizeMono(bgm0Wav);
-        Assert.Equal(22050, bgm0Decoded.SampleRate);
-        Assert.Equal(16, bgm0Decoded.SourceBitsPerSample);
-        Assert.Equal(bgm0["sampleCount"]!.GetValue<int>(), bgm0Decoded.Samples.Length);
-        Assert.Contains(bgm0Decoded.Samples, s => Math.Abs((int)s) > 200);
+        byte[] bgm0Rix = File.ReadAllBytes(Path.Combine(workspace.Output, "bgm", "bgm_0000.rix"));
+        Assert.Equal(bgm0["byteLength"]!.GetValue<int>(), bgm0Rix.Length);
+        var streamPlayer = new RixStreamPlayer(bgm0Rix, loop: false);
+        short[] renderedSamples = new short[4096];
+        streamPlayer.RenderSamples(renderedSamples);
+        Assert.Contains(renderedSamples, s => Math.Abs((int)s) > 200);
 
         // Verify SFX 0 (upgraded from 8-bit unsigned) and SFX 2 (preserved 16-bit signed).
         JsonArray sfxArray = manifest["sfx"]!.AsArray();
@@ -109,8 +104,8 @@ public class ExportAudioCliTests
         JsonObject manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(workspace.Output, "audio-manifest.json")))!.AsObject();
         Assert.Equal([2], manifest["bgm"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ToArray());
         Assert.Equal([0], manifest["sfx"]!.AsArray().Select(n => n!["id"]!.GetValue<int>()).ToArray());
-        Assert.True(File.Exists(Path.Combine(workspace.Output, "bgm", "bgm_0002.wav")));
-        Assert.False(File.Exists(Path.Combine(workspace.Output, "bgm", "bgm_0000.wav")));
+        Assert.True(File.Exists(Path.Combine(workspace.Output, "bgm", "bgm_0002.rix")));
+        Assert.False(File.Exists(Path.Combine(workspace.Output, "bgm", "bgm_0000.rix")));
         Assert.True(File.Exists(Path.Combine(workspace.Output, "sfx", "sfx_0000.wav")));
         Assert.False(File.Exists(Path.Combine(workspace.Output, "sfx", "sfx_0002.wav")));
     }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
+using Pal.Core.Audio;
 using static Pal.Extract.ExportSupport;
 
 namespace Pal.Extract;
@@ -103,42 +104,26 @@ public static class AudioExporter
                         continue;
                     }
 
-                    RixRenderedAudio rendered = DecodeResource("mus.mkf", id, () => RixSequencer.RenderTwoPassLoop(raw));
-                    byte[] wavBytes = WavPcmCodec.EncodeMono16Bit(rendered.Samples, rendered.SampleRate);
+                    RixTrackInfo trackInfo = DecodeResource("mus.mkf", id, () => RixSequencer.Validate(raw));
+                    string sha = Convert.ToHexStringLower(SHA256.HashData(raw));
 
                     Directory.CreateDirectory(bgmDir);
-                    string fileName = $"bgm_{id:D4}.wav";
-                    File.WriteAllBytes(Path.Combine(bgmDir, fileName), wavBytes);
-
-                    double durationSeconds = rendered.SampleRate > 0
-                        ? Math.Round(rendered.Samples.Length / (double)rendered.SampleRate, 6)
-                        : 0.0;
+                    string fileName = $"bgm_{id:D4}.rix";
+                    File.WriteAllBytes(Path.Combine(bgmDir, fileName), raw);
 
                     bgmEntries.Add(new JsonObject
                     {
                         ["id"] = id,
-                        ["wavPath"] = $"bgm/{fileName}",
-                        ["format"] = "pcm_s16le",
-                        ["sampleRate"] = rendered.SampleRate,
-                        ["channels"] = rendered.Channels,
-                        ["bitsPerSample"] = rendered.BitsPerSample,
-                        ["sampleCount"] = rendered.Samples.Length,
-                        ["durationSeconds"] = durationSeconds,
-                        ["loop"] = new JsonObject
-                        {
-                            ["mode"] = "forward",
-                            ["renderPasses"] = rendered.PassCount,
-                            ["beginSample"] = rendered.LoopBeginSample,
-                            ["endSample"] = rendered.LoopEndSample,
-                            ["ticksPerPass"] = rendered.TotalTicksPerPass,
-                            ["tickRateHz"] = RixSequencer.TickRateHz
-                        },
-                        ["rhythmMode"] = rendered.RhythmMode,
-                        ["instrumentCount"] = rendered.InstrumentCount,
+                        ["rixPath"] = $"bgm/{fileName}",
+                        ["format"] = "rix",
+                        ["sampleRate"] = RixSequencer.OutputSampleRate,
+                        ["byteLength"] = raw.Length,
+                        ["rhythmMode"] = trackInfo.RhythmMode,
+                        ["instrumentCount"] = trackInfo.InstrumentCount,
                         ["sourceArchive"] = "mus.mkf",
                         ["sourceChunkBytes"] = raw.Length,
-                        ["sourceSha256"] = Convert.ToHexStringLower(SHA256.HashData(raw)),
-                        ["wavSha256"] = Convert.ToHexStringLower(SHA256.HashData(wavBytes))
+                        ["sourceSha256"] = sha,
+                        ["rixSha256"] = sha
                     });
                     bgmExported++;
                 }
@@ -210,7 +195,7 @@ public static class AudioExporter
 
             var manifest = new JsonObject
             {
-                ["formatVersion"] = 1,
+                ["formatVersion"] = 2,
                 ["command"] = "export-audio",
                 ["selection"] = new JsonObject
                 {

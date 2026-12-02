@@ -42,12 +42,8 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         var result = await Editor("--fire-input", Input, "--fire-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "2", result.Text);
-        Assert.Equal(new[] { "Sprites", "Textures" }, TopLevel(output));
-        Assert.Equal(new[]
-        {
-            "Sprites/3.tres", "Sprites/7.tres",
-            "Textures/3/0.tres", "Textures/3/1.tres", "Textures/3/2.tres", "Textures/7/0.tres",
-        }, Files(output));
+        Assert.Equal(new[] { "Sprites" }, TopLevel(output));
+        Assert.Equal(new[] { "Sprites/3.res", "Sprites/7.res" }, Files(output));
         Assert.Equal(before, Snapshot(Input));
         string[] published = Snapshot(output);
         var collision = await Editor("--fire-input", Input, "--fire-output", output);
@@ -98,7 +94,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         var result = await Editor("--effect-input", Input, "--effect-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "1", result.Text);
-        Assert.Equal(new[] { "Sprites/10.tres", "Textures/10/0.tres" }, Files(output));
+        Assert.Equal(new[] { "Sprites/10.res" }, Files(output));
     }
 
     [Fact]
@@ -158,7 +154,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "1", result.Text);
         // Only summon chunk >= 10 (wSummonEffect + 10) is published; player chunk 2 is excluded.
-        Assert.Equal(new[] { "Sprites/11.tres", "Textures/11/0.tres" }, Files(output));
+        Assert.Equal(new[] { "Sprites/11.res" }, Files(output));
     }
 
     [Fact]
@@ -223,7 +219,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         var result = await Editor("--f-input", Input, "--f-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "3", result.Text);
-        Assert.Equal(new[] { "Sprites/0.tres", "Sprites/10.tres", "Sprites/9.tres", "Textures/0/0.tres", "Textures/10/0.tres", "Textures/9/0.tres" }, Files(output));
+        Assert.Equal(new[] { "Sprites/0.res", "Sprites/10.res", "Sprites/9.res" }, Files(output));
     }
 
     [Fact]
@@ -267,7 +263,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         var result = await Editor("--abc-input", Input, "--abc-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker + "1", result.Text);
-        Assert.Equal(new[] { "Sprites/1.tres", "Textures/1/0.tres" }, Files(output));
+        Assert.Equal(new[] { "Sprites/1.res" }, Files(output));
     }
 
     [Theory]
@@ -350,7 +346,7 @@ public sealed class FireEffectsPrepareProcessTests : IDisposable
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "2", prepared.Text);
         Assert.Contains("Prepared native Godot fire effects sprites.", prepared.Text);
-        Assert.Equal(new[] { "Sprites", "Textures" }, TopLevel(output));
+        Assert.Equal(new[] { "Sprites" }, TopLevel(output));
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
         var collision = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);

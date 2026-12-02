@@ -138,10 +138,12 @@ public sealed class WorldPrepareProcessTests : IDisposable
         var first = await RunPrepare(Input, output, "-EventsPath", EventsInput);
         Assert.True(first.ExitCode == 0, first.Text);
         Assert.True(File.Exists(Path.Combine(output, "WorldManifest.tres")), first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "GlobalEventObjects.tres")), first.Text);
-        Assert.True(File.Exists(Path.Combine(output, "EventArchive.tres")), first.Text);
+        Assert.True(File.Exists(Path.Combine(output, "GlobalEventObjects.res")), first.Text);
+        Assert.True(File.Exists(Path.Combine(output, "EventArchive.res")), first.Text);
         Assert.Empty(Directory.GetFiles(output, "*.json", SearchOption.AllDirectories));
         Assert.Empty(Directory.GetFiles(output, "*.tscn", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(output, "*.png", SearchOption.AllDirectories));
+        Assert.Empty(Directory.GetFiles(output, "*.import", SearchOption.AllDirectories));
         Assert.Equal(beforeInput, Snapshot(Input));
         Assert.Equal(beforeEvents, Snapshot(EventsInput));
 

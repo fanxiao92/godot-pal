@@ -78,19 +78,20 @@ func _initialize() -> void:
         fail("Scene 3 must reference distinct Map-2.tres")
         return
 
-    # Verify map cells & tile textures
+    # Verify map cells & authoritative indexed tile frame (zero legacy PNG/.ctex, ADR-0011)
     var map1 = scene1.get("Map")
     if map1.get("RawCells").size() != 16384 or map1.get("RawCells")[0] != 0x03022500 or map1.get("RawCells")[134] != 0x07012401:
         fail("Map 1 cells mismatch")
         return
-    var tile_tex = map1.get("Tiles").get("Frames")[0].get("Texture")
-    if tile_tex == null or tile_tex.get_image().is_empty():
-        fail("Map 1 tile texture not loadable")
+    var tile_frame = map1.get("Tiles").get("Frames")[0]
+    if tile_frame == null or tile_frame.get("Width") != 2 or tile_frame.get("Height") != 2:
+        fail("Map 1 tile frame dimensions mismatch")
         return
-    var img = tile_tex.get_image()
-    img.convert(Image.FORMAT_RGBA8)
-    if img.get_data() != PackedByteArray([0, 20, 80, 255, 40, 20, 80, 255, 0, 20, 80, 0, 80, 20, 80, 255]):
-        fail("Map 1 tile RGBA mismatch")
+    if tile_frame.get("Indices") != PackedByteArray([0, 1, 0, 2]) or tile_frame.get("Alpha") != PackedByteArray([255, 255, 0, 255]):
+        fail("Map 1 tile Indices/Alpha mismatch")
+        return
+    if tile_frame.get("Texture") != null:
+        fail("Map 1 tile legacy Texture must be null")
         return
 
     # Verify night palette resource

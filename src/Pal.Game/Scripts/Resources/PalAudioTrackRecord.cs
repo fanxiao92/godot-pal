@@ -16,4 +16,5 @@ public partial class PalAudioTrackRecord : Resource
     [Export] public string SourceArchive { get; set; } = "";
     [Export] public string SourceSha256 { get; set; } = "";
     [Export] public string WavSha256 { get; set; } = "";
+    [Export] public string Format { get; set; } = "";
 }

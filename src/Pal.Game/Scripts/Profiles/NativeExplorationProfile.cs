@@ -95,13 +95,15 @@ public static class NativeExplorationProfile
         try { plan = rules.BuildPlan(leader); }
         catch (InvalidOperationException e) { throw new InvalidDataException(profileUri + ": " + e.Message, e); }
         var textures = new Dictionary<(bool Tile, int Id, int Frame), Texture2D>();
-        foreach (var tile in tileTextures) textures.Add((true, scene.MapId, tile.Key), tile.Value);
+        foreach (var tile in tileTextures)
+            if (tile.Value is not null) textures.Add((true, scene.MapId, tile.Key), tile.Value);
         foreach (var sprite in scene.Sprites)
-        foreach (var frame in sprite.Frames) textures.Add((false, sprite.SpriteId, frame.Index), frame.Texture);
+        foreach (var frame in sprite.Frames)
+            if (frame.Texture is not null) textures.Add((false, sprite.SpriteId, frame.Index), frame.Texture);
         return new(rules, leader, plan, neighbors.AsReadOnly(), textures);
     }
 
-    private static Dictionary<int, Texture2D> ValidateMap(PalSceneData scene)
+    private static Dictionary<int, Texture2D?> ValidateMap(PalSceneData scene)
     {
         var map = scene.Map;
         Require(map != null && map.Tiles != null && map.Tiles.Frames != null && map.RawCells != null
@@ -130,9 +132,20 @@ public static class NativeExplorationProfile
                 Require(frame != null && frame.Index is >= 0 and <= ushort.MaxValue && !frames.ContainsKey(frame.Index), "sprite frame Index invalid/duplicate");
                 Require(frame.SourceOffset >= 0 && frame.Width is > 0 and <= ushort.MaxValue && frame.Height is > 0 and <= ushort.MaxValue,
                     "sprite frame size/offset invalid");
-                pixels += (long)frame.Width * frame.Height;
-                Require(pixels <= 16 * 1024 * 1024 && frame.Texture != null && frame.Texture.GetWidth() == frame.Width
-                    && frame.Texture.GetHeight() == frame.Height, "sprite frame texture dimensions/budget mismatch");
+                long framePixels = (long)frame.Width * frame.Height;
+                pixels += framePixels;
+                Require(pixels <= 16 * 1024 * 1024, "sprite frame pixel budget exceeded");
+                if (frame.Texture != null)
+                {
+                    Require(frame.Texture.GetWidth() == frame.Width && frame.Texture.GetHeight() == frame.Height,
+                        "sprite frame texture dimensions mismatch");
+                }
+                else
+                {
+                    Require(frame.Indices != null && frame.Alpha != null
+                        && frame.Indices.Length == framePixels && frame.Alpha.Length == framePixels,
+                        "sprite frame requires Texture or authoritative Indices/Alpha planes");
+                }
                 frames.Add(frame.Index, new(frame.Index, frame.Width, frame.Height));
             }
             // Native imports retain extra addressable aliases beyond the nominal frame count.

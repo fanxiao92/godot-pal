@@ -110,14 +110,10 @@ try {
     }
     $common = @('--headless', '--path', $project, 'res://Editor/PrepareWorld.tscn', '--', '--world-input', $inputRoot, '--world-output', $outputRoot)
     if ($null -ne $eventsRoot) { $common += @('--world-events', $eventsRoot) }
-    # Process 1: validate bundle and copy deduplicated PNGs.
-    Invoke-Checked $godot ($common + @('--world-phase', 'textures')) 'PAL_PREPARE_WORLD_TEXTURES'
-    # Process 2: single Godot headless editor import pass for all copied PNGs.
-    Invoke-Checked $godot @('--headless', '--path', $project, '--editor', '--import') ''
+    # Single batch write of all compressed native .res resources + WorldManifest.tres (zero PNG/.import/.ctex, ADR-0011).
+    Invoke-Checked $godot ($common + @('--world-phase', 'resources')) 'PAL_PREPARE_WORLD_NATIVE'
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
     if ($null -ne $eventsRoot) { Assert-NoLink $eventsRoot; Assert-TreeNoLink $eventsRoot }
-    # Process 3: single batch write of all native .tres resources + WorldManifest.tres.
-    Invoke-Checked $godot ($common + @('--world-phase', 'resources')) 'PAL_PREPARE_WORLD_NATIVE'
     Write-Host 'Prepared native Godot world: WorldManifest.tres'
     exit 0
 } catch {
