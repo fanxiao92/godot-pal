@@ -547,6 +547,66 @@ try {
     Assert-Equal 0 $missingAnalyzer.Count "Godot.NET.Sdk project(s) missing Pal.Analyzers reference: $($missingAnalyzer -join ', ')"
     Pass 'all Godot.NET.Sdk projects reference Pal.Analyzers as an Analyzer'
 
+    # Case 28: assets pack CLI contract, defaults, invalid --only/--scope, and unprepared cache fail-closed
+    Assert-True ($helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'pack\s+Pack prepared' -and $helpRes.StdOut -match '--only') 'help output must document assets pack and --only'
+
+    $badOnlyOut = Join-Path $workDir 'assets-pack-bad-only'
+    $badOnlyRes = Invoke-Pal @('assets', 'pack', '--only', 'bogus', '--out', $badOnlyOut)
+    Assert-Equal 1 $badOnlyRes.ExitCode 'assets pack --only bogus must exit 1'
+    Assert-True ($badOnlyRes.StdErr -match 'assets\|audio\|all') "invalid --only error must list allowed values; got: $($badOnlyRes.StdErr)"
+    $badOnlySum = [IO.File]::ReadAllText((Join-Path $badOnlyOut 'run-summary.json'), $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $badOnlySum.status 'invalid --only run-summary status must be error'
+
+    $badPackScopeOut = Join-Path $workDir 'assets-pack-bad-scope'
+    $badPackScopeRes = Invoke-Pal @('assets', 'pack', '--scope', 'bogus', '--out', $badPackScopeOut)
+    Assert-Equal 1 $badPackScopeRes.ExitCode 'assets pack --scope bogus must exit 1'
+    Assert-True ($badPackScopeRes.StdErr -match 'Unsupported T3 assets scope') "invalid --scope error must report unsupported scope; got: $($badPackScopeRes.StdErr)"
+
+    $prevRawPack = $env:PAL_RAW_DATA_DIR
+    $prevCachePack = $env:PAL_CACHE_DIR
+    try {
+        # Unset PAL_RAW_DATA_DIR + default --out -> writes run-summary.json under .artifacts/asset-packs/ and hints --scope full
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        $packDefaultRepo = Join-Path $workDir 'assets-pack-default-root'
+        [void][IO.Directory]::CreateDirectory($packDefaultRepo)
+        $noRawPackRes = Invoke-Pal @('assets', 'pack', '--repo-root', $packDefaultRepo)
+        Assert-Equal 1 $noRawPackRes.ExitCode 'assets pack without PAL_RAW_DATA_DIR must exit 1'
+        Assert-True ($noRawPackRes.StdErr -match 'PAL_RAW_DATA_DIR' -and $noRawPackRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unconfigured assets pack must mention PAL_RAW_DATA_DIR and prepare --scope full; got: $($noRawPackRes.StdErr)"
+        $defaultPackSummary = Join-Path $packDefaultRepo '.artifacts/asset-packs/run-summary.json'
+        Assert-True (Test-Path -LiteralPath $defaultPackSummary -PathType Leaf) 'assets pack default --out must resolve to .artifacts/asset-packs/'
+
+        # Configured PAL_RAW_DATA_DIR + empty PAL_CACHE_DIR -> unprepared cache fail-closed
+        $packCacheRoot = Join-Path $workDir 'assets-pack-empty-cache'
+        [void][IO.Directory]::CreateDirectory($packCacheRoot)
+        $env:PAL_RAW_DATA_DIR = $hashDir
+        $env:PAL_CACHE_DIR = $packCacheRoot
+        $unprepOut = Join-Path $workDir 'assets-pack-unprepared'
+        $unprepRes = Invoke-Pal @('assets', 'pack', '--out', $unprepOut)
+        Assert-Equal 1 $unprepRes.ExitCode 'assets pack with unprepared cache must exit 1'
+        Assert-True ($unprepRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unprepared cache error must prompt ./pal.ps1 assets prepare --scope full; got: $($unprepRes.StdErr)"
+
+        # cache-manifest.json exists but required subdomain stamps/markers are missing -> fail-closed
+        # Omitting --only defaults to 'all' (must report both non-audio e.g. 'world' and 'audio' missing)
+        $cacheInfoForPack = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'full'
+        [void][IO.Directory]::CreateDirectory($cacheInfoForPack.AssetsDir)
+        [IO.File]::WriteAllText((Join-Path $cacheInfoForPack.AssetsDir 'cache-manifest.json'), "{}`n", $utf8)
+        $staleAllOut = Join-Path $workDir 'assets-pack-stale-all'
+        $staleAllRes = Invoke-Pal @('assets', 'pack', '--out', $staleAllOut)
+        Assert-Equal 1 $staleAllRes.ExitCode 'assets pack (default --only all) with missing subdomains must exit 1'
+        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name both world and audio and prepare command; got: $($staleAllRes.StdErr)"
+
+        $staleOut = Join-Path $workDir 'assets-pack-stale'
+        $staleRes = Invoke-Pal @('assets', 'pack', '--only', 'audio', '--out', $staleOut)
+        Assert-Equal 1 $staleRes.ExitCode 'assets pack with missing required subdomain must exit 1'
+        Assert-True ($staleRes.StdErr -match 'audio' -and $staleRes.StdErr -notmatch '\bworld\b' -and $staleRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "missing audio subdomain error must name audio (not world) and prepare command; got: $($staleRes.StdErr)"
+    } finally {
+        if ($null -eq $prevRawPack) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRawPack }
+        if ($null -eq $prevCachePack) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_DIR = $prevCachePack }
+    }
+    Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and unprepared fail-closed'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

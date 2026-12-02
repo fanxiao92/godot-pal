@@ -43,6 +43,7 @@ Commands:
         import           Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests
 
   assets prepare         Prepare T3 shared real-asset cache (default) or wrap scripts/Prepare-*.ps1 (--kind)
+         pack            Pack prepared T3Real shared cache into external pal-assets.pck / pal-audio.pck
          status          Show shared T3 asset & golden cache status
          inspect         Redacted MKF archive & T3 cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
 
@@ -66,7 +67,8 @@ Common Options:
   --destination <dir>    godot install: target directory
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status, test e2e: default (E2E scenes + T3 subset, prepare:v3) or full (all campaign domains, prepare:v3-full)
+  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
+  --only <name>          assets pack: assets|audio|all (default all)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -92,7 +94,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'input', 'output',
+        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
@@ -780,7 +782,13 @@ if ($cmd -eq 'report') {
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$explicitOut = if ($parsed.Flags.ContainsKey('out')) { [string]$parsed.Flags['out'] } else { '' }
+$explicitOut = if ($parsed.Flags.ContainsKey('out')) {
+    [string]$parsed.Flags['out']
+} elseif ($cmd -eq 'assets' -and $sub -eq 'pack') {
+    '.artifacts/asset-packs'
+} else {
+    ''
+}
 $artifactsDir = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $explicitOut -Label ($commandLabel -replace '\s+', '-')
 $state = @{
     Status        = 'passed'
@@ -1064,9 +1072,52 @@ try {
                 'inspect' {
                     Invoke-AssetsInspect -RepositoryRoot $script:RepoRoot -AsJson:$parsed.Flags.ContainsKey('json')
                 }
+                'pack' {
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
+                    $onlyOpt = if ($parsed.Flags.ContainsKey('only')) { ([string]$parsed.Flags['only']).Trim().ToLowerInvariant() } else { 'all' }
+                    if ($onlyOpt -notin @('assets', 'audio', 'all')) {
+                        $state.Status = 'error'
+                        throw "assets pack --only must be one of <assets|audio|all>, got '$onlyOpt'."
+                    }
+                    $scopeInfo = Resolve-T3PrepareScope -Scope $scopeOpt
+                    $prepareHint = "./pal.ps1 assets prepare --scope $($scopeInfo.Scope)"
+                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot -Scope $scopeInfo.Scope
+                    if (-not $info.Configured) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: PAL_RAW_DATA_DIR is not configured or does not exist. Set PAL_RAW_DATA_DIR and run ``$prepareHint`` first."
+                    }
+                    if (-not $info.AssetsHit) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: T3 shared asset cache for scope '$($scopeInfo.Scope)' ($($info.CacheKey)) is not prepared. Run ``$prepareHint`` first."
+                    }
+                    $rawFileHashes = Get-T3RawArchiveMap -RawDataDir (Get-T3RawDataDirectory)
+                    $subdomainPlan = Get-T3SubdomainPlan -ScopeInfo $scopeInfo -RawFileHashes $rawFileHashes
+                    $missingSubdomains = [Collections.Generic.List[string]]::new()
+                    foreach ($sd in $subdomainPlan) {
+                        $isAudioSub = ([string]$sd.Name -ieq 'audio')
+                        $needed = ($onlyOpt -eq 'all') -or ($onlyOpt -eq 'audio' -and $isAudioSub) -or ($onlyOpt -eq 'assets' -and -not $isAudioSub)
+                        if (-not $needed) { continue }
+                        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sd)) {
+                            $missingSubdomains.Add([string]$sd.Name)
+                        }
+                    }
+                    if ($missingSubdomains.Count -gt 0) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: T3 shared cache for scope '$($scopeInfo.Scope)' is missing or stale required subdomain(s): $($missingSubdomains -join ', '). Run ``$prepareHint`` first."
+                    }
+                    $packArgs = @(
+                        '-SourceDir', $info.AssetsDir,
+                        '-OutDir', $artifactsDir,
+                        '-Only', $onlyOpt,
+                        '-PrepareSignature', $info.CacheKey
+                    )
+                    if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
+                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
+                    if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
+                }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect."
+                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect, pack."
                 }
             }
         }

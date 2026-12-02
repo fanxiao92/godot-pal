@@ -50,9 +50,20 @@ public sealed partial class PrepareProcessTests : IDisposable
     private static string[] Snapshot(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
         .Select(p => $"{Path.GetRelativePath(directory, p)}:{M1Bundle.Hash(File.ReadAllBytes(p))}:{File.GetLastWriteTimeUtc(p).Ticks}").ToArray();
     private Task<Result> Prepare(params string[] args) => Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"), "-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot, .. args]);
-    internal static async Task<Result> Run(string file, params string[] args)
+    internal static Task<Result> Run(string file, params string[] args) =>
+        RunWithEnv(file, environment: null, args);
+
+    internal static async Task<Result> RunWithEnv(
+        string file,
+        IReadOnlyDictionary<string, string>? environment,
+        params string[] args)
     {
         var info = new ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
+        if (environment is not null)
+        {
+            foreach ((string key, string value) in environment)
+                info.Environment[key] = value;
+        }
         foreach (var arg in args) info.ArgumentList.Add(arg);
         using var p = Process.Start(info)!;
         var stdout = p.StandardOutput.ReadToEndAsync(); var stderr = p.StandardError.ReadToEndAsync();
