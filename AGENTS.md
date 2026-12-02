@@ -19,7 +19,7 @@
 ## 不可逆与安全硬约束
 
 1. **授权边界**：保留用户改动；提交、推送、合并、依赖/工具链升级、分支保护修改与远端写操作须获明确授权，不自行跨项目统一测试框架版本。
-2. **版权与真实资产隔离**：`data/raw/`、`data/extracted/`、`src/Pal.Game/Assets/` 及真实原始/派生资源、版权截图与本机私密路径永不提交、永不上传；参考源码 `reference/sdlpal/` 只读、不编译不运行（路径/文本检索默认排除 `reference/sdlpal/`，导航见 [reference/README.md](reference/README.md)）。忠实移植与扩展分开说明。
+2. **版权与真实资产隔离**：`data/raw/`、`data/extracted/`、`src/Pal.Game/Assets/` 及真实原始/派生资源、版权截图、Diagnostic Bundle、金图基线与双端对照图永不提交 Git、永不上传 GitHub（仅存本地 `.artifacts/` 或仓外目录，远端仅回填脱敏文字结论与数值指标）。**仓内源码树 `reference/sdlpal/` 绝对只读、永不编译、永不运行、永不混入 `src/` 与发行包**（路径/文本检索默认排除 `reference/sdlpal/`，导航见 [reference/README.md](reference/README.md)）；如需双端对照验证，仅允许按需使用**仓外独立部署的本机参考运行器**（通过 `PAL_REFERENCE_RUNNER_DIR` 指定，不纳入 T0/T1/CI，且与本地 Godot 互斥串行，详见 [ADR-0012](docs/adr/0012-local-reference-oracle-and-isolation.md)）。忠实移植与扩展分开说明。
 3. **本地引擎串行与进程隐私**：本地 Godot、GdUnit 与资源准备全局串行（worktree 只隔离文件不隔离进程）；发现已有 Godot 进程先暂停确认归属，不擅自结束未知进程。全局 Godot 检查仅获取 PID/Name，不采集外部项目命令行、父链、文件或日志。
 4. **异常止损与证据完整性**：测试结果同时核对进程退出码与 TRX `outcome`/`failed`（及 `run-summary.json`）；门内不自动重试、不设 quarantine，部分通过或 `aborted=0` 不等于完成。发生崩溃、中止、超时、未知退出或结果缺失立即保留命令、提交、原日志和部分结果并停止；重试、续跑或放宽断言/时限须明确批准。
 5. **验证面不可互代**：Unit 不替代引擎接线；headless 不替代 GPU 像素核对；GPU 截图不替代人工桌面观感确认；workflow 文件存在或仓库 public 不等于服务端分支保护生效。
