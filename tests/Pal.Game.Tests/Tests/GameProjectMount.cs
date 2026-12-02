@@ -38,8 +38,8 @@ internal static class GameProjectMount
 
     internal static void EnsureMounted(bool includeRealAssets = false)
     {
-        if (ResourceLoader.Exists("res://Scenes/Main.tscn")
-            && (!includeRealAssets || mountedWithRealAssets))
+        bool baseProjectAlreadyMounted = ResourceLoader.Exists("res://Scenes/Main.tscn");
+        if (baseProjectAlreadyMounted && (!includeRealAssets || mountedWithRealAssets))
         {
             return;
         }
@@ -53,7 +53,10 @@ internal static class GameProjectMount
         {
             using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
-                foreach ((string file, string relative) in EnumeratePackFiles(gameRoot, includeRealAssets))
+                var filesToPack = baseProjectAlreadyMounted
+                    ? EnumerateRealAssetFiles(gameRoot)
+                    : EnumeratePackFiles(gameRoot, includeRealAssets);
+                foreach ((string file, string relative) in filesToPack)
                 {
                     archive.CreateEntryFromFile(file, relative, CompressionLevel.NoCompression);
                     if (relative.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
@@ -83,13 +86,9 @@ internal static class GameProjectMount
             throw new InvalidOperationException("ProjectSettings.LoadResourcePack failed for: " + zipPath);
         }
 
-        try
+        if (!baseProjectAlreadyMounted)
         {
             Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
-        }
-        catch (ArgumentException ex) when (ex.Message.Contains("same key has already been added", StringComparison.Ordinal))
-        {
-            // Pal.Game.dll scripts were already registered in ScriptManagerBridge by Godot startup.
         }
         if (includeRealAssets) mountedWithRealAssets = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
@@ -175,6 +174,18 @@ internal static class GameProjectMount
         }
 
         return new StagedCleanup(stagedDirs, createdParents);
+    }
+
+    private static IEnumerable<(string FullPath, string RelativePath)> EnumerateRealAssetFiles(string gameRoot)
+    {
+        string t3RealRoot = Path.Combine(gameRoot, "Assets", "T3Real");
+        if (!Directory.Exists(t3RealRoot))
+            yield break;
+        foreach (string file in Directory.EnumerateFiles(t3RealRoot, "*", SearchOption.AllDirectories))
+        {
+            string relative = Path.GetRelativePath(gameRoot, file).Replace('\\', '/');
+            yield return (file, relative);
+        }
     }
 
     private static IEnumerable<(string FullPath, string RelativePath)> EnumeratePackFiles(
