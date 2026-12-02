@@ -270,6 +270,7 @@ EndGlobal
         -SetEnvVars @{
             DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
             MSBUILDDISABLENODEREUSE              = '1'
+            UseSharedCompilation                 = 'false'
         }
     $exportCombined = ($exportRes.StdOut + "`n" + $exportRes.StdErr) -replace '\x1B\[[0-?]*[ -/]*[@-~]', ''
     if ($exportRes.ExitCode -ne 0 -or $exportCombined -match '(?im)^\s*(ERROR:|Unhandled exception)') {

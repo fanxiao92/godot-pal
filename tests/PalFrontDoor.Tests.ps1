@@ -694,6 +694,8 @@ try {
 
     $pkgScript = Join-Path $repoRoot 'scripts/Package-Win64.ps1'
     Assert-True (Test-Path -LiteralPath $pkgScript -PathType Leaf) 'scripts/Package-Win64.ps1 must exist'
+    $pkgScriptText = [IO.File]::ReadAllText($pkgScript, $utf8)
+    Assert-True ($pkgScriptText -match "UseSharedCompilation\s*=\s*'false'") 'Package-Win64.ps1 must set UseSharedCompilation=false to prevent Roslyn VBCSCompiler server hangs during headless export'
     $badTimeoutRes = Invoke-PowerShellScript -ScriptPath $pkgScript -Arguments @('-TimeoutSeconds', '5')
     Assert-Equal 1 $badTimeoutRes.ExitCode 'Package-Win64.ps1 with invalid -TimeoutSeconds must exit 1'
     Assert-True ($badTimeoutRes.StdErr -match '-TimeoutSeconds') "invalid -TimeoutSeconds error must name -TimeoutSeconds; got: $($badTimeoutRes.StdErr)"
