@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0006`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0007`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 

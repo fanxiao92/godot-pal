@@ -309,7 +309,7 @@ public partial class PalTriggerDialogue : Node
     {
         string path = _directory + "/" + name;
         if (!Godot.FileAccess.FileExists(path)) throw new InvalidDataException($"Missing native dialogue resource: {path}");
-        T resource = ResourceLoader.Load<T>(path) ?? throw new InvalidDataException($"Invalid native dialogue resource: {path}");
+        T resource = ResourceLoader.Load<T>(path, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) ?? throw new InvalidDataException($"Invalid native dialogue resource: {path}");
         string identity = resource switch
         {
             PalDialogueLanguage value => value.SourceIdentity,

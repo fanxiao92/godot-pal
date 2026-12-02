@@ -258,4 +258,64 @@ public sealed class PalArchitectureAnalyzerTests
             """);
         Assert.DoesNotContain(good, x => x.Id == PalArchitectureAnalyzer.GodotResourceExportDefaultId);
     }
+
+    [Fact]
+    public async Task PAL0007_requires_CacheMode_IgnoreDeep_on_ResourceLoader_Load_in_PalGame_runtime_and_allows_Editor()
+    {
+        const string godotStub = """
+            namespace Godot
+            {
+                public class Resource {}
+                public static class ResourceLoader
+                {
+                    public enum CacheMode { Ignore = 0, Reuse = 1, Replace = 2, IgnoreDeep = 3, ReplaceDeep = 4 }
+                    public static Resource? Load(string path, string typeHint = "", CacheMode cacheMode = CacheMode.Reuse) => null;
+                    public static T? Load<T>(string path, string typeHint = "", CacheMode cacheMode = CacheMode.Reuse) where T : class => null;
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using Godot;
+            namespace Pal.Game.Profiles;
+            public sealed class BadLoader
+            {
+                public void Run()
+                {
+                    _ = ResourceLoader.Load("res://a.tres");
+                    _ = ResourceLoader.Load<Resource>("res://b.tres", cacheMode: ResourceLoader.CacheMode.Reuse);
+                    _ = ResourceLoader.Load("res://c.tres", "", ResourceLoader.CacheMode.Ignore);
+                }
+            }
+            """);
+        var pal7 = bad.Where(x => x.Id == PalArchitectureAnalyzer.RuntimeResourceLoaderCacheModeId).ToArray();
+        Assert.Equal(3, pal7.Length);
+        Assert.All(pal7, d => Assert.Contains("自修复指引", d.GetMessage()));
+
+        var good = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using Godot;
+            namespace Pal.Game.Profiles;
+            public sealed class GoodLoader
+            {
+                public void Run()
+                {
+                    _ = ResourceLoader.Load("res://a.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                    _ = ResourceLoader.Load<Resource>("res://b.tres", "", ResourceLoader.CacheMode.IgnoreDeep);
+                }
+            }
+            """,
+            """
+            using Godot;
+            namespace Pal.Game.Editor;
+            public sealed class EditorTool
+            {
+                public void Run() => _ = ResourceLoader.Load<Resource>("res://c.tres");
+            }
+            """);
+        Assert.DoesNotContain(good, x => x.Id == PalArchitectureAnalyzer.RuntimeResourceLoaderCacheModeId);
+    }
 }

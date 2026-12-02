@@ -11,8 +11,9 @@ namespace Pal.Analyzers;
 /// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305, M10 retro).
 /// Enforces PAL0001 (4 directional layer invariants), PAL0002 (InternalsVisibleTo allowlist),
 /// PAL0003 (no test-only switches/hooks in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
-/// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime), and
-/// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource).</summary>
+/// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime),
+/// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource), and
+/// PAL0007 (require CacheMode.IgnoreDeep on ResourceLoader.Load in Pal.Game runtime).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -22,6 +23,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string GodotRefCountedDisposeId = "PAL0004";
     public const string RuntimeProcessForbiddenId = "PAL0005";
     public const string GodotResourceExportDefaultId = "PAL0006";
+    public const string RuntimeResourceLoaderCacheModeId = "PAL0007";
 
     private static readonly ImmutableHashSet<string> LegacyResourceExportDefaultAllowlist =
         ImmutableHashSet.Create(
@@ -89,6 +91,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor RuntimeResourceLoaderCacheModeRule = new(
+        id: RuntimeResourceLoaderCacheModeId,
+        title: "Require ResourceLoader.CacheMode.IgnoreDeep in Pal.Game runtime",
+        messageFormat: "违规事实：运行时调用 {0} 未显式传入 ResourceLoader.CacheMode.IgnoreDeep。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 会在后台 GC.RunFinalizers() 时触发 mono_object_disposed_baseref / gchandle.is_released() 致命崩溃（signal 4）。自修复指引：请在 ResourceLoader.Load 调用中显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep。",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -96,7 +106,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             ProductionTestHookRule,
             GodotRefCountedDisposeRule,
             RuntimeProcessForbiddenRule,
-            GodotResourceExportDefaultRule);
+            GodotResourceExportDefaultRule,
+            RuntimeResourceLoaderCacheModeRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -109,6 +120,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeUsingStatementForRefCounted, SyntaxKind.UsingStatement);
         context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
         context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeRuntimeResourceLoaderCacheMode, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeResourceExportPropertyDefault, SyntaxKind.PropertyDeclaration);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
     }
@@ -400,6 +412,48 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             targetNs,
             "底座层（Pal.Core.Shared / Pal.Core.State / Pal.Game.Resources）不得反向依赖上层业务会话、加载器或视图层。",
             "请将共享值类型或接口下沉至底座层，或将依赖反转至上层调用方。"));
+    }
+
+    private static void AnalyzeRuntimeResourceLoaderCacheMode(SyntaxNodeAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName != "Pal.Game") return;
+
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        string callerNs = GetEnclosingNamespace(invocation);
+        if (IsInNamespace(callerNs, "Pal.Game.Editor")) return;
+
+        IMethodSymbol? method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
+        if (method is null || method.Name != "Load") return;
+        if (method.ContainingType?.ToDisplayString() != "Godot.ResourceLoader") return;
+
+        ExpressionSyntax? cacheModeExpr = null;
+        SeparatedSyntaxList<ArgumentSyntax> args = invocation.ArgumentList.Arguments;
+        foreach (ArgumentSyntax arg in args)
+        {
+            if (arg.NameColon is not null && arg.NameColon.Name.Identifier.ValueText == "cacheMode")
+            {
+                cacheModeExpr = arg.Expression;
+                break;
+            }
+        }
+        if (cacheModeExpr is null && args.Count >= 3 && args[2].NameColon is null)
+            cacheModeExpr = args[2].Expression;
+
+        if (cacheModeExpr is not null)
+        {
+            ISymbol? argSymbol = context.SemanticModel.GetSymbolInfo(cacheModeExpr, context.CancellationToken).Symbol;
+            if (argSymbol is IFieldSymbol field
+                && field.Name == "IgnoreDeep"
+                && field.ContainingType?.ToDisplayString() == "Godot.ResourceLoader.CacheMode")
+            {
+                return;
+            }
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            RuntimeResourceLoaderCacheModeRule,
+            invocation.GetLocation(),
+            invocation.Expression.ToString()));
     }
 
     private static void AnalyzeResourceExportPropertyDefault(SyntaxNodeAnalysisContext context)

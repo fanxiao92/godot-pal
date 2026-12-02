@@ -429,7 +429,7 @@ public partial class PalOffscreenCompositor : Node2D
     {
         if (ResourceLoader.Exists(resourceUri))
         {
-            var loaded = ResourceLoader.Load<Shader>(resourceUri);
+            var loaded = ResourceLoader.Load<Shader>(resourceUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             if (loaded is not null) return loaded;
         }
 
