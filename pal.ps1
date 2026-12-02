@@ -605,7 +605,7 @@ function Invoke-E2ETarget {
             [IO.File]::WriteAllText($checksumPath, "[]`n", [Text.UTF8Encoding]::new($false))
         }
         $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
-        $l1List = if ($State.ContainsKey('L1Anomalies')) { @($State.L1Anomalies) } else { @() }
+        $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
         $l1Passed = ($filteredStatus -eq 'passed') -and ($l1List.Count -eq 0)
         $State.E2E = [ordered]@{
             mode         = 'filtered'
@@ -753,7 +753,7 @@ function Invoke-E2ETarget {
         [Text.UTF8Encoding]::new($false)
     )
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
-    $l1List = if ($State.ContainsKey('L1Anomalies')) { @($State.L1Anomalies) } else { @() }
+    $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
     $State.E2E = [ordered]@{
         mode         = 'yaml'
         cacheKey     = $cacheInfo.CacheKey
