@@ -39,12 +39,16 @@ Commands:
        game              [T1/T2 Job 3] Pal.Game.Tests headless single pass (requires Godot)
 
   godot install          Download pinned official Godot 4.7.2-stable mono (win64/linux)
+        install-templates Download & install pinned Godot 4.7.2-stable mono export templates
         locate           Resolve & verify pinned Godot executable version
         import           Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests
 
   assets prepare         Prepare T3 shared real-asset cache (default) or wrap scripts/Prepare-*.ps1 (--kind)
+         pack            Pack prepared T3Real shared cache into external pal-assets.pck / pal-audio.pck
          status          Show shared T3 asset & golden cache status
          inspect         Redacted MKF archive & T3 cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
+
+  package win64          Build & audit Windows x64 pure-engine shell .zip, SHA256SUMS.txt, pck-manifest.txt & 3 headless smokes
 
   report                 Render Markdown summary / PR evidence comment from run-summary.json & TRX
 
@@ -63,10 +67,11 @@ Common Options:
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
-  --destination <dir>    godot install: target directory
+  --destination <dir>    godot install / install-templates: target directory
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status, test e2e: default (E2E scenes + T3 subset, prepare:v3) or full (all campaign domains, prepare:v3-full)
+  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
+  --only <name>          assets pack: assets|audio|all (default all)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -74,6 +79,7 @@ Common Options:
   --battle-resources <p> assets prepare (battle-context): optional battle resources directory
   --from <dir>           report: artifact directory (repeatable)
   --format <fmt>         report: pr-comment|summary (default pr-comment)
+  --version <ver>        package win64: package version tag (default v0.0.0-dev.<short-sha>)
   --out <path>           Artifact output directory (or report output file)
   --repo-root <dir>      Override repository root directory
   --json                 Print PAL_SUMMARY_JSON=<path> to stdout
@@ -92,9 +98,9 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'input', 'output',
+        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
-        'from', 'format', 'repo-root'
+        'from', 'format', 'version', 'repo-root'
     )
     $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
 
@@ -780,7 +786,15 @@ if ($cmd -eq 'report') {
 }
 
 $sw = [Diagnostics.Stopwatch]::StartNew()
-$explicitOut = if ($parsed.Flags.ContainsKey('out')) { [string]$parsed.Flags['out'] } else { '' }
+$explicitOut = if ($parsed.Flags.ContainsKey('out')) {
+    [string]$parsed.Flags['out']
+} elseif ($cmd -eq 'assets' -and $sub -eq 'pack') {
+    '.artifacts/asset-packs'
+} elseif ($cmd -eq 'package' -and $sub -eq 'win64') {
+    '.artifacts/package/win64'
+} else {
+    ''
+}
 $artifactsDir = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $explicitOut -Label ($commandLabel -replace '\s+', '-')
 $state = @{
     Status        = 'passed'
@@ -941,9 +955,9 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into three disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
-                    # and remaining Runtime/Scene/Process, so no single process accumulates enough RefCounted Gen2 wrappers to
-                    # trigger Godot 4.7.2's mono_object_disposed_baseref GC finalizer crash on Linux.
+                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
+                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
+                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
                     Ensure-GodotImportCache -GodotPathOpt $godotOpt
                     $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
@@ -954,10 +968,14 @@ try {
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
                         -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
+                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                        -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                 }
                 default {
                     $state.Status = 'error'
@@ -971,11 +989,22 @@ try {
                     $dest = if ($parsed.Flags.ContainsKey('destination')) { [string]$parsed.Flags['destination'] } else { Join-Path ([IO.Path]::GetTempPath()) ('godot-4.7.2-' + [guid]::NewGuid().ToString('N')) }
                     $plat = if ($parsed.Flags.ContainsKey('platform')) { [string]$parsed.Flags['platform'] } else { 'auto' }
                     $exe = & (Join-Path $script:RepoRoot 'scripts/Get-Godot.ps1') -Destination $dest -Platform $plat
-                    if ($LASTEXITCODE -ne 0 -or -not $exe) { throw 'scripts/Get-Godot.ps1 failed.' }
+                    if ([string]::IsNullOrWhiteSpace([string]$exe)) { throw 'scripts/Get-Godot.ps1 failed.' }
                     Write-Output $exe
                     if ($env:GITHUB_ENV) {
                         [IO.File]::AppendAllText($env:GITHUB_ENV, "GODOT_BIN=$exe`n")
                     }
+                }
+                'install-templates' {
+                    $tplArgs = @{}
+                    if ($parsed.Flags.ContainsKey('destination')) {
+                        $tplArgs['Destination'] = [string]$parsed.Flags['destination']
+                    }
+                    $installedDir = & (Join-Path $script:RepoRoot 'scripts/Get-GodotExportTemplates.ps1') @tplArgs
+                    if ([string]::IsNullOrWhiteSpace([string]$installedDir)) {
+                        throw 'scripts/Get-GodotExportTemplates.ps1 failed.'
+                    }
+                    Write-Output $installedDir
                 }
                 'locate' {
                     $exe = Resolve-GodotBinary -ExplicitPath $godotOpt
@@ -987,7 +1016,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown godot subcommand '$sub'. Expected: install, locate, import."
+                    throw "Unknown godot subcommand '$sub'. Expected: install, install-templates, locate, import."
                 }
             }
         }
@@ -1064,15 +1093,76 @@ try {
                 'inspect' {
                     Invoke-AssetsInspect -RepositoryRoot $script:RepoRoot -AsJson:$parsed.Flags.ContainsKey('json')
                 }
+                'pack' {
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
+                    $onlyOpt = if ($parsed.Flags.ContainsKey('only')) { ([string]$parsed.Flags['only']).Trim().ToLowerInvariant() } else { 'all' }
+                    if ($onlyOpt -notin @('assets', 'audio', 'all')) {
+                        $state.Status = 'error'
+                        throw "assets pack --only must be one of <assets|audio|all>, got '$onlyOpt'."
+                    }
+                    $scopeInfo = Resolve-T3PrepareScope -Scope $scopeOpt
+                    $prepareHint = "./pal.ps1 assets prepare --scope $($scopeInfo.Scope)"
+                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot -Scope $scopeInfo.Scope
+                    if (-not $info.Configured) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: PAL_RAW_DATA_DIR is not configured or does not exist. Set PAL_RAW_DATA_DIR and run ``$prepareHint`` first."
+                    }
+                    if (-not $info.AssetsHit) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: T3 shared asset cache for scope '$($scopeInfo.Scope)' ($($info.CacheKey)) is not prepared. Run ``$prepareHint`` first."
+                    }
+                    $rawFileHashes = Get-T3RawArchiveMap -RawDataDir (Get-T3RawDataDirectory)
+                    $subdomainPlan = Get-T3SubdomainPlan -ScopeInfo $scopeInfo -RawFileHashes $rawFileHashes
+                    $missingSubdomains = [Collections.Generic.List[string]]::new()
+                    foreach ($sd in $subdomainPlan) {
+                        $isAudioSub = ([string]$sd.Name -ieq 'audio')
+                        $needed = ($onlyOpt -eq 'all') -or ($onlyOpt -eq 'audio' -and $isAudioSub) -or ($onlyOpt -eq 'assets' -and -not $isAudioSub)
+                        if (-not $needed) { continue }
+                        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sd)) {
+                            $missingSubdomains.Add([string]$sd.Name)
+                        }
+                    }
+                    if ($missingSubdomains.Count -gt 0) {
+                        $state.Status = 'error'
+                        throw "Cannot pack external assets: T3 shared cache for scope '$($scopeInfo.Scope)' is missing or stale required subdomain(s): $($missingSubdomains -join ', '). Run ``$prepareHint`` first."
+                    }
+                    $packArgs = @(
+                        '-SourceDir', $info.AssetsDir,
+                        '-OutDir', $artifactsDir,
+                        '-Only', $onlyOpt,
+                        '-PrepareSignature', $info.CacheKey
+                    )
+                    if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
+                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
+                    if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
+                }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect."
+                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect, pack."
+                }
+            }
+        }
+        'package' {
+            switch ($sub) {
+                'win64' {
+                    $versionOpt = if ($parsed.Flags.ContainsKey('version')) {
+                        Assert-SafePackageVersion -Version ([string]$parsed.Flags['version']) -OptionName '--version'
+                    } else { '' }
+                    $pkgArgs = @('-OutDir', $artifactsDir)
+                    if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
+                    if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
+                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
+                    if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
+                }
+                default {
+                    $state.Status = 'error'
+                    throw "Unknown package subcommand '$sub'. Expected: win64."
                 }
             }
         }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, report."
+            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, package, report."
         }
     }
 } catch {

@@ -39,17 +39,25 @@ function Pass([string]$Name) {
     Write-Host "PASS $Name"
 }
 
-function Invoke-Pal {
-    param([string[]]$Arguments)
+function Invoke-PowerShellScript {
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [string[]]$Arguments = @()
+    )
     $outFile = Join-Path $workDir ("cmd-$script:passedCount-" + [guid]::NewGuid().ToString('N') + '.out')
     $errFile = Join-Path $workDir ("cmd-$script:passedCount-" + [guid]::NewGuid().ToString('N') + '.err')
-    & $hostPath -NoProfile -NonInteractive -File $palEntry @Arguments 1> $outFile 2> $errFile
+    & $hostPath -NoProfile -NonInteractive -File $ScriptPath @Arguments 1> $outFile 2> $errFile
     $code = $LASTEXITCODE
     return @{
         ExitCode = $code
         StdOut   = [IO.File]::ReadAllText($outFile, $utf8)
         StdErr   = [IO.File]::ReadAllText($errFile, $utf8)
     }
+}
+
+function Invoke-Pal {
+    param([string[]]$Arguments)
+    return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
 }
 
 $completed = $false
@@ -546,6 +554,201 @@ try {
     }
     Assert-Equal 0 $missingAnalyzer.Count "Godot.NET.Sdk project(s) missing Pal.Analyzers reference: $($missingAnalyzer -join ', ')"
     Pass 'all Godot.NET.Sdk projects reference Pal.Analyzers as an Analyzer'
+
+    # Case 28: assets pack CLI contract, defaults, invalid --only/--scope, and unprepared cache fail-closed
+    Assert-True ($helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'pack\s+Pack prepared' -and $helpRes.StdOut -match '--only') 'help output must document assets pack and --only'
+
+    $badOnlyOut = Join-Path $workDir 'assets-pack-bad-only'
+    $badOnlyRes = Invoke-Pal @('assets', 'pack', '--only', 'bogus', '--out', $badOnlyOut)
+    Assert-Equal 1 $badOnlyRes.ExitCode 'assets pack --only bogus must exit 1'
+    Assert-True ($badOnlyRes.StdErr -match 'assets\|audio\|all') "invalid --only error must list allowed values; got: $($badOnlyRes.StdErr)"
+    $badOnlySum = [IO.File]::ReadAllText((Join-Path $badOnlyOut 'run-summary.json'), $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $badOnlySum.status 'invalid --only run-summary status must be error'
+
+    $badPackScopeOut = Join-Path $workDir 'assets-pack-bad-scope'
+    $badPackScopeRes = Invoke-Pal @('assets', 'pack', '--scope', 'bogus', '--out', $badPackScopeOut)
+    Assert-Equal 1 $badPackScopeRes.ExitCode 'assets pack --scope bogus must exit 1'
+    Assert-True ($badPackScopeRes.StdErr -match 'Unsupported T3 assets scope') "invalid --scope error must report unsupported scope; got: $($badPackScopeRes.StdErr)"
+
+    $prevRawPack = $env:PAL_RAW_DATA_DIR
+    $prevCachePack = $env:PAL_CACHE_DIR
+    try {
+        # Unset PAL_RAW_DATA_DIR + default --out -> writes run-summary.json under .artifacts/asset-packs/ and hints --scope full
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        $packDefaultRepo = Join-Path $workDir 'assets-pack-default-root'
+        [void][IO.Directory]::CreateDirectory($packDefaultRepo)
+        $noRawPackRes = Invoke-Pal @('assets', 'pack', '--repo-root', $packDefaultRepo)
+        Assert-Equal 1 $noRawPackRes.ExitCode 'assets pack without PAL_RAW_DATA_DIR must exit 1'
+        Assert-True ($noRawPackRes.StdErr -match 'PAL_RAW_DATA_DIR' -and $noRawPackRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unconfigured assets pack must mention PAL_RAW_DATA_DIR and prepare --scope full; got: $($noRawPackRes.StdErr)"
+        $defaultPackSummary = Join-Path $packDefaultRepo '.artifacts/asset-packs/run-summary.json'
+        Assert-True (Test-Path -LiteralPath $defaultPackSummary -PathType Leaf) 'assets pack default --out must resolve to .artifacts/asset-packs/'
+
+        # Configured PAL_RAW_DATA_DIR + empty PAL_CACHE_DIR -> unprepared cache fail-closed
+        $packCacheRoot = Join-Path $workDir 'assets-pack-empty-cache'
+        [void][IO.Directory]::CreateDirectory($packCacheRoot)
+        $env:PAL_RAW_DATA_DIR = $hashDir
+        $env:PAL_CACHE_DIR = $packCacheRoot
+        $unprepOut = Join-Path $workDir 'assets-pack-unprepared'
+        $unprepRes = Invoke-Pal @('assets', 'pack', '--out', $unprepOut)
+        Assert-Equal 1 $unprepRes.ExitCode 'assets pack with unprepared cache must exit 1'
+        Assert-True ($unprepRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unprepared cache error must prompt ./pal.ps1 assets prepare --scope full; got: $($unprepRes.StdErr)"
+
+        # cache-manifest.json exists but required subdomain stamps/markers are missing -> fail-closed
+        # Omitting --only defaults to 'all' (must report both non-audio e.g. 'world' and 'audio' missing)
+        $cacheInfoForPack = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'full'
+        [void][IO.Directory]::CreateDirectory($cacheInfoForPack.AssetsDir)
+        [IO.File]::WriteAllText((Join-Path $cacheInfoForPack.AssetsDir 'cache-manifest.json'), "{}`n", $utf8)
+        $staleAllOut = Join-Path $workDir 'assets-pack-stale-all'
+        $staleAllRes = Invoke-Pal @('assets', 'pack', '--out', $staleAllOut)
+        Assert-Equal 1 $staleAllRes.ExitCode 'assets pack (default --only all) with missing subdomains must exit 1'
+        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name both world and audio and prepare command; got: $($staleAllRes.StdErr)"
+
+        $staleOut = Join-Path $workDir 'assets-pack-stale'
+        $staleRes = Invoke-Pal @('assets', 'pack', '--only', 'audio', '--out', $staleOut)
+        Assert-Equal 1 $staleRes.ExitCode 'assets pack with missing required subdomain must exit 1'
+        Assert-True ($staleRes.StdErr -match 'audio' -and $staleRes.StdErr -notmatch '\bworld\b' -and $staleRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "missing audio subdomain error must name audio (not world) and prepare command; got: $($staleRes.StdErr)"
+    } finally {
+        if ($null -eq $prevRawPack) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRawPack }
+        if ($null -eq $prevCachePack) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_DIR = $prevCachePack }
+    }
+    Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and unprepared fail-closed'
+
+    # Case 29: godot install-templates CLI contract, static SHA512, idempotent skip, SHA512 mismatch fail-closed, and export_presets.cfg hygiene
+    Assert-True ($helpRes.StdOut -match 'install-templates') 'help output must document godot install-templates'
+
+    $getTplScript = Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1'
+    $getTplText = [IO.File]::ReadAllText($getTplScript, $utf8)
+    Assert-True ($getTplText -match 'Godot_v4\.7\.2-stable_mono_export_templates\.tpz') 'Get-GodotExportTemplates.ps1 must target official 4.7.2-stable mono export templates .tpz'
+    Assert-True ($getTplText -match 'bb5c41d72370ed743660361f6228006f808ab04ca33abdc545d740b044f3fe057f32ae8cb7873a1bc86ddcd82ae683b9f6dfdfe4179852f2c0f1acde2ff6bd5a') 'Get-GodotExportTemplates.ps1 must statically pin official SHA512'
+    Assert-True ($getTplText -notmatch 'Invoke-(?:WebRequest|RestMethod)[^\r\n]*SHA512-SUMS') 'Get-GodotExportTemplates.ps1 must never fetch SHA512-SUMS dynamically at runtime'
+
+    # Idempotent skip when complete 4.7.2.stable.mono templates already exist
+    $tplReadyDir = Join-Path $workDir 'godot-tpl-ready/4.7.2.stable.mono'
+    [void][IO.Directory]::CreateDirectory($tplReadyDir)
+    [IO.File]::WriteAllText((Join-Path $tplReadyDir 'version.txt'), "4.7.2.stable.mono`n", $utf8)
+    foreach ($tplBin in @('windows_release_x86_64.exe', 'windows_debug_x86_64.exe', 'windows_release_x86_64_console.exe', 'windows_debug_x86_64_console.exe')) {
+        [IO.File]::WriteAllBytes((Join-Path $tplReadyDir $tplBin), [byte[]]@(0x4D, 0x5A))
+    }
+    $tplIdemOut = Join-Path $workDir 'godot-tpl-idem-out'
+    $tplIdemRes = Invoke-Pal @('godot', 'install-templates', '--destination', $tplReadyDir, '--out', $tplIdemOut)
+    Assert-Equal 0 $tplIdemRes.ExitCode "godot install-templates on complete directory must exit 0; stderr=$($tplIdemRes.StdErr)"
+    Assert-True ($tplIdemRes.StdOut -match [regex]::Escape($tplReadyDir)) "godot install-templates must output target directory; got: $($tplIdemRes.StdOut)"
+
+    # SHA512 mismatch on local archive must fail-closed without leaving partial directory
+    $badTpz = Join-Path $workDir 'bad-templates.tpz'
+    [IO.File]::WriteAllBytes($badTpz, [byte[]]@(0x50, 0x4B, 0x05, 0x06))
+    $tplBadDest = Join-Path $workDir 'godot-tpl-bad-dest'
+    $tplBadRes = Invoke-PowerShellScript -ScriptPath $getTplScript -Arguments @('-Destination', $tplBadDest, '-ArchivePath', $badTpz)
+    Assert-True ($tplBadRes.ExitCode -ne 0) 'Get-GodotExportTemplates.ps1 with mismatched SHA512 archive must exit non-zero'
+    Assert-True ($tplBadRes.StdErr -match 'SHA512') "SHA512 mismatch error must mention SHA512; got: $($tplBadRes.StdErr)"
+    Assert-True (-not (Test-Path -LiteralPath $tplBadDest)) 'failed SHA512 check must not create destination directory'
+
+    # -Force bypasses idempotent skip and preserves existing complete directory on failure
+    $tplForceRes = Invoke-PowerShellScript -ScriptPath $getTplScript -Arguments @('-Destination', $tplReadyDir, '-ArchivePath', $badTpz, '-Force')
+    Assert-True ($tplForceRes.ExitCode -ne 0) 'Get-GodotExportTemplates.ps1 -Force with bad archive must not skip and must fail'
+    Assert-True ($tplForceRes.StdErr -match 'SHA512') "forced bad archive error must mention SHA512; got: $($tplForceRes.StdErr)"
+    Assert-True (Test-Path -LiteralPath (Join-Path $tplReadyDir 'version.txt') -PathType Leaf) 'failed -Force reinstall must preserve existing complete template directory'
+
+    # Unknown godot subcommand error mentions install-templates
+    $badGodotOut = Join-Path $workDir 'godot-bad-sub'
+    $badGodotRes = Invoke-Pal @('godot', 'bogus', '--out', $badGodotOut)
+    Assert-Equal 1 $badGodotRes.ExitCode 'unknown godot subcommand must exit 1'
+    Assert-True ($badGodotRes.StdErr -match 'install-templates') "unknown godot subcommand error must list install-templates; got: $($badGodotRes.StdErr)"
+
+    # src/Pal.Game/export_presets.cfg contract and zero local path / zero signing hygiene
+    $exportPresetsPath = Join-Path $repoRoot 'src/Pal.Game/export_presets.cfg'
+    Assert-True (Test-Path -LiteralPath $exportPresetsPath -PathType Leaf) 'src/Pal.Game/export_presets.cfg must exist'
+    $exportPresetsText = [IO.File]::ReadAllText($exportPresetsPath, $utf8)
+    Assert-True ($exportPresetsText -match 'name="Windows Desktop"') 'export_presets.cfg must define Windows Desktop preset'
+    Assert-True ($exportPresetsText -match 'binary_format/embed_pck=false') 'export_presets.cfg must set binary_format/embed_pck=false'
+    Assert-True ($exportPresetsText -match 'binary_format/export_console_wrapper=2') 'export_presets.cfg must set binary_format/export_console_wrapper=2'
+    Assert-True ($exportPresetsText -match 'exclude_filter="Assets/\*, Editor/\*, Samples/\*, gdunit4_testadapter_v5/\*"') 'export_presets.cfg must exclude Assets, Editor, Samples, and gdunit4_testadapter_v5'
+    Assert-True ($exportPresetsText -match 'export_path=""') 'export_presets.cfg must keep export_path empty'
+    Assert-True ($exportPresetsText -match 'codesign/enable=false') 'export_presets.cfg must keep codesign disabled'
+    Assert-True ($exportPresetsText -notmatch '[A-Za-z]:[\\/]') 'export_presets.cfg must not contain any local absolute Windows path'
+    $selExportPresets = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('src/Pal.Game/export_presets.cfg')
+    Assert-Equal 'full' $selExportPresets.Mode 'src/Pal.Game/export_presets.cfg must trigger full fallback in affected-map.psd1'
+    Pass 'godot install-templates contract, SHA512 fail-closed, idempotent skip, and export_presets.cfg hygiene'
+
+    # Case 30: package win64 CLI contract, default .artifacts/package/win64 output, invalid --version / subcommand fail-closed
+    Assert-True ($helpRes.StdOut -match 'package win64' -and $helpRes.StdOut -match '--version') 'help output must document package win64 and --version'
+
+    $badPkgSubOut = Join-Path $workDir 'package-bad-sub'
+    $badPkgSubRes = Invoke-Pal @('package', 'bogus', '--out', $badPkgSubOut)
+    Assert-Equal 1 $badPkgSubRes.ExitCode 'unknown package subcommand must exit 1'
+    Assert-True ($badPkgSubRes.StdErr -match 'win64') "unknown package subcommand error must list win64; got: $($badPkgSubRes.StdErr)"
+    $badPkgSubSum = [IO.File]::ReadAllText((Join-Path $badPkgSubOut 'run-summary.json'), $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $badPkgSubSum.status 'unknown package subcommand run-summary status must be error'
+
+    $pkgDefaultRepo = Join-Path $workDir 'package-default-root'
+    [void][IO.Directory]::CreateDirectory($pkgDefaultRepo)
+    $badVerRes = Invoke-Pal @('package', 'win64', '--version', '../escape', '--repo-root', $pkgDefaultRepo)
+    Assert-Equal 1 $badVerRes.ExitCode 'package win64 with unsafe --version must exit 1'
+    Assert-True ($badVerRes.StdErr -match 'Invalid --version') "invalid --version error must report Invalid --version; got: $($badVerRes.StdErr)"
+    $defaultPkgSummary = Join-Path $pkgDefaultRepo '.artifacts/package/win64/run-summary.json'
+    Assert-True (Test-Path -LiteralPath $defaultPkgSummary -PathType Leaf) 'package win64 default --out must resolve to .artifacts/package/win64/'
+    $defaultPkgSumObj = [IO.File]::ReadAllText($defaultPkgSummary, $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $defaultPkgSumObj.status 'package win64 invalid --version run-summary status must be error'
+
+    $pkgScript = Join-Path $repoRoot 'scripts/Package-Win64.ps1'
+    Assert-True (Test-Path -LiteralPath $pkgScript -PathType Leaf) 'scripts/Package-Win64.ps1 must exist'
+    $pkgScriptText = [IO.File]::ReadAllText($pkgScript, $utf8)
+    Assert-True ($pkgScriptText -match "UseSharedCompilation\s*=\s*'false'") 'Package-Win64.ps1 must set UseSharedCompilation=false to prevent Roslyn VBCSCompiler server hangs during headless export'
+    $badTimeoutRes = Invoke-PowerShellScript -ScriptPath $pkgScript -Arguments @('-TimeoutSeconds', '5')
+    Assert-Equal 1 $badTimeoutRes.ExitCode 'Package-Win64.ps1 with invalid -TimeoutSeconds must exit 1'
+    Assert-True ($badTimeoutRes.StdErr -match '-TimeoutSeconds') "invalid -TimeoutSeconds error must name -TimeoutSeconds; got: $($badTimeoutRes.StdErr)"
+    $badDirectVerRes = Invoke-PowerShellScript -ScriptPath $pkgScript -Arguments @('-Version', 'bad/ver')
+    Assert-Equal 1 $badDirectVerRes.ExitCode 'Package-Win64.ps1 with unsafe -Version must exit 1'
+    Assert-True ($badDirectVerRes.StdErr -match 'Invalid -Version') "invalid -Version error must report Invalid -Version; got: $($badDirectVerRes.StdErr)"
+    Pass 'package win64 CLI routing, default .artifacts/package/win64 output, and invalid flag fail-closed'
+
+    # Case 31: .github/workflows/package.yml SHA pinning, trigger filters, least-privilege permissions, caching, and release contract
+    $pkgWorkflowPath = Join-Path $repoRoot '.github/workflows/package.yml'
+    Assert-True (Test-Path -LiteralPath $pkgWorkflowPath -PathType Leaf) '.github/workflows/package.yml must exist'
+    $pkgWorkflowText = [IO.File]::ReadAllText($pkgWorkflowPath, $utf8)
+    $usesMatches = @([regex]::Matches($pkgWorkflowText, '(?m)^\s*-?\s*uses:\s*([^\s#]+)'))
+    Assert-True ($usesMatches.Count -ge 5) "package.yml must reference at least 5 pinned actions; found $($usesMatches.Count)"
+    foreach ($um in $usesMatches) {
+        $actionRef = $um.Groups[1].Value
+        Assert-True ($actionRef -match '^[^@]+@[0-9a-f]{40}$') "package.yml action must be pinned to a 40-char commit SHA: $actionRef"
+    }
+    Assert-True ($pkgWorkflowText -match '(?m)^permissions:\s*\r?\n\s+contents:\s*read\b') 'package.yml top-level permissions must be contents: read'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+workflow_dispatch:') 'package.yml must support workflow_dispatch trigger'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+pull_request:') 'package.yml must support pull_request trigger'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+push:\s*\r?\n\s+tags:\s*\r?\n\s+-\s*''?v\*''?') 'package.yml must trigger on v* tag pushes'
+    foreach ($reqPath in @(
+        'src/Pal.Game/**',
+        'src/Pal.Core/**',
+        'global.json',
+        'scripts/Get-Godot*.ps1',
+        'scripts/Package-*.ps1',
+        'scripts/pal/**',
+        'pal.ps1',
+        '.github/workflows/package.yml'
+    )) {
+        Assert-True ($pkgWorkflowText -match [regex]::Escape($reqPath)) "package.yml pull_request paths must include $reqPath"
+    }
+    Assert-True ($pkgWorkflowText -match 'runs-on:\s*windows-latest') 'package.yml build job must run on windows-latest'
+    Assert-True ($pkgWorkflowText -match 'global-json-file:\s*global\.json') 'package.yml must setup .NET SDK from global.json'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot install --platform win64') 'package.yml must invoke ./pal.ps1 godot install --platform win64'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot locate --godot-path ') 'package.yml must verify cached Godot with --godot-path'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot install-templates') 'package.yml must invoke ./pal.ps1 godot install-templates'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 package win64') 'package.yml must invoke ./pal.ps1 package win64'
+    Assert-True ($pkgWorkflowText -match 'actions/cache@') 'package.yml must cache Godot/templates/NuGet via actions/cache'
+    Assert-True ($pkgWorkflowText -match 'SHA256SUMS\.txt' -and $pkgWorkflowText -match 'pck-manifest\.txt' -and $pkgWorkflowText -match 'win-x64-engine\.zip') 'package.yml must upload .zip, SHA256SUMS.txt, and pck-manifest.txt'
+    Assert-True ($pkgWorkflowText -match 'v0\.0\.0-dev\.') 'package.yml must default non-tag version to v0.0.0-dev.<short-sha>'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s{2}release:\s*$') 'package.yml must define separate release job'
+    Assert-True ($pkgWorkflowText -match "github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)") 'release job must only run on v* tag pushes'
+    Assert-True ($pkgWorkflowText -match 'contents:\s*write') 'release job must grant contents: write'
+    Assert-True ($pkgWorkflowText -match 'gh release create') 'release job must publish via gh release create'
+    Assert-True ($pkgWorkflowText -match '--generate-notes') 'release job must pass --generate-notes'
+    Assert-True ($pkgWorkflowText -match '--prerelease') 'release job must mark hyphenated tags as prerelease'
+    Assert-True ($pkgWorkflowText -match 'pal-assets\.pck' -and $pkgWorkflowText -match 'pal-audio\.pck' -and $pkgWorkflowText -match '\./pal\.ps1 assets pack') 'release notes header must include zero-copyright declaration and external .pck preparation steps'
+    $selPkgWorkflow = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('.github/workflows/package.yml')
+    Assert-Equal 'full' $selPkgWorkflow.Mode '.github/workflows/package.yml must trigger full fallback in affected-map.psd1'
+    Pass 'package.yml workflow SHA pinning, path filters, least-privilege release job, and front-door invocation'
 
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."

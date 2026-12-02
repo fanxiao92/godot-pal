@@ -402,9 +402,49 @@ if ((args.Length is 5 or 7 or 9) && args[0] == "audit-campaign-closure")
     }
 }
 
+if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
+{
+    var options = new Dictionary<string, string>(StringComparer.Ordinal);
+    for (int i = 1; i < args.Length; i += 2)
+    {
+        if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal)
+            || !options.TryAdd(args[i], args[i + 1])) break;
+    }
+    int expectedCount = (args.Length - 1) / 2;
+    if (options.Count == expectedCount
+        && options.TryGetValue("--export-dir", out var exportDir)
+        && options.TryGetValue("--zip", out var zipPath)
+        && options.TryGetValue("--top-level", out var topLevelDir)
+        && options.Keys.All(k => k is "--export-dir" or "--zip" or "--top-level" or "--manifest-out"))
+    {
+        try
+        {
+            options.TryGetValue("--manifest-out", out var manifestOut);
+            ShellPackageAuditResult result = ShellPackageAuditor.AuditFiles(exportDir, zipPath, topLevelDir, manifestOut);
+            if (result.Passed)
+            {
+                int pckEntries = result.PckManifest?.Entries.Count ?? 0;
+                Console.WriteLine($"Shell Package Audit: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
+                return 0;
+            }
+            Console.Error.WriteLine($"Shell Package Audit: FAIL ({result.Violations.Count} violation(s)):");
+            foreach (string violation in result.Violations)
+                Console.Error.WriteLine($" - {violation}");
+            return 1;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Console.Error.WriteLine(exception is InvalidDataException
+                ? $"Shell package audit failed: {exception.Message}"
+                : $"Shell package audit failed: unable to read input or write output ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+}
+
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "audit-campaign-closure" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -430,6 +470,7 @@ Console.WriteLine("""
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
            pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--templates <templates-directory>] [--output <report.json>]
+           pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.
       inspect Read-only MKF inspection; reports structure and compression hints as JSON.

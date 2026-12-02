@@ -12,8 +12,11 @@ internal static class GameProjectMount
     private static readonly Regex TempFixturePattern = new(
         @"res://((?:Assets/RuntimeTests|Tests/RuntimeProfiles|Tests/RuntimeBattleProfiles|Tests/RuntimeStory)/[^/""'\s]+|Tests/Fixtures/TriggerDialogue)",
         RegexOptions.Compiled);
+    private static readonly Regex ImportedAssetPattern = new(
+        @"res://(\.godot/imported/[^""'\r\n]+)",
+        RegexOptions.Compiled);
 
-    private static string? mountedPackPath;
+    private static bool mountedWithRealAssets;
     private static int stagedSamplesRefCount;
     private static bool stagedSamplesOwned;
     private static readonly List<Resource> pinnedSampleResources = [];
@@ -33,22 +36,45 @@ internal static class GameProjectMount
         else File.Delete(link);
     }
 
-    internal static void EnsureMounted()
+    internal static void EnsureMounted(bool includeRealAssets = false)
     {
-        if (ResourceLoader.Exists("res://Scenes/Main.tscn")) return;
+        if (ResourceLoader.Exists("res://Scenes/Main.tscn")
+            && (!includeRealAssets || mountedWithRealAssets))
+        {
+            return;
+        }
         string gameRoot = GameProjectRoot;
         if (!File.Exists(Path.Combine(gameRoot, "project.godot")))
             throw new DirectoryNotFoundException("Production Pal.Game project not found at: " + gameRoot);
 
         string zipPath = Path.Combine(Path.GetTempPath(), $"pal-game-mount-{OS.GetProcessId()}-{Guid.NewGuid():N}.zip");
-        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        var referencedImports = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
         {
-            foreach (string file in Directory.EnumerateFiles(gameRoot, "*", SearchOption.AllDirectories))
+            using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
-                string relative = Path.GetRelativePath(gameRoot, file).Replace('\\', '/');
-                if (ShouldSkipPackFile(relative)) continue;
-                archive.CreateEntryFromFile(file, relative, CompressionLevel.NoCompression);
+                foreach ((string file, string relative) in EnumeratePackFiles(gameRoot, includeRealAssets))
+                {
+                    archive.CreateEntryFromFile(file, relative, CompressionLevel.NoCompression);
+                    if (relative.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
+                    {
+                        foreach (Match match in ImportedAssetPattern.Matches(File.ReadAllText(file)))
+                            referencedImports.Add(match.Groups[1].Value);
+                    }
+                }
+
+                foreach (string importRel in referencedImports)
+                {
+                    string importFull = Path.Combine(gameRoot, importRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(importFull))
+                        archive.CreateEntryFromFile(importFull, importRel, CompressionLevel.NoCompression);
+                }
             }
+        }
+        catch
+        {
+            if (File.Exists(zipPath)) try { File.Delete(zipPath); } catch (IOException) { }
+            throw;
         }
 
         if (!ProjectSettings.LoadResourcePack(zipPath, replaceFiles: false))
@@ -58,11 +84,11 @@ internal static class GameProjectMount
         }
 
         Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
-        mountedPackPath = zipPath;
+        if (includeRealAssets) mountedWithRealAssets = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
-            if (!string.IsNullOrEmpty(mountedPackPath) && File.Exists(mountedPackPath))
-                try { File.Delete(mountedPackPath); } catch (IOException) { }
+            if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
+                try { File.Delete(zipPath); } catch (IOException) { }
         };
     }
 
@@ -144,17 +170,46 @@ internal static class GameProjectMount
         return new StagedCleanup(stagedDirs, createdParents);
     }
 
-    private static bool ShouldSkipPackFile(string relative)
+    private static IEnumerable<(string FullPath, string RelativePath)> EnumeratePackFiles(
+        string gameRoot,
+        bool includeRealAssets)
     {
-        if (relative.Equals("project.godot", StringComparison.OrdinalIgnoreCase)
-            || relative.Equals("Pal.Game.csproj", StringComparison.OrdinalIgnoreCase)
-            || relative.StartsWith("bin/", StringComparison.OrdinalIgnoreCase)
-            || relative.StartsWith("obj/", StringComparison.OrdinalIgnoreCase)
-            || relative.StartsWith("gdunit4_testadapter_v5/", StringComparison.OrdinalIgnoreCase))
-            return true;
+        var pending = new Stack<string>();
+        pending.Push(gameRoot);
+        while (pending.Count > 0)
+        {
+            string current = pending.Pop();
+            foreach (string dir in Directory.EnumerateDirectories(current))
+            {
+                string relDir = Path.GetRelativePath(gameRoot, dir).Replace('\\', '/');
+                if (ShouldSkipPackDirectory(relDir, includeRealAssets)) continue;
+                pending.Push(dir);
+            }
+            foreach (string file in Directory.EnumerateFiles(current))
+            {
+                string relative = Path.GetRelativePath(gameRoot, file).Replace('\\', '/');
+                if (relative.Equals("project.godot", StringComparison.OrdinalIgnoreCase)
+                    || relative.Equals("Pal.Game.csproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                yield return (file, relative);
+            }
+        }
+    }
 
-        if (relative.StartsWith(".godot/", StringComparison.OrdinalIgnoreCase))
-            return !relative.StartsWith(".godot/imported/", StringComparison.OrdinalIgnoreCase);
+    private static bool ShouldSkipPackDirectory(string relativeDir, bool includeRealAssets)
+    {
+        if (relativeDir.Equals("bin", StringComparison.OrdinalIgnoreCase)
+            || relativeDir.Equals("obj", StringComparison.OrdinalIgnoreCase)
+            || relativeDir.Equals(".godot", StringComparison.OrdinalIgnoreCase)
+            || relativeDir.Equals("gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!includeRealAssets && relativeDir.Equals("Assets/T3Real", StringComparison.OrdinalIgnoreCase))
+            return true;
 
         return false;
     }

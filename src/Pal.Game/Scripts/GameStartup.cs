@@ -1,5 +1,7 @@
 using System;
 using Godot;
+using Pal.Core;
+using Pal.Game.Cutscene;
 
 namespace Pal.Game;
 
@@ -8,13 +10,20 @@ public partial class GameStartup : Main
 {
     private readonly Exception? argumentError;
     private readonly string? suppliedProfile;
+    private readonly string? cliAssetsPackDir;
 
     public GameStartup()
     {
         // Pure selection while still outside the tree; resource loading belongs to Main._Ready.
-        string[] arguments = OS.GetCmdlineUserArgs();
-        suppliedProfile = StartupDiagnostics.SuppliedM4Profile(arguments);
-        try { Configure(GameSceneConfiguration.FromArguments(arguments)); }
+        string[] rawArguments = OS.GetCmdlineUserArgs();
+        suppliedProfile = StartupDiagnostics.SuppliedM4Profile(rawArguments);
+        try
+        {
+            ExternalAssetPackCliResult packCli = ExternalAssetPackPolicy.ExtractCliOption(rawArguments);
+            cliAssetsPackDir = packCli.AssetsPackDir;
+            suppliedProfile = StartupDiagnostics.SuppliedM4Profile(packCli.RemainingArguments);
+            Configure(GameSceneConfiguration.FromArguments(packCli.RemainingArguments));
+        }
         catch (Exception error) { argumentError = error; }
     }
 
@@ -27,6 +36,21 @@ public partial class GameStartup : Main
         {
             Fail(StartupDiagnostics.Format(suppliedProfile, null, null, argumentError.Message));
             return;
+        }
+        if (ExternalAssetPackPolicy.ShouldMountExternalPacks(OS.HasFeature("template"), cliAssetsPackDir))
+        {
+            try
+            {
+                ExternalAssetPackMounter.Mount(
+                    cliAssetsPackDir,
+                    System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable),
+                    OS.GetExecutablePath().GetBaseDir());
+            }
+            catch (Exception error)
+            {
+                Fail(error.Message);
+                return;
+            }
         }
         base._Ready();
     }
@@ -41,6 +65,12 @@ public partial class GameStartup : Main
     private void ExitOnFailure(string message)
     {
         GD.PrintErr(message);
+        if (ExternalAssetPackPolicy.ShouldShowFailureAlert(
+            OS.HasFeature("template"),
+            PalCutsceneVideoHelper.IsHeadless()))
+        {
+            OS.Alert(message, ExternalAssetPackPolicy.AlertTitle);
+        }
         // The failing child has already freed its scene node (Main._Ready's map.Free()); the
         // loaded scene's Godot.Collections.Array wrappers are now unreachable. If their
         // finalizers only run at process exit (GC.RunFinalizers), godotsharp_array_destroy

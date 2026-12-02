@@ -45,7 +45,7 @@ public static class YamlE2ERunner
         bool updateGolden,
         string commitSha)
     {
-        GameProjectMount.EnsureMounted();
+        GameProjectMount.EnsureMounted(includeRealAssets: true);
         if (DisplayServer.GetName() == "headless")
             throw new InvalidOperationException("T3 E2E GPU runner requires a graphical renderer (DisplayServer is headless).");
 
