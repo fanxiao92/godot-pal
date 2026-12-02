@@ -607,6 +607,59 @@ try {
     }
     Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and unprepared fail-closed'
 
+    # Case 29: godot install-templates CLI contract, static SHA512, idempotent skip, SHA512 mismatch fail-closed, and export_presets.cfg hygiene
+    Assert-True ($helpRes.StdOut -match 'install-templates' -and $helpRes.StdOut -match '--force') 'help output must document godot install-templates and --force'
+
+    $getTplText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1'), $utf8)
+    Assert-True ($getTplText -match 'Godot_v4\.7\.2-stable_mono_export_templates\.tpz') 'Get-GodotExportTemplates.ps1 must target official 4.7.2-stable mono export templates .tpz'
+    Assert-True ($getTplText -match 'bb5c41d72370ed743660361f6228006f808ab04ca33abdc545d740b044f3fe057f32ae8cb7873a1bc86ddcd82ae683b9f6dfdfe4179852f2c0f1acde2ff6bd5a') 'Get-GodotExportTemplates.ps1 must statically pin official SHA512'
+    Assert-True ($getTplText -notmatch 'Invoke-(?:WebRequest|RestMethod)[^\r\n]*SHA512-SUMS') 'Get-GodotExportTemplates.ps1 must never fetch SHA512-SUMS dynamically at runtime'
+
+    # Idempotent skip when complete 4.7.2.stable.mono templates already exist
+    $tplReadyDir = Join-Path $workDir 'godot-tpl-ready/4.7.2.stable.mono'
+    [void][IO.Directory]::CreateDirectory($tplReadyDir)
+    [IO.File]::WriteAllText((Join-Path $tplReadyDir 'version.txt'), "4.7.2.stable.mono`n", $utf8)
+    foreach ($tplBin in @('windows_release_x86_64.exe', 'windows_debug_x86_64.exe', 'windows_release_x86_64_console.exe', 'windows_debug_x86_64_console.exe')) {
+        [IO.File]::WriteAllBytes((Join-Path $tplReadyDir $tplBin), [byte[]]@(0x4D, 0x5A))
+    }
+    $tplIdemOut = Join-Path $workDir 'godot-tpl-idem-out'
+    $tplIdemRes = Invoke-Pal @('godot', 'install-templates', '--destination', $tplReadyDir, '--out', $tplIdemOut)
+    Assert-Equal 0 $tplIdemRes.ExitCode "godot install-templates on complete directory must exit 0; stderr=$($tplIdemRes.StdErr)"
+    Assert-True ($tplIdemRes.StdOut -match [regex]::Escape($tplReadyDir)) "godot install-templates must output target directory; got: $($tplIdemRes.StdOut)"
+
+    # SHA512 mismatch on local archive must fail-closed without leaving partial directory
+    $badTpz = Join-Path $workDir 'bad-templates.tpz'
+    [IO.File]::WriteAllBytes($badTpz, [byte[]]@(0x50, 0x4B, 0x05, 0x06))
+    $tplBadDest = Join-Path $workDir 'godot-tpl-bad-dest'
+    $tplBadOutFile = Join-Path $workDir 'godot-tpl-bad.out'
+    $tplBadErrFile = Join-Path $workDir 'godot-tpl-bad.err'
+    & $hostPath -NoProfile -NonInteractive -File (Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1') -Destination $tplBadDest -ArchivePath $badTpz 1> $tplBadOutFile 2> $tplBadErrFile
+    Assert-True ($LASTEXITCODE -ne 0) 'Get-GodotExportTemplates.ps1 with mismatched SHA512 archive must exit non-zero'
+    $tplBadErr = [IO.File]::ReadAllText($tplBadErrFile, $utf8)
+    Assert-True ($tplBadErr -match 'SHA512') "SHA512 mismatch error must mention SHA512; got: $tplBadErr"
+    Assert-True (-not (Test-Path -LiteralPath $tplBadDest)) 'failed SHA512 check must not create destination directory'
+
+    # Unknown godot subcommand error mentions install-templates
+    $badGodotOut = Join-Path $workDir 'godot-bad-sub'
+    $badGodotRes = Invoke-Pal @('godot', 'bogus', '--out', $badGodotOut)
+    Assert-Equal 1 $badGodotRes.ExitCode 'unknown godot subcommand must exit 1'
+    Assert-True ($badGodotRes.StdErr -match 'install-templates') "unknown godot subcommand error must list install-templates; got: $($badGodotRes.StdErr)"
+
+    # src/Pal.Game/export_presets.cfg contract and zero local path / zero signing hygiene
+    $exportPresetsPath = Join-Path $repoRoot 'src/Pal.Game/export_presets.cfg'
+    Assert-True (Test-Path -LiteralPath $exportPresetsPath -PathType Leaf) 'src/Pal.Game/export_presets.cfg must exist'
+    $exportPresetsText = [IO.File]::ReadAllText($exportPresetsPath, $utf8)
+    Assert-True ($exportPresetsText -match 'name="Windows Desktop"') 'export_presets.cfg must define Windows Desktop preset'
+    Assert-True ($exportPresetsText -match 'binary_format/embed_pck=false') 'export_presets.cfg must set binary_format/embed_pck=false'
+    Assert-True ($exportPresetsText -match 'binary_format/export_console_wrapper=2') 'export_presets.cfg must set binary_format/export_console_wrapper=2'
+    Assert-True ($exportPresetsText -match 'exclude_filter="Assets/\*, Editor/\*, Samples/\*, gdunit4_testadapter_v5/\*"') 'export_presets.cfg must exclude Assets, Editor, Samples, and gdunit4_testadapter_v5'
+    Assert-True ($exportPresetsText -match 'export_path=""') 'export_presets.cfg must keep export_path empty'
+    Assert-True ($exportPresetsText -match 'codesign/enable=false') 'export_presets.cfg must keep codesign disabled'
+    Assert-True ($exportPresetsText -notmatch '[A-Za-z]:[\\/]') 'export_presets.cfg must not contain any local absolute Windows path'
+    $selExportPresets = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('src/Pal.Game/export_presets.cfg')
+    Assert-Equal 'full' $selExportPresets.Mode 'src/Pal.Game/export_presets.cfg must trigger full fallback in affected-map.psd1'
+    Pass 'godot install-templates contract, SHA512 fail-closed, idempotent skip, and export_presets.cfg hygiene'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

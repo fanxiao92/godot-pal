@@ -39,6 +39,7 @@ Commands:
        game              [T1/T2 Job 3] Pal.Game.Tests headless single pass (requires Godot)
 
   godot install          Download pinned official Godot 4.7.2-stable mono (win64/linux)
+        install-templates Download & install pinned Godot 4.7.2-stable mono export templates
         locate           Resolve & verify pinned Godot executable version
         import           Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests
 
@@ -64,7 +65,8 @@ Common Options:
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
-  --destination <dir>    godot install: target directory
+  --destination <dir>    godot install / install-templates: target directory
+  --force                godot install-templates: re-download and overwrite existing templates
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
   --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
@@ -98,7 +100,7 @@ function Parse-Options {
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
-    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
+    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets', 'force')
 
     $i = 0
     while ($i -lt $Tokens.Count) {
@@ -985,6 +987,20 @@ try {
                         [IO.File]::AppendAllText($env:GITHUB_ENV, "GODOT_BIN=$exe`n")
                     }
                 }
+                'install-templates' {
+                    $tplArgs = @{}
+                    if ($parsed.Flags.ContainsKey('destination')) {
+                        $tplArgs['Destination'] = [string]$parsed.Flags['destination']
+                    }
+                    if ($parsed.Flags.ContainsKey('force')) {
+                        $tplArgs['Force'] = $true
+                    }
+                    $installedDir = & (Join-Path $script:RepoRoot 'scripts/Get-GodotExportTemplates.ps1') @tplArgs
+                    if ([string]::IsNullOrWhiteSpace([string]$installedDir)) {
+                        throw 'scripts/Get-GodotExportTemplates.ps1 failed.'
+                    }
+                    Write-Output $installedDir
+                }
                 'locate' {
                     $exe = Resolve-GodotBinary -ExplicitPath $godotOpt
                     $ver = Assert-PinnedGodotVersion -GodotExe $exe
@@ -995,7 +1011,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown godot subcommand '$sub'. Expected: install, locate, import."
+                    throw "Unknown godot subcommand '$sub'. Expected: install, install-templates, locate, import."
                 }
             }
         }
