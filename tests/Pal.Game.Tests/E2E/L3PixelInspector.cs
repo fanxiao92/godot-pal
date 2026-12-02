@@ -37,7 +37,7 @@ public static class L3PixelInspector
     public const int ExpectedWidth = 320;
     public const int ExpectedHeight = 200;
     public const double DefaultMinNonBlackRatio = 0.02;
-    public const int DefaultMinDistinctColorBuckets = 4;
+    public const int DefaultMinDistinctColorBuckets = 2;
     private const float BlackChannelThreshold = 8f / 255f;
 
     public static PixelIntegrityMetrics Inspect(

@@ -83,7 +83,14 @@ internal static class GameProjectMount
             throw new InvalidOperationException("ProjectSettings.LoadResourcePack failed for: " + zipPath);
         }
 
-        Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
+        try
+        {
+            Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
+        }
+        catch (ArgumentException ex) when (ex.Message.Contains("same key has already been added", StringComparison.Ordinal))
+        {
+            // Pal.Game.dll scripts were already registered in ScriptManagerBridge by Godot startup.
+        }
         if (includeRealAssets) mountedWithRealAssets = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
