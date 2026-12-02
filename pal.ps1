@@ -941,18 +941,23 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into two disjoint Godot sessions: Profiles+Prepare (775 tests) vs Runtime/Scene/Process (321 tests),
-                    # so neither process accumulates 930+ tests of RefCounted Gen2 wrappers (avoids Godot 4.7.2 mono_object_disposed_baseref GC crash).
+                    # Partition into three disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
+                    # and remaining Runtime/Scene/Process, so no single process accumulates enough RefCounted Gen2 wrappers to
+                    # trigger Godot 4.7.2's mono_object_disposed_baseref GC finalizer crash on Linux.
                     Ensure-GodotImportCache -GodotPathOpt $godotOpt
                     $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
                         -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
+                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                        -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                 }
                 default {
                     $state.Status = 'error'

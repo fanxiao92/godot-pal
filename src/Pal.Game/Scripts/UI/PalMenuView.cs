@@ -340,7 +340,7 @@ public sealed partial class PalMenuView : Node2D
             }
             if (presentedItemBitmap is { } itemBitmap)
             {
-                DrawRect(new Rect2(236, 26, 48, itemBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
+                DrawRect(new Rect2(236, 26, 48, itemBitmap.Frame.Height + 8), PaletteColor(0x4F), filled: false, width: 1);
                 DrawItemBitmap(itemBitmap.Frame, 240, 30);
             }
             return;
@@ -361,7 +361,7 @@ public sealed partial class PalMenuView : Node2D
             // uigame.c PAL_ItemUseMenu: the item's BALL bitmap picture beside the party rows.
             if (presentedItemBitmap is { } targetBitmap)
             {
-                DrawRect(new Rect2(146, 96, 48, targetBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
+                DrawRect(new Rect2(146, 96, 48, targetBitmap.Frame.Height + 8), PaletteColor(0x4F), filled: false, width: 1);
                 DrawItemBitmap(targetBitmap.Frame, 150, 100);
             }
             return;
