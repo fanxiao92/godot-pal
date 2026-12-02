@@ -22,6 +22,7 @@
 - [ADR-0007：T3 真实资源 GPU 端到端回归与仓库外共享缓存](adr/0007-t3-gpu-e2e-and-shared-asset-cache.md)
 - [ADR-0008：原生 Harness、模块拓扑与编译期架构机械护栏](adr/0008-native-harness-and-architecture-guardrails.md)
 - [ADR-0009：M9 音视频离线合成、路线 C 索引调色板离屏渲染与 WIN95 演出基线](adr/0009-m9-audio-video-and-indexed-lut-rendering.md)
+- [ADR-0010：Windows x64 纯引擎空壳分发与外部原生 `.pck` 资产挂载](adr/0010-windows-shell-export-and-external-pck-assets.md)
 
 领域术语见根目录 [GLOSSARY.md](../GLOSSARY.md)。
 
@@ -39,6 +40,7 @@
 - [M8 全场景运行时](milestones/m8/plan.md)（已交付并合入 `main`）：正常新游戏开局、全场景 `trigger`/`auto`、两阶段切场、`PlayerSaveV2` 与战斗内脚本闭环
 - [M9 音视频与演出闭环](milestones/m9/plan.md)（已完成实施待评审与人工签收，PRD [#305](https://github.com/fanxiao92/godot-pal/issues/305)）：RIX/SFX 音频、路线 C 索引 LUT/离屏波浪屏缓冲、FBP/RNG/可选 AVI 过场、标题主菜单与结局、`FIRE.MKF`/`0x0092` 法术特效、合体技/敌方法术解封与 165 条具名 Opcode 运行时 `❌` 清零
 - [M10 全流程通关与桌面签收](milestones/m10/plan.md)（[PRD #327](https://github.com/fanxiao92/godot-pal/issues/327)）涵盖全量战役准备、八章主线回归、长跑与人工桌面通关验收。
+- [M11 Windows x64 纯引擎便携发行包与空壳出包 CI](milestones/m11/plan.md)（[PRD #355](https://github.com/fanxiao92/godot-pal/issues/355)）涵盖纯引擎空壳导出、外部原生 `.pck` 打包与挂载、独立 `package.yml` CI 与人工桌面双击签收。
 
 M7（agent 适配与验证基建，已交付并合入 `main`）规格与叶票归档见 GitHub Issue [#249](https://github.com/fanxiao92/godot-pal/issues/249)；原生 Harness 整备见 [#270](https://github.com/fanxiao92/godot-pal/issues/270)。
 
