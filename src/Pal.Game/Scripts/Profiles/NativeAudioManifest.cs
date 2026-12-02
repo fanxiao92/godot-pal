@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Godot;
+using Pal.Core.Audio;
 using Pal.Core.Collections;
 using Pal.Game.Resources;
 
@@ -17,7 +18,7 @@ public sealed class NativeAudioManifest
     public const int DefaultMaxCachedSfxTracks = 64;
     public const long DefaultMaxCachedSfxBytes = 16 * 1024 * 1024;
 
-    private readonly BoundedLruCache<int, AudioStreamWav> loadedBgmStreams;
+    private readonly BoundedLruCache<int, Resource> loadedBgmStreams;
     private readonly BoundedLruCache<int, AudioStreamWav> loadedSfxStreams;
 
     public string ManifestUri { get; }
@@ -62,7 +63,7 @@ public sealed class NativeAudioManifest
         Manifest = manifest;
         BgmTracksById = bgmTracksById;
         SfxTracksById = sfxTracksById;
-        loadedBgmStreams = new BoundedLruCache<int, AudioStreamWav>(maxCachedBgmTracks);
+        loadedBgmStreams = new BoundedLruCache<int, Resource>(maxCachedBgmTracks);
         loadedSfxStreams = new BoundedLruCache<int, AudioStreamWav>(maxCachedSfxTracks, maxCachedSfxBytes);
     }
 
@@ -79,7 +80,7 @@ public sealed class NativeAudioManifest
         Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalAudioManifest;
         Require(manifest is not null, manifestUri + ": expected PalAudioManifest");
-        Require(manifest.FormatVersion == 1, manifestUri + ": FormatVersion must be 1");
+        Require(manifest.FormatVersion is 1 or 2, manifestUri + ": FormatVersion must be 1 or 2");
         Require(IsSha256(manifest.BundleSha256), manifestUri + ": BundleSha256 must be 64 lowercase hex characters");
         Require(manifest.BgmTracks is not null && manifest.SfxTracks is not null, manifestUri + ": BgmTracks and SfxTracks are required");
         Require(manifest.BgmStreamUris is not null && manifest.SfxStreamUris is not null, manifestUri + ": BgmStreamUris and SfxStreamUris are required");
@@ -102,17 +103,33 @@ public sealed class NativeAudioManifest
 
     public bool HasSfx(int soundId) => SfxTracksById.ContainsKey(soundId);
 
+    public static bool IsRixTrack(PalAudioTrackRecord record) =>
+        string.Equals(record.Format, "rix", StringComparison.Ordinal);
+
     public AudioStreamWav? LoadBgmStream(int musicId)
     {
-        if (!BgmTracksById.TryGetValue(musicId, out var record))
+        if (!BgmTracksById.TryGetValue(musicId, out var record) || IsRixTrack(record))
             return null;
 
         if (loadedBgmStreams.TryGet(musicId, out var cached))
-            return cached;
+            return cached as AudioStreamWav;
 
         var stream = LoadAndVerifyStream(record, "BGM");
         loadedBgmStreams.Set(musicId, stream, stream.Data?.Length ?? 0);
         return stream;
+    }
+
+    public PalRixTrack? LoadBgmRixTrack(int musicId)
+    {
+        if (!BgmTracksById.TryGetValue(musicId, out var record) || !IsRixTrack(record))
+            return null;
+
+        if (loadedBgmStreams.TryGet(musicId, out var cached))
+            return cached as PalRixTrack;
+
+        var track = LoadAndVerifyRixTrack(record);
+        loadedBgmStreams.Set(musicId, track, track.RixBytes?.Length ?? 0);
+        return track;
     }
 
     public AudioStreamWav? LoadSfxStream(int soundId)
@@ -132,6 +149,18 @@ public sealed class NativeAudioManifest
     {
         loadedBgmStreams.Clear();
         loadedSfxStreams.Clear();
+    }
+
+    private static PalRixTrack LoadAndVerifyRixTrack(PalAudioTrackRecord record)
+    {
+        Require(ResourceLoader.Exists(record.StreamUri), $"{record.StreamUri}: missing native BGM PalRixTrack resource");
+        var track = ResourceLoader.Load(record.StreamUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalRixTrack;
+        Require(track is not null, $"{record.StreamUri}: expected PalRixTrack");
+        Require(track.TrackId == record.TrackId, $"{record.StreamUri}: TrackId mismatch ({track.TrackId} != {record.TrackId})");
+        Require(track.SampleRate == record.SampleRate, $"{record.StreamUri}: SampleRate mismatch ({track.SampleRate} != {record.SampleRate})");
+        Require(track.RixBytes is { Length: > 0 }, $"{record.StreamUri}: RixBytes must be non-empty");
+        RixSequencer.Validate(track.RixBytes);
+        return track;
     }
 
     private static AudioStreamWav LoadAndVerifyStream(PalAudioTrackRecord record, string kind)

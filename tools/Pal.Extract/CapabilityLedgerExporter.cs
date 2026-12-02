@@ -216,18 +216,20 @@ public static class CapabilityLedgerExporter
         new(
             "`audio.c` / `sound.c` / `rixplay.cpp`",
             "RIX 音乐、音效",
-            "`AudioExporter`, `RixSequencer`, `Opl2Synth`, `WavPcmCodec`",
-            "`Audio/AudioStateMachine`, `Events/TriggerScriptSession`",
-            "`Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Main.Story`",
-            "✅ M9 纯 .NET RIX/OPL2 合成、Sounds.mkf 导出与全量音频运行时",
+            "`AudioExporter`, `WavPcmCodec`",
+            "`Audio/AudioStateMachine`, `Audio/RixSequencer`, `Audio/Opl2Synth`, `Audio/RixStreamPlayer`, `Events/TriggerScriptSession`",
+            "`Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Resources/PalRixTrack`, `Main.Story`",
+            "✅ M9/ADR-0011 纯 .NET RIX/OPL2 实时合成、Sounds.mkf 压缩导出与全量音频运行时",
             [
                 "tools/Pal.Extract/AudioExporter.cs",
-                "tools/Pal.Extract/RixSequencer.cs",
-                "tools/Pal.Extract/Opl2Synth.cs",
                 "tools/Pal.Extract/WavPcmCodec.cs",
                 "src/Pal.Core/Audio/AudioStateMachine.cs",
+                "src/Pal.Core/Audio/RixSequencer.cs",
+                "src/Pal.Core/Audio/Opl2Synth.cs",
+                "src/Pal.Core/Audio/RixStreamPlayer.cs",
                 "src/Pal.Game/Scripts/Audio/PalAudioHost.cs",
-                "src/Pal.Game/Scripts/Resources/PalAudioManifest.cs"
+                "src/Pal.Game/Scripts/Resources/PalAudioManifest.cs",
+                "src/Pal.Game/Scripts/Resources/PalRixTrack.cs"
             ]),
         new(
             "`ending.c` / `aviplay.c` / `rngplay.c`",

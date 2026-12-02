@@ -347,9 +347,20 @@ public sealed class NativeWorldManifest
                 $"sprite {sprite.SpriteId}: frame Index invalid/duplicate");
             Require(frame.SourceOffset >= 0 && frame.Width is > 0 and <= ushort.MaxValue && frame.Height is > 0 and <= ushort.MaxValue,
                 $"sprite {sprite.SpriteId}: frame size/offset invalid");
-            pixels += (long)frame.Width * frame.Height;
-            Require(pixels <= 16 * 1024 * 1024 && frame.Texture != null && frame.Texture.GetWidth() == frame.Width
-                && frame.Texture.GetHeight() == frame.Height, $"sprite {sprite.SpriteId}: texture dimensions/budget mismatch");
+            long framePixels = (long)frame.Width * frame.Height;
+            pixels += framePixels;
+            Require(pixels <= 16 * 1024 * 1024, $"sprite {sprite.SpriteId}: pixel budget exceeded");
+            if (frame.Texture != null)
+            {
+                Require(frame.Texture.GetWidth() == frame.Width && frame.Texture.GetHeight() == frame.Height,
+                    $"sprite {sprite.SpriteId}: texture dimensions mismatch");
+            }
+            else
+            {
+                Require(frame.Indices != null && frame.Alpha != null
+                    && frame.Indices.Length == framePixels && frame.Alpha.Length == framePixels,
+                    $"sprite {sprite.SpriteId}: either Texture or authoritative Indices/Alpha planes are required");
+            }
             frames.Add(frame.Index, new SceneFrame(frame.Index, frame.Width, frame.Height));
         }
         Require(Enumerable.Range(0, sprite.FrameCount).All(frames.ContainsKey), $"sprite {sprite.SpriteId}: nominal frame missing");

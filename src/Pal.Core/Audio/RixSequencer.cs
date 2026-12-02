@@ -1,6 +1,11 @@
 using System.Buffers.Binary;
 
-namespace Pal.Extract;
+namespace Pal.Core.Audio;
+
+public sealed record RixTrackInfo(
+    bool RhythmMode,
+    int InstrumentCount,
+    int PatternByteLength);
 
 public sealed record RixRenderedAudio(
     int SampleRate,
@@ -30,6 +35,13 @@ public static class RixSequencer
     // YM3812 operator slot register offsets per melodic channel 0..8.
     private static readonly byte[] ModSlotOffset = [0x00, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x10, 0x11, 0x12];
     private static readonly byte[] CarSlotOffset = [0x03, 0x04, 0x05, 0x0B, 0x0C, 0x0D, 0x13, 0x14, 0x15];
+
+    public static RixTrackInfo Validate(ReadOnlySpan<byte> rixBytes)
+    {
+        RixHeader header = ParseHeader(rixBytes);
+        int instrumentCount = (header.PatternOffset - header.InstrumentOffset) / InstrumentByteLength;
+        return new RixTrackInfo(header.RhythmMode, instrumentCount, rixBytes.Length - header.PatternOffset);
+    }
 
     public static RixRenderedAudio RenderTwoPassLoop(
         ReadOnlySpan<byte> rixBytes,
@@ -114,7 +126,7 @@ public static class RixSequencer
             PassCount: 2);
     }
 
-    private static RixHeader ParseHeader(ReadOnlySpan<byte> data)
+    internal static RixHeader ParseHeader(ReadOnlySpan<byte> data)
     {
         if (data.Length < MinimumHeaderBytes)
             throw new InvalidDataException($"RIX header is truncated (requires at least {MinimumHeaderBytes} bytes, got {data.Length}).");
@@ -137,7 +149,7 @@ public static class RixSequencer
         return new RixHeader(mode == 1, insOffset, patternOffset);
     }
 
-    private static RixInstrument[] ParseInstruments(ReadOnlySpan<byte> data, int insOffset, int patternOffset)
+    internal static RixInstrument[] ParseInstruments(ReadOnlySpan<byte> data, int insOffset, int patternOffset)
     {
         int availableBytes = patternOffset - insOffset;
         int count = availableBytes / InstrumentByteLength;
@@ -286,7 +298,7 @@ public static class RixSequencer
         output.AddRange(chunkBuf);
     }
 
-    private static void ApplyInstrument(
+    internal static void ApplyInstrument(
         Opl2Synth synth,
         int ch,
         bool rhythmMode,
@@ -358,7 +370,7 @@ public static class RixSequencer
         synth.WriteRegister((byte)(0xE0 + slotOffset), (byte)(waveform & 0x03));
     }
 
-    private static void ApplyVolume(Opl2Synth synth, int ch, bool rhythmMode, RixInstrument ins, byte volume)
+    internal static void ApplyVolume(Opl2Synth synth, int ch, bool rhythmMode, RixInstrument ins, byte volume)
     {
         if (!rhythmMode || ch < 6)
         {
@@ -394,7 +406,7 @@ public static class RixSequencer
         }
     }
 
-    private static void HandleNoteEvent(
+    internal static void HandleNoteEvent(
         Opl2Synth synth,
         int ch,
         bool rhythmMode,
@@ -458,7 +470,7 @@ public static class RixSequencer
         synth.WriteRegister(0xBD, rhythmReg);
     }
 
-    private static void UpdateChannelFrequency(Opl2Synth synth, int ch, bool rhythmMode, ChannelSeqState state, bool keyOn)
+    internal static void UpdateChannelFrequency(Opl2Synth synth, int ch, bool rhythmMode, ChannelSeqState state, bool keyOn)
     {
         if (rhythmMode && ch >= 6) return;
         if (ch >= 9 || state.ActiveNote == 0) return;
@@ -497,9 +509,9 @@ public static class RixSequencer
         return (byte)Math.Clamp(baseTl + extraAtten, 0, 63);
     }
 
-    private readonly record struct RixHeader(bool RhythmMode, int InstrumentOffset, int PatternOffset);
+    internal readonly record struct RixHeader(bool RhythmMode, int InstrumentOffset, int PatternOffset);
 
-    private readonly record struct RixOperatorParams(
+    internal readonly record struct RixOperatorParams(
         byte Ksl,
         byte Mult,
         byte Feedback,
@@ -514,13 +526,13 @@ public static class RixSequencer
         bool Ksr,
         bool Additive);
 
-    private readonly record struct RixInstrument(
+    internal readonly record struct RixInstrument(
         RixOperatorParams Modulator,
         RixOperatorParams Carrier,
         byte ModWave,
         byte CarWave);
 
-    private sealed class ChannelSeqState
+    internal sealed class ChannelSeqState
     {
         public int InstrumentIndex = -1;
         public byte Volume = 0x7F;

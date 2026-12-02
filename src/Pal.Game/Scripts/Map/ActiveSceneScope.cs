@@ -133,14 +133,15 @@ public sealed class ActiveSceneScope : IDisposable
         if (buildLegacyTextures)
         {
             foreach (var (frameIndex, texture) in tileTextures)
-                textures[(true, effectiveMapId, frameIndex)] = texture;
+                if (texture is not null)
+                    textures[(true, effectiveMapId, frameIndex)] = texture;
         }
         foreach (var frame in effectiveMap.Tiles.Frames)
             indexedFrameSources[(true, effectiveMapId, frame.Index)] = frame;
         foreach (var sprite in scenePalSprites)
             foreach (var frame in sprite.Frames)
             {
-                if (buildLegacyTextures)
+                if (buildLegacyTextures && frame.Texture is not null)
                     textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
                 indexedFrameSources[(false, sprite.SpriteId, frame.Index)] = frame;
             }
@@ -149,7 +150,8 @@ public sealed class ActiveSceneScope : IDisposable
             if (buildLegacyTextures)
             {
                 foreach (var frame in sprite.Frames)
-                    textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
+                    if (frame.Texture is not null)
+                        textures[(false, sprite.SpriteId, frame.Index)] = frame.Texture;
             }
             foreach (var (frameIndex, indexedTex) in worldManifest.GetResidentIndexedTextures(sprite.SpriteId))
                 indexedTextures[(false, sprite.SpriteId, frameIndex)] = indexedTex;
@@ -187,9 +189,11 @@ public sealed class ActiveSceneScope : IDisposable
         {
             foreach (var frame in sprite.Frames)
             {
-                textures[(false, sprite.SpriteId, frame.Index)] = activePalette is not null
+                Texture2D? resolved = activePalette is not null
                     ? ComposeIndexedTexture(frame, activePalette)
                     : frame.Texture;
+                if (resolved is not null)
+                    textures[(false, sprite.SpriteId, frame.Index)] = resolved;
             }
         }
         if (worldManifest is not null)

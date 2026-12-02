@@ -61,6 +61,14 @@ public partial class ObserveStoryLost : Node
             if (main.StoryLostReloadFailure != "no-current-slot") { Fail("terminal re-attempted the reload"); return; }
             if (main.Interaction!.Phase != NpcInteractionPhase.Trigger) { Fail("exploration resumed from the terminal"); return; }
             GD.Print("PAL_STORY_LOST_OBSERVED:terminal=1; reload=failed:no-current-slot; inert input; exit=normal");
+            if (GodotObject.IsInstanceValid(main))
+            {
+                main.GetParent()?.RemoveChild(main);
+                main.Free();
+            }
+            main = null!;
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
             GetTree().Quit(0);
         }
         catch (Exception error) { Fail(error.ToString()); }

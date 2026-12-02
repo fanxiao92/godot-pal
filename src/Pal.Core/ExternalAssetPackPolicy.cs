@@ -35,7 +35,7 @@ public sealed record ExternalAssetPackManifestSnapshot(
 /// manifest FormatVersion validation, and OS.Alert failure gating (M11-1 #357, ADR-0010).</summary>
 public static class ExternalAssetPackPolicy
 {
-    public const int SupportedFormatVersion = 1;
+    public const int SupportedFormatVersion = 2;
     public const string AssetsPackFileName = "pal-assets.pck";
     public const string AudioPackFileName = "pal-audio.pck";
     public const string PatchPackPrefix = "pal-patch-";

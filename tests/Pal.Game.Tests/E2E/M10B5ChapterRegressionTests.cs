@@ -103,15 +103,21 @@ public class M10B5ChapterRegressionTests
             // 1. C1 Normal New Game from real Title Menu ("新的故事") -> Scene 1 -> Scene 2
             await AdvanceTitleToMainMenuAsync(host);
             AssertThat(host.Main.TitleMenuSnapshot!.SelectedOption).IsEqual(TitleMenuOption.NewGame);
-            // Selecting "新的故事" on full real assets may play 3.ogv (TitleVideoStage.NewGame3) while Phase stays MainMenu;
-            // tap Confirm once per frame until Playing is entered.
+            // Selecting "新的故事" on full real assets may play 3.ogv (TitleMenuPhase.NewGameIntro / TitleVideoStage.NewGame3)
+            // with TitleMenuOverlay hidden; tap Confirm once per frame until Playing is entered.
             ulong newGameDeadline = Time.GetTicksMsec() + 30000;
+            bool tappedNewGame = false;
             while (host.Main.TitleMenuSnapshot!.Phase != TitleMenuPhase.Playing)
             {
                 host.AssertHealthy();
                 if (Time.GetTicksMsec() > newGameDeadline)
                     throw new TimeoutException($"Timed out entering Playing from NewGame; phase={host.Main.TitleMenuSnapshot.Phase}");
+                if (tappedNewGame && host.Main.TitleMenuSnapshot.Phase == TitleMenuPhase.NewGameIntro)
+                {
+                    AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsFalse();
+                }
                 host.Tap(Key.Enter);
+                tappedNewGame = true;
                 await host.AwaitFrame();
                 await host.AwaitFrame();
             }

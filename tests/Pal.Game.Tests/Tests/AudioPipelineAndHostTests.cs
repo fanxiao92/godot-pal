@@ -74,6 +74,156 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
+    public async Task PrepareAudio_and_PalAudioHost_support_v2_rix_bgm_streaming_and_compressed_sfx()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "pal-rix-audio-test-" + Guid.NewGuid().ToString("N"));
+        string input = Path.Combine(root, "in");
+        string outputRel = "PrepareTests/RixAudio-" + Guid.NewGuid().ToString("N");
+        string outputFull = Path.Combine(ProjectSettings.GlobalizePath("res://Assets"), outputRel);
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(input, "bgm"));
+            Directory.CreateDirectory(Path.Combine(input, "sfx"));
+
+            byte[] rixBytes = BuildSyntheticRix();
+            byte[] sfxWav = EncodeMono16Wav(22050, 1102, 880.0);
+            File.WriteAllBytes(Path.Combine(input, "bgm", "bgm_0005.rix"), rixBytes);
+            File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
+
+            string rixSha = Convert.ToHexStringLower(SHA256.HashData(rixBytes));
+            string sfxSha = Convert.ToHexStringLower(SHA256.HashData(sfxWav));
+
+            File.WriteAllText(Path.Combine(input, "audio-manifest.json"), JsonSerializer.Serialize(new
+            {
+                formatVersion = 2,
+                command = "export-audio",
+                sources = new
+                {
+                    musMkf = new { archive = "mus.mkf", byteLength = 1024, sha256 = new string('a', 64), chunkCount = 10 },
+                    soundsMkf = new { archive = "sounds.mkf", byteLength = 2048, sha256 = new string('b', 64), chunkCount = 100 }
+                },
+                bgm = new object[]
+                {
+                    new
+                    {
+                        id = 5,
+                        rixPath = "bgm/bgm_0005.rix",
+                        format = "rix",
+                        sampleRate = 22050,
+                        byteLength = rixBytes.Length,
+                        rhythmMode = false,
+                        instrumentCount = 1,
+                        sourceArchive = "mus.mkf",
+                        sourceSha256 = rixSha,
+                        rixSha256 = rixSha
+                    }
+                },
+                emptyBgmIds = Array.Empty<int>(),
+                sfx = new object[]
+                {
+                    new
+                    {
+                        id = 45,
+                        wavPath = "sfx/sfx_0045.wav",
+                        format = "pcm_s16le",
+                        sampleRate = 22050,
+                        channels = 1,
+                        bitsPerSample = 16,
+                        sampleCount = 1102,
+                        loop = new { mode = "none", beginSample = 0, endSample = 0 },
+                        sourceArchive = "sounds.mkf",
+                        sourceSha256 = new string('c', 64),
+                        wavSha256 = sfxSha
+                    }
+                },
+                emptySfxIds = Array.Empty<int>()
+            }));
+
+            PrepareAudioResult prep = PrepareAudio.Prepare(input, outputFull);
+            var manifest = NativeAudioManifest.Load(prep.ManifestUri);
+            AssertThat(manifest.Manifest.FormatVersion).IsEqual(2);
+            AssertThat(manifest.HasBgm(5)).IsTrue();
+            AssertThat(manifest.LoadBgmStream(5)).IsNull();
+
+            PalRixTrack? rixTrack = manifest.LoadBgmRixTrack(5);
+            AssertThat(rixTrack).IsNotNull();
+            AssertThat(rixTrack!.RixBytes.SequenceEqual(rixBytes)).IsTrue();
+
+            var state = new AudioStateMachine();
+            var host = new PalAudioHost(sfxPoolSize: 2);
+            using var runner = ISceneRunner.Load(host, autoFree: true);
+            await runner.AwaitIdleFrame();
+
+            host.Bind(state, manifest);
+            state.ApplySetMusic(5, 0);
+            state.PlaySound(45, AudioSoundSource.Script, "0x0047");
+            host.Sync(0.0);
+
+            PalAudioHostSnapshot snap = host.GetSnapshot();
+            AssertThat(snap.CurrentBgmId).IsEqual(5);
+            AssertThat(snap.BgmStreamLoaded).IsTrue();
+            AssertThat(snap.BgmUsesRixSynth).IsTrue();
+            AssertThat(snap.BgmStreamUri).EndsWith("/Bgm/bgm_0005.res");
+            AssertThat(host.BgmPlayer.Stream).IsInstanceOf<AudioStreamGenerator>();
+            AssertThat(snap.TotalSfxDispatched).IsEqual(1L);
+            AssertThat(snap.RecentSfxEvents[0].StreamLoaded).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            if (Directory.Exists(outputFull)) Directory.Delete(outputFull, true);
+        }
+    }
+
+    private static byte[] BuildSyntheticRix()
+    {
+        const int insOffset = 0x10;
+        const int insSize = 64;
+        ushort[] patternWords = [0x9000, 0xB07F, 0xC03C, 0x0008, 0x8000];
+        int patternOffset = insOffset + insSize;
+        byte[] data = new byte[patternOffset + patternWords.Length * 2];
+        data[0] = 0xAA;
+        data[1] = 0x55;
+        data[2] = 0;
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x08, 2), insOffset);
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x0C, 2), (ushort)patternOffset);
+        Span<byte> ins = data.AsSpan(insOffset, insSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice(1 * 2, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice(8 * 2, 2), 63);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 1) * 2, 2), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 3) * 2, 2), 15);
+        BinaryPrimitives.WriteUInt16LittleEndian(ins.Slice((13 + 7) * 2, 2), 6);
+        for (int i = 0; i < patternWords.Length; i++)
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(patternOffset + i * 2, 2), patternWords[i]);
+        return data;
+    }
+
+    private static byte[] EncodeMono16Wav(int sampleRate, int sampleCount, double freqHz)
+    {
+        int dataBytes = sampleCount * 2;
+        byte[] wav = new byte[44 + dataBytes];
+        Encoding.ASCII.GetBytes("RIFF", wav.AsSpan(0, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(4, 4), 36 + dataBytes);
+        Encoding.ASCII.GetBytes("WAVE", wav.AsSpan(8, 4));
+        Encoding.ASCII.GetBytes("fmt ", wav.AsSpan(12, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(16, 4), 16);
+        BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(20, 2), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(22, 2), 1);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(24, 4), sampleRate);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(28, 4), sampleRate * 2);
+        BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(32, 2), 2);
+        BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(34, 2), 16);
+        Encoding.ASCII.GetBytes("data", wav.AsSpan(36, 4));
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(40, 4), dataBytes);
+        for (int i = 0; i < sampleCount; i++)
+        {
+            short s = (short)(Math.Sin(2.0 * Math.PI * freqHz * i / sampleRate) * 12000.0);
+            BinaryPrimitives.WriteInt16LittleEndian(wav.AsSpan(44 + i * 2, 2), s);
+        }
+        return wav;
+    }
+
+    [TestCase(Timeout = 15000)]
     public async Task PalAudioHost_drives_bgm_fade_switching_mute_and_concurrent_sfx_pool_under_dummy_driver()
     {
         using var audio = new SyntheticAudioFixture(

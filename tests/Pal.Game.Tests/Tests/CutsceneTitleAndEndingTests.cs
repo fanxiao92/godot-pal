@@ -153,6 +153,78 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public void NewGame_3_avi_playback_hides_title_menu_overlay_stops_bgm_and_clears_fbp2()
+    {
+        using var cutscenes = new SyntheticCutsceneFixture();
+        var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        var overlay = new PalTitleMenuOverlay();
+        using var player = new PalCutscenePlayer(compositor, manifest);
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            bool videoActive = false;
+            var controller = new PalTitleMenuController(
+                player,
+                compositor,
+                audio,
+                _ => false,
+                tryStartVideo: avi =>
+                {
+                    if (!string.Equals(avi, "3.avi", StringComparison.OrdinalIgnoreCase))
+                        return false;
+                    videoActive = true;
+                    return true;
+                },
+                updateVideo: skip =>
+                {
+                    if (skip) videoActive = false;
+                    return !videoActive;
+                });
+
+            controller.EnterMainMenu();
+            var palette = compositor.Palette.CopyActivePalette();
+            overlay.UpdateFromSnapshot(controller.GetSnapshot(), palette);
+
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(controller.IsPlayingVideo).IsFalse();
+            AssertThat(audio.IsPlaying).IsTrue();
+            AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleBgmMusicId);
+            AssertThat(player.IsOverlayVisible).IsTrue();
+            AssertThat(overlay.Visible).IsTrue();
+            AssertThat(overlay.MainMenuBox.Visible).IsTrue();
+
+            // Select "新的故事" -> enters NewGameIntro (3.avi playing), hides menu overlay, stops title BGM, clears FBP 2
+            controller.PressConfirm();
+            var snap = controller.GetSnapshot();
+            overlay.UpdateFromSnapshot(snap, palette);
+
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.NewGameIntro);
+            AssertThat(controller.IsPlayingVideo).IsTrue();
+            AssertThat(snap.IsPlayingVideo).IsTrue();
+            AssertThat(controller.NewGameRequested).IsFalse();
+            AssertThat(audio.IsPlaying).IsFalse();
+            AssertThat(player.IsOverlayVisible).IsFalse();
+            AssertThat(overlay.Visible).IsFalse();
+            AssertThat(overlay.MainMenuBox.Visible).IsFalse();
+
+            // Defensive check: even if a snapshot reports Phase == MainMenu while IsPlayingVideo == true, overlay stays hidden
+            overlay.UpdateFromSnapshot(snap with { Phase = TitleMenuPhase.MainMenu, IsPlayingVideo = true }, palette);
+            AssertThat(overlay.Visible).IsFalse();
+
+            // Skipping active 3.avi finishes NewGame3 and requests NewGame
+            controller.PressConfirm();
+            AssertThat(controller.IsPlayingVideo).IsFalse();
+            AssertThat(controller.NewGameRequested).IsTrue();
+        }
+        finally
+        {
+            overlay.Free();
+            compositor.Free();
+        }
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task World_manifest_direct_automation_entry_remains_zero_breaking_without_title_menu()
     {
@@ -227,6 +299,10 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(host.Main.TitleMenuSnapshot!.SelectedOption).IsEqual(TitleMenuOption.NewGame);
                 AssertThat(host.Main.TitleMenuSnapshot.HasMainMenuFbp).IsTrue();
                 AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsTrue();
+                var mainMenuProbe = E2E.ProbeSnapshot.Capture(host.Main, updates: 1);
+                AssertThat(mainMenuProbe.GetField("title.overlayVisible")).IsEqual(true);
+                AssertThat(mainMenuProbe.GetField("title.videoPlaying")).IsEqual(false);
+                AssertThat(mainMenuProbe.GetField("cutscene.videoPlaying")).IsEqual(false);
                 AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsTrue();
                 AssertThat(host.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsFalse();
                 AssertThat(host.Main.WorldTitleMenuOverlay.NewGameLabel.Text).Contains("▶").Contains("新的故事");
@@ -238,6 +314,10 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(host.Main.TitleMenuSnapshot!.AviFallbacks).Contains("3.avi");
                 AssertThat(host.Main.WorldCutscenePlayer!.IsOverlayVisible).IsFalse();
                 AssertThat(host.Main.WorldTitleMenuOverlay!.Visible).IsFalse();
+                var playingProbe = E2E.ProbeSnapshot.Capture(host.Main, updates: 2);
+                AssertThat(playingProbe.GetField("title.overlayVisible")).IsEqual(false);
+                AssertThat(playingProbe.GetField("title.videoPlaying")).IsEqual(false);
+                AssertThat(playingProbe.GetField("cutscene.videoPlaying")).IsEqual(false);
                 AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
 
                 // Wait for Scene 1 onEnter to settle, then trigger Object 1 -> switches to Scene 2

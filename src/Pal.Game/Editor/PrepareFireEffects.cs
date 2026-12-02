@@ -108,26 +108,16 @@ public partial class PrepareFireEffects : Node
 
             CreateOwnedDirectory(output, createdDirectories);
             CreateOwnedDirectory(Path.Combine(output, "Sprites"), createdDirectories);
-            CreateOwnedDirectory(Path.Combine(output, "Textures"), createdDirectories);
             var mapping = new SortedDictionary<int, string>();
             var selectedChunks = package.Chunks
                 .Where(entry => entry.Compression == decodedCompression && entry.Index >= minChunkIndex)
                 .ToArray();
             foreach (FireChunk chunk in selectedChunks)
             {
-                string spriteUri = outputUri + "/Sprites/" + chunk.Index + ".tres";
-                string textureDirectory = Path.Combine(output, "Textures", chunk.Index.ToString());
-                CreateOwnedDirectory(textureDirectory, createdDirectories);
+                string spriteUri = outputUri + "/Sprites/" + chunk.Index + ".res";
                 var nativeFrames = new Godot.Collections.Array<PalFrame>();
                 foreach (FireFrame frame in chunk.Frames)
                 {
-                    string textureUri = outputUri + "/Textures/" + chunk.Index + "/" + frame.Index + ".tres";
-                    var savedTexture = ImageTexture.CreateFromImage(frame.Preview);
-                    Require(ResourceSaver.Save(savedTexture, textureUri) == Error.Ok, "could not save native fire texture: " + textureUri);
-                    publishedFiles.Add(Path.Combine(textureDirectory, frame.Index + ".tres"));
-                    var texture = ResourceLoader.Load<Texture2D>(textureUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                        ?? throw new InvalidDataException("native fire texture readback failed: " + textureUri);
-                    Require(texture.ResourcePath == textureUri, "native fire texture readback failed: " + textureUri);
                     nativeFrames.Add(new PalFrame
                     {
                         Index = frame.Index,
@@ -136,7 +126,7 @@ public partial class PrepareFireEffects : Node
                         Height = frame.Height,
                         Indices = frame.Indices,
                         Alpha = frame.Alpha,
-                        Texture = texture,
+                        Texture = null!,
                     });
                 }
                 var native = new PalSprite
@@ -147,8 +137,9 @@ public partial class PrepareFireEffects : Node
                     Source = SourceDeclaration(archiveFileName, chunk.Index, spriteEncoding),
                     Frames = nativeFrames,
                 };
-                Require(ResourceSaver.Save(native, spriteUri) == Error.Ok, "could not save native fire sprite: " + spriteUri);
-                publishedFiles.Add(Path.Combine(output, "Sprites", chunk.Index + ".tres"));
+                Require(ResourceSaver.Save(native, spriteUri, ResourceSaver.SaverFlags.Compress) == Error.Ok,
+                    "could not save native fire sprite: " + spriteUri);
+                publishedFiles.Add(Path.Combine(output, "Sprites", chunk.Index + ".res"));
                 mapping.Add(chunk.Index, spriteUri);
             }
             RequireOutputPublished(output, publishedFiles);
@@ -171,12 +162,6 @@ public partial class PrepareFireEffects : Node
                 };
                 foreach (FireFrame frame in chunk.Frames)
                 {
-                    string textureUri = outputUri + "/Textures/" + chunk.Index + "/" + frame.Index + ".tres";
-                    hashes[textureUri] = Godot.FileAccess.GetSha256(textureUri);
-                    // Expected texture identity (URI/type/dimensions) is built from the
-                    // package-decoded preview, never by loading the published target.
-                    var texture = ImageTexture.CreateFromImage(frame.Preview);
-                    texture.TakeOverPath(textureUri);
                     expected.Frames.Add(new PalFrame
                     {
                         Index = frame.Index,
@@ -185,7 +170,7 @@ public partial class PrepareFireEffects : Node
                         Height = frame.Height,
                         Indices = frame.Indices,
                         Alpha = frame.Alpha,
-                        Texture = texture,
+                        Texture = null!,
                     });
                 }
                 NativeBattleVisualProfile.LoadSprite(spriteUri, expected, hashes);

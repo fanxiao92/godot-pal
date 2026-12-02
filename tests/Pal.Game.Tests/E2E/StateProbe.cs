@@ -83,8 +83,11 @@ public sealed class ProbeSnapshot
     public bool TitleHasTitleSplash { get; init; }
     public bool TitleHasMainMenuFbp { get; init; }
     public string? TitleLastLoadError { get; init; }
+    public bool TitleOverlayVisible { get; init; }
+    public bool TitleVideoPlaying { get; init; }
     public bool CutsceneActive { get; init; }
     public bool CutsceneOverlayVisible { get; init; }
+    public bool CutsceneVideoPlaying { get; init; }
     public int CutsceneActiveRngId { get; init; } = -1;
     public bool CutsceneRngPlaying { get; init; }
     public int CutsceneRngFramesPresented { get; init; }
@@ -296,8 +299,13 @@ public sealed class ProbeSnapshot
             TitleHasTitleSplash = titleSnap?.HasTitleSplashAssets ?? false,
             TitleHasMainMenuFbp = titleSnap?.HasMainMenuFbp ?? false,
             TitleLastLoadError = titleSnap?.LastLoadError,
+            TitleOverlayVisible = main.WorldTitleMenuOverlay is { } titleOverlay
+                && GodotObject.IsInstanceValid(titleOverlay)
+                && titleOverlay.Visible,
+            TitleVideoPlaying = main.WorldTitleMenu?.IsPlayingVideo ?? false,
             CutsceneActive = cutscene is not null,
             CutsceneOverlayVisible = cutscene?.IsOverlayVisible ?? false,
+            CutsceneVideoPlaying = cutscene?.IsVideoPlaying ?? false,
             CutsceneActiveRngId = cutscene?.ActiveRngMovieId ?? -1,
             CutsceneRngPlaying = cutscene?.IsRngPlaying ?? false,
             CutsceneRngFramesPresented = cutscene?.RngFramesPresented ?? 0,
@@ -464,8 +472,11 @@ public sealed class ProbeSnapshot
             "title.hasTitleSplash" => TitleHasTitleSplash,
             "title.hasMainMenuFbp" => TitleHasMainMenuFbp,
             "title.lastLoadError" => TitleLastLoadError,
+            "title.overlayVisible" => TitleOverlayVisible,
+            "title.videoPlaying" => TitleVideoPlaying,
             "cutscene.active" => CutsceneActive,
             "cutscene.overlayVisible" => CutsceneOverlayVisible,
+            "cutscene.videoPlaying" => CutsceneVideoPlaying,
             "cutscene.activeRngId" => CutsceneActiveRngId,
             "cutscene.rngPlaying" => CutsceneRngPlaying,
             "cutscene.rngFramesPresented" => CutsceneRngFramesPresented,

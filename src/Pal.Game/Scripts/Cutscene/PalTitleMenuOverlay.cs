@@ -107,8 +107,8 @@ public partial class PalTitleMenuOverlay : Control
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        bool showMain = snapshot.Phase == TitleMenuPhase.MainMenu;
-        bool showSlots = snapshot.Phase == TitleMenuPhase.LoadSlotSelect;
+        bool showMain = snapshot.Phase == TitleMenuPhase.MainMenu && !snapshot.IsPlayingVideo;
+        bool showSlots = snapshot.Phase == TitleMenuPhase.LoadSlotSelect && !snapshot.IsPlayingVideo;
         Visible = showMain || showSlots;
         mainMenuBox.Visible = showMain;
         loadSlotBox.Visible = showSlots;

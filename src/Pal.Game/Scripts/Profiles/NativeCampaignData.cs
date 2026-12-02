@@ -697,8 +697,8 @@ public sealed class NativeCampaignData
         if (effectSpriteAttempted) return effectSpriteCache;
         effectSpriteAttempted = true;
         if (string.IsNullOrEmpty(EffectSpritesDirectory)) return null;
-        string uri = $"{EffectSpritesDirectory}/Sprites/10.tres";
-        if (ResourceLoader.Exists(uri))
+        string uri = ResolveSpriteUri(EffectSpritesDirectory, 10);
+        if (uri.Length > 0)
             effectSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         return effectSpriteCache;
     }
@@ -707,11 +707,20 @@ public sealed class NativeCampaignData
     {
         if (string.IsNullOrEmpty(directory) || chunkId < 0) return null;
         if (cache.TryGetValue(chunkId, out var existing)) return existing;
-        string uri = $"{directory}/Sprites/{chunkId}.tres";
-        if (!ResourceLoader.Exists(uri)) return null;
+        string uri = ResolveSpriteUri(directory, chunkId);
+        if (uri.Length == 0) return null;
         var loaded = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         if (loaded is not null) cache[chunkId] = loaded;
         return loaded;
+    }
+
+    private static string ResolveSpriteUri(string directory, int chunkId)
+    {
+        string resUri = $"{directory}/Sprites/{chunkId}.res";
+        if (ResourceLoader.Exists(resUri)) return resUri;
+        string tresUri = $"{directory}/Sprites/{chunkId}.tres";
+        if (ResourceLoader.Exists(tresUri)) return tresUri;
+        return string.Empty;
     }
 
     private static IReadOnlyList<PalFrame> ResolveEffectFrames(PalSprite? effectSprite, int startIndex)
