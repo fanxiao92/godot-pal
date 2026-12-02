@@ -345,9 +345,12 @@ public partial class PalOffscreenCompositor : Node2D
         BackupCount++;
     }
 
-    /// <summary>0x008E restoreScreen: switches the final display shader to sample backup_tex (fade_step = -2).</summary>
+    /// <summary>0x008E restoreScreen: switches the final display shader to sample backup_tex (fade_step = -2).
+    /// No-op when no backup has been captured yet, preventing sampling of an uninitialized black backup buffer.</summary>
     public void RestoreScreen()
     {
+        if (!HasBackup)
+            return;
         SetFadeStep(-2);
         RestoreCount++;
     }

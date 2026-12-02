@@ -70,7 +70,7 @@ foreach ($item in $found) {
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
-    foreach ($a in @('-y', '-loglevel', 'error', '-i', $item.Avi, '-c:v', 'libtheora', '-q:v', '7', '-c:a', 'libvorbis', '-q:a', '4', $target)) {
+    foreach ($a in @('-y', '-loglevel', 'error', '-i', $item.Avi, '-pix_fmt', 'yuv420p', '-c:v', 'libtheora', '-q:v', '7', '-c:a', 'libvorbis', '-q:a', '4', $target)) {
         $psi.ArgumentList.Add($a)
     }
     $proc = [Diagnostics.Process]::new()

@@ -95,6 +95,13 @@ public class RouteCLutOffscreenTests
         var shiftedMat = compositor.CreateIndexedMaterial(colorShift: 6);
         AssertThat(shiftedMat.GetShaderParameter("color_shift").AsInt32()).IsEqual(6);
 
+        // RestoreScreen before BackupScreen (!HasBackup) must be a safe no-op so an uninitialized black backup is never sampled (#372)
+        AssertThat(compositor.HasBackup).IsFalse();
+        compositor.RestoreScreen();
+        AssertThat(compositor.IsShowingBackup).IsFalse();
+        AssertThat(compositor.FadeStep).IsEqual(-1);
+        AssertThat(compositor.RestoreCount).IsEqual(0);
+
         compositor.BackupScreen();
         AssertThat(compositor.HasBackup).IsTrue();
         AssertThat(compositor.BackupCount).IsEqual(1);
