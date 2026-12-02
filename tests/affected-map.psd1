@@ -124,7 +124,10 @@
         }
         @{
             Name = 'linked-battle-projection-fixture'
-            Paths = @('tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs')
+            Paths = @(
+                'tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs',
+                'tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs'
+            )
             Targets = @('extract-unit', 'extract-integration')
         }
 

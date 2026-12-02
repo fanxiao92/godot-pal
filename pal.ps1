@@ -48,6 +48,8 @@ Commands:
          status          Show shared T3 asset & golden cache status
          inspect         Redacted MKF archive & T3 cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
 
+  package win64          Build & audit Windows x64 pure-engine shell .zip, SHA256SUMS.txt, pck-manifest.txt & 3 headless smokes
+
   report                 Render Markdown summary / PR evidence comment from run-summary.json & TRX
 
 Common Options:
@@ -77,6 +79,7 @@ Common Options:
   --battle-resources <p> assets prepare (battle-context): optional battle resources directory
   --from <dir>           report: artifact directory (repeatable)
   --format <fmt>         report: pr-comment|summary (default pr-comment)
+  --version <ver>        package win64: package version tag (default v0.0.0-dev.<short-sha>)
   --out <path>           Artifact output directory (or report output file)
   --repo-root <dir>      Override repository root directory
   --json                 Print PAL_SUMMARY_JSON=<path> to stdout
@@ -97,7 +100,7 @@ function Parse-Options {
         'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
         'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
-        'from', 'format', 'repo-root'
+        'from', 'format', 'version', 'repo-root'
     )
     $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
 
@@ -787,6 +790,8 @@ $explicitOut = if ($parsed.Flags.ContainsKey('out')) {
     [string]$parsed.Flags['out']
 } elseif ($cmd -eq 'assets' -and $sub -eq 'pack') {
     '.artifacts/asset-packs'
+} elseif ($cmd -eq 'package' -and $sub -eq 'win64') {
+    '.artifacts/package/win64'
 } else {
     ''
 }
@@ -1133,9 +1138,27 @@ try {
                 }
             }
         }
+        'package' {
+            switch ($sub) {
+                'win64' {
+                    $versionOpt = if ($parsed.Flags.ContainsKey('version')) {
+                        Assert-SafePackageVersion -Version ([string]$parsed.Flags['version']) -OptionName '--version'
+                    } else { '' }
+                    $pkgArgs = @('-OutDir', $artifactsDir)
+                    if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
+                    if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
+                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
+                    if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
+                }
+                default {
+                    $state.Status = 'error'
+                    throw "Unknown package subcommand '$sub'. Expected: win64."
+                }
+            }
+        }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, report."
+            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, package, report."
         }
     }
 } catch {

@@ -1,6 +1,83 @@
 Set-StrictMode -Version Latest
 
 $script:PinnedGodotVersion = '4.7.2.stable.mono.official.ed1daf0bf'
+$script:PinnedGodotTemplateVersionDirName = '4.7.2.stable.mono'
+$script:RequiredGodotExportTemplateFiles = @(
+    'version.txt',
+    'windows_release_x86_64.exe',
+    'windows_debug_x86_64.exe',
+    'windows_release_x86_64_console.exe',
+    'windows_debug_x86_64_console.exe'
+)
+
+function Get-PinnedGodotVersion {
+    return $script:PinnedGodotVersion
+}
+
+function Get-PinnedGodotTemplateVersionDirName {
+    return $script:PinnedGodotTemplateVersionDirName
+}
+
+function Test-GodotSelfContainedMode {
+    param([string]$GodotExe = '')
+    if ([string]::IsNullOrWhiteSpace($GodotExe)) { return $false }
+    $godotDir = Split-Path -Path $GodotExe -Parent
+    if ([string]::IsNullOrWhiteSpace($godotDir)) { return $false }
+    return (Test-Path -LiteralPath (Join-Path $godotDir '_sc_') -PathType Leaf) -or
+        (Test-Path -LiteralPath (Join-Path $godotDir '._sc_') -PathType Leaf)
+}
+
+function Resolve-GodotExportTemplateDirectory {
+    param([string]$GodotExe = '')
+    if (Test-GodotSelfContainedMode -GodotExe $GodotExe) {
+        $godotDir = Split-Path -Path $GodotExe -Parent
+        return [IO.Path]::GetFullPath((Join-Path $godotDir "editor_data/export_templates/$script:PinnedGodotTemplateVersionDirName"))
+    }
+    if ($IsWindows) {
+        if ([string]::IsNullOrWhiteSpace($env:APPDATA)) {
+            throw 'APPDATA environment variable is not set; pass destination explicitly or run `./pal.ps1 godot install-templates`.'
+        }
+        return [IO.Path]::GetFullPath((Join-Path $env:APPDATA "Godot/export_templates/$script:PinnedGodotTemplateVersionDirName"))
+    }
+    if ($IsLinux) {
+        $xdgData = if (-not [string]::IsNullOrWhiteSpace($env:XDG_DATA_HOME)) { $env:XDG_DATA_HOME } else { Join-Path $HOME '.local/share' }
+        return [IO.Path]::GetFullPath((Join-Path $xdgData "godot/export_templates/$script:PinnedGodotTemplateVersionDirName"))
+    }
+    if ($IsMacOS) {
+        return [IO.Path]::GetFullPath((Join-Path $HOME "Library/Application Support/Godot/export_templates/$script:PinnedGodotTemplateVersionDirName"))
+    }
+    throw 'Unsupported OS for default Godot export templates directory; pass destination explicitly.'
+}
+
+function Test-CompleteGodotExportTemplates {
+    param([Parameter(Mandatory)][string]$DirPath)
+    if (-not (Test-Path -LiteralPath $DirPath -PathType Container)) {
+        return $false
+    }
+    foreach ($marker in $script:RequiredGodotExportTemplateFiles) {
+        $markerPath = Join-Path $DirPath $marker
+        if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+            return $false
+        }
+    }
+    $versionText = ([IO.File]::ReadAllText((Join-Path $DirPath 'version.txt'), [Text.Encoding]::UTF8)).Trim()
+    if ($versionText -cne $script:PinnedGodotTemplateVersionDirName) {
+        return $false
+    }
+    return $true
+}
+
+function Assert-SafePackageVersion {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [string]$OptionName = '--version'
+    )
+    $trimmed = $Version.Trim()
+    if ($trimmed -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $trimmed.Contains('..')) {
+        throw "Invalid $OptionName '$trimmed'. Expected a safe version token matching ^[A-Za-z0-9][A-Za-z0-9._-]*$ without '..'."
+    }
+    return $trimmed
+}
 
 function Resolve-PathUnderRoot {
     param(
@@ -115,6 +192,12 @@ function New-RunSummaryObject {
 }
 
 Export-ModuleMember -Function @(
+    'Get-PinnedGodotVersion',
+    'Get-PinnedGodotTemplateVersionDirName',
+    'Test-GodotSelfContainedMode',
+    'Resolve-GodotExportTemplateDirectory',
+    'Test-CompleteGodotExportTemplates',
+    'Assert-SafePackageVersion',
     'Resolve-PathUnderRoot',
     'Read-SafeXmlDocument',
     'Resolve-GodotBinary',

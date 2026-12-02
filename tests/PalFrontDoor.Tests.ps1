@@ -672,6 +672,36 @@ try {
     Assert-Equal 'full' $selExportPresets.Mode 'src/Pal.Game/export_presets.cfg must trigger full fallback in affected-map.psd1'
     Pass 'godot install-templates contract, SHA512 fail-closed, idempotent skip, and export_presets.cfg hygiene'
 
+    # Case 30: package win64 CLI contract, default .artifacts/package/win64 output, invalid --version / subcommand fail-closed
+    Assert-True ($helpRes.StdOut -match 'package win64' -and $helpRes.StdOut -match '--version') 'help output must document package win64 and --version'
+
+    $badPkgSubOut = Join-Path $workDir 'package-bad-sub'
+    $badPkgSubRes = Invoke-Pal @('package', 'bogus', '--out', $badPkgSubOut)
+    Assert-Equal 1 $badPkgSubRes.ExitCode 'unknown package subcommand must exit 1'
+    Assert-True ($badPkgSubRes.StdErr -match 'win64') "unknown package subcommand error must list win64; got: $($badPkgSubRes.StdErr)"
+    $badPkgSubSum = [IO.File]::ReadAllText((Join-Path $badPkgSubOut 'run-summary.json'), $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $badPkgSubSum.status 'unknown package subcommand run-summary status must be error'
+
+    $pkgDefaultRepo = Join-Path $workDir 'package-default-root'
+    [void][IO.Directory]::CreateDirectory($pkgDefaultRepo)
+    $badVerRes = Invoke-Pal @('package', 'win64', '--version', '../escape', '--repo-root', $pkgDefaultRepo)
+    Assert-Equal 1 $badVerRes.ExitCode 'package win64 with unsafe --version must exit 1'
+    Assert-True ($badVerRes.StdErr -match 'Invalid --version') "invalid --version error must report Invalid --version; got: $($badVerRes.StdErr)"
+    $defaultPkgSummary = Join-Path $pkgDefaultRepo '.artifacts/package/win64/run-summary.json'
+    Assert-True (Test-Path -LiteralPath $defaultPkgSummary -PathType Leaf) 'package win64 default --out must resolve to .artifacts/package/win64/'
+    $defaultPkgSumObj = [IO.File]::ReadAllText($defaultPkgSummary, $utf8) | ConvertFrom-Json
+    Assert-Equal 'error' $defaultPkgSumObj.status 'package win64 invalid --version run-summary status must be error'
+
+    $pkgScript = Join-Path $repoRoot 'scripts/Package-Win64.ps1'
+    Assert-True (Test-Path -LiteralPath $pkgScript -PathType Leaf) 'scripts/Package-Win64.ps1 must exist'
+    $badTimeoutRes = Invoke-PowerShellScript -ScriptPath $pkgScript -Arguments @('-TimeoutSeconds', '5')
+    Assert-Equal 1 $badTimeoutRes.ExitCode 'Package-Win64.ps1 with invalid -TimeoutSeconds must exit 1'
+    Assert-True ($badTimeoutRes.StdErr -match '-TimeoutSeconds') "invalid -TimeoutSeconds error must name -TimeoutSeconds; got: $($badTimeoutRes.StdErr)"
+    $badDirectVerRes = Invoke-PowerShellScript -ScriptPath $pkgScript -Arguments @('-Version', 'bad/ver')
+    Assert-Equal 1 $badDirectVerRes.ExitCode 'Package-Win64.ps1 with unsafe -Version must exit 1'
+    Assert-True ($badDirectVerRes.StdErr -match 'Invalid -Version') "invalid -Version error must report Invalid -Version; got: $($badDirectVerRes.StdErr)"
+    Pass 'package win64 CLI routing, default .artifacts/package/win64 output, and invalid flag fail-closed'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

@@ -10,65 +10,22 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
+
 # Pinned from the official 4.7.2-stable SHA512-SUMS.txt, never fetched alongside each run.
-$script:TemplateVersionDirName = '4.7.2.stable.mono'
+$script:TemplateVersionDirName = Get-PinnedGodotTemplateVersionDirName
 $script:TemplateAssetName = 'Godot_v4.7.2-stable_mono_export_templates.tpz'
 $script:TemplateSha512 = 'bb5c41d72370ed743660361f6228006f808ab04ca33abdc545d740b044f3fe057f32ae8cb7873a1bc86ddcd82ae683b9f6dfdfe4179852f2c0f1acde2ff6bd5a'
 $script:TemplateUrl = "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$script:TemplateAssetName"
-$script:RequiredMarkerFiles = @(
-    'version.txt',
-    'windows_release_x86_64.exe',
-    'windows_debug_x86_64.exe',
-    'windows_release_x86_64_console.exe',
-    'windows_debug_x86_64_console.exe'
-)
-
-function Resolve-DefaultTemplateDirectory {
-    if ($IsWindows) {
-        if ([string]::IsNullOrWhiteSpace($env:APPDATA)) {
-            throw 'APPDATA environment variable is not set; pass -Destination explicitly.'
-        }
-        return [IO.Path]::GetFullPath((Join-Path $env:APPDATA "Godot/export_templates/$script:TemplateVersionDirName"))
-    }
-    if ($IsLinux) {
-        $xdgData = if (-not [string]::IsNullOrWhiteSpace($env:XDG_DATA_HOME)) {
-            $env:XDG_DATA_HOME
-        } else {
-            Join-Path $HOME '.local/share'
-        }
-        return [IO.Path]::GetFullPath((Join-Path $xdgData "godot/export_templates/$script:TemplateVersionDirName"))
-    }
-    if ($IsMacOS) {
-        return [IO.Path]::GetFullPath((Join-Path $HOME "Library/Application Support/Godot/export_templates/$script:TemplateVersionDirName"))
-    }
-    throw 'Unsupported OS for default Godot export templates directory; pass -Destination explicitly.'
-}
-
-function Test-CompleteTemplateDirectory {
-    param([Parameter(Mandatory)][string]$DirPath)
-    if (-not (Test-Path -LiteralPath $DirPath -PathType Container)) {
-        return $false
-    }
-    foreach ($marker in $script:RequiredMarkerFiles) {
-        $markerPath = Join-Path $DirPath $marker
-        if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
-            return $false
-        }
-    }
-    $versionText = ([IO.File]::ReadAllText((Join-Path $DirPath 'version.txt'), [Text.Encoding]::UTF8)).Trim()
-    if ($versionText -cne $script:TemplateVersionDirName) {
-        return $false
-    }
-    return $true
-}
 
 $targetDir = if ([string]::IsNullOrWhiteSpace($Destination)) {
-    Resolve-DefaultTemplateDirectory
+    Resolve-GodotExportTemplateDirectory
 } else {
     [IO.Path]::GetFullPath($Destination)
 }
 
-if (-not $Force -and (Test-CompleteTemplateDirectory -DirPath $targetDir)) {
+if (-not $Force -and (Test-CompleteGodotExportTemplates -DirPath $targetDir)) {
     Write-Host "Godot export templates ($script:TemplateVersionDirName) already installed and complete; skipping download."
     $targetDir
     return
@@ -107,7 +64,7 @@ try {
         $templatesSource = $extractRoot
     }
 
-    if (-not (Test-CompleteTemplateDirectory -DirPath $templatesSource)) {
+    if (-not (Test-CompleteGodotExportTemplates -DirPath $templatesSource)) {
         throw "Extracted export templates archive is incomplete or version.txt does not match '$script:TemplateVersionDirName'."
     }
 
@@ -123,7 +80,7 @@ try {
         foreach ($item in @(Get-ChildItem -LiteralPath $templatesSource -Force)) {
             Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $siblingStaging $item.Name) -Recurse -Force
         }
-        if (-not (Test-CompleteTemplateDirectory -DirPath $siblingStaging)) {
+        if (-not (Test-CompleteGodotExportTemplates -DirPath $siblingStaging)) {
             throw "Staged export templates directory failed completeness verification: $siblingStaging"
         }
 
@@ -150,7 +107,7 @@ try {
         }
     }
 
-    if (-not (Test-CompleteTemplateDirectory -DirPath $targetDir)) {
+    if (-not (Test-CompleteGodotExportTemplates -DirPath $targetDir)) {
         throw "Installed export templates directory failed completeness verification: $targetDir"
     }
 
