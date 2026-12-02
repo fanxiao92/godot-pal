@@ -258,4 +258,65 @@ public class E2EHarnessSmokeTests
         AssertThat(battleDoc.Name).IsEqual("m9b-battle-spell-vfx");
         AssertThat(battleDoc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
     }
+
+    [TestCase]
+    public void M12_L2_world_campaign_and_ui_visibility_probes_and_invariants_work_headless()
+    {
+        var consistent = new ProbeSnapshot
+        {
+            TitleActive = true,
+            TitlePhase = "MainMenu",
+            TitleVideoPlaying = false,
+            TitleOverlayVisible = true,
+            UiTitleOverlayVisible = true,
+            WorldBattleActive = true,
+            WorldBattleMode = "AttackMenu",
+            WorldBattleEnemyCount = 2,
+            WorldBattleEnemyHpTotal = 120,
+            WorldBattlePlayerHpTotal = 200,
+            WorldBattleAutoBattle = false,
+            WorldBattleCompletedCount = 1,
+            WorldBattleLastOutcome = "Won",
+            WorldConfirmActive = true,
+            WorldConfirmSelectionIsYes = true,
+            ShopActive = true,
+            ShopMode = "BuyList",
+            ShopSelectedBuyItem = 1,
+            PartyCount = 2,
+            PartyLeaderRoleId = 0,
+            PartyLeaderHp = 180,
+            PartyLeaderMaxHp = 200,
+            PartyLeaderMp = 50,
+            PartyLeaderLevel = 3,
+            PartyCash = 500,
+            PartyInventorySlots = 4,
+            UiMenuViewVisible = false,
+            UiConfirmDialogShown = true,
+            UiBattleViewVisible = true,
+            UiShopViewVisible = true,
+            CompositorActive = true,
+            CompositorFinalDisplayVisible = true,
+            CompositorLutNonBlackCount = 240,
+        };
+        AssertThat(consistent.Evaluate("worldBattle.active == true && worldBattle.enemyCount == 2 && worldBattle.completedCount == 1 && worldBattle.lastOutcome == Won", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("worldConfirm.active == true && worldConfirm.selectionIsYes == true && shop.active == true && shop.mode == BuyList", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("party.count == 2 && party.leaderRoleId == 0 && party.cash == 500 && party.inventorySlots == 4", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("ui.titleOverlayVisible == true && ui.confirmDialogShown == true && ui.battleViewVisible == true && compositor.finalDisplayVisible == true && compositor.lutNonBlackCount == 240", out _)).IsTrue();
+        AssertThat(consistent.ValidateUiVisibilityInvariants().Count).IsEqual(0);
+
+        // Model/UI drift must be caught by L2 visibility invariant validator
+        var drifted = new ProbeSnapshot
+        {
+            TitleActive = true,
+            TitlePhase = "NewGameIntro",
+            TitleVideoPlaying = true,
+            UiTitleOverlayVisible = true, // BUG: title menu stuck visible during 3.ogv!
+            WorldConfirmActive = true,
+            UiConfirmDialogShown = false, // BUG: confirm dialog hidden!
+            CompositorActive = true,
+            CompositorFinalDisplayVisible = false,
+        };
+        var issues = drifted.ValidateUiVisibilityInvariants();
+        AssertThat(issues.Count).IsEqual(3);
+    }
 }

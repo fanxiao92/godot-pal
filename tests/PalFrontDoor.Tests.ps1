@@ -750,6 +750,42 @@ try {
     Assert-Equal 'full' $selPkgWorkflow.Mode '.github/workflows/package.yml must trigger full fallback in affected-map.psd1'
     Pass 'package.yml workflow SHA pinning, path filters, least-privilege release job, and front-door invocation'
 
+    # Case 32: M12-1 cross-process global engine serial lock & L1 engine anomaly scanner
+    $prevLockEnv = $env:PAL_ENGINE_LOCK_PATH
+    $testLockPath = Join-Path $workDir 'm12-serial-test.lock'
+    try {
+        $env:PAL_ENGINE_LOCK_PATH = $testLockPath
+        # Same-process re-entrancy succeeds and releases cleanly
+        $reentrantVal = Invoke-WithPalEngineSerialLock -OwnerLabel 'outer-test' -ScriptBlock {
+            Invoke-WithPalEngineSerialLock -OwnerLabel 'inner-test' -ScriptBlock { 'ok-reentrant' }
+        }
+        Assert-Equal 'ok-reentrant' $reentrantVal 'same-process re-entrant engine lock must succeed'
+        Assert-True (-not (Test-Path -LiteralPath "$testLockPath.owner.json")) 'owner metadata sidecar must be removed after lock release'
+
+        # Cross-process contention must fail-closed with sanitized diagnostic
+        $contendScript = Join-Path $workDir 'try-lock.ps1'
+        $commonPathEsc = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+        [IO.File]::WriteAllText($contendScript, "Import-Module '$commonPathEsc' -Force; Enter-PalEngineSerialLock -OwnerLabel 'contender'; Exit-PalEngineSerialLock`n", $utf8)
+        Invoke-WithPalEngineSerialLock -OwnerLabel 'holder-test' -ScriptBlock {
+            $contendRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
+            Assert-True ($contendRes.ExitCode -ne 0) 'contending process must fail-closed when global engine lock is held'
+            Assert-True ($contendRes.StdErr -match 'Global engine serial lock is already held' -and $contendRes.StdErr -match 'holder-test') "lock contention error must report sanitized owner; got: $($contendRes.StdErr)"
+        }
+        # After release, child process can acquire cleanly
+        $afterRelRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
+        Assert-Equal 0 $afterRelRes.ExitCode "child process must acquire lock after release; stderr=$($afterRelRes.StdErr)"
+
+        # L1 engine/script anomaly scanner
+        Assert-Equal 0 (@(Find-L1EngineLogAnomalies -LogText "PAL_GAME_READY:Core ready`nPassed! 10/10")).Count 'clean log must yield 0 L1 anomalies'
+        $dirtyLog = "INFO ok`nERROR: SCRIPT ERROR: NullReferenceException`nShader compilation failed: pal_final_lut`nFailed loading resource: res://missing.tres`nWorldLoadFailureTerminal=true"
+        $foundAnoms = @(Find-L1EngineLogAnomalies -LogText $dirtyLog)
+        Assert-Equal 4 $foundAnoms.Count "dirty log must yield 4 L1 anomalies; got $($foundAnoms.Count)"
+    } finally {
+        if ($null -eq $prevLockEnv) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv }
+    }
+    Pass 'M12-1 cross-process global engine serial lock and L1 engine anomaly scanner'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

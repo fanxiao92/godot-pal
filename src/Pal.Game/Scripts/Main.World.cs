@@ -87,6 +87,10 @@ public partial class Main
     public ActiveSceneScope? ActiveScene => worldActiveScene;
     /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
     public PalOffscreenCompositor? WorldCompositor => worldCompositor;
+    /// <summary>Shared live wallet in --world-manifest mode.</summary>
+    public CashLiveState? WorldCash => worldCash;
+    /// <summary>Shared live inventory in --world-manifest mode.</summary>
+    public InventoryLiveState? WorldInventory => worldInventory;
     /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
     public ScreenTransitionSession? ActiveWorldTransition =>
         worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;

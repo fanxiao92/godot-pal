@@ -27,6 +27,9 @@ public sealed class ScenarioRunResult
     public string? Error { get; set; }
     public double DurationSec { get; set; }
     public bool ProbePassed { get; set; } = true;
+    public bool L1Passed { get; set; } = true;
+    public List<string> L1Anomalies { get; } = new();
+    public long OrphanNodeCountAtEnd { get; set; }
     public List<string> Assertions { get; } = new();
     public List<FrameComparisonResult> Frames { get; } = new();
 }
@@ -144,7 +147,19 @@ public static class YamlE2ERunner
             void AssertHealthy()
             {
                 if (failures.Count > 0 || main.Failure is not null)
-                    throw new InvalidOperationException($"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? failures[0]}");
+                {
+                    string msg = $"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? failures[0]}";
+                    result.L1Passed = false;
+                    result.L1Anomalies.Add(msg);
+                    throw new InvalidOperationException(msg);
+                }
+                if (main.WorldLoadFailureTerminal)
+                {
+                    string msg = $"WorldLoadFailureTerminal=true in '{doc.Name}/{session.Name}': {main.WorldLoadFailure ?? "unknown"}";
+                    result.L1Passed = false;
+                    result.L1Anomalies.Add(msg);
+                    throw new InvalidOperationException(msg);
+                }
                 if (Time.GetTicksMsec() > deadline)
                     throw new TimeoutException($"Scenario '{doc.Name}/{session.Name}' exceeded liveness timeout ({doc.TimeoutSeconds}s).");
             }

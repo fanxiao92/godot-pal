@@ -189,6 +189,7 @@ function Invoke-DotnetTestStep {
         [switch]$EmitJunit,
         [switch]$BlameHang,
         [switch]$NoBuild,
+        [switch]$CheckL1Anomalies,
         [string]$GodotExe = '',
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -241,6 +242,7 @@ function Invoke-DotnetTestStep {
 
     $prevGodot = $env:GODOT_BIN
     $prevPalGodot = $env:PAL_TEST_GODOT
+    $consoleLogPath = Join-Path $rawDir 'console.log'
     $stepSw = [Diagnostics.Stopwatch]::StartNew()
     try {
         if ($GodotExe) {
@@ -248,8 +250,19 @@ function Invoke-DotnetTestStep {
             $env:PAL_TEST_GODOT = $GodotExe
         }
         Write-Host "==> dotnet $($argsList -join ' ')"
-        & dotnet @argsList
-        $exitCode = $LASTEXITCODE
+        if ($CheckL1Anomalies) {
+            $capturedLines = [Collections.Generic.List[string]]::new()
+            & dotnet @argsList 2>&1 | ForEach-Object {
+                $lineStr = [string]$_
+                $capturedLines.Add($lineStr)
+                Write-Host $lineStr
+            }
+            $exitCode = $LASTEXITCODE
+            [IO.File]::WriteAllText($consoleLogPath, (($capturedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+        } else {
+            & dotnet @argsList
+            $exitCode = $LASTEXITCODE
+        }
     } finally {
         $stepSw.Stop()
         $env:GODOT_BIN = $prevGodot
@@ -306,6 +319,26 @@ function Invoke-DotnetTestStep {
             foreach ($bf in $blameFiles) {
                 Copy-Item -LiteralPath $bf.FullName -Destination (Join-Path $blameDir $bf.Name) -Force
             }
+        }
+    }
+
+    if ($CheckL1Anomalies) {
+        $scanParts = [Collections.Generic.List[string]]::new()
+        if (Test-Path -LiteralPath $consoleLogPath -PathType Leaf) {
+            $scanParts.Add([IO.File]::ReadAllText($consoleLogPath, [Text.Encoding]::UTF8))
+        }
+        if (Test-Path -LiteralPath $trxPath -PathType Leaf) {
+            $scanParts.Add([IO.File]::ReadAllText($trxPath, [Text.Encoding]::UTF8))
+        }
+        $anomalies = @(Find-L1EngineLogAnomalies -LogText ($scanParts -join "`n"))
+        foreach ($anom in $anomalies) {
+            if ($State.ContainsKey('L1Anomalies') -and -not $State.L1Anomalies.Contains($anom)) {
+                $State.L1Anomalies.Add($anom)
+            }
+        }
+        if ($anomalies.Count -gt 0 -and $exitCode -eq 0) {
+            $State.Status = 'failed'
+            throw "L1 engine/script anomaly detected in '$Name' ($($anomalies.Count) match(es)): $($anomalies[0])"
         }
     }
 
@@ -369,10 +402,12 @@ function Invoke-IntegrationTarget {
             -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('prepare' -in $selected) {
-        $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
-        Invoke-DotnetTestStep -Name 'Pal.Prepare.Tests' `
-            -ProjectRelPath 'tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj' `
-            -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -GodotExe $godot -State $State
+        Invoke-WithPalEngineSerialLock -OwnerLabel 'integration-prepare' -ScriptBlock {
+            $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+            Invoke-DotnetTestStep -Name 'Pal.Prepare.Tests' `
+                -ProjectRelPath 'tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj' `
+                -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -GodotExe $godot -State $State
+        }
     }
 }
 
@@ -388,31 +423,33 @@ function Invoke-GameTarget {
         [string]$ArtifactsDir,
         [hashtable]$State
     )
-    Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
-    $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-game' -ScriptBlock {
+        Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
 
-    $parts = [Collections.Generic.List[string]]::new()
-    $explicitRealAssets = $IncludeRealAssets -or (@($Categories | Where-Object { $_ -ieq 'RealAssets' }).Count -gt 0)
-    $explicitE2E = (@($Categories | Where-Object { $_ -ieq 'E2E' }).Count -gt 0)
-    if ($Categories -and $Categories.Count -gt 0) {
-        $catExpr = (@($Categories | ForEach-Object { "TestCategory=$_" }) -join '|')
-        $parts.Add("($catExpr)")
-    }
-    if (-not $explicitRealAssets) {
-        $parts.Add('TestCategory!=RealAssets')
-    }
-    if (-not $explicitE2E) {
-        $parts.Add('TestCategory!=E2E')
-    }
-    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
-        $parts.Add("($Filter)")
-    }
-    $combinedFilter = ($parts -join '&')
+        $parts = [Collections.Generic.List[string]]::new()
+        $explicitRealAssets = $IncludeRealAssets -or (@($Categories | Where-Object { $_ -ieq 'RealAssets' }).Count -gt 0)
+        $explicitE2E = (@($Categories | Where-Object { $_ -ieq 'E2E' }).Count -gt 0)
+        if ($Categories -and $Categories.Count -gt 0) {
+            $catExpr = (@($Categories | ForEach-Object { "TestCategory=$_" }) -join '|')
+            $parts.Add("($catExpr)")
+        }
+        if (-not $explicitRealAssets) {
+            $parts.Add('TestCategory!=RealAssets')
+        }
+        if (-not $explicitE2E) {
+            $parts.Add('TestCategory!=E2E')
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+            $parts.Add("($Filter)")
+        }
+        $combinedFilter = ($parts -join '&')
 
-    Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
-        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-        -ArtifactsDir $ArtifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-        -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -NoBuild:$NoBuild -GodotExe $godot -State $State
+        Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
+            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+            -ArtifactsDir $ArtifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+            -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -NoBuild:$NoBuild -GodotExe $godot -State $State
+    }
 }
 
 function Invoke-LraTarget {
@@ -542,15 +579,60 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -ScriptBlock {
     $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
-        Invoke-DotnetTestStep -Name 'e2e-filtered' `
-            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-            -ArtifactsDir $ArtifactsDir `
-            -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
-            -Filter $Filter -NoBuild:$NoBuild `
-            -GodotExe $godot -State $State
+        $filteredSw = [Diagnostics.Stopwatch]::StartNew()
+        $filteredStatus = 'passed'
+        $filteredError = $null
+        try {
+            Invoke-DotnetTestStep -Name 'e2e-filtered' `
+                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                -ArtifactsDir $ArtifactsDir `
+                -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
+                -Filter $Filter -NoBuild:$NoBuild -CheckL1Anomalies `
+                -GodotExe $godot -State $State
+        } catch {
+            $filteredStatus = 'failed'
+            $filteredError = $_.Exception.Message
+        } finally {
+            $filteredSw.Stop()
+        }
+
+        $checksumPath = Join-Path $ArtifactsDir 'checksums.json'
+        if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+            [IO.File]::WriteAllText($checksumPath, "[]`n", [Text.UTF8Encoding]::new($false))
+        }
+        $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
+        $l1List = if ($State.ContainsKey('L1Anomalies')) { @($State.L1Anomalies) } else { @() }
+        $l1Passed = ($filteredStatus -eq 'passed') -and ($l1List.Count -eq 0)
+        $State.E2E = [ordered]@{
+            mode         = 'filtered'
+            filter       = $Filter
+            cacheKey     = $cacheInfo.CacheKey
+            scope        = $cacheInfo.Scope
+            updateGolden = [bool]$UpdateGolden
+            l1Passed     = $l1Passed
+            l1Anomalies  = $l1List
+            contactSheet = $contactSheetRel
+            checksums    = 'checksums.json'
+            scenarios    = @(
+                [ordered]@{
+                    scenario    = 'e2e-filtered'
+                    phases      = 1
+                    status      = $filteredStatus
+                    probePassed = ($filteredStatus -eq 'passed')
+                    durationSec = [Math]::Round($filteredSw.Elapsed.TotalSeconds, 2)
+                    error       = $filteredError
+                    frames      = @()
+                }
+            )
+        }
+        if ($filteredError) {
+            $State.Status = 'failed'
+            throw $filteredError
+        }
         return
     }
     $scenarioFiles = Resolve-E2EScenarioFiles -RepositoryRoot $script:RepoRoot -ScenarioOpt $ScenarioOpt
@@ -601,7 +683,7 @@ function Invoke-E2ETarget {
                     -ArtifactsDir $ArtifactsDir `
                     -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
                     -Filter 'FullyQualifiedName=Pal.Game.Tests.E2E.E2EScenarioSuite.Run_configured_yaml_scenario' `
-                    -NoBuild:$NoBuild `
+                    -NoBuild:$NoBuild -CheckL1Anomalies `
                     -GodotExe $godot -State $State
             } catch {
                 $stepFailed = $true
@@ -671,10 +753,14 @@ function Invoke-E2ETarget {
         [Text.UTF8Encoding]::new($false)
     )
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
+    $l1List = if ($State.ContainsKey('L1Anomalies')) { @($State.L1Anomalies) } else { @() }
     $State.E2E = [ordered]@{
+        mode         = 'yaml'
         cacheKey     = $cacheInfo.CacheKey
         scope        = $cacheInfo.Scope
         updateGolden = [bool]$UpdateGolden
+        l1Passed     = ($null -eq $firstFailure) -and ($l1List.Count -eq 0)
+        l1Anomalies  = $l1List
         contactSheet = $contactSheetRel
         checksums    = 'checksums.json'
         scenarios    = @($e2eScenarios)
@@ -683,6 +769,7 @@ function Invoke-E2ETarget {
         $State.Status = 'failed'
         throw $firstFailure
     }
+    } # end Invoke-WithPalEngineSerialLock
 }
 
 function Ensure-GodotImportCache {
@@ -697,14 +784,16 @@ function Ensure-GodotImportCache {
 
 function Invoke-GodotImportWarmup {
     param([string]$GodotPathOpt)
-    $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
-    foreach ($relProj in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
-        $projDir = Join-Path $script:RepoRoot $relProj
-        if (-not (Test-Path -LiteralPath (Join-Path $projDir 'project.godot') -PathType Leaf)) { continue }
-        Write-Host "==> Godot import warmup: $relProj"
-        & $godot --headless --path $projDir --editor --import
-        if ($LASTEXITCODE -ne 0) {
-            throw "Godot import warmup failed for $relProj (exit $LASTEXITCODE)."
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'godot-import' -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+        foreach ($relProj in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
+            $projDir = Join-Path $script:RepoRoot $relProj
+            if (-not (Test-Path -LiteralPath (Join-Path $projDir 'project.godot') -PathType Leaf)) { continue }
+            Write-Host "==> Godot import warmup: $relProj"
+            & $godot --headless --path $projDir --editor --import
+            if ($LASTEXITCODE -ne 0) {
+                throw "Godot import warmup failed for $relProj (exit $LASTEXITCODE)."
+            }
         }
     }
 }
@@ -807,6 +896,7 @@ $state = @{
     TrxFiles      = [Collections.Generic.List[string]]::new()
     CoverageFiles = [Collections.Generic.List[string]]::new()
     Coverage      = [Collections.Generic.List[object]]::new()
+    L1Anomalies   = [Collections.Generic.List[string]]::new()
     E2E           = $null
 }
 
@@ -958,24 +1048,26 @@ try {
                     # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
                     # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
                     # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
-                    Ensure-GodotImportCache -GodotPathOpt $godotOpt
-                    $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
-                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
-                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
-                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
-                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
-                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -ScriptBlock {
+                        Ensure-GodotImportCache -GodotPathOpt $godotOpt
+                        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+                        Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
+                            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                            -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                            -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
+                            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                            -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                            -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
+                            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                            -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                            -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
+                            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                            -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                            -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                    }
                 }
                 default {
                     $state.Status = 'error'
@@ -1026,7 +1118,9 @@ try {
                     $kind = if ($parsed.Flags.ContainsKey('kind')) { [string]$parsed.Flags['kind'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     if (-not $kind) {
-                        $info = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
+                        $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -ScriptBlock {
+                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
+                        }
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
                         Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
                         break
@@ -1076,8 +1170,10 @@ try {
                         }
                     }
                     if ($godotOpt) { $prepArgs += @('-GodotPath', $godotOpt) }
-                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
-                    if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
+                    Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -ScriptBlock {
+                        & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
+                        if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
+                    }
                 }
                 'status' {
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
@@ -1133,8 +1229,10 @@ try {
                         '-PrepareSignature', $info.CacheKey
                     )
                     if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
-                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
-                    if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -ScriptBlock {
+                        & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
+                        if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
+                    }
                 }
                 default {
                     $state.Status = 'error'
@@ -1151,8 +1249,10 @@ try {
                     $pkgArgs = @('-OutDir', $artifactsDir)
                     if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
                     if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
-                    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
-                    if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -ScriptBlock {
+                        & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
+                        if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
+                    }
                 }
                 default {
                     $state.Status = 'error'
