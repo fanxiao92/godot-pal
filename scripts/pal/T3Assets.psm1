@@ -207,7 +207,7 @@ function Get-T3SubdomainPlan {
             Name          = 'cutscene-videos'
             Subdir        = 'CutsceneVideos'
             MarkerRelPath = ''
-            Hash          = New-SubdomainHash -Name 'cutscene-videos' -ArchiveNames @() -ParamsText 'avi-1..6'
+            Hash          = New-SubdomainHash -Name 'cutscene-videos' -ArchiveNames @() -ParamsText 'avi-1..6:yuv420p'
         })
     }
 

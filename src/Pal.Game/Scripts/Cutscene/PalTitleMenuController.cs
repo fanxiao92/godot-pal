@@ -17,6 +17,7 @@ public enum TitleMenuPhase
     IntroTitleSplash,
     MainMenu,
     LoadSlotSelect,
+    NewGameIntro,
     Playing
 }
 
@@ -37,7 +38,8 @@ public sealed record TitleMenuSnapshot(
     bool HasFbpLogoOrRng6,
     bool HasTitleSplashAssets,
     bool HasMainMenuFbp,
-    IReadOnlyList<string> AviFallbacks);
+    IReadOnlyList<string> AviFallbacks,
+    bool IsPlayingVideo = false);
 
 /// <summary>WIN95 (98 柔情版) intro sequence and Title Main Menu controller (M9-9 #314):
 ///   1.avi (fallback: RNG 6 trademark splash)
@@ -63,6 +65,8 @@ public sealed class PalTitleMenuController
     private readonly AudioStateMachine audio;
     private readonly IndexedCanvas64K canvas = new();
     private readonly Func<int, bool> isSlotOccupied;
+    private readonly Func<string, bool> tryStartVideo;
+    private readonly Func<bool, bool> updateVideo;
     private readonly List<string> aviFallbacks = new();
 
     private int splashElapsedMs;
@@ -84,12 +88,16 @@ public sealed class PalTitleMenuController
         PalCutscenePlayer player,
         PalOffscreenCompositor compositor,
         AudioStateMachine audio,
-        Func<int, bool> isSlotOccupied)
+        Func<int, bool> isSlotOccupied,
+        Func<string, bool>? tryStartVideo = null,
+        Func<bool, bool>? updateVideo = null)
     {
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
         this.audio = audio ?? throw new ArgumentNullException(nameof(audio));
         this.isSlotOccupied = isSlotOccupied ?? throw new ArgumentNullException(nameof(isSlotOccupied));
+        this.tryStartVideo = tryStartVideo ?? (avi => this.player.TryStartAviPlayback(avi, out _));
+        this.updateVideo = updateVideo ?? this.player.UpdateVideoPlayback;
     }
 
     /// <summary>Starts the full WIN95 intro sequence: 1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2.</summary>
@@ -106,7 +114,7 @@ public sealed class PalTitleMenuController
         activeVideoStage = TitleVideoStage.None;
 
         // Step 1: 1.avi -> real VideoStreamPlayer playback if available, else fallback to RNG 6 trademark splash
-        if (player.TryStartAviPlayback("1.avi", out _))
+        if (tryStartVideo("1.avi"))
         {
             Phase = TitleMenuPhase.IntroLogo;
             activeVideoStage = TitleVideoStage.Intro1;
@@ -170,7 +178,7 @@ public sealed class PalTitleMenuController
     {
         if (activeVideoStage != TitleVideoStage.None)
         {
-            if (player.UpdateVideoPlayback(skipRequested: false))
+            if (updateVideo(false))
                 CompleteActiveVideoStage();
             return;
         }
@@ -234,7 +242,7 @@ public sealed class PalTitleMenuController
     {
         if (activeVideoStage != TitleVideoStage.None)
         {
-            player.UpdateVideoPlayback(skipRequested: true);
+            updateVideo(true);
             CompleteActiveVideoStage();
             return;
         }
@@ -252,9 +260,13 @@ public sealed class PalTitleMenuController
             case TitleMenuPhase.MainMenu:
                 if (SelectedOption == TitleMenuOption.NewGame)
                 {
+                    audio.ApplyStopMusic(0);
+                    audio.PlayMusic(0, loop: false, fadeSeconds: 0.0);
+                    player.ClearOverlay();
                     // WIN95 New Game plays 3.avi if available before starting Scene 1
-                    if (player.TryStartAviPlayback("3.avi", out _))
+                    if (tryStartVideo("3.avi"))
                     {
+                        Phase = TitleMenuPhase.NewGameIntro;
                         activeVideoStage = TitleVideoStage.NewGame3;
                         return;
                     }
@@ -279,7 +291,7 @@ public sealed class PalTitleMenuController
     {
         if (activeVideoStage != TitleVideoStage.None)
         {
-            player.UpdateVideoPlayback(skipRequested: true);
+            updateVideo(true);
             CompleteActiveVideoStage();
             return;
         }
@@ -312,7 +324,8 @@ public sealed class PalTitleMenuController
             && (m.HasFbpImage(TitleSplashFbpPrimaryId) || m.HasFbpImage(TitleSplashFbpSecondaryId)
                 || m.HasMgoSprite(TitleTextMgoId) || m.HasMgoSprite(WhiteCraneMgoId)),
         HasMainMenuFbp: player.Manifest?.HasFbpImage(MainMenuFbpId) == true,
-        AviFallbacks: aviFallbacks.ToArray());
+        AviFallbacks: aviFallbacks.ToArray(),
+        IsPlayingVideo: IsPlayingVideo);
 
     private void CompleteActiveVideoStage()
     {
@@ -340,7 +353,7 @@ public sealed class PalTitleMenuController
         activeVideoStage = TitleVideoStage.None;
 
         // Step 2: 2.avi -> real VideoStreamPlayer playback if available, else fallback to FBP 3/4 + white crane 0x49 + title text 0x47
-        if (player.TryStartAviPlayback("2.avi", out _))
+        if (tryStartVideo("2.avi"))
         {
             Phase = TitleMenuPhase.IntroTitleSplash;
             activeVideoStage = TitleVideoStage.Intro2;
