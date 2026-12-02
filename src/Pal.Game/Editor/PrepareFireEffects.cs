@@ -41,6 +41,10 @@ public partial class PrepareFireEffects : Node
                 mapping = PrepareEffectSprite(args[1], args[3]);
             else if (args.Length == 4 && args[0] == "--summon-input" && args[2] == "--summon-output")
                 mapping = PrepareSummonSprites(args[1], args[3]);
+            else if (args.Length == 4 && args[0] == "--abc-input" && args[2] == "--abc-output")
+                mapping = PrepareEnemySprites(args[1], args[3]);
+            else if (args.Length == 4 && args[0] == "--f-input" && args[2] == "--f-output")
+                mapping = PrepareFighterSprites(args[1], args[3]);
             else
                 throw new InvalidDataException("invalid fire-effects prepare arguments");
             GD.Print(Marker + mapping.Count);
@@ -66,6 +70,17 @@ public partial class PrepareFireEffects : Node
     /// export-battle-images --archive f (M9-10 #315). Returns F.MKF chunk index -> native PalSprite URI.</summary>
     public static IReadOnlyDictionary<int, string> PrepareSummonSprites(string inputDirectory, string outputDirectory) =>
         PrepareArchive(inputDirectory, outputDirectory, "f", "f.mkf", "yj2", Encoding, minChunkIndex: 10);
+
+    /// <summary>Publishes native ABC.MKF enemy battle sprites (all decoded chunks) from
+    /// export-battle-images --archive abc (M10-A2 #330). Returns ABC.MKF chunk index -> native PalSprite URI.</summary>
+    public static IReadOnlyDictionary<int, string> PrepareEnemySprites(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "abc", "abc.mkf", "yj2", Encoding, minChunkIndex: 0);
+
+    /// <summary>Publishes all native F.MKF battle sprites — both player battle sprites (chunks 0..9)
+    /// and summon god sprites (chunks >= 10) — from export-battle-images --archive f (M10-A2 #330).
+    /// Returns F.MKF chunk index -> native PalSprite URI.</summary>
+    public static IReadOnlyDictionary<int, string> PrepareFighterSprites(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "f", "f.mkf", "yj2", Encoding, minChunkIndex: 0);
 
     private static IReadOnlyDictionary<int, string> PrepareArchive(
         string inputDirectory,

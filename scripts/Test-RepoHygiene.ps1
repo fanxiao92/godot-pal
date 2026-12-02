@@ -5,6 +5,7 @@
 #    exempts individual files under docs/archive/, docs/generated/, and signals/).
 # 4. Verifies literal script references in pal.ps1 and scripts/*.ps1|*.psm1 resolve to existing files.
 # 5. Verifies tests creating symbolic links do not use unguarded Directory.Delete (breaks on Linux).
+# 6. Verifies .cs scripts under Godot project roots (outside .godot/bin/obj/Assets/.gdignore) have paired .cs.uid files.
 [CmdletBinding()]
 param(
     [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
@@ -240,10 +241,32 @@ if ([IO.Directory]::Exists($testsDir)) {
     }
 }
 
+# 6. Godot C# script .cs.uid pairing guard (outside .godot/bin/obj/Assets and .gdignore-isolated dirs).
+foreach ($godotDir in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
+    $projectRoot = Join-Path $root $godotDir
+    if (-not [IO.Directory]::Exists($projectRoot)) { continue }
+    $ignoredDirs = @(Get-ChildItem -LiteralPath $projectRoot -Recurse -File -Filter '.gdignore' -Force | ForEach-Object {
+        (Split-Path $_.FullName -Parent).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    })
+    foreach ($cs in @(Get-ChildItem -LiteralPath $projectRoot -Recurse -File -Filter '*.cs')) {
+        $full = $cs.FullName
+        if ($full -match '(?:\\|/)(?:\.godot|bin|obj|Assets)(?:\\|/)') { continue }
+        $inIgnored = $false
+        foreach ($ign in $ignoredDirs) {
+            if ($full.StartsWith($ign, [StringComparison]::OrdinalIgnoreCase)) { $inIgnored = $true; break }
+        }
+        if ($inIgnored) { continue }
+        if (-not [IO.File]::Exists($full + '.uid')) {
+            $rel = [IO.Path]::GetRelativePath($root, $full).Replace('\', '/')
+            $failures.Add("[hygiene:missing-cs-uid] Missing paired .cs.uid for Godot script: $rel (run ./pal.ps1 godot import to generate)")
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     foreach ($line in $failures) { [Console]::Error.WriteLine($line) }
     exit 1
 }
 
-Write-Output "PASS repo-hygiene: checked $($docFiles.Count) markdown files, $($psFiles.Count) script files, and all .gdignore directories (0 stray .uid, 0 broken links/anchors, 0 orphan docs, 0 missing script refs)."
+Write-Output "PASS repo-hygiene: checked $($docFiles.Count) markdown files, $($psFiles.Count) script files, Godot .cs.uid pairs, and all .gdignore directories (0 stray .uid, 0 missing .cs.uid, 0 broken links/anchors, 0 orphan docs, 0 missing script refs)."
 exit 0

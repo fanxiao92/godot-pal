@@ -242,6 +242,139 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.Contains("--no-preview", help.Stdout);
     }
 
+    [Fact]
+    public async Task Extract_world_discovers_dynamic_0x0099_maps_and_win95_ending_palettes()
+    {
+        string dynamicInput = Path.Combine(directory, "dynamic-input");
+        string dynamicAllOut = Path.Combine(directory, "dynamic-all");
+        string dynamicSubOut = Path.Combine(directory, "dynamic-sub");
+        Directory.CreateDirectory(dynamicInput);
+        WriteDynamicAndEndingFixture(dynamicInput, includeMap4: true, includeAllEndingPalettes: true);
+
+        var allResult = await CliProcess.Run(directory, "extract-world",
+            "--input", dynamicInput, "--output", dynamicAllOut, "--scenes", "all", "--no-preview");
+        Assert.True(allResult.ExitCode == 0, allResult.Stderr);
+        using (var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(dynamicAllOut, "manifest.json"))))
+        {
+            var dedup = manifest.RootElement.GetProperty("deduplication");
+            // Static maps 1, 2 + dynamic 0x0099 maps 3 (scene 0) and 4 (scene 3).
+            Assert.Equal([1, 2, 3, 4], IntArray(dedup.GetProperty("uniqueMapIds")));
+            // Default 0 + 0x008B palette 1 + WIN95 ending palettes 0, 4, 5, 8 (via 0x00A0).
+            Assert.Equal([0, 1, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
+        }
+
+        // Subset (--scenes 1): includes static map 1 + scene-0 dynamic map 3, excludes scene-3 dynamic map 4.
+        var subResult = await CliProcess.Run(directory, "extract-world",
+            "--input", dynamicInput, "--output", dynamicSubOut, "--scenes", "1", "--no-preview");
+        Assert.True(subResult.ExitCode == 0, subResult.Stderr);
+        using (var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(dynamicSubOut, "manifest.json"))))
+        {
+            var dedup = manifest.RootElement.GetProperty("deduplication");
+            Assert.Equal([1, 3], IntArray(dedup.GetProperty("uniqueMapIds")));
+            Assert.Equal([0, 1, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
+        }
+    }
+
+    [Fact]
+    public async Task Extract_world_reports_missing_dynamic_map_and_ending_palette_diagnostics()
+    {
+        string missingMapInput = Path.Combine(directory, "missing-map-input");
+        string missingMapOut = Path.Combine(directory, "missing-map-out");
+        Directory.CreateDirectory(missingMapInput);
+        WriteDynamicAndEndingFixture(missingMapInput, includeMap4: false, includeAllEndingPalettes: true);
+
+        var missingMap = await CliProcess.Run(directory, "extract-world",
+            "--input", missingMapInput, "--output", missingMapOut, "--scenes", "all", "--no-preview");
+        Assert.Equal(1, missingMap.ExitCode);
+        Assert.Contains("map.mkf: chunk 4", missingMap.Stderr);
+        Assert.False(Directory.Exists(missingMapOut));
+
+        string missingPatInput = Path.Combine(directory, "missing-pat-input");
+        string missingPatOut = Path.Combine(directory, "missing-pat-out");
+        Directory.CreateDirectory(missingPatInput);
+        WriteDynamicAndEndingFixture(missingPatInput, includeMap4: true, includeAllEndingPalettes: false);
+
+        var missingPat = await CliProcess.Run(directory, "extract-world",
+            "--input", missingPatInput, "--output", missingPatOut, "--scenes", "all", "--no-preview");
+        Assert.Equal(1, missingPat.ExitCode);
+        Assert.Contains("pat.mkf: chunk 8", missingPat.Stderr);
+        Assert.False(Directory.Exists(missingPatOut));
+    }
+
+    private void WriteDynamicAndEndingFixture(string targetInput, bool includeMap4, bool includeAllEndingPalettes)
+    {
+        byte[] eventObjects =
+        [
+            .. EventObject(x: 100, y: 200, triggerScript: 1, autoScript: 0, state: 1, spriteNum: 10),
+            .. EventObject(x: 140, y: 240, triggerScript: 1, autoScript: 0, state: 1, spriteNum: 10),
+        ];
+        byte[] scenes = Words(
+            1, 1, 0, 0,    // scene 1: map 1
+            1, 2, 0, 1,    // scene 2: map 1
+            2, 0, 1, 1,    // scene 3: map 2
+            0, 0, 0, 2);   // sentinel
+        byte[] objectTable =
+        [
+            .. Words(0, 0, 1, 2, 0, 0, 0),
+            .. Words(197, 150, 1, 2, 0, 3, 7),
+            .. Words(47, 0, 2, 1, 3, 0, 18),
+            .. Words(138, 5, 1, 2, 3, 0, 0),
+            .. Words(2, 16, 1, 0, 2, 0, 0),
+            .. Words(0, 0, 0, 0, 0, 0, 0),
+            .. Words(0, 0, 0, 0, 0, 0, 0),
+        ];
+        byte[] script = Words(
+            0x0000, 0, 0, 0,
+            0x0029, 0, 4, 0,
+            0x008B, 1, 0, 0,
+            0x0099, 0, 3, 0,   // current scene -> dynamic map 3
+            0x0099, 3, 4, 0,   // scene 3 -> dynamic map 4
+            0x00A0, 0, 0, 0);  // WIN95 ending trigger -> requires palettes 0, 4, 5, 8
+        var roleWords = new int[450];
+        for (int role = 0; role < 6; role++)
+        {
+            roleWords[12 + role] = role + 1;
+            roleWords[36 + role] = role + 1;
+            roleWords[42 + role] = 100;
+            roleWords[48 + role] = 50;
+            roleWords[54 + role] = 100;
+            roleWords[60 + role] = 50;
+            roleWords[384 + role] = 3;
+        }
+        roleWords[192] = 2;
+
+        MkfFixture.Write(targetInput, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
+        MkfFixture.Write(targetInput, "DATA.MKF", Words(1, 0, 0, 0, 0, 0, 0, 0, 0), new byte[70], Words(3, 0xFFFF, 0, 0, 0), Words(roleWords));
+
+        byte[] compressedMap = Compress(map);
+        if (includeMap4)
+        {
+            MkfFixture.Write(targetInput, "MAP.MKF", [], compressedMap, compressedMap, compressedMap, compressedMap);
+            MkfFixture.Write(targetInput, "GOP.MKF", [], Sprite, Sprite, Sprite, Sprite);
+        }
+        else
+        {
+            MkfFixture.Write(targetInput, "MAP.MKF", [], compressedMap, compressedMap, compressedMap);
+            MkfFixture.Write(targetInput, "GOP.MKF", [], Sprite, Sprite, Sprite);
+        }
+
+        byte[] compressedSprite = Compress(Sprite);
+        var mgoChunks = new byte[11][];
+        for (int i = 0; i < mgoChunks.Length; i++) mgoChunks[i] = [];
+        foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 10 }) mgoChunks[id] = compressedSprite;
+        MkfFixture.Write(targetInput, "MGO.MKF", mgoChunks);
+
+        int patCount = includeAllEndingPalettes ? 9 : 6;
+        var patChunks = new byte[patCount][];
+        for (int i = 0; i < patCount; i++)
+        {
+            var pat = new byte[768];
+            pat[0] = (byte)(i + 1);
+            patChunks[i] = pat;
+        }
+        MkfFixture.Write(targetInput, "PAT.MKF", patChunks);
+    }
+
     private void AssertArtifactIdentities(JsonElement manifest)
     {
         var artifacts = manifest.GetProperty("artifacts").EnumerateArray().ToArray();

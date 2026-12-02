@@ -38,7 +38,12 @@ public sealed record PalAudioHostSnapshot(
     int BattleMusicId,
     int ActiveSfxVoiceCount,
     long TotalSfxDispatched,
-    IReadOnlyList<PalAudioSfxRecord> RecentSfxEvents);
+    IReadOnlyList<PalAudioSfxRecord> RecentSfxEvents,
+    double MasterVolume = 1.0,
+    double BgmVolume = 1.0,
+    double SfxVolume = 1.0,
+    bool MusicMuted = false,
+    bool SoundMuted = false);
 
 /// <summary>Godot audio playback host consuming <see cref="AudioStateMachine"/> and <see cref="NativeAudioManifest"/>.
 /// Drives one BGM <see cref="AudioStreamPlayer"/> (track switching, seamless loop, fade-in/out volume)
@@ -66,6 +71,11 @@ public partial class PalAudioHost : Node
     public AudioStreamPlayer BgmPlayer => bgmPlayer;
     public IReadOnlyList<AudioStreamPlayer> SfxPlayers => sfxPool;
     public int SfxPoolSize => sfxPool.Length;
+    public double MasterVolume { get; private set; } = 1.0;
+    public double BgmVolume { get; private set; } = 1.0;
+    public double SfxVolume { get; private set; } = 1.0;
+    public bool MusicMuted { get; private set; }
+    public bool SoundMuted { get; private set; }
 
     public PalAudioHost() : this(DefaultSfxPoolSize, DefaultRecentSfxCapacity)
     {
@@ -108,7 +118,9 @@ public partial class PalAudioHost : Node
             Sync(0.0);
     }
 
-    /// <summary>Binds this host to a Core <see cref="AudioStateMachine"/> and an optional native <see cref="NativeAudioManifest"/>.</summary>
+    /// <summary>Binds this host to a Core <see cref="AudioStateMachine"/> and an optional native <see cref="NativeAudioManifest"/>.
+    /// Automatically replays <see cref="MusicMuted"/> / <see cref="SoundMuted"/> and reapplies bus/player gains so desktop
+    /// audio settings survive New Game, Load Save, and Return to Title.</summary>
     public void Bind(AudioStateMachine stateMachine, NativeAudioManifest? manifest = null)
     {
         ArgumentNullException.ThrowIfNull(stateMachine);
@@ -121,7 +133,34 @@ public partial class PalAudioHost : Node
             bgmPlayer.Stop();
         bgmPlayer.Stream = null;
         bgmPlayer.VolumeDb = SilenceDb;
+        StateMachine.SetMusicEnabled(!MusicMuted);
+        StateMachine.SetSoundEnabled(!SoundMuted);
+        ApplyMasterBusVolume();
+        ApplySfxPoolVolume();
         Sync(0.0);
+    }
+
+    /// <summary>Applies desktop audio settings (Master/BGM/SFX volumes and Music/Sound mutes) to
+    /// <see cref="AudioServer"/> Master bus (uniformly covering BGM, SFX, and cutscene VideoStreamPlayer),
+    /// <see cref="BgmPlayer"/>, <see cref="SfxPlayers"/>, and the bound <see cref="AudioStateMachine"/>.</summary>
+    public void ApplySettings(DesktopSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        DesktopSettings normalized = settings.Normalize();
+        MasterVolume = normalized.MasterVolume;
+        BgmVolume = normalized.BgmVolume;
+        SfxVolume = normalized.SfxVolume;
+        MusicMuted = normalized.MusicMuted;
+        SoundMuted = normalized.SoundMuted;
+
+        ApplyMasterBusVolume();
+        ApplySfxPoolVolume();
+        if (StateMachine is not null)
+        {
+            StateMachine.SetMusicEnabled(!MusicMuted);
+            StateMachine.SetSoundEnabled(!SoundMuted);
+            bgmPlayer.VolumeDb = GainToDb(StateMachine.EffectiveGain * BgmVolume);
+        }
     }
 
     /// <summary>Replaces the loaded native audio manifest and re-syncs the active track.</summary>
@@ -195,7 +234,12 @@ public partial class PalAudioHost : Node
             BattleMusicId: core.BattleMusicId,
             ActiveSfxVoiceCount: activeVoices,
             TotalSfxDispatched: totalSfxDispatched,
-            RecentSfxEvents: recentSfxEvents.ToArray());
+            RecentSfxEvents: recentSfxEvents.ToArray(),
+            MasterVolume: MasterVolume,
+            BgmVolume: BgmVolume,
+            SfxVolume: SfxVolume,
+            MusicMuted: MusicMuted,
+            SoundMuted: SoundMuted);
     }
 
     public override void _ExitTree()
@@ -243,7 +287,7 @@ public partial class PalAudioHost : Node
 
                     bgmPlayer.Stream = wav;
                     activeStreamUri = record.StreamUri;
-                    bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain);
+                    bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
                     if (IsInsideTree())
                         bgmPlayer.Play();
                 }
@@ -268,7 +312,7 @@ public partial class PalAudioHost : Node
             bgmPlayer.Play();
         }
 
-        bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain);
+        bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
         if (!core.IsPlaying && bgmPlayer.Playing)
             bgmPlayer.Stop();
     }
@@ -295,7 +339,7 @@ public partial class PalAudioHost : Node
             {
                 AudioStreamPlayer player = sfxPool[slot];
                 player.Stream = wav;
-                player.VolumeDb = 0.0f;
+                player.VolumeDb = EffectiveSfxVolumeDb();
                 if (IsInsideTree())
                     player.Play();
             }
@@ -341,6 +385,23 @@ public partial class PalAudioHost : Node
             activeStreamUri = null;
         }
     }
+
+    private void ApplyMasterBusVolume()
+    {
+        if (AudioServer.BusCount <= 0)
+            return;
+        AudioServer.SetBusVolumeDb(0, GainToDb(MasterVolume));
+        AudioServer.SetBusMute(0, MasterVolume <= 0.0001);
+    }
+
+    private void ApplySfxPoolVolume()
+    {
+        float db = EffectiveSfxVolumeDb();
+        for (int i = 0; i < sfxPool.Length; i++)
+            sfxPool[i].VolumeDb = db;
+    }
+
+    private float EffectiveSfxVolumeDb() => SoundMuted ? SilenceDb : GainToDb(SfxVolume);
 
     public static float GainToDb(double linearGain)
     {

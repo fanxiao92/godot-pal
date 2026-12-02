@@ -11,6 +11,74 @@ public enum ExplorationMenuMode { Closed, MainMenu, Status, EquipItems, EquipRol
 /// uigame.c PAL_SystemMenu's SAVE row runs PAL_SaveGame and its LOAD row runs PAL_ReloadInNextTick).</summary>
 public enum ExplorationSystemIntent { Save, Load }
 
+/// <summary>System-menu row kinds (M10-A11 #339). Index 0 = Save and Index 1 = Load are invariant.</summary>
+public enum ExplorationSystemItemKind
+{
+    Save,
+    Load,
+    MusicToggle,
+    SoundToggle,
+    MasterVolume,
+    BgmVolume,
+    SfxVolume,
+    ReturnToTitle,
+    QuitGame
+}
+
+/// <summary>Pure-Core projection of desktop audio toggles and 0–100% volume sliders (10% step)
+/// edited through the System Menu (M10-A11 #339). Zero file I/O or engine dependencies.</summary>
+public sealed record ExplorationSystemAudioSettings(
+    bool MusicMuted = false,
+    bool SoundMuted = false,
+    int MasterVolumePercent = 100,
+    int BgmVolumePercent = 100,
+    int SfxVolumePercent = 100)
+{
+    public const int VolumeStepPercent = 10;
+
+    public ExplorationSystemAudioSettings Normalize() => new(
+        MusicMuted: MusicMuted,
+        SoundMuted: SoundMuted,
+        MasterVolumePercent: Math.Clamp(MasterVolumePercent, 0, 100),
+        BgmVolumePercent: Math.Clamp(BgmVolumePercent, 0, 100),
+        SfxVolumePercent: Math.Clamp(SfxVolumePercent, 0, 100));
+}
+
+/// <summary>Display labels for the extended desktop System Menu rows (M10-A11 #339).</summary>
+public sealed record ExplorationSystemMenuLabels(
+    string MusicLabel,
+    string SoundLabel,
+    string MasterVolumeLabel,
+    string BgmVolumeLabel,
+    string SfxVolumeLabel,
+    string OnLabel,
+    string OffLabel,
+    string ReturnToTitleLabel,
+    string QuitGameLabel)
+{
+    public static ExplorationSystemMenuLabels Chinese { get; } = new(
+        MusicLabel: "音乐",
+        SoundLabel: "音效",
+        MasterVolumeLabel: "主音量",
+        BgmVolumeLabel: "音乐音量",
+        SfxVolumeLabel: "音效音量",
+        OnLabel: "开",
+        OffLabel: "关",
+        ReturnToTitleLabel: "返回标题",
+        QuitGameLabel: "退出游戏");
+
+    public static ExplorationSystemMenuLabels English { get; } = new(
+        MusicLabel: "MUSIC",
+        SoundLabel: "SOUND",
+        MasterVolumeLabel: "MASTER",
+        BgmVolumeLabel: "BGM",
+        SfxVolumeLabel: "SFX",
+        OnLabel: "ON",
+        OffLabel: "OFF",
+        ReturnToTitleLabel: "TITLE",
+        QuitGameLabel: "QUIT");
+}
+
 /// <summary>Menu verbs as the fixed reference maps them (input.c: direction keys navigate,
 /// Search=confirm, Menu=cancel). The host translates its physical keys into these verbs.</summary>
 public enum ExplorationMenuKey { Up, Down, Left, Right, Confirm, Cancel }
@@ -170,6 +238,9 @@ public sealed class ExplorationMenuSession
     private InventoryLiveState? inventory;
     private readonly IReadOnlyList<BattleUseMenuBinding>? useMenu;
     private readonly IReadOnlyList<BattleMagicMenuBinding>? magicMenu;
+    private readonly bool hasExtendedSystemItems;
+    private readonly ExplorationSystemMenuLabels systemLabels;
+    private ExplorationSystemAudioSettings systemAudioSettings;
 
     public ExplorationMenuSession(IReadOnlyList<ExplorationMenuEntry> entries, IReadOnlyList<ExplorationMenuMember> party,
         RoleLiveState roles, BattleEquipmentState equipment, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
@@ -178,7 +249,9 @@ public sealed class ExplorationMenuSession
         IReadOnlyDictionary<int, BattleEquipmentObject>? equipmentObjects = null,
         InventoryLiveState? inventory = null,
         IReadOnlyList<BattleUseMenuBinding>? useMenu = null,
-        IReadOnlyList<BattleMagicMenuBinding>? magicMenu = null)
+        IReadOnlyList<BattleMagicMenuBinding>? magicMenu = null,
+        ExplorationSystemAudioSettings? systemSettings = null,
+        ExplorationSystemMenuLabels? systemLabels = null)
     {
         ArgumentNullException.ThrowIfNull(roles);
         ArgumentNullException.ThrowIfNull(equipment);
@@ -191,6 +264,9 @@ public sealed class ExplorationMenuSession
         this.growth = growth;
         this.words = words;
         this.poisons = poisons;
+        hasExtendedSystemItems = systemSettings is not null;
+        systemAudioSettings = (systemSettings ?? new ExplorationSystemAudioSettings()).Normalize();
+        this.systemLabels = systemLabels ?? ExplorationSystemMenuLabels.Chinese;
         if (entries.Count == 0) throw new InvalidDataException("The exploration menu requires at least one entry.");
         foreach (var entry in entries)
         {
@@ -356,9 +432,18 @@ public sealed class ExplorationMenuSession
     /// that committed production update boundary; the session itself never touches storage, so
     /// both receipt outcomes leave the layer identical here (#148 Decision 27).</summary>
     public ExplorationMenuLoadRequest? PendingLoad { get; private set; }
-    /// <summary>The system layer's item rows (#227): SAVE and LOAD only — the reference's
-    /// music/sound/quit/battle-mode items stay outside M6-C's scope.</summary>
-    public int SystemItemCount => 2;
+    /// <summary>True when desktop audio, return-to-title, and quit rows are enabled in the System Menu.</summary>
+    public bool HasExtendedSystemItems => hasExtendedSystemItems;
+    /// <summary>Current pure-Core projection of desktop audio settings edited in the System Menu.</summary>
+    public ExplorationSystemAudioSettings SystemAudioSettings => systemAudioSettings;
+    /// <summary>Monotonically incremented whenever a user key adjusts an audio toggle or volume slider.</summary>
+    public int SystemSettingsRevision { get; private set; }
+    /// <summary>True after the player confirms the Return to Title system-menu row, until host acknowledges.</summary>
+    public bool PendingReturnToTitle { get; private set; }
+    /// <summary>True after the player confirms the Quit Game system-menu row, until host acknowledges.</summary>
+    public bool PendingQuitGame { get; private set; }
+    /// <summary>The system layer's item rows: SAVE (0) and LOAD (1), plus desktop audio/title/quit rows when enabled.</summary>
+    public int SystemItemCount => hasExtendedSystemItems ? 9 : 2;
     public IReadOnlyList<ExplorationMenuEntry> Entries { get; }
     public IReadOnlyList<ExplorationMenuMember> Party { get; }
 
@@ -368,13 +453,46 @@ public sealed class ExplorationMenuSession
         return Word(Entries[index].WordId);
     }
 
-    /// <summary>One system-item row's label text (#227): index 0 is the SAVE row, 1 the LOAD row.</summary>
-    public string SystemItemLabel(int index) => index switch
+    /// <summary>Returns the kind of system-item row at <paramref name="index"/> (0=Save, 1=Load).</summary>
+    public ExplorationSystemItemKind SystemItemKind(int index)
     {
-        0 => Word(SaveItemWord),
-        1 => Word(LoadItemWord),
-        _ => throw new ArgumentOutOfRangeException(nameof(index)),
-    };
+        if (index < 0 || index >= SystemItemCount) throw new ArgumentOutOfRangeException(nameof(index));
+        return (ExplorationSystemItemKind)index;
+    }
+
+    /// <summary>One system-item row's label text: index 0 is SAVE, 1 is LOAD, 2..8 are desktop controls when enabled.</summary>
+    public string SystemItemLabel(int index)
+    {
+        if (index < 0 || index >= SystemItemCount) throw new ArgumentOutOfRangeException(nameof(index));
+        return (ExplorationSystemItemKind)index switch
+        {
+            ExplorationSystemItemKind.Save => Word(SaveItemWord),
+            ExplorationSystemItemKind.Load => Word(LoadItemWord),
+            ExplorationSystemItemKind.MusicToggle =>
+                $"{systemLabels.MusicLabel}: {(systemAudioSettings.MusicMuted ? systemLabels.OffLabel : systemLabels.OnLabel)}",
+            ExplorationSystemItemKind.SoundToggle =>
+                $"{systemLabels.SoundLabel}: {(systemAudioSettings.SoundMuted ? systemLabels.OffLabel : systemLabels.OnLabel)}",
+            ExplorationSystemItemKind.MasterVolume =>
+                $"{systemLabels.MasterVolumeLabel}: {systemAudioSettings.MasterVolumePercent}%",
+            ExplorationSystemItemKind.BgmVolume =>
+                $"{systemLabels.BgmVolumeLabel}: {systemAudioSettings.BgmVolumePercent}%",
+            ExplorationSystemItemKind.SfxVolume =>
+                $"{systemLabels.SfxVolumeLabel}: {systemAudioSettings.SfxVolumePercent}%",
+            ExplorationSystemItemKind.ReturnToTitle => systemLabels.ReturnToTitleLabel,
+            ExplorationSystemItemKind.QuitGame => systemLabels.QuitGameLabel,
+            _ => throw new ArgumentOutOfRangeException(nameof(index)),
+        };
+    }
+
+    public void SyncSystemAudioSettings(ExplorationSystemAudioSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        systemAudioSettings = settings.Normalize();
+    }
+
+    public void AcknowledgeReturnToTitle() => PendingReturnToTitle = false;
+
+    public void AcknowledgeQuitGame() => PendingQuitGame = false;
 
     /// <summary>uigame.c: kKeyMenu during exploration opens the in-game main menu at the remembered cursor.</summary>
     public void Open()
@@ -739,22 +857,46 @@ public sealed class ExplorationMenuSession
                 // Host-owned parking; the guard above already rejected the key.
                 break;
             case ExplorationMenuMode.SystemItems:
-                // uigame.c PAL_SystemMenu: the item list wraps both ways (ui.c PAL_ReadMenu);
-                // kKeySearch opens the chosen item's flow — SAVE (#224) or LOAD (#227) — over the
-                // shared five-slot layer, and kKeyMenu returns to the in-game main menu. M6-C
-                // authors exactly the SAVE and LOAD rows; the reference's remaining system items
-                // stay outside this milestone's scope.
+                // uigame.c PAL_SystemMenu: Up/Down wrap over system rows; on extended desktop rows
+                // Left/Right adjust toggles/sliders in 10% steps and Confirm triggers/steps the row.
+                // Index 0 (SAVE) and 1 (LOAD) always open the shared five-slot layer.
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
+                    case ExplorationMenuKey.Up:
                         SelectedSystemItem = (SelectedSystemItem + SystemItemCount - 1) % SystemItemCount;
                         break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
+                    case ExplorationMenuKey.Down:
                         SelectedSystemItem = (SelectedSystemItem + 1) % SystemItemCount;
                         break;
+                    case ExplorationMenuKey.Left:
+                        if (!TryAdjustSystemItem(SystemItemKind(SelectedSystemItem), delta: -ExplorationSystemAudioSettings.VolumeStepPercent, isConfirm: false))
+                            SelectedSystemItem = (SelectedSystemItem + SystemItemCount - 1) % SystemItemCount;
+                        break;
+                    case ExplorationMenuKey.Right:
+                        if (!TryAdjustSystemItem(SystemItemKind(SelectedSystemItem), delta: ExplorationSystemAudioSettings.VolumeStepPercent, isConfirm: false))
+                            SelectedSystemItem = (SelectedSystemItem + 1) % SystemItemCount;
+                        break;
                     case ExplorationMenuKey.Confirm:
-                        SystemIntent = SelectedSystemItem == 0 ? ExplorationSystemIntent.Save : ExplorationSystemIntent.Load;
-                        Mode = ExplorationMenuMode.SystemMenu;
+                        switch (SystemItemKind(SelectedSystemItem))
+                        {
+                            case ExplorationSystemItemKind.Save:
+                                SystemIntent = ExplorationSystemIntent.Save;
+                                Mode = ExplorationMenuMode.SystemMenu;
+                                break;
+                            case ExplorationSystemItemKind.Load:
+                                SystemIntent = ExplorationSystemIntent.Load;
+                                Mode = ExplorationMenuMode.SystemMenu;
+                                break;
+                            case ExplorationSystemItemKind.ReturnToTitle:
+                                PendingReturnToTitle = true;
+                                break;
+                            case ExplorationSystemItemKind.QuitGame:
+                                PendingQuitGame = true;
+                                break;
+                            default:
+                                TryAdjustSystemItem(SystemItemKind(SelectedSystemItem), delta: ExplorationSystemAudioSettings.VolumeStepPercent, isConfirm: true);
+                                break;
+                        }
                         break;
                     case ExplorationMenuKey.Cancel:
                         Mode = ExplorationMenuMode.MainMenu;
@@ -1107,6 +1249,60 @@ public sealed class ExplorationMenuSession
     {
         int count = UseRows().Count;
         if (SelectedEquipItem >= count) SelectedEquipItem = Math.Max(0, count - 1);
+    }
+
+    private bool TryAdjustSystemItem(ExplorationSystemItemKind kind, int delta, bool isConfirm)
+    {
+        switch (kind)
+        {
+            case ExplorationSystemItemKind.MusicToggle:
+                systemAudioSettings = systemAudioSettings with { MusicMuted = !systemAudioSettings.MusicMuted };
+                SystemSettingsRevision++;
+                return true;
+            case ExplorationSystemItemKind.SoundToggle:
+                systemAudioSettings = systemAudioSettings with { SoundMuted = !systemAudioSettings.SoundMuted };
+                SystemSettingsRevision++;
+                return true;
+            case ExplorationSystemItemKind.MasterVolume:
+            {
+                int next = StepVolumePercent(systemAudioSettings.MasterVolumePercent, delta, isConfirm);
+                if (next != systemAudioSettings.MasterVolumePercent)
+                {
+                    systemAudioSettings = systemAudioSettings with { MasterVolumePercent = next };
+                    SystemSettingsRevision++;
+                }
+                return true;
+            }
+            case ExplorationSystemItemKind.BgmVolume:
+            {
+                int next = StepVolumePercent(systemAudioSettings.BgmVolumePercent, delta, isConfirm);
+                if (next != systemAudioSettings.BgmVolumePercent)
+                {
+                    systemAudioSettings = systemAudioSettings with { BgmVolumePercent = next };
+                    SystemSettingsRevision++;
+                }
+                return true;
+            }
+            case ExplorationSystemItemKind.SfxVolume:
+            {
+                int next = StepVolumePercent(systemAudioSettings.SfxVolumePercent, delta, isConfirm);
+                if (next != systemAudioSettings.SfxVolumePercent)
+                {
+                    systemAudioSettings = systemAudioSettings with { SfxVolumePercent = next };
+                    SystemSettingsRevision++;
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private static int StepVolumePercent(int current, int delta, bool wrapOnConfirm)
+    {
+        if (wrapOnConfirm)
+            return current >= 100 ? 0 : Math.Clamp(current + delta, 0, 100);
+        return Math.Clamp(current + delta, 0, 100);
     }
 
     private string Word(int id) => words.TryGetValue(id, out string? text) && text is not null

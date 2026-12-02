@@ -1,0 +1,219 @@
+using System.Buffers.Binary;
+using Pal.Extract;
+using Xunit;
+
+namespace Pal.Extract.UnitTests;
+
+public sealed class CampaignClosureAuditorTests
+{
+    [Fact]
+    public void AuditFromChunks_passes_with_zero_missing_across_300_scenes_and_all_domains()
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+
+        CampaignClosureReport report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects,
+            fixture.Scenes,
+            fixture.Objects,
+            fixture.Scripts,
+            fixture.Stores,
+            fixture.Enemies,
+            fixture.EnemyTeams,
+            fixture.Roles,
+            fixture.Magics,
+            fixture.BattleFields,
+            hasDataEffectSprite: true,
+            fixture.CompleteAvailability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => arch == "mus.mkf" && id == 3,
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5));
+
+        Assert.True(report.Passed, CampaignClosureAuditor.FormatSummary(report));
+        Assert.Equal(300, report.SceneCount);
+        Assert.Equal(0, report.TotalMissing);
+        Assert.Equal(report.TotalRequired, report.TotalFound);
+
+        var byCat = report.Categories.ToDictionary(c => c.Category, StringComparer.Ordinal);
+        Assert.Equal(3, byCat["maps"].RequiredCount);             // maps 1, 2, plus 0x0099 dynamic map 99
+        Assert.True(byCat["sprites"].RequiredCount >= 9);         // event 10, roles 1..6, follower 20, override 21
+        Assert.Equal(5, byCat["palettes"].RequiredCount);         // 0, 2 (0x008B), plus ending 0, 4, 5, 8
+        Assert.Equal(3, byCat["portraits"].RequiredCount);        // 0x003C=5, 0x003D=6, role avatar=3
+        Assert.Equal(2, byCat["dialogueMessages"].RequiredCount); // 100, 200
+        Assert.Equal(3, byCat["audioBgm"].RequiredCount);         // 2, 14, 17 (BGM 3 skipped as empty chunk)
+        Assert.Equal(4, byCat["audioSfx"].RequiredCount);         // 7, 8, 9, 10
+        Assert.Equal(1, byCat["cutsceneRng"].RequiredCount);      // 1
+        Assert.Equal(5, byCat["cutsceneFbp"].RequiredCount);      // 0, 1, 3, 4, 5
+        Assert.Equal(1, byCat["cutsceneMgo"].RequiredCount);      // ending MGO 71
+        Assert.Equal(1, byCat["battleEnemySprites"].RequiredCount);
+        Assert.Equal(7, byCat["battleFighterSprites"].RequiredCount); // 0..5 + summon 12
+        Assert.Equal(1, byCat["battleFireEffects"].RequiredCount);
+        Assert.Equal(1, byCat["battleEffectSprite"].RequiredCount);
+        Assert.Equal(1, byCat["itemIcons"].RequiredCount);
+        Assert.Equal(2, byCat["stores"].RequiredCount);           // store 0 (0x0034) and store 1 (0x0026)
+
+        string jsonText = CampaignClosureAuditor.ToJson(report).ToJsonString();
+        string summaryText = CampaignClosureAuditor.FormatSummary(report);
+        Assert.Contains("\"sceneCount\":300", jsonText);
+        Assert.Contains("\"totalMissing\":0", jsonText);
+        Assert.Contains("PASS", summaryText);
+    }
+
+    [Fact]
+    public void AuditFromChunks_detects_missing_references_across_domains()
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        var missingAvailability = fixture.CompleteAvailability with
+        {
+            HasMap = id => id is 1 or 2,                    // missing dynamic 0x0099 map 99
+            HasPalette = id => id is 0 or 2 or 4 or 5,      // missing ending palette 8
+            HasPortrait = id => id is 3 or 6,               // missing portrait 5
+            HasAudioBgm = id => id is 2 or 17,              // missing BGM 14
+            HasBattleEnemySprite = _ => false,              // missing enemy sprite 0
+            HasItemIcon = _ => false,                       // missing item icon 42
+        };
+
+        CampaignClosureReport report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects,
+            fixture.Scenes,
+            fixture.Objects,
+            fixture.Scripts,
+            fixture.Stores,
+            fixture.Enemies,
+            fixture.EnemyTeams,
+            fixture.Roles,
+            fixture.Magics,
+            fixture.BattleFields,
+            hasDataEffectSprite: true,
+            missingAvailability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => arch == "mus.mkf" && id == 3,
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5));
+
+        Assert.False(report.Passed);
+        Assert.Equal(6, report.TotalMissing);
+
+        var byCat = report.Categories.ToDictionary(c => c.Category, StringComparer.Ordinal);
+        Assert.Equal([99], byCat["maps"].MissingIds);
+        Assert.Equal([8], byCat["palettes"].MissingIds);
+        Assert.Equal([5], byCat["portraits"].MissingIds);
+        Assert.Equal([14], byCat["audioBgm"].MissingIds);
+        Assert.Equal([0], byCat["battleEnemySprites"].MissingIds);
+        Assert.Equal([42], byCat["itemIcons"].MissingIds);
+
+        string summary = CampaignClosureAuditor.FormatSummary(report);
+        Assert.Contains("FAIL", summary);
+        Assert.Contains("MISSING", summary);
+    }
+
+    private sealed record SyntheticFixture(
+        byte[] EventObjects,
+        byte[] Scenes,
+        byte[] Objects,
+        byte[] Scripts,
+        byte[] Stores,
+        byte[] Enemies,
+        byte[] EnemyTeams,
+        byte[] Roles,
+        byte[] Magics,
+        byte[] BattleFields,
+        CampaignClosureAvailability CompleteAvailability);
+
+    private static SyntheticFixture BuildSynthetic300SceneFixture()
+    {
+        byte[] eventObjects = new byte[2 * 32];
+        WriteWord(eventObjects, 0 * 32 + 16, 10);
+
+        byte[] scenes = new byte[301 * 8];
+        for (int s = 0; s < 300; s++)
+        {
+            WriteWord(scenes, s * 8 + 0, (ushort)(s % 2 == 0 ? 1 : 2));
+            WriteWord(scenes, s * 8 + 6, (ushort)(s == 0 ? 0 : 2));
+        }
+        WriteWord(scenes, 300 * 8 + 6, 2);
+
+        byte[] objects = new byte[15 * 14];
+        WriteWord(objects, (7 * 7 + 0) * 2, 42);
+        WriteWord(objects, (8 * 7 + 0) * 2, 0);
+
+        var scripts = new (ushort Op, ushort P0, ushort P1, ushort P2)[]
+        {
+            (0x0099, 1, 99, 0),
+            (0x0098, 20, 0, 0),
+            (0x0065, 0, 21, 0),
+            (0x008B, 2, 0, 0),
+            (0x003C, 5, 0, 0),
+            (0x003D, 6, 0, 0),
+            (0xFFFF, 100, 0, 0),
+            (0xFFFF, 200, 0, 0),
+            (0x0043, 2, 0, 0),
+            (0x0045, 14, 0, 0),
+            (0x00A3, 1, 17, 0),
+            (0x0043, 3, 0, 0), // empty in mus.mkf
+            (0x0047, 7, 0, 0),
+            (0x0036, 1, 0, 0),
+            (0x004A, 1, 0, 0),
+            (0x0076, 3, 0, 0),
+            (0x00A4, 4, 0, 1),
+            (0x00A5, 5, 0, 0),
+            (0x0007, 0, 0, 0),
+            (0x0031, 4, 0, 0),
+            (0x0026, 1, 0, 0),
+            (0x0034, 0, 0, 0),
+            (0x00A0, 0, 0, 0),
+        };
+        byte[] scriptRaw = new byte[scripts.Length * 8];
+        for (int i = 0; i < scripts.Length; i++)
+        {
+            WriteWord(scriptRaw, i * 8 + 0, scripts[i].Op);
+            WriteWord(scriptRaw, i * 8 + 2, scripts[i].P0);
+            WriteWord(scriptRaw, i * 8 + 4, scripts[i].P1);
+            WriteWord(scriptRaw, i * 8 + 6, scripts[i].P2);
+        }
+
+        byte[] stores = new byte[2 * 18];
+        WriteWord(stores, 0, 7);
+        byte[] enemies = new byte[1 * 70];
+        WriteWord(enemies, 6 * 2, 8);     // Enemy.attackSound = word 6
+        byte[] teams = new byte[1 * 10];
+        WriteWord(teams, 0, 8);
+        byte[] roles = new byte[900];
+        for (int r = 0; r < 6; r++)
+        {
+            WriteWord(roles, (0 * 6 + r) * 2, (ushort)(r == 0 ? 3 : 0));
+            WriteWord(roles, (1 * 6 + r) * 2, (ushort)r);
+            WriteWord(roles, (2 * 6 + r) * 2, (ushort)(r + 1));
+            WriteWord(roles, (3 * 6 + r) * 2, (ushort)(r + 1));
+        }
+        WriteWord(roles, (69 * 6 + 0) * 2, 9); // PlayerRoles.attackSound = row 69
+
+        byte[] magics = new byte[2 * 32];
+        WriteWord(magics, 0 * 32 + 0, 3);
+        WriteWord(magics, 0 * 32 + 2, 1);
+        WriteWord(magics, 0 * 32 + 30, 10);
+        WriteWord(magics, 1 * 32 + 2, 9);
+        WriteWord(magics, 1 * 32 + 8, 2); // summonEffect 2 -> F chunk 12
+
+        byte[] battleFields = new byte[2 * 12];
+
+        var availability = new CampaignClosureAvailability(
+            HasMap: id => id is 1 or 2 or 99,
+            HasSprite: id => id is 1 or 2 or 3 or 4 or 5 or 6 or 10 or 20 or 21,
+            HasPalette: id => id is 0 or 2 or 4 or 5 or 8,
+            HasPortrait: id => id is 3 or 5 or 6,
+            HasDialogueMessage: id => id is 100 or 200,
+            HasAudioBgm: id => id is 2 or 14 or 17,
+            HasAudioSfx: id => id is 7 or 8 or 9 or 10,
+            HasCutsceneRng: id => id == 1,
+            HasCutsceneFbp: id => id is 0 or 1 or 3 or 4 or 5,
+            HasCutsceneMgo: id => id == 71,
+            HasBattleEnemySprite: id => id == 0,
+            HasBattleFighterSprite: id => id is 0 or 1 or 2 or 3 or 4 or 5 or 12,
+            HasBattleFireEffect: id => id == 3,
+            HasBattleEffectSprite: id => id == 10,
+            HasItemIcon: id => id == 42,
+            HasStore: id => id is 0 or 1);
+
+        return new SyntheticFixture(eventObjects, scenes, objects, scriptRaw, stores, enemies, teams, roles, magics, battleFields, availability);
+    }
+
+    private static void WriteWord(byte[] buffer, int byteOffset, ushort value) =>
+        BinaryPrimitives.WriteUInt16LittleEndian(buffer.AsSpan(byteOffset), value);
+}

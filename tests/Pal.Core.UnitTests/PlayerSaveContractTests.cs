@@ -335,6 +335,33 @@ public sealed class PlayerSaveContractTests
         Assert.StartsWith("$.world.followers", Assert.Throws<InvalidDataException>(() => Save(followers: new[] { 0 })).Message);
         Assert.StartsWith("$.world.trail.direction", Assert.Throws<InvalidDataException>(() => new PlayerSaveTrailSlot(0, 0, 4)).Message);
         Assert.StartsWith("$.world.trail", Assert.Throws<InvalidDataException>(() => Save(trail: Array.Empty<PlayerSaveTrailSlot>())).Message);
+        Assert.StartsWith("$.roles.spriteNum", Assert.Throws<InvalidDataException>(() => Save(role: Role(spriteNum: -1))).Message);
+        Assert.StartsWith("$.roles.spriteNum", Assert.Throws<InvalidDataException>(() => Save(role: Role(spriteNum: 65536))).Message);
+        Assert.StartsWith("$.world.objects.layer", Assert.Throws<InvalidDataException>(
+            () => Save(objects: new[] { new PlayerSaveObject(60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, layer: -32769) })).Message);
+        Assert.StartsWith("$.world.objects.layer", Assert.Throws<InvalidDataException>(
+            () => Save(objects: new[] { new PlayerSaveObject(60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, layer: 32768) })).Message);
+        Assert.StartsWith("$.world.partyOffsetX", Assert.Throws<InvalidDataException>(() => Save(partyOffsetX: -32769)).Message);
+        Assert.StartsWith("$.world.partyOffsetX", Assert.Throws<InvalidDataException>(() => Save(partyOffsetX: 32768)).Message);
+        Assert.StartsWith("$.world.partyOffsetY", Assert.Throws<InvalidDataException>(() => Save(partyOffsetY: -32769)).Message);
+        Assert.StartsWith("$.world.partyOffsetY", Assert.Throws<InvalidDataException>(() => Save(partyOffsetY: 32768)).Message);
+    }
+
+    [Fact]
+    public void Optional_m10_fields_round_trip_and_default_to_null_without_bumping_version()
+    {
+        var withOptional = Save(
+            role: Role(roleId: 0, spriteNum: 21),
+            objects: new[] { new PlayerSaveObject(60, 1450, 898, 2, 1, 1, 0, 1, 392, 0, 5, 11, layer: -8) },
+            partyOffsetX: -32,
+            partyOffsetY: 144);
+        Assert.Equal(2, withOptional.FormatVersion);
+        Assert.Equal(21, withOptional.Roles[0].SpriteNum);
+        Assert.Null(withOptional.Roles[1].SpriteNum);
+        Assert.Equal(-8, withOptional.World.Objects[0].Layer);
+        Assert.NotEqual(new PlayerSaveObject(60, 1450, 898, 2, 1, 1, 0, 1, 392, 0, 5, 11, layer: 0), withOptional.World.Objects[0]);
+        Assert.Equal(-32, withOptional.World.PartyOffsetX);
+        Assert.Equal(144, withOptional.World.PartyOffsetY);
     }
 
     private static PlayerSaveV2 Save(int formatVersion = 2, int saveSlot = 3, int savedTimes = 65535,
@@ -347,7 +374,8 @@ public sealed class PlayerSaveContractTests
         int battleMusic = 19, int collectValue = 45, int screenWave = 4, int chaseRange = 3,
         int chaseSpeedChangeCycles = 25, bool nightPalette = true,
         IReadOnlyList<int>? followers = null, bool passNullFollowers = false,
-        IReadOnlyList<PlayerSaveTrailSlot>? trail = null, PlayerSaveWorld? world = null)
+        IReadOnlyList<PlayerSaveTrailSlot>? trail = null, PlayerSaveWorld? world = null,
+        int? partyOffsetX = null, int? partyOffsetY = null)
     {
         var list = (roles ?? Roles()).ToList();
         if (role is not null) list[roleSlot] = role;
@@ -358,7 +386,7 @@ public sealed class PlayerSaveContractTests
             objectScripts ?? new[] { new PlayerSaveObjectScript(1, 0, 328), new PlayerSaveObjectScript(60, 1, 0) },
             battlefield, music, battleMusic, collectValue, screenWave, chaseRange, chaseSpeedChangeCycles, nightPalette,
             passNullFollowers ? null! : followers ?? new[] { 12, 34 },
-            trail ?? DefaultTrail()));
+            trail ?? DefaultTrail(), partyOffsetX, partyOffsetY));
     }
 
     private static IReadOnlyList<PlayerSaveTrailSlot> DefaultTrail() => new PlayerSaveTrailSlot[]
@@ -369,16 +397,17 @@ public sealed class PlayerSaveContractTests
     private static PlayerSaveRole Role(int roleId = 0, int level = 1, int hp = 90, int maxHp = 90, int mp = 12, int maxMp = 30,
         PlayerSaveExperience? primary = null, IReadOnlyDictionary<string, PlayerSaveExperience>? hidden = null,
         bool hiddenExtraTrack = false, IReadOnlyList<int>? equipment = null, IReadOnlyList<int>? magics = null,
-        int coveredByRoleId = 0, int attack = 12, int magicPower = 11, int defense = 10, int dexterity = 9, int fleeRate = 8) =>
+        int coveredByRoleId = 0, int attack = 12, int magicPower = 11, int defense = 10, int dexterity = 9, int fleeRate = 8,
+        int? spriteNum = null) =>
         roleId == 5
             ? new(5, level == 1 ? 99 : level, hp == 90 ? 1 : hp, maxHp == 90 ? 65535 : maxHp, mp == 12 ? 0 : mp, maxMp == 30 ? 65535 : maxMp,
                 primary ?? new PlayerSaveExperience(39, 4, 4), Hidden(hidden, hiddenExtraTrack),
                 equipment ?? new[] { 1, 0, 0, 0, 0, 0 }, magics ?? new[] { 65, 0 }, coveredByRoleId == 0 ? 4 : coveredByRoleId,
                 attack == 12 ? 210 : attack, magicPower == 11 ? 205 : magicPower, defense == 10 ? 200 : defense,
-                dexterity == 9 ? 195 : dexterity, fleeRate == 8 ? 190 : fleeRate)
+                dexterity == 9 ? 195 : dexterity, fleeRate == 8 ? 190 : fleeRate, spriteNum)
             : new(roleId, level, hp, maxHp, mp, maxMp, primary ?? new PlayerSaveExperience(0, 1, 0),
                 Hidden(hidden, hiddenExtraTrack), equipment ?? new[] { 0, 0, 0, 0, 0, 0 }, magics ?? Array.Empty<int>(),
-                coveredByRoleId, attack, magicPower, defense, dexterity, fleeRate);
+                coveredByRoleId, attack, magicPower, defense, dexterity, fleeRate, spriteNum);
 
     private static IReadOnlyDictionary<string, PlayerSaveExperience> Hidden(
         IReadOnlyDictionary<string, PlayerSaveExperience>? hidden, bool extraTrack)

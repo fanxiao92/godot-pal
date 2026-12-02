@@ -47,7 +47,9 @@ try {
     if($processes.Count){$processes | Format-Table | Out-String | Write-Host; throw 'Godot process already exists; stop and confirm ownership.'}
     $godot=$options['-GodotPath']; if(-not $godot){$godot=$env:GODOT_BIN}; if(-not $godot){$godot=(Get-Command godot -ErrorAction Stop).Source}; $godot=(Get-Command $godot -ErrorAction Stop).Source
     Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+        Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+    }
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
     Invoke-Checked $godot @('--headless','--audio-driver','Dummy','--path',$project,'res://Editor/PrepareAudio.tscn','--','--audio-input',$inputRoot,'--audio-output',$outputRoot) 'PAL_PREPARE_AUDIO:'
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot

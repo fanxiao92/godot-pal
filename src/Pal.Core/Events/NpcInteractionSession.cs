@@ -78,6 +78,7 @@ public sealed class NpcInteractionSession
 
     public void Press(ExplorationKey key, bool repeat = false) => input.Press(key, repeat);
     public void Release(ExplorationKey key) => input.Release(key);
+    public void ClearHeldDirections() => input.ClearHeldDirections();
     // Each delivered search key-down (including OS repeat) is a transient press, not a held direction.
     public void PressSearch() => searchPressed = true;
 

@@ -178,10 +178,11 @@ public sealed class ClassicBattleLifecycleSession
     }
 
     /// <summary>Commits a combat-script player action (magic, item use, or throw) through the active combat owner.</summary>
-    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction)
+    public void SelectScriptAction(int partyIndex, int targetSlot, Action<ClassicBattleSession, int, int> executeAction,
+        bool isMagic = false, bool isOffensiveMagic = true)
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
-        activeCombat.SelectScriptAction(partyIndex, targetSlot, executeAction);
+        activeCombat.SelectScriptAction(partyIndex, targetSlot, executeAction, isMagic, isOffensiveMagic);
         Current = View(activeCombat.Current);
     }
 
@@ -193,6 +194,52 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
+    /// <summary>First-class player Magic command forwarded to the active combat owner.</summary>
+    public void SelectMagic(int partyIndex, int magicObjectId, int targetSlot = -1)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectMagic(partyIndex, magicObjectId, targetSlot);
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>First-class player Item (use/throw) command forwarded to the active combat owner.</summary>
+    public void SelectItem(int partyIndex, int itemObjectId, int targetSlot = -1, bool isThrow = false)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectItem(partyIndex, itemObjectId, targetSlot, isThrow);
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Enables auto-battle and immediately commits selections for all remaining selectable members.</summary>
+    public void SelectAutoBattle()
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectAutoBattle();
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Disables auto-battle so the next round returns to manual selection.</summary>
+    public void DisableAutoBattle()
+    {
+        if (activeCombat is null) return;
+        activeCombat.DisableAutoBattle();
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>True when the party member is alive, responsive, and not silenced.</summary>
+    public bool CanCastMagic(int partyIndex) => activeCombat?.CanCastMagic(partyIndex) ?? false;
+
+    /// <summary>Binds optional runtime inventory, trigger script runner, object-script writeback, and live role state.</summary>
+    public void BindCommandContext(
+        InventoryLiveState? inventory = null,
+        Func<int, int, (int NextEntry, bool Success)>? runTriggerScript = null,
+        Action<int, int, int>? writeObjectScriptSlot = null,
+        IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? objectScriptOverrides = null,
+        RoleLiveState? roleLiveState = null)
+    {
+        activeCombat?.BindCommandContext(inventory, runTriggerScript, writeObjectScriptSlot, objectScriptOverrides, roleLiveState);
+    }
+
     /// <summary>Binds optional magic lookup tables used by cooperative magic, enemy magic, and visual projection.</summary>
     public void BindMagicContext(
         RuntimeObjectUnionTable? objectTable,
@@ -200,6 +247,15 @@ public sealed class ClassicBattleLifecycleSession
         IReadOnlyList<int>? battlefieldMagicEffects = null)
     {
         activeCombat?.BindMagicContext(objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    /// <summary>Binds optional party poison state and round-end poison script runners to the active combat session.</summary>
+    public void BindPoisonContext(
+        PartyPoisonState? partyPoisons = null,
+        Func<int, int, int>? runPlayerPoisonScript = null,
+        Func<int, int, int>? runEnemyPoisonScript = null)
+    {
+        activeCombat?.BindPoisonContext(partyPoisons, runPlayerPoisonScript, runEnemyPoisonScript);
     }
 
     /// <summary>Projects full MAGIC visual metadata using the combat session's bound tables (or null when unbound).</summary>
@@ -240,10 +296,15 @@ public sealed class ClassicBattleLifecycleSession
         {
             var role = roles[player.RoleId];
             role.Hp = player.Hp;
+            if (player.MaxMp > 0) role.Mp = player.Mp;
             role.HiddenExperience["attack"].Count = player.Counts.Attack;
             role.HiddenExperience["health"].Count = player.Counts.Health;
             role.HiddenExperience["defense"].Count = player.Counts.Defense;
             role.HiddenExperience["flee"].Count = player.Counts.Flee;
+            role.HiddenExperience["magic"].Count = player.Counts.Magic;
+            role.HiddenExperience["magicPower"].Count = player.Counts.MagicPower;
+            for (int s = 0; s < role.Statuses.Length; s++)
+                role.Statuses[s] = s < player.Statuses.Count ? player.Statuses[s] : 0;
         }
     }
 
@@ -457,6 +518,7 @@ public sealed class ClassicBattleLifecycleSession
             int mp = unchecked((ushort)(role.Mp + mpDelta));
             if ((short)mp < 0) mp = 0;
             role.Mp = Math.Min(mp, role.MaxMp);
+            activeCombat.SetRoleHookMp(partyIndex, role.Mp);
         }
         Current = View(activeCombat.Current);
         return role.Hp != beforeHp || role.Mp != beforeMp;
@@ -478,7 +540,18 @@ public sealed class ClassicBattleLifecycleSession
         new ReadOnlyDictionary<string, BattleExperienceSnapshot>(role.HiddenExperience.ToDictionary(x => x.Key,
             x => new BattleExperienceSnapshot(x.Value.Value, x.Value.Level, x.Value.Count), StringComparer.Ordinal)),
         Array.AsReadOnly(role.Equipment.ToArray()), Array.AsReadOnly(role.Magics.ToArray()), Array.AsReadOnly(role.Statuses.ToArray()), role.CoveredByRoleId,
-        role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate);
+        role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate)
+    {
+        Avatar = role.Avatar,
+        BattleSprite = role.BattleSprite,
+        SpriteNum = role.SpriteNum,
+        NameWord = role.NameWord,
+        AttackAll = role.AttackAll,
+        PoisonResistance = role.PoisonResistance,
+        ElementalResistance = Array.AsReadOnly(role.ElementalResistance.ToArray()),
+        WalkFrames = role.WalkFrames,
+        CooperativeMagic = role.CooperativeMagic
+    };
 
     internal static void Validate(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,

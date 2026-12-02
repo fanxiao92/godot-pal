@@ -34,7 +34,11 @@ public partial class Main
 
     private Guid worldRngTransitionId;
     private uint worldRngLastTickMs;
+    private bool pendingWorldRngSkip;
     private int worldLastClearScreenCount;
+
+    private bool IsWorldRngPlaying =>
+        worldRngTransitionId != Guid.Empty && worldCutscenePlayer is { IsRngPlaying: true };
 
     private TriggerEndingRequest? worldEndingRequest;
     private uint worldEndingLastTickMs;
@@ -61,6 +65,30 @@ public partial class Main
     /// <summary>Raised when a 0x00A0 ending sequence completes (both in title-menu mode and automation mode).</summary>
     public event Action? EndingCompleted;
 
+    private static void ValidateDefaultLaunchRequiredAssets(GameSceneConfiguration selected)
+    {
+        if (!selected.IsDefaultLaunch)
+            return;
+
+        string dialogueDir = selected.WorldDialogueDirectory!.TrimEnd('/');
+        string[] required =
+        [
+            selected.WorldManifest!,
+            $"{dialogueDir}/Font.tres",
+            $"{dialogueDir}/Language.{selected.Language}.tres",
+            selected.AudioManifest!,
+            selected.CutsceneManifest!,
+            selected.CampaignData!,
+        ];
+        string[] missing = required.Where(uri => !ResourceLoader.Exists(uri)).ToArray();
+        if (missing.Length > 0)
+        {
+            throw new InvalidDataException(
+                $"Default 98 title launch requires prepared native assets, but missing: {string.Join(", ", missing)}. " +
+                "Run `./pal.ps1 assets prepare --scope full` (with PAL_RAW_DATA_DIR set) to prepare them.");
+        }
+    }
+
     private void InitializeWorldCutsceneAndTitle(
         GameSceneConfiguration selected,
         PalOffscreenCompositor compositor,
@@ -74,6 +102,7 @@ public partial class Main
         worldTitleMenuEnabled = selected.TitleMenu;
         worldLastClearScreenCount = world.ScreenClearRevision;
         worldRngTransitionId = Guid.Empty;
+        pendingWorldRngSkip = false;
         worldEndingRequest = null;
         pendingWorldEndingAnyKey = false;
         WorldEndingCompleted = false;
@@ -144,16 +173,23 @@ public partial class Main
         {
             if (key.Pressed && !key.Echo)
             {
-                if (key.Keycode is Key.Up or Key.W)
+                if (key.Keycode is Key.Up or Key.W or Key.Left or Key.A)
                     pendingTitleKeys.Enqueue(TitleInputKey.Up);
-                else if (key.Keycode is Key.Down or Key.S)
+                else if (key.Keycode is Key.Down or Key.S or Key.Right or Key.D)
                     pendingTitleKeys.Enqueue(TitleInputKey.Down);
-                else if (key.Keycode is Key.Enter or Key.Space or Key.KpEnter
-                    || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right))
+                else if (IsConfirmKey(key))
                     pendingTitleKeys.Enqueue(TitleInputKey.Confirm);
-                else if (key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0)
+                else if (IsCancelKey(key))
                     pendingTitleKeys.Enqueue(TitleInputKey.Cancel);
             }
+            if (key.Pressed) GetViewport().SetInputAsHandled();
+            return true;
+        }
+
+        if (IsWorldRngPlaying)
+        {
+            if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
+                pendingWorldRngSkip = true;
             if (key.Pressed) GetViewport().SetInputAsHandled();
             return true;
         }
@@ -273,7 +309,8 @@ public partial class Main
             restoreContent.PoisonLevels);
 
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
-        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null);
+        bool routeC = worldCompositor is not null;
+        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: !routeC);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -284,12 +321,14 @@ public partial class Main
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles, equipment, inventory, poisons, world, worldRandom);
-            newSession = new DynamicEventSession(
-                world, candidateScope.Rules, manifest.Events, language, worldRandom,
-                cash, inventory, equipment, poisons, manifest.ObjectTable);
+            newSession = CreateWorldDynamicSession(
+                world, candidateScope.Rules, manifest, language, worldRandom, cash, inventory, equipment, poisons);
             initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
-            newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons);
+            if (routeC)
+                ValidateIndexedPlanTextures(candidateScope, initialPlan);
+            else
+                candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
+            newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
         }
         catch
         {
@@ -298,6 +337,7 @@ public partial class Main
         }
 
         SwapActiveSceneScope(candidateScope);
+        Display?.Clear();
         dynamicBoundDisplay = Guid.Empty;
         roleLiveState = roles;
         worldEquipment = equipment;
@@ -315,27 +355,49 @@ public partial class Main
         }
         worldAppliedPaletteId = baseline.PaletteId;
         worldAppliedNightPalette = world.NightPalette;
+        worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
+        worldTransitionDeadline = 0;
+        worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
+        worldFadeToRedLastTickMs = 0;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;
+        worldWaveLastTickMs = 0;
         worldRngTransitionId = Guid.Empty;
+        pendingWorldRngSkip = false;
         worldLastClearScreenCount = world.ScreenClearRevision;
+        worldCutscenePlayer?.Reset();
         worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
         worldSaveCount = 0;
+        CurrentRecoverySlot = null;
+        WorldSceneSwitches = 0;
+        WorldMapReloads = 0;
         dynamicSession = newSession;
         audioHost?.Bind(world.Audio, audioHost.Manifest);
         menu = newMenu;
+        lastAppliedMenuSettingsRevision = 0;
+        FreeWorldMenuView();
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
+        pendingDismissWorldLoadFailure = false;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
+        WorldConfirmSelectionIsYes = true;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
+        pendingTitleKeys.Clear();
+        pendingWorldEndingAnyKey = false;
         menuOpenPressed = false;
         pendingMenuKeys.Clear();
+        WorldBattlesCompleted = 0;
+        LastWorldBattleOutcome = null;
+        WorldLostReloadDiagnostics = 0;
+        WorldLostReloadCompletions = 0;
+        WorldLostReloadFailure = null;
+        ResetWorldCampaignSessionState();
     }
 
     private bool StepWorldRngTransition(
@@ -354,6 +416,8 @@ public partial class Main
         {
             worldRngTransitionId = transition.Id;
             worldRngLastTickMs = now;
+            pendingWorldRngSkip = false;
+            ClearHeldExplorationDirections();
             bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn);
             if (world.NeedToFadeIn && world.ConsumeNeedToFadeIn() && worldCompositor is not null)
             {
@@ -369,6 +433,16 @@ public partial class Main
                 _ = acknowledge(transition.Id);
                 onAcknowledged?.Invoke();
             }
+            return true;
+        }
+
+        if (pendingWorldRngSkip)
+        {
+            pendingWorldRngSkip = false;
+            worldCutscenePlayer.StopRngPlayback();
+            worldRngTransitionId = Guid.Empty;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
             return true;
         }
 
@@ -418,6 +492,7 @@ public partial class Main
         worldEndingRequest = new TriggerEndingRequest(Guid.NewGuid(), new TriggerPosition("host", "0x00A0", 0), session);
         worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
         pendingWorldEndingAnyKey = false;
+        ClearHeldExplorationDirections();
         worldCutscenePlayer.StartEnding(
             session,
             dynamicSession.World.CutsceneCanvas,
@@ -457,25 +532,47 @@ public partial class Main
         if (worldTitleMenuEnabled && worldTitleMenu is not null)
         {
             // Normal play: return cleanly to Title Main Menu
-            RebuildWorldToNewGameBaseline();
-            worldTitleMenu = new PalTitleMenuController(
-                worldCutscenePlayer,
-                worldCompositor!,
-                dynamicSession!.World.Audio,
-                slot =>
-                {
-                    try { return storySaveStorage?.ReadSlot(slot) is not null; }
-                    catch (InvalidDataException) { return false; }
-                });
-            worldTitleMenu.EnterMainMenu();
-            SyncWorldTitleMenuOverlay();
-            worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            TransitionWorldToTitleMenu();
         }
         else
         {
             // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
             WorldEndingStopped = true;
         }
+    }
+
+    private void ReturnWorldToTitleMenu()
+    {
+        ReturnToTitleRequested?.Invoke();
+        if (worldTitleMenuEnabled && worldTitleMenu is not null)
+        {
+            TransitionWorldToTitleMenu();
+            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=title-menu");
+        }
+        else
+        {
+            RebuildWorldToNewGameBaseline();
+            RenderWorldScene(clearRestoreOverlay: true);
+            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=baseline-reset");
+        }
+    }
+
+    private void TransitionWorldToTitleMenu()
+    {
+        ClearHeldExplorationDirections();
+        RebuildWorldToNewGameBaseline();
+        worldTitleMenu = new PalTitleMenuController(
+            worldCutscenePlayer!,
+            worldCompositor!,
+            dynamicSession!.World.Audio,
+            slot =>
+            {
+                try { return storySaveStorage?.ReadSlot(slot) is not null; }
+                catch (InvalidDataException) { return false; }
+            });
+        worldTitleMenu.EnterMainMenu();
+        SyncWorldTitleMenuOverlay();
+        worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
     }
 
     private bool ProcessWorldEndingIfActive()
@@ -491,6 +588,7 @@ public partial class Main
             worldEndingRequest = pending;
             worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
             pendingWorldEndingAnyKey = false;
+            ClearHeldExplorationDirections();
             worldCutscenePlayer!.StartEnding(
                 pending.Session,
                 dynamicSession.World.CutsceneCanvas,
@@ -528,6 +626,7 @@ public partial class Main
         worldTitleMenuEnabled = false;
         pendingTitleKeys.Clear();
         worldRngTransitionId = Guid.Empty;
+        pendingWorldRngSkip = false;
         worldLastClearScreenCount = 0;
         worldEndingRequest = null;
         pendingWorldEndingAnyKey = false;

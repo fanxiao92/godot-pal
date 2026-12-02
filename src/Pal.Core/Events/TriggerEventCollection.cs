@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Pal.Core.Battle;
 using Pal.Core.Shared;
 
 namespace Pal.Core.Events;
@@ -28,6 +29,88 @@ public sealed class TriggerEventCollection
     /// <summary>Resolves a command's control-flow reference (goto / end redirect) to its address.</summary>
     internal int ResolveControlTarget(TriggerCommand command) =>
         Resolve(command.TargetReference!, command.Position.FileId, command.Position.ToString());
+
+    /// <summary>Inspects an item's wScriptOnEquip chain (0x0018 equipItem + 0x0017 setExtraAttr /
+    /// 0x001A setPlayerStat / 0x002D setStatusPlayer) to derive its body-part slot and six-role
+    /// BattleEquipmentObject effect rows for ExplorationMenuSession.</summary>
+    public (BattleEquipMenuBinding Binding, BattleEquipmentObject Object) ResolveEquipmentScript(
+        int objectId,
+        int scriptOnEquip,
+        int equipableRoleMask)
+    {
+        int clampedMask = equipableRoleMask & 0x3F;
+        int part = 0;
+        var attacks = new int[BattleEquipmentState.RoleCount];
+        var defenses = new int[BattleEquipmentState.RoleCount];
+        var dexterities = new int[BattleEquipmentState.RoleCount];
+        var battleSprites = new int[BattleEquipmentState.RoleCount];
+        var magicPowers = new int?[BattleEquipmentState.RoleCount];
+        var fleeRates = new int?[BattleEquipmentState.RoleCount];
+        var poisonRes = new int?[BattleEquipmentState.RoleCount];
+        var attackAlls = new int?[BattleEquipmentState.RoleCount];
+        var coopMagics = new int?[BattleEquipmentState.RoleCount];
+        var statuses = new int[BattleEquipmentState.RoleCount][];
+        for (int r = 0; r < BattleEquipmentState.RoleCount; r++)
+            statuses[r] = new int[BattleEquipmentState.StatusCount];
+
+        if (scriptOnEquip > 0 && _commands.ContainsKey(scriptOnEquip))
+        {
+            var visited = new HashSet<int>();
+            int addr = scriptOnEquip;
+            for (int step = 0; step < 64 && addr > 0 && visited.Add(addr) && _commands.TryGetValue(addr, out var cmd); step++)
+            {
+                if (cmd.Op == "end") break;
+                if (cmd.Op == "equipItem")
+                {
+                    int p = cmd.EquipPartWord - 0x0B;
+                    if (p is >= 0 and < BattleEquipmentState.SlotCount) part = p;
+                }
+                else if (cmd.Op is "setExtraAttr" or "setPlayerStat")
+                {
+                    int startRole = cmd.RoleOperand == 0 ? 0 : cmd.RoleOperand - 1;
+                    int endRole = cmd.RoleOperand == 0 ? BattleEquipmentState.RoleCount - 1 : cmd.RoleOperand - 1;
+                    for (int r = Math.Max(0, startRole); r <= Math.Min(BattleEquipmentState.RoleCount - 1, endRole); r++)
+                    {
+                        switch (cmd.StatField)
+                        {
+                            case 1: battleSprites[r] = unchecked((ushort)cmd.Amount); break;
+                            case 4: attackAlls[r] = unchecked((ushort)cmd.Amount); break;
+                            case 17: attacks[r] = cmd.Amount; break;
+                            case 18: magicPowers[r] = cmd.Amount; break;
+                            case 19: defenses[r] = cmd.Amount; break;
+                            case 20: dexterities[r] = cmd.Amount; break;
+                            case 21: fleeRates[r] = cmd.Amount; break;
+                            case 22: poisonRes[r] = cmd.Amount; break;
+                            case 65: coopMagics[r] = unchecked((ushort)cmd.Amount); break;
+                        }
+                    }
+                }
+                else if (cmd.Op == "setStatusPlayer" && cmd.State is >= 0 and < BattleEquipmentState.StatusCount)
+                {
+                    for (int r = 0; r < BattleEquipmentState.RoleCount; r++)
+                        if (cmd.Amount > statuses[r][cmd.State])
+                            statuses[r][cmd.State] = cmd.Amount;
+                }
+                addr = cmd.NextAddress ?? 0;
+            }
+        }
+
+        var effects = new BattleEquipmentEffect[BattleEquipmentState.RoleCount];
+        for (int r = 0; r < BattleEquipmentState.RoleCount; r++)
+        {
+            effects[r] = new BattleEquipmentEffect(
+                attacks[r], defenses[r], dexterities[r], battleSprites[r], statuses[r],
+                magicPowers[r], fleeRates[r], poisonRes[r])
+            {
+                AttackAll = attackAlls[r],
+                CooperativeMagic = coopMagics[r],
+            };
+        }
+
+        return (
+            new BattleEquipMenuBinding(objectId, part, clampedMask),
+            new BattleEquipmentObject(objectId, effects));
+    }
 
     public static TriggerEventCollection Parse(string indexText, IReadOnlyDictionary<string, string> eventTexts)
     {

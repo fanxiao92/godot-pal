@@ -14,7 +14,7 @@ public static class NativeNpcInteractionProfile
     {
         NativeExplorationProfile.ValidateUri(uri);
         if (!ResourceLoader.Exists(uri)) throw new InvalidDataException(uri + ": native interaction profile missing; prepare it explicitly");
-        var profile = ResourceLoader.Load<PalNpcInteractionProfile>(uri)
+        var profile = ResourceLoader.Load<PalNpcInteractionProfile>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException(uri + ": expected PalNpcInteractionProfile");
         if (profile.FormatVersion != 1) throw new InvalidDataException(uri + ": interaction FormatVersion must be 1");
         NativeSceneLoader.ValidateRoot(profile.StaticResources);

@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0005`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0007`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 
@@ -15,6 +15,7 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Cross-platform filesystem assertions**: Never assume Windows-only `FileAttributes` bit combinations (e.g., `Normal | ReadOnly` normalizes to `ReadOnly` on Linux), Windows-only `FileShare.Read` writer conflicts (Linux `flock` requires `FileShare.None` for exclusive writer locks), or `Directory.Delete` on symlinks (`File.Delete` on non-Windows via `GameProjectMount.DeleteDirectoryLink`).
 - **Bounded diagnostic logging in Godot tests**: Print counts, lengths, or SHA256 digests in `GD.Print(...)` — never serialize full raw `byte[]` file dictionaries to stdout.
 - **Standalone Godot observers**: Every `.tscn` observer launched directly via `godot --path tests/Pal.Game.Tests` (outside GdUnit) must mount `src/Pal.Game` via `GameProjectMount.EnsureMounted()` before loading production scenes or resources.
+- **Real-asset `--scope full` video resilience**: Game/E2E tests targeting real assets must handle optional transcoded `.ogv` cutscenes (`3.ogv` on New Game, `4/5/6.ogv` on ending) by polling `IsVideoPlaying` / `TitleMenuPhase.Playing` rather than assuming a single `Key.Enter` transitions immediately.
 
 ## Documentation & Repo Hygiene
 

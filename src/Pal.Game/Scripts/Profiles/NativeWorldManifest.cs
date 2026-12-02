@@ -9,6 +9,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.Save;
 using Pal.Core.State;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
@@ -31,9 +32,18 @@ public sealed class NativeWorldManifest
     public IReadOnlyDictionary<int, PalSprite> ResidentPalSprites => residentPalSprites;
     public IReadOnlyDictionary<int, SceneSprite> ResidentSceneSprites => residentSceneSprites;
     public string SaveContentIdentity => Manifest.BundleSha256;
+    /// <summary>Total RG8 indexed textures built for resident sprites across the lifetime of this manifest.</summary>
+    public int ResidentIndexedTextureBuildCount { get; private set; }
+    /// <summary>Total cached resident sprite RG8 indexed texture hits reused across scenes.</summary>
+    public int ResidentIndexedTextureCacheHits { get; private set; }
 
     private readonly Dictionary<int, PalSprite> residentPalSprites;
     private readonly Dictionary<int, SceneSprite> residentSceneSprites;
+    private readonly Dictionary<(int PaletteId, bool Night), PaletteRgb[]> paletteRgbCache = new();
+    private readonly Dictionary<int, Dictionary<int, ImageTexture>> residentIndexedTextures = new();
+
+    public int PaletteLoadDiskCount { get; private set; }
+    public int PaletteCacheHitCount { get; private set; }
 
     private NativeWorldManifest(
         string manifestUri,
@@ -218,6 +228,29 @@ public sealed class NativeWorldManifest
         return residentSceneSprites[spriteId];
     }
 
+    /// <summary>Returns cached RG8 indexed textures (frameIndex -> ImageTexture) for a resident sprite,
+    /// building them once on first request and reusing them across all scene switches.</summary>
+    public IReadOnlyDictionary<int, ImageTexture> GetResidentIndexedTextures(int spriteId)
+    {
+        if (residentIndexedTextures.TryGetValue(spriteId, out var cached))
+        {
+            ResidentIndexedTextureCacheHits += cached.Count;
+            return cached;
+        }
+
+        if (!residentPalSprites.TryGetValue(spriteId, out var sprite))
+            _ = EnsureResidentSprite(spriteId, out sprite);
+
+        var built = new Dictionary<int, ImageTexture>(sprite.Frames.Count);
+        foreach (var frame in sprite.Frames)
+        {
+            built[frame.Index] = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+            ResidentIndexedTextureBuildCount++;
+        }
+        residentIndexedTextures[spriteId] = built;
+        return built;
+    }
+
     public Color[] LoadPaletteColors(int paletteId, bool night)
     {
         var rgb = LoadPaletteRgb(paletteId, night);
@@ -229,6 +262,13 @@ public sealed class NativeWorldManifest
 
     public PaletteRgb[] LoadPaletteRgb(int paletteId, bool night)
     {
+        var key = (paletteId, night);
+        if (paletteRgbCache.TryGetValue(key, out var cached))
+        {
+            PaletteCacheHitCount++;
+            return CopyPaletteRgb(cached);
+        }
+
         string? uri = null;
         if (night && Manifest.NightPaletteUris != null && Manifest.NightPaletteUris.TryGetValue(paletteId, out var nightUri))
             uri = nightUri;
@@ -239,10 +279,19 @@ public sealed class NativeWorldManifest
         Require(ResourceLoader.Exists(uri!), uri + ": native palette missing");
         var palette = ResourceLoader.Load(uri!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalPalette;
         Require(palette != null && palette.Rgb != null && palette.Rgb.Length == 768, uri + ": expected 256-color PalPalette");
-        var result = new PaletteRgb[256];
+        var loaded = new PaletteRgb[256];
         for (int i = 0; i < 256; i++)
-            result[i] = new PaletteRgb(palette.Rgb[i * 3], palette.Rgb[i * 3 + 1], palette.Rgb[i * 3 + 2]);
-        return result;
+            loaded[i] = new PaletteRgb(palette.Rgb[i * 3], palette.Rgb[i * 3 + 1], palette.Rgb[i * 3 + 2]);
+        paletteRgbCache[key] = loaded;
+        PaletteLoadDiskCount++;
+        return CopyPaletteRgb(loaded);
+    }
+
+    private static PaletteRgb[] CopyPaletteRgb(PaletteRgb[] source)
+    {
+        var copy = new PaletteRgb[source.Length];
+        Array.Copy(source, copy, source.Length);
+        return copy;
     }
 
     public PlayerSaveRestoreContent BuildSaveRestoreContent()
@@ -340,11 +389,19 @@ public sealed class NativeWorldManifest
             ["flee"] = exp,
         };
         int[] equipment = r.Equipment is { Length: 6 } ? r.Equipment.ToArray() : new int[6];
-        int[] magics = r.Magic is { Length: > 0 } ? r.Magic.Where(m => m != 0).ToArray() : [];
+        int[] magics = new int[PlayerSaveContract.MaxLearnedMagics];
+        if (r.Magic is { Length: > 0 })
+        {
+            int copyCount = Math.Min(r.Magic.Length, magics.Length);
+            Array.Copy(r.Magic, magics, copyCount);
+        }
         return new BattleRoleSnapshot(
             r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp,
             exp, hidden, equipment, magics, new int[PlayerSaveContract.RoleStatusCount],
-            r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate);
+            r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate)
+        {
+            SpriteNum = r.SpriteNum,
+        };
     }
 
     private static RuntimeObjectUnionTable BuildObjectUnionTable(PalEventArchive archive)

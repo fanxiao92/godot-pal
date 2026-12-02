@@ -102,6 +102,9 @@ jobs:
         run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot import --out "${{ runner.temp }}/pal-godot-import"
       - name: Run pal.ps1 ci game
         shell: pwsh
+        env:
+          DOTNET_gcConcurrent: "0"
+          DOTNET_gcServer: "0"
         run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 ci game --out "${{ runner.temp }}/pal-ci-game"
       - name: Upload game artifacts
         if: always()

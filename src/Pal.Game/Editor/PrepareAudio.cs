@@ -22,7 +22,7 @@ public sealed record PrepareAudioResult(string ManifestUri, int BgmCount, int Sf
 public partial class PrepareAudio : Node
 {
     public const string Marker = "PAL_PREPARE_AUDIO:";
-    private const long MaximumPackageBytes = 1024L * 1024 * 1024; // 1 GiB
+    private const long MaximumPackageBytes = 4L * 1024 * 1024 * 1024; // 4 GiB (full 86 BGM + 363+ SFX PCM)
 
     public override void _Ready()
     {
@@ -240,7 +240,7 @@ public partial class PrepareAudio : Node
             using FileStream lease = PreparationPathSafety.OpenStableRead(full);
             Require(lease.Length <= MaximumPackageBytes, relative + " exceeds the audio package size limit");
             totalBytes += lease.Length;
-            Require(totalBytes <= MaximumPackageBytes, "audio package exceeds the 1 GiB preparation limit");
+            Require(totalBytes <= MaximumPackageBytes, "audio package exceeds the 4 GiB preparation limit");
             byte[] bytes = new byte[checked((int)lease.Length)];
             lease.ReadExactly(bytes);
             return bytes;

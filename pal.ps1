@@ -57,15 +57,16 @@ Common Options:
   --all                  test affected: bypass incremental selection and run full
   --coverage             test unit: enable coverlet.collector XPlat Code Coverage
   --blame-hang           test game: enable --blame-hang-timeout 2m and normal console logger
+  --no-build             test game/e2e: pass --no-build to dotnet test (reuse pre-built binaries/pack)
   --scenario <name|path> test e2e: scenario name, YAML file path, or all (default all)
   --gpu                  test e2e: real GPU mode (required for T3 E2E)
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|story|world|audio|cutscenes
-  --mode <name>          assets prepare (fire-effects): fire|effect|summon (default fire)
-  --scope <name>         assets prepare/status: default (E2E scenes + T3 audio subset, prepare:v3) or full (all scenes + all audio, prepare:v3-full)
+  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
+  --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
+  --scope <name>         assets prepare/status, test e2e: default (E2E scenes + T3 subset, prepare:v3) or full (all campaign domains, prepare:v3-full)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
   --static-resources <p> assets prepare (battle-context): static resources directory
@@ -95,7 +96,7 @@ function Parse-Options {
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
-    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
+    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
 
     $i = 0
     while ($i -lt $Tokens.Count) {
@@ -181,6 +182,7 @@ function Invoke-DotnetTestStep {
         [string]$CoveragePackage = '',
         [switch]$EmitJunit,
         [switch]$BlameHang,
+        [switch]$NoBuild,
         [string]$GodotExe = '',
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -199,6 +201,9 @@ function Invoke-DotnetTestStep {
     $argsList.Add($projFull)
     $argsList.Add('--configuration')
     $argsList.Add('Debug')
+    if ($NoBuild) {
+        $argsList.Add('--no-build')
+    }
     if ($RunSettingsRelPath) {
         $argsList.Add('--settings')
         $argsList.Add((Join-Path $script:RepoRoot $RunSettingsRelPath))
@@ -373,6 +378,7 @@ function Invoke-GameTarget {
         [switch]$IncludeRealAssets,
         [switch]$EmitJunit,
         [switch]$BlameHang,
+        [switch]$NoBuild,
         [string]$ArtifactsDir,
         [hashtable]$State
     )
@@ -400,7 +406,7 @@ function Invoke-GameTarget {
     Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
         -ArtifactsDir $ArtifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-        -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -GodotExe $godot -State $State
+        -Filter $combinedFilter -EmitJunit:$EmitJunit -BlameHang:($EmitJunit -or $BlameHang) -NoBuild:$NoBuild -GodotExe $godot -State $State
 }
 
 function Invoke-LraTarget {
@@ -519,7 +525,10 @@ function Invoke-E2ETarget {
         [switch]$Gpu,
         [switch]$UpdateGolden,
         [string]$ScenarioOpt,
+        [string]$Filter = '',
+        [switch]$NoBuild,
         [string]$GodotPathOpt,
+        [string]$ScopeOpt = 'default',
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -527,8 +536,17 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
-    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt
+    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+        Invoke-DotnetTestStep -Name 'e2e-filtered' `
+            -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+            -ArtifactsDir $ArtifactsDir `
+            -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
+            -Filter $Filter -NoBuild:$NoBuild `
+            -GodotExe $godot -State $State
+        return
+    }
     $scenarioFiles = Resolve-E2EScenarioFiles -RepositoryRoot $script:RepoRoot -ScenarioOpt $ScenarioOpt
     $commitSha = Get-CurrentCommitSha -Root $script:RepoRoot
 
@@ -556,6 +574,8 @@ function Invoke-E2ETarget {
                 PAL_E2E_COMMIT_SHA        = $env:PAL_E2E_COMMIT_SHA
                 PAL_E2E_AUDIO_MANIFEST    = $env:PAL_E2E_AUDIO_MANIFEST
                 PAL_E2E_CUTSCENE_MANIFEST = $env:PAL_E2E_CUTSCENE_MANIFEST
+                PAL_E2E_CAMPAIGN_DATA     = $env:PAL_E2E_CAMPAIGN_DATA
+                PAL_E2E_SCOPE             = $env:PAL_E2E_SCOPE
             }
             $stepFailed = $false
             try {
@@ -567,12 +587,15 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_COMMIT_SHA = $commitSha
                 $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
                 $env:PAL_E2E_CUTSCENE_MANIFEST = $cacheInfo.CutsceneManifestUri
+                $env:PAL_E2E_CAMPAIGN_DATA = $cacheInfo.CampaignDataUri
+                $env:PAL_E2E_SCOPE = $cacheInfo.Scope
 
                 Invoke-DotnetTestStep -Name $stepName `
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                     -ArtifactsDir $ArtifactsDir `
                     -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
                     -Filter 'FullyQualifiedName=Pal.Game.Tests.E2E.E2EScenarioSuite.Run_configured_yaml_scenario' `
+                    -NoBuild:$NoBuild `
                     -GodotExe $godot -State $State
             } catch {
                 $stepFailed = $true
@@ -644,6 +667,7 @@ function Invoke-E2ETarget {
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $State.E2E = [ordered]@{
         cacheKey     = $cacheInfo.CacheKey
+        scope        = $cacheInfo.Scope
         updateGolden = [bool]$UpdateGolden
         contactSheet = $contactSheetRel
         checksums    = 'checksums.json'
@@ -835,7 +859,7 @@ try {
                     Invoke-IntegrationTarget -ProjectScope $projectOpt -Filter $filterOpt -GodotPathOpt $godotOpt -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    Invoke-GameTarget -Categories $parsed.Multi['category'].ToArray() -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -BlameHang:$parsed.Flags.ContainsKey('blame-hang') -ArtifactsDir $artifactsDir -State $state
+                    Invoke-GameTarget -Categories $parsed.Multi['category'].ToArray() -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -BlameHang:$parsed.Flags.ContainsKey('blame-hang') -NoBuild:$parsed.Flags.ContainsKey('no-build') -ArtifactsDir $artifactsDir -State $state
                 }
                 'lra' {
                     Invoke-LraTarget
@@ -851,9 +875,11 @@ try {
                 }
                 'e2e' {
                     $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
-                        -ScenarioOpt $scenarioOpt -GodotPathOpt $godotOpt `
+                        -ScenarioOpt $scenarioOpt -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
+                        -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }
                 { $_ -in @('full', 'all') } {
@@ -915,18 +941,23 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into two disjoint Godot sessions: Profiles+Prepare (775 tests) vs Runtime/Scene/Process (321 tests),
-                    # so neither process accumulates 930+ tests of RefCounted Gen2 wrappers (avoids Godot 4.7.2 mono_object_disposed_baseref GC crash).
+                    # Partition into three disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
+                    # and remaining Runtime/Scene/Process, so no single process accumulates enough RefCounted Gen2 wrappers to
+                    # trigger Godot 4.7.2's mono_object_disposed_baseref GC finalizer crash on Linux.
                     Ensure-GodotImportCache -GodotPathOpt $godotOpt
                     $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
                         -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                    Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
+                        -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
+                        -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
+                        -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                     Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
                         -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                         -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                        -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                 }
                 default {
                     $state.Status = 'error'
@@ -978,6 +1009,7 @@ try {
                         'battle-context' = 'scripts/Prepare-BattleContext.ps1'
                         'fire-effects'   = 'scripts/Prepare-FireEffects.ps1'
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
+                        'campaign-data'  = 'scripts/Prepare-CampaignData.ps1'
                         'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
                         'audio'          = 'scripts/Prepare-Audio.ps1'
@@ -998,9 +1030,9 @@ try {
                             throw "Option '--mode' is only supported for assets prepare --kind fire-effects."
                         }
                         $modeOpt = ([string]$parsed.Flags['mode']).Trim().ToLowerInvariant()
-                        if ($modeOpt -notin @('fire', 'effect', 'summon')) {
+                        if ($modeOpt -notin @('fire', 'effect', 'summon', 'abc', 'f')) {
                             $state.Status = 'error'
-                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon>."
+                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon|abc|f>."
                         }
                         $prepArgs += @('-Mode', $modeOpt)
                     }

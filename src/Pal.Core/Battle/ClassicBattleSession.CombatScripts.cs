@@ -110,6 +110,391 @@ public sealed partial class ClassicBattleSession
         Publish();
     }
 
+    /// <summary>Cancels auto-battle so the next round returns to manual command selection.</summary>
+    public void DisableAutoBattle()
+    {
+        if (!autoBattle) return;
+        autoBattle = false;
+        Publish();
+    }
+
+    /// <summary>Toggles auto-battle mode; when enabled during Selecting, immediately commits auto-attack selections.</summary>
+    public void SetAutoBattle(bool enabled)
+    {
+        if (enabled) SelectAutoBattle();
+        else DisableAutoBattle();
+    }
+
+    /// <summary>Enables auto-battle and immediately commits physical attack (or AttackAll) for all
+    /// remaining selectable party members, transitioning to Resolving without manual menu prompts.</summary>
+    public void SelectAutoBattle()
+    {
+        autoBattle = true;
+        if (Current.Phase == ClassicBattlePhase.Selecting)
+        {
+            ApplyAutoBattleSelections();
+            CommitRoundWhenComplete();
+        }
+        Publish();
+    }
+
+    private void ApplyAutoBattleSelections()
+    {
+        int defaultEnemy = FirstLivingEnemySlot();
+        if (defaultEnemy < 0) return;
+        for (int i = 0; i < players.Length; i++)
+        {
+            if (!NeedsSelection(i)) continue;
+            targets[i] = canAttackAll[i] ? AllTargets : defaultEnemy;
+        }
+    }
+
+    /// <summary>Binds optional runtime inventory, trigger script runner, object-script writeback, and live role
+    /// state used by first-class player Magic/Item commands, enemy non-damage magic scripts, and wAttackEquivItem.</summary>
+    public void BindCommandContext(
+        InventoryLiveState? inventory = null,
+        Func<int, int, (int NextEntry, bool Success)>? runTriggerScript = null,
+        Action<int, int, int>? writeObjectScriptSlot = null,
+        IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? objectScriptOverrides = null,
+        RoleLiveState? roleLiveState = null)
+    {
+        boundInventory = inventory;
+        runCombatTriggerScript = runTriggerScript;
+        this.writeObjectScriptSlot = writeObjectScriptSlot;
+        boundObjectScriptOverrides = objectScriptOverrides;
+        boundRoleLiveState = roleLiveState;
+    }
+
+    /// <summary>First-class player Magic command (fight.c:4174-4330): validates learned magic, Silence, MP cost,
+    /// and target polarity (enemy/ally/all), then executes spell scripts, damage, MP deduction, and SFX on resolve.</summary>
+    public void SelectMagic(int partyIndex, int magicObjectId, int targetSlot = -1)
+    {
+        if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
+        if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
+        if (!CanCastMagic(partyIndex))
+            throw new InvalidOperationException("This member cannot cast magic (silenced or unable to act).");
+        if (magicObjectId is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(magicObjectId));
+
+        var player = players[partyIndex];
+        if (player.Magics.Count > 0 && !player.Magics.Contains(magicObjectId))
+            throw new InvalidOperationException($"Role {player.RoleId} has not learned magic {magicObjectId}.");
+
+        MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
+        BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
+
+        int costMp = magicRec?.CostMp ?? 0;
+        if (!autoBattle && playerMp[partyIndex] < costMp)
+            throw new InvalidOperationException($"Role {player.RoleId} has insufficient MP ({playerMp[partyIndex]} < {costMp}) for magic {magicObjectId}.");
+
+        bool isDefensive = IsDefensiveMagic(magicObj, magicRec);
+        bool hitAll = IsMagicApplyToAll(magicObj, magicRec, isDefensive);
+        int normalizedTarget = hitAll ? AllTargets : targetSlot;
+
+        if (!hitAll)
+        {
+            if (isDefensive)
+            {
+                if (normalizedTarget < 0 || normalizedTarget >= players.Length)
+                    throw new ArgumentOutOfRangeException(nameof(targetSlot), "Defensive magic requires a valid ally party index.");
+            }
+            else
+            {
+                if (normalizedTarget < 0 || normalizedTarget >= enemyCount || enemyHp[normalizedTarget] == 0)
+                    throw new ArgumentOutOfRangeException(nameof(targetSlot), "Offensive magic requires a living enemy slot.");
+            }
+        }
+
+        magicSelections[partyIndex] = (magicObjectId, normalizedTarget, isDefensive);
+        CommitRoundWhenComplete();
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: normalizedTarget);
+        Publish();
+    }
+
+    /// <summary>First-class player Item command (fight.c:4332-4407): validates inventory availability, item flags
+    /// (usable vs throwable, single vs all), and target, then consumes item and runs item script on resolve.</summary>
+    public void SelectItem(int partyIndex, int itemObjectId, int targetSlot = -1, bool isThrow = false)
+    {
+        if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
+        if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
+        if (itemObjectId is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(itemObjectId));
+        if (boundInventory is not null && boundInventory.GetAmount(itemObjectId) <= 0)
+            throw new InvalidOperationException($"Item {itemObjectId} is not available in inventory.");
+
+        ItemObjectInfo? itemObj = boundObjectTable?.GetItem(itemObjectId);
+        bool resolvedThrow = isThrow || (itemObj is { IsThrowable: true, IsUsable: false });
+        if (itemObj is not null)
+        {
+            if (resolvedThrow && !itemObj.IsThrowable)
+                throw new InvalidOperationException($"Item {itemObjectId} is not throwable.");
+            if (!resolvedThrow && !itemObj.IsUsable)
+                throw new InvalidOperationException($"Item {itemObjectId} is not usable.");
+        }
+
+        bool hitAll = itemObj?.IsApplyToAll == true || targetSlot == AllTargets;
+        int normalizedTarget = hitAll ? AllTargets : targetSlot;
+        if (!hitAll)
+        {
+            if (resolvedThrow)
+            {
+                if (normalizedTarget < 0 || normalizedTarget >= enemyCount || enemyHp[normalizedTarget] == 0)
+                    throw new ArgumentOutOfRangeException(nameof(targetSlot), "Throwable item requires a living enemy slot.");
+            }
+            else
+            {
+                if (normalizedTarget < 0 || normalizedTarget >= players.Length)
+                    throw new ArgumentOutOfRangeException(nameof(targetSlot), "Usable item requires a valid ally party index.");
+            }
+        }
+
+        itemSelections[partyIndex] = (itemObjectId, normalizedTarget, resolvedThrow);
+        CommitRoundWhenComplete();
+        EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: normalizedTarget);
+        Publish();
+    }
+
+    private static bool IsDefensiveMagic(MagicObjectInfo? magicObj, BattleMagicRecord? magicRec)
+    {
+        if (magicRec is not null)
+        {
+            return (BattleMagicType)magicRec.Type is BattleMagicType.ApplyToPlayer
+                or BattleMagicType.ApplyToParty
+                or BattleMagicType.Trance;
+        }
+        return magicObj is { IsUsableToEnemy: false };
+    }
+
+    private static bool IsMagicApplyToAll(MagicObjectInfo? magicObj, BattleMagicRecord? magicRec, bool isDefensive)
+    {
+        if (magicObj?.IsApplyToAll == true) return true;
+        if (magicRec is null) return false;
+        var type = (BattleMagicType)magicRec.Type;
+        return isDefensive
+            ? type is BattleMagicType.ApplyToParty or BattleMagicType.Trance
+            : type != BattleMagicType.Normal;
+    }
+
+    private (int NextEntry, bool Success) InvokeCombatTriggerScript(int scriptAddress, int caller)
+    {
+        if (scriptAddress == 0 || runCombatTriggerScript is null)
+            return (scriptAddress, true);
+        SyncCombatToRoleLiveState();
+        var result = runCombatTriggerScript(scriptAddress, caller);
+        SyncRoleLiveStateToCombat();
+        return result;
+    }
+
+    private void SyncCombatToRoleLiveState()
+    {
+        if (boundRoleLiveState is null) return;
+        for (int i = 0; i < players.Length; i++)
+        {
+            int roleId = players[i].RoleId;
+            if (!boundRoleLiveState.Roles.ContainsKey(roleId)) continue;
+            boundRoleLiveState.SetField(roleId, 9, playerHp[i]);
+            if (players[i].MaxMp > 0)
+                boundRoleLiveState.SetField(roleId, 10, playerMp[i]);
+        }
+    }
+
+    private void SyncRoleLiveStateToCombat()
+    {
+        if (boundRoleLiveState is null) return;
+        for (int i = 0; i < players.Length; i++)
+        {
+            int roleId = players[i].RoleId;
+            if (!boundRoleLiveState.Roles.TryGetValue(roleId, out var live)) continue;
+            playerHp[i] = Math.Clamp(live.Hp, 0, players[i].MaxHp);
+            if (players[i].MaxMp > 0)
+                playerMp[i] = Math.Clamp(live.Mp, 0, players[i].MaxMp);
+        }
+    }
+
+    private void ExecuteEnemyAttackEquivItem(int itemObjectId, int targetPartyIndex)
+    {
+        int scriptAddr = boundObjectTable?.GetScriptSlot(itemObjectId, 0, boundObjectScriptOverrides) ?? 0;
+        if (scriptAddr == 0) return;
+        int roleId = players[targetPartyIndex].RoleId;
+        var (nextEntry, _) = InvokeCombatTriggerScript(scriptAddr, roleId);
+        writeObjectScriptSlot?.Invoke(itemObjectId, 0, nextEntry);
+    }
+
+    private void ExecutePlayerMagic(int actor, int magicObjectId, int targetSlot, bool isDefensive)
+    {
+        var caster = players[actor];
+        MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
+        int magicNumber = magicObj?.MagicId ?? magicObjectId;
+        BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
+
+        int costMp = magicRec?.CostMp ?? 0;
+        if (!autoBattle && costMp > 0)
+            playerMp[actor] = Math.Max(0, playerMp[actor] - costMp);
+
+        NotifyPlayerMagicCast(actor);
+
+        int scriptOnUse = boundObjectTable?.GetScriptSlot(magicObjectId, 1, boundObjectScriptOverrides) ?? 0;
+        int scriptOnSuccess = boundObjectTable?.GetScriptSlot(magicObjectId, 0, boundObjectScriptOverrides) ?? 0;
+        var records = new List<ClassicBattleAction>();
+
+        if (isDefensive)
+        {
+            bool isTrance = magicRec is not null && (BattleMagicType)magicRec.Type == BattleMagicType.Trance;
+            int successCaller = targetSlot != AllTargets
+                ? players[targetSlot].RoleId
+                : (isTrance ? caster.RoleId : 0);
+
+            var (nextUse, useOk) = InvokeCombatTriggerScript(scriptOnUse, caster.RoleId);
+            if (scriptOnUse != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 1, nextUse);
+
+            if (useOk)
+            {
+                if (magicRec is { SoundId: not 0 })
+                    EmitBattleSfx(BattleSfxKind.MagicEffect, magicRec.SoundId, actorIndex: actor, targetIndex: targetSlot);
+                var (nextSuccess, _) = InvokeCombatTriggerScript(scriptOnSuccess, successCaller);
+                if (scriptOnSuccess != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 0, nextSuccess);
+            }
+
+            int shownTarget = targetSlot == AllTargets ? actor : targetSlot;
+            records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, players[shownTarget].RoleId, 0, false, false)
+            {
+                ActorIndex = actor,
+                TargetIndex = shownTarget,
+                AttackAll = targetSlot == AllTargets,
+                MagicObjectId = magicObjectId,
+                TargetsAlly = true
+            });
+        }
+        else
+        {
+            int resolvedTarget = targetSlot == AllTargets ? AllTargets : ResolveLivingEnemySlot(targetSlot);
+            var (nextUse, useOk) = InvokeCombatTriggerScript(scriptOnUse, caster.RoleId);
+            if (scriptOnUse != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 1, nextUse);
+
+            if (useOk)
+            {
+                if (magicRec is { SoundId: not 0 })
+                    EmitBattleSfx(BattleSfxKind.MagicEffect, magicRec.SoundId, actorIndex: actor, targetIndex: resolvedTarget);
+
+                int successCaller = resolvedTarget == AllTargets ? 0xFFFF : resolvedTarget;
+                var (nextSuccess, _) = InvokeCombatTriggerScript(scriptOnSuccess, successCaller);
+                if (scriptOnSuccess != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 0, nextSuccess);
+
+                if (magicRec is not null && (short)magicRec.BaseDamage > 0)
+                {
+                    int str = EffectivePanel(caster.MagicPower, boostMagicPower[actor]);
+                    if (resolvedTarget == AllTargets)
+                    {
+                        for (int i = 0; i < enemyCount; i++)
+                        {
+                            if (!IsValidEnemySlot(i) || enemyHp[i] == 0) continue;
+                            int dmg = Math.Max(1, CalcMagicDamageAgainstEnemy(i, str, magicRec, boundBattlefieldMagicEffects));
+                            ApplyEnemyDamage(i, dmg);
+                            records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[i].Id, dmg, false, false)
+                            {
+                                ActorIndex = actor,
+                                TargetIndex = i,
+                                AttackAll = true,
+                                MagicObjectId = magicObjectId
+                            });
+                        }
+                    }
+                    else if (resolvedTarget >= 0 && IsValidEnemySlot(resolvedTarget) && enemyHp[resolvedTarget] > 0)
+                    {
+                        int dmg = Math.Max(1, CalcMagicDamageAgainstEnemy(resolvedTarget, str, magicRec, boundBattlefieldMagicEffects));
+                        ApplyEnemyDamage(resolvedTarget, dmg);
+                        records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemies[resolvedTarget].Id, dmg, false, false)
+                        {
+                            ActorIndex = actor,
+                            TargetIndex = resolvedTarget,
+                            MagicObjectId = magicObjectId
+                        });
+                    }
+                }
+            }
+
+            if (records.Count == 0)
+            {
+                int fallbackSlot = resolvedTarget >= 0 && resolvedTarget < enemyCount ? resolvedTarget : Math.Max(0, FirstLivingEnemySlot());
+                int enemyId = fallbackSlot < enemyCount ? enemies[fallbackSlot].Id : 0;
+                records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemyId, 0, false, false)
+                {
+                    ActorIndex = actor,
+                    TargetIndex = fallbackSlot,
+                    AttackAll = resolvedTarget == AllTargets,
+                    MagicObjectId = magicObjectId
+                });
+            }
+        }
+
+        // fight.c:4328-4329: hidden magic/magicPower experience counters.
+        counts[actor] = counts[actor] with
+        {
+            Magic = unchecked((ushort)(counts[actor].Magic + random.NextInclusive(2, 3))),
+            MagicPower = unchecked((ushort)(counts[actor].MagicPower + 1))
+        };
+        ActivatePendingHiding();
+
+        if (records.Count > 0)
+        {
+            Current = Current with
+            {
+                LastAction = records[^1],
+                LastActionTargets = Array.AsReadOnly(records.ToArray())
+            };
+        }
+    }
+
+    private void ExecutePlayerItem(int actor, int itemObjectId, int targetSlot, bool isThrow)
+    {
+        ItemObjectInfo? itemObj = boundObjectTable?.GetItem(itemObjectId);
+        if (isThrow)
+        {
+            int resolvedTarget = targetSlot == AllTargets ? AllTargets : ResolveLivingEnemySlot(targetSlot);
+            EmitBattleSfx(BattleSfxKind.PlayerMagicCast, players[actor].MagicSound, actorIndex: actor, targetIndex: resolvedTarget);
+
+            int scriptAddr = boundObjectTable?.GetScriptSlot(itemObjectId, 2, boundObjectScriptOverrides) ?? 0;
+            int caller = resolvedTarget == AllTargets ? 0xFFFF : resolvedTarget;
+            var (nextEntry, _) = InvokeCombatTriggerScript(scriptAddr, caller);
+            if (scriptAddr != 0) writeObjectScriptSlot?.Invoke(itemObjectId, 2, nextEntry);
+
+            boundInventory?.RemoveItem(itemObjectId, 1);
+            ActivatePendingHiding();
+
+            int shownSlot = resolvedTarget >= 0 && resolvedTarget < enemyCount ? resolvedTarget : Math.Max(0, FirstLivingEnemySlot());
+            int enemyId = shownSlot < enemyCount ? enemies[shownSlot].Id : 0;
+            var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemyId, 0, false, false)
+            {
+                ActorIndex = actor,
+                TargetIndex = shownSlot,
+                AttackAll = resolvedTarget == AllTargets,
+                ItemObjectId = itemObjectId
+            };
+            Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+        }
+        else
+        {
+            int scriptAddr = boundObjectTable?.GetScriptSlot(itemObjectId, 0, boundObjectScriptOverrides) ?? 0;
+            int caller = targetSlot == AllTargets ? 0xFFFF : players[targetSlot].RoleId;
+            var (nextEntry, _) = InvokeCombatTriggerScript(scriptAddr, caller);
+            if (scriptAddr != 0) writeObjectScriptSlot?.Invoke(itemObjectId, 0, nextEntry);
+
+            if (itemObj is null || itemObj.IsConsuming)
+                boundInventory?.RemoveItem(itemObjectId, 1);
+            ActivatePendingHiding();
+
+            int shownTarget = targetSlot == AllTargets ? actor : targetSlot;
+            var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, players[shownTarget].RoleId, 0, false, false)
+            {
+                ActorIndex = actor,
+                TargetIndex = shownTarget,
+                AttackAll = targetSlot == AllTargets,
+                ItemObjectId = itemObjectId,
+                TargetsAlly = true
+            };
+            Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+        }
+    }
+
     /// <summary>script.c 0x0089 setBattleResult: stores raw BATTLERESULT word and settles terminal outcomes.</summary>
     public void SetScriptBattleResult(int resultWord)
     {
@@ -515,19 +900,22 @@ public sealed partial class ClassicBattleSession
         if (magicObjectId == 0xFFFF)
             return true;
 
-        if (boundMagicTable is null)
+        if (boundMagicTable is null && boundObjectTable?.GetMagic(magicObjectId) is null)
             return false;
 
         MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
         int magicNumber = magicObj?.MagicId ?? magicObjectId;
-        if (!boundMagicTable.TryGet(magicNumber, out var magicRec) || magicRec is null)
+        BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
+        int scriptOnUse = boundObjectTable?.GetScriptSlot(magicObjectId, 1, boundObjectScriptOverrides) ?? 0;
+        int scriptOnSuccess = boundObjectTable?.GetScriptSlot(magicObjectId, 0, boundObjectScriptOverrides) ?? 0;
+        if (magicRec is null && scriptOnUse == 0 && scriptOnSuccess == 0)
             return false;
 
         var enemy = enemies[enemySlot];
         int str = Math.Max(0, enemy.MagicStrength + (enemy.Level + 6) * 6);
-        NotifyEnemyMagicCast(enemySlot, magicRec.SoundId);
+        NotifyEnemyMagicCast(enemySlot, magicRec?.SoundId ?? 0);
 
-        bool hitAll = (BattleMagicType)magicRec.Type != BattleMagicType.Normal || magicObj?.IsApplyToAll == true;
+        bool hitAll = (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal) || magicObj?.IsApplyToAll == true;
         int singleTarget = -1;
         if (!hitAll)
         {
@@ -548,8 +936,21 @@ public sealed partial class ClassicBattleSession
             autoDefend[singleTarget] = true;
         }
 
+        // fight.c:4761-4770: run magic wScriptOnUse and (if ScriptSuccess) wScriptOnSuccess with target player's roleId.
+        int scriptTargetIndex = singleTarget >= 0
+            ? singleTarget
+            : Math.Max(0, Array.FindIndex(playerHp, hp => hp > 0));
+        int scriptCallerRoleId = players[scriptTargetIndex].RoleId;
+        var (nextUse, useOk) = InvokeCombatTriggerScript(scriptOnUse, scriptCallerRoleId);
+        if (scriptOnUse != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 1, nextUse);
+        if (useOk && scriptOnSuccess != 0)
+        {
+            var (nextSuccess, _) = InvokeCombatTriggerScript(scriptOnSuccess, scriptCallerRoleId);
+            writeObjectScriptSlot?.Invoke(magicObjectId, 0, nextSuccess);
+        }
+
         var records = new List<ClassicBattleAction>();
-        if ((short)magicRec.BaseDamage > 0)
+        if (magicRec is not null && (short)magicRec.BaseDamage > 0)
         {
             int start = hitAll ? 0 : singleTarget;
             int end = hitAll ? players.Length : singleTarget + 1;
@@ -558,8 +959,12 @@ public sealed partial class ClassicBattleSession
                 if (playerHp[i] == 0) continue;
                 var player = players[i];
                 int def = EffectivePanel(player.Defense, boostDefense[i]);
-                // fight.c:4792-4799: player resistances are 100 + resistance, multiplier = 20.
-                int sDamage = CalcMagicDamage(str, def, [100, 100, 100, 100, 100], 100, 20, magicRec, boundBattlefieldMagicEffects);
+                // fight.c:4792-4799, 4827-4834: player resistances are 100 + resistance, multiplier = 20.
+                var elemRes = new int[5];
+                for (int x = 0; x < 5; x++)
+                    elemRes[x] = 100 + (x < player.ElementalResistance.Count ? player.ElementalResistance[x] : 0);
+                int poisonRes = 100 + player.PoisonResistance;
+                int sDamage = CalcMagicDamage(str, def, elemRes, poisonRes, 20, magicRec, boundBattlefieldMagicEffects);
                 int divisor = ((defending[i] ? 2 : 1) * (playerStatuses[i][StatusProtect] > 0 ? 2 : 1)) + (autoDefend[i] ? 1 : 0);
                 if (divisor > 0) sDamage /= divisor;
                 int damage = Math.Clamp(sDamage, 0, playerHp[i]);
@@ -570,6 +975,12 @@ public sealed partial class ClassicBattleSession
                 records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, player.RoleId, damage, false, autoDefend[i])
                 { ActorIndex = enemySlot, TargetIndex = i, AttackAll = hitAll, MagicObjectId = magicObjectId });
             }
+        }
+        else if (scriptOnUse != 0 || scriptOnSuccess != 0)
+        {
+            // Non-damage enemy magic (buff/debuff/heal/summon/status script): record the cast action.
+            records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, scriptCallerRoleId, 0, false, false)
+            { ActorIndex = enemySlot, TargetIndex = scriptTargetIndex, AttackAll = hitAll, MagicObjectId = magicObjectId });
         }
 
         if (records.Count > 0)
@@ -896,5 +1307,315 @@ public sealed partial class ClassicBattleSession
             ReadyScript = info?.ScriptOnReady ?? enemies[fallbackSlot].ReadyScript,
             ResistanceToSorcery = info?.ResistanceToSorcery ?? enemies[fallbackSlot].ResistanceToSorcery
         };
+    }
+
+    /// <summary>Binds optional party poison state and round-end poison script runners
+    /// (fight.c:1620-1662: player poison scripts receive roleId; enemy poison scripts receive enemySlot).</summary>
+    public void BindPoisonContext(
+        PartyPoisonState? partyPoisons = null,
+        Func<int, int, int>? runPlayerPoisonScript = null,
+        Func<int, int, int>? runEnemyPoisonScript = null)
+    {
+        boundPartyPoisons = partyPoisons;
+        this.runPlayerPoisonScript = runPlayerPoisonScript;
+        this.runEnemyPoisonScript = runEnemyPoisonScript;
+        Publish();
+    }
+
+    /// <summary>Reads a player's active status turn counter (0 = inactive).</summary>
+    public int GetPlayerStatus(int partyIndex, BattleStatus status) =>
+        partyIndex >= 0 && partyIndex < players.Length ? playerStatuses[partyIndex][(int)status] : 0;
+
+    /// <summary>Reads an enemy's active status turn counter (0 = inactive).</summary>
+    public int GetEnemyStatus(int enemySlot, BattleStatus status) =>
+        IsValidEnemySlot(enemySlot) ? enemyStatuses[enemySlot][(int)status] : 0;
+
+    /// <summary>global.c PAL_SetPlayerStatus (PAL_CLASSIC): applies a battle status to a party member.</summary>
+    public bool TrySetPlayerStatus(int partyIndex, int status, int rounds)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return false;
+        int word = unchecked((ushort)rounds);
+        switch (status)
+        {
+            case StatusConfused:
+            case StatusDisabled:
+            case StatusSleep:
+            case StatusSilence:
+                if (playerStatuses[partyIndex][status] == 0)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            case StatusPuppet:
+                if (playerHp[partyIndex] != 0) return false;
+                if (playerStatuses[partyIndex][status] < word)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            case StatusBravery:
+            case StatusProtect:
+            case StatusHaste:
+            case StatusDualAttack:
+                if (playerHp[partyIndex] != 0 && playerStatuses[partyIndex][status] < word)
+                    playerStatuses[partyIndex][status] = word;
+                break;
+            default:
+                return false;
+        }
+        Publish();
+        return true;
+    }
+
+    /// <summary>Applies a battle status to a party member addressed by roleId.</summary>
+    public bool TrySetPlayerStatusByRole(int roleId, int status, int rounds)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        return partyIndex >= 0 && TrySetPlayerStatus(partyIndex, status, rounds);
+    }
+
+    /// <summary>global.c PAL_RemovePlayerStatus: clears a timed status (&lt;= 999) while preserving persistent equipment statuses (&gt;= 1000).</summary>
+    public void RemovePlayerStatus(int partyIndex, int status)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return;
+        if (playerStatuses[partyIndex][status] >= BattleEquipmentState.PersistentStatusFloor)
+            return;
+        playerStatuses[partyIndex][status] = 0;
+        Publish();
+    }
+
+    /// <summary>Clears a timed status on a party member addressed by roleId.</summary>
+    public void RemovePlayerStatusByRole(int roleId, int status)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        if (partyIndex >= 0) RemovePlayerStatus(partyIndex, status);
+    }
+
+    /// <summary>Clears a status on an enemy slot.</summary>
+    public void ClearEnemyStatus(int enemySlot, int status)
+    {
+        if (!IsValidEnemySlot(enemySlot) || status is < 0 or >= BattleEquipmentState.StatusCount)
+            return;
+        enemyStatuses[enemySlot][status] = 0;
+        Publish();
+    }
+
+    /// <summary>Applies poison damage (or general direct damage) to a party member, clamping HP at 0 and emitting death SFX.</summary>
+    public void InflictDamageToPlayer(int partyIndex, int damage)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || damage <= 0 || playerHp[partyIndex] == 0)
+            return;
+        int prevHp = playerHp[partyIndex];
+        playerHp[partyIndex] = Math.Max(0, prevHp - damage);
+        if (prevHp > 0 && playerHp[partyIndex] == 0)
+            EmitBattleSfx(BattleSfxKind.PlayerDeath, players[partyIndex].DeathSound, targetIndex: partyIndex);
+        Publish();
+    }
+
+    /// <summary>Applies direct/poison damage to a party member addressed by roleId.</summary>
+    public void InflictDamageToPlayerByRole(int roleId, int damage)
+    {
+        int partyIndex = PartyIndexOfRole(roleId);
+        if (partyIndex >= 0) InflictDamageToPlayer(partyIndex, damage);
+    }
+
+    /// <summary>Adds a poison (objectId + round-end script entry) to a party member.</summary>
+    public bool ApplyPoisonToPlayer(int partyIndex, int poisonId, int scriptEntry = 0)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length || poisonId is < 1 or > 65535)
+            return false;
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            bool added = boundPartyPoisons.TryAddPoison(roleId, poisonId, scriptEntry);
+            if (added) Publish();
+            return added;
+        }
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+            if (playerPoisons[partyIndex][j].PoisonId == poisonId) return false;
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+        {
+            if (playerPoisons[partyIndex][j].PoisonId == 0)
+            {
+                playerPoisons[partyIndex][j] = new PoisonSlot(poisonId, unchecked((ushort)scriptEntry));
+                Publish();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Removes a specific poison object ID from a party member.</summary>
+    public void CurePoisonForPlayer(int partyIndex, int poisonId)
+    {
+        if (partyIndex < 0 || partyIndex >= players.Length) return;
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            boundPartyPoisons.CureByKind(roleId, poisonId);
+            Publish();
+            return;
+        }
+        for (int j = 0; j < MaxPlayerPoisons; j++)
+            if (playerPoisons[partyIndex][j].PoisonId == poisonId)
+                playerPoisons[partyIndex][j] = new PoisonSlot(0, 0);
+        Publish();
+    }
+
+    /// <summary>Adds a poison (objectId + round-end script entry) directly to an enemy slot (bypassing sorcery resistance roll).</summary>
+    public bool AddEnemyPoison(int enemySlot, int poisonId, int scriptEntry = 0)
+    {
+        if (!IsValidEnemySlot(enemySlot) || poisonId is < 1 or > 65535) return false;
+        for (int j = 0; j < MaxEnemyPoisons; j++)
+            if (enemyPoisons[enemySlot][j].PoisonId == poisonId) return false;
+        for (int j = 0; j < MaxEnemyPoisons; j++)
+        {
+            if (enemyPoisons[enemySlot][j].PoisonId == 0)
+            {
+                enemyPoisons[enemySlot][j] = new PoisonSlot(poisonId, unchecked((ushort)scriptEntry));
+                Publish();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private IReadOnlyList<int> GetPlayerPoisonIds(int partyIndex)
+    {
+        int roleId = players[partyIndex].RoleId;
+        if (boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId))
+        {
+            var boundSlots = boundPartyPoisons.Slots(roleId);
+            return boundSlots.Any(s => s.PoisonId != 0)
+                ? (IReadOnlyList<int>)Array.AsReadOnly(boundSlots.Where(s => s.PoisonId != 0).Select(s => s.PoisonId).ToArray())
+                : Array.Empty<int>();
+        }
+        return playerPoisons[partyIndex].Any(s => s.PoisonId != 0)
+            ? (IReadOnlyList<int>)Array.AsReadOnly(playerPoisons[partyIndex].Where(s => s.PoisonId != 0).Select(s => s.PoisonId).ToArray())
+            : Array.Empty<int>();
+    }
+
+    /// <summary>fight.c:3760-3854 kBattleActionAttackMate: confused player attacks a random living ally.</summary>
+    private void AttackMate(int partyIndex)
+    {
+        bool hasOtherAlive = false;
+        for (int i = 0; i < players.Length; i++)
+        {
+            if (i != partyIndex && playerHp[i] > 0)
+            {
+                hasOtherAlive = true;
+                break;
+            }
+        }
+        if (!hasOtherAlive) return;
+
+        int target;
+        do { target = random.NextInclusive(0, players.Length - 1); }
+        while (target == partyIndex || playerHp[target] == 0);
+
+        int str = EffectivePanel(players[partyIndex].Attack, boostAttack[partyIndex]);
+        int def = EffectivePanel(players[target].Defense, boostDefense[target]);
+        if (defending[target]) def = unchecked((ushort)(def * 2));
+
+        short damage = BaseDamage(str, def);
+        damage = (short)(damage / 2);
+        if (playerStatuses[target][StatusProtect] > 0) damage = (short)(damage / 2);
+        if (damage <= 0) damage = 1;
+        if (damage > playerHp[target]) damage = (short)playerHp[target];
+
+        EmitBattleSfx(BattleSfxKind.PlayerWeapon, players[partyIndex].WeaponSound, actorIndex: partyIndex, targetIndex: target);
+        int prevHp = playerHp[target];
+        playerHp[target] -= damage;
+        if (prevHp > 0 && playerHp[target] == 0)
+            EmitBattleSfx(BattleSfxKind.PlayerDeath, players[target].DeathSound, actorIndex: partyIndex, targetIndex: target);
+
+        var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, players[target].RoleId, damage, false, false)
+        { ActorIndex = partyIndex, TargetIndex = target, FriendlyFire = true };
+        Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+    }
+
+    /// <summary>fight.c:4591-4655: confused enemy picks a random living enemy; if different from itself, deals physical damage.</summary>
+    private void EnemyAttackConfused(int enemySlot)
+    {
+        int target;
+        do { target = random.NextInclusive(0, enemyCount - 1); }
+        while (!IsValidEnemySlot(target) || enemyHp[target] == 0);
+
+        if (target == enemySlot) return;
+
+        int str = enemies[enemySlot].Attack + (enemies[enemySlot].Level + 6) * 6;
+        int def = enemies[target].Defense + (enemies[target].Level + 6) * 4;
+        short baseDmg = BaseDamage(str, def);
+        int physRes = enemies[target].PhysicalResistance;
+        short damage = physRes != 0 ? (short)(baseDmg * 2 / physRes) : (short)(baseDmg * 2);
+        if (damage <= 0) damage = 1;
+
+        ApplyEnemyDamage(target, damage);
+        var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, enemies[target].Id, damage, false, false)
+        { ActorIndex = enemySlot, TargetIndex = target, FriendlyFire = true };
+        Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
+    }
+
+    /// <summary>fight.c:1614-1662: end-of-round player poisons + status decrements, then enemy poisons + status decrements.</summary>
+    private void SettleEndOfRoundPoisonsAndStatuses()
+    {
+        for (int i = 0; i < players.Length; i++)
+        {
+            int roleId = players[i].RoleId;
+            bool useBound = boundPartyPoisons is not null && boundPartyPoisons.PartyRoleIds.Contains(roleId);
+            for (int j = 0; j < MaxPlayerPoisons; j++)
+            {
+                PoisonSlot slot = useBound ? boundPartyPoisons!.Slots(roleId)[j] : playerPoisons[i][j];
+                if (slot.PoisonId == 0) continue;
+                int scriptAddr = slot.ScriptEntry != 0
+                    ? slot.ScriptEntry
+                    : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 0) ?? 0);
+                if (scriptAddr != 0 && runPlayerPoisonScript is not null)
+                {
+                    int nextEntry = runPlayerPoisonScript(scriptAddr, roleId);
+                    if (useBound) boundPartyPoisons!.TryUpdateScriptEntry(roleId, j, nextEntry);
+                    else playerPoisons[i][j] = slot with { ScriptEntry = nextEntry };
+                    EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    if (Completion is not null) return;
+                }
+            }
+
+            // fight.c:1632-1638: decrement timed statuses (1..999); persistent equipment statuses (>= 1000) stay intact.
+            for (int s = 0; s < BattleEquipmentState.StatusCount; s++)
+            {
+                if (playerStatuses[i][s] > 0 && playerStatuses[i][s] < BattleEquipmentState.PersistentStatusFloor)
+                    playerStatuses[i][s]--;
+            }
+        }
+
+        var enemyPoisonRunner = runEnemyPoisonScript ?? runEnemyScript;
+        for (int i = 0; i < enemyCount; i++)
+        {
+            if (!IsValidEnemySlot(i) || enemyHp[i] == 0) continue;
+            for (int j = 0; j < MaxEnemyPoisons; j++)
+            {
+                PoisonSlot slot = enemyPoisons[i][j];
+                if (slot.PoisonId == 0) continue;
+                int scriptAddr = slot.ScriptEntry != 0
+                    ? slot.ScriptEntry
+                    : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 2) ?? 0);
+                if (scriptAddr != 0 && enemyPoisonRunner is not null)
+                {
+                    int nextEntry = enemyPoisonRunner(scriptAddr, i);
+                    enemyPoisons[i][j] = slot with { ScriptEntry = nextEntry };
+                    EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    if (Completion is not null) return;
+                    if (enemyHp[i] == 0) break;
+                }
+            }
+
+            // fight.c:1655-1661: decrement enemy timed statuses.
+            if (enemyHp[i] > 0)
+            {
+                for (int s = 0; s < BattleEquipmentState.StatusCount; s++)
+                {
+                    if (enemyStatuses[i][s] > 0 && enemyStatuses[i][s] < BattleEquipmentState.PersistentStatusFloor)
+                        enemyStatuses[i][s]--;
+                }
+            }
+        }
     }
 }

@@ -59,12 +59,13 @@ public sealed partial class PalMenuView : Node2D
     // remembered cursor; composed row texts are validated like every other page.
     private string[] saveSlotLines = [];
     private int selectedSaveSlot;
-    // #227 system items: the reference system menu's SAVE/LOAD rows (uigame.c PAL_SystemMenu)
-    // with the remembered cursor; composed row texts are validated like every other page.
+    // #227 / M10-A11 system items: SAVE/LOAD plus optional desktop audio/title/quit rows.
     private string[] systemItemLines = [];
+    private bool[] systemItemUsesBitmapFont = [];
     private int selectedSystemItem;
 
     internal ExplorationMenuMode Mode => menu?.Mode ?? ExplorationMenuMode.Closed;
+    public IReadOnlyList<string> SystemItemLines => systemItemLines;
 
     /// <summary>The selected item row's presented BALL bitmap (object id, bitmap word, frame
     /// size); null while no item row is selected or the binding carries the reference's
@@ -124,6 +125,7 @@ public sealed partial class PalMenuView : Node2D
         saveSlotLines = [];
         selectedSaveSlot = menu.SelectedSaveSlot;
         systemItemLines = [];
+        systemItemUsesBitmapFont = [];
         selectedSystemItem = menu.SelectedSystemItem;
         if (menu.Mode == ExplorationMenuMode.Status)
         {
@@ -213,10 +215,15 @@ public sealed partial class PalMenuView : Node2D
         }
         else if (menu.Mode == ExplorationMenuMode.SystemItems)
         {
-            // uigame.c PAL_SystemMenu: the M6-C item rows (SAVE/LOAD) with the remembered cursor;
-            // the reference's remaining system items stay outside this milestone's scope.
+            // uigame.c PAL_SystemMenu + M10-A11 desktop audio/title/quit rows.
             selectedSystemItem = menu.SelectedSystemItem;
             systemItemLines = Enumerable.Range(0, menu.SystemItemCount).Select(menu.SystemItemLabel).ToArray();
+            systemItemUsesBitmapFont = new bool[systemItemLines.Length];
+            for (int i = 0; i < systemItemLines.Length; i++)
+            {
+                // SAVE (0) and LOAD (1) come from the prepared language package and always use strict bitmap font validation.
+                systemItemUsesBitmapFont[i] = i < 2 || CanDrawWithBitmapFont(font!, systemItemLines[i]);
+            }
         }
         else if (menu.Mode == ExplorationMenuMode.SystemMenu)
         {
@@ -244,7 +251,7 @@ public sealed partial class PalMenuView : Node2D
             .Concat(useItemLines).Append(useHeaderText).Concat(useTargetLines).Concat(useTargetStatLines)
             .Concat(magicCasterLines).Concat(magicLines).Append(magicHeaderText)
             .Concat(magicTargetLines).Concat(magicTargetStatLines).Concat(saveSlotLines)
-            .Concat(systemItemLines));
+            .Concat(systemItemLines.Where((_, index) => index < systemItemUsesBitmapFont.Length && systemItemUsesBitmapFont[index])));
         QueueRedraw();
     }
 
@@ -255,7 +262,7 @@ public sealed partial class PalMenuView : Node2D
         {
             float height = entryLabels.Length * 18 + 8;
             DrawRect(new Rect2(6, 42, 104, height), palette[0], filled: true);
-            DrawRect(new Rect2(6, 42, 104, height), PaletteColor(0x4F), width: 1);
+            DrawRect(new Rect2(6, 42, 104, height), PaletteColor(0x4F), filled: false, width: 1);
             for (int index = 0; index < entryLabels.Length; index++)
             {
                 bool selected = index == selectedEntry;
@@ -265,15 +272,20 @@ public sealed partial class PalMenuView : Node2D
             return;
         }
         DrawRect(new Rect2(0, 0, 320, 200), palette[0], filled: true);
-        DrawRect(new Rect2(2, 2, 316, 196), PaletteColor(0x4F), width: 1);
+        DrawRect(new Rect2(2, 2, 316, 196), PaletteColor(0x4F), filled: false, width: 1);
         if (menu.Mode == ExplorationMenuMode.SystemItems)
         {
-            // uigame.c PAL_SystemMenu: the M6-C SAVE/LOAD item rows with the remembered cursor.
+            // uigame.c PAL_SystemMenu + M10-A11 desktop audio/title/quit rows.
             for (int index = 0; index < systemItemLines.Length; index++)
             {
                 bool selected = index == selectedSystemItem;
-                DrawBitmapText(systemItemLines[index], 16, 12 + index * 18, selected ? 5 : 0x4F);
-                if (selected) DrawRect(new Rect2(8, 20 + index * 18, 6, 6), PaletteColor(5));
+                int y = 12 + index * 18;
+                int colorIndex = selected ? 5 : 0x4F;
+                if (index < systemItemUsesBitmapFont.Length && systemItemUsesBitmapFont[index])
+                    DrawBitmapText(systemItemLines[index], 16, y, colorIndex);
+                else
+                    DrawFallbackText(systemItemLines[index], 16, y, colorIndex);
+                if (selected) DrawRect(new Rect2(8, y + 8, 6, 6), PaletteColor(5));
             }
             return;
         }
@@ -328,7 +340,7 @@ public sealed partial class PalMenuView : Node2D
             }
             if (presentedItemBitmap is { } itemBitmap)
             {
-                DrawRect(new Rect2(236, 26, 48, itemBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
+                DrawRect(new Rect2(236, 26, 48, itemBitmap.Frame.Height + 8), PaletteColor(0x4F), filled: false, width: 1);
                 DrawItemBitmap(itemBitmap.Frame, 240, 30);
             }
             return;
@@ -349,7 +361,7 @@ public sealed partial class PalMenuView : Node2D
             // uigame.c PAL_ItemUseMenu: the item's BALL bitmap picture beside the party rows.
             if (presentedItemBitmap is { } targetBitmap)
             {
-                DrawRect(new Rect2(146, 96, 48, targetBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
+                DrawRect(new Rect2(146, 96, 48, targetBitmap.Frame.Height + 8), PaletteColor(0x4F), filled: false, width: 1);
                 DrawItemBitmap(targetBitmap.Frame, 150, 100);
             }
             return;
@@ -447,6 +459,27 @@ public sealed partial class PalMenuView : Node2D
             x += glyph.Width;
         }
         return x;
+    }
+
+    private static bool CanDrawWithBitmapFont(PalDialogueFont font, string text)
+    {
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            try { _ = font.GetGlyph(rune.Value).IsSet(0, 0); }
+            catch (InvalidDataException) { return false; }
+        }
+        return true;
+    }
+
+    private void DrawFallbackText(string text, int x, int y, int colorIndex)
+    {
+        Font? fallback = ThemeDB.FallbackFont;
+        if (fallback is null)
+            return;
+        const int fontSize = 12;
+        var baseline = new Vector2(x, y + 12);
+        DrawString(fallback, baseline + new Vector2(1, 1), text, HorizontalAlignment.Left, -1, fontSize, palette[0]);
+        DrawString(fallback, baseline, text, HorizontalAlignment.Left, -1, fontSize, PaletteColor(colorIndex));
     }
 
     private Color PaletteColor(int index) => palette[index];

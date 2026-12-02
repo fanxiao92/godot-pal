@@ -51,23 +51,8 @@ public static class PalIndexedTextureFactory
         if (!alpha.IsEmpty && alpha.Length != pixelCount)
             throw new ArgumentException($"Expected {pixelCount} alpha bytes, got {alpha.Length}.", nameof(alpha));
 
-        var rg = new byte[pixelCount * 2];
-        if (alpha.IsEmpty)
-        {
-            for (int i = 0; i < pixelCount; i++)
-            {
-                rg[i * 2] = indices[i];
-                rg[i * 2 + 1] = 255;
-            }
-        }
-        else
-        {
-            for (int i = 0; i < pixelCount; i++)
-            {
-                rg[i * 2] = indices[i];
-                rg[i * 2 + 1] = alpha[i];
-            }
-        }
+        var rg = new byte[checked(pixelCount * 2)];
+        WriteRg8Bytes(rg, pixelCount, indices, alpha);
 
         var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
         return ImageTexture.CreateFromImage(img);
@@ -81,33 +66,70 @@ public static class PalIndexedTextureFactory
         ReadOnlySpan<byte> indices,
         ReadOnlySpan<byte> alpha = default)
     {
+        byte[]? rgBuffer = null;
+        Image? scratchImage = null;
+        UpdateRg8FromIndices(target, width, height, indices, alpha, ref rgBuffer, ref scratchImage);
+    }
+
+    /// <summary>Updates an existing RG8 ImageTexture in place while reusing caller-owned <paramref name="rgBuffer"/>
+    /// and <paramref name="scratchImage"/> across consecutive same-size updates with zero per-frame allocations.</summary>
+    public static void UpdateRg8FromIndices(
+        ImageTexture target,
+        int width,
+        int height,
+        ReadOnlySpan<byte> indices,
+        ReadOnlySpan<byte> alpha,
+        ref byte[]? rgBuffer,
+        ref Image? scratchImage)
+    {
         ArgumentNullException.ThrowIfNull(target);
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Texture dimensions must be positive.");
         int pixelCount = checked(width * height);
         if (indices.Length != pixelCount)
             throw new ArgumentException($"Expected {pixelCount} index bytes, got {indices.Length}.", nameof(indices));
         if (!alpha.IsEmpty && alpha.Length != pixelCount)
             throw new ArgumentException($"Expected {pixelCount} alpha bytes, got {alpha.Length}.", nameof(alpha));
 
-        var rg = new byte[pixelCount * 2];
+        int byteCount = checked(pixelCount * 2);
+        if (rgBuffer is null || rgBuffer.Length != byteCount)
+            rgBuffer = new byte[byteCount];
+
+        WriteRg8Bytes(rgBuffer, pixelCount, indices, alpha);
+
+        if (scratchImage is null
+            || scratchImage.GetWidth() != width
+            || scratchImage.GetHeight() != height
+            || scratchImage.GetFormat() != Image.Format.Rg8)
+        {
+            scratchImage = Image.CreateFromData(width, height, false, Image.Format.Rg8, rgBuffer);
+        }
+        else
+        {
+            scratchImage.SetData(width, height, false, Image.Format.Rg8, rgBuffer);
+        }
+
+        target.Update(scratchImage);
+    }
+
+    private static void WriteRg8Bytes(byte[] destination, int pixelCount, ReadOnlySpan<byte> indices, ReadOnlySpan<byte> alpha)
+    {
         if (alpha.IsEmpty)
         {
             for (int i = 0; i < pixelCount; i++)
             {
-                rg[i * 2] = indices[i];
-                rg[i * 2 + 1] = 255;
+                destination[i * 2] = indices[i];
+                destination[i * 2 + 1] = 255;
             }
         }
         else
         {
             for (int i = 0; i < pixelCount; i++)
             {
-                rg[i * 2] = indices[i];
-                rg[i * 2 + 1] = alpha[i];
+                destination[i * 2] = indices[i];
+                destination[i * 2 + 1] = alpha[i];
             }
         }
-
-        var img = Image.CreateFromData(width, height, false, Image.Format.Rg8, rg);
-        target.Update(img);
     }
 
     public static PaletteRgb[] FromRgbBytes(ReadOnlySpan<byte> rgb768)
@@ -143,5 +165,40 @@ public static class PalIndexedTextureFactory
         for (int i = 0; i < PaletteSize; i++)
             result[i] = new Color(palette[i].R / 255f, palette[i].G / 255f, palette[i].B / 255f, 1f);
         return result;
+    }
+}
+
+/// <summary>Reusable RG8 pixel buffer and Godot Image holder for consecutive same-size texture updates
+/// (e.g. 320x200 cutscene frames and battle persistent background baking) with zero per-frame allocations.</summary>
+public sealed class PalRg8FrameBuffer : IDisposable
+{
+    private byte[]? rgBuffer;
+    private Image? scratchImage;
+
+    public byte[]? Buffer => rgBuffer;
+    public Image? Image => scratchImage;
+
+    public void UpdateTexture(
+        ImageTexture target,
+        int width,
+        int height,
+        ReadOnlySpan<byte> indices,
+        ReadOnlySpan<byte> alpha = default)
+    {
+        PalIndexedTextureFactory.UpdateRg8FromIndices(
+            target,
+            width,
+            height,
+            indices,
+            alpha,
+            ref rgBuffer,
+            ref scratchImage);
+    }
+
+    public void Dispose()
+    {
+        // Drop C# references so Godot's RefCounted lifecycle releases Image safely without racing GC finalizers.
+        scratchImage = null;
+        rgBuffer = null;
     }
 }

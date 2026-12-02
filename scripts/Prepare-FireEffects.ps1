@@ -18,8 +18,8 @@ if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options[
     [Console]::Error.WriteLine('Prepare-FireEffects argument error: -TimeoutSeconds must be 1..600.'); exit 2
 }
 $mode = if ($options.ContainsKey('-Mode')) { $options['-Mode'].Trim().ToLowerInvariant() } else { 'fire' }
-if ($mode -notin @('fire','effect','summon')) {
-    [Console]::Error.WriteLine('Prepare-FireEffects argument error: -Mode must be fire, effect, or summon.'); exit 2
+if ($mode -notin @('fire','effect','summon','abc','f')) {
+    [Console]::Error.WriteLine('Prepare-FireEffects argument error: -Mode must be fire, effect, summon, abc, or f.'); exit 2
 }
 $inFlag = "--$mode-input"
 $outFlag = "--$mode-output"
@@ -53,7 +53,9 @@ try {
     if($processes.Count){$processes | Format-Table | Out-String | Write-Host; throw 'Godot process already exists; stop and confirm ownership.'}
     $godot=$options['-GodotPath']; if(-not $godot){$godot=$env:GODOT_BIN}; if(-not $godot){$godot=(Get-Command godot -ErrorAction Stop).Source}; $godot=(Get-Command $godot -ErrorAction Stop).Source
     Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+        Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+    }
     # The public Editor API repeats all checks and owns stable source reading/publication.
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
     Invoke-Checked $godot @('--headless','--path',$project,'res://Editor/PrepareFireEffects.tscn','--',$inFlag,$inputRoot,$outFlag,$outputRoot) 'PAL_PREPARE_FIRE_EFFECTS:'

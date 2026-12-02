@@ -25,7 +25,18 @@ public partial class PrepareDialogue : Node
             string input = Path.GetFullPath(args[1]);
             _output = ProjectSettings.LocalizePath(Path.GetFullPath(args[3])).TrimEnd('/');
             Require(_output == "res://Assets" || _output.StartsWith("res://Assets/", StringComparison.Ordinal), "native output must be under project Assets");
-            ValidateFileSet(input);
+            Require(Directory.Exists(input), "dialogue input directory is missing");
+            string imageManifestPath = Path.Combine(input, "images", "index.json");
+            Require(File.Exists(imageManifestPath), "dialogue input file set is incomplete or contains unexpected files");
+            Require((File.GetAttributes(imageManifestPath) & FileAttributes.ReparsePoint) == 0, "dialogue input contains a link/reparse point");
+            Require(new FileInfo(imageManifestPath).Length <= 64 * 1024 * 1024, "dialogue input file exceeds the size limit");
+            byte[] imageManifestBytes = File.ReadAllBytes(imageManifestPath);
+            using JsonDocument imageManifest = JsonDocument.Parse(imageManifestBytes);
+            Require(Int(imageManifest.RootElement, "formatVersion") == 1 && Text(imageManifest.RootElement, "palette") == "current-scene-palette", "unsupported dialogue image manifest");
+            string imageId = Hash(imageManifestBytes);
+            JsonElement imageRoot = imageManifest.RootElement;
+            List<PortraitSpec> portraits = ParsePortraits(imageRoot);
+            ValidateFileSet(input, portraits);
             byte[] indexBytes = File.ReadAllBytes(Path.Combine(input, "index.json"));
             using JsonDocument index = JsonDocument.Parse(indexBytes);
             JsonElement root = index.RootElement;
@@ -34,15 +45,6 @@ public partial class PrepareDialogue : Node
                 && Text(root, "messageReferences") == "original-start-message-id-and-span", "unsupported dialogue package manifest");
             Require(root.GetProperty("languages").EnumerateArray().Select(x => x.GetString()).Order().SequenceEqual(new[] { "en", "zh-Hans" }.Order()), "dialogue language set mismatch");
             string packageId = Hash(indexBytes);
-            byte[] imageManifestBytes = File.ReadAllBytes(Path.Combine(input, "images", "index.json"));
-            using JsonDocument imageManifest = JsonDocument.Parse(imageManifestBytes);
-            Require(Int(imageManifest.RootElement, "formatVersion") == 1 && Text(imageManifest.RootElement, "palette") == "current-scene-palette", "unsupported dialogue image manifest");
-            string imageId = Hash(imageManifestBytes);
-            JsonElement imageRoot = imageManifest.RootElement;
-            Properties(imageRoot, "formatVersion", "palette", "sources", "portrait", "prompt");
-            JsonElement portraitRecord = imageRoot.GetProperty("portrait");
-            Properties(portraitRecord, "sourceArchive", "sourceChunk", "file");
-            Require(Text(portraitRecord, "sourceArchive") == "RGM.MKF" && Int(portraitRecord, "sourceChunk") == 59 && Text(portraitRecord, "file") == "portrait-059.pimg", "dialogue portrait reference mismatch");
             JsonElement promptRecord = imageRoot.GetProperty("prompt");
             Properties(promptRecord, "sourceArchive", "sourceChunk", "frames");
             Require(Text(promptRecord, "sourceArchive") == "DATA.MKF" && Int(promptRecord, "sourceChunk") == 12
@@ -53,12 +55,13 @@ public partial class PrepareDialogue : Node
             PalDialogueLanguage chinese = Language(input, "zh-Hans", packageId);
             PalDialogueLanguage english = Language(input, "en", packageId);
             PalDialogueFont font = Font(input, packageId);
-            PalDialogueIndexedImage portrait = Image(input, "portrait-059", imageId);
+            var portraitImages = portraits.Select(p => (Spec: p, Image: Image(input, p.Name, imageId))).ToArray();
             PalDialogueIndexedImage[] prompts = Enumerable.Range(0, 3).Select(frame => Image(input, $"prompt-0{frame}", imageId)).ToArray();
             Save(chinese, "Language.zh-Hans.tres"); Save(english, "Language.en.tres"); Save(font, "Font.tres");
-            Save(portrait, "Portrait-059.tres");
+            foreach ((PortraitSpec spec, PalDialogueIndexedImage portraitImage) in portraitImages)
+                Save(portraitImage, spec.ResourceFileName);
             for (int frame = 0; frame < prompts.Length; frame++) Save(prompts[frame], $"Prompt-{frame:00}.tres");
-            VerifySavedResources(input, packageId, imageId);
+            VerifySavedResources(input, packageId, imageId, portraits);
             GD.Print("PAL_PREPARE_DIALOGUE_NATIVE");
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -73,14 +76,58 @@ public partial class PrepareDialogue : Node
         }
     }
 
-    private static void ValidateFileSet(string input)
+    private sealed record PortraitSpec(int SourceChunk, string Name, string FileName, string ResourceFileName);
+
+    private static List<PortraitSpec> ParsePortraits(JsonElement imageRoot)
+    {
+        bool hasPortraits = imageRoot.TryGetProperty("portraits", out JsonElement portraitsElement);
+        bool hasPortrait = imageRoot.TryGetProperty("portrait", out JsonElement portraitElement);
+        if (hasPortraits)
+        {
+            if (hasPortrait) Properties(imageRoot, "formatVersion", "palette", "sources", "portrait", "portraits", "prompt");
+            else Properties(imageRoot, "formatVersion", "palette", "sources", "portraits", "prompt");
+            Require(portraitsElement.ValueKind == JsonValueKind.Array && portraitsElement.GetArrayLength() > 0, "dialogue portraits list must be a non-empty array");
+            var specs = new List<PortraitSpec>();
+            var seenChunks = new HashSet<int>();
+            foreach (JsonElement item in portraitsElement.EnumerateArray())
+            {
+                PortraitSpec spec = ParsePortraitRecord(item);
+                Require(seenChunks.Add(spec.SourceChunk), "duplicate dialogue portrait chunk " + spec.SourceChunk);
+                specs.Add(spec);
+            }
+            if (hasPortrait)
+            {
+                PortraitSpec primary = ParsePortraitRecord(portraitElement);
+                Require(specs.Contains(primary), "dialogue primary portrait reference must match an entry in portraits");
+            }
+            return specs;
+        }
+        Properties(imageRoot, "formatVersion", "palette", "sources", "portrait", "prompt");
+        return [ParsePortraitRecord(portraitElement)];
+    }
+
+    private static PortraitSpec ParsePortraitRecord(JsonElement record)
+    {
+        Properties(record, "sourceArchive", "sourceChunk", "file");
+        Require(Text(record, "sourceArchive") == "RGM.MKF", "dialogue portrait reference mismatch");
+        int chunk = Int(record, "sourceChunk");
+        Require(chunk is >= 0 and <= ushort.MaxValue, "dialogue portrait chunk index out of range");
+        string name = $"portrait-{chunk:D3}";
+        string file = name + ".pimg";
+        Require(Text(record, "file") == file, "dialogue portrait reference mismatch");
+        return new PortraitSpec(chunk, name, file, $"Portrait-{chunk:D3}.tres");
+    }
+
+    private static void ValidateFileSet(string input, IReadOnlyList<PortraitSpec> portraits)
     {
         Require(Directory.Exists(input), "dialogue input directory is missing");
         var expected = new HashSet<string>(StringComparer.Ordinal)
         {
-            "index.json", "zh-Hans.json", "en.json", "font.json", "images/index.json", "images/portrait-059.pimg",
+            "index.json", "zh-Hans.json", "en.json", "font.json", "images/index.json",
             "images/prompt-00.pimg", "images/prompt-01.pimg", "images/prompt-02.pimg"
         };
+        foreach (PortraitSpec portrait in portraits)
+            expected.Add("images/" + portrait.FileName);
         var actual = Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(input, path).Replace('\\', '/')).ToHashSet(StringComparer.Ordinal);
         Require(actual.SetEquals(expected), "dialogue input file set is incomplete or contains unexpected files");
         foreach (string file in actual)
@@ -194,7 +241,7 @@ public partial class PrepareDialogue : Node
         return Text(document.RootElement.GetProperty("source"), "sha256");
     }
 
-    private void VerifySavedResources(string input, string packageId, string imageId)
+    private void VerifySavedResources(string input, string packageId, string imageId, IReadOnlyList<PortraitSpec> portraits)
     {
         PalDialogueLanguage chinese = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.zh-Hans.tres")
             ?? throw new InvalidDataException("saved Chinese language resource could not be loaded");
@@ -202,19 +249,22 @@ public partial class PrepareDialogue : Node
             ?? throw new InvalidDataException("saved English language resource could not be loaded");
         PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>(_output + "/Dialogue/Font.tres")
             ?? throw new InvalidDataException("saved dialogue font resource could not be loaded");
-        PalDialogueIndexedImage portrait = ResourceLoader.Load<PalDialogueIndexedImage>(_output + "/Dialogue/Portrait-059.tres")
-            ?? throw new InvalidDataException("saved portrait resource could not be loaded");
         string chineseIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "zh-Hans.json")))};source:{SourceHash(input, "zh-Hans")}";
         string englishIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "en.json")))};source:{SourceHash(input, "en")}";
         string fontIdentity = $"package:{packageId};font:{Hash(File.ReadAllBytes(Path.Combine(input, "font.json")))}";
         Require(chinese.SourceIdentity == chineseIdentity && english.SourceIdentity == englishIdentity
             && font.SourceIdentity == fontIdentity, "native language/font source identities do not match their manifests");
-        Require(portrait.SourceIdentity == ImageIdentity(input, "portrait-059", imageId), "native portrait source identity does not match its manifest");
         _ = chinese.ToCorePackage().Resolve(61, 1);
         _ = english.ToCorePackage().Resolve(61, 1);
         ValidateGlyphCoverage(chinese, font);
         ValidateGlyphCoverage(english, font);
-        portrait.Validate();
+        foreach (PortraitSpec spec in portraits)
+        {
+            PalDialogueIndexedImage portrait = ResourceLoader.Load<PalDialogueIndexedImage>(_output + "/Dialogue/" + spec.ResourceFileName)
+                ?? throw new InvalidDataException("saved portrait resource could not be loaded: " + spec.ResourceFileName);
+            Require(portrait.SourceIdentity == ImageIdentity(input, spec.Name, imageId), "native portrait source identity does not match its manifest: " + spec.ResourceFileName);
+            portrait.Validate();
+        }
         for (int frame = 0; frame < 3; frame++)
         {
             PalDialogueIndexedImage prompt = ResourceLoader.Load<PalDialogueIndexedImage>(_output + $"/Dialogue/Prompt-{frame:00}.tres")

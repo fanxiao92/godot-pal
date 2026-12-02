@@ -72,6 +72,7 @@ public sealed class FirstMandatoryBattleSession
 
     public void Press(ExplorationKey key, bool repeat = false) => input.Press(key, repeat);
     public void Release(ExplorationKey key) => input.Release(key);
+    public void ClearHeldDirections() => input.ClearHeldDirections();
     public void PressSearch() => searchPressed = true;
 
     /// <summary>Associates the production world once, before any exploration update or script Start.</summary>

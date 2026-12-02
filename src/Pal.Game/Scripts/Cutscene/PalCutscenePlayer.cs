@@ -22,14 +22,19 @@ public readonly record struct CutsceneSpriteOverlay(PalCutsceneSpriteFrame Frame
 ///   RNG/FBP/Splash whenever ffmpeg/AVI/OGV is absent or running under --headless.</summary>
 public sealed class PalCutscenePlayer : IDisposable
 {
+    public const int DefaultMaxAviFallbackNames = 64;
+
     private static readonly int[] InterleavedPhaseOrder = [0, 3, 1, 5, 2, 4];
 
     private readonly PalOffscreenCompositor compositor;
     private readonly NativeCutsceneManifest? manifest;
     private readonly string? videoDirectory;
     private ImageTexture? canvasTexture;
+    private readonly PalRg8FrameBuffer canvasRg8Buffer = new();
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
+    private readonly HashSet<string> aviFallbackSet = new(StringComparer.OrdinalIgnoreCase);
+    private int maxAviFallbackNames;
 
     private VideoStreamPlayer? videoPlayer;
     private bool activeVideoPlaying;
@@ -75,17 +80,53 @@ public sealed class PalCutscenePlayer : IDisposable
     public int EndingStepsExecuted { get; private set; }
     public int RngFramesPresented { get; private set; }
     public int FbpFramesPresented { get; private set; }
+    public int MaxAviFallbackNames
+    {
+        get => maxAviFallbackNames;
+        set
+        {
+            if (value < 1)
+                throw new ArgumentOutOfRangeException(nameof(value), "MaxAviFallbackNames must be at least 1.");
+            maxAviFallbackNames = value;
+            TrimAviFallbackNames();
+        }
+    }
+    public byte[]? CanvasRg8Buffer => canvasRg8Buffer.Buffer;
+    public Image? CanvasRg8Image => canvasRg8Buffer.Image;
     public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
     public EndingSequenceSession? EndingSession => endingSession;
 
     public PalCutscenePlayer(
         PalOffscreenCompositor compositor,
         NativeCutsceneManifest? manifest = null,
-        string? videoDirectory = null)
+        string? videoDirectory = null,
+        int maxAviFallbackNames = DefaultMaxAviFallbackNames)
     {
+        if (maxAviFallbackNames < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxAviFallbackNames), "MaxAviFallbackNames must be at least 1.");
         this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
         this.manifest = manifest;
         this.videoDirectory = videoDirectory;
+        this.maxAviFallbackNames = maxAviFallbackNames;
+    }
+
+    private void RecordAviFallback(string aviName)
+    {
+        if (!aviFallbackSet.Add(aviName))
+            return;
+
+        aviFallbackNames.Add(aviName);
+        TrimAviFallbackNames();
+    }
+
+    private void TrimAviFallbackNames()
+    {
+        while (aviFallbackNames.Count > maxAviFallbackNames)
+        {
+            string oldest = aviFallbackNames[0];
+            aviFallbackNames.RemoveAt(0);
+            aviFallbackSet.Remove(oldest);
+        }
     }
 
     private ImageTexture EnsureCanvasTexture()
@@ -106,7 +147,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (!PalCutsceneVideoHelper.TryResolveVideoStream(aviName, videoDirectory, out resolvedUri, out VideoStreamTheora? stream)
             || stream is null)
         {
-            aviFallbackNames.Add(aviName);
+            RecordAviFallback(aviName);
             return false;
         }
 
@@ -119,7 +160,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (!playerNode.IsPlaying())
         {
             StopVideoPlayback();
-            aviFallbackNames.Add(aviName);
+            RecordAviFallback(aviName);
             return false;
         }
 
@@ -191,7 +232,7 @@ public sealed class PalCutscenePlayer : IDisposable
     public void PresentIndices(ReadOnlySpan<byte> indices, bool applyWave = false)
     {
         var texture = EnsureCanvasTexture();
-        PalIndexedTextureFactory.UpdateRg8FromIndices(
+        canvasRg8Buffer.UpdateTexture(
             texture,
             IndexedCanvas64K.Width,
             IndexedCanvas64K.Height,
@@ -249,6 +290,38 @@ public sealed class PalCutscenePlayer : IDisposable
         IsOverlayVisible = false;
     }
 
+    /// <summary>Resets all playback sessions, counters, video state, overlay, and recorded AVI fallbacks
+    /// back to a pristine baseline (used when returning to Title Menu or starting a fresh New Game).</summary>
+    public void Reset()
+    {
+        StopVideoPlayback();
+        if (GodotObject.IsInstanceValid(compositor))
+            ClearOverlay();
+        else
+            IsOverlayVisible = false;
+
+        aviFallbackNames.Clear();
+        aviFallbackSet.Clear();
+        manifest?.ClearTransientCache();
+        activeRngSession = null;
+        activeRngCanvas = null;
+        activeRngMovieId = -1;
+
+        endingSession = null;
+        endingCanvas = null;
+        endingAudio = null;
+        endingPaletteLoader = null;
+        ResetEndingStepState();
+        endingEffectSpriteId = 0;
+        endingEffectFrame = 0;
+        endingNeedToFadeIn = false;
+
+        EndingStepsExecuted = 0;
+        RngFramesPresented = 0;
+        FbpFramesPresented = 0;
+        Array.Clear(compositeScratch);
+    }
+
     /// <summary>Starts 0x0037 playRng playback onto the shared 64 KB canvas.
     /// Returns true if an active playback session is running, or false if the movie is absent/empty.</summary>
     public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn)
@@ -293,6 +366,12 @@ public sealed class PalCutscenePlayer : IDisposable
             activeRngSession = null;
 
         return step;
+    }
+
+    /// <summary>Stops active 0x0037 playRng playback immediately (e.g. player skip via confirm/cancel).</summary>
+    public void StopRngPlayback()
+    {
+        activeRngSession = null;
     }
 
     /// <summary>Starts executing a WIN95 0x00A0 <see cref="EndingSequenceSession"/>.</summary>
@@ -731,6 +810,7 @@ public sealed class PalCutscenePlayer : IDisposable
         if (GodotObject.IsInstanceValid(compositor))
             compositor.SetFullScreenIndexedOverlay(null);
         // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.
+        canvasRg8Buffer.Dispose();
         canvasTexture = null;
     }
 }

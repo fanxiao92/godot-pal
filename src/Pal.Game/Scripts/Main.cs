@@ -60,10 +60,28 @@ public partial class Main : Node2D
     private bool exited;
     private PalAudioHost? audioHost;
     private uint audioLastTickMs;
+    private DesktopSettingsStorage? desktopSettingsStorage;
+    private DesktopSettings desktopSettings = DesktopSettings.Default;
+    private int lastAppliedMenuSettingsRevision;
+    private const int DefaultWindowedWidth = 1280;
+    private const int DefaultWindowedHeight = 800;
+    private bool appliedFullscreen;
+    private Vector2I? savedWindowedPosition;
+    private Vector2I? savedWindowedSize;
     public PalAudioHost? AudioHost => audioHost;
     public PalAudioHostSnapshot? AudioSnapshot => audioHost?.GetSnapshot();
+    /// <summary>Atomic desktop-settings storage (<c>user://settings.json</c> by default), shared by M10-A11 audio and M10-A12 fullscreen.</summary>
+    public DesktopSettingsStorage? DesktopSettingsStorage => desktopSettingsStorage;
+    /// <summary>Current in-memory desktop settings (audio volumes/mutes + fullscreen).</summary>
+    public DesktopSettings DesktopSettings => desktopSettings;
+    /// <summary>Current persisted fullscreen preference hook for M10-A12.</summary>
+    public bool Fullscreen => desktopSettings.Fullscreen;
     public string? Failure { get; private set; }
     public event Action<string>? Failed;
+    /// <summary>Raised when the player confirms Quit Game in the System Menu; <see cref="GameStartup"/> handles process exit.</summary>
+    public event Action? QuitRequested;
+    /// <summary>Raised when the player confirms Return to Title in the System Menu.</summary>
+    public event Action? ReturnToTitleRequested;
     /// <summary>True once the 0x004E lost-reload boundary parked the story call: business
     /// advancement stops while the registered defeat-reload request waits for its processing
     /// boundary or the run stays in its closable failure terminal, distinct from an
@@ -127,7 +145,7 @@ public partial class Main : Node2D
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
             selectedProfilePath = selected.WorldManifest ?? selected.DynamicProfile ?? selected.StoryProfile;
-            if (selected.WorldManifest is not null) { InitializeWorld(selected); return; }
+            if (selected.WorldManifest is not null) { ValidateDefaultLaunchRequiredAssets(selected); InitializeWorld(selected); return; }
             if (selected.DynamicProfile is not null) { InitializeDynamic(selected); return; }
             if (selected.StoryProfile is not null) { InitializeStory(selected); return; }
             string root = selected.Root, profile = selected.Profile, language = selected.Language;
@@ -319,7 +337,19 @@ public partial class Main : Node2D
 
     public override void _Input(InputEvent @event)
     {
-        if (Failure is not null || exited || Exploration is null || @event is not InputEventKey key) return;
+        if (Failure is not null || exited || @event is not InputEventKey key) return;
+        // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
+        // repurposes Key.Alt (preserved as original kKeyMenu).
+        if (key.Keycode == Key.F11)
+        {
+            if (key.Pressed)
+            {
+                if (!key.Echo) ToggleFullscreen();
+                GetViewport().SetInputAsHandled();
+            }
+            return;
+        }
+        if (Exploration is null) return;
         try
         {
             if (HandleWorldInput(key)) return;
@@ -328,12 +358,11 @@ public partial class Main : Node2D
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
                 if (storyRequest is not null)
                 {
-                    // The active story battle owns direction keys: horizontal input cycles the
-                    // enemy-slot target highlight only and never bleeds into exploration.
-                    if (key.Pressed && !key.Echo && StoryBattleMode == StoryBattlePresentation.TargetMenu
-                        && i / 2 is 1 or 3)
+                    // The active story battle owns direction keys: both horizontal and vertical
+                    // arrows/WASD cycle the enemy-slot target highlight and never bleed into exploration.
+                    if (key.Pressed && !key.Echo && StoryBattleMode == StoryBattlePresentation.TargetMenu)
                     {
-                        storyCycle = i / 2 == 3 ? 1 : -1;
+                        storyCycle = i / 2 is 0 or 3 ? 1 : -1;
                         GetViewport().SetInputAsHandled();
                     }
                     // input.c: 'd' is kKeyDefend (uibattle.c 1166-1171: the main move menu
@@ -424,20 +453,21 @@ public partial class Main : Node2D
                 return;
             }
             // Windows reference EnableKeyRepeat=false; no held search repeater or fresh-press gate.
-            if (key.Pressed && !key.Echo
-                && (key.Keycode is Key.Enter or Key.Space or Key.KpEnter || key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right))
+            if (key.Pressed && !key.Echo && IsConfirmKey(key))
             {
                 if (menu is { Mode: ExplorationMenuMode.ItemScript })
                 {
                     // #215: the item script's display owns Search while the run is pending; the
                     // press propagates to it untouched and never queues a menu confirm or reaches
                     // the frozen exploration search.
+                    return;
                 }
                 else if (menu is { Mode: ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess })
                 {
                     // #216: the magic cast's script display owns Search while a run is pending;
                     // the press propagates to it untouched and never queues a menu confirm or
                     // reaches the frozen exploration search.
+                    return;
                 }
                 else if (menu is { Mode: not ExplorationMenuMode.Closed })
                 {
@@ -457,7 +487,8 @@ public partial class Main : Node2D
                 {
                     // The paused role hook's dialogue display consumes input itself; a menu
                     // confirm must not queue behind the script (fight.c 768-880 pause).
-                    if (StoryBattleMode != StoryBattlePresentation.HookDialogue) battleConfirm = true;
+                    if (StoryBattleMode == StoryBattlePresentation.HookDialogue) return;
+                    battleConfirm = true;
                 }
                 else if (dynamicSession is { Phase: DynamicEventPhase.Exploring } dynamic) dynamic.PressSearch();
                 else if (battle is not null) battle.PressSearch();
@@ -477,7 +508,7 @@ public partial class Main : Node2D
             // battle menu. Only the selecting menus consume it; the paused role-hook dialogue
             // display owns its own input and exploration never sees battle-frame keys.
             if (key.Pressed && !key.Echo && storyRequest is not null
-                && key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0
+                && IsCancelKey(key)
                 && StoryBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu)
             {
                 storyCancel = true;
@@ -486,7 +517,7 @@ public partial class Main : Node2D
             // input.c 66-70 kKeyMenu (Escape/Insert/Alt/KP_0): play.c 551 opens the in-game menu
             // from the clean exploring state after that frame's scene update; the press applies
             // at the real update boundary and the guard re-checks the mode owner there.
-            if (key.Pressed && !key.Echo && key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0
+            if (key.Pressed && !key.Echo && IsCancelKey(key)
                 && shop is { Mode: not ExplorationShopMode.Closed })
             {
                 // #217: the open shop consumes kKeyMenu as its cancel (uigame.c's menu loops);
@@ -494,7 +525,7 @@ public partial class Main : Node2D
                 pendingShopKeys.Add(ExplorationMenuKey.Cancel);
                 GetViewport().SetInputAsHandled();
             }
-            if (key.Pressed && !key.Echo && key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0
+            if (key.Pressed && !key.Echo && IsCancelKey(key)
                 && storyRequest is null && menu is not null && shop is not { Mode: not ExplorationShopMode.Closed })
             {
                 if (menu.Mode is not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
@@ -780,6 +811,95 @@ public partial class Main : Node2D
         Failed?.Invoke(message);
     }
 
+    private static bool IsHeadlessDisplay() =>
+        DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsConfirmKey(InputEventKey key) =>
+        key.Keycode is Key.Enter or Key.Space or Key.KpEnter
+        || (key.Keycode == Key.Ctrl && key.Location != KeyLocation.Right);
+
+    private static bool IsCancelKey(InputEventKey key) =>
+        key.Keycode is Key.Escape or Key.Insert or Key.Alt or Key.Kp0;
+
+    private void ClearHeldExplorationDirections()
+    {
+        dynamicSession?.ClearHeldDirections();
+        battle?.ClearHeldDirections();
+        Interaction?.ClearHeldDirections();
+        input?.ClearHeldDirections();
+    }
+
+    /// <summary>Toggles borderless fullscreen mode and atomically persists <see cref="DesktopSettings.Fullscreen"/>.</summary>
+    public DesktopSettingsWriteResult ToggleFullscreen()
+    {
+        DesktopSettings updated = desktopSettings with { Fullscreen = !desktopSettings.Fullscreen };
+        DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
+        GD.Print($"PAL_FULLSCREEN_TOGGLED:fullscreen={desktopSettings.Fullscreen};persisted={write.Published}");
+        return write;
+    }
+
+    private void ApplyFullscreenMode(bool fullscreen, bool forceOnStartup = false)
+    {
+        if (!forceOnStartup && appliedFullscreen == fullscreen)
+            return;
+
+        appliedFullscreen = fullscreen;
+        if (IsHeadlessDisplay())
+            return;
+
+        if (fullscreen)
+        {
+            if (DisplayServer.WindowGetMode() == DisplayServer.WindowMode.Windowed)
+            {
+                Vector2I currentSize = DisplayServer.WindowGetSize();
+                if (currentSize.X > 320 && currentSize.Y > 200)
+                    savedWindowedSize = currentSize;
+                savedWindowedPosition = DisplayServer.WindowGetPosition();
+            }
+            DisplayServer.WindowSetMode(DisplayServer.WindowMode.Fullscreen);
+        }
+        else if (!forceOnStartup)
+        {
+            DisplayServer.WindowSetMode(DisplayServer.WindowMode.Windowed);
+            Vector2I targetSize = savedWindowedSize is { X: > 320, Y: > 200 } s
+                ? s
+                : new Vector2I(DefaultWindowedWidth, DefaultWindowedHeight);
+            DisplayServer.WindowSetSize(targetSize);
+            if (savedWindowedPosition is { } pos)
+                DisplayServer.WindowSetPosition(pos);
+        }
+    }
+
+    /// <summary>Applies and atomically persists updated <see cref="DesktopSettings"/> (audio + fullscreen).
+    /// Shared entry point for System Menu audio changes (M10-A11) and F11 fullscreen persistence (M10-A12).</summary>
+    public DesktopSettingsWriteResult UpdateDesktopSettings(DesktopSettings updated)
+    {
+        ArgumentNullException.ThrowIfNull(updated);
+        desktopSettings = updated.Normalize();
+        audioHost?.ApplySettings(desktopSettings);
+        menu?.SyncSystemAudioSettings(ToMenuAudioSettings(desktopSettings));
+        ApplyFullscreenMode(desktopSettings.Fullscreen);
+        return desktopSettingsStorage?.Save(desktopSettings)
+            ?? new DesktopSettingsWriteResult(false, "storage-not-initialized");
+    }
+
+    private static ExplorationSystemAudioSettings ToMenuAudioSettings(DesktopSettings settings) => new(
+        MusicMuted: settings.MusicMuted,
+        SoundMuted: settings.SoundMuted,
+        MasterVolumePercent: settings.MasterVolumePercent,
+        BgmVolumePercent: settings.BgmVolumePercent,
+        SfxVolumePercent: settings.SfxVolumePercent);
+
+    private static DesktopSettings ApplyMenuAudioSettings(DesktopSettings current, ExplorationSystemAudioSettings menuAudio) =>
+        current with
+        {
+            MasterVolume = DesktopSettings.PercentToVolume(menuAudio.MasterVolumePercent),
+            BgmVolume = DesktopSettings.PercentToVolume(menuAudio.BgmVolumePercent),
+            SfxVolume = DesktopSettings.PercentToVolume(menuAudio.SfxVolumePercent),
+            MusicMuted = menuAudio.MusicMuted,
+            SoundMuted = menuAudio.SoundMuted,
+        };
+
     private void InitializeAudioHost(AudioStateMachine stateMachine, string? audioManifestUri)
     {
         NativeAudioManifest? manifest = audioManifestUri is not null
@@ -787,6 +907,7 @@ public partial class Main : Node2D
             : null;
         var host = new PalAudioHost();
         AddChild(host);
+        host.ApplySettings(desktopSettings);
         host.Bind(stateMachine, manifest);
         audioHost = host;
         audioLastTickMs = unchecked((uint)Time.GetTicksMsec());

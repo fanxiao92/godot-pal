@@ -1,0 +1,158 @@
+{
+  "formatVersion": 2,
+  "saveSlot": 1,
+  "savedTimes": 6,
+  "contentIdentity": "__ACTIVE_MANIFEST_SHA256__",
+  "roles": [
+    {
+      "roleId": 0,
+      "level": 35,
+      "hp": 920,
+      "maxHp": 920,
+      "mp": 440,
+      "maxMp": 440,
+      "primaryExperience": { "value": 18200, "level": 35, "count": 0 },
+      "hiddenExperience": {
+        "attack": { "value": 290, "level": 6, "count": 0 },
+        "magicPower": { "value": 240, "level": 5, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [356, 360],
+      "coveredByRoleId": 0,
+      "attack": 324,
+      "magicPower": 248,
+      "defense": 236,
+      "dexterity": 260,
+      "fleeRate": 162
+    },
+    {
+      "roleId": 1,
+      "level": 35,
+      "hp": 810,
+      "maxHp": 810,
+      "mp": 640,
+      "maxMp": 640,
+      "primaryExperience": { "value": 17600, "level": 35, "count": 0 },
+      "hiddenExperience": {
+        "magic": { "value": 310, "level": 6, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [371, 372],
+      "coveredByRoleId": 0,
+      "attack": 208,
+      "magicPower": 374,
+      "defense": 198,
+      "dexterity": 232,
+      "fleeRate": 144
+    },
+    {
+      "roleId": 2,
+      "level": 35,
+      "hp": 960,
+      "maxHp": 960,
+      "mp": 455,
+      "maxMp": 455,
+      "primaryExperience": { "value": 17500, "level": 35, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [],
+      "coveredByRoleId": 0,
+      "attack": 340,
+      "magicPower": 252,
+      "defense": 244,
+      "dexterity": 284,
+      "fleeRate": 172
+    },
+    {
+      "roleId": 3,
+      "level": 35,
+      "hp": 980,
+      "maxHp": 980,
+      "mp": 680,
+      "maxMp": 680,
+      "primaryExperience": { "value": 17200, "level": 35, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [376],
+      "coveredByRoleId": 0,
+      "attack": 242,
+      "magicPower": 392,
+      "defense": 218,
+      "dexterity": 224,
+      "fleeRate": 138
+    },
+    {
+      "roleId": 4,
+      "level": 35,
+      "hp": 840,
+      "maxHp": 840,
+      "mp": 560,
+      "maxMp": 560,
+      "primaryExperience": { "value": 18050, "level": 35, "count": 0 },
+      "hiddenExperience": {
+        "dexterity": { "value": 280, "level": 6, "count": 0 }
+      },
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [380, 383],
+      "coveredByRoleId": 0,
+      "attack": 274,
+      "magicPower": 318,
+      "defense": 206,
+      "dexterity": 302,
+      "fleeRate": 192
+    },
+    {
+      "roleId": 5,
+      "level": 35,
+      "hp": 870,
+      "maxHp": 870,
+      "mp": 410,
+      "maxMp": 410,
+      "primaryExperience": { "value": 17000, "level": 35, "count": 0 },
+      "hiddenExperience": {},
+      "equipment": [0, 0, 0, 0, 0, 0],
+      "magics": [],
+      "coveredByRoleId": 0,
+      "attack": 296,
+      "magicPower": 236,
+      "defense": 222,
+      "dexterity": 254,
+      "fleeRate": 156
+    }
+  ],
+  "partyRoleIds": [0, 4],
+  "inventory": [
+    { "itemId": 65, "amount": 15, "amountInUse": 0 },
+    { "itemId": 69, "amount": 8, "amountInUse": 0 }
+  ],
+  "cash": 35000,
+  "world": {
+    "sceneId": 205,
+    "leader": {
+      "x": 1024,
+      "y": 736,
+      "direction": 1,
+      "layer": 0,
+      "stepPhase": 0
+    },
+    "objects": [],
+    "sceneScripts": [],
+    "objectScripts": [],
+    "battlefield": 16,
+    "battleMusic": 22,
+    "collectValue": 105,
+    "screenWave": 0,
+    "chaseRange": 2,
+    "chaseSpeedChangeCycles": 0,
+    "nightPalette": false,
+    "followers": [],
+    "trail": [
+      { "x": 1024, "y": 736, "direction": 1 },
+      { "x": 1008, "y": 744, "direction": 1 },
+      { "x": 992, "y": 752, "direction": 1 },
+      { "x": 976, "y": 760, "direction": 1 },
+      { "x": 960, "y": 768, "direction": 1 }
+    ],
+    "music": { "musicId": 36, "mode": 0 }
+  }
+}

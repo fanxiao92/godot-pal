@@ -91,6 +91,63 @@ public class DialogueLanguageCliTests
         }
     }
 
+    [Fact]
+    public async Task Extract_dialogue_exports_all_non_empty_rgm_portraits_and_rejects_empty_or_corrupt_rgm()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"pal-dialogue-rgm-{Guid.NewGuid():N}");
+        string input = Path.Combine(root, "input");
+        string output = Path.Combine(root, "output");
+        string reference = Path.Combine(root, "reference");
+        Directory.CreateDirectory(input);
+        WriteReference(reference);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(input, "m_chs.slf"), "[BEGIN MESSAGE] 61\nline\n[END MESSAGE] 62\n", new System.Text.UTF8Encoding(false));
+            await File.WriteAllTextAsync(Path.Combine(input, "m_eng.slf"), "[BEGIN MESSAGE] 61\nline\n[END MESSAGE] 62\n", new System.Text.UTF8Encoding(false));
+
+            // Multi-chunk RGM: empty chunk 0, valid chunks 1, 59, 102, empty chunk 103.
+            var rgmChunks = Enumerable.Range(0, 104).Select(_ => Array.Empty<byte>()).ToArray();
+            rgmChunks[1] = [1, 0, 1, 0, 1, 3];
+            rgmChunks[59] = [1, 0, 1, 0, 1, 5];
+            rgmChunks[102] = [2, 0, 1, 0, 2, 7, 9];
+            MkfFixture.Write(input, "RGM.MKF", rgmChunks);
+            var dataChunks = Enumerable.Range(0, 13).Select(_ => Array.Empty<byte>()).ToArray();
+            dataChunks[12] = [3, 0, 3, 0, 6, 0, 1, 0, 1, 0, 1, 7, 1, 0, 1, 0, 1, 8];
+            MkfFixture.Write(input, "DATA.MKF", dataChunks);
+
+            var result = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", output]);
+            Assert.True(result.ExitCode == 0, result.Stderr);
+            Assert.True(File.Exists(Path.Combine(output, "images", "portrait-001.pimg")));
+            Assert.True(File.Exists(Path.Combine(output, "images", "portrait-059.pimg")));
+            Assert.True(File.Exists(Path.Combine(output, "images", "portrait-102.pimg")));
+            Assert.False(File.Exists(Path.Combine(output, "images", "portrait-000.pimg")));
+            Assert.False(File.Exists(Path.Combine(output, "images", "portrait-103.pimg")));
+
+            using var imageIndex = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "images", "index.json")));
+            Assert.Equal(59, imageIndex.RootElement.GetProperty("portrait").GetProperty("sourceChunk").GetInt32());
+            var portraits = imageIndex.RootElement.GetProperty("portraits").EnumerateArray().ToArray();
+            Assert.Equal([1, 59, 102], portraits.Select(p => p.GetProperty("sourceChunk").GetInt32()).ToArray());
+            Assert.Equal(["portrait-001.pimg", "portrait-059.pimg", "portrait-102.pimg"],
+                portraits.Select(p => p.GetProperty("file").GetString()!).ToArray());
+
+            // Empty RGM (no valid portrait chunks) fails cleanly.
+            MkfFixture.Write(input, "RGM.MKF", Array.Empty<byte>(), Array.Empty<byte>());
+            var emptyResult = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", Path.Combine(root, "empty-out")]);
+            Assert.Equal(1, emptyResult.ExitCode);
+            Assert.Contains("RGM.MKF", emptyResult.Stderr);
+
+            // Corrupt RGM chunk reports chunk index diagnostic.
+            MkfFixture.Write(input, "RGM.MKF", Array.Empty<byte>(), new byte[] { 0xFF, 0xFF });
+            var corruptResult = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", Path.Combine(root, "corrupt-out")]);
+            Assert.Equal(1, corruptResult.ExitCode);
+            Assert.Contains("RGM.MKF: chunk 1", corruptResult.Stderr);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void WriteReference(string reference)
     {
         Directory.CreateDirectory(reference);

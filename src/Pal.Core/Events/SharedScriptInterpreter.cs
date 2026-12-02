@@ -709,14 +709,21 @@ internal static class SharedScriptInterpreter
                 bool ok = caller is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(caller)
                     && roles.SetStatus(caller, command.State, command.Amount);
                 if (!ok) ctx.MarkFailed();
-                else if (ctx.EquipmentState is not null && command.Amount >= BattleEquipmentState.PersistentStatusFloor)
-                    ctx.EquipmentState.RecordPersistentStatusOverlay(caller, command.State, command.Amount);
+                else
+                {
+                    if (ctx.EquipmentState is not null && command.Amount >= BattleEquipmentState.PersistentStatusFloor)
+                        ctx.EquipmentState.RecordPersistentStatusOverlay(caller, command.State, command.Amount);
+                    ctx.Battle?.TrySetPlayerStatusByRole(caller, command.State, command.Amount);
+                }
                 outcome = new(Next(command));
                 return true;
             }
             case "clearPlayerStatus" when roles is not null:
                 if (caller is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(caller))
+                {
                     roles.RemoveStatus(caller, command.State);
+                    ctx.Battle?.RemovePlayerStatusByRole(caller, command.State);
+                }
                 outcome = new(Next(command));
                 return true;
             case "playerLacksPoisonJump" when ctx.PartyPoisons is not null:

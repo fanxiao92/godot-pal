@@ -77,4 +77,33 @@ public sealed class WorldBundleExporterTests
         Assert.Equal([193, 627], WorldBundleExporter.CollectPlayerOverrideSpriteIds(script));
         Assert.Throws<InvalidDataException>(() => WorldBundleExporter.CollectPlayerOverrideSpriteIds(new byte[3]));
     }
+
+    [Fact]
+    public void CollectDynamicMapIds_extracts_unique_nonzero_changeSceneMap_operands_and_filters_by_scene()
+    {
+        byte[] script = Words(
+            0x0099, 1, 15, 0,    // scene 1 -> map 15
+            0x0099, 0, 22, 0,    // current scene (0) -> map 22
+            0x0099, 3, 44, 0,    // scene 3 -> map 44
+            0x0099, 1, 15, 0,    // duplicate
+            0x0099, 2, 0, 0,     // zero map ignored
+            0x008B, 5, 0, 0);    // setPalette (not changeSceneMap)
+
+        Assert.Equal([15, 22, 44], WorldBundleExporter.CollectDynamicMapIds(script));
+        Assert.Equal([15, 22], WorldBundleExporter.CollectDynamicMapIds(script, new HashSet<int> { 1, 2 }));
+        Assert.Equal([22, 44], WorldBundleExporter.CollectDynamicMapIds(script, new HashSet<int> { 3 }));
+        Assert.Throws<InvalidDataException>(() => WorldBundleExporter.CollectDynamicMapIds(new byte[5]));
+    }
+
+    [Fact]
+    public void HasEndingScript_and_EndingPaletteIds_reflect_win95_ending_contract()
+    {
+        byte[] withoutEnding = Words(0x0000, 0, 0, 0, 0x008B, 1, 0, 0);
+        byte[] withEnding = Words(0x0000, 0, 0, 0, 0x00A0, 0, 0, 0);
+
+        Assert.False(WorldBundleExporter.HasEndingScript(withoutEnding));
+        Assert.True(WorldBundleExporter.HasEndingScript(withEnding));
+        Assert.Equal([0, 4, 5, 8], WorldBundleExporter.EndingPaletteIds);
+        Assert.Throws<InvalidDataException>(() => WorldBundleExporter.HasEndingScript(new byte[7]));
+    }
 }

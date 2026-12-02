@@ -43,6 +43,12 @@ public sealed class ExplorationInput
         if ((heldKeys & (3 << (direction * 2))) == 0) directionOrder.Remove(direction);
     }
 
+    public void ClearHeldDirections()
+    {
+        heldKeys = 0;
+        directionOrder.Clear();
+    }
+
     /// <summary>Pure deadline preflight; does not advance the exploration session.</summary>
     public bool IsUpdateDue(uint ticksMilliseconds) => session.IsUpdateDue(ticksMilliseconds);
 
