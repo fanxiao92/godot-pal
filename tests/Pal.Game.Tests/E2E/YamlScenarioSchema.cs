@@ -165,4 +165,13 @@ public sealed class YamlScenarioStep
     public bool? RequireGolden { get; set; }
     public string? ExpectedGoal { get; set; }
     public string? SegmentName { get; set; }
+    // M12-3 (#377) C1 high-level primitives & Segment Checkpoint relay parameters:
+    public bool ConfirmYes { get; set; } = true;
+    public string? ShopAction { get; set; }
+    public int ItemIndex { get; set; } = 0;
+    public int TargetX { get; set; } = 0;
+    public int TargetY { get; set; } = 0;
+    public bool InteractOnArrival { get; set; } = false;
+    public string? CheckpointName { get; set; }
+    public string? CheckpointDir { get; set; }
 }

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using GdUnit4;
@@ -392,6 +394,74 @@ public class E2EHarnessSmokeTests
             AssertThat(read.Checkpoints.Count).IsEqual(1);
             AssertThat(read.Checkpoints[0].SegmentName).IsEqual("S0");
             AssertThat(read.Checkpoints[0].PixelMetrics!.Passed).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        }
+    }
+
+    [TestCase]
+    public async Task M12_3_observation_policy_action_contract_replay_trace_and_segment_checkpoints_work_headless()
+    {
+        var steps = new List<YamlScenarioStep>
+        {
+            new() { Action = "key_tap", Key = "Enter", Repeat = 1 },
+            new() { Action = "world_confirm", ConfirmYes = true },
+            new() { Action = "capture", Name = "01-check", AllowBlackFrame = false }
+        };
+        IPlaytestPolicy yamlPolicy = new ScriptedYamlPolicy("c1-s0", steps);
+        var obs = new PlaytestObservation { Scenario = "c1-s0", SegmentName = "S0", SubGoal = "Enter inn" };
+        var a1 = await yamlPolicy.DecideNextAsync(obs);
+        var a2 = await yamlPolicy.DecideNextAsync(obs);
+        var a3 = await yamlPolicy.DecideNextAsync(obs);
+        var a4 = await yamlPolicy.DecideNextAsync(obs);
+        AssertThat(a1!.Kind).IsEqual("key_tap");
+        AssertThat(a2!.Kind).IsEqual("world_confirm");
+        AssertThat(a3!.Kind).IsEqual("capture");
+        AssertThat(a4).IsNull();
+
+        string tmp = Path.Combine(Path.GetTempPath(), "pal-m12-3-policy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // ReplayTrace round-trip & offline ReplayTracePolicy
+            var trace = new ReplayTraceDocument
+            {
+                PolicyName = "test-ai",
+                Scenario = "c1-s0",
+                SegmentName = "S0",
+                RecordedAtUtc = DateTime.UtcNow.ToString("O"),
+                Entries =
+                [
+                    new ReplayTraceEntry { StepIndex = 0, Action = a1 },
+                    new ReplayTraceEntry { StepIndex = 1, Action = a2 }
+                ]
+            };
+            string tracePath = Path.Combine(tmp, "trace.json");
+            trace.Save(tracePath);
+            var loaded = ReplayTraceDocument.Load(tracePath);
+            var replayPolicy = new ReplayTracePolicy(loaded);
+            AssertThat((await replayPolicy.DecideNextAsync(obs))!.Kind).IsEqual("key_tap");
+            AssertThat((await replayPolicy.DecideNextAsync(obs))!.Kind).IsEqual("world_confirm");
+            AssertThat(await replayPolicy.DecideNextAsync(obs)).IsNull();
+
+            // SegmentCheckpointStore export + SHA256 verification + fail-closed tamper/missing check
+            string chkDir = Path.Combine(tmp, "checkpoints");
+            byte[] payload = Encoding.UTF8.GetBytes("{\"schemaVersion\":2,\"sceneId\":2}");
+            var meta = SegmentCheckpointStore.ExportRawSaveBytes(chkDir, "S0", payload, new ProbeSnapshot { WorldSceneId = 2, PartyCount = 1 });
+            AssertThat(meta.SceneId).IsEqual(2);
+            var (verifiedMeta, verifiedBytes) = SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S0");
+            AssertThat(verifiedMeta.SaveSha256).IsEqual(meta.SaveSha256);
+            AssertThat(verifiedBytes.SequenceEqual(payload)).IsTrue();
+
+            // Missing predecessor must fail-closed
+            AssertThrown(() => SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S99"))
+                .IsInstanceOf<FileNotFoundException>();
+
+            // Tampered payload must fail-closed on SHA256 mismatch
+            File.WriteAllBytes(SegmentCheckpointStore.GetSavePath(chkDir, "S0"), Encoding.UTF8.GetBytes("{\"tampered\":true}"));
+            AssertThrown(() => SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S0"))
+                .IsInstanceOf<InvalidDataException>();
         }
         finally
         {
