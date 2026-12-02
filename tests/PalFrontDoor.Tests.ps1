@@ -702,6 +702,52 @@ try {
     Assert-True ($badDirectVerRes.StdErr -match 'Invalid -Version') "invalid -Version error must report Invalid -Version; got: $($badDirectVerRes.StdErr)"
     Pass 'package win64 CLI routing, default .artifacts/package/win64 output, and invalid flag fail-closed'
 
+    # Case 31: .github/workflows/package.yml SHA pinning, trigger filters, least-privilege permissions, caching, and release contract
+    $pkgWorkflowPath = Join-Path $repoRoot '.github/workflows/package.yml'
+    Assert-True (Test-Path -LiteralPath $pkgWorkflowPath -PathType Leaf) '.github/workflows/package.yml must exist'
+    $pkgWorkflowText = [IO.File]::ReadAllText($pkgWorkflowPath, $utf8)
+    $usesMatches = @([regex]::Matches($pkgWorkflowText, '(?m)^\s*-?\s*uses:\s*([^\s#]+)'))
+    Assert-True ($usesMatches.Count -ge 5) "package.yml must reference at least 5 pinned actions; found $($usesMatches.Count)"
+    foreach ($um in $usesMatches) {
+        $actionRef = $um.Groups[1].Value
+        Assert-True ($actionRef -match '^[^@]+@[0-9a-f]{40}$') "package.yml action must be pinned to a 40-char commit SHA: $actionRef"
+    }
+    Assert-True ($pkgWorkflowText -match '(?m)^permissions:\s*\r?\n\s+contents:\s*read\b') 'package.yml top-level permissions must be contents: read'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+workflow_dispatch:') 'package.yml must support workflow_dispatch trigger'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+pull_request:') 'package.yml must support pull_request trigger'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s+push:\s*\r?\n\s+tags:\s*\r?\n\s+-\s*''?v\*''?') 'package.yml must trigger on v* tag pushes'
+    foreach ($reqPath in @(
+        'src/Pal.Game/**',
+        'src/Pal.Core/**',
+        'global.json',
+        'scripts/Get-Godot*.ps1',
+        'scripts/Package-*.ps1',
+        'scripts/pal/**',
+        'pal.ps1',
+        '.github/workflows/package.yml'
+    )) {
+        Assert-True ($pkgWorkflowText -match [regex]::Escape($reqPath)) "package.yml pull_request paths must include $reqPath"
+    }
+    Assert-True ($pkgWorkflowText -match 'runs-on:\s*windows-latest') 'package.yml build job must run on windows-latest'
+    Assert-True ($pkgWorkflowText -match 'global-json-file:\s*global\.json') 'package.yml must setup .NET SDK from global.json'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot install --platform win64') 'package.yml must invoke ./pal.ps1 godot install --platform win64'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot locate --godot-path ') 'package.yml must verify cached Godot with --godot-path'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 godot install-templates') 'package.yml must invoke ./pal.ps1 godot install-templates'
+    Assert-True ($pkgWorkflowText -match '\./pal\.ps1 package win64') 'package.yml must invoke ./pal.ps1 package win64'
+    Assert-True ($pkgWorkflowText -match 'actions/cache@') 'package.yml must cache Godot/templates/NuGet via actions/cache'
+    Assert-True ($pkgWorkflowText -match 'SHA256SUMS\.txt' -and $pkgWorkflowText -match 'pck-manifest\.txt' -and $pkgWorkflowText -match 'win-x64-engine\.zip') 'package.yml must upload .zip, SHA256SUMS.txt, and pck-manifest.txt'
+    Assert-True ($pkgWorkflowText -match 'v0\.0\.0-dev\.') 'package.yml must default non-tag version to v0.0.0-dev.<short-sha>'
+    Assert-True ($pkgWorkflowText -match '(?m)^\s{2}release:\s*$') 'package.yml must define separate release job'
+    Assert-True ($pkgWorkflowText -match "github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)") 'release job must only run on v* tag pushes'
+    Assert-True ($pkgWorkflowText -match 'contents:\s*write') 'release job must grant contents: write'
+    Assert-True ($pkgWorkflowText -match 'gh release create') 'release job must publish via gh release create'
+    Assert-True ($pkgWorkflowText -match '--generate-notes') 'release job must pass --generate-notes'
+    Assert-True ($pkgWorkflowText -match '--prerelease') 'release job must mark hyphenated tags as prerelease'
+    Assert-True ($pkgWorkflowText -match 'pal-assets\.pck' -and $pkgWorkflowText -match 'pal-audio\.pck' -and $pkgWorkflowText -match '\./pal\.ps1 assets pack') 'release notes header must include zero-copyright declaration and external .pck preparation steps'
+    $selPkgWorkflow = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('.github/workflows/package.yml')
+    Assert-Equal 'full' $selPkgWorkflow.Mode '.github/workflows/package.yml must trigger full fallback in affected-map.psd1'
+    Pass 'package.yml workflow SHA pinning, path filters, least-privilege release job, and front-door invocation'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

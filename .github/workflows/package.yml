@@ -1,0 +1,260 @@
+name: Package Windows x64 Shell
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional package version override (defaults to v0.0.0-dev.<short-sha>)'
+        required: false
+        type: string
+        default: ''
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/Pal.Game/**'
+      - 'src/Pal.Core/**'
+      - 'global.json'
+      - 'scripts/Get-Godot*.ps1'
+      - 'scripts/Package-*.ps1'
+      - 'scripts/pal/**'
+      - 'pal.ps1'
+      - '.github/workflows/package.yml'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-win64-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  package-win64:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    outputs:
+      package_version: ${{ steps.resolve-version.outputs.version }}
+      artifact_name: ${{ steps.resolve-version.outputs.artifact_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          lfs: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'global.json', 'NuGet.Config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Cache pinned Godot 4.7.2 .NET (win64)
+        id: cache-godot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/godot-4.7.2-win64
+          key: godot-win64-4.7.2-stable-mono-${{ hashFiles('scripts/Get-Godot.ps1') }}
+
+      - name: Ensure pinned Godot 4.7.2 .NET (win64)
+        shell: pwsh
+        env:
+          GODOT_CACHE_HIT: ${{ steps.cache-godot.outputs.cache-hit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godotDest = Join-Path $env:RUNNER_TEMP 'godot-4.7.2-win64'
+          $engineDir = Join-Path $godotDest 'engine'
+          $cachedExes = if ($env:GODOT_CACHE_HIT -eq 'true' -and (Test-Path -LiteralPath $engineDir -PathType Container)) {
+            @(Get-ChildItem -LiteralPath $engineDir -Recurse -File -Filter '*console.exe')
+          } else { @() }
+
+          if ($cachedExes.Count -eq 1) {
+            $exe = $cachedExes[0].FullName
+            pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot locate --godot-path "$exe" --out "$env:RUNNER_TEMP/pal-godot-locate"
+            if ($LASTEXITCODE -eq 0) {
+              [IO.File]::AppendAllText($env:GITHUB_ENV, "GODOT_BIN=$exe`n")
+              Write-Host "Using cached Godot 4.7.2 .NET binary."
+              exit 0
+            }
+            Write-Warning "Cached Godot binary failed version verification; reinstalling cleanly."
+          }
+
+          if (Test-Path -LiteralPath $godotDest) {
+            Remove-Item -LiteralPath $godotDest -Recurse -Force
+          }
+          pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install --platform win64 --destination "$godotDest" --out "$env:RUNNER_TEMP/pal-godot-install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache Godot 4.7.2 .NET export templates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/AppData/Roaming/Godot/export_templates/4.7.2.stable.mono
+          key: godot-templates-4.7.2-stable-mono-${{ hashFiles('scripts/Get-GodotExportTemplates.ps1') }}
+
+      - name: Ensure Godot 4.7.2 .NET export templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install-templates --out "$env:RUNNER_TEMP/pal-godot-templates"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Resolve package version
+        id: resolve-version
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = if ($env:EVENT_NAME -eq 'push' -and $env:REF_FULL.StartsWith('refs/tags/v', [StringComparison]::Ordinal)) {
+            $env:REF_NAME.Trim()
+          } elseif ($env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
+            $env:INPUT_VERSION.Trim()
+          } else {
+            "v0.0.0-dev.$($env:COMMIT_SHA.Substring(0, 7))"
+          }
+
+          if ($ver -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $ver.Contains('..')) {
+            throw "Invalid resolved package version '$ver'. Expected ^[A-Za-z0-9][A-Za-z0-9._-]*$ without '..'."
+          }
+
+          $artifactName = "godot-pal-$ver-win-x64-engine"
+          [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "version=$ver`nartifact_name=$artifactName`n")
+          Write-Host "Resolved package version: $ver"
+
+      - name: Build, audit, and smoke-test Windows x64 shell package
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          pwsh -NoProfile -NonInteractive -File ./pal.ps1 package win64 --version "$env:PACKAGE_VERSION" --out "$env:RUNNER_TEMP/pal-package-win64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Write workflow step summary
+        if: always()
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:RUNNER_TEMP 'pal-package-win64'
+          $shaPath = Join-Path $outDir 'SHA256SUMS.txt'
+          $manifestPath = Join-Path $outDir 'pck-manifest.txt'
+          $lines = [Collections.Generic.List[string]]::new()
+          $lines.Add('## Windows x64 Pure-Engine Shell Package (`' + $env:PACKAGE_VERSION + '`)')
+          $lines.Add('')
+          if (Test-Path -LiteralPath $shaPath -PathType Leaf) {
+            $lines.Add('### SHA256SUMS.txt')
+            $lines.Add('```text')
+            $lines.Add(([IO.File]::ReadAllText($shaPath, [Text.Encoding]::UTF8)).TrimEnd())
+            $lines.Add('```')
+            $lines.Add('')
+          }
+          if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+            $manifestLines = @([IO.File]::ReadAllLines($manifestPath, [Text.Encoding]::UTF8))
+            $headerLines = @($manifestLines | Select-Object -First 20)
+            $lines.Add("### pck-manifest.txt (total lines: $($manifestLines.Count))")
+            $lines.Add('```text')
+            foreach ($hl in $headerLines) { $lines.Add($hl) }
+            $lines.Add('```')
+          }
+          if ($env:GITHUB_STEP_SUMMARY) {
+            [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+          }
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
+        with:
+          name: ${{ steps.resolve-version.outputs.artifact_name }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/pal-package-win64/godot-pal-${{ steps.resolve-version.outputs.version }}-win-x64-engine.zip
+            ${{ runner.temp }}/pal-package-win64/SHA256SUMS.txt
+            ${{ runner.temp }}/pal-package-win64/pck-manifest.txt
+
+  release:
+    needs: package-win64
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package-win64.outputs.artifact_name }}
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          PACKAGE_VERSION: ${{ needs.package-win64.outputs.package_version }}
+          ASSETS_DIR: ${{ runner.temp }}/release-assets
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG
+          $ver = $env:PACKAGE_VERSION
+          $zipPath = Join-Path $env:ASSETS_DIR "godot-pal-$ver-win-x64-engine.zip"
+          $shaPath = Join-Path $env:ASSETS_DIR 'SHA256SUMS.txt'
+
+          if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+            throw "Expected release archive not found: $zipPath"
+          }
+          if (-not (Test-Path -LiteralPath $shaPath -PathType Leaf)) {
+            throw "Expected SHA256SUMS.txt not found: $shaPath"
+          }
+
+          $notesHeader = @'
+          ## Zero-Copyright Notice / 零版权声明
+
+          This release distributes **only the pure-engine Windows x64 shell package** (`godot-pal-<version>-win-x64-engine.zip`).
+          It contains **zero** original copyrighted game archives (`*.MKF`, `*.SLF`, `M.MSG`, `WORD.DAT`) and **zero** derived assets, audio, or videos.
+
+          本发行包仅包含 **godot-pal 纯引擎 Windows x64 空壳客户端**，不含任何原版游戏数据文件或派生美术、音频、过场视频资产。
+
+          ## External Native `.pck` Preparation / 外部原生资产包准备步骤
+
+          1. From a local `godot-pal` checkout, set `PAL_RAW_DATA_DIR` to your legally obtained original game data directory and run:
+             ```powershell
+             pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets prepare --scope full
+             pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets pack --scope full
+             ```
+          2. Place the generated `pal-assets.pck` and `pal-audio.pck` (from `.artifacts/asset-packs/`) next to `Pal.Game.exe`, or point the client to them via `--assets-pck-dir <dir>` or `PAL_ASSETS_PACK_DIR`.
+          3. Optional incremental override packs named `pal-patch-*.pck` in the same directory are mounted automatically in ascending filename order.
+          4. Verify archive integrity with `SHA256SUMS.txt` before extracting.
+
+          ---
+          '@
+
+          $ghArgs = [Collections.Generic.List[string]]::new()
+          $ghArgs.Add($tag)
+          $ghArgs.Add($zipPath)
+          $ghArgs.Add($shaPath)
+          $ghArgs.Add('--repo')
+          $ghArgs.Add($env:GITHUB_REPOSITORY)
+          $ghArgs.Add('--verify-tag')
+          $ghArgs.Add('--generate-notes')
+          $ghArgs.Add('--notes')
+          $ghArgs.Add($notesHeader)
+          if ($tag.Contains('-')) {
+            $ghArgs.Add('--prerelease')
+          }
+
+          & gh release create @ghArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
