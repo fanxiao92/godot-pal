@@ -116,12 +116,38 @@ try {
         [void][IO.Directory]::CreateDirectory($parentDir)
     }
 
-    if (Test-Path -LiteralPath $targetDir) {
-        Remove-Item -LiteralPath $targetDir -Recurse -Force
-    }
-    [void][IO.Directory]::CreateDirectory($targetDir)
-    foreach ($item in @(Get-ChildItem -LiteralPath $templatesSource -Force)) {
-        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $targetDir $item.Name) -Recurse -Force
+    $siblingStaging = "$targetDir.staging-" + [guid]::NewGuid().ToString('N')
+    $backupDir = "$targetDir.bak-" + [guid]::NewGuid().ToString('N')
+    [void][IO.Directory]::CreateDirectory($siblingStaging)
+    try {
+        foreach ($item in @(Get-ChildItem -LiteralPath $templatesSource -Force)) {
+            Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $siblingStaging $item.Name) -Recurse -Force
+        }
+        if (-not (Test-CompleteTemplateDirectory -DirPath $siblingStaging)) {
+            throw "Staged export templates directory failed completeness verification: $siblingStaging"
+        }
+
+        $movedExisting = $false
+        try {
+            if (Test-Path -LiteralPath $targetDir) {
+                Move-Item -LiteralPath $targetDir -Destination $backupDir
+                $movedExisting = $true
+            }
+            Move-Item -LiteralPath $siblingStaging -Destination $targetDir
+        } catch {
+            if ($movedExisting -and -not (Test-Path -LiteralPath $targetDir) -and (Test-Path -LiteralPath $backupDir)) {
+                Move-Item -LiteralPath $backupDir -Destination $targetDir -ErrorAction SilentlyContinue
+            }
+            throw
+        } finally {
+            if ($movedExisting -and (Test-Path -LiteralPath $backupDir)) {
+                Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    } finally {
+        if (Test-Path -LiteralPath $siblingStaging) {
+            Remove-Item -LiteralPath $siblingStaging -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 
     if (-not (Test-CompleteTemplateDirectory -DirPath $targetDir)) {

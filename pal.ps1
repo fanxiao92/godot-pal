@@ -66,7 +66,6 @@ Common Options:
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install / install-templates: target directory
-  --force                godot install-templates: re-download and overwrite existing templates
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
   --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
@@ -100,7 +99,7 @@ function Parse-Options {
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'repo-root'
     )
-    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets', 'force')
+    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
 
     $i = 0
     while ($i -lt $Tokens.Count) {
@@ -991,9 +990,6 @@ try {
                     $tplArgs = @{}
                     if ($parsed.Flags.ContainsKey('destination')) {
                         $tplArgs['Destination'] = [string]$parsed.Flags['destination']
-                    }
-                    if ($parsed.Flags.ContainsKey('force')) {
-                        $tplArgs['Force'] = $true
                     }
                     $installedDir = & (Join-Path $script:RepoRoot 'scripts/Get-GodotExportTemplates.ps1') @tplArgs
                     if ([string]::IsNullOrWhiteSpace([string]$installedDir)) {

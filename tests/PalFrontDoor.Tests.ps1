@@ -39,17 +39,25 @@ function Pass([string]$Name) {
     Write-Host "PASS $Name"
 }
 
-function Invoke-Pal {
-    param([string[]]$Arguments)
+function Invoke-PowerShellScript {
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [string[]]$Arguments = @()
+    )
     $outFile = Join-Path $workDir ("cmd-$script:passedCount-" + [guid]::NewGuid().ToString('N') + '.out')
     $errFile = Join-Path $workDir ("cmd-$script:passedCount-" + [guid]::NewGuid().ToString('N') + '.err')
-    & $hostPath -NoProfile -NonInteractive -File $palEntry @Arguments 1> $outFile 2> $errFile
+    & $hostPath -NoProfile -NonInteractive -File $ScriptPath @Arguments 1> $outFile 2> $errFile
     $code = $LASTEXITCODE
     return @{
         ExitCode = $code
         StdOut   = [IO.File]::ReadAllText($outFile, $utf8)
         StdErr   = [IO.File]::ReadAllText($errFile, $utf8)
     }
+}
+
+function Invoke-Pal {
+    param([string[]]$Arguments)
+    return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
 }
 
 $completed = $false
@@ -608,9 +616,10 @@ try {
     Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and unprepared fail-closed'
 
     # Case 29: godot install-templates CLI contract, static SHA512, idempotent skip, SHA512 mismatch fail-closed, and export_presets.cfg hygiene
-    Assert-True ($helpRes.StdOut -match 'install-templates' -and $helpRes.StdOut -match '--force') 'help output must document godot install-templates and --force'
+    Assert-True ($helpRes.StdOut -match 'install-templates') 'help output must document godot install-templates'
 
-    $getTplText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1'), $utf8)
+    $getTplScript = Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1'
+    $getTplText = [IO.File]::ReadAllText($getTplScript, $utf8)
     Assert-True ($getTplText -match 'Godot_v4\.7\.2-stable_mono_export_templates\.tpz') 'Get-GodotExportTemplates.ps1 must target official 4.7.2-stable mono export templates .tpz'
     Assert-True ($getTplText -match 'bb5c41d72370ed743660361f6228006f808ab04ca33abdc545d740b044f3fe057f32ae8cb7873a1bc86ddcd82ae683b9f6dfdfe4179852f2c0f1acde2ff6bd5a') 'Get-GodotExportTemplates.ps1 must statically pin official SHA512'
     Assert-True ($getTplText -notmatch 'Invoke-(?:WebRequest|RestMethod)[^\r\n]*SHA512-SUMS') 'Get-GodotExportTemplates.ps1 must never fetch SHA512-SUMS dynamically at runtime'
@@ -631,13 +640,16 @@ try {
     $badTpz = Join-Path $workDir 'bad-templates.tpz'
     [IO.File]::WriteAllBytes($badTpz, [byte[]]@(0x50, 0x4B, 0x05, 0x06))
     $tplBadDest = Join-Path $workDir 'godot-tpl-bad-dest'
-    $tplBadOutFile = Join-Path $workDir 'godot-tpl-bad.out'
-    $tplBadErrFile = Join-Path $workDir 'godot-tpl-bad.err'
-    & $hostPath -NoProfile -NonInteractive -File (Join-Path $repoRoot 'scripts/Get-GodotExportTemplates.ps1') -Destination $tplBadDest -ArchivePath $badTpz 1> $tplBadOutFile 2> $tplBadErrFile
-    Assert-True ($LASTEXITCODE -ne 0) 'Get-GodotExportTemplates.ps1 with mismatched SHA512 archive must exit non-zero'
-    $tplBadErr = [IO.File]::ReadAllText($tplBadErrFile, $utf8)
-    Assert-True ($tplBadErr -match 'SHA512') "SHA512 mismatch error must mention SHA512; got: $tplBadErr"
+    $tplBadRes = Invoke-PowerShellScript -ScriptPath $getTplScript -Arguments @('-Destination', $tplBadDest, '-ArchivePath', $badTpz)
+    Assert-True ($tplBadRes.ExitCode -ne 0) 'Get-GodotExportTemplates.ps1 with mismatched SHA512 archive must exit non-zero'
+    Assert-True ($tplBadRes.StdErr -match 'SHA512') "SHA512 mismatch error must mention SHA512; got: $($tplBadRes.StdErr)"
     Assert-True (-not (Test-Path -LiteralPath $tplBadDest)) 'failed SHA512 check must not create destination directory'
+
+    # -Force bypasses idempotent skip and preserves existing complete directory on failure
+    $tplForceRes = Invoke-PowerShellScript -ScriptPath $getTplScript -Arguments @('-Destination', $tplReadyDir, '-ArchivePath', $badTpz, '-Force')
+    Assert-True ($tplForceRes.ExitCode -ne 0) 'Get-GodotExportTemplates.ps1 -Force with bad archive must not skip and must fail'
+    Assert-True ($tplForceRes.StdErr -match 'SHA512') "forced bad archive error must mention SHA512; got: $($tplForceRes.StdErr)"
+    Assert-True (Test-Path -LiteralPath (Join-Path $tplReadyDir 'version.txt') -PathType Leaf) 'failed -Force reinstall must preserve existing complete template directory'
 
     # Unknown godot subcommand error mentions install-templates
     $badGodotOut = Join-Path $workDir 'godot-bad-sub'
