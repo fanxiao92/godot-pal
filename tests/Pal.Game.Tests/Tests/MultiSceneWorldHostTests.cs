@@ -652,6 +652,10 @@ public class MultiSceneWorldHostTests
             Main.UpdateCompleted -= OnUpdateCompleted;
             runner.Dispose();
             AssertThat(GodotObject.IsInstanceValid(Main)).IsFalse();
+            // Drain unreachable Godot C# Resource finalizers while the main thread is quiescent
+            // so the background finalizer thread cannot race with the next WorldHost's ResourceLoader.Load (Godot #83762).
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
         }
     }
 
