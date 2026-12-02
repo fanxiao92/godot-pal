@@ -468,4 +468,51 @@ public class E2EHarnessSmokeTests
             if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
         }
     }
+
+    [TestCase]
+    public async Task M12_4_external_policy_bridge_ndjson_protocol_and_offline_replay_work_headless()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
+        string demoScript = Path.Combine(repoRoot, "scripts", "pal", "Invoke-C1DemoPolicy.ps1");
+        AssertThat(File.Exists(demoScript)).IsTrue();
+
+        using var bridge = new ExternalPolicyBridge(
+            "c1-demo-ai",
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", demoScript],
+            stepTimeoutMs: 15000);
+
+        var obs0 = new PlaytestObservation { StepIndex = 0, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Explore" };
+        var act0 = await bridge.DecideNextAsync(obs0);
+        AssertThat(act0).IsNotNull();
+        AssertThat(act0!.Kind).IsEqual("key_hold");
+        AssertThat(act0.Key).IsEqual("Right");
+
+        var obs1 = new PlaytestObservation { StepIndex = 1, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Capture" };
+        var act1 = await bridge.DecideNextAsync(obs1);
+        AssertThat(act1).IsNotNull();
+        AssertThat(act1!.Kind).IsEqual("capture");
+
+        var obs2 = new PlaytestObservation { StepIndex = 2, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Done" };
+        var act2 = await bridge.DecideNextAsync(obs2);
+        AssertThat(act2).IsNull(); // stop -> null
+
+        // Offline ReplayTrace reproduces the exact external policy sequence without starting any external process
+        var trace = new ReplayTraceDocument
+        {
+            PolicyName = bridge.Name,
+            Scenario = "c1-ai",
+            SegmentName = "S0-sub",
+            RecordedAtUtc = DateTime.UtcNow.ToString("O"),
+            Entries =
+            [
+                new ReplayTraceEntry { StepIndex = 0, Action = act0 },
+                new ReplayTraceEntry { StepIndex = 1, Action = act1 }
+            ]
+        };
+        var replay = new ReplayTracePolicy(trace);
+        AssertThat((await replay.DecideNextAsync(obs0))!.Kind).IsEqual("key_hold");
+        AssertThat((await replay.DecideNextAsync(obs1))!.Kind).IsEqual("capture");
+        AssertThat(await replay.DecideNextAsync(obs2)).IsNull();
+    }
 }

@@ -786,6 +786,71 @@ try {
     }
     Pass 'M12-1 cross-process global engine serial lock and L1 engine anomaly scanner'
 
+    # Case 33: M12-5 Reference Oracle out-of-repo boundary, serial lock, and L4ReviewContract schema/sanitization
+    Import-Module (Join-Path $repoRoot 'scripts/pal/L4ReviewContract.psm1') -Force
+    $oracleScript = Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'
+    $prevOracleDir = $env:PAL_REFERENCE_RUNNER_DIR
+    $prevLockEnv33 = $env:PAL_ENGINE_LOCK_PATH
+    try {
+        $env:PAL_ENGINE_LOCK_PATH = Join-Path $workDir 'm12-oracle-test.lock'
+        # Unset PAL_REFERENCE_RUNNER_DIR -> fail-closed
+        Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue
+        $unsetOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-True ($unsetOracleRes.ExitCode -ne 0) 'Compare-ReferenceOracle without PAL_REFERENCE_RUNNER_DIR must fail-closed'
+
+        # Pointing inside repo (reference/sdlpal) -> fail-closed!
+        $env:PAL_REFERENCE_RUNNER_DIR = Join-Path $repoRoot 'reference/sdlpal'
+        $inRepoOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-True ($inRepoOracleRes.ExitCode -ne 0) 'Compare-ReferenceOracle pointing inside repository must fail-closed'
+        Assert-True ($inRepoOracleRes.StdErr -match 'strictly OUTSIDE') "in-repo oracle error must state strictly OUTSIDE; got: $($inRepoOracleRes.StdErr)"
+
+        # Valid out-of-repo temp dir -> succeeds with redacted output
+        $fakeOracleDir = Join-Path $workDir 'fake-out-of-repo-oracle'
+        [void][IO.Directory]::CreateDirectory($fakeOracleDir)
+        $env:PAL_REFERENCE_RUNNER_DIR = $fakeOracleDir
+        $okOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-Equal 0 $okOracleRes.ExitCode "valid out-of-repo oracle status must exit 0; stderr=$($okOracleRes.StdErr)"
+        Assert-True ($okOracleRes.StdOut -match 'outsideRepo=true') "oracle status must confirm outsideRepo=true; got: $($okOracleRes.StdOut)"
+
+        # L4ReviewContract validation & sanitized Markdown rendering
+        $validL4 = [pscustomobject]@{
+            schemaVersion  = 1
+            bundleManifest = '.artifacts/pal/run/diagnostic-bundle/checkpoint-manifest.json'
+            commitSha      = 'abc1234'
+            reviewedAtUtc  = '2026-12-03T00:00:00Z'
+            anchorsChecked = @(
+                [pscustomobject]@{ anchorId = 'S0/01-inn'; segment = 'S0'; visual = 'pass'; state = 'pass'; audio = 'pass'; verdict = 'pass' }
+            )
+            findings       = @(
+                [pscustomobject]@{ id = 'F-01'; checkpointId = 'S1/02-town'; severity = 'P2'; oracleArbitrated = $true; summary = '1px shadow alignment variance' }
+            )
+            summary        = [pscustomobject]@{ p0Count = 0; p1Count = 0; p2Count = 1; exemptCount = 0; p0P1Zeroed = $true }
+        }
+        $l4Check = Test-L4ReviewReport -Report $validL4
+        Assert-True $l4Check.valid "valid L4 review report must pass validation: $($l4Check.errors -join '; ')"
+        $l4Md = Format-L4ReviewMarkdown -Report $validL4
+        Assert-True ($l4Md -match 'P0=0, P1=0, P2=1, Exempt=0' -and $l4Md -match 'P0/P1 Zeroed\*\*: YES') 'L4 markdown must render sanitized severity counts'
+
+        # Invalid severity & private path must fail validation
+        $badL4 = [pscustomobject]@{
+            schemaVersion  = 1
+            bundleManifest = 'C:\Users\secret\manifest.json'
+            commitSha      = 'abc1234'
+            reviewedAtUtc  = '2026-12-03T00:00:00Z'
+            anchorsChecked = @()
+            findings       = @([pscustomobject]@{ id = 'F-99'; checkpointId = 'S0/x'; severity = 'CRITICAL'; oracleArbitrated = $false; summary = 'bad' })
+            summary        = [pscustomobject]@{ p0Count = 0; p1Count = 0; p2Count = 0; exemptCount = 0; p0P1Zeroed = $true }
+        }
+        $badCheck = Test-L4ReviewReport -Report $badL4
+        Assert-True (-not $badCheck.valid) 'L4 report with private path or invalid severity must fail validation'
+    } finally {
+        if ($null -eq $prevOracleDir) { Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir }
+        if ($null -eq $prevLockEnv33) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv33 }
+    }
+    Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {
