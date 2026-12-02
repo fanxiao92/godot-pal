@@ -175,6 +175,7 @@ public class M10B5ChapterRegressionTests
                 AssertThat(postLoadSnap.WorldSceneId).IsEqual(spec.ExpectedSceneId);
                 AssertThat(postLoadSnap.WorldNightPalette).IsEqual(spec.ExpectedNightPalette);
                 AssertThat(postLoadSnap.WorldLoadFailureTerminal).IsFalse();
+                await CaptureAndInspectChapterFrameAsync(host, spec.Chapter, postLoadSnap);
 
                 record.SceneId = host.Main.Dynamic.World.SceneId;
                 record.PartyCount = host.Main.Dynamic.World.PartyRoles.Count;
@@ -221,6 +222,55 @@ public class M10B5ChapterRegressionTests
             CleanupSettingsFile(settingsPath);
             WriteSanitizedReport(report);
         }
+    }
+
+    private static async Task CaptureAndInspectChapterFrameAsync(
+        ChapterRegressionHost host,
+        string chapter,
+        ProbeSnapshot probe)
+    {
+        if (DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        await host.AwaitFrame();
+        var viewport = host.Main.GetViewport();
+        var img = viewport?.GetTexture()?.GetImage();
+        if (img is null)
+            throw new InvalidDataException($"M10B5 chapter '{chapter}' viewport GetImage() returned null.");
+        if (img.GetWidth() != L3PixelInspector.ExpectedWidth || img.GetHeight() != L3PixelInspector.ExpectedHeight)
+            img.Resize(L3PixelInspector.ExpectedWidth, L3PixelInspector.ExpectedHeight, Image.Interpolation.Nearest);
+
+        string artifactsDir = OS.GetEnvironment("PAL_E2E_ARTIFACTS_DIR");
+        if (string.IsNullOrWhiteSpace(artifactsDir))
+            artifactsDir = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", "..", ".artifacts", "pal", "m10-b5"));
+
+        string screenshotDir = Path.Combine(artifactsDir, "screenshots", "m10-b5");
+        Directory.CreateDirectory(screenshotDir);
+        string frameName = $"{chapter.ToLowerInvariant()}-post-load";
+        string fullPath = Path.Combine(screenshotDir, frameName + ".png");
+        if (img.SavePng(fullPath) != Error.Ok)
+            throw new IOException($"Failed to save M10B5 chapter screenshot: {fullPath}");
+
+        var metrics = L3PixelInspector.InspectAndEnforce(img, $"m10-b5/{frameName}", allowBlackFrame: false);
+        string relPath = Path.GetRelativePath(artifactsDir, fullPath).Replace('\\', '/');
+        DiagnosticBundleWriter.AppendCheckpoint(
+            artifactsDir,
+            "m10-b5",
+            OS.GetEnvironment("PAL_E2E_COMMIT_SHA") ?? "",
+            new DiagnosticCheckpointEntry
+            {
+                CheckpointId = $"m10-b5/{frameName}",
+                Scenario = "m10-b5",
+                SegmentName = chapter,
+                FrameName = frameName,
+                TimestampUtc = DateTime.UtcNow.ToString("O"),
+                ScreenshotPath = relPath,
+                ExpectedGoal = $"Chapter {chapter} loaded and rendered on GPU",
+                PixelMetrics = metrics,
+                L2VisibilityInvariants = probe.ValidateUiVisibilityInvariants().ToList(),
+                RecentActions = [$"load:{chapter}"],
+                Probe = probe
+            });
     }
 
     private static async Task<string> VerifyChapterProgressionAsync(

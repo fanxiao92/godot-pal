@@ -193,10 +193,19 @@ public static class YamlE2ERunner
                 await AwaitFrame();
             }
 
+            var recentActions = new Queue<string>();
+            void RecordAction(string desc)
+            {
+                recentActions.Enqueue(desc);
+                while (recentActions.Count > 10)
+                    recentActions.Dequeue();
+            }
+
             foreach (var step in session.Steps)
             {
                 AssertHealthy();
                 string action = (step.Action ?? "").Trim().ToLowerInvariant();
+                RecordAction(string.IsNullOrWhiteSpace(step.Name) ? action : $"{action}:{step.Name}");
                 switch (action)
                 {
                     case "wait":
@@ -372,18 +381,42 @@ public static class YamlE2ERunner
                         for (int i = 0; i < settle; i++) await AwaitFrame();
                         var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
+                        bool requireGolden = step.RequireGolden ?? doc.RequireGolden;
                         var cmp = GoldenComparator.CompareOrUpdate(
                             image, doc.Name, doc.Version, frameName, tol,
-                            artifactsDir, goldenDir, updateGolden, commitSha);
+                            artifactsDir, goldenDir, updateGolden, commitSha,
+                            allowBlackFrame: step.AllowBlackFrame,
+                            requireGolden: requireGolden);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
                         string probeDir = Path.Combine(artifactsDir, "probes", doc.Name);
                         Directory.CreateDirectory(probeDir);
+                        string probeFullPath = Path.Combine(probeDir, frameName + ".json");
                         File.WriteAllText(
-                            Path.Combine(probeDir, frameName + ".json"),
+                            probeFullPath,
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                             new UTF8Encoding(false));
+                        string probeRelPath = Path.GetRelativePath(artifactsDir, probeFullPath).Replace('\\', '/');
+                        DiagnosticBundleWriter.AppendCheckpoint(
+                            artifactsDir,
+                            doc.Name,
+                            commitSha,
+                            new DiagnosticCheckpointEntry
+                            {
+                                CheckpointId = $"{doc.Name}/{frameName}",
+                                Scenario = doc.Name,
+                                SegmentName = string.IsNullOrWhiteSpace(step.SegmentName) ? session.Name : step.SegmentName!,
+                                FrameName = frameName,
+                                TimestampUtc = DateTime.UtcNow.ToString("O"),
+                                ScreenshotPath = cmp.ActualPath,
+                                ProbePath = probeRelPath,
+                                ExpectedGoal = step.ExpectedGoal ?? doc.Description,
+                                PixelMetrics = cmp.PixelMetrics,
+                                L2VisibilityInvariants = snap.ValidateUiVisibilityInvariants().ToList(),
+                                RecentActions = recentActions.ToList(),
+                                Probe = snap
+                            });
                         break;
                     }
                     case "set_wave":

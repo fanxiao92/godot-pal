@@ -13,6 +13,8 @@ public sealed class YamlScenarioDocument
     public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
     public double TolerancePercent { get; set; } = 1.0;
+    /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
+    public bool RequireGolden { get; set; } = true;
 
     /// <summary>
     /// Optional multi-process phases. When non-empty, pal.ps1 invokes one separate
@@ -158,4 +160,9 @@ public sealed class YamlScenarioStep
     public int Slot { get; set; } = 1;
     public string? ContentIdentity { get; set; }
     public string? SaveNamespace { get; set; }
+    // M12-2 (#376) L3 pixel inspection & Diagnostic Bundle metadata:
+    public bool AllowBlackFrame { get; set; } = false;
+    public bool? RequireGolden { get; set; }
+    public string? ExpectedGoal { get; set; }
+    public string? SegmentName { get; set; }
 }

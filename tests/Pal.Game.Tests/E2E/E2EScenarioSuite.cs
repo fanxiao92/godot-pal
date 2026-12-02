@@ -319,4 +319,83 @@ public class E2EHarnessSmokeTests
         var issues = drifted.ValidateUiVisibilityInvariants();
         AssertThat(issues.Count).IsEqual(3);
     }
+
+    [TestCase]
+    public void M12_L3_zoned_pixel_inspector_and_diagnostic_bundle_enforce_fail_closed_contract()
+    {
+        // 1. Pure black frame -> fail-closed unless allowBlackFrame: true
+        var black = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        black.Fill(new Color(0f, 0f, 0f, 1f));
+        var blackRes = L3PixelInspector.Inspect(black, "pure-black", allowBlackFrame: false);
+        AssertThat(blackRes.Passed).IsFalse();
+        AssertThat(blackRes.FailureReason!.Contains("allowBlackFrame")).IsTrue();
+
+        // Explicit allowBlackFrame: true exempts intentional black transition frames
+        var blackExempt = L3PixelInspector.Inspect(black, "transition-black", allowBlackFrame: true);
+        AssertThat(blackExempt.Passed).IsTrue();
+        AssertThat(blackExempt.BlackFrameExempted).IsTrue();
+
+        // 2. Main viewport black + center UI overlay residue (#366 regression pattern) -> fail-closed!
+        var residue = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        residue.Fill(new Color(0f, 0f, 0f, 1f));
+        for (int y = 120; y < 162; y++)
+        for (int x = 108; x < 212; x++)
+        {
+            float c = ((x + y) % 5) / 5f + 0.15f;
+            residue.SetPixel(x, y, new Color(c, c * 0.8f, 0.2f, 1f));
+        }
+        var residueRes = L3PixelInspector.Inspect(residue, "black-plus-ui", allowBlackFrame: false);
+        AssertThat(residueRes.Passed).IsFalse();
+        AssertThat(residueRes.FailureReason!.Contains("UI overlay residue")).IsTrue();
+        AssertThat(residueRes.MainViewportPerimeterRatio < 0.01).IsTrue();
+        AssertThat(residueRes.CenterUiZoneRatio >= 0.03).IsTrue();
+
+        // 3. Single solid non-black color -> fail-closed (insufficient color diversity)
+        var solid = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        solid.Fill(new Color(0.2f, 0.4f, 0.6f, 1f));
+        var solidRes = L3PixelInspector.Inspect(solid, "solid-blue", allowBlackFrame: false);
+        AssertThat(solidRes.Passed).IsFalse();
+        AssertThat(solidRes.DistinctColorBuckets).IsEqual(1);
+
+        // 4. Normal multi-color scene -> passes and writes valid Diagnostic Bundle manifest
+        var scene = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        for (int y = 0; y < 200; y++)
+        for (int x = 0; x < 320; x++)
+            scene.SetPixel(x, y, new Color((x % 64) / 64f, (y % 64) / 64f, ((x + y) % 32) / 32f, 1f));
+        var sceneRes = L3PixelInspector.Inspect(scene, "normal-scene", allowBlackFrame: false);
+        AssertThat(sceneRes.Passed).IsTrue();
+        AssertThat(sceneRes.DistinctColorBuckets >= 16).IsTrue();
+
+        string tmp = Path.Combine(Path.GetTempPath(), "pal-m12-l3-bundle-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string manifestPath = DiagnosticBundleWriter.AppendCheckpoint(
+                tmp,
+                "c1-s0",
+                "abc1234",
+                new DiagnosticCheckpointEntry
+                {
+                    CheckpointId = "c1-s0/01-inn",
+                    Scenario = "c1-s0",
+                    SegmentName = "S0",
+                    FrameName = "01-inn",
+                    TimestampUtc = DateTime.UtcNow.ToString("O"),
+                    ScreenshotPath = "screenshots/c1-s0/01-inn.png",
+                    ProbePath = "probes/c1-s0/01-inn.json",
+                    ExpectedGoal = "Inn room awake",
+                    PixelMetrics = sceneRes,
+                    RecentActions = ["key_tap:Enter", "advance_dialogue"]
+                });
+            AssertThat(File.Exists(manifestPath)).IsTrue();
+            var read = DiagnosticBundleWriter.ReadManifest(tmp);
+            AssertThat(read.SchemaVersion).IsEqual(1);
+            AssertThat(read.Checkpoints.Count).IsEqual(1);
+            AssertThat(read.Checkpoints[0].SegmentName).IsEqual("S0");
+            AssertThat(read.Checkpoints[0].PixelMetrics!.Passed).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        }
+    }
 }
