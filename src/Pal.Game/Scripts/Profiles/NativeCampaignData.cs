@@ -109,6 +109,8 @@ public sealed class NativeCampaignData
     private readonly Dictionary<int, PalSprite> itemBitmapCache = new();
     private PalSprite? effectSpriteCache;
     private bool effectSpriteAttempted;
+    private PalSprite? uiSpriteCache;
+    private bool uiSpriteAttempted;
 
     public string CampaignDataUri { get; }
     public PalCampaignData Data { get; }
@@ -121,6 +123,7 @@ public sealed class NativeCampaignData
     public string? FighterSpritesDirectory { get; }
     public string? FireSpritesDirectory { get; }
     public string? EffectSpritesDirectory { get; }
+    public string? UiSpritesDirectory { get; }
     public string? ItemBitmapsDirectory { get; }
 
     private NativeCampaignData(
@@ -139,7 +142,8 @@ public sealed class NativeCampaignData
         string? fighterSpritesDirectory,
         string? fireSpritesDirectory,
         string? effectSpritesDirectory,
-        string? itemBitmapsDirectory)
+        string? itemBitmapsDirectory,
+        string? uiSpritesDirectory)
     {
         CampaignDataUri = campaignDataUri;
         Data = data;
@@ -156,7 +160,16 @@ public sealed class NativeCampaignData
         FighterSpritesDirectory = fighterSpritesDirectory?.TrimEnd('/');
         FireSpritesDirectory = fireSpritesDirectory?.TrimEnd('/');
         EffectSpritesDirectory = effectSpritesDirectory?.TrimEnd('/');
+        UiSpritesDirectory = ResolveUiSpritesDirectory(uiSpritesDirectory, EffectSpritesDirectory);
         ItemBitmapsDirectory = itemBitmapsDirectory?.TrimEnd('/');
+    }
+
+    private static string? ResolveUiSpritesDirectory(string? explicitDir, string? effectSpritesDir)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDir)) return explicitDir.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(effectSpritesDir)) return null;
+        int lastSlash = effectSpritesDir.LastIndexOf('/');
+        return lastSlash > 0 ? effectSpritesDir[..lastSlash] + "/UiSprite" : null;
     }
 
     public static NativeCampaignData Load(
@@ -167,7 +180,8 @@ public sealed class NativeCampaignData
         string? fireSpritesDirectory = null,
         string? effectSpritesDirectory = null,
         string? itemBitmapsDirectory = null,
-        TriggerEventCollection? events = null)
+        TriggerEventCollection? events = null,
+        string? uiSpritesDirectory = null)
     {
         NativeContentDependencies.ValidateUri(campaignDataUri);
         if (!ResourceLoader.Exists(campaignDataUri))
@@ -529,7 +543,8 @@ public sealed class NativeCampaignData
             fighterSpritesDirectory,
             fireSpritesDirectory,
             effectSpritesDirectory,
-            itemBitmapsDirectory);
+            itemBitmapsDirectory,
+            uiSpritesDirectory);
     }
 
     private static Dictionary<int, string> ResolveEffectiveObjectViews(
@@ -815,10 +830,12 @@ public sealed class NativeCampaignData
         var teams = new Dictionary<int, CheckedBattleVisualTeam> { [enemyTeamId] = team };
         var dummyProfile = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = CampaignDataUri };
 
+        var uiSprite = LoadUiSprite();
+
         return new CheckedBattleVisualProfile(
             dummyProfile,
             palPalette,
-            numbers: null,
+            numbers: uiSprite,
             visualPlayers,
             teams,
             new Dictionary<string, string>(StringComparer.Ordinal),
@@ -826,6 +843,17 @@ public sealed class NativeCampaignData
             fireEffectSprites: fireSpriteCache,
             summonSprites: null,
             magicVisuals: null);
+    }
+
+    private PalSprite? LoadUiSprite()
+    {
+        if (uiSpriteAttempted) return uiSpriteCache;
+        uiSpriteAttempted = true;
+        if (string.IsNullOrEmpty(UiSpritesDirectory)) return null;
+        string uri = ResolveSpriteUri(UiSpritesDirectory, 9);
+        if (uri.Length > 0)
+            uiSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        return uiSpriteCache;
     }
 
     private PalSprite? LoadEffectSprite()

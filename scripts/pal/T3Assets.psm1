@@ -224,6 +224,12 @@ function Get-T3SubdomainPlan {
         Hash          = New-SubdomainHash -Name 'effect-sprite' -ArchiveNames @('data.mkf', 'pat.mkf') -ParamsText 'mode=effect'
     })
     $plan.Add([ordered]@{
+        Name          = 'ui-sprite'
+        Subdir        = 'UiSprite'
+        MarkerRelPath = 'UiSprite/Sprites/9.res'
+        Hash          = New-SubdomainHash -Name 'ui-sprite' -ArchiveNames @('data.mkf', 'pat.mkf') -ParamsText 'mode=ui'
+    })
+    $plan.Add([ordered]@{
         Name          = 'summon-sprites'
         Subdir        = 'SummonSprites'
         MarkerRelPath = 'SummonSprites/Sprites'
@@ -365,6 +371,7 @@ function Get-T3CacheInfo {
             CutsceneVideoDirUri  = 'res://Assets/T3Real/CutsceneVideos'
             FireEffectsDirUri    = 'res://Assets/T3Real/FireEffects'
             EffectSpriteDirUri   = 'res://Assets/T3Real/EffectSprite'
+            UiSpriteDirUri       = 'res://Assets/T3Real/UiSprite'
             SummonSpritesDirUri  = 'res://Assets/T3Real/SummonSprites'
             EnemySpritesDirUri   = 'res://Assets/T3Real/EnemySprites'
             FighterSpritesDirUri = 'res://Assets/T3Real/FighterSprites'
@@ -402,6 +409,7 @@ function Get-T3CacheInfo {
         CutsceneVideoDirUri  = 'res://Assets/T3Real/CutsceneVideos'
         FireEffectsDirUri    = 'res://Assets/T3Real/FireEffects'
         EffectSpriteDirUri   = 'res://Assets/T3Real/EffectSprite'
+        UiSpriteDirUri       = 'res://Assets/T3Real/UiSprite'
         SummonSpritesDirUri  = 'res://Assets/T3Real/SummonSprites'
         EnemySpritesDirUri   = 'res://Assets/T3Real/EnemySprites'
         FighterSpritesDirUri = 'res://Assets/T3Real/FighterSprites'
@@ -887,6 +895,20 @@ function Initialize-T3Assets {
             $rebuilt.Add('effect-sprite')
         }
 
+        # 10b. UiSprite (DATA.MKF chunk 9 gpSpriteUI)
+        if ($dirtyNames.Contains('ui-sprite')) {
+            $extUi = Join-Path $tempRoot 'extract-ui'
+            Write-Host '==> [ui-sprite] Exporting and preparing DATA.MKF chunk 9 gpSpriteUI'
+            Invoke-PalExtractBuilt -ExtractDll $extractDll -ExtractProj $extractProj -ExtractArgs @('export-battle-images', '--input', $rawDir, '--archive', 'ui', '--output', $extUi)
+            $uiOut = Join-Path $t3BuildDir 'UiSprite'
+            & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
+                -InputPath $extUi -OutputPath $uiOut -Mode ui -GodotPath $godot -TimeoutSeconds 120 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode ui) failed for T3 UiSprite (exit $LASTEXITCODE)." }
+            Publish-T3SubdomainDirectory -SourceDir $uiOut -TargetDir (Join-Path $info.AssetsDir 'UiSprite')
+            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['ui-sprite']
+            $rebuilt.Add('ui-sprite')
+        }
+
         # 11. SummonSprites (F.MKF >= 10)
         if ($dirtyNames.Contains('summon-sprites')) {
             $fDir = Ensure-ExtractedF
@@ -1001,6 +1023,7 @@ function Initialize-T3Assets {
             cutsceneManifest = $info.CutsceneManifestUri
             fireEffectsDir   = $info.FireEffectsDirUri
             effectSpriteDir  = $info.EffectSpriteDirUri
+            uiSpriteDir      = $info.UiSpriteDirUri
             summonSpritesDir = $info.SummonSpritesDirUri
             enemySpritesDir  = $info.EnemySpritesDirUri
             fighterSpritesDir = $info.FighterSpritesDirUri

@@ -65,6 +65,14 @@ public static class BattleImageExporter
             (raw, remainingDecoded, remainingPixels) => BattleImageDecoder.Decode(raw, Math.Min(remainingDecoded, MaximumDecodedChunkBytes), remainingPixels),
             (index, raw, sprite) => BattleImageDecoder.DescribeChunk(index, raw, sprite),
             (chunkIndex, archiveName, sprite) => BattleImageDecoder.DescribeSprite(chunkIndex, archiveName, sprite)),
+        // DATA.MKF chunk 9 (gpSpriteUI, ui.c:87 PAL_MKFReadChunk): uncompressed PAL sprite holding
+        // player info box (18), digits (19..38, 56..65), slash (39), 4-quadrant battle icons (40..43),
+        // and player battle faces (48..53).
+        ["ui"] = new(["data.mkf", "pat.mkf"],
+            (raw, _, remainingPixels) => BattleEffectSpriteDecoder.Decode(raw, remainingPixels),
+            (index, raw, sprite) => BattleEffectSpriteDecoder.DescribeChunk(index, raw, sprite),
+            (chunkIndex, archiveName, sprite) => BattleEffectSpriteDecoder.DescribeSprite(chunkIndex, archiveName, sprite),
+            SingleChunkIndex: 9),
     };
 
     public static bool IsKnownArchive(string archive) => Archives.ContainsKey(archive);

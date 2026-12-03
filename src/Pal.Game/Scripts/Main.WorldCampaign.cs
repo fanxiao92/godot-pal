@@ -126,7 +126,8 @@ public partial class Main
                 selected.BattleFireSprites,
                 selected.BattleEffectSprites,
                 selected.ItemBitmaps,
-                events)
+                events,
+                selected.BattleUiSprites)
             : null;
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
@@ -500,13 +501,22 @@ public partial class Main
             var visual = worldCampaign.BuildBattleVisualProfile(world.PartyRoles, pending.EnemyTeamId, palette, battleBackground);
             var team = visual.Teams[pending.EnemyTeamId];
             var maxHps = world.PartyRoles.Select(roleId => roleLiveState!.Roles[roleId].MaxHp).ToArray();
+            var playerNames = world.PartyRoles.Select((roleId, idx) =>
+            {
+                var role = worldCampaign.Data.Roles.FirstOrDefault(r => r.RoleId == roleId);
+                return role is not null && role.NameWord > 0
+                    && worldCampaign.Words.TryGetValue(role.NameWord, out string? name)
+                    && !string.IsNullOrWhiteSpace(name)
+                    ? name
+                    : $"P{idx + 1}";
+            }).ToArray();
 
             var view = StoryBattleViewFactory();
             try
             {
                 if (worldCompositor is not null)
                     view.AttachCompositor(worldCompositor);
-                view.Initialize(palette, dynamicFont, worldCampaign.Words, maxHps, visual, pending.EnemyTeamId);
+                view.Initialize(palette, dynamicFont, worldCampaign.Words, maxHps, visual, pending.EnemyTeamId, playerNames);
             }
             catch
             {
@@ -1071,6 +1081,18 @@ public partial class Main
                 playerSnap = worldBattlePlayerPresentation.At(worldBattlePoseClock.Pose, worldBattleEffectEnemyHeight);
             }
         }
+        BattleHudCommand activeHudCmd = activeMode switch
+        {
+            StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
+            StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
+            StoryBattlePresentation.TargetMenu or StoryBattlePresentation.AllyTargetMenu => worldBattlePendingCommand switch
+            {
+                WorldBattlePendingTargetCommand.Magic => BattleHudCommand.Magic,
+                WorldBattlePendingTargetCommand.UseItem or WorldBattlePendingTargetCommand.ThrowItem => BattleHudCommand.Item,
+                _ => BattleHudCommand.Attack,
+            },
+            _ => BattleHudCommand.Attack,
+        };
         worldBattleView!.Present(
             combat,
             activeMode,
@@ -1082,7 +1104,8 @@ public partial class Main
             fleePresentation: fleeSnap,
             escapePresentation: escapeSnap,
             commandMenuLabel: BuildWorldBattleCommandMenuLabel(activeMode),
-            highlightedAllySlot: worldBattleAllySlot);
+            highlightedAllySlot: worldBattleAllySlot,
+            activeCommand: activeHudCmd);
     }
 
     private static RuntimeObjectUnionTable? ResolveWorldObjectTable(NativeWorldManifest? manifest, NativeCampaignData? campaign) =>

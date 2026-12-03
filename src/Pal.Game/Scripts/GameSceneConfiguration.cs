@@ -29,6 +29,7 @@ public sealed class GameSceneConfiguration
     public const string DefaultBattleFighterSpritesUri = "res://Assets/T3Real/FighterSprites";
     public const string DefaultBattleFireSpritesUri = "res://Assets/T3Real/FireEffects";
     public const string DefaultBattleEffectSpritesUri = "res://Assets/T3Real/EffectSprite";
+    public const string DefaultBattleUiSpritesUri = "res://Assets/T3Real/UiSprite";
     public const string DefaultItemBitmapsUri = "res://Assets/T3Real/ItemBitmaps";
 
     /// <summary>True when selected via zero-argument default launch (M10-A10 #338) targeting the formal 98柔情版 title menu.</summary>
@@ -64,8 +65,10 @@ public sealed class GameSceneConfiguration
     public string? BattleFighterSprites { get; private init; }
     /// <summary>Optional native FIRE.MKF spell effect sprites directory containing Sprites/&lt;id&gt;.tres.</summary>
     public string? BattleFireSprites { get; private init; }
-    /// <summary>Optional native DATA.MKF chunk 10 effect sprite directory containing Sprites/10.tres.</summary>
+    /// <summary>Optional native DATA.MKF chunk 10 effect sprite directory containing Sprites/10.res.</summary>
     public string? BattleEffectSprites { get; private init; }
+    /// <summary>Optional native DATA.MKF chunk 9 UI sprite directory containing Sprites/9.res.</summary>
+    public string? BattleUiSprites { get; private init; }
     /// <summary>Optional native BALL.MKF item bitmaps directory (M10-A2/A4 #330/#332) containing Sprites/&lt;id&gt;.tres.</summary>
     public string? ItemBitmaps { get; private init; }
     internal ulong? BattleSeed { get; private init; }
@@ -92,7 +95,7 @@ public sealed class GameSceneConfiguration
         if (arguments.Any(a => a.StartsWith("--world-", StringComparison.Ordinal) || a == "--title-menu"))
         {
             string? worldManifest = null, dialogueDirectory = null, audioManifest = null, cutsceneManifest = null, videoDirectory = null, language = null, saveDirectory = null, settingsPath = null, seedText = null;
-            string? campaignData = null, battleEnemySprites = null, battleFighterSprites = null, battleFireSprites = null, battleEffectSprites = null, itemBitmaps = null;
+            string? campaignData = null, battleEnemySprites = null, battleFighterSprites = null, battleFireSprites = null, battleEffectSprites = null, battleUiSprites = null, itemBitmaps = null;
             bool titleMenu = false;
             for (int i = 0; i < arguments.Length; )
             {
@@ -117,6 +120,7 @@ public sealed class GameSceneConfiguration
                     case "--battle-fighter-sprites" when battleFighterSprites is null: battleFighterSprites = arguments[i + 1]; break;
                     case "--battle-fire-sprites" when battleFireSprites is null: battleFireSprites = arguments[i + 1]; break;
                     case "--battle-effect-sprites" when battleEffectSprites is null: battleEffectSprites = arguments[i + 1]; break;
+                    case "--battle-ui-sprites" when battleUiSprites is null: battleUiSprites = arguments[i + 1]; break;
                     case "--item-bitmaps" when itemBitmaps is null: itemBitmaps = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
@@ -137,6 +141,7 @@ public sealed class GameSceneConfiguration
             if (battleFighterSprites is not null) NativeExplorationProfile.ValidateUri(battleFighterSprites);
             if (battleFireSprites is not null) NativeExplorationProfile.ValidateUri(battleFireSprites);
             if (battleEffectSprites is not null) NativeExplorationProfile.ValidateUri(battleEffectSprites);
+            if (battleUiSprites is not null) NativeExplorationProfile.ValidateUri(battleUiSprites);
             if (itemBitmaps is not null) NativeExplorationProfile.ValidateUri(itemBitmaps);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
@@ -162,6 +167,7 @@ public sealed class GameSceneConfiguration
                 BattleFighterSprites = battleFighterSprites,
                 BattleFireSprites = battleFireSprites,
                 BattleEffectSprites = battleEffectSprites,
+                BattleUiSprites = battleUiSprites,
                 ItemBitmaps = itemBitmaps,
                 TitleMenu = titleMenu,
                 BattleSeed = seed,
@@ -243,7 +249,8 @@ public sealed class GameSceneConfiguration
         string? itemBitmaps = null,
         string language = "zh-Hans",
         string saveDirectory = "user://saves",
-        string settingsPath = DesktopSettingsStorage.DefaultPath)
+        string settingsPath = DesktopSettingsStorage.DefaultPath,
+        string? battleUiSprites = null)
     {
         string resolvedWorld = worldManifest ?? DefaultWorldManifestUri;
         string resolvedDialogue = dialogueDirectory ?? DefaultDialogueDirectoryUri;
@@ -255,6 +262,7 @@ public sealed class GameSceneConfiguration
         string resolvedFighterSprites = battleFighterSprites ?? DefaultBattleFighterSpritesUri;
         string resolvedFireSprites = battleFireSprites ?? DefaultBattleFireSpritesUri;
         string resolvedEffectSprites = battleEffectSprites ?? DefaultBattleEffectSpritesUri;
+        string resolvedUiSprites = battleUiSprites ?? DefaultBattleUiSpritesUri;
         string resolvedItemBitmaps = itemBitmaps ?? DefaultItemBitmapsUri;
 
         NativeExplorationProfile.ValidateUri(resolvedWorld);
@@ -267,6 +275,7 @@ public sealed class GameSceneConfiguration
         NativeExplorationProfile.ValidateUri(resolvedFighterSprites);
         NativeExplorationProfile.ValidateUri(resolvedFireSprites);
         NativeExplorationProfile.ValidateUri(resolvedEffectSprites);
+        NativeExplorationProfile.ValidateUri(resolvedUiSprites);
         NativeExplorationProfile.ValidateUri(resolvedItemBitmaps);
         if (language is not ("zh-Hans" or "en"))
             throw new InvalidDataException("Story language must be zh-Hans or en");
@@ -288,6 +297,7 @@ public sealed class GameSceneConfiguration
             BattleFighterSprites = resolvedFighterSprites,
             BattleFireSprites = resolvedFireSprites,
             BattleEffectSprites = resolvedEffectSprites,
+            BattleUiSprites = resolvedUiSprites,
             ItemBitmaps = resolvedItemBitmaps,
             TitleMenu = true,
             BattleSeed = null,
