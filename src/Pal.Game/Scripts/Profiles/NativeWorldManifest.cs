@@ -21,7 +21,7 @@ public sealed class NativeWorldManifest
     public string ManifestUri { get; }
     public PalWorldManifest Manifest { get; }
     public TriggerEventCollection Events { get; }
-    public RuntimeObjectUnionTable ObjectTable { get; }
+    public RuntimeObjectUnionTable ObjectTable { get; private set; }
     public CampaignWorldDefinition Campaign { get; }
     public IReadOnlyDictionary<int, PalWorldSceneRecord> ScenesById { get; }
     public IReadOnlyDictionary<int, PalWorldMapRecord> MapsById { get; }
@@ -332,6 +332,40 @@ public sealed class NativeWorldManifest
                     equipmentObjects[eq] = new BattleEquipmentObject(eq, zeroEffects);
         }
         return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels);
+    }
+
+    /// <summary>Promotes Undetermined records in <see cref="ObjectTable"/> using non-conflicting
+    /// campaign-level views derived from script/role/store evidence (never downgrades typed records).</summary>
+    public void ApplyObjectTablePromotions(RuntimeObjectUnionTable? campaignObjectTable)
+    {
+        if (campaignObjectTable is null || campaignObjectTable.Count == 0) return;
+        int targetCount = Math.Max(ObjectTable.Count, campaignObjectTable.Count);
+        var updated = new ObjectUnionRecord[targetCount];
+        bool changed = false;
+        for (int i = 0; i < targetCount; i++)
+        {
+            ObjectTable.TryGet(i, out var current);
+            campaignObjectTable.TryGet(i, out var candidate);
+            if (current is null)
+            {
+                updated[i] = candidate ?? new ObjectUnionRecord(i, ObjectUnionKind.Undetermined);
+                if (candidate is not null) changed = true;
+                continue;
+            }
+            if (current.Kind == ObjectUnionKind.Undetermined
+                && candidate is not null
+                && candidate.Kind != ObjectUnionKind.Undetermined)
+            {
+                updated[i] = candidate;
+                changed = true;
+            }
+            else
+            {
+                updated[i] = current;
+            }
+        }
+        if (changed)
+            ObjectTable = new RuntimeObjectUnionTable(updated);
     }
 
     internal static SceneSprite ValidateAndConvertSprite(PalSprite sprite)

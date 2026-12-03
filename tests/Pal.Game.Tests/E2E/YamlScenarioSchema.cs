@@ -15,6 +15,10 @@ public sealed class YamlScenarioDocument
     public double TolerancePercent { get; set; } = 1.0;
     /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
     public bool RequireGolden { get; set; } = true;
+    /// <summary>When true, YamlE2ERunner executes each session via ScriptedYamlPolicy + GameplayDriver.</summary>
+    public bool UsePolicyDriver { get; set; } = false;
+    /// <summary>Optional checkpoint directory override for segment checkpoint relay.</summary>
+    public string? CheckpointDir { get; set; }
 
     /// <summary>
     /// Optional multi-process phases. When non-empty, pal.ps1 invokes one separate
@@ -174,4 +178,5 @@ public sealed class YamlScenarioStep
     public bool InteractOnArrival { get; set; } = false;
     public string? CheckpointName { get; set; }
     public string? CheckpointDir { get; set; }
+    public int? ObjectId { get; set; }
 }

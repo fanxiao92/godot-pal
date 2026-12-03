@@ -40,9 +40,21 @@ public sealed class PlaytestAction
     public bool ConfirmYes { get; init; } = true;
     public string? ShopAction { get; init; }
     public int ItemIndex { get; init; }
+    public int TargetSlot { get; init; }
     public string? Condition { get; init; }
+    public List<string>? Assertions { get; init; }
     public string? FrameName { get; init; }
     public bool AllowBlackFrame { get; init; }
+    public int HoldUpdates { get; init; }
+    public int SettleFrames { get; init; } = 2;
+    public double? TolerancePercent { get; init; }
+    public bool? RequireGolden { get; init; }
+    public string? SegmentName { get; init; }
+    public string? CheckpointName { get; init; }
+    public string? CheckpointDir { get; init; }
+    public int Slot { get; init; } = 1;
+    public string? SaveNamespace { get; init; }
+    public int? ObjectId { get; init; }
     public int TimeoutMs { get; init; } = 15000;
     public int MaxRounds { get; init; } = 200;
     public string? Note { get; init; }
@@ -149,9 +161,21 @@ public sealed class ScriptedYamlPolicy : IPlaytestPolicy
             ConfirmYes = step.ConfirmYes,
             ShopAction = step.ShopAction,
             ItemIndex = step.ItemIndex,
+            TargetSlot = step.TargetSlot,
             Condition = step.Condition,
+            Assertions = step.Assertions.Count > 0 ? new List<string>(step.Assertions) : null,
             FrameName = step.Name,
             AllowBlackFrame = step.AllowBlackFrame,
+            HoldUpdates = step.HoldUpdates,
+            SettleFrames = step.SettleFrames,
+            TolerancePercent = step.TolerancePercent,
+            RequireGolden = step.RequireGolden,
+            SegmentName = step.SegmentName,
+            CheckpointName = step.CheckpointName,
+            CheckpointDir = step.CheckpointDir,
+            Slot = step.Slot,
+            SaveNamespace = step.SaveNamespace,
+            ObjectId = step.ObjectId,
             TimeoutMs = step.TimeoutMs,
             MaxRounds = step.MaxRounds,
             Note = step.ExpectedGoal

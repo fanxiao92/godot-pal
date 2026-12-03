@@ -571,6 +571,21 @@ public sealed class ProbeSnapshot
         if (string.IsNullOrWhiteSpace(expression))
             throw new ArgumentException("Probe condition expression cannot be empty.", nameof(expression));
 
+        // Support '||' (lower precedence than '&&') and '&&' compound expressions.
+        if (expression.Contains("||", StringComparison.Ordinal))
+        {
+            var orParts = expression.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var orDiags = new List<string>();
+            bool any = false;
+            foreach (var part in orParts)
+            {
+                if (Evaluate(part, out var d)) any = true;
+                orDiags.Add(d);
+            }
+            diagnostic = string.Join(" || ", orDiags);
+            return any;
+        }
+
         // Support '&&' compound expressions.
         if (expression.Contains("&&", StringComparison.Ordinal))
         {

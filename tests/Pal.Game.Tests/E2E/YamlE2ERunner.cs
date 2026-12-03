@@ -193,6 +193,38 @@ public static class YamlE2ERunner
                 await AwaitFrame();
             }
 
+            if (doc.UsePolicyDriver)
+            {
+                var driver = new GameplayDriver(
+                    main,
+                    runner,
+                    () => updates,
+                    () => endingSignals,
+                    AssertHealthy,
+                    AwaitFrame,
+                    TapKey,
+                    SendKey,
+                    artifactsDir,
+                    goldenDir,
+                    updateGolden,
+                    commitSha,
+                    defaultTolerancePercent: doc.TolerancePercent,
+                    defaultRequireGolden: doc.RequireGolden,
+                    defaultSaveNamespace: session.SaveNamespace,
+                    defaultCheckpointDir: doc.CheckpointDir,
+                    scenarioResult: result,
+                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
+                var policy = new ScriptedYamlPolicy(doc.Name, session.Steps);
+                await driver.RunPolicyAsync(
+                    policy,
+                    doc.Name,
+                    session.Name,
+                    doc.Description,
+                    deadline,
+                    maxSteps: Math.Max(1, session.Steps.Count + 4));
+                return;
+            }
+
             var recentActions = new Queue<string>();
             void RecordAction(string desc)
             {
@@ -544,6 +576,7 @@ public static class YamlE2ERunner
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                             new UTF8Encoding(false));
                         string probeRelPath = Path.GetRelativePath(artifactsDir, probeFullPath).Replace('\\', '/');
+                        var l2Issues = snap.ValidateUiVisibilityInvariants().ToList();
                         DiagnosticBundleWriter.AppendCheckpoint(
                             artifactsDir,
                             doc.Name,
@@ -559,10 +592,15 @@ public static class YamlE2ERunner
                                 ProbePath = probeRelPath,
                                 ExpectedGoal = step.ExpectedGoal ?? doc.Description,
                                 PixelMetrics = cmp.PixelMetrics,
-                                L2VisibilityInvariants = snap.ValidateUiVisibilityInvariants().ToList(),
+                                L2VisibilityInvariants = l2Issues,
                                 RecentActions = recentActions.ToList(),
                                 Probe = snap
                             });
+                        if (l2Issues.Count > 0)
+                        {
+                            result.ProbePassed = false;
+                            throw new InvalidOperationException($"L2 UI visibility invariant failed at '{frameName}': {string.Join("; ", l2Issues)}");
+                        }
                         break;
                     }
                     case "set_wave":

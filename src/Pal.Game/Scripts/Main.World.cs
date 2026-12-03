@@ -129,6 +129,8 @@ public partial class Main
     private void InitializeWorld(GameSceneConfiguration selected)
     {
         var manifest = NativeWorldManifest.Load(selected.WorldManifest!);
+        InitializeWorldCampaign(selected, manifest.Events);
+        manifest.ApplyObjectTablePromotions(worldCampaign?.ObjectTable);
         var baseline = manifest.Manifest.NewGameBaseline;
         var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign);
         var world = newGame.World;
@@ -166,7 +168,6 @@ public partial class Main
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
             var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
-            InitializeWorldCampaign(selected);
             if (worldCampaign is not null)
                 (worldEquipMenu, worldEquipmentObjects) = worldCampaign.BuildEquipMenuContext(manifest.Events);
             else

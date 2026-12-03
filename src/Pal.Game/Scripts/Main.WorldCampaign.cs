@@ -115,7 +115,7 @@ public partial class Main
     /// <summary>Located failure reason if the latest 0x004E lost-reload could not restore.</summary>
     public string? WorldLostReloadFailure { get; private set; }
 
-    private void InitializeWorldCampaign(GameSceneConfiguration selected)
+    private void InitializeWorldCampaign(GameSceneConfiguration selected, TriggerEventCollection? events = null)
     {
         worldCampaign = selected.CampaignData is not null
             ? NativeCampaignData.Load(
@@ -125,7 +125,8 @@ public partial class Main
                 selected.BattleFighterSprites,
                 selected.BattleFireSprites,
                 selected.BattleEffectSprites,
-                selected.ItemBitmaps)
+                selected.ItemBitmaps,
+                events)
             : null;
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
