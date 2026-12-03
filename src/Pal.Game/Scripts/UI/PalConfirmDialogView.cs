@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using Godot;
+using Pal.Core.Menu;
 using Pal.Game.Resources;
 
 namespace Pal.Game.UI;
@@ -10,10 +11,6 @@ namespace Pal.Game.UI;
 /// input and state remain owned by Main / TriggerScriptSession.</summary>
 public sealed partial class PalConfirmDialogView : Node2D
 {
-    private static readonly Color FallbackBackground = new(0.08f, 0.08f, 0.16f, 0.94f);
-    private static readonly Color FallbackBorder = new(0.95f, 0.95f, 0.92f, 1f);
-    private static readonly Color FallbackHighlight = new(1.0f, 0.85f, 0.2f, 1f);
-
     private bool isActive;
     private PalDialogueFont? font;
     private Color[]? palette;
@@ -51,7 +48,7 @@ public sealed partial class PalConfirmDialogView : Node2D
         NoLabel = noLabel;
         YesLabel = yesLabel;
 
-        if (this.font is not null && this.palette is not null)
+        if (this.font is not null)
             PalMenuView.ValidateTexts(this.font, [noLabel, yesLabel]);
 
         isActive = true;
@@ -71,25 +68,42 @@ public sealed partial class PalConfirmDialogView : Node2D
     {
         if (!isActive || !Visible) return;
 
-        Color bg = palette is not null ? palette[0] : FallbackBackground;
-        Color border = palette is not null ? palette[0x4F] : FallbackBorder;
-        Color highlight = palette is not null ? palette[5] : FallbackHighlight;
+        MenuWindowColors colors = ResolveWindowColors(palette);
+        UiRect confirm = MenuWindowTheme.ConfirmPanel;
+        var box = new Rect2(confirm.X, confirm.Y, confirm.Width, confirm.Height);
 
         // uigame.c PAL_ConfirmMenu: centered two-row No/Yes box in 320x200 virtual space
-        DrawRect(new Rect2(112, 96, 96, 40), bg, filled: true);
-        DrawRect(new Rect2(112, 96, 96, 40), border, filled: false, width: 1);
+        DrawRect(box, ToColor(colors.PanelBackground), filled: true);
+        DrawRect(box, ToColor(colors.Border), filled: false, width: 1);
 
         int selectedRow = SelectionIsYes ? 1 : 0;
-        DrawRect(new Rect2(116, 106 + selectedRow * 18, 6, 6), highlight);
+        int selectedRowY = confirm.Y + 5 + selectedRow * MenuWindowTheme.RowHeight;
+        DrawRect(new Rect2(confirm.X + 3, selectedRowY - 1, confirm.Width - 6, 16), ToColor(colors.SelectedRowFill), filled: true);
+        DrawRect(new Rect2(confirm.X + 5, selectedRowY + 5, 6, 6), ToColor(colors.SelectedCursor), filled: true);
 
-        if (font is not null && palette is not null)
+        if (font is not null)
         {
-            DrawBitmapText(NoLabel, 126, 100, SelectionIsYes ? 0x4F : 5);
-            DrawBitmapText(YesLabel, 126, 118, SelectionIsYes ? 5 : 0x4F);
+            Color normalText = ToColor(colors.NormalText);
+            Color selectedText = ToColor(colors.SelectedText);
+            Color shadow = ToColor(colors.TextShadow);
+            DrawBitmapText(NoLabel, confirm.X + 14, confirm.Y + 5, SelectionIsYes ? normalText : selectedText, shadow);
+            DrawBitmapText(YesLabel, confirm.X + 14, confirm.Y + 23, SelectionIsYes ? selectedText : normalText, shadow);
         }
     }
 
-    private void DrawBitmapText(string text, int x, int y, int colorIndex)
+    internal static MenuWindowColors ResolveWindowColors(Color[]? palette)
+    {
+        if (palette is not { Length: 256 })
+            return MenuWindowTheme.Resolve([]);
+        Span<UiRgba> rgba = stackalloc UiRgba[256];
+        for (int i = 0; i < 256; i++)
+            rgba[i] = new UiRgba(palette[i].R, palette[i].G, palette[i].B, palette[i].A);
+        return MenuWindowTheme.Resolve(rgba);
+    }
+
+    internal static Color ToColor(UiRgba rgba) => new(rgba.R, rgba.G, rgba.B, rgba.A);
+
+    private void DrawBitmapText(string text, int x, int y, Color textColor, Color shadowColor)
     {
         foreach (Rune rune in text.EnumerateRunes())
         {
@@ -98,10 +112,10 @@ public sealed partial class PalConfirmDialogView : Node2D
             for (int column = 0; column < glyph.Width; column++)
             {
                 if (!glyph.IsSet(column, row)) continue;
-                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), palette![0]);
-                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), palette[0]);
-                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), palette[0]);
-                DrawRect(new Rect2(x + column, y + row, 1, 1), palette[colorIndex]);
+                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column, y + row, 1, 1), textColor);
             }
             x += glyph.Width;
         }
