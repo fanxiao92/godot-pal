@@ -32,6 +32,8 @@ phases:
       - res://Assets/T3Real/FireEffects
       - --battle-effect-sprites
       - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --item-bitmaps
       - res://Assets/T3Real/ItemBitmaps
       - --title-menu
@@ -274,6 +276,8 @@ phases:
       - res://Assets/T3Real/FireEffects
       - --battle-effect-sprites
       - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --item-bitmaps
       - res://Assets/T3Real/ItemBitmaps
       - --title-menu
@@ -447,6 +451,8 @@ phases:
       - res://Assets/T3Real/FireEffects
       - --battle-effect-sprites
       - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --item-bitmaps
       - res://Assets/T3Real/ItemBitmaps
       - --title-menu

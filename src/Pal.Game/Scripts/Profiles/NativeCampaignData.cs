@@ -198,7 +198,8 @@ public sealed class NativeCampaignData
             fireSpritesDirectory,
             effectSpritesDirectory,
             itemBitmapsDirectory,
-            events);
+            events,
+            uiSpritesDirectory);
     }
 
     public static NativeCampaignData FromResource(
@@ -210,7 +211,8 @@ public sealed class NativeCampaignData
         string? fireSpritesDirectory = null,
         string? effectSpritesDirectory = null,
         string? itemBitmapsDirectory = null,
-        TriggerEventCollection? events = null)
+        TriggerEventCollection? events = null,
+        string? uiSpritesDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Roles is null || data.Roles.Count == 0)

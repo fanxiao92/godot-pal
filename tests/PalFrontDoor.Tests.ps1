@@ -57,7 +57,14 @@ function Invoke-PowerShellScript {
 
 function Invoke-Pal {
     param([string[]]$Arguments)
-    return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
+    $prevNoEnv = $env:PAL_NO_ENV_LOCAL
+    try {
+        $env:PAL_NO_ENV_LOCAL = '1'
+        return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
+    } finally {
+        if ($null -eq $prevNoEnv) { Remove-Item Env:PAL_NO_ENV_LOCAL -ErrorAction SilentlyContinue }
+        else { $env:PAL_NO_ENV_LOCAL = $prevNoEnv }
+    }
 }
 
 $completed = $false

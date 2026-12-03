@@ -19,6 +19,7 @@ Import-Module (Join-Path $script:RepoRoot 'scripts/pal/ArchAndAssets.psm1') -For
 
 function Import-PalLocalEnv {
     param([Parameter(Mandatory)][string]$Root)
+    if ($env:PAL_NO_ENV_LOCAL -eq '1') { return }
     $allowed = @('PAL_RAW_DATA_DIR', 'PAL_REFERENCE_RUNNER_DIR', 'PAL_CACHE_DIR')
     $candidates = [Collections.Generic.List[string]]::new()
     $candidates.Add((Join-Path $Root '.env.local'))
