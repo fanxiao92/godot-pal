@@ -157,6 +157,116 @@ public class WorldCampaignHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task World_battle_binds_active_battlefield_fbp_background_and_updates_when_battlefield_changes()
+    {
+        // L0001: setBattlefield(24) -> L0002: startBattle(team=1, flee=L0004)
+        // L0004: setBattlefield(7)  -> L0005: startBattle(team=1, flee=null)
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setBattlefield","battlefieldId":24,"next":"L0002","source":{"index":1,"opcode":74,"operands":[24,0,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":false,"fleeTarget":"L0004","next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,4]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"setBattlefield","battlefieldId":7,"next":"L0005","source":{"index":4,"opcode":74,"operands":[7,0,0]}},
+              {"label":"L0005","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0006","source":{"index":5,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        byte[] fbp24 = Enumerable.Range(0, PalFbpImage.ExpectedByteLength).Select(i => (byte)((i % 251) + 1)).ToArray();
+        byte[] fbp7 = Enumerable.Range(0, PalFbpImage.ExpectedByteLength).Select(i => (byte)(((i * 7) % 250) + 5)).ToArray();
+        var battlefieldFbps = new Dictionary<int, byte[]> { [24] = fbp24, [7] = fbp7 };
+
+        using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson, battlefieldFbps: battlefieldFbps);
+        string saveRoot = "user://m12-8a-battle-fbp-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--cutscene-manifest", fixture.CutsceneManifestUri!,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+
+            AssertThat(host.Main.Dynamic!.World.Battlefield).IsEqual(24);
+            byte[] firstBg = host.Main.WorldBattleView!.PersistentBackgroundIndices.ToArray();
+            AssertThat(firstBg.Length).IsEqual(PalFbpImage.ExpectedByteLength);
+            AssertThat(firstBg.SequenceEqual(fbp24)).IsTrue();
+
+            // Flee first battle -> script jumps to L0004 (setBattlefield 7) and starts second battle
+            host.Tap(Key.Q);
+            await host.Wait(() => host.Main.Dynamic!.World.Battlefield == 7
+                && host.Main.WorldBattleActive
+                && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu, maxFrames: 600);
+
+            byte[] secondBg = host.Main.WorldBattleView!.PersistentBackgroundIndices.ToArray();
+            AssertThat(secondBg.Length).IsEqual(PalFbpImage.ExpectedByteLength);
+            AssertThat(secondBg.SequenceEqual(fbp7)).IsTrue();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase]
+    public void NativeCampaignData_BuildBattleVisualProfile_binds_fbp_background_and_rejects_malformed_fbp()
+    {
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 0, commandsJson: commandsJson);
+        var campaign = Pal.Game.Profiles.NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
+        var palette = Enumerable.Range(0, 256).Select(i => new Color(i / 255f, 0.2f, 0.4f, 1f)).ToArray();
+
+        // Fallback when battleBackground is omitted
+        var fallbackVisual = campaign.BuildBattleVisualProfile([0], 1, palette);
+        var fallbackBg = fallbackVisual.Teams[1].Background;
+        AssertThat(fallbackBg.Width).IsEqual(PalFbpImage.ExpectedWidth);
+        AssertThat(fallbackBg.Height).IsEqual(PalFbpImage.ExpectedHeight);
+        AssertThat(fallbackBg.PaletteIndices.Length).IsEqual(PalFbpImage.ExpectedByteLength);
+        AssertThat(fallbackBg.PaletteIndices.All(b => b == 0)).IsTrue();
+        AssertThat(fallbackBg.Alpha.All(a => a == 255)).IsTrue();
+
+        // Real FBP background binding with defensive copy
+        byte[] sourceIndices = Enumerable.Range(0, PalFbpImage.ExpectedByteLength).Select(i => (byte)((i % 251) + 1)).ToArray();
+        var fbp = new PalFbpImage
+        {
+            FbpId = 24,
+            Width = PalFbpImage.ExpectedWidth,
+            Height = PalFbpImage.ExpectedHeight,
+            Indices = sourceIndices,
+        };
+        var boundVisual = campaign.BuildBattleVisualProfile([0], 1, palette, fbp);
+        var boundBg = boundVisual.Teams[1].Background;
+        AssertThat(boundBg.SourceIdentity).IsEqual("fbp:24");
+        AssertThat(boundBg.PaletteIndices.SequenceEqual(sourceIndices)).IsTrue();
+        AssertThat(boundBg.Alpha.All(a => a == 255)).IsTrue();
+
+        byte originalFirst = sourceIndices[0];
+        sourceIndices[0] = (byte)(originalFirst ^ 0xFF);
+        AssertThat(boundBg.PaletteIndices[0]).IsEqual(originalFirst);
+
+        // Malformed FBP rejected
+        var malformedFbp = new PalFbpImage
+        {
+            FbpId = 24,
+            Width = PalFbpImage.ExpectedWidth,
+            Height = PalFbpImage.ExpectedHeight,
+            Indices = new byte[128],
+        };
+        AssertThrown(() => campaign.BuildBattleVisualProfile([0], 1, palette, malformedFbp))
+            .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task World_shop_buy_sell_and_cancel_updates_cash_inventory_and_resumes_script()
     {
         // L0001: addCash 300 (0x001E)
@@ -334,8 +444,9 @@ public class WorldCampaignHostTests
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldCampaign-" + Guid.NewGuid().ToString("N");
         public string ManifestUri => RootUri + "/WorldManifest.tres";
         public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string? CutsceneManifestUri { get; }
 
-        public SyntheticWorldCampaignFixture(int obj1Trigger, string commandsJson)
+        public SyntheticWorldCampaignFixture(int obj1Trigger, string commandsJson, IReadOnlyDictionary<int, byte[]>? battlefieldFbps = null)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -456,6 +567,32 @@ public class WorldCampaignHostTests
             campaign.WordsZhHans[202] = "还魂香";
             campaign.WordsZhHans[203] = "天仙玉露";
             Save(campaign, "PalCampaignData.tres");
+
+            if (battlefieldFbps is { Count: > 0 })
+            {
+                var cutsceneManifest = new PalCutsceneManifest
+                {
+                    FormatVersion = 1,
+                    BundleSha256 = FakeSha,
+                };
+                foreach (var (fbpId, indices) in battlefieldFbps)
+                {
+                    string rel = $"Cutscenes/Fbp/fbp_{fbpId:D4}.res";
+                    Save(new PalFbpImage
+                    {
+                        FbpId = fbpId,
+                        Width = PalFbpImage.ExpectedWidth,
+                        Height = PalFbpImage.ExpectedHeight,
+                        Indices = indices.ToArray(),
+                        SourceArchive = "fbp.mkf",
+                        SourceSha256 = FakeSha,
+                        IndicesSha256 = FakeSha,
+                    }, rel);
+                    cutsceneManifest.FbpImageUris[fbpId] = RootUri + "/" + rel;
+                }
+                Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+                CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.tres";
+            }
         }
 
         private PalMap SaveMap(int mapId)

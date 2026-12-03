@@ -704,12 +704,14 @@ public sealed class NativeCampaignData
     }
 
     /// <summary>Builds a CheckedBattleVisualProfile for the current active party (1..3 roles) and
-    /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites when configured, or clean 1x1
-    /// fallback frames when sprite directories are omitted in synthetic tests.</summary>
+    /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites and an optional battlefield FBP
+    /// background (<c>fbp.mkf</c> chunk <c>wNumBattleField</c>, battle.c PAL_LoadBattleBackground),
+    /// or clean fallback frames/placeholder background when omitted in synthetic tests.</summary>
     public CheckedBattleVisualProfile BuildBattleVisualProfile(
         IReadOnlyList<int> partyRoleIds,
         int enemyTeamId,
-        IReadOnlyList<Color> palette)
+        IReadOnlyList<Color> palette,
+        PalFbpImage? battleBackground = null)
     {
         if (partyRoleIds.Count is < 1 or > 3)
             throw new InvalidDataException($"Battle visual profile requires 1..3 party roles, got {partyRoleIds.Count}.");
@@ -778,12 +780,35 @@ public sealed class NativeCampaignData
                 actWait);
         }
 
+        byte[] bgIndices;
+        string bgSourceIdentity;
+        if (battleBackground is not null)
+        {
+            if (battleBackground.Width != PalFbpImage.ExpectedWidth
+                || battleBackground.Height != PalFbpImage.ExpectedHeight
+                || battleBackground.Indices is null
+                || battleBackground.Indices.Length != PalFbpImage.ExpectedByteLength)
+            {
+                throw new InvalidDataException(
+                    $"Battle background FBP {battleBackground.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
+            }
+
+            bgIndices = battleBackground.Indices.ToArray();
+            bgSourceIdentity = $"fbp:{battleBackground.FbpId}";
+        }
+        else
+        {
+            bgIndices = new byte[PalFbpImage.ExpectedByteLength];
+            bgSourceIdentity = string.Empty;
+        }
+
         var bg = new PalDialogueIndexedImage
         {
-            Width = 320,
-            Height = 200,
-            PaletteIndices = new byte[320 * 200],
-            Alpha = Enumerable.Repeat((byte)255, 320 * 200).ToArray(),
+            SourceIdentity = bgSourceIdentity,
+            Width = PalFbpImage.ExpectedWidth,
+            Height = PalFbpImage.ExpectedHeight,
+            PaletteIndices = bgIndices,
+            Alpha = Enumerable.Repeat((byte)255, PalFbpImage.ExpectedByteLength).ToArray(),
         };
 
         var team = new CheckedBattleVisualTeam(enemyTeamId, visualSlots, bg);

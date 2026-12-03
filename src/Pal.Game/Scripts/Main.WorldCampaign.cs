@@ -496,7 +496,8 @@ public partial class Main
 
             var world = dynamicSession.World;
             var palette = worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
-            var visual = worldCampaign.BuildBattleVisualProfile(world.PartyRoles, pending.EnemyTeamId, palette);
+            var battleBackground = worldCutsceneManifest?.LoadFbpImage(world.Battlefield);
+            var visual = worldCampaign.BuildBattleVisualProfile(world.PartyRoles, pending.EnemyTeamId, palette, battleBackground);
             var team = visual.Teams[pending.EnemyTeamId];
             var maxHps = world.PartyRoles.Select(roleId => roleLiveState!.Roles[roleId].MaxHp).ToArray();
 
