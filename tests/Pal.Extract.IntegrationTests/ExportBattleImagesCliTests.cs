@@ -809,7 +809,7 @@ public sealed class ExportBattleImagesCliTests : IDisposable
     {
         var result = await CliProcess.Run(directory, "--help");
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("export-battle-images --input <directory> --archive <abc|ball|effect|f|fbp|fire> --output <new-or-empty-directory>", result.Stdout);
+        Assert.Contains("export-battle-images --input <directory> --archive <abc|ball|effect|f|fbp|fire|ui> --output <new-or-empty-directory>", result.Stdout);
     }
 
     private Task<(int ExitCode, string Stdout, string Stderr)> Export(string? destination = null, string? source = null) =>

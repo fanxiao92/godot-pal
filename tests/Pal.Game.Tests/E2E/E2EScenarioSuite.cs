@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using GdUnit4;
@@ -16,7 +18,9 @@ namespace Pal.Game.Tests.E2E;
 [TestCategory("E2E"), TestCategory("RealAssets")]
 public class E2EScenarioSuite
 {
-    [TestCase(Timeout = 240000)]
+    public const int ScenarioCaseTimeoutMs = 900000;
+
+    [TestCase(Timeout = ScenarioCaseTimeoutMs)]
     public async Task Run_configured_yaml_scenario()
     {
         string scenarioPath = OS.GetEnvironment("PAL_E2E_SCENARIO_PATH");
@@ -257,5 +261,302 @@ public class E2EHarnessSmokeTests
         var battleDoc = YamlScenarioDocument.Parse(File.ReadAllText(m9bBattleYaml, Encoding.UTF8));
         AssertThat(battleDoc.Name).IsEqual("m9b-battle-spell-vfx");
         AssertThat(battleDoc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
+    }
+
+    [TestCase]
+    public void M12_L2_world_campaign_and_ui_visibility_probes_and_invariants_work_headless()
+    {
+        var consistent = new ProbeSnapshot
+        {
+            TitleActive = true,
+            TitlePhase = "MainMenu",
+            TitleVideoPlaying = false,
+            TitleOverlayVisible = true,
+            UiTitleOverlayVisible = true,
+            WorldBattleActive = true,
+            WorldBattleMode = "AttackMenu",
+            WorldBattleEnemyCount = 2,
+            WorldBattleEnemyHpTotal = 120,
+            WorldBattlePlayerHpTotal = 200,
+            WorldBattleAutoBattle = false,
+            WorldBattleCompletedCount = 1,
+            WorldBattleLastOutcome = "Won",
+            WorldConfirmActive = true,
+            WorldConfirmSelectionIsYes = true,
+            ShopActive = true,
+            ShopMode = "BuyList",
+            ShopSelectedBuyItem = 1,
+            PartyCount = 2,
+            PartyLeaderRoleId = 0,
+            PartyLeaderHp = 180,
+            PartyLeaderMaxHp = 200,
+            PartyLeaderMp = 50,
+            PartyLeaderLevel = 3,
+            PartyCash = 500,
+            PartyInventorySlots = 4,
+            UiMenuViewVisible = false,
+            UiConfirmDialogShown = true,
+            UiBattleViewVisible = true,
+            UiShopViewVisible = true,
+            CompositorActive = true,
+            CompositorFinalDisplayVisible = true,
+            CompositorLutNonBlackCount = 240,
+        };
+        AssertThat(consistent.Evaluate("worldBattle.active == true && worldBattle.enemyCount == 2 && worldBattle.completedCount == 1 && worldBattle.lastOutcome == Won", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("worldConfirm.active == true && worldConfirm.selectionIsYes == true && shop.active == true && shop.mode == BuyList", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("party.count == 2 && party.leaderRoleId == 0 && party.cash == 500 && party.inventorySlots == 4", out _)).IsTrue();
+        AssertThat(consistent.Evaluate("ui.titleOverlayVisible == true && ui.confirmDialogShown == true && ui.battleViewVisible == true && compositor.finalDisplayVisible == true && compositor.lutNonBlackCount == 240", out _)).IsTrue();
+        AssertThat(consistent.ValidateUiVisibilityInvariants().Count).IsEqual(0);
+
+        // Model/UI drift must be caught by L2 visibility invariant validator
+        var drifted = new ProbeSnapshot
+        {
+            TitleActive = true,
+            TitlePhase = "NewGameIntro",
+            TitleVideoPlaying = true,
+            UiTitleOverlayVisible = true, // BUG: title menu stuck visible during 3.ogv!
+            WorldConfirmActive = true,
+            UiConfirmDialogShown = false, // BUG: confirm dialog hidden!
+            CompositorActive = true,
+            CompositorFinalDisplayVisible = false,
+        };
+        var issues = drifted.ValidateUiVisibilityInvariants();
+        AssertThat(issues.Count).IsEqual(3);
+    }
+
+    [TestCase]
+    public void M12_L3_zoned_pixel_inspector_and_diagnostic_bundle_enforce_fail_closed_contract()
+    {
+        // 1. Pure black frame -> fail-closed unless allowBlackFrame: true
+        var black = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        black.Fill(new Color(0f, 0f, 0f, 1f));
+        var blackRes = L3PixelInspector.Inspect(black, "pure-black", allowBlackFrame: false);
+        AssertThat(blackRes.Passed).IsFalse();
+        AssertThat(blackRes.FailureReason!.Contains("allowBlackFrame")).IsTrue();
+
+        // Explicit allowBlackFrame: true exempts intentional black transition frames
+        var blackExempt = L3PixelInspector.Inspect(black, "transition-black", allowBlackFrame: true);
+        AssertThat(blackExempt.Passed).IsTrue();
+        AssertThat(blackExempt.BlackFrameExempted).IsTrue();
+
+        // 2. Main viewport black + center UI overlay residue (#366 regression pattern) -> fail-closed!
+        var residue = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        residue.Fill(new Color(0f, 0f, 0f, 1f));
+        for (int y = 120; y < 162; y++)
+        for (int x = 108; x < 212; x++)
+        {
+            float c = ((x + y) % 5) / 5f + 0.15f;
+            residue.SetPixel(x, y, new Color(c, c * 0.8f, 0.2f, 1f));
+        }
+        var residueRes = L3PixelInspector.Inspect(residue, "black-plus-ui", allowBlackFrame: false);
+        AssertThat(residueRes.Passed).IsFalse();
+        AssertThat(residueRes.FailureReason!.Contains("UI overlay residue")).IsTrue();
+        AssertThat(residueRes.MainViewportPerimeterRatio < 0.01).IsTrue();
+        AssertThat(residueRes.CenterUiZoneRatio >= 0.03).IsTrue();
+
+        // 3. Single solid non-black color -> fail-closed (insufficient color diversity)
+        var solid = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        solid.Fill(new Color(0.2f, 0.4f, 0.6f, 1f));
+        var solidRes = L3PixelInspector.Inspect(solid, "solid-blue", allowBlackFrame: false);
+        AssertThat(solidRes.Passed).IsFalse();
+        AssertThat(solidRes.DistinctColorBuckets).IsEqual(1);
+
+        // 4. Normal multi-color scene -> passes and writes valid Diagnostic Bundle manifest
+        var scene = Image.CreateEmpty(320, 200, false, Image.Format.Rgba8);
+        for (int y = 0; y < 200; y++)
+        for (int x = 0; x < 320; x++)
+            scene.SetPixel(x, y, new Color((x % 64) / 64f, (y % 64) / 64f, ((x + y) % 32) / 32f, 1f));
+        var sceneRes = L3PixelInspector.Inspect(scene, "normal-scene", allowBlackFrame: false);
+        AssertThat(sceneRes.Passed).IsTrue();
+        AssertThat(sceneRes.DistinctColorBuckets >= 16).IsTrue();
+
+        string tmp = Path.Combine(Path.GetTempPath(), "pal-m12-l3-bundle-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string manifestPath = DiagnosticBundleWriter.AppendCheckpoint(
+                tmp,
+                "c1-s0",
+                "abc1234",
+                new DiagnosticCheckpointEntry
+                {
+                    CheckpointId = "c1-s0/01-inn",
+                    Scenario = "c1-s0",
+                    SegmentName = "S0",
+                    FrameName = "01-inn",
+                    TimestampUtc = DateTime.UtcNow.ToString("O"),
+                    ScreenshotPath = "screenshots/c1-s0/01-inn.png",
+                    ProbePath = "probes/c1-s0/01-inn.json",
+                    ExpectedGoal = "Inn room awake",
+                    PixelMetrics = sceneRes,
+                    RecentActions = ["key_tap:Enter", "advance_dialogue"]
+                });
+            AssertThat(File.Exists(manifestPath)).IsTrue();
+            var read = DiagnosticBundleWriter.ReadManifest(tmp);
+            AssertThat(read.SchemaVersion).IsEqual(1);
+            AssertThat(read.Checkpoints.Count).IsEqual(1);
+            AssertThat(read.Checkpoints[0].SegmentName).IsEqual("S0");
+            AssertThat(read.Checkpoints[0].PixelMetrics!.Passed).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        }
+    }
+
+    [TestCase]
+    public async Task M12_3_observation_policy_action_contract_replay_trace_and_segment_checkpoints_work_headless()
+    {
+        var steps = new List<YamlScenarioStep>
+        {
+            new() { Action = "key_tap", Key = "Enter", Repeat = 1 },
+            new() { Action = "world_confirm", ConfirmYes = true },
+            new() { Action = "capture", Name = "01-check", AllowBlackFrame = false }
+        };
+        IPlaytestPolicy yamlPolicy = new ScriptedYamlPolicy("c1-s0", steps);
+        var obs = new PlaytestObservation { Scenario = "c1-s0", SegmentName = "S0", SubGoal = "Enter inn" };
+        var a1 = await yamlPolicy.DecideNextAsync(obs);
+        var a2 = await yamlPolicy.DecideNextAsync(obs);
+        var a3 = await yamlPolicy.DecideNextAsync(obs);
+        var a4 = await yamlPolicy.DecideNextAsync(obs);
+        AssertThat(a1!.Kind).IsEqual("key_tap");
+        AssertThat(a2!.Kind).IsEqual("world_confirm");
+        AssertThat(a3!.Kind).IsEqual("capture");
+        AssertThat(a4).IsNull();
+
+        string tmp = Path.Combine(Path.GetTempPath(), "pal-m12-3-policy-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // ReplayTrace round-trip & offline ReplayTracePolicy
+            var trace = new ReplayTraceDocument
+            {
+                PolicyName = "test-ai",
+                Scenario = "c1-s0",
+                SegmentName = "S0",
+                RecordedAtUtc = DateTime.UtcNow.ToString("O"),
+                Entries =
+                [
+                    new ReplayTraceEntry { StepIndex = 0, Action = a1 },
+                    new ReplayTraceEntry { StepIndex = 1, Action = a2 }
+                ]
+            };
+            string tracePath = Path.Combine(tmp, "trace.json");
+            trace.Save(tracePath);
+            var loaded = ReplayTraceDocument.Load(tracePath);
+            var replayPolicy = new ReplayTracePolicy(loaded);
+            AssertThat((await replayPolicy.DecideNextAsync(obs))!.Kind).IsEqual("key_tap");
+            AssertThat((await replayPolicy.DecideNextAsync(obs))!.Kind).IsEqual("world_confirm");
+            AssertThat(await replayPolicy.DecideNextAsync(obs)).IsNull();
+
+            // SegmentCheckpointStore export + SHA256 verification + fail-closed tamper/missing check
+            string chkDir = Path.Combine(tmp, "checkpoints");
+            byte[] payload = Encoding.UTF8.GetBytes("{\"schemaVersion\":2,\"sceneId\":2}");
+            var meta = SegmentCheckpointStore.ExportRawSaveBytes(chkDir, "S0", payload, new ProbeSnapshot { WorldSceneId = 2, PartyCount = 1 });
+            AssertThat(meta.SceneId).IsEqual(2);
+            var (verifiedMeta, verifiedBytes) = SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S0");
+            AssertThat(verifiedMeta.SaveSha256).IsEqual(meta.SaveSha256);
+            AssertThat(verifiedBytes.SequenceEqual(payload)).IsTrue();
+
+            // Missing predecessor must fail-closed
+            AssertThrown(() => SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S99"))
+                .IsInstanceOf<FileNotFoundException>();
+
+            // Tampered payload must fail-closed on SHA256 mismatch
+            File.WriteAllBytes(SegmentCheckpointStore.GetSavePath(chkDir, "S0"), Encoding.UTF8.GetBytes("{\"tampered\":true}"));
+            AssertThrown(() => SegmentCheckpointStore.LoadVerifiedCheckpoint(chkDir, "S0"))
+                .IsInstanceOf<InvalidDataException>();
+        }
+        finally
+        {
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+        }
+    }
+
+    [TestCase]
+    public async Task M12_4_external_policy_bridge_ndjson_protocol_and_offline_replay_work_headless()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
+        string demoScript = Path.Combine(repoRoot, "scripts", "pal", "Invoke-C1DemoPolicy.ps1");
+        AssertThat(File.Exists(demoScript)).IsTrue();
+
+        using var bridge = new ExternalPolicyBridge(
+            "c1-demo-ai",
+            "pwsh",
+            ["-NoProfile", "-NonInteractive", "-File", demoScript],
+            stepTimeoutMs: 15000);
+
+        var obs0 = new PlaytestObservation { StepIndex = 0, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Explore" };
+        var act0 = await bridge.DecideNextAsync(obs0);
+        AssertThat(act0).IsNotNull();
+        AssertThat(act0!.Kind).IsEqual("key_hold");
+        AssertThat(act0.Key).IsEqual("Right");
+
+        var obs1 = new PlaytestObservation { StepIndex = 1, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Capture" };
+        var act1 = await bridge.DecideNextAsync(obs1);
+        AssertThat(act1).IsNotNull();
+        AssertThat(act1!.Kind).IsEqual("capture");
+
+        var obs2 = new PlaytestObservation { StepIndex = 2, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Done" };
+        var act2 = await bridge.DecideNextAsync(obs2);
+        AssertThat(act2).IsNull(); // stop -> null
+
+        // Offline ReplayTrace reproduces the exact external policy sequence without starting any external process
+        var trace = new ReplayTraceDocument
+        {
+            PolicyName = bridge.Name,
+            Scenario = "c1-ai",
+            SegmentName = "S0-sub",
+            RecordedAtUtc = DateTime.UtcNow.ToString("O"),
+            Entries =
+            [
+                new ReplayTraceEntry { StepIndex = 0, Action = act0 },
+                new ReplayTraceEntry { StepIndex = 1, Action = act1 }
+            ]
+        };
+        var replay = new ReplayTracePolicy(trace);
+        AssertThat((await replay.DecideNextAsync(obs0))!.Kind).IsEqual("key_hold");
+        AssertThat((await replay.DecideNextAsync(obs1))!.Kind).IsEqual("capture");
+        AssertThat(await replay.DecideNextAsync(obs2)).IsNull();
+    }
+
+    [TestCase]
+    public void All_e2e_yaml_scenarios_respect_timeout_hierarchy_and_checkrange_bounds()
+    {
+        string testProjRoot = Path.GetFullPath(ProjectSettings.GlobalizePath("res://"));
+        string runSettingsPath = Path.Combine(testProjRoot, "e2e-gpu.runsettings");
+        AssertThat(File.Exists(runSettingsPath)).IsTrue();
+        string runSettingsXml = File.ReadAllText(runSettingsPath, Encoding.UTF8);
+        var match = System.Text.RegularExpressions.Regex.Match(runSettingsXml, @"<TestSessionTimeout>(\d+)</TestSessionTimeout>");
+        AssertThat(match.Success).IsTrue();
+        int sessionTimeoutMs = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs <= sessionTimeoutMs)
+            .OverrideFailureMessage($"E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}) must be <= e2e-gpu.runsettings TestSessionTimeout ({sessionTimeoutMs}).")
+            .IsTrue();
+
+        string scenariosDir = Path.Combine(testProjRoot, "E2E", "Scenarios");
+        string[] yamlFiles = Directory.GetFiles(scenariosDir, "*.yaml", SearchOption.TopDirectoryOnly);
+        AssertThat(yamlFiles.Length > 0).IsTrue();
+
+        foreach (string yamlFile in yamlFiles)
+        {
+            var doc = YamlScenarioDocument.Parse(File.ReadAllText(yamlFile, Encoding.UTF8));
+            int yamlTimeoutMs = Math.Max(10, doc.TimeoutSeconds) * 1000;
+            AssertThat(yamlTimeoutMs + 30_000 <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
+                .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' timeoutSeconds={doc.TimeoutSeconds}s (+30s margin) exceeds E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}ms).")
+                .IsTrue();
+
+            var allSteps = doc.Steps.Concat(doc.Phases.SelectMany(p => p.Steps));
+            foreach (var step in allSteps)
+            {
+                if (!string.IsNullOrWhiteSpace(step.Condition))
+                    ProbeSnapshot.ValidateExpressionSyntax(step.Condition);
+                foreach (string expr in step.Assertions)
+                    ProbeSnapshot.ValidateExpressionSyntax(expr);
+                if (!string.Equals(step.Action, "walk_to", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                AssertThat(step.TargetX >= 160 && step.TargetX < 1856)
+                    .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' has walk_to targetX={step.TargetX} outside StaticSceneRules default checkRange [160, 1856).")
+                    .IsTrue();
+            }
+        }
     }
 }

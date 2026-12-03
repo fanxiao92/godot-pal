@@ -82,6 +82,7 @@ public sealed class TriggerScriptSession
     // Metadata discovery for the host's selected interaction; does not start or preview a call.
     public IReadOnlyList<TriggerEventEntry> Entries => _events.Entries;
     public TriggerScriptPhase Phase { get; private set; }
+    public TriggerEventCollection Events => _events;
     public bool BlocksSceneUpdates => Phase is TriggerScriptPhase.WaitingForDisplay or TriggerScriptPhase.WaitingForBattle
         or TriggerScriptPhase.WaitingForLostReload or TriggerScriptPhase.WaitingForSceneWait
         or TriggerScriptPhase.WaitingForMovement or TriggerScriptPhase.WaitingForTransition
@@ -1400,7 +1401,7 @@ public sealed class TriggerScriptSession
                         lifecycle.BindCommandContext(
                             InventoryLiveState,
                             runTriggerScript: (addr, callerId) => RunNestedBattleScript(addr, callerId, activeCombat),
-                            writeObjectScriptSlot: _world is null ? null : (objId, slotIdx, nextAddr) => _world.SetObjectScript(objId, slotIdx, nextAddr),
+                            writeObjectScriptSlot: _world is null ? null : (objId, slotIdx, nextAddr) => _world.SetObjectScript(objId, nextAddr, slotIdx),
                             objectScriptOverrides: _world?.ObjectScripts,
                             roleLiveState: _roleLiveState);
                     }
@@ -1446,13 +1447,23 @@ public sealed class TriggerScriptSession
                     // script.c 0x0005: when PAL_DialogIsPlayingRNG(), restore RNG backup frame instead of redrawing map
                     // so subsequent 0x0037 playRng overlays on the preserved still frame.
                     bool restoreRngBackup = Context.PlayingRng;
+                    ScreenTransitionSpec? fadeInSpec = null;
                     if (restoreRngBackup)
                     {
                         _world.CutsceneCanvas.Restore();
                         _world.RequestScreenRestore();
                     }
+                    else if (_world.NeedToFadeIn)
+                    {
+                        // script.c 0x0005 -> PAL_MakeScene (scene.c:503-508):
+                        // redraw draws the scene and fades the palette back in when NeedToFadeIn is armed.
+                        _world.NeedToFadeIn = false;
+                        fadeInSpec = ScreenTransitionSpec.FadeIn(1, _world.PaletteId, _world.NightPalette);
+                    }
                     PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "redraw",
-                        (command.Frames == 0 ? 1 : command.Frames) * 60, RestoreRngBackup: restoreRngBackup);
+                        (command.Frames == 0 ? 1 : command.Frames) * 60,
+                        ScreenTransition: fadeInSpec,
+                        RestoreRngBackup: restoreRngBackup);
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForTransition;
                     return;

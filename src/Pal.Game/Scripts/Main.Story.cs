@@ -53,6 +53,7 @@ public partial class Main
     /// <summary>The formal chain's controlled storage adapter (tests read slots back through
     /// this exact production instance; no second save chain exists anywhere).</summary>
     public PlayerSaveStorage? SaveStorage => storySaveStorage;
+    public PalStoryBattleView? StoryBattleView => storyView;
     public Func<PalStoryBattleView> StoryBattleViewFactory { get; set; } = () => new PalStoryBattleView();
     private TriggerBattleRequest? storyRequest;
     private bool battleConfirm;

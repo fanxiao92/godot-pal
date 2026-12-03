@@ -87,6 +87,10 @@ public partial class Main
     public ActiveSceneScope? ActiveScene => worldActiveScene;
     /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
     public PalOffscreenCompositor? WorldCompositor => worldCompositor;
+    /// <summary>Shared live wallet in --world-manifest mode.</summary>
+    public CashLiveState? WorldCash => worldCash;
+    /// <summary>Shared live inventory in --world-manifest mode.</summary>
+    public InventoryLiveState? WorldInventory => worldInventory;
     /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
     public ScreenTransitionSession? ActiveWorldTransition =>
         worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
@@ -125,6 +129,8 @@ public partial class Main
     private void InitializeWorld(GameSceneConfiguration selected)
     {
         var manifest = NativeWorldManifest.Load(selected.WorldManifest!);
+        InitializeWorldCampaign(selected, manifest.Events);
+        manifest.ApplyObjectTablePromotions(worldCampaign?.ObjectTable);
         var baseline = manifest.Manifest.NewGameBaseline;
         var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign);
         var world = newGame.World;
@@ -162,7 +168,6 @@ public partial class Main
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
             var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
-            InitializeWorldCampaign(selected);
             if (worldCampaign is not null)
                 (worldEquipMenu, worldEquipmentObjects) = worldCampaign.BuildEquipMenuContext(manifest.Events);
             else
@@ -810,6 +815,10 @@ public partial class Main
                 {
                     if (spec.Kind == ScreenTransitionKind.FadeScene || !worldCompositor.HasBackup)
                         worldCompositor.BackupScreen();
+                    RenderWorldScene(clearRestoreOverlay: true);
+                }
+                else if (transition.Kind == "redraw")
+                {
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
 

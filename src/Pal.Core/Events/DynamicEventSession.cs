@@ -1381,7 +1381,12 @@ public sealed class DynamicEventWorld
 
     /// <summary>script.c 0x0090: gpGlobals->g.rgObject[id].rgwData[2+slot] = value; cross-scene
     /// object script slots are retained data, never executed by this slice.</summary>
-    public void SetObjectScript(int objectId, int value, int slotIndex) => objectScripts[(objectId, slotIndex)] = value;
+    public void SetObjectScript(int objectId, int value, int slotIndex)
+    {
+        if (slotIndex is < 0 or > 5)
+            throw new ArgumentOutOfRangeException(nameof(slotIndex), slotIndex, "Object script slotIndex must be in 0..5 (setObjectScript domain).");
+        objectScripts[(objectId, slotIndex)] = value;
+    }
 
     /// <summary>script.c 0x0046: the party/viewport is placed at the map tile and rgTrail[0..4]
     /// are initialized along the reverse facing offsets.</summary>

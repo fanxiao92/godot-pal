@@ -1,6 +1,6 @@
 # 验证矩阵（Verification Matrix）
 
-本页是 `godot-pal` 验证体系的**唯一当前态权威快照**。所有本地验证、CI 门禁、资源准备与证据报告均经仓库根目录跨平台前门 `./pal.ps1`（`pwsh` 7）执行；历史演进与架构取舍见 [ADR-0005](../adr/0005-m7-verification-infrastructure.md)、[ADR-0006](../adr/0006-split-game-tests-and-official-gdunit.md) 与 [ADR-0007](../adr/0007-t3-gpu-e2e-and-shared-asset-cache.md)。
+本页是 `godot-pal` 验证体系的**唯一当前态权威快照**。所有本地验证、CI 门禁、资源准备与证据报告均经仓库根目录跨平台前门 `./pal.ps1`（`pwsh` 7）执行；历史演进与架构取舍见 [ADR-0005](../adr/0005-m7-verification-infrastructure.md)、[ADR-0006](../adr/0006-split-game-tests-and-official-gdunit.md)、[ADR-0007](../adr/0007-t3-gpu-e2e-and-shared-asset-cache.md)、[ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md) 与 [ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)。
 
 ## 1. 术语：层（Layer）与档（Tier）
 
@@ -75,6 +75,14 @@ T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 
 3. 执行 `./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3`。
 4. 执行 `./pal.ps1 report --from .artifacts/pal/verify-t3 --out .artifacts/pal/verify-t3/pr-comment.md`，将生成的 Markdown 贴至目标 PR 评论区。
 5. 本地打开 `<out>/contact-sheet.png` 完成人工 5 分钟观感审阅。**禁止提交或上传真实原版数据、派生资源、版权截图或本机私密绝对路径。**
+
+### M12 分段 GPU E2E 四层门禁与仓外 Reference Oracle（本地按需，不纳入 T0/T1/CI）
+
+- **L1–L3 离线自动硬门禁**（每次 `./pal.ps1 test e2e --gpu` 强制执行，任一失败即 fail-closed）：
+  - **L1（引擎/脚本硬异常）**：非 0 退出码、`Main.Failed`/`WorldLoadFailureTerminal`、`SCRIPT ERROR`/Shader/资源缺失、孤儿节点超阈，并统一 `--filter` 与 YAML 模式的 `run-summary.json` 汇总；
+  - **L2（`StateProbe` 业务与真实可见性不变量）**：覆盖世界战役与 Godot UI/合成器节点真实可见性校验；
+  - **L3（320×200 分区像素体检 + Diagnostic Bundle）**：以 `nonBlackPixelRatio`、`distinctColorBuckets` 与主视口 vs UI 叠层活跃度拦截纯黑屏及“主画面全黑 + UI 残留”（合法全黑帧须显式声明 `allowBlackFrame: true`），在 `.artifacts/` 产出只读 Diagnostic Bundle（`checkpoint-manifest.json`）。
+- **L4 语义视觉审阅与仓外 Reference Oracle**：独立离线消费本地 Diagnostic Bundle，按 P0/P1/P2/豁免四级标尺审阅；存疑项按需经本机环境变量 `PAL_REFERENCE_RUNNER_DIR` 触发仓外参考运行器对照（与本地 Godot 共用 `./pal.ps1` 跨进程全局串行锁，详见 [ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md) 与 [ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)）。
 
 ## 4. 双平台覆盖边界与硬底线
 

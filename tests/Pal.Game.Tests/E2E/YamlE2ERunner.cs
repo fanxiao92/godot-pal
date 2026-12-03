@@ -27,6 +27,9 @@ public sealed class ScenarioRunResult
     public string? Error { get; set; }
     public double DurationSec { get; set; }
     public bool ProbePassed { get; set; } = true;
+    public bool L1Passed { get; set; } = true;
+    public List<string> L1Anomalies { get; } = new();
+    public long OrphanNodeCountAtEnd { get; set; }
     public List<string> Assertions { get; } = new();
     public List<FrameComparisonResult> Frames { get; } = new();
 }
@@ -144,7 +147,19 @@ public static class YamlE2ERunner
             void AssertHealthy()
             {
                 if (failures.Count > 0 || main.Failure is not null)
-                    throw new InvalidOperationException($"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? failures[0]}");
+                {
+                    string msg = $"Main failed in '{doc.Name}/{session.Name}': {main.Failure ?? failures[0]}";
+                    result.L1Passed = false;
+                    result.L1Anomalies.Add(msg);
+                    throw new InvalidOperationException(msg);
+                }
+                if (main.WorldLoadFailureTerminal)
+                {
+                    string msg = $"WorldLoadFailureTerminal=true in '{doc.Name}/{session.Name}': {main.WorldLoadFailure ?? "unknown"}";
+                    result.L1Passed = false;
+                    result.L1Anomalies.Add(msg);
+                    throw new InvalidOperationException(msg);
+                }
                 if (Time.GetTicksMsec() > deadline)
                     throw new TimeoutException($"Scenario '{doc.Name}/{session.Name}' exceeded liveness timeout ({doc.TimeoutSeconds}s).");
             }
@@ -178,10 +193,52 @@ public static class YamlE2ERunner
                 await AwaitFrame();
             }
 
+            if (doc.UsePolicyDriver)
+            {
+                var driver = new GameplayDriver(
+                    main,
+                    runner,
+                    () => updates,
+                    () => endingSignals,
+                    AssertHealthy,
+                    AwaitFrame,
+                    TapKey,
+                    SendKey,
+                    artifactsDir,
+                    goldenDir,
+                    updateGolden,
+                    commitSha,
+                    defaultTolerancePercent: doc.TolerancePercent,
+                    defaultRequireGolden: doc.RequireGolden,
+                    defaultSaveNamespace: session.SaveNamespace,
+                    defaultCheckpointDir: doc.CheckpointDir,
+                    scenarioResult: result,
+                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
+                var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
+                var policy = new ScriptedYamlPolicy(doc.Name, effectiveSteps);
+                await driver.RunPolicyAsync(
+                    policy,
+                    doc.Name,
+                    session.Name,
+                    doc.Description,
+                    deadline,
+                    maxSteps: Math.Max(1, effectiveSteps.Count + 4));
+                return;
+            }
+
+            var recentActions = new Queue<string>();
+            void RecordAction(string desc)
+            {
+                recentActions.Enqueue(desc);
+                while (recentActions.Count > 10)
+                    recentActions.Dequeue();
+            }
+
             foreach (var step in session.Steps)
             {
                 AssertHealthy();
                 string action = (step.Action ?? "").Trim().ToLowerInvariant();
+                RecordAction(string.IsNullOrWhiteSpace(step.Name) ? action : $"{action}:{step.Name}");
                 switch (action)
                 {
                     case "wait":
@@ -348,6 +405,152 @@ public static class YamlE2ERunner
                         await AwaitFrame();
                         break;
                     }
+                    case "world_confirm":
+                    {
+                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
+                        while (true)
+                        {
+                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            if (!snap.WorldConfirmActive)
+                            {
+                                result.Assertions.Add($"[world_confirm] confirmed={step.ConfirmYes}");
+                                break;
+                            }
+                            if (Time.GetTicksMsec() > stepDeadline)
+                                throw new TimeoutException($"world_confirm timed out waiting for confirm dialog to close.");
+                            if (snap.WorldConfirmSelectionIsYes != step.ConfirmYes)
+                                await TapKey(Key.Down);
+                            else
+                                await TapKey(Key.Enter);
+                        }
+                        break;
+                    }
+                    case "shop_interact":
+                    {
+                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
+                        string shopOp = (step.ShopAction ?? "close").Trim().ToLowerInvariant();
+                        if (shopOp == "buy")
+                        {
+                            for (int i = 0; i < Math.Max(0, step.ItemIndex); i++)
+                                await TapKey(Key.Down);
+                            await TapKey(Key.Enter); // enter BuyConfirm
+                            await TapKey(Key.Down);  // cursor defaults to No -> move to Yes
+                            await TapKey(Key.Enter); // confirm purchase
+                        }
+                        while (true)
+                        {
+                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            if (!snap.ShopActive)
+                            {
+                                result.Assertions.Add($"[shop_interact] op={shopOp} closed");
+                                break;
+                            }
+                            if (Time.GetTicksMsec() > stepDeadline)
+                                throw new TimeoutException($"shop_interact({shopOp}) timed out waiting for shop to close.");
+                            await TapKey(Key.Escape);
+                        }
+                        break;
+                    }
+                    case "world_battle_rounds":
+                    {
+                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(1000, step.TimeoutMs));
+                        int rounds = 0;
+                        string cond = string.IsNullOrWhiteSpace(step.Condition) ? "worldBattle.active == false" : step.Condition!;
+                        while (true)
+                        {
+                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            if (snap.Evaluate(cond, out var diag))
+                            {
+                                result.Assertions.Add($"[world_battle_rounds] {diag}");
+                                break;
+                            }
+                            if (Time.GetTicksMsec() > stepDeadline || rounds > step.MaxRounds)
+                                throw new TimeoutException($"world_battle_rounds stopped (rounds={rounds}): {diag}");
+                            if (snap.DialogueActive && snap.DialoguePhase == "WaitingForAdvance")
+                                await TapKey(Key.Enter);
+                            else if (snap.WorldBattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
+                            {
+                                await TapKey(Key.Enter);
+                                rounds++;
+                            }
+                            else
+                                await AwaitFrame();
+                        }
+                        break;
+                    }
+                    case "skip_cutscene":
+                    {
+                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
+                        string cond = string.IsNullOrWhiteSpace(step.Condition)
+                            ? "cutscene.videoPlaying == false && cutscene.rngPlaying == false"
+                            : step.Condition!;
+                        while (true)
+                        {
+                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            if (snap.Evaluate(cond, out var diag))
+                            {
+                                result.Assertions.Add($"[skip_cutscene] {diag}");
+                                break;
+                            }
+                            if (Time.GetTicksMsec() > stepDeadline)
+                                throw new TimeoutException($"skip_cutscene timed out: {diag}");
+                            await TapKey(Key.Enter);
+                        }
+                        break;
+                    }
+                    case "walk_to":
+                    {
+                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
+                        while (true)
+                        {
+                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                            if (!string.IsNullOrWhiteSpace(step.Condition) && snap.Evaluate(step.Condition, out var cDiag))
+                            {
+                                result.Assertions.Add($"[walk_to] {cDiag}");
+                                break;
+                            }
+                            int dx = step.TargetX - (snap.LeaderX ?? step.TargetX);
+                            int dy = step.TargetY - (snap.LeaderY ?? step.TargetY);
+                            if (Math.Abs(dx) <= 16 && Math.Abs(dy) <= 16)
+                            {
+                                if (step.InteractOnArrival)
+                                    await TapKey(Key.Enter);
+                                result.Assertions.Add($"[walk_to] reached ({snap.LeaderX},{snap.LeaderY}) near ({step.TargetX},{step.TargetY})");
+                                break;
+                            }
+                            if (Time.GetTicksMsec() > stepDeadline)
+                                throw new TimeoutException($"walk_to({step.TargetX},{step.TargetY}) timed out at ({snap.LeaderX},{snap.LeaderY}).");
+                            Key moveKey = Math.Abs(dx) >= Math.Abs(dy)
+                                ? (dx > 0 ? Key.Right : Key.Left)
+                                : (dy > 0 ? Key.Down : Key.Up);
+                            SendKey(moveKey, true);
+                            await AwaitFrame();
+                            await AwaitFrame();
+                            SendKey(moveKey, false);
+                            await AwaitFrame();
+                        }
+                        break;
+                    }
+                    case "export_checkpoint":
+                    {
+                        string chkDir = ResolveCheckpointDir(artifactsDir, step.CheckpointDir);
+                        string segName = string.IsNullOrWhiteSpace(step.CheckpointName) ? session.Name : step.CheckpointName!;
+                        var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
+                        var meta = SegmentCheckpointStore.ExportFromLiveSlot(main, chkDir, segName, step.Slot, snap);
+                        result.Assertions.Add($"[export_checkpoint] segment={segName} scene={meta.SceneId} sha256={meta.SaveSha256[..12]}");
+                        break;
+                    }
+                    case "import_checkpoint":
+                    {
+                        string chkDir = ResolveCheckpointDir(artifactsDir, step.CheckpointDir);
+                        if (string.IsNullOrWhiteSpace(step.CheckpointName))
+                            throw new InvalidDataException("import_checkpoint requires checkpointName.");
+                        var meta = SegmentCheckpointStore.ImportIntoSaveSlot(
+                            main, chkDir, step.CheckpointName!, step.Slot, step.SaveNamespace ?? session.SaveNamespace);
+                        result.Assertions.Add($"[import_checkpoint] segment={step.CheckpointName} slot={step.Slot} sha256={meta.SaveSha256[..12]}");
+                        await AwaitFrame();
+                        break;
+                    }
                     case "capture":
                     {
                         string frameName = string.IsNullOrWhiteSpace(step.Name)
@@ -357,18 +560,48 @@ public static class YamlE2ERunner
                         for (int i = 0; i < settle; i++) await AwaitFrame();
                         var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
+                        bool requireGolden = step.RequireGolden ?? doc.RequireGolden;
                         var cmp = GoldenComparator.CompareOrUpdate(
                             image, doc.Name, doc.Version, frameName, tol,
-                            artifactsDir, goldenDir, updateGolden, commitSha);
+                            artifactsDir, goldenDir, updateGolden, commitSha,
+                            allowBlackFrame: step.AllowBlackFrame,
+                            requireGolden: requireGolden);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
                         string probeDir = Path.Combine(artifactsDir, "probes", doc.Name);
                         Directory.CreateDirectory(probeDir);
+                        string probeFullPath = Path.Combine(probeDir, frameName + ".json");
                         File.WriteAllText(
-                            Path.Combine(probeDir, frameName + ".json"),
+                            probeFullPath,
                             JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                             new UTF8Encoding(false));
+                        string probeRelPath = Path.GetRelativePath(artifactsDir, probeFullPath).Replace('\\', '/');
+                        var l2Issues = snap.ValidateUiVisibilityInvariants().ToList();
+                        DiagnosticBundleWriter.AppendCheckpoint(
+                            artifactsDir,
+                            doc.Name,
+                            commitSha,
+                            new DiagnosticCheckpointEntry
+                            {
+                                CheckpointId = $"{doc.Name}/{frameName}",
+                                Scenario = doc.Name,
+                                SegmentName = string.IsNullOrWhiteSpace(step.SegmentName) ? session.Name : step.SegmentName!,
+                                FrameName = frameName,
+                                TimestampUtc = DateTime.UtcNow.ToString("O"),
+                                ScreenshotPath = cmp.ActualPath,
+                                ProbePath = probeRelPath,
+                                ExpectedGoal = step.ExpectedGoal ?? doc.Description,
+                                PixelMetrics = cmp.PixelMetrics,
+                                L2VisibilityInvariants = l2Issues,
+                                RecentActions = recentActions.ToList(),
+                                Probe = snap
+                            });
+                        if (l2Issues.Count > 0)
+                        {
+                            result.ProbePassed = false;
+                            throw new InvalidOperationException($"L2 UI visibility invariant failed at '{frameName}': {string.Join("; ", l2Issues)}");
+                        }
                         break;
                     }
                     case "set_wave":
@@ -834,6 +1067,72 @@ public static class YamlE2ERunner
         "q" => Key.Q,
         _ => throw new ArgumentException($"Unsupported key name '{name}'.")
     };
+
+    internal static List<YamlScenarioStep> ApplyDevResumeSlice(
+        string scenarioName,
+        string sessionName,
+        List<YamlScenarioStep> steps,
+        string artifactsDir,
+        string? explicitResumeFrom = null)
+    {
+        for (int i = 0; i < steps.Count; i++)
+            steps[i].SourceStepIndex = i;
+
+        string resumeFrom = (explicitResumeFrom ?? OS.GetEnvironment("PAL_E2E_RESUME_FROM") ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(resumeFrom))
+            return steps;
+
+        string devDir = Path.Combine(artifactsDir, "dev-checkpoints");
+        int startIndex = -1;
+        int matchIdx = steps.FindIndex(s =>
+            string.Equals(s.Action, "capture", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(s.Name, resumeFrom, StringComparison.OrdinalIgnoreCase));
+        if (matchIdx >= 0)
+        {
+            startIndex = matchIdx + 1;
+        }
+        else
+        {
+            string metaPath = SegmentCheckpointStore.GetMetadataPath(devDir, resumeFrom);
+            if (File.Exists(metaPath))
+            {
+                var meta = JsonSerializer.Deserialize<SegmentCheckpointMetadata>(File.ReadAllText(metaPath, Encoding.UTF8));
+                if (meta?.ResumeStepIndex is int rsi && rsi >= 0 && rsi < steps.Count)
+                    startIndex = rsi;
+            }
+        }
+        if (startIndex < 0)
+            throw new InvalidDataException($"PAL_E2E_RESUME_FROM='{resumeFrom}' was not found as a capture step or indexed dev-checkpoint (e.g. 'lastBattle') in '{scenarioName}/{sessionName}'.");
+
+        var sliced = new List<YamlScenarioStep>
+        {
+            new() { Action = "import_checkpoint", CheckpointDir = devDir, CheckpointName = resumeFrom, Slot = 1 },
+            new() { Action = "wait", Condition = "updates >= 1 && title.active == true && title.phase == IntroLogo", TimeoutMs = 25000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == IntroTitleSplash", TimeoutMs = 10000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == MainMenu && slot1.exists == true", TimeoutMs = 10000 },
+            new() { Action = "key_tap", Key = "Down" },
+            new() { Action = "wait", Condition = "title.selectedOption == LoadGame", TimeoutMs = 5000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1", TimeoutMs = 5000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == Playing && world.enteringScene == false && dynamic.phase == Exploring", TimeoutMs = 25000 },
+        };
+        for (int i = startIndex; i < steps.Count; i++)
+            sliced.Add(steps[i]);
+        return sliced;
+    }
+
+    private static string ResolveCheckpointDir(string artifactsDir, string? overrideDir)
+    {
+        if (!string.IsNullOrWhiteSpace(overrideDir))
+            return Path.IsPathRooted(overrideDir) ? overrideDir : Path.GetFullPath(Path.Combine(artifactsDir, overrideDir));
+        string envDir = OS.GetEnvironment("PAL_E2E_CHECKPOINT_DIR");
+        if (!string.IsNullOrWhiteSpace(envDir))
+            return Path.GetFullPath(envDir);
+        return Path.Combine(artifactsDir, "checkpoints");
+    }
 
     private static void SaveScenarioResult(string artifactsDir, string scenarioName, int phaseIndex, ScenarioRunResult result)
     {

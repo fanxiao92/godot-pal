@@ -109,6 +109,8 @@ public sealed class NativeCampaignData
     private readonly Dictionary<int, PalSprite> itemBitmapCache = new();
     private PalSprite? effectSpriteCache;
     private bool effectSpriteAttempted;
+    private PalSprite? uiSpriteCache;
+    private bool uiSpriteAttempted;
 
     public string CampaignDataUri { get; }
     public PalCampaignData Data { get; }
@@ -121,6 +123,7 @@ public sealed class NativeCampaignData
     public string? FighterSpritesDirectory { get; }
     public string? FireSpritesDirectory { get; }
     public string? EffectSpritesDirectory { get; }
+    public string? UiSpritesDirectory { get; }
     public string? ItemBitmapsDirectory { get; }
 
     private NativeCampaignData(
@@ -139,7 +142,8 @@ public sealed class NativeCampaignData
         string? fighterSpritesDirectory,
         string? fireSpritesDirectory,
         string? effectSpritesDirectory,
-        string? itemBitmapsDirectory)
+        string? itemBitmapsDirectory,
+        string? uiSpritesDirectory)
     {
         CampaignDataUri = campaignDataUri;
         Data = data;
@@ -156,7 +160,16 @@ public sealed class NativeCampaignData
         FighterSpritesDirectory = fighterSpritesDirectory?.TrimEnd('/');
         FireSpritesDirectory = fireSpritesDirectory?.TrimEnd('/');
         EffectSpritesDirectory = effectSpritesDirectory?.TrimEnd('/');
+        UiSpritesDirectory = ResolveUiSpritesDirectory(uiSpritesDirectory, EffectSpritesDirectory);
         ItemBitmapsDirectory = itemBitmapsDirectory?.TrimEnd('/');
+    }
+
+    private static string? ResolveUiSpritesDirectory(string? explicitDir, string? effectSpritesDir)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitDir)) return explicitDir.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(effectSpritesDir)) return null;
+        int lastSlash = effectSpritesDir.LastIndexOf('/');
+        return lastSlash > 0 ? effectSpritesDir[..lastSlash] + "/UiSprite" : null;
     }
 
     public static NativeCampaignData Load(
@@ -166,7 +179,9 @@ public sealed class NativeCampaignData
         string? fighterSpritesDirectory = null,
         string? fireSpritesDirectory = null,
         string? effectSpritesDirectory = null,
-        string? itemBitmapsDirectory = null)
+        string? itemBitmapsDirectory = null,
+        TriggerEventCollection? events = null,
+        string? uiSpritesDirectory = null)
     {
         NativeContentDependencies.ValidateUri(campaignDataUri);
         if (!ResourceLoader.Exists(campaignDataUri))
@@ -174,8 +189,34 @@ public sealed class NativeCampaignData
         var data = ResourceLoader.Load(campaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalCampaignData
             ?? throw new InvalidDataException($"{campaignDataUri}: expected PalCampaignData resource.");
 
+        return FromResource(
+            data,
+            campaignDataUri,
+            language,
+            enemySpritesDirectory,
+            fighterSpritesDirectory,
+            fireSpritesDirectory,
+            effectSpritesDirectory,
+            itemBitmapsDirectory,
+            events,
+            uiSpritesDirectory);
+    }
+
+    public static NativeCampaignData FromResource(
+        PalCampaignData data,
+        string sourceIdentity,
+        string language,
+        string? enemySpritesDirectory = null,
+        string? fighterSpritesDirectory = null,
+        string? fireSpritesDirectory = null,
+        string? effectSpritesDirectory = null,
+        string? itemBitmapsDirectory = null,
+        TriggerEventCollection? events = null,
+        string? uiSpritesDirectory = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
         if (data.Roles is null || data.Roles.Count == 0)
-            throw new InvalidDataException($"{campaignDataUri}: PalCampaignData requires at least one role.");
+            throw new InvalidDataException($"{sourceIdentity}: PalCampaignData requires at least one role.");
 
         var rolesById = new Dictionary<int, PalCampaignRole>();
         foreach (var r in data.Roles)
@@ -193,6 +234,7 @@ public sealed class NativeCampaignData
                 objectsById[obj.ObjectId] = obj;
             }
         }
+        var effectiveViews = ResolveEffectiveObjectViews(objectsById, rolesById, data, events);
 
         var enemiesById = new Dictionary<int, PalCampaignEnemy>();
         var enemyTemplatesList = new List<ClassicBattleEnemy>();
@@ -375,11 +417,12 @@ public sealed class NativeCampaignData
         foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
         {
             if (obj.ObjectId is < 1 or > 65535) continue;
+            string effectiveView = effectiveViews[obj.ObjectId];
             if (!words.ContainsKey(obj.ObjectId))
-                words[obj.ObjectId] = string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase)
+                words[obj.ObjectId] = string.Equals(effectiveView, "magic", StringComparison.OrdinalIgnoreCase)
                     ? $"Magic{obj.ObjectId}"
                     : $"Item{obj.ObjectId}";
-            if (!string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.Equals(effectiveView, "item", StringComparison.OrdinalIgnoreCase)) continue;
             bool sellable = (obj.ItemFlags & (1 << 5)) != 0;
             int price = Math.Clamp(obj.ItemPrice, 0, 65535);
             int bitmap = hasItemBitmaps ? Math.Clamp(obj.ItemBitmap, 0, 65535) : 0;
@@ -438,9 +481,23 @@ public sealed class NativeCampaignData
                 if (m is null || m.MagicId is < 0 or > 65535) continue;
                 magicCostByNumber[m.MagicId] = Math.Clamp(m.CostMp, 0, 65535);
                 magics.Add(new BattleMagicRecord(
-                    m.MagicId, m.BaseDamage, m.Elemental, m.CostMp, m.Sound,
-                    m.Effect, m.Type, m.XOffset, m.YOffset, m.LayerOffset, m.SummonEffect,
-                    m.Speed, m.KeepEffect, m.FireDelay, m.EffectTimes, m.Shake, m.Wave));
+                    m.MagicId,
+                    m.BaseDamage,
+                    m.Elemental,
+                    m.CostMp,
+                    ToSignedWord(m.Sound),
+                    m.Effect,
+                    m.Type,
+                    ToSignedWord(m.XOffset),
+                    ToSignedWord(m.YOffset),
+                    m.Type == (int)BattleMagicType.Summon ? m.LayerOffset : ToSignedWord(m.LayerOffset),
+                    m.SummonEffect,
+                    ToSignedWord(m.Speed),
+                    m.KeepEffect,
+                    m.FireDelay,
+                    ToSignedWord(m.EffectTimes),
+                    m.Shake,
+                    m.Wave));
             }
         }
 
@@ -448,7 +505,7 @@ public sealed class NativeCampaignData
         foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
         {
             if (obj.ObjectId is < 1 or > 65535) continue;
-            if (!string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.Equals(effectiveViews[obj.ObjectId], "magic", StringComparison.OrdinalIgnoreCase)) continue;
             int costMp = magicCostByNumber.TryGetValue(obj.MagicNumber, out int c) ? c : 0;
             bool usableOutsideBattle = (obj.MagicFlags & (1 << 0)) != 0;
             bool applyToAll = (obj.MagicFlags & (1 << 4)) != 0;
@@ -470,10 +527,10 @@ public sealed class NativeCampaignData
 
         int[] storeZeroItems = data.GetAlchemyItems().Where(id => id is >= 1 and <= 65535).ToArray();
         var enemyTemplates = new BattleEnemyTemplateTable(enemyTemplatesList);
-        RuntimeObjectUnionTable? objectTable = BuildObjectTable(objectsById);
+        RuntimeObjectUnionTable? objectTable = BuildObjectTable(objectsById, effectiveViews);
 
         return new NativeCampaignData(
-            campaignDataUri,
+            sourceIdentity,
             data,
             battleContent,
             objectTable,
@@ -488,10 +545,78 @@ public sealed class NativeCampaignData
             fighterSpritesDirectory,
             fireSpritesDirectory,
             effectSpritesDirectory,
-            itemBitmapsDirectory);
+            itemBitmapsDirectory,
+            uiSpritesDirectory);
     }
 
-    private static RuntimeObjectUnionTable? BuildObjectTable(Dictionary<int, PalCampaignObject> objectsById)
+    private static Dictionary<int, string> ResolveEffectiveObjectViews(
+        Dictionary<int, PalCampaignObject> objectsById,
+        Dictionary<int, PalCampaignRole> rolesById,
+        PalCampaignData data,
+        TriggerEventCollection? events)
+    {
+        var itemEvidence = new HashSet<int>();
+        var magicEvidence = new HashSet<int>();
+        var poisonEvidence = new HashSet<int>();
+
+        if (events is not null)
+        {
+            var hints = events.CollectObjectViewHints();
+            foreach (int id in hints.ItemIds) itemEvidence.Add(id);
+            foreach (int id in hints.MagicIds) magicEvidence.Add(id);
+            foreach (int id in hints.PoisonIds) poisonEvidence.Add(id);
+        }
+
+        if (data.Stores is not null)
+        {
+            foreach (var store in data.Stores)
+            {
+                if (store?.Items is null) continue;
+                foreach (int id in store.Items)
+                    if (id is >= 1 and <= 65535) itemEvidence.Add(id);
+            }
+        }
+        foreach (int id in data.GetAlchemyItems())
+            if (id is >= 1 and <= 65535) itemEvidence.Add(id);
+
+        foreach (var role in rolesById.Values)
+        {
+            if (role.Equipment is not null)
+                foreach (int id in role.Equipment)
+                    if (id is >= 1 and <= 65535) itemEvidence.Add(id);
+            if (role.Magics is not null)
+                foreach (int id in role.Magics)
+                    if (id is >= 1 and <= 65535) magicEvidence.Add(id);
+            if (role.LevelUpMagicIds is not null)
+                foreach (int id in role.LevelUpMagicIds)
+                    if (id is >= 1 and <= 65535) magicEvidence.Add(id);
+            if (role.CooperativeMagic is >= 1 and <= 65535)
+                magicEvidence.Add(role.CooperativeMagic);
+        }
+
+        var resolved = new Dictionary<int, string>(objectsById.Count);
+        foreach (var (id, obj) in objectsById)
+        {
+            string view = obj.View ?? "";
+            if (string.Equals(view, "undetermined", StringComparison.OrdinalIgnoreCase) && id is >= 1 and <= 65535)
+            {
+                bool isItem = itemEvidence.Contains(id);
+                bool isMagic = magicEvidence.Contains(id);
+                bool isPoison = poisonEvidence.Contains(id);
+                int matches = (isItem ? 1 : 0) + (isMagic ? 1 : 0) + (isPoison ? 1 : 0);
+                if (matches == 1)
+                {
+                    view = isItem ? "item" : isMagic ? "magic" : "poison";
+                }
+            }
+            resolved[id] = view;
+        }
+        return resolved;
+    }
+
+    private static RuntimeObjectUnionTable? BuildObjectTable(
+        Dictionary<int, PalCampaignObject> objectsById,
+        IReadOnlyDictionary<int, string> effectiveViews)
     {
         if (objectsById.Count == 0) return null;
         int maxId = objectsById.Keys.Max();
@@ -504,7 +629,8 @@ public sealed class NativeCampaignData
                 records[i] = new ObjectUnionRecord(i, ObjectUnionKind.Undetermined);
                 continue;
             }
-            records[i] = obj.View switch
+            string view = effectiveViews.TryGetValue(i, out var v) ? v : obj.View;
+            records[i] = view switch
             {
                 "player" => new ObjectUnionRecord(i, ObjectUnionKind.Player, Player: new PlayerObjectInfo(
                     obj.PlayerScriptOnFriendDeath, obj.PlayerScriptOnDying)),
@@ -564,7 +690,9 @@ public sealed class NativeCampaignData
         foreach (var obj in objectsById.Values.OrderBy(o => o.ObjectId))
         {
             if (obj.ObjectId is < 1 or > 65535) continue;
-            if (!string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase)) continue;
+            bool isItem = (ObjectTable is not null && ObjectTable.TryGet(obj.ObjectId, out var objRec) && objRec!.Kind == ObjectUnionKind.Item)
+                || string.Equals(obj.View, "item", StringComparison.OrdinalIgnoreCase);
+            if (!isItem) continue;
             if ((obj.ItemFlags & (1 << 1)) == 0) continue; // kItemFlagEquipable
             int roleMask = (obj.ItemFlags >> 6) & 0x3F;
             var (binding, equipObj) = events.ResolveEquipmentScript(obj.ObjectId, obj.ItemScriptOnEquip, roleMask);
@@ -593,12 +721,14 @@ public sealed class NativeCampaignData
     }
 
     /// <summary>Builds a CheckedBattleVisualProfile for the current active party (1..3 roles) and
-    /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites when configured, or clean 1x1
-    /// fallback frames when sprite directories are omitted in synthetic tests.</summary>
+    /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites and an optional battlefield FBP
+    /// background (<c>fbp.mkf</c> chunk <c>wNumBattleField</c>, battle.c PAL_LoadBattleBackground),
+    /// or clean fallback frames/placeholder background when omitted in synthetic tests.</summary>
     public CheckedBattleVisualProfile BuildBattleVisualProfile(
         IReadOnlyList<int> partyRoleIds,
         int enemyTeamId,
-        IReadOnlyList<Color> palette)
+        IReadOnlyList<Color> palette,
+        PalFbpImage? battleBackground = null)
     {
         if (partyRoleIds.Count is < 1 or > 3)
             throw new InvalidDataException($"Battle visual profile requires 1..3 party roles, got {partyRoleIds.Count}.");
@@ -652,7 +782,7 @@ public sealed class NativeCampaignData
             int magicFrames = Math.Max(0, template?.MagicFrames ?? 0);
             int attackFrames = Math.Max(1, template?.AttackFrames ?? 1);
             int actWait = Math.Max(0, template?.ActWaitFrames ?? 0);
-            int yOffset = template?.YPosOffset ?? 0;
+            int yOffset = template is null ? 0 : ToSignedWord(template.YPosOffset);
             var enemySprite = LoadSpriteCached(EnemySpritesDirectory, e.Id, enemySpriteCache)
                 ?? CreateFallbackSprite(e.Id, frameCount: Math.Max(1, idleFrames + magicFrames + attackFrames));
 
@@ -667,22 +797,47 @@ public sealed class NativeCampaignData
                 actWait);
         }
 
+        byte[] bgIndices;
+        string bgSourceIdentity;
+        if (battleBackground is not null)
+        {
+            if (battleBackground.Width != PalFbpImage.ExpectedWidth
+                || battleBackground.Height != PalFbpImage.ExpectedHeight
+                || battleBackground.Indices is null
+                || battleBackground.Indices.Length != PalFbpImage.ExpectedByteLength)
+            {
+                throw new InvalidDataException(
+                    $"Battle background FBP {battleBackground.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
+            }
+
+            bgIndices = battleBackground.Indices.ToArray();
+            bgSourceIdentity = $"fbp:{battleBackground.FbpId}";
+        }
+        else
+        {
+            bgIndices = new byte[PalFbpImage.ExpectedByteLength];
+            bgSourceIdentity = string.Empty;
+        }
+
         var bg = new PalDialogueIndexedImage
         {
-            Width = 320,
-            Height = 200,
-            PaletteIndices = new byte[320 * 200],
-            Alpha = Enumerable.Repeat((byte)255, 320 * 200).ToArray(),
+            SourceIdentity = bgSourceIdentity,
+            Width = PalFbpImage.ExpectedWidth,
+            Height = PalFbpImage.ExpectedHeight,
+            PaletteIndices = bgIndices,
+            Alpha = Enumerable.Repeat((byte)255, PalFbpImage.ExpectedByteLength).ToArray(),
         };
 
         var team = new CheckedBattleVisualTeam(enemyTeamId, visualSlots, bg);
         var teams = new Dictionary<int, CheckedBattleVisualTeam> { [enemyTeamId] = team };
         var dummyProfile = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = CampaignDataUri };
 
+        var uiSprite = LoadUiSprite();
+
         return new CheckedBattleVisualProfile(
             dummyProfile,
             palPalette,
-            numbers: null,
+            numbers: uiSprite,
             visualPlayers,
             teams,
             new Dictionary<string, string>(StringComparer.Ordinal),
@@ -690,6 +845,17 @@ public sealed class NativeCampaignData
             fireEffectSprites: fireSpriteCache,
             summonSprites: null,
             magicVisuals: null);
+    }
+
+    private PalSprite? LoadUiSprite()
+    {
+        if (uiSpriteAttempted) return uiSpriteCache;
+        uiSpriteAttempted = true;
+        if (string.IsNullOrEmpty(UiSpritesDirectory)) return null;
+        string uri = ResolveSpriteUri(UiSpritesDirectory, 9);
+        if (uri.Length > 0)
+            uiSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        return uiSpriteCache;
     }
 
     private PalSprite? LoadEffectSprite()
@@ -760,14 +926,23 @@ public sealed class NativeCampaignData
     private static ClassicBattleEnemy EmptyEnemySlot() =>
         new(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true };
 
+    private static int ToSignedWord(int value) => unchecked((short)value);
+
     private static ClassicBattleEnemy BuildEnemy(PalCampaignEnemy e, int objectId, PalCampaignObject? obj) =>
-        new(e.EnemyId, e.Level, Math.Max(1, e.Health), e.AttackStrength, e.Defense, e.Dexterity, e.PhysicalResistance)
+        new(
+            e.EnemyId,
+            e.Level,
+            Math.Max(1, e.Health),
+            ToSignedWord(e.AttackStrength),
+            ToSignedWord(e.Defense),
+            ToSignedWord(e.Dexterity),
+            e.PhysicalResistance)
         {
             ObjectId = objectId,
             MaxHealth = e.Health,
             MagicId = e.MagicId,
             MagicRate = e.MagicRate,
-            MagicStrength = e.MagicStrength,
+            MagicStrength = ToSignedWord(e.MagicStrength),
             DualMove = e.DualMove,
             AttackEquivItem = e.AttackEquivItemId,
             AttackEquivItemRate = e.AttackEquivItemRate,

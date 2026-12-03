@@ -45,6 +45,8 @@ public partial class PrepareFireEffects : Node
                 mapping = PrepareEnemySprites(args[1], args[3]);
             else if (args.Length == 4 && args[0] == "--f-input" && args[2] == "--f-output")
                 mapping = PrepareFighterSprites(args[1], args[3]);
+            else if (args.Length == 4 && args[0] == "--ui-input" && args[2] == "--ui-output")
+                mapping = PrepareUiSprite(args[1], args[3]);
             else
                 throw new InvalidDataException("invalid fire-effects prepare arguments");
             GD.Print(Marker + mapping.Count);
@@ -65,6 +67,12 @@ public partial class PrepareFireEffects : Node
     /// (M9-8/M9-10 #313/#315). Returns chunk index (10) -> native PalSprite URI.</summary>
     public static IReadOnlyDictionary<int, string> PrepareEffectSprite(string inputDirectory, string outputDirectory) =>
         PrepareArchive(inputDirectory, outputDirectory, "effect", "data.mkf", "raw", "uncompressed", minChunkIndex: 0);
+
+    /// <summary>Publishes native DATA.MKF chunk 9 (gpSpriteUI) from export-battle-images --archive ui
+    /// (M12-8b #387: battle status box, digits, 4-quadrant command icons, and player faces).
+    /// Returns chunk index (9) -> native PalSprite URI.</summary>
+    public static IReadOnlyDictionary<int, string> PrepareUiSprite(string inputDirectory, string outputDirectory) =>
+        PrepareArchive(inputDirectory, outputDirectory, "ui", "data.mkf", "raw", "uncompressed", minChunkIndex: 0);
 
     /// <summary>Publishes native F.MKF summon god sprites (wSummonEffect + 10, chunk index >= 10) from
     /// export-battle-images --archive f (M9-10 #315). Returns F.MKF chunk index -> native PalSprite URI.</summary>

@@ -133,6 +133,7 @@ public partial class Main : Node2D
     public PalMenuView? MenuView => menuView;
     public ExplorationShopSession? Shop => shop;
     public PalShopView? ShopView => shopView;
+    public RoleLiveState? RoleLiveState => roleLiveState;
     // Actual Main callback completion; display completion has its own production boundary.
     public event Action? UpdateCompleted;
 

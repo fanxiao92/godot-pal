@@ -2,8 +2,9 @@
 
 这是 [sdlpal](https://github.com/sdlpal/sdlpal) 的源码副本(浅克隆,已去掉 `.git` 和子模块),作为本项目的**引擎逻辑参考规格**。
 
-- 许可证:GPLv3(见 `sdlpal/LICENSE`)。
-- 它**不是**要被编译或运行的;我们只读它,理解原版引擎的逻辑,然后用 C# 重写。
+- 许可证：GPLv3（见 `sdlpal/LICENSE`）。
+- **仓内绝对只读边界**：`reference/sdlpal/` **永不编译、永不运行、永不产生构建产物**，任何 GPLv3 源码或产物永不链接、永不混入 `src/` C# 产品代码，也不随桌面发布包分发；我们只读它来理解原版引擎的逻辑，然后用 C# 重写。
+- **仓外本机参考运行器（Reference Oracle）区分**：如需在本机以实机运行态做双端画面/状态/音频对照，请使用独立部署在**仓库之外**的预编译发行包或仓外独立构建，并通过本机环境变量 `PAL_REFERENCE_RUNNER_DIR` 指向（仅用于本机离线按需抽检与争议仲裁，不纳入 T0/T1/CI，且与本地 Godot 互斥串行；详见 [ADR-0012](../docs/adr/0012-local-reference-oracle-and-isolation.md)）。
 - 战斗公式、脚本 opcode 语义、MKF 数据格式 —— 一切以这份 C 源码为准。
 
 ## 关键文件地图

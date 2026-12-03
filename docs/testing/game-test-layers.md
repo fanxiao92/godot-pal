@@ -69,6 +69,8 @@ runner = ISceneRunner.Load(Main, autoFree: true);
 
 通用时序契约先读[时序验证细则](time-boundaries.md)。精确业务时间留在 Core 显式时间测试。固定版 `SimulateFrames` 双参数包含真实 `Task.Delay`，不是虚拟 delta；TimeFactor/Engine 倍速也不等价于推进单调业务时钟。SceneRunner 的有界等待只防挂起：观察到更新但状态错误是功能失败，期限内未观察到必要更新是活性问题，两者均不能计为通过。引擎调度延迟不能替代 Core 的 deadline 前/时/晚到边界；集成层只证明真实输入到达及对应更新完成边界。
 
+T3 GPU E2E 超时遵循三层递增预算：`step timeoutMs`（防单步卡死）< YAML `timeoutSeconds`（建议按正常实测耗时 `~2.5–3×` 设定，防活锁）< `E2EScenarioSuite.ScenarioCaseTimeoutMs` ≤ [e2e-gpu.runsettings](../../tests/Pal.Game.Tests/e2e-gpu.runsettings) `TestSessionTimeout`（外层进程保险丝）；该层级关系、`walk_to` 默认 `checkRange` 坐标边界与 YAML `condition`/`assert` 表达式语法由 `E2EHarnessSmokeTests` 静态校验强制把关。本地单段调试可通过 `./pal.ps1 test e2e --gpu --phase <idx> --dev-snapshot` 与 `--resume-from <frameName>` 基于真实游戏存档快速续跑，查场景对象/控制流脚本/地图连通性统一使用 [Inspect-PalWorld.ps1](../../scripts/Inspect-PalWorld.ps1)（内置串行锁与强超时，避免手写临时脚本挂死引擎）。
+
 遇到时序变更、调度偶发、输出捕获、断言变异或 Game 迁移时，先对照[验证矩阵](verification-matrix.md)与[时序与外部调度延迟](time-boundaries.md)，并按[测试异常处理规则](../agents/test-diagnostics.md)分类留证。迁移或替换时序断言前列出旧断言到新层的映射，预先冻结最小错误反例与指定失败原因。变异必须逐例运行、逐例恢复，既核源码也核实际运行目录 DLL/PDB；必要时显式 Rebuild，源码字节/mtime 恢复不证明运行产物恢复。指定失败原因、退出码和原日志必须保留。不要以提高超时、重复运行、崩溃或编译失败替代目标错误捕获。
 
 ### 失败分类（不能互相代签）

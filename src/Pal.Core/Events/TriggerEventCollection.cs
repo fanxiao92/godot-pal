@@ -26,9 +26,83 @@ public sealed class TriggerEventCollection
     public TriggerEventEntry GetEntry(string fileId, string id) => _entries.TryGetValue((fileId, id), out var entry)
         ? entry : throw new InvalidDataException($"{fileId}.json: missing entry '{id}'.");
 
+    /// <summary>Summarizes direct HP heal / revive / protect-buff effects at a script entry (sequential commands before end).</summary>
+    public (int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope) SummarizeSupportScript(int entryAddress, int maxSteps = 8)
+    {
+        if (entryAddress <= 0) return (0, false, false, false);
+        int healAmount = 0;
+        bool isRevive = false;
+        bool isProtect = false;
+        bool isParty = false;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end") break;
+            if (cmd.Op is "changeHp" or "changeHpMp")
+            {
+                int signedAmount = unchecked((short)cmd.Amount);
+                if (signedAmount > 0)
+                {
+                    healAmount += signedAmount;
+                    if (cmd.Scope != 0) isParty = true;
+                }
+            }
+            else if (cmd.Op == "revivePlayer")
+            {
+                isRevive = true;
+                if (cmd.Scope != 0) isParty = true;
+            }
+            else if (cmd.Op == "setStatusPlayer" && cmd.State == 6) // StatusProtect (金刚咒)
+            {
+                isProtect = true;
+            }
+            if (cmd.NextAddress is not int next || next == cur) break;
+            cur = next;
+        }
+        return (healAmount, isRevive, isProtect, isParty);
+    }
+
     /// <summary>Resolves a command's control-flow reference (goto / end redirect) to its address.</summary>
     internal int ResolveControlTarget(TriggerCommand command) =>
         Resolve(command.TargetReference!, command.Position.FileId, command.Position.ToString());
+
+    /// <summary>Object IDs explicitly referenced as items, magics, or poisons in parsed script commands.</summary>
+    public ScriptObjectViewHints CollectObjectViewHints()
+    {
+        var itemIds = new HashSet<int>();
+        var magicIds = new HashSet<int>();
+        var poisonIds = new HashSet<int>();
+        foreach (var command in _commands.Values)
+        {
+            if (command.ObjectId is < 1 or > 65535) continue;
+            switch (command.Op)
+            {
+                case "addItem":
+                case "removeItem":
+                case "itemShortageJump":
+                case "equipItem":
+                case "itemNotEquippedJump":
+                    itemIds.Add(command.ObjectId);
+                    break;
+                case "addMagic":
+                case "removeMagic":
+                case "simulateMagic":
+                case "setMagicBaseDamageByMp":
+                case "setMagicBaseDamageByCash":
+                case "enemyUseMagic":
+                case "throwWeapon":
+                    magicIds.Add(command.ObjectId);
+                    break;
+                case "applyPoisonToPlayer":
+                case "curePoisonByObjectIdForPlayer":
+                case "playerLacksPoisonJump":
+                case "enemyLacksPoisonJump":
+                    poisonIds.Add(command.ObjectId);
+                    break;
+            }
+        }
+        return new ScriptObjectViewHints(itemIds, magicIds, poisonIds);
+    }
 
     /// <summary>Inspects an item's wScriptOnEquip chain (0x0018 equipItem + 0x0017 setExtraAttr /
     /// 0x001A setPlayerStat / 0x002D setStatusPlayer) to derive its body-part slot and six-role
@@ -1148,6 +1222,11 @@ public sealed class TriggerEventCollection
         catch (InvalidDataException exception) { throw new InvalidDataException($"{context}: {exception.Message}", exception); }
     }
 }
+
+public sealed record ScriptObjectViewHints(
+    IReadOnlySet<int> ItemIds,
+    IReadOnlySet<int> MagicIds,
+    IReadOnlySet<int> PoisonIds);
 
 public sealed record TriggerEventEntry(string FileId, string Id, string OwnerType, int OwnerId, string Slot, string Kind, int SourceAddress)
 {

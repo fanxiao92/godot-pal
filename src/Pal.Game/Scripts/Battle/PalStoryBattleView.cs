@@ -41,14 +41,17 @@ public partial class PalStoryBattleView : Node2D
 
     private IReadOnlyList<Color> battlePalette = Array.Empty<Color>();
     private PalDialogueFont? battleFont;
+    private Dictionary<int, PalDialogueGlyph>? battleFontGlyphCache;
     private IReadOnlyDictionary<int, string> battleWords = new Dictionary<int, string>();
     private int[] battlePlayerMaxHps = [];
+    private string[] battlePlayerNames = [];
+    private BattleHudCommand? activeHudCommand;
     private CheckedBattleVisualProfile visual = null!;
     private CheckedBattleVisualTeam team = null!;
     private readonly List<ImageTexture> owned = new();
     // Instance-local observation runs only after this view owns the native texture.
     public Action<int?, ImageTexture>? TextureOwned { get; init; }
-    public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + numbers.Count;
+    public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + numbers.Count + hudUiTextures.Count;
     public int LegacyRgbaTextureCount => (background is not null ? 1 : 0) + frames.Count + effects.Count;
     public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
         + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
@@ -89,6 +92,9 @@ public partial class PalStoryBattleView : Node2D
     private int[] idleCounters = [];
     private readonly Dictionary<(int Member, int Frame), ImageTexture> effects = new();
     private readonly Dictionary<(StoryNumberColor Color, int Digit), ImageTexture> numbers = new();
+    private readonly Dictionary<int, ImageTexture> hudUiTextures = new();
+    public bool HasNativeUiSprites => hudUiTextures.ContainsKey(PalBattleHudRenderer.SpritePlayerInfoBox)
+        && hudUiTextures.ContainsKey(PalBattleHudRenderer.SpriteBattleIconAttack);
 
     public PalOffscreenCompositor? Compositor => compositor;
     public event Action<int>? SfxRequested;
@@ -149,13 +155,17 @@ public partial class PalStoryBattleView : Node2D
     public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
     {
         ArgumentNullException.ThrowIfNull(story);
+        string[] playerNames = story.BattleContent.Players.Select((p, idx) =>
+            p.NameObjectId is int nameId && story.SelectedWords.TryGetValue(nameId, out string? n) && !string.IsNullOrWhiteSpace(n)
+                ? n : $"P{idx + 1}").ToArray();
         Initialize(
             story.Palette,
             story.Font,
             story.SelectedWords,
             story.BattleContent.Players.Select(p => p.MaxHp).ToArray(),
             visual,
-            enemyTeamId);
+            enemyTeamId,
+            playerNames);
     }
 
     public void Initialize(
@@ -164,7 +174,8 @@ public partial class PalStoryBattleView : Node2D
         IReadOnlyDictionary<int, string> words,
         int[] playerMaxHps,
         CheckedBattleVisualProfile visual,
-        int enemyTeamId)
+        int enemyTeamId,
+        IReadOnlyList<string>? playerNames = null)
     {
         ArgumentNullException.ThrowIfNull(palette);
         ArgumentNullException.ThrowIfNull(words);
@@ -172,8 +183,10 @@ public partial class PalStoryBattleView : Node2D
         ArgumentNullException.ThrowIfNull(visual);
         battlePalette = palette;
         battleFont = font;
+        battleFontGlyphCache = BuildGlyphCache(font);
         battleWords = words;
         battlePlayerMaxHps = playerMaxHps;
+        battlePlayerNames = playerNames?.ToArray() ?? [];
         this.visual = visual;
         team = visual.Teams[enemyTeamId];
 
@@ -192,6 +205,31 @@ public partial class PalStoryBattleView : Node2D
                 var frame = group[digit];
                 numbers.Add((color, digit), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
             }
+
+        if (visual.NumberSprite is { Frames: { } uiFrames })
+        {
+            ReadOnlySpan<int> wantedUiIndices =
+            [
+                PalBattleHudRenderer.SpritePlayerInfoBox,
+                PalBattleHudRenderer.SpriteSlash,
+                PalBattleHudRenderer.SpriteBattleIconAttack,
+                PalBattleHudRenderer.SpriteBattleIconMagic,
+                PalBattleHudRenderer.SpriteBattleIconCoopMagic,
+                PalBattleHudRenderer.SpriteBattleIconMiscMenu,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 0,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 1,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 2,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 3,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 4,
+                PalBattleHudRenderer.SpritePlayerFaceFirst + 5,
+            ];
+            foreach (var frame in uiFrames)
+            {
+                if (frame is null || hudUiTextures.ContainsKey(frame.Index)) continue;
+                if (wantedUiIndices.Contains(frame.Index))
+                    hudUiTextures.Add(frame.Index, Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
+            }
+        }
 
         InitializeRouteCResources();
         ZIndex = 100; TextureFilter = TextureFilterEnum.Nearest;
@@ -306,7 +344,8 @@ public partial class PalStoryBattleView : Node2D
         int baseScreenWave = 0,
         int wavePhase = 0,
         string? commandMenuLabel = null,
-        int highlightedAllySlot = 0)
+        int highlightedAllySlot = 0,
+        BattleHudCommand? activeCommand = null)
     {
         this.combat = combat; this.mode = mode;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
@@ -314,6 +353,7 @@ public partial class PalStoryBattleView : Node2D
         highlightedSlot = highlightedEnemySlot;
         highlightedAlly = highlightedAllySlot;
         CommandMenuLabel = commandMenuLabel;
+        activeHudCommand = activeCommand;
         EnemyPresentation = enemyPresentation; this.playerPresentation = playerPresentation;
         this.fleePresentation = fleePresentation;
         this.escapePresentation = escapePresentation;
@@ -386,6 +426,7 @@ public partial class PalStoryBattleView : Node2D
     /// <summary>The current victory-settlement line (authored WORD labels plus numbers); null outside Settlement.</summary>
     public string? SettlementLine { get; private set; }
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
+    public BattleHudLayoutSnapshot? HudLayout { get; private set; }
 
     private void BuildDrawSnapshot()
     {
@@ -476,6 +517,108 @@ public partial class PalStoryBattleView : Node2D
             ActiveSpell = spellPresentation,
             ActiveCastSegment = castSegmentPresentation,
         };
+        HudLayout = BuildHudLayout(DrawSnapshot);
+    }
+
+    private static Dictionary<int, PalDialogueGlyph>? BuildGlyphCache(PalDialogueFont? font)
+    {
+        if (font is null || font.Glyphs is null || font.Glyphs.Count == 0) return null;
+        var cache = new Dictionary<int, PalDialogueGlyph>(font.Glyphs.Count);
+        foreach (var glyph in font.Glyphs)
+            if (glyph is not null)
+                cache.TryAdd(glyph.Codepoint, glyph);
+        return cache;
+    }
+
+    private BattleHudLayoutSnapshot BuildHudLayout(StoryBattleDrawSnapshot shown)
+    {
+        string WordOr(int id, string fallback) => battleWords.TryGetValue(id, out string? value) ? value : fallback;
+
+        var players = new BattleHudPlayerInput[combat.Players.Count];
+        for (int i = 0; i < combat.Players.Count; i++)
+        {
+            var member = combat.Players[i];
+            int displayedHp = i < shown.PartyPlayers.Count
+                ? shown.PartyPlayers[i].Hp
+                : (i == 0 ? shown.DisplayedPlayerHp : member.Hp);
+            int maxHp = i < battlePlayerMaxHps.Length ? battlePlayerMaxHps[i] : Math.Max(member.Hp, displayedHp);
+            string name = i < battlePlayerNames.Length && !string.IsNullOrWhiteSpace(battlePlayerNames[i])
+                ? battlePlayerNames[i]
+                : $"P{i + 1}";
+
+            bool isSelecting = combat.SelectingPlayerIndex == i
+                && mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
+                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu;
+            bool isSilenced = member.Statuses.Count > (int)BattleStatus.Silence && member.Statuses[(int)BattleStatus.Silence] > 0;
+            bool isPoisoned = member.PoisonIds.Count > 0;
+            int boostSum = i < shown.PartyBoosts.Count ? shown.PartyBoosts[i] : 0;
+
+            var activeStatuses = new List<BattleStatus>();
+            for (int s = 0; s < member.Statuses.Count && s <= (int)BattleStatus.DualAttack; s++)
+                if (member.Statuses[s] > 0)
+                    activeStatuses.Add((BattleStatus)s);
+
+            players[i] = new BattleHudPlayerInput(
+                PartyIndex: member.PartyIndex,
+                RoleId: member.RoleId,
+                Name: name,
+                Hp: displayedHp,
+                MaxHp: maxHp,
+                Mp: member.Mp,
+                MaxMp: member.MaxMp,
+                IsSelecting: isSelecting,
+                IsDefending: member.IsDefending,
+                IsSilenced: isSilenced,
+                IsPoisoned: isPoisoned,
+                BoostSum: boostSum,
+                ActiveStatuses: activeStatuses);
+        }
+
+        BattleHudMode hudMode = mode switch
+        {
+            StoryBattlePresentation.AttackMenu => BattleHudMode.AttackMenu,
+            StoryBattlePresentation.TargetMenu => BattleHudMode.TargetMenu,
+            StoryBattlePresentation.MagicMenu => BattleHudMode.MagicMenu,
+            StoryBattlePresentation.ItemMenu => BattleHudMode.ItemMenu,
+            StoryBattlePresentation.AllyTargetMenu => BattleHudMode.AllyTargetMenu,
+            StoryBattlePresentation.Resolving => BattleHudMode.Resolving,
+            StoryBattlePresentation.Feedback => BattleHudMode.Feedback,
+            StoryBattlePresentation.HookDialogue => BattleHudMode.HookDialogue,
+            StoryBattlePresentation.Settlement => BattleHudMode.Settlement,
+            _ => BattleHudMode.AttackMenu,
+        };
+
+        BattleHudCommand activeCommand = activeHudCommand ?? mode switch
+        {
+            StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
+            StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
+            StoryBattlePresentation.AllyTargetMenu => BattleHudCommand.Magic,
+            _ => BattleHudCommand.Attack,
+        };
+
+        string? submenuText = mode switch
+        {
+            StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
+                => CommandMenuLabel,
+            StoryBattlePresentation.TargetMenu => !string.IsNullOrWhiteSpace(CommandMenuLabel)
+                ? CommandMenuLabel
+                : combat.Enemies.Count > 1
+                    ? $"{WordOr(TargetWord, "TGT")}:{Math.Clamp(highlightedSlot, 0, combat.Enemies.Count - 1) + 1}/{combat.Enemies.Count}"
+                    : $"{WordOr(TargetWord, "TGT")}:{team.EnemySlots[0].TargetId}",
+            _ => null,
+        };
+
+        string? feedbackText = shown.FeedbackWord is { } fw ? WordOr(fw, "") : null;
+
+        return BattleHudLayout.Compute(new BattleHudInput(
+            Mode: hudMode,
+            Players: players,
+            SelectingPlayerIndex: combat.SelectingPlayerIndex,
+            ActiveCommand: activeCommand,
+            AutoBattle: shown.AutoBattle,
+            SubmenuText: submenuText,
+            FeedbackText: feedbackText,
+            SettlementText: mode == StoryBattlePresentation.Settlement ? SettlementLine : null));
     }
 
     private void ApplySinglePlayerSpellOrCastOverrides(ref int pf, ref Vector2 player, ref int playerShift)
@@ -822,32 +965,9 @@ public partial class PalStoryBattleView : Node2D
             }
         }
 
-        DrawRect(new Rect2(0, 174, 320, shown.PartyBoosts.Count > 0 ? 33 : 26), new Color(0, 0, 0, .9f));
-        string WordOr(int id, string fallback) => battleWords.TryGetValue(id, out string? value) ? value : fallback;
-        if (shown.PartyEnemies.Count > 0)
-        {
-            Text(WordOr(HpWord, "HP") + ":" + string.Join("/", shown.PartyPlayers.Select(p => p.Hp))
-                + "/" + string.Join("/", shown.PartyEnemies.Select(e => e.Hp)), new Vector2(4, 176));
-        }
-        else
-            Text(WordOr(HpWord, "HP") + ":" + DisplayedPlayerHp + "/" + DisplayedEnemyHp, new Vector2(4, 176));
-        if (shown.PartyBoosts.Count > 0)
-            Text(WordOr(BoostWord, "BOOST") + ":" + string.Join("/", shown.PartyBoosts), new Vector2(4, 191));
-        string label = CommandMenuLabel is not null && mode is StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
-            ? CommandMenuLabel
-            : mode == StoryBattlePresentation.AttackMenu
-                ? shown.PartyEnemies.Count > 0 && shown.SelectingPlayer is { } picker
-                    ? WordOr(AttackWord, "ATK") + ":" + (picker + 1) : WordOr(AttackWord, "ATK")
-                : mode == StoryBattlePresentation.TargetMenu
-                    ? shown.PartyEnemies.Count > 0 ? WordOr(TargetWord, "TGT") + ":" + (Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1) + 1)
-                        : WordOr(TargetWord, "TGT") + ":" + team.EnemySlots[0].TargetId
-                : shown.FeedbackWord is { } word ? WordOr(word, "") : "";
-        Text(label, new Vector2(155, 176));
-        if (mode == StoryBattlePresentation.Settlement && SettlementLine is { } settlement)
-        {
-            DrawRect(new Rect2(20, 62, 280, 28), new Color(0, 0, 0, .92f));
-            Text(settlement, new Vector2(28, 71));
-        }
+        if (HudLayout is { } hud)
+            PalBattleHudRenderer.Draw(this, hud, battleFont, battleFontGlyphCache, hudUiTextures, numbers);
+
         foreach (var digit in shown.NumberDigits)
             if (numbers.TryGetValue((digit.Color, digit.Digit), out var numTex))
                 DrawTexture(numTex, digit.Position);
@@ -862,19 +982,6 @@ public partial class PalStoryBattleView : Node2D
         DrawTexture(texture, bottomCenter - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
     }
 
-    private void Text(string text, Vector2 position)
-    {
-        if (battleFont is null) return;
-        foreach (var rune in text.EnumerateRunes())
-        {
-            if (rune.Value == ' ') { position.X += 8; continue; }
-            var glyph = battleFont.GetGlyph(rune.Value);
-            for (int y = 0; y < glyph.Height; y++) for (int x = 0; x < glyph.Width; x++)
-                if (glyph.IsSet(x, y)) DrawRect(new Rect2(position + new Vector2(x, y), Vector2.One), battlePalette[79]);
-            position.X += glyph.Width;
-        }
-    }
-
     public override void _ExitTree() { ReleaseTextures(); }
 
     public void ReleaseTextures()
@@ -884,6 +991,7 @@ public partial class PalStoryBattleView : Node2D
         frames.Clear();
         effects.Clear();
         numbers.Clear();
+        hudUiTextures.Clear();
         background = null;
         indexedBackground = null;
         backgroundRg8Buffer.Dispose();
@@ -900,6 +1008,8 @@ public partial class PalStoryBattleView : Node2D
         NumberDigits = Array.Empty<StoryNumberDigit>();
         FeedbackWord = null;
         SettlementLine = null;
+        HudLayout = null;
+        battleFontGlyphCache = null;
         fleePresentation = null;
         escapePresentation = null;
         spellPresentation = null;

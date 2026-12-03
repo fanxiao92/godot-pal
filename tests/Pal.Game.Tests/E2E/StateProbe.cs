@@ -124,6 +124,38 @@ public sealed class ProbeSnapshot
     public long PerfNodeCount { get; init; }
     public long PerfVideoMemBytes { get; init; }
     public long PerfGcHeapBytes { get; init; }
+    // M12-1 (#375) L2 World Campaign & Real Godot UI/Compositor Visibility Probes:
+    public bool WorldBattleActive { get; init; }
+    public string? WorldBattleMode { get; init; }
+    public int WorldBattleEnemyCount { get; init; }
+    public int WorldBattleEnemyHpTotal { get; init; }
+    public int WorldBattlePlayerHpTotal { get; init; }
+    public bool WorldBattleAutoBattle { get; init; }
+    public int WorldBattleCompletedCount { get; init; }
+    public string? WorldBattleLastOutcome { get; init; }
+    public bool WorldConfirmActive { get; init; }
+    public bool WorldConfirmSelectionIsYes { get; init; }
+    public bool ShopActive { get; init; }
+    public string? ShopMode { get; init; }
+    public int ShopSelectedBuyItem { get; init; }
+    public int ShopSelectedSellItem { get; init; }
+    public int ShopConfirmIndex { get; init; }
+    public int PartyCount { get; init; }
+    public int? PartyLeaderRoleId { get; init; }
+    public int PartyLeaderHp { get; init; }
+    public int PartyLeaderMaxHp { get; init; }
+    public int PartyLeaderMp { get; init; }
+    public int PartyLeaderLevel { get; init; }
+    public uint PartyCash { get; init; }
+    public int PartyInventorySlots { get; init; }
+    public bool UiTitleOverlayVisible { get; init; }
+    public bool UiCutsceneVideoVisible { get; init; }
+    public bool UiMenuViewVisible { get; init; }
+    public bool UiConfirmDialogShown { get; init; }
+    public bool UiBattleViewVisible { get; init; }
+    public bool UiShopViewVisible { get; init; }
+    public bool CompositorFinalDisplayVisible { get; init; }
+    public int CompositorLutNonBlackCount { get; init; }
     public Dictionary<int, WorldObjectProbe>? WorldObjects { get; init; }
 
     public sealed record WorldObjectProbe(int State, int X, int Y);
@@ -147,6 +179,36 @@ public sealed class ProbeSnapshot
         var titleSnap = main.TitleMenuSnapshot;
         var cutscene = main.WorldCutscenePlayer;
         var world = main.Dynamic?.World;
+        var worldBattle = main.WorldBattle;
+        var shop = main.Shop;
+        int? leaderRoleId = world is { PartyRoles.Count: > 0 } ? world.PartyRoles[0] : null;
+        var leaderRole = leaderRoleId is int lid && main.RoleLiveState is { } roleState && roleState.Roles.TryGetValue(lid, out var roleRec)
+            ? roleRec
+            : null;
+        int lutNonBlack = 0;
+        if (comp is not null)
+        {
+            var pal = comp.Palette.CopyActivePalette();
+            for (int i = 0; i < pal.Length; i++)
+            {
+                if (pal[i].R != 0 || pal[i].G != 0 || pal[i].B != 0)
+                    lutNonBlack++;
+            }
+        }
+        bool titleOverlayVisible = main.WorldTitleMenuOverlay is { } titleOv
+            && GodotObject.IsInstanceValid(titleOv) && titleOv.Visible;
+        bool cutsceneVideoVisible = cutscene?.VideoPlayer is { } vp
+            && GodotObject.IsInstanceValid(vp) && vp.Visible;
+        bool menuViewVisible = main.MenuView is { } mv
+            && GodotObject.IsInstanceValid(mv) && mv.Visible;
+        bool confirmDialogShown = main.WorldConfirmDialogView is { } cv
+            && GodotObject.IsInstanceValid(cv) && cv.Visible;
+        bool battleViewVisible = (main.WorldBattleView is { } wbv && GodotObject.IsInstanceValid(wbv) && wbv.Visible)
+            || (main.StoryBattleView is { } sbv && GodotObject.IsInstanceValid(sbv) && sbv.Visible);
+        bool shopViewVisible = main.ShopView is { } sv
+            && GodotObject.IsInstanceValid(sv) && sv.Visible;
+        bool finalDisplayVisible = comp?.FinalDisplay is { } fd
+            && GodotObject.IsInstanceValid(fd) && fd.Visible;
         bool sortedOrdered = true;
         if (battleDraw is { SortedSprites.Count: > 1 } draw)
         {
@@ -276,6 +338,37 @@ public sealed class ProbeSnapshot
             PerfNodeCount = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.ObjectNodeCount))),
             PerfVideoMemBytes = Convert.ToInt64(Math.Round(Performance.GetMonitor(Performance.Monitor.RenderVideoMemUsed))),
             PerfGcHeapBytes = GC.GetTotalMemory(false),
+            WorldBattleActive = main.WorldBattleActive,
+            WorldBattleMode = main.WorldBattleMode?.ToString(),
+            WorldBattleEnemyCount = worldBattle?.Current.Combat.Enemies.Count ?? 0,
+            WorldBattleEnemyHpTotal = worldBattle?.Current.Combat.Enemies.Sum(e => e.Hp) ?? 0,
+            WorldBattlePlayerHpTotal = worldBattle?.Current.Combat.Players.Sum(p => p.Hp) ?? 0,
+            WorldBattleAutoBattle = main.WorldBattleAutoBattle,
+            WorldBattleCompletedCount = main.WorldBattlesCompleted,
+            WorldBattleLastOutcome = main.LastWorldBattleOutcome?.ToString(),
+            WorldConfirmActive = main.WorldConfirmDialogActive,
+            WorldConfirmSelectionIsYes = main.WorldConfirmSelectionIsYes,
+            ShopActive = shop is { Mode: not Pal.Core.Menu.ExplorationShopMode.Closed },
+            ShopMode = shop?.Mode.ToString(),
+            ShopSelectedBuyItem = shop?.SelectedBuyItem ?? 0,
+            ShopSelectedSellItem = shop?.SelectedSellItem ?? 0,
+            ShopConfirmIndex = shop?.ConfirmIndex ?? 0,
+            PartyCount = world?.PartyRoles.Count ?? 0,
+            PartyLeaderRoleId = leaderRoleId,
+            PartyLeaderHp = leaderRole?.Hp ?? 0,
+            PartyLeaderMaxHp = leaderRole?.MaxHp ?? 0,
+            PartyLeaderMp = leaderRole?.Mp ?? 0,
+            PartyLeaderLevel = leaderRole?.Level ?? 0,
+            PartyCash = main.WorldCash?.Cash ?? 0u,
+            PartyInventorySlots = main.WorldInventory?.Slots.Count(s => s.ItemId != 0 && s.Amount > 0) ?? 0,
+            UiTitleOverlayVisible = titleOverlayVisible,
+            UiCutsceneVideoVisible = cutsceneVideoVisible,
+            UiMenuViewVisible = menuViewVisible,
+            UiConfirmDialogShown = confirmDialogShown,
+            UiBattleViewVisible = battleViewVisible,
+            UiShopViewVisible = shopViewVisible,
+            CompositorFinalDisplayVisible = finalDisplayVisible,
+            CompositorLutNonBlackCount = lutNonBlack,
             WorldObjects = main.Dynamic?.World?.AllObjects
                 .ToDictionary(o => o.Id, o => new WorldObjectProbe(o.State, o.X, o.Y))
         };
@@ -413,14 +506,85 @@ public sealed class ProbeSnapshot
             "perf.nodeCount" => PerfNodeCount,
             "perf.videoMemBytes" => PerfVideoMemBytes,
             "perf.gcHeapBytes" => PerfGcHeapBytes,
+            "worldBattle.active" => WorldBattleActive,
+            "worldBattle.mode" => WorldBattleMode,
+            "worldBattle.enemyCount" => WorldBattleEnemyCount,
+            "worldBattle.enemyHpTotal" => WorldBattleEnemyHpTotal,
+            "worldBattle.playerHpTotal" => WorldBattlePlayerHpTotal,
+            "worldBattle.autoBattle" => WorldBattleAutoBattle,
+            "worldBattle.completedCount" => WorldBattleCompletedCount,
+            "worldBattle.lastOutcome" => WorldBattleLastOutcome,
+            "worldConfirm.active" => WorldConfirmActive,
+            "worldConfirm.selectionIsYes" => WorldConfirmSelectionIsYes,
+            "shop.active" => ShopActive,
+            "shop.mode" => ShopMode,
+            "shop.selectedBuyItem" => ShopSelectedBuyItem,
+            "shop.selectedSellItem" => ShopSelectedSellItem,
+            "shop.confirmIndex" => ShopConfirmIndex,
+            "party.count" => PartyCount,
+            "party.leaderRoleId" => PartyLeaderRoleId,
+            "party.leaderHp" => PartyLeaderHp,
+            "party.leaderMaxHp" => PartyLeaderMaxHp,
+            "party.leaderMp" => PartyLeaderMp,
+            "party.leaderLevel" => PartyLeaderLevel,
+            "party.cash" => (long)PartyCash,
+            "party.inventorySlots" => PartyInventorySlots,
+            "ui.titleOverlayVisible" => UiTitleOverlayVisible,
+            "ui.cutsceneVideoVisible" => UiCutsceneVideoVisible,
+            "ui.menuViewVisible" => UiMenuViewVisible,
+            "ui.confirmDialogShown" => UiConfirmDialogShown,
+            "ui.battleViewVisible" => UiBattleViewVisible,
+            "ui.shopViewVisible" => UiShopViewVisible,
+            "compositor.finalDisplayVisible" => CompositorFinalDisplayVisible,
+            "compositor.lutNonBlackCount" => CompositorLutNonBlackCount,
             _ => throw new ArgumentException($"Unknown probe field '{field}'.", nameof(field))
         };
+    }
+
+    /// <summary>Validates L2 model-vs-Godot-UI visibility invariants. Returns empty list when consistent.</summary>
+    public IReadOnlyList<string> ValidateUiVisibilityInvariants()
+    {
+        var issues = new List<string>();
+        if (TitleActive)
+        {
+            bool shouldShowTitleOverlay = (TitlePhase is "MainMenu" or "LoadSlotSelect") && !TitleVideoPlaying;
+            if (shouldShowTitleOverlay && !UiTitleOverlayVisible)
+                issues.Add($"L2 UI drift: title.phase={TitlePhase} (videoPlaying=false) expects ui.titleOverlayVisible=true, actual=false.");
+            if (!shouldShowTitleOverlay && UiTitleOverlayVisible)
+                issues.Add($"L2 UI drift: title.phase={TitlePhase} (videoPlaying={TitleVideoPlaying}) expects ui.titleOverlayVisible=false, actual=true.");
+        }
+        if (WorldConfirmActive && !UiConfirmDialogShown)
+            issues.Add("L2 UI drift: worldConfirm.active=true expects ui.confirmDialogShown=true, actual=false.");
+        if (!WorldConfirmActive && UiConfirmDialogShown)
+            issues.Add("L2 UI drift: worldConfirm.active=false expects ui.confirmDialogShown=false, actual=true.");
+        if ((WorldBattleActive || BattleActive) && !UiBattleViewVisible)
+            issues.Add("L2 UI drift: battle active expects ui.battleViewVisible=true, actual=false.");
+        if (ShopActive && !UiShopViewVisible)
+            issues.Add("L2 UI drift: shop.active=true expects ui.shopViewVisible=true, actual=false.");
+        if (CompositorActive && !CompositorFinalDisplayVisible)
+            issues.Add("L2 UI drift: compositor.active=true expects compositor.finalDisplayVisible=true, actual=false.");
+        return issues;
     }
 
     public bool Evaluate(string expression, out string diagnostic)
     {
         if (string.IsNullOrWhiteSpace(expression))
             throw new ArgumentException("Probe condition expression cannot be empty.", nameof(expression));
+
+        // Support '||' (lower precedence than '&&') and '&&' compound expressions.
+        if (expression.Contains("||", StringComparison.Ordinal))
+        {
+            var orParts = expression.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var orDiags = new List<string>();
+            bool any = false;
+            foreach (var part in orParts)
+            {
+                if (Evaluate(part, out var d)) any = true;
+                orDiags.Add(d);
+            }
+            diagnostic = string.Join(" || ", orDiags);
+            return any;
+        }
 
         // Support '&&' compound expressions.
         if (expression.Contains("&&", StringComparison.Ordinal))
@@ -500,5 +664,38 @@ public sealed class ProbeSnapshot
 
         diagnostic = $"{field} {op} {rawExpected} (actual={actualText}) => {(result ? "PASS" : "FAIL")}";
         return result;
+    }
+
+    /// <summary>Static dry-run validation for YAML condition/assert expressions (catches unsupported parens, bad operators, or unknown fields).</summary>
+    public static void ValidateExpressionSyntax(string expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression))
+            throw new ArgumentException("Probe condition expression cannot be empty.", nameof(expression));
+        if (expression.IndexOfAny(['(', ')']) >= 0)
+            throw new ArgumentException($"Unsupported parentheses in probe expression '{expression}'. StateProbe evaluates '&&' tighter than '||'.");
+
+        var dummy = new ProbeSnapshot();
+        foreach (string orPart in expression.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (string part in orPart.Split("&&", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] operators = ["==", "!=", ">=", "<=", ">", "<"];
+                int idx = -1;
+                string? op = null;
+                foreach (var candidate in operators)
+                {
+                    int found = part.IndexOf(candidate, StringComparison.Ordinal);
+                    if (found > 0) { op = candidate; idx = found; break; }
+                }
+                if (op is null)
+                    throw new ArgumentException($"Unsupported probe expression '{part}' in '{expression}'. Expected '<field> <op> <value>'.");
+
+                string field = part[..idx].Trim();
+                string rawExpected = part[(idx + op.Length)..].Trim();
+                if (string.IsNullOrWhiteSpace(rawExpected))
+                    throw new ArgumentException($"Missing expected value in probe expression '{part}'.");
+                _ = dummy.GetField(field);
+            }
+        }
     }
 }

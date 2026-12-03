@@ -2,6 +2,9 @@ Set-StrictMode -Version Latest
 
 $script:PinnedGodotVersion = '4.7.2.stable.mono.official.ed1daf0bf'
 $script:PinnedGodotTemplateVersionDirName = '4.7.2.stable.mono'
+$script:PalEngineLockStream = $null
+$script:PalEngineLockPathHeld = $null
+$script:PalEngineLockDepth = 0
 $script:RequiredGodotExportTemplateFiles = @(
     'version.txt',
     'windows_release_x86_64.exe',
@@ -191,6 +194,141 @@ function New-RunSummaryObject {
     return $obj
 }
 
+function Get-PalEngineLockPath {
+    if (-not [string]::IsNullOrWhiteSpace($env:PAL_ENGINE_LOCK_PATH)) {
+        return [IO.Path]::GetFullPath($env:PAL_ENGINE_LOCK_PATH)
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'godot-pal-engine-serial.lock'
+}
+
+function Enter-PalEngineSerialLock {
+    param([string]$OwnerLabel = 'pal')
+
+    if ($script:PalEngineLockDepth -gt 0 -and $null -ne $script:PalEngineLockStream) {
+        $script:PalEngineLockDepth++
+        return
+    }
+
+    $lockPath = Get-PalEngineLockPath
+    $parent = Split-Path -Path $lockPath -Parent
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        [void][IO.Directory]::CreateDirectory($parent)
+    }
+    $ownerMetaPath = "$lockPath.owner.json"
+
+    try {
+        $stream = [IO.FileStream]::new(
+            $lockPath,
+            [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::ReadWrite,
+            [IO.FileShare]::None
+        )
+    } catch [IO.IOException] {
+        $holderInfo = 'another active process'
+        if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
+            try {
+                $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ($null -ne $rawMeta) {
+                    $holderPid = if ($rawMeta.PSObject.Properties['pid']) { [string]$rawMeta.pid } else { '?' }
+                    $holderOwner = if ($rawMeta.PSObject.Properties['owner']) { [string]$rawMeta.owner } else { 'unknown' }
+                    $holderSince = if ($rawMeta.PSObject.Properties['acquiredAtUtc']) { [string]$rawMeta.acquiredAtUtc } else { '?' }
+                    $holderInfo = "pid=$holderPid, owner=$holderOwner, since=$holderSince"
+                }
+            } catch {
+                # Ignore unreadable sidecar metadata; never probe external process command lines.
+            }
+        }
+        throw "Global engine serial lock is already held ($holderInfo); local Godot, GdUnit, asset prepare, and Reference Oracle operations must run strictly serially."
+    }
+
+    $script:PalEngineLockStream = $stream
+    $script:PalEngineLockPathHeld = $lockPath
+    $script:PalEngineLockDepth = 1
+
+    try {
+        $meta = [ordered]@{
+            pid           = $PID
+            owner         = $OwnerLabel
+            acquiredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+        }
+        $metaJson = ($meta | ConvertTo-Json -Compress) + "`n"
+        [IO.File]::WriteAllText($ownerMetaPath, $metaJson, [Text.UTF8Encoding]::new($false))
+    } catch {
+        # Sidecar metadata is diagnostic-only; keep the OS file lock authoritative.
+    }
+}
+
+function Exit-PalEngineSerialLock {
+    if ($script:PalEngineLockDepth -le 0) {
+        return
+    }
+    $script:PalEngineLockDepth--
+    if ($script:PalEngineLockDepth -gt 0) {
+        return
+    }
+
+    $lockPath = $script:PalEngineLockPathHeld
+    $stream = $script:PalEngineLockStream
+    $script:PalEngineLockStream = $null
+    $script:PalEngineLockPathHeld = $null
+
+    if ($null -ne $stream) {
+        try { $stream.Dispose() } catch { }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($lockPath)) {
+        $ownerMetaPath = "$lockPath.owner.json"
+        if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
+            try { Remove-Item -LiteralPath $ownerMetaPath -Force -ErrorAction SilentlyContinue } catch { }
+        }
+    }
+}
+
+function Invoke-WithPalEngineSerialLock {
+    param(
+        [string]$OwnerLabel = 'pal',
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock
+    )
+    Enter-PalEngineSerialLock -OwnerLabel $OwnerLabel
+    try {
+        return (& $ScriptBlock)
+    } finally {
+        Exit-PalEngineSerialLock
+    }
+}
+
+function Find-L1EngineLogAnomalies {
+    param([AllowEmptyString()][AllowNull()][string]$LogText)
+
+    if ([string]::IsNullOrWhiteSpace($LogText)) {
+        return @()
+    }
+
+    $patterns = @(
+        'SCRIPT ERROR:',
+        'SHADER ERROR:',
+        'Shader compilation failed',
+        'Failed to compile shader',
+        'Failed loading resource:',
+        'PAL_WORLD_LOAD_FAILED:',
+        'WorldLoadFailureTerminal=true',
+        'Main failed in '
+    )
+    $found = [Collections.Generic.List[string]]::new()
+    $lines = $LogText -split "`r?`n"
+    foreach ($line in $lines) {
+        $trimmed = $line.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed)) { continue }
+        foreach ($pat in $patterns) {
+            if ($trimmed.IndexOf($pat, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $found.Add($trimmed)
+                break
+            }
+        }
+        if ($found.Count -ge 20) { break }
+    }
+    return @($found)
+}
+
 Export-ModuleMember -Function @(
     'Get-PinnedGodotVersion',
     'Get-PinnedGodotTemplateVersionDirName',
@@ -204,5 +342,10 @@ Export-ModuleMember -Function @(
     'Assert-NoRunningGodotProcess',
     'Assert-PinnedGodotVersion',
     'Resolve-ReadyGodotBinary',
-    'New-RunSummaryObject'
+    'New-RunSummaryObject',
+    'Get-PalEngineLockPath',
+    'Enter-PalEngineSerialLock',
+    'Exit-PalEngineSerialLock',
+    'Invoke-WithPalEngineSerialLock',
+    'Find-L1EngineLogAnomalies'
 )

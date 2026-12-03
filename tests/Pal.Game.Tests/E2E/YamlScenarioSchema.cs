@@ -13,6 +13,12 @@ public sealed class YamlScenarioDocument
     public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
     public double TolerancePercent { get; set; } = 1.0;
+    /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
+    public bool RequireGolden { get; set; } = true;
+    /// <summary>When true, YamlE2ERunner executes each session via ScriptedYamlPolicy + GameplayDriver.</summary>
+    public bool UsePolicyDriver { get; set; } = false;
+    /// <summary>Optional checkpoint directory override for segment checkpoint relay.</summary>
+    public string? CheckpointDir { get; set; }
 
     /// <summary>
     /// Optional multi-process phases. When non-empty, pal.ps1 invokes one separate
@@ -120,6 +126,7 @@ public sealed class YamlScenarioStep
     public List<string> Assertions { get; set; } = new();
     public int TimeoutMs { get; set; } = 15000;
     public int HoldUpdates { get; set; } = 0;
+    public int? SourceStepIndex { get; set; }
     public int HoldMs { get; set; } = 0;
     public int Repeat { get; set; } = 1;
     public int MaxRounds { get; set; } = 200;
@@ -158,4 +165,19 @@ public sealed class YamlScenarioStep
     public int Slot { get; set; } = 1;
     public string? ContentIdentity { get; set; }
     public string? SaveNamespace { get; set; }
+    // M12-2 (#376) L3 pixel inspection & Diagnostic Bundle metadata:
+    public bool AllowBlackFrame { get; set; } = false;
+    public bool? RequireGolden { get; set; }
+    public string? ExpectedGoal { get; set; }
+    public string? SegmentName { get; set; }
+    // M12-3 (#377) C1 high-level primitives & Segment Checkpoint relay parameters:
+    public bool ConfirmYes { get; set; } = true;
+    public string? ShopAction { get; set; }
+    public int ItemIndex { get; set; } = 0;
+    public int TargetX { get; set; } = 0;
+    public int TargetY { get; set; } = 0;
+    public bool InteractOnArrival { get; set; } = false;
+    public string? CheckpointName { get; set; }
+    public string? CheckpointDir { get; set; }
+    public int? ObjectId { get; set; }
 }

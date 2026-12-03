@@ -21,6 +21,7 @@ public sealed class FrameComparisonResult
     public double TolerancePercent { get; init; }
     public int Width { get; init; }
     public int Height { get; init; }
+    public PixelIntegrityMetrics? PixelMetrics { get; init; }
 }
 
 public static class GoldenComparator
@@ -71,9 +72,11 @@ public static class GoldenComparator
         string artifactsDir,
         string goldenDir,
         bool updateGolden,
-        string commitSha)
+        string commitSha,
+        bool allowBlackFrame = false,
+        bool requireGolden = true)
     {
-        ValidateImageIntegrity(actual, $"{scenarioName}/{frameName}");
+        var pixelMetrics = L3PixelInspector.Inspect(actual, $"{scenarioName}/{frameName}", allowBlackFrame);
 
         string screenshotDir = Path.Combine(artifactsDir, "screenshots", scenarioName);
         Directory.CreateDirectory(screenshotDir);
@@ -81,6 +84,25 @@ public static class GoldenComparator
         if (actual.SavePng(actualPath) != Error.Ok)
             throw new IOException($"Failed to save actual screenshot: {actualPath}");
         string actualSha = Sha256File(actualPath);
+        string relActual = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/');
+
+        if (!pixelMetrics.Passed)
+        {
+            return new FrameComparisonResult
+            {
+                FrameName = frameName,
+                Status = "failed",
+                Error = pixelMetrics.FailureReason,
+                ActualPath = relActual,
+                ActualSha256 = actualSha,
+                GoldenSha256 = null,
+                DiffPercent = 100.0,
+                TolerancePercent = tolerancePercent,
+                Width = actual.GetWidth(),
+                Height = actual.GetHeight(),
+                PixelMetrics = pixelMetrics
+            };
+        }
 
         string goldenScenarioDir = Path.Combine(goldenDir, scenarioName);
         string goldenPath = Path.Combine(goldenScenarioDir, frameName + ".png");
@@ -94,13 +116,32 @@ public static class GoldenComparator
             {
                 FrameName = frameName,
                 Status = "updated",
-                ActualPath = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/'),
+                ActualPath = relActual,
                 ActualSha256 = actualSha,
                 GoldenSha256 = actualSha,
                 DiffPercent = 0.0,
                 TolerancePercent = tolerancePercent,
                 Width = actual.GetWidth(),
-                Height = actual.GetHeight()
+                Height = actual.GetHeight(),
+                PixelMetrics = pixelMetrics
+            };
+        }
+
+        if (!requireGolden && !File.Exists(goldenPath))
+        {
+            return new FrameComparisonResult
+            {
+                FrameName = frameName,
+                Status = "passed",
+                Error = null,
+                ActualPath = relActual,
+                ActualSha256 = actualSha,
+                GoldenSha256 = null,
+                DiffPercent = 0.0,
+                TolerancePercent = tolerancePercent,
+                Width = actual.GetWidth(),
+                Height = actual.GetHeight(),
+                PixelMetrics = pixelMetrics
             };
         }
 
@@ -111,13 +152,14 @@ public static class GoldenComparator
                 FrameName = frameName,
                 Status = "failed",
                 Error = $"Missing golden image for '{scenarioName}/{frameName}'. Run with --update-golden to establish baseline.",
-                ActualPath = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/'),
+                ActualPath = relActual,
                 ActualSha256 = actualSha,
                 GoldenSha256 = null,
                 DiffPercent = 100.0,
                 TolerancePercent = tolerancePercent,
                 Width = actual.GetWidth(),
-                Height = actual.GetHeight()
+                Height = actual.GetHeight(),
+                PixelMetrics = pixelMetrics
             };
         }
 
@@ -144,14 +186,15 @@ public static class GoldenComparator
             FrameName = frameName,
             Status = passed ? "passed" : "failed",
             Error = passed ? null : $"Golden diff {diffPercent:0.###}% exceeds tolerance {tolerancePercent:0.###}%.",
-            ActualPath = Path.GetRelativePath(artifactsDir, actualPath).Replace('\\', '/'),
+            ActualPath = relActual,
             ActualSha256 = actualSha,
             GoldenSha256 = goldenSha,
             DiffPath = diffRelPath,
             DiffPercent = Math.Round(diffPercent, 4),
             TolerancePercent = tolerancePercent,
             Width = actual.GetWidth(),
-            Height = actual.GetHeight()
+            Height = actual.GetHeight(),
+            PixelMetrics = pixelMetrics
         };
     }
 

@@ -21,10 +21,10 @@ public sealed partial class PalShopView : Node2D
     private Color[] palette = [];
     private string[] buyLines = [];
     private int selectedBuyItem;
-    private string buyStatusText = "";
+    private string[] buyStatusLines = [];
     private string[] sellLines = [];
     private int selectedSellItem;
-    private string sellStatusText = "";
+    private string[] sellStatusLines = [];
     private string confirmNoText = "";
     private string confirmYesText = "";
     private int confirmIndex;
@@ -54,9 +54,9 @@ public sealed partial class PalShopView : Node2D
         this.palette = palette.ToArray();
         this.itemBitmaps = itemBitmaps;
         buyLines = [];
-        buyStatusText = "";
+        buyStatusLines = [];
         sellLines = [];
-        sellStatusText = "";
+        sellStatusLines = [];
         confirmNoText = "";
         confirmYesText = "";
         presentedItemBitmap = null;
@@ -66,7 +66,7 @@ public sealed partial class PalShopView : Node2D
             selectedBuyItem = shop.SelectedBuyItem;
             buyLines = rows.Select(row => $"{row.Name} {row.Price}").ToArray();
             var status = shop.BuyStatusView();
-            buyStatusText = $"{status.CashLabel}:{status.Cash} {status.OwnedLabel}:{status.Owned}";
+            buyStatusLines = [$"{status.CashLabel}:{status.Cash}", $"{status.OwnedLabel}:{status.Owned}"];
             presentedItemBitmap = ResolveItemBitmap(rows[selectedBuyItem].ObjectId, rows[selectedBuyItem].Bitmap);
             if (shop.Mode == ExplorationShopMode.BuyConfirm) LoadConfirm();
         }
@@ -79,15 +79,15 @@ public sealed partial class PalShopView : Node2D
             // The empty bag keeps the sell page presentable (itemmenu.c counts an empty
             // inventory without rejecting): uigame.c PAL_SellMenu_OnItemChange over object 0
             // draws the cash panel and leaves the price box empty; no row means no picture.
-            sellStatusText = rows.Count == 0
-                ? $"{status.CashLabel}:{status.Cash}"
-                : $"{status.CashLabel}:{status.Cash} {status.PriceLabel}:{status.Price}";
+            sellStatusLines = rows.Count == 0
+                ? [$"{status.CashLabel}:{status.Cash}"]
+                : [$"{status.CashLabel}:{status.Cash}", $"{status.PriceLabel}:{status.Price}"];
             presentedItemBitmap = rows.Count > 0
                 ? ResolveItemBitmap(rows[selectedSellItem].ObjectId, rows[selectedSellItem].Bitmap)
                 : null;
             if (shop.Mode == ExplorationShopMode.SellConfirm) LoadConfirm();
         }
-        PalMenuView.ValidateTexts(font!, buyLines.Append(buyStatusText).Concat(sellLines).Append(sellStatusText)
+        PalMenuView.ValidateTexts(font!, buyLines.Concat(buyStatusLines).Concat(sellLines).Concat(sellStatusLines)
             .Append(confirmNoText).Append(confirmYesText));
         QueueRedraw();
         void LoadConfirm()
@@ -102,54 +102,82 @@ public sealed partial class PalShopView : Node2D
     public override void _Draw()
     {
         if (shop is null || font is null || palette.Length != 256 || shop.Mode == ExplorationShopMode.Closed) return;
-        DrawRect(new Rect2(0, 0, 320, 200), palette[0], filled: true);
-        DrawRect(new Rect2(2, 2, 316, 196), PaletteColor(0x4F), width: 1);
-        if (shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm)
+        MenuWindowColors colors = PalConfirmDialogView.ResolveWindowColors(palette);
+        bool isBuyMode = shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm;
+        string[] lines = isBuyMode ? buyLines : sellLines;
+        int selectedIndex = isBuyMode ? selectedBuyItem : selectedSellItem;
+        string[] statusLines = isBuyMode ? buyStatusLines : sellStatusLines;
+        int itemWidth = presentedItemBitmap is { } preview ? preview.Frame.Width : 0;
+        int itemHeight = presentedItemBitmap is { } previewSize ? previewSize.Frame.Height : 0;
+
+        // Windowed 98-style shop panels: leaves the underlying shop scene visible around the
+        // list, item preview, and cash/status frames, and uses filled: false on every border.
+        ShopWindowLayout layout = ShopWindowLayout.Compute(
+            lines.Length,
+            selectedIndex,
+            statusLines.Length,
+            itemWidth,
+            itemHeight);
+
+        DrawPanel(layout.ListPanel, colors);
+        Color normalText = PalConfirmDialogView.ToColor(colors.NormalText);
+        Color selectedText = PalConfirmDialogView.ToColor(colors.SelectedText);
+        Color selectedCursor = PalConfirmDialogView.ToColor(colors.SelectedCursor);
+        Color selectedRowFill = PalConfirmDialogView.ToColor(colors.SelectedRowFill);
+        Color shadow = PalConfirmDialogView.ToColor(colors.TextShadow);
+
+        for (int visible = 0; visible < layout.VisibleRowCount; visible++)
         {
-            // uigame.c PAL_BuyMenu: the store rows with their price numbers; the selected row's
-            // item box draws the object's BALL bitmap beside the cash/owned panel.
-            for (int index = 0; index < buyLines.Length; index++)
+            int index = layout.FirstVisibleRow + visible;
+            bool selected = index == selectedIndex;
+            int rowY = layout.ListPanel.Y + 6 + visible * MenuWindowTheme.RowHeight;
+            if (selected)
             {
-                bool selected = index == selectedBuyItem;
-                DrawBitmapText(buyLines[index], 16, 12 + index * 18, selected ? 5 : 0x4F);
-                if (selected) DrawRect(new Rect2(8, 20 + index * 18, 6, 6), PaletteColor(5));
+                DrawRect(new Rect2(layout.ListPanel.X + 3, rowY - 1, layout.ListPanel.Width - 6, 16), selectedRowFill, filled: true);
+                DrawRect(new Rect2(layout.ListPanel.X + 5, rowY + 5, 6, 6), selectedCursor, filled: true);
             }
-            DrawBitmapText(buyStatusText, 150, 12, 0x4F);
-            if (presentedItemBitmap is { } buyBitmap)
-            {
-                DrawRect(new Rect2(236, 30, 48, buyBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
-                DrawItemBitmap(buyBitmap.Frame, 240, 34);
-            }
-            DrawConfirmBox();
-            return;
+            DrawBitmapText(lines[index], layout.ListPanel.X + 14, rowY, selected ? selectedText : normalText, shadow);
         }
-        // The sell pages (itemmenu.c over the compressed bag with sale prices; PAL_SellMenu's
-        // cash and price panel beside the list).
-        for (int index = 0; index < sellLines.Length; index++)
+
+        if (presentedItemBitmap is { } itemBitmap && layout.PreviewPanel is { } previewRect)
         {
-            bool selected = index == selectedSellItem;
-            DrawBitmapText(sellLines[index], 16, 12 + index * 18, selected ? 5 : 0x4F);
-            if (selected) DrawRect(new Rect2(8, 20 + index * 18, 6, 6), PaletteColor(5));
+            DrawPanel(previewRect, colors);
+            DrawItemBitmap(itemBitmap.Frame, layout.ItemBitmapX, layout.ItemBitmapY);
         }
-        DrawBitmapText(sellStatusText, 150, 12, 0x4F);
-        if (presentedItemBitmap is { } sellBitmap)
-        {
-            DrawRect(new Rect2(236, 30, 48, sellBitmap.Frame.Height + 8), PaletteColor(0x4F), width: 1);
-            DrawItemBitmap(sellBitmap.Frame, 240, 34);
-        }
-        DrawConfirmBox();
+
+        DrawPanel(layout.StatusPanel, colors);
+        for (int i = 0; i < statusLines.Length; i++)
+            DrawBitmapText(statusLines[i], layout.StatusPanel.X + 8, layout.StatusPanel.Y + 6 + i * MenuWindowTheme.RowHeight, normalText, shadow);
+
+        DrawConfirmBox(colors, normalText, selectedText, selectedCursor, selectedRowFill, shadow);
     }
 
     /// <summary>uigame.c PAL_ConfirmMenu's No/Yes box: two single rows, the cursor on the
     /// selected one; absent outside the confirm phases.</summary>
-    private void DrawConfirmBox()
+    private void DrawConfirmBox(
+        MenuWindowColors colors,
+        Color normalText,
+        Color selectedText,
+        Color selectedCursor,
+        Color selectedRowFill,
+        Color shadow)
     {
         if (shop!.Mode is not (ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm)) return;
-        DrawRect(new Rect2(112, 96, 96, 40), palette[0], filled: true);
-        DrawRect(new Rect2(112, 96, 96, 40), PaletteColor(0x4F), width: 1);
-        DrawBitmapText(confirmNoText, 120, 100, confirmIndex == 0 ? 5 : 0x4F);
-        DrawBitmapText(confirmYesText, 120, 118, confirmIndex == 1 ? 5 : 0x4F);
-        DrawRect(new Rect2(114, 106 + confirmIndex * 18, 6, 6), PaletteColor(5));
+        UiRect confirm = MenuWindowTheme.ConfirmPanel;
+        DrawPanel(confirm, colors);
+
+        int selectedRowY = confirm.Y + 5 + confirmIndex * MenuWindowTheme.RowHeight;
+        DrawRect(new Rect2(confirm.X + 3, selectedRowY - 1, confirm.Width - 6, 16), selectedRowFill, filled: true);
+        DrawRect(new Rect2(confirm.X + 5, selectedRowY + 5, 6, 6), selectedCursor, filled: true);
+        DrawBitmapText(confirmNoText, confirm.X + 14, confirm.Y + 5, confirmIndex == 0 ? selectedText : normalText, shadow);
+        DrawBitmapText(confirmYesText, confirm.X + 14, confirm.Y + 23, confirmIndex == 1 ? selectedText : normalText, shadow);
+    }
+
+    private void DrawPanel(UiRect rect, MenuWindowColors colors)
+    {
+        var box = new Rect2(rect.X, rect.Y, rect.Width, rect.Height);
+        DrawRect(box, PalConfirmDialogView.ToColor(colors.PanelBackground), filled: true);
+        DrawRect(box, PalConfirmDialogView.ToColor(colors.Border), filled: false, width: 1);
     }
 
     /// <summary>Resolves one shop row's BALL bitmap through the prepared native chain. The
@@ -178,7 +206,7 @@ public sealed partial class PalShopView : Node2D
             }
     }
 
-    private int DrawBitmapText(string text, int x, int y, int colorIndex)
+    private int DrawBitmapText(string text, int x, int y, Color textColor, Color shadowColor)
     {
         foreach (Rune rune in text.EnumerateRunes())
         {
@@ -187,10 +215,10 @@ public sealed partial class PalShopView : Node2D
             for (int column = 0; column < glyph.Width; column++)
             {
                 if (!glyph.IsSet(column, row)) continue;
-                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), palette[0]);
-                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), palette[0]);
-                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), palette[0]);
-                DrawRect(new Rect2(x + column, y + row, 1, 1), PaletteColor(colorIndex));
+                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), shadowColor);
+                DrawRect(new Rect2(x + column, y + row, 1, 1), textColor);
             }
             x += glyph.Width;
         }

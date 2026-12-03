@@ -1,0 +1,632 @@
+name: c1-yuhang-s0-s2
+version: "1"
+description: "M12-6 (#380) C1 Yuhang Town S0-S2 strict serial relay on real GPU via ScriptedYamlPolicy + GameplayDriver + SegmentCheckpointStore."
+requiredScope: full
+usePolicyDriver: true
+requireGolden: false
+timeoutSeconds: 240
+tolerancePercent: 1.0
+phases:
+  - name: S0
+    saveNamespace: "user://t3-e2e-c1-s0"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c1-s0
+      - --settings-path
+      - user://t3-e2e-c1-settings.json
+    steps:
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && title.selectedOption == NewGame && ui.titleOverlayVisible == true"
+        timeoutMs: 10000
+      - action: capture
+        name: "s0-01-title-main-menu"
+        segmentName: S0
+        expectedGoal: "98 Title Main Menu visible with NewGame selected"
+        settleFrames: 3
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == NewGameIntro && title.videoPlaying == true && ui.titleOverlayVisible == false"
+        timeoutMs: 10000
+      - action: capture
+        name: "s0-02-cutscene-3ogv"
+        segmentName: S0
+        expectedGoal: "3.ogv playing with title menu overlay completely hidden and non-black video"
+        settleFrames: 450
+      - action: skip_cutscene
+        condition: "title.phase == Playing && world.sceneId == 1"
+        timeoutMs: 25000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 1"
+          - "ui.titleOverlayVisible == false"
+      - action: wait
+        condition: "dialogue.active == true"
+        timeoutMs: 10000
+      - action: capture
+        name: "s0-03-scene1-dream"
+        segmentName: S0
+        expectedGoal: "Scene 1 dream opening dialogue active"
+        settleFrames: 2
+        allowBlackFrame: true
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && world.sceneSwitches == 1"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 2 && dynamic.triggerActive == false && dynamic.phase == Exploring && world.enteringScene == false"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.object.4.state == 1 && world.object.11.state == 0"
+        timeoutMs: 30000
+      - action: capture
+        name: "s0-04-scene2-inn-2f"
+        segmentName: S0
+        expectedGoal: "Scene 2 Inn 2F after Aunt Li wakes Xiaoyao"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 1152
+        targetY: 384
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1264
+        targetY: 1352
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && party.cash >= 500"
+        timeoutMs: 90000
+      - action: capture
+        name: "s0-05-scene4-miao-reward"
+        segmentName: S0
+        expectedGoal: "Scene 4 Inn 1F after Miao leader 500 cash reward"
+        settleFrames: 2
+      - action: wait
+        condition: "world.object.57.x == 1136 && world.object.57.y == 1624"
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 1168
+        targetY: 1368
+        condition: "leader.y >= 1440 && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1136
+        targetY: 1624
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.57.state == 0"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 1024
+        targetY: 1680
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.21.state == 1"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 992
+        targetY: 1472
+        condition: "world.sceneId == 2 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 704
+        targetY: 1072
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 656
+        targetY: 1144
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.16.state == 1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 688
+        targetY: 1288
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1248
+        targetY: 1456
+        condition: "leader.y <= 1400 && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1424
+        targetY: 1416
+        interactOnArrival: true
+        condition: "world.object.74.state == 1 && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1456
+        targetY: 1400
+        condition: "world.sceneId == 2 && world.enteringScene == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1264
+        targetY: 1096
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.16.state == 0"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 1200
+        targetY: 1128
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1168
+        targetY: 1368
+        condition: "leader.y >= 1440 && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1024
+        targetY: 1680
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 272
+        timeoutMs: 25000
+      - action: wait
+        condition: "dynamic.triggerActive == true || dialogue.active == true || world.object.63.state == 0"
+        timeoutMs: 10000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.63.state == 0"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 992
+        targetY: 1472
+        condition: "world.sceneId == 2 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 704
+        targetY: 1072
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && party.cash >= 550"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 688
+        targetY: 1288
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: capture
+        name: "s0-06-scene4-taoist-and-aunt-ready"
+        segmentName: S0
+        expectedGoal: "Scene 4 after Drunken Taoist invitation and Aunt Li 50 cash"
+        settleFrames: 2
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: S0
+        slot: 1
+
+  - name: S1
+    saveNamespace: "user://t3-e2e-c1-s1"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c1-s1
+      - --settings-path
+      - user://t3-e2e-c1-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: S0
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+      - action: key_tap
+        key: Down
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 4 && world.enteringScene == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 976
+        targetY: 1704
+        condition: "world.sceneId == 5 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: capture
+        name: "s1-01-yuhang-town"
+        segmentName: S1
+        expectedGoal: "Scene 5 Yuhang Town square after leaving Inn"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 1152
+        targetY: 1664
+        objectId: 77
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1328
+        condition: "world.sceneId == 6 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+      - action: capture
+        name: "s1-03-yuhang-dock"
+        segmentName: S1
+        expectedGoal: "Scene 6 Yuhang Dock"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 656
+        targetY: 1240
+        interactOnArrival: true
+        condition: "world.object.138.state == 0 && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 672
+        targetY: 1232
+        condition: "world.sceneId == 13 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 35000
+      - action: walk_to
+        targetX: 880
+        targetY: 568
+        interactOnArrival: true
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "shop.active == true && ui.shopViewVisible == true"
+        timeoutMs: 20000
+      - action: capture
+        name: "s1-02-shop-open"
+        segmentName: S1
+        expectedGoal: "Scene 13 Zeng Bo weapon/armor shop open with UI visible"
+        settleFrames: 2
+      - action: shop_interact
+        shopAction: buy
+        itemIndex: 0
+        timeoutMs: 20000
+      - action: assert
+        assertions:
+          - "shop.active == false"
+          - "ui.shopViewVisible == false"
+          - "party.inventorySlots >= 1"
+      - action: menu_equip_item
+        objectId: 167
+        targetSlot: 0
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 640
+        targetY: 624
+        condition: "world.sceneId == 6 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 512
+        targetY: 1408
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "worldConfirm.active == true && ui.confirmDialogShown == true"
+        timeoutMs: 20000
+      - action: capture
+        name: "s1-04-world-confirm"
+        segmentName: S1
+        expectedGoal: "0x000A confirm dialog shown at Dock Fruit Vendor"
+        settleFrames: 2
+      - action: world_confirm
+        confirmYes: true
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 1040
+        targetY: 1432
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 960
+        targetY: 1376
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: S1
+        slot: 1
+
+  - name: S2
+    saveNamespace: "user://t3-e2e-c1-s2"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c1-s2
+      - --settings-path
+      - user://t3-e2e-c1-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: S1
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+      - action: key_tap
+        key: Down
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 6 && world.enteringScene == false"
+        timeoutMs: 25000
+      # 1. Return from Scene 6 Dock -> Scene 5 Yuhang Town (onEnter 903 triggers Xianglan alert, activates Scene 3 Kitchen Obj#35/36/37)
+      - action: walk_to
+        targetX: 192
+        targetY: 1680
+        condition: "world.sceneId == 5"
+        timeoutMs: 35000
+      - action: advance_dialogue
+        condition: "world.sceneId == 5 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.enteringScene == false && world.object.37.state == 2"
+        timeoutMs: 60000
+      # 2. Scene 5 -> Scene 4 Inn 1F -> Scene 3 Kitchen (Dr. Hong & Wang Xiaohu)
+      - action: walk_to
+        targetX: 1296
+        targetY: 872
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 1328
+        targetY: 1448
+        condition: "world.sceneId == 3 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1424
+        targetY: 728
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 1472
+        targetY: 736
+        interactOnArrival: true
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.60.state == 2"
+        timeoutMs: 45000
+      # 3. Kitchen -> Scene 4 Inn 1F -> Miao leader gives Break-Sky Hammer (sets Obj#124 Zhang Si pos=1152,1376, entry=1465)
+      - action: walk_to
+        targetX: 1184
+        targetY: 784
+        condition: "world.sceneId == 4 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 976
+        targetY: 1704
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && world.object.124.x == 1152"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.object.60.y < 1640"
+        timeoutMs: 15000
+      - action: capture
+        name: "s2-01-inn-hammer-acquired"
+        segmentName: S2
+        expectedGoal: "Scene 4 after Miao leader gives Break-Sky Hammer and sets Zhang Si ready at Dock"
+        settleFrames: 2
+      # 4. Exit Inn -> Scene 5 -> Scene 6 Dock -> Zhang Si (1465) -> Board Boat -> Scene 15 Fairy Island
+      - action: walk_to
+        targetX: 976
+        targetY: 1704
+        condition: "world.sceneId == 5 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1328
+        condition: "world.sceneId == 6 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 1152
+        targetY: 1376
+        objectId: 124
+        interactOnArrival: true
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: capture
+        name: "s2-02-dock-boat-ready"
+        segmentName: S2
+        expectedGoal: "Scene 6 Dock with Zhang Si boat unlocked (entry 1509) for Fairy Island"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 1184
+        targetY: 1424
+        objectId: 117
+        condition: "world.sceneId == 15"
+        timeoutMs: 35000
+      - action: advance_dialogue
+        condition: "world.sceneId == 15 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: capture
+        name: "s2-03-fairy-island-arrival"
+        segmentName: S2
+        expectedGoal: "Scene 15 Fairy Island landing after Zhang Si boat sail cutscene"
+        settleFrames: 2
+      # 5. Scene 15 -> Scene 16 Fairy Island Meadow -> real WorldBattle -> Scene 18 Six-Statue Maze entry
+      - action: walk_to
+        targetX: 1472
+        targetY: 448
+        condition: "world.sceneId == 16 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 35000
+      - action: walk_to
+        targetX: 688
+        targetY: 1544
+        objectId: 207
+        condition: "worldBattle.active == true"
+        timeoutMs: 35000
+      - action: wait
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 10000
+      - action: capture
+        name: "s2-04-fairy-island-world-battle"
+        segmentName: S2
+        expectedGoal: "Real WorldBattle active on Fairy Island meadow with battle view visible"
+        settleFrames: 2
+      - action: world_battle_rounds
+        condition: "worldBattle.active == false && worldBattle.completedCount >= 1"
+        timeoutMs: 60000
+        maxRounds: 200
+      - action: menu_use_item
+        objectId: 92
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 1824
+        targetY: 944
+        condition: "world.sceneId == 18 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 135000
+      - action: capture
+        name: "s2-05-statue-maze-entry"
+        segmentName: S2
+        expectedGoal: "Scene 18 Fairy Island Six-Statue Maze entry reached"
+        settleFrames: 2
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: S2
+        slot: 1

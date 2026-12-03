@@ -57,7 +57,14 @@ function Invoke-PowerShellScript {
 
 function Invoke-Pal {
     param([string[]]$Arguments)
-    return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
+    $prevNoEnv = $env:PAL_NO_ENV_LOCAL
+    try {
+        $env:PAL_NO_ENV_LOCAL = '1'
+        return Invoke-PowerShellScript -ScriptPath $palEntry -Arguments $Arguments
+    } finally {
+        if ($null -eq $prevNoEnv) { Remove-Item Env:PAL_NO_ENV_LOCAL -ErrorAction SilentlyContinue }
+        else { $env:PAL_NO_ENV_LOCAL = $prevNoEnv }
+    }
 }
 
 $completed = $false
@@ -749,6 +756,107 @@ try {
     $selPkgWorkflow = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('.github/workflows/package.yml')
     Assert-Equal 'full' $selPkgWorkflow.Mode '.github/workflows/package.yml must trigger full fallback in affected-map.psd1'
     Pass 'package.yml workflow SHA pinning, path filters, least-privilege release job, and front-door invocation'
+
+    # Case 32: M12-1 cross-process global engine serial lock & L1 engine anomaly scanner
+    $prevLockEnv = $env:PAL_ENGINE_LOCK_PATH
+    $testLockPath = Join-Path $workDir 'm12-serial-test.lock'
+    try {
+        $env:PAL_ENGINE_LOCK_PATH = $testLockPath
+        # Same-process re-entrancy succeeds and releases cleanly
+        $reentrantVal = Invoke-WithPalEngineSerialLock -OwnerLabel 'outer-test' -ScriptBlock {
+            Invoke-WithPalEngineSerialLock -OwnerLabel 'inner-test' -ScriptBlock { 'ok-reentrant' }
+        }
+        Assert-Equal 'ok-reentrant' $reentrantVal 'same-process re-entrant engine lock must succeed'
+        Assert-True (-not (Test-Path -LiteralPath "$testLockPath.owner.json")) 'owner metadata sidecar must be removed after lock release'
+
+        # Cross-process contention must fail-closed with sanitized diagnostic
+        $contendScript = Join-Path $workDir 'try-lock.ps1'
+        $commonPathEsc = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+        [IO.File]::WriteAllText($contendScript, "Import-Module '$commonPathEsc' -Force; Enter-PalEngineSerialLock -OwnerLabel 'contender'; Exit-PalEngineSerialLock`n", $utf8)
+        Invoke-WithPalEngineSerialLock -OwnerLabel 'holder-test' -ScriptBlock {
+            $contendRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
+            Assert-True ($contendRes.ExitCode -ne 0) 'contending process must fail-closed when global engine lock is held'
+            Assert-True ($contendRes.StdErr -match 'Global engine serial lock is already held' -and $contendRes.StdErr -match 'holder-test') "lock contention error must report sanitized owner; got: $($contendRes.StdErr)"
+        }
+        # After release, child process can acquire cleanly
+        $afterRelRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
+        Assert-Equal 0 $afterRelRes.ExitCode "child process must acquire lock after release; stderr=$($afterRelRes.StdErr)"
+
+        # L1 engine/script anomaly scanner
+        Assert-Equal 0 (@(Find-L1EngineLogAnomalies -LogText "PAL_GAME_READY:Core ready`nPassed! 10/10")).Count 'clean log must yield 0 L1 anomalies'
+        $dirtyLog = "INFO ok`nERROR: SCRIPT ERROR: NullReferenceException`nShader compilation failed: pal_final_lut`nFailed loading resource: res://missing.tres`nWorldLoadFailureTerminal=true"
+        $foundAnoms = @(Find-L1EngineLogAnomalies -LogText $dirtyLog)
+        Assert-Equal 4 $foundAnoms.Count "dirty log must yield 4 L1 anomalies; got $($foundAnoms.Count)"
+    } finally {
+        if ($null -eq $prevLockEnv) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv }
+    }
+    Pass 'M12-1 cross-process global engine serial lock and L1 engine anomaly scanner'
+
+    # Case 33: M12-5 Reference Oracle out-of-repo boundary, serial lock, and L4ReviewContract schema/sanitization
+    Import-Module (Join-Path $repoRoot 'scripts/pal/L4ReviewContract.psm1') -Force
+    $oracleScript = Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'
+    $prevOracleDir = $env:PAL_REFERENCE_RUNNER_DIR
+    $prevLockEnv33 = $env:PAL_ENGINE_LOCK_PATH
+    try {
+        $env:PAL_ENGINE_LOCK_PATH = Join-Path $workDir 'm12-oracle-test.lock'
+        # Unset PAL_REFERENCE_RUNNER_DIR -> fail-closed
+        Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue
+        $unsetOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-True ($unsetOracleRes.ExitCode -ne 0) 'Compare-ReferenceOracle without PAL_REFERENCE_RUNNER_DIR must fail-closed'
+
+        # Pointing inside repo (reference/sdlpal) -> fail-closed!
+        $env:PAL_REFERENCE_RUNNER_DIR = Join-Path $repoRoot 'reference/sdlpal'
+        $inRepoOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-True ($inRepoOracleRes.ExitCode -ne 0) 'Compare-ReferenceOracle pointing inside repository must fail-closed'
+        Assert-True ($inRepoOracleRes.StdErr -match 'strictly OUTSIDE') "in-repo oracle error must state strictly OUTSIDE; got: $($inRepoOracleRes.StdErr)"
+
+        # Valid out-of-repo temp dir -> succeeds with redacted output
+        $fakeOracleDir = Join-Path $workDir 'fake-out-of-repo-oracle'
+        [void][IO.Directory]::CreateDirectory($fakeOracleDir)
+        $env:PAL_REFERENCE_RUNNER_DIR = $fakeOracleDir
+        $okOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
+        Assert-Equal 0 $okOracleRes.ExitCode "valid out-of-repo oracle status must exit 0; stderr=$($okOracleRes.StdErr)"
+        Assert-True ($okOracleRes.StdOut -match 'outsideRepo=true') "oracle status must confirm outsideRepo=true; got: $($okOracleRes.StdOut)"
+
+        # L4ReviewContract validation & sanitized Markdown rendering
+        $validL4 = [pscustomobject]@{
+            schemaVersion  = 1
+            bundleManifest = '.artifacts/pal/run/diagnostic-bundle/checkpoint-manifest.json'
+            commitSha      = 'abc1234'
+            reviewedAtUtc  = '2026-12-03T00:00:00Z'
+            anchorsChecked = @(
+                [pscustomobject]@{ anchorId = 'S0/01-inn'; segment = 'S0'; visual = 'pass'; state = 'pass'; audio = 'pass'; verdict = 'pass' }
+            )
+            findings       = @(
+                [pscustomobject]@{ id = 'F-01'; checkpointId = 'S1/02-town'; severity = 'P2'; oracleArbitrated = $true; summary = '1px shadow alignment variance' }
+            )
+            summary        = [pscustomobject]@{ p0Count = 0; p1Count = 0; p2Count = 1; exemptCount = 0; p0P1Zeroed = $true }
+        }
+        $l4Check = Test-L4ReviewReport -Report $validL4
+        Assert-True $l4Check.valid "valid L4 review report must pass validation: $($l4Check.errors -join '; ')"
+        $l4Md = Format-L4ReviewMarkdown -Report $validL4
+        Assert-True ($l4Md -match 'P0=0, P1=0, P2=1, Exempt=0' -and $l4Md -match 'P0/P1 Zeroed\*\*: YES') 'L4 markdown must render sanitized severity counts'
+
+        # Invalid severity & private path must fail validation
+        $badL4 = [pscustomobject]@{
+            schemaVersion  = 1
+            bundleManifest = 'C:\Users\secret\manifest.json'
+            commitSha      = 'abc1234'
+            reviewedAtUtc  = '2026-12-03T00:00:00Z'
+            anchorsChecked = @()
+            findings       = @([pscustomobject]@{ id = 'F-99'; checkpointId = 'S0/x'; severity = 'CRITICAL'; oracleArbitrated = $false; summary = 'bad' })
+            summary        = [pscustomobject]@{ p0Count = 0; p1Count = 0; p2Count = 0; exemptCount = 0; p0P1Zeroed = $true }
+        }
+        $badCheck = Test-L4ReviewReport -Report $badL4
+        Assert-True (-not $badCheck.valid) 'L4 report with private path or invalid severity must fail validation'
+    } finally {
+        if ($null -eq $prevOracleDir) { Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir }
+        if ($null -eq $prevLockEnv33) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv33 }
+    }
+    Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."

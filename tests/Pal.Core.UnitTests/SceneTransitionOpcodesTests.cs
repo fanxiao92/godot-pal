@@ -263,4 +263,50 @@ public sealed class SceneTransitionOpcodesTests
         // Scene 1 objects have no lingering sprite reference; scene 2 objects (if matching sprite 11) have scene2Sprite attached.
         Assert.All(bundle.World.AllObjects.Where(o => o.Id <= 1), o => Assert.Null(o.Sprite));
     }
+
+    [Fact]
+    public void Redraw_0x0005_after_FadeOut_0x0050_attaches_FadeIn_and_clears_NeedToFadeIn()
+    {
+        // L0001: fadeOut delay=0 (NeedToFadeIn=true)
+        // L0002: redraw delayUnits=0 updateGestures=0 -> PAL_MakeScene fades palette back in when NeedToFadeIn is true
+        // L0003: redraw delayUnits=0 updateGestures=0 -> NeedToFadeIn already cleared -> no ScreenTransition
+        var events = BuildEvents(5, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0050, """{"op":"fadeOut","delay":0}""", 5);
+            SetCmd(cmds, 2, 0x0005, """{"op":"redraw","delayUnits":0,"updateGestures":0}""", 5);
+            SetCmd(cmds, 3, 0x0005, """{"op":"redraw","delayUnits":0,"updateGestures":0}""", 5);
+        });
+
+        var bundle = MakeCampaignWorld();
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), bundle.World);
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal("fadeOut", trigger.PendingTransition?.Kind);
+        Assert.True(bundle.World.NeedToFadeIn);
+        Assert.True(trigger.AcknowledgeTransition(trigger.PendingTransition!.Id));
+
+        Assert.Equal("redraw", trigger.PendingTransition?.Kind);
+        Assert.Equal(ScreenTransitionKind.FadeIn, trigger.PendingTransition?.ScreenTransition?.Kind);
+        Assert.False(bundle.World.NeedToFadeIn);
+        Assert.True(trigger.AcknowledgeTransition(trigger.PendingTransition!.Id));
+
+        Assert.Equal("redraw", trigger.PendingTransition?.Kind);
+        Assert.Null(trigger.PendingTransition?.ScreenTransition);
+        Assert.False(bundle.World.NeedToFadeIn);
+        Assert.True(trigger.AcknowledgeTransition(trigger.PendingTransition!.Id));
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+    }
+
+    [Fact]
+    public void SetObjectScript_rejects_out_of_range_slotIndex_and_persists_valid_slots()
+    {
+        var bundle = MakeCampaignWorld();
+        Assert.Throws<ArgumentOutOfRangeException>(() => bundle.World.SetObjectScript(60, 100, -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => bundle.World.SetObjectScript(60, 100, 6));
+        Assert.Throws<ArgumentOutOfRangeException>(() => bundle.World.SetObjectScript(60, 1, 43234));
+
+        bundle.World.SetObjectScript(60, 43234, 1);
+        Assert.Equal(43234, bundle.World.ObjectScripts[(60, 1)]);
+    }
 }

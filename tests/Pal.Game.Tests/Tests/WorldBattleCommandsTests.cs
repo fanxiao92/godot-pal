@@ -119,6 +119,94 @@ public class WorldBattleCommandsTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task World_battle_hud_renders_independent_party_status_boxes_and_quadrant_menu_without_overlap_in_2v3_formation()
+    {
+        // Reproduces L4-F02 Team 19 (2 party members vs 3 enemies) through live WorldBattle wiring.
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,0]}},
+              {"label":"L0002","op":"addItem","itemId":101,"count":2,"next":"L0003","source":{"index":2,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = new SyntheticBattleCommandsFixture(
+            obj1Trigger: 1,
+            commandsJson: commandsJson,
+            partyRoleIds: [0, 1],
+            enemyTeamIds: [1, 1, 1]);
+        string saveRoot = "user://m12-8b-battle-hud-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+
+            // AttackMenu: 4-quadrant menu (Attack highlighted) + 2 independent party status boxes, zero overlap
+            var attackHud = host.Main.WorldBattleView!.HudLayout;
+            AssertThat(attackHud is not null).IsTrue();
+            AssertThat(attackHud!.CommandMenuVisible).IsTrue();
+            AssertThat(attackHud.Quadrants.Count).IsEqual(4);
+            AssertThat(attackHud.Quadrants.Single(q => q.Command == BattleHudCommand.Attack).IsHighlighted).IsTrue();
+            AssertThat(attackHud.StatusBoxes.Count).IsEqual(2);
+            AssertThat(attackHud.StatusBoxes[0].PortraitInitial).IsEqual("李");
+            AssertThat(attackHud.StatusBoxes[1].PortraitInitial).IsEqual("赵");
+            AssertThat(attackHud.StatusBoxes[0].HpText).IsEqual("100/150");
+            AssertThat(attackHud.StatusBoxes[0].MpText).IsEqual("50/50");
+            AssertThat(attackHud.StatusBoxes[0].IsSelecting).IsTrue();
+            AssertThat(attackHud.StatusBoxes[1].IsSelecting).IsFalse();
+            AssertThat(attackHud.CommandMenuBounds.Intersects(attackHud.StatusBoxes[0].BoxBounds)).IsFalse();
+            AssertThat(attackHud.CommandMenuBounds.Intersects(attackHud.StatusBoxes[1].BoxBounds)).IsFalse();
+            AssertThat(attackHud.StatusBoxes[0].BoxBounds.Intersects(attackHud.StatusBoxes[1].BoxBounds)).IsFalse();
+
+            // MagicMenu: Magic quadrant highlighted + SubmenuBanner disjoint from command menu and status boxes
+            host.Tap(Key.M);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+            var magicHud = host.Main.WorldBattleView!.HudLayout!;
+            AssertThat(magicHud.Quadrants.Single(q => q.Command == BattleHudCommand.Magic).IsHighlighted).IsTrue();
+            AssertThat(magicHud.SubmenuBanner is not null).IsTrue();
+            AssertThat(magicHud.SubmenuBanner!.Bounds.Intersects(magicHud.CommandMenuBounds)).IsFalse();
+            AssertThat(magicHud.SubmenuBanner.Bounds.Intersects(magicHud.StatusBoxes[0].BoxBounds)).IsFalse();
+            AssertThat(magicHud.SubmenuBanner.Bounds.Intersects(magicHud.StatusBoxes[1].BoxBounds)).IsFalse();
+
+            // TargetMenu from Magic: Magic quadrant stays highlighted + target banner disjoint
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            var targetHud = host.Main.WorldBattleView!.HudLayout!;
+            AssertThat(targetHud.Quadrants.Single(q => q.Command == BattleHudCommand.Magic).IsHighlighted).IsTrue();
+            AssertThat(targetHud.SubmenuBanner is not null).IsTrue();
+            AssertThat(targetHud.SubmenuBanner!.Bounds.Intersects(targetHud.StatusBoxes[0].BoxBounds)).IsFalse();
+
+            // Escape -> back to MagicMenu -> Escape -> back to AttackMenu -> open ItemMenu -> Item quadrant highlighted
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            host.Tap(Key.I);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
+            var itemHud = host.Main.WorldBattleView!.HudLayout!;
+            AssertThat(itemHud.Quadrants.Single(q => q.Command == BattleHudCommand.Item).IsHighlighted).IsTrue();
+            AssertThat(itemHud.SubmenuBanner is not null).IsTrue();
+            AssertThat(itemHud.SubmenuBanner!.Bounds.Intersects(itemHud.CommandMenuBounds)).IsFalse();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
     private static void CleanupNamespace(string saveRoot)
     {
         string path = ProjectSettings.GlobalizePath(saveRoot);
@@ -132,7 +220,11 @@ public class WorldBattleCommandsTests
         public string ManifestUri => RootUri + "/WorldManifest.tres";
         public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
 
-        public SyntheticBattleCommandsFixture(int obj1Trigger, string commandsJson)
+        public SyntheticBattleCommandsFixture(
+            int obj1Trigger,
+            string commandsJson,
+            int[]? partyRoleIds = null,
+            int[]? enemyTeamIds = null)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -183,7 +275,7 @@ public class WorldBattleCommandsTests
             var baseline = new PalWorldNewGameBaseline
             {
                 FormatVersion = 1, SceneId = 1, EnteringScene = true,
-                PartyOffsetX = 160, PartyOffsetY = 112, PartyRoleIds = [0],
+                PartyOffsetX = 160, PartyOffsetY = 112, PartyRoleIds = partyRoleIds ?? [0],
             };
             for (int r = 0; r < 6; r++)
             {
@@ -229,7 +321,7 @@ public class WorldBattleCommandsTests
                 learned[0] = 201;
                 campaign.Roles.Add(new PalCampaignRole
                 {
-                    RoleId = r, BattleSprite = r, SpriteNum = r + 1, Level = 1,
+                    RoleId = r, BattleSprite = r, SpriteNum = r + 1, NameWord = 36 + r, Level = 1,
                     MaxHp = 150, Hp = 100, MaxMp = 50, Mp = 50,
                     Equipment = new int[6], Magics = learned, ElementalResistance = [20, 0, 0, 0, 0],
                     PoisonResistance = 10,
@@ -244,7 +336,7 @@ public class WorldBattleCommandsTests
                 AttackStrength = 5, Defense = 5, Dexterity = 5, FleeRate = 1,
                 ElementalResistance = new int[5],
             });
-            campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = [1] });
+            campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = enemyTeamIds ?? [1] });
             campaign.Magics.Add(new PalCampaignMagic
             {
                 MagicId = 10, BaseDamage = 60, Elemental = 0, CostMp = 15,
@@ -254,6 +346,9 @@ public class WorldBattleCommandsTests
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 50, 5, 0, 0, 0, 9] });
             // Magic 201: magicNumber = 10, usableInBattle | usableToEnemy (flags = (1<<1)|(1<<3) = 10)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "magic", RawWords = [10, 0, 0, 0, 0, 0, 10] });
+            campaign.WordsZhHans[36] = "李逍遥";
+            campaign.WordsZhHans[37] = "赵灵儿";
+            campaign.WordsZhHans[38] = "林月如";
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
             Save(campaign, "PalCampaignData.tres");
