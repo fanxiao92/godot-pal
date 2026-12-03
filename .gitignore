@@ -56,3 +56,6 @@ tests/Pal.Game.Tests/gdunit4_testadapter_v5/
 
 # Local Claude Code bridge (.claude/skills -> .agents/skills via scripts/Sync-AgentSkills.ps1) and local session state.
 /.claude/
+
+# Local machine environment overrides (private paths like PAL_RAW_DATA_DIR / PAL_REFERENCE_RUNNER_DIR, never committed).
+.env.local

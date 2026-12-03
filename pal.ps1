@@ -17,6 +17,41 @@ Import-Module (Join-Path $script:RepoRoot 'scripts/pal/T3Assets.psm1') -Force
 Import-Module (Join-Path $script:RepoRoot 'scripts/pal/CapabilityLedger.psm1') -Force
 Import-Module (Join-Path $script:RepoRoot 'scripts/pal/ArchAndAssets.psm1') -Force
 
+function Import-PalLocalEnv {
+    param([Parameter(Mandatory)][string]$Root)
+    $allowed = @('PAL_RAW_DATA_DIR', 'PAL_REFERENCE_RUNNER_DIR', 'PAL_CACHE_DIR')
+    $candidates = [Collections.Generic.List[string]]::new()
+    $candidates.Add((Join-Path $Root '.env.local'))
+    # Also check main repo root when invoked inside a git worktree
+    $gitDot = Join-Path $Root '.git'
+    if (Test-Path -LiteralPath $gitDot -PathType Leaf) {
+        $line = Get-Content -LiteralPath $gitDot -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($line -match '^gitdir:\s*(.+)$') {
+            $gd = [IO.Path]::GetFullPath($Matches[1].Trim())
+            $common = Split-Path (Split-Path $gd -Parent) -Parent
+            if ($common) { $candidates.Add((Join-Path $common '.env.local')) }
+        }
+    }
+    foreach ($file in $candidates) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        foreach ($rawLine in [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8)) {
+            $trimmed = $rawLine.Trim()
+            if ($trimmed.Length -eq 0 -or $trimmed.StartsWith('#')) { continue }
+            $eq = $trimmed.IndexOf('=')
+            if ($eq -le 0) { continue }
+            $k = $trimmed.Substring(0, $eq).Trim()
+            if ($k -notin $allowed) { continue }
+            $existing = [Environment]::GetEnvironmentVariable($k, 'Process')
+            if (-not [string]::IsNullOrWhiteSpace($existing)) { continue }
+            $v = $trimmed.Substring($eq + 1).Trim().Trim('"').Trim("'")
+            if (-not [string]::IsNullOrWhiteSpace($v)) {
+                [Environment]::SetEnvironmentVariable($k, $v, 'Process')
+            }
+        }
+    }
+}
+Import-PalLocalEnv -Root $script:RepoRoot
+
 function Show-Usage {
     @'
 Usage:
@@ -63,6 +98,9 @@ Common Options:
   --blame-hang           test game: enable --blame-hang-timeout 2m and normal console logger
   --no-build             test game/e2e: pass --no-build to dotnet test (reuse pre-built binaries/pack)
   --scenario <name|path> test e2e: scenario name, YAML file path, or all (default all)
+  --phase <index>        test e2e: run only a single 0-based phase index for local debugging
+  --dev-snapshot         test e2e: auto-save local dev checkpoints after each clean Exploring capture
+  --resume-from <frame>  test e2e: load local dev checkpoint for <frame> and resume after that capture
   --gpu                  test e2e: real GPU mode (required for T3 E2E)
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
@@ -97,12 +135,12 @@ function Parse-Options {
     $flags = @{}
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
-        'project', 'category', 'filter', 'base', 'scenario', 'godot-path',
+        'project', 'category', 'filter', 'base', 'scenario', 'phase', 'resume-from', 'godot-path',
         'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'version', 'repo-root'
     )
-    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'update', 'json', 'help', 'include-real-assets')
+    $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'dev-snapshot', 'update', 'json', 'help', 'include-real-assets')
 
     $i = 0
     while ($i -lt $Tokens.Count) {
@@ -549,18 +587,29 @@ function Resolve-E2EScenarioFiles {
         }
         return @($list)
     }
-    if (Test-Path -LiteralPath $ScenarioOpt -PathType Leaf) {
-        return @([IO.Path]::GetFullPath($ScenarioOpt))
+    $tokens = @($ScenarioOpt -split ',' | ForEach-Object { $_.Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($tokens.Count -eq 0) {
+        throw "E2E scenario not found: '$ScenarioOpt'."
     }
-    $resolvedPath = Resolve-PathUnderRoot -Root $RepositoryRoot -Path $ScenarioOpt
-    if (Test-Path -LiteralPath $resolvedPath -PathType Leaf) {
-        return @($resolvedPath)
+    $resolved = [Collections.Generic.List[string]]::new()
+    foreach ($token in $tokens) {
+        if (Test-Path -LiteralPath $token -PathType Leaf) {
+            $resolved.Add([IO.Path]::GetFullPath($token))
+            continue
+        }
+        $resolvedPath = Resolve-PathUnderRoot -Root $RepositoryRoot -Path $token
+        if (Test-Path -LiteralPath $resolvedPath -PathType Leaf) {
+            $resolved.Add($resolvedPath)
+            continue
+        }
+        $byName = Join-Path $scenariosDir "$token.yaml"
+        if (Test-Path -LiteralPath $byName -PathType Leaf) {
+            $resolved.Add([IO.Path]::GetFullPath($byName))
+            continue
+        }
+        throw "E2E scenario not found: '$token'. Expected one of ($($canonical -join ', ')) or an existing .yaml file path."
     }
-    $byName = Join-Path $scenariosDir "$ScenarioOpt.yaml"
-    if (Test-Path -LiteralPath $byName -PathType Leaf) {
-        return @([IO.Path]::GetFullPath($byName))
-    }
-    throw "E2E scenario not found: '$ScenarioOpt'. Expected one of ($($canonical -join ', ')) or an existing .yaml file path."
+    return @($resolved)
 }
 
 function Invoke-E2ETarget {
@@ -568,6 +617,9 @@ function Invoke-E2ETarget {
         [switch]$Gpu,
         [switch]$UpdateGolden,
         [string]$ScenarioOpt,
+        [string]$PhaseOpt = '',
+        [switch]$DevSnapshot,
+        [string]$ResumeFromOpt = '',
         [string]$Filter = '',
         [switch]$NoBuild,
         [string]$GodotPathOpt,
@@ -651,7 +703,18 @@ function Invoke-E2ETarget {
         $mergedStatus = 'passed'
         $mergedError = $null
 
-        for ($phaseIdx = 0; $phaseIdx -lt $phaseCount; $phaseIdx++) {
+        $phaseIndices = @()
+        if (-not [string]::IsNullOrWhiteSpace($PhaseOpt)) {
+            $parsedPhase = 0
+            if (-not [int]::TryParse($PhaseOpt.Trim(), [ref]$parsedPhase) -or $parsedPhase -lt 0 -or $parsedPhase -ge $phaseCount) {
+                throw "Invalid --phase '$PhaseOpt' for scenario '$scenarioName' (expected 0..$($phaseCount - 1))."
+            }
+            $phaseIndices = @($parsedPhase)
+        } else {
+            $phaseIndices = @(0..($phaseCount - 1))
+        }
+
+        foreach ($phaseIdx in $phaseIndices) {
             $stepName = if ($phaseCount -gt 1) { "e2e-$scenarioName-phase$phaseIdx" } else { "e2e-$scenarioName" }
             $prevEnv = @{
                 PAL_E2E_SCENARIO_PATH     = $env:PAL_E2E_SCENARIO_PATH
@@ -659,6 +722,8 @@ function Invoke-E2ETarget {
                 PAL_E2E_ARTIFACTS_DIR     = $env:PAL_E2E_ARTIFACTS_DIR
                 PAL_E2E_GOLDEN_DIR        = $env:PAL_E2E_GOLDEN_DIR
                 PAL_E2E_UPDATE_GOLDEN     = $env:PAL_E2E_UPDATE_GOLDEN
+                PAL_E2E_DEV_SNAPSHOT      = $env:PAL_E2E_DEV_SNAPSHOT
+                PAL_E2E_RESUME_FROM       = $env:PAL_E2E_RESUME_FROM
                 PAL_E2E_COMMIT_SHA        = $env:PAL_E2E_COMMIT_SHA
                 PAL_E2E_AUDIO_MANIFEST    = $env:PAL_E2E_AUDIO_MANIFEST
                 PAL_E2E_CUTSCENE_MANIFEST = $env:PAL_E2E_CUTSCENE_MANIFEST
@@ -672,6 +737,8 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_ARTIFACTS_DIR = $ArtifactsDir
                 $env:PAL_E2E_GOLDEN_DIR = $cacheInfo.GoldensDir
                 $env:PAL_E2E_UPDATE_GOLDEN = if ($UpdateGolden) { '1' } else { '0' }
+                $env:PAL_E2E_DEV_SNAPSHOT = if ($DevSnapshot) { '1' } else { '0' }
+                $env:PAL_E2E_RESUME_FROM = $ResumeFromOpt
                 $env:PAL_E2E_COMMIT_SHA = $commitSha
                 $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
                 $env:PAL_E2E_CUTSCENE_MANIFEST = $cacheInfo.CutsceneManifestUri
@@ -979,10 +1046,15 @@ try {
                 }
                 'e2e' {
                     $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
+                    $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
+                    $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
-                        -ScenarioOpt $scenarioOpt -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
+                        -ScenarioOpt $scenarioOpt -PhaseOpt $phaseOpt `
+                        -DevSnapshot:$parsed.Flags.ContainsKey('dev-snapshot') `
+                        -ResumeFromOpt $resumeFromOpt `
+                        -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
                         -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }

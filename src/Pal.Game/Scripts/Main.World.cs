@@ -817,6 +817,10 @@ public partial class Main
                         worldCompositor.BackupScreen();
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
+                else if (transition.Kind == "redraw")
+                {
+                    RenderWorldScene(clearRestoreOverlay: true);
+                }
 
                 var sourceRgb = worldCompositor.Palette.CopyActivePalette();
                 var targetRgb = LoadWorldPaletteRgbOrDefault(spec.PaletteId, spec.TargetNightPalette);

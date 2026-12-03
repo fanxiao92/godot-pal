@@ -18,7 +18,9 @@ namespace Pal.Game.Tests.E2E;
 [TestCategory("E2E"), TestCategory("RealAssets")]
 public class E2EScenarioSuite
 {
-    [TestCase(Timeout = 240000)]
+    public const int ScenarioCaseTimeoutMs = 900000;
+
+    [TestCase(Timeout = ScenarioCaseTimeoutMs)]
     public async Task Run_configured_yaml_scenario()
     {
         string scenarioPath = OS.GetEnvironment("PAL_E2E_SCENARIO_PATH");
@@ -514,5 +516,47 @@ public class E2EHarnessSmokeTests
         AssertThat((await replay.DecideNextAsync(obs0))!.Kind).IsEqual("key_hold");
         AssertThat((await replay.DecideNextAsync(obs1))!.Kind).IsEqual("capture");
         AssertThat(await replay.DecideNextAsync(obs2)).IsNull();
+    }
+
+    [TestCase]
+    public void All_e2e_yaml_scenarios_respect_timeout_hierarchy_and_checkrange_bounds()
+    {
+        string testProjRoot = Path.GetFullPath(ProjectSettings.GlobalizePath("res://"));
+        string runSettingsPath = Path.Combine(testProjRoot, "e2e-gpu.runsettings");
+        AssertThat(File.Exists(runSettingsPath)).IsTrue();
+        string runSettingsXml = File.ReadAllText(runSettingsPath, Encoding.UTF8);
+        var match = System.Text.RegularExpressions.Regex.Match(runSettingsXml, @"<TestSessionTimeout>(\d+)</TestSessionTimeout>");
+        AssertThat(match.Success).IsTrue();
+        int sessionTimeoutMs = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs <= sessionTimeoutMs)
+            .OverrideFailureMessage($"E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}) must be <= e2e-gpu.runsettings TestSessionTimeout ({sessionTimeoutMs}).")
+            .IsTrue();
+
+        string scenariosDir = Path.Combine(testProjRoot, "E2E", "Scenarios");
+        string[] yamlFiles = Directory.GetFiles(scenariosDir, "*.yaml", SearchOption.TopDirectoryOnly);
+        AssertThat(yamlFiles.Length > 0).IsTrue();
+
+        foreach (string yamlFile in yamlFiles)
+        {
+            var doc = YamlScenarioDocument.Parse(File.ReadAllText(yamlFile, Encoding.UTF8));
+            int yamlTimeoutMs = Math.Max(10, doc.TimeoutSeconds) * 1000;
+            AssertThat(yamlTimeoutMs + 30_000 <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
+                .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' timeoutSeconds={doc.TimeoutSeconds}s (+30s margin) exceeds E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}ms).")
+                .IsTrue();
+
+            var allSteps = doc.Steps.Concat(doc.Phases.SelectMany(p => p.Steps));
+            foreach (var step in allSteps)
+            {
+                if (!string.IsNullOrWhiteSpace(step.Condition))
+                    ProbeSnapshot.ValidateExpressionSyntax(step.Condition);
+                foreach (string expr in step.Assertions)
+                    ProbeSnapshot.ValidateExpressionSyntax(expr);
+                if (!string.Equals(step.Action, "walk_to", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                AssertThat(step.TargetX >= 160 && step.TargetX < 1856)
+                    .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' has walk_to targetX={step.TargetX} outside StaticSceneRules default checkRange [160, 1856).")
+                    .IsTrue();
+            }
+        }
     }
 }

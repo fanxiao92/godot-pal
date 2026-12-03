@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Battle;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
 
@@ -99,6 +100,18 @@ public sealed class GameplayDriver
             RecordedAtUtc = DateTime.UtcNow.ToString("O")
         };
 
+        string progressPath = Path.Combine(artifactsDir, "e2e-results", $"{scenarioName}-{segmentName}.progress.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
+        var progressSw = System.Diagnostics.Stopwatch.StartNew();
+        void AppendProgress(int idx, string phase, string kind, int? sceneId, int? lx, int? ly, PlaytestAction? act = null)
+        {
+            string targetPart = act is not null && string.Equals(kind, "walk_to", StringComparison.OrdinalIgnoreCase)
+                ? $",\"tx\":{act.TargetX},\"ty\":{act.TargetY}"
+                : "";
+            string line = $"{{\"step\":{idx},\"phase\":\"{phase}\",\"kind\":\"{kind}\",\"scene\":{(sceneId?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null")},\"x\":{(lx?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null")},\"y\":{(ly?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null")}{targetPart},\"sec\":{Math.Round(progressSw.Elapsed.TotalSeconds, 2).ToString(System.Globalization.CultureInfo.InvariantCulture)}}}\n";
+            File.AppendAllText(progressPath, line, new UTF8Encoding(false));
+        }
+
         string? lastFrameRel = null;
         for (int stepIdx = 0; stepIdx < maxSteps; stepIdx++)
         {
@@ -139,7 +152,21 @@ public sealed class GameplayDriver
             while (recentActions.Count > 10) recentActions.Dequeue();
 
             string effectiveSegment = string.IsNullOrWhiteSpace(action.SegmentName) ? segmentName : action.SegmentName!;
-            lastFrameRel = await ExecuteActionAsync(action, scenarioName, effectiveSegment, subGoal, deadline);
+            AppendProgress(stepIdx, "start", action.Kind ?? "wait", probe.WorldSceneId, probe.LeaderX, probe.LeaderY, action);
+            try
+            {
+                lastFrameRel = await ExecuteActionAsync(action, scenarioName, effectiveSegment, subGoal, deadline);
+            }
+            catch (Exception ex)
+            {
+                var errSnap = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
+                Console.Error.WriteLine($"[E2E_FAIL_SUMMARY] scenario={scenarioName}/{effectiveSegment} step={stepIdx} kind={action.Kind} target=({action.TargetX},{action.TargetY})");
+                Console.Error.WriteLine($"[E2E_FAIL_STATE] scene={errSnap.WorldSceneId} pos=({errSnap.LeaderX},{errSnap.LeaderY}) phase={errSnap.DynamicPhase} battle={errSnap.WorldBattleActive}({errSnap.WorldBattleMode}) dlg={errSnap.DialogueActive}");
+                Console.Error.WriteLine($"[E2E_FAIL_ERROR] {ex.GetType().Name}: {ex.Message}");
+                throw;
+            }
+            var afterProbe = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
+            AppendProgress(stepIdx, "done", action.Kind ?? "wait", afterProbe.WorldSceneId, afterProbe.LeaderX, afterProbe.LeaderY, action);
         }
 
         string tracePath = Path.Combine(artifactsDir, "replay-traces", $"{scenarioName}-{segmentName}.trace.json");
@@ -310,6 +337,27 @@ public sealed class GameplayDriver
             case "world_battle_rounds":
             {
                 int rounds = 0;
+                int? lastSelectingMember = null;
+                bool triedMagicForSelection = false;
+                bool triedItemForSelection = false;
+                bool healedThisRound = false;
+                bool pendingIsRevive = false;
+                bool pendingIsProtect = false;
+                var unaffordableMagics = new HashSet<int>();
+                int? pendingConfirmMagicId = null;
+                var battleTrace = new Queue<string>(16);
+                ulong lastBattleProgressAt = Time.GetTicksMsec();
+                int lastObsRound = -1, lastObsEnemyHp = -1, lastObsPlayerHp = -1;
+                string? lastObsMode = null;
+                void LogBattleAction(string tag)
+                {
+                    var ps = main.WorldBattle?.Current.Combat.Players;
+                    var es = main.WorldBattle?.Current.Combat.Enemies;
+                    string pStr = ps is null ? "-" : string.Join(",", ps.Select(p => $"{p.Hp}/{p.Mp}"));
+                    string eStr = es is null ? "-" : string.Join(",", es.Select(e => e.Hp));
+                    if (battleTrace.Count >= 14) battleTrace.Dequeue();
+                    battleTrace.Enqueue($"r{rounds}:{tag} P[{pStr}] E[{eStr}]");
+                }
                 string cond = string.IsNullOrWhiteSpace(action.Condition) ? "worldBattle.active == false" : action.Condition!;
                 while (true)
                 {
@@ -319,17 +367,165 @@ public sealed class GameplayDriver
                         scenarioResult?.Assertions.Add($"[world_battle_rounds] {diag}");
                         return null;
                     }
-                    if (Time.GetTicksMsec() > stepDeadline || rounds > action.MaxRounds)
-                        throw new TimeoutException($"GameplayDriver world_battle_rounds stopped (rounds={rounds}): {diag}");
+                    ulong nowTicks = Time.GetTicksMsec();
+                    int obsRound = main.WorldBattle?.Current.Combat.Round ?? -1;
+                    if (obsRound != lastObsRound || snap.WorldBattleEnemyHpTotal != lastObsEnemyHp
+                        || snap.WorldBattlePlayerHpTotal != lastObsPlayerHp || snap.WorldBattleMode != lastObsMode)
+                    {
+                        lastObsRound = obsRound;
+                        lastObsEnemyHp = snap.WorldBattleEnemyHpTotal;
+                        lastObsPlayerHp = snap.WorldBattlePlayerHpTotal;
+                        lastObsMode = snap.WorldBattleMode;
+                        lastBattleProgressAt = nowTicks;
+                    }
+                    if (nowTicks > lastBattleProgressAt + 35000UL)
+                        throw new TimeoutException($"GameplayDriver world_battle_rounds stalled (no progress for 35s, rounds={rounds}): {diag} | trace={string.Join(" ; ", battleTrace)}");
+                    if (nowTicks > stepDeadline || rounds > action.MaxRounds || (!snap.WorldBattleActive && snap.WorldBattleLastOutcome == "Lost"))
+                        throw new TimeoutException($"GameplayDriver world_battle_rounds stopped (rounds={rounds}): {diag} | trace={string.Join(" ; ", battleTrace)}");
                     if (snap.DialogueActive && (snap.DialoguePhase == "WaitingForAdvance" || snap.WorldBattleMode == "HookDialogue"))
                         await tapKey(Key.Enter);
-                    else if (snap.WorldBattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
+                    else if (snap.WorldBattleMode == "AttackMenu")
                     {
+                        pendingConfirmMagicId = null;
+                        int? sel = main.WorldBattle?.Current.Combat.SelectingPlayerIndex;
+                        if (sel != lastSelectingMember)
+                        {
+                            lastSelectingMember = sel;
+                            triedMagicForSelection = false;
+                            triedItemForSelection = false;
+                            unaffordableMagics.Clear();
+                        }
+                        var players = main.WorldBattle?.Current.Combat.Players;
+                        bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
+                        bool anyLowHp = !healedThisRound && players is not null && players.Any(p => p.Hp > 0 && p.Hp <= 85);
+                        bool lowMp = sel is int mpIdx && players is not null && mpIdx < players.Count && players[mpIdx].Mp < 10;
+                        if (!triedMagicForSelection && sel is int sIdx && main.WorldBattle is { } wb && wb.CanCastMagic(sIdx))
+                        {
+                            triedMagicForSelection = true;
+                            await tapKey(Key.M);
+                        }
+                        else if (!triedItemForSelection && (anyDead || anyLowHp || lowMp))
+                        {
+                            triedItemForSelection = true;
+                            await tapKey(Key.I);
+                        }
+                        else
+                        {
+                            await tapKey(Key.Enter);
+                            rounds++;
+                        }
+                    }
+                    else if (snap.WorldBattleMode == "MagicMenu")
+                    {
+                        if (pendingConfirmMagicId is int failedMagicId)
+                        {
+                            // Still in MagicMenu after Enter -> insufficient MP for this spell; skip it this turn.
+                            unaffordableMagics.Add(failedMagicId);
+                            pendingConfirmMagicId = null;
+                        }
+                        var choices = main.WorldBattleMagicChoices;
+                        var players = main.WorldBattle?.Current.Combat.Players;
+                        var enemies = main.WorldBattle?.Current.Combat.Enemies;
+                        int? sel = main.WorldBattle?.Current.Combat.SelectingPlayerIndex;
+                        int curMp = (sel is int sIdx && players is not null && sIdx < players.Count) ? players[sIdx].Mp : int.MaxValue;
+                        bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
+                        int livingEnemies = BattleTactics.CountLivingEnemies(enemies, snap.WorldBattleEnemyCount);
+                        bool needHeal = BattleTactics.ShouldHeal(sel ?? 0, players, enemies, healedThisRound);
+                        bool needProtect = BattleTactics.ShouldCastProtect(players, enemies);
+                        var decision = BattleTactics.SelectMagic(
+                            choices, curMp, anyDead, needHeal, livingEnemies, unaffordableMagics,
+                            main.Dynamic?.Trigger?.ObjectTable, main.Dynamic?.Trigger?.MagicTable,
+                            main.Dynamic?.Trigger?.Events, needProtect);
+                        if (decision.ChoiceIndex < 0)
+                        {
+                            await tapKey(Key.Escape);
+                        }
+                        else if (main.WorldBattleSelectedMagicIndex != decision.ChoiceIndex)
+                        {
+                            await tapKey(Key.Down);
+                        }
+                        else
+                        {
+                            pendingConfirmMagicId = decision.ObjectId;
+                            pendingIsRevive = decision.IsRevive;
+                            pendingIsProtect = decision.IsProtect;
+                            if (decision.IsHeal && decision.IsPartyScope) healedThisRound = true;
+                            LogBattleAction($"S{sel}:M{decision.ObjectId}");
+                            await tapKey(Key.Enter);
+                        }
+                    }
+                    else if (snap.WorldBattleMode == "ItemMenu")
+                    {
+                        var choices = main.WorldBattleItemChoices;
+                        var players = main.WorldBattle?.Current.Combat.Players;
+                        bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
+                        bool anyLowHp = players is not null && players.Any(p => p.Hp > 0 && p.Hp <= 75);
+                        int desiredIdx = -1;
+                        if (anyDead) desiredIdx = FindFirstMatchingChoice(choices, BattleTactics.ReviveItems);
+                        if (desiredIdx < 0 && anyLowHp) desiredIdx = FindFirstMatchingChoice(choices, BattleTactics.HealItems);
+                        if (desiredIdx < 0) desiredIdx = FindFirstMatchingChoice(choices, BattleTactics.MpItems);
+                        if (desiredIdx < 0)
+                        {
+                            await tapKey(Key.Escape);
+                        }
+                        else if (main.WorldBattleSelectedItemIndex != desiredIdx)
+                        {
+                            await tapKey(Key.Down);
+                        }
+                        else
+                        {
+                            pendingIsRevive = BattleTactics.ReviveItems.Contains(choices[desiredIdx]);
+                            pendingIsProtect = false;
+                            await tapKey(Key.Enter);
+                        }
+                    }
+                    else if (snap.WorldBattleMode == "AllyTargetMenu")
+                    {
+                        pendingConfirmMagicId = null;
+                        int targetAlly = BattleTactics.SelectAllyTarget(main.WorldBattle?.Current.Combat.Players, pendingIsRevive, pendingIsProtect);
+                        if (main.WorldBattleSelectedAllySlot != targetAlly)
+                            await tapKey(Key.Down);
+                        else
+                        {
+                            if (!pendingIsProtect && (main.WorldBattle?.Current.Combat.SelectingPlayerIndex ?? 0) > 0)
+                                healedThisRound = true;
+                            pendingIsRevive = false;
+                            pendingIsProtect = false;
+                            await tapKey(Key.Enter);
+                            rounds++;
+                        }
+                    }
+                    else if (snap.WorldBattleMode == "TargetMenu")
+                    {
+                        pendingConfirmMagicId = null;
+                        pendingIsRevive = false;
+                        int targetEnemy = BattleTactics.SelectLowestHpLivingEnemy(main.WorldBattle?.Current.Combat.Enemies, main.WorldBattleSelectedTargetSlot);
+                        if (main.WorldBattleSelectedTargetSlot != targetEnemy)
+                            await tapKey(Key.Down);
+                        else
+                        {
+                            await tapKey(Key.Enter);
+                            rounds++;
+                        }
+                    }
+                    else if (snap.WorldBattleMode == "Settlement")
+                    {
+                        pendingConfirmMagicId = null;
+                        pendingIsRevive = false;
                         await tapKey(Key.Enter);
                         rounds++;
                     }
                     else
+                    {
+                        lastSelectingMember = null;
+                        triedMagicForSelection = false;
+                        triedItemForSelection = false;
+                        healedThisRound = false;
+                        pendingIsRevive = false;
+                        pendingConfirmMagicId = null;
+                        unaffordableMagics.Clear();
                         await awaitFrame();
+                    }
                 }
             }
             case "skip_cutscene":
@@ -352,6 +548,27 @@ public sealed class GameplayDriver
             }
             case "walk_to":
             {
+                // Auto-save 'lastBattle' dev checkpoint right before walking into a plot battle trigger (avoids re-walking maps when debugging battles).
+                if (OS.GetEnvironment("PAL_E2E_DEV_SNAPSHOT") == "1"
+                    && !string.IsNullOrWhiteSpace(action.Condition)
+                    && action.Condition.Contains("worldBattle.active", StringComparison.OrdinalIgnoreCase)
+                    && action.SourceStepIndex is int srcIdx
+                    && main.Menu is not null)
+                {
+                    var preSnap = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
+                    if (preSnap.DynamicPhase == "Exploring"
+                        && !preSnap.DynamicTriggerActive
+                        && !preSnap.DialogueActive
+                        && !preSnap.WorldBattleActive
+                        && !preSnap.UiTitleOverlayVisible
+                        && (preSnap.TitlePhase is null or "Playing"))
+                    {
+                        await SaveSlotViaMenuAsync(5, stepDeadline);
+                        string devDir = Path.Combine(artifactsDir, "dev-checkpoints");
+                        var devMeta = SegmentCheckpointStore.ExportFromLiveSlot(main, devDir, "lastBattle", 5, preSnap, resumeStepIndex: srcIdx);
+                        scenarioResult?.Assertions.Add($"[dev_snapshot] frame=lastBattle scene={devMeta.SceneId} resumeStep={srcIdx} sha256={devMeta.SaveSha256[..12]}");
+                    }
+                }
                 await WalkToAsync(action, stepDeadline);
                 return null;
             }
@@ -495,11 +712,35 @@ public sealed class GameplayDriver
                         RecentActions = recentActions.ToList(),
                         Probe = snap
                     });
+
+                // Optional dev-only snapshot after clean Exploring captures (enables fast --resume-from debugging).
+                if (OS.GetEnvironment("PAL_E2E_DEV_SNAPSHOT") == "1"
+                    && snap.DynamicPhase == "Exploring"
+                    && !snap.DynamicTriggerActive
+                    && !snap.DialogueActive
+                    && !snap.WorldBattleActive
+                    && !snap.UiTitleOverlayVisible
+                    && (snap.TitlePhase is null or "Playing")
+                    && main.Menu is not null)
+                {
+                    await SaveSlotViaMenuAsync(5, stepDeadline);
+                    string devDir = Path.Combine(artifactsDir, "dev-checkpoints");
+                    var devMeta = SegmentCheckpointStore.ExportFromLiveSlot(main, devDir, frameName, 5, snap);
+                    scenarioResult?.Assertions.Add($"[dev_snapshot] frame={frameName} scene={devMeta.SceneId} sha256={devMeta.SaveSha256[..12]}");
+                }
                 return cmp.ActualPath;
             }
             default:
                 throw new InvalidDataException($"GameplayDriver unsupported action kind '{action.Kind}'.");
         }
+    }
+
+    private static int FindFirstMatchingChoice(IReadOnlyList<int> choices, int[] preferred)
+    {
+        foreach (int id in preferred)
+            for (int i = 0; i < choices.Count; i++)
+                if (choices[i] == id) return i;
+        return -1;
     }
 
     private async Task WalkToAsync(PlaytestAction action, ulong stepDeadline)

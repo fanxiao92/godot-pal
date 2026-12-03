@@ -26,6 +26,42 @@ public sealed class TriggerEventCollection
     public TriggerEventEntry GetEntry(string fileId, string id) => _entries.TryGetValue((fileId, id), out var entry)
         ? entry : throw new InvalidDataException($"{fileId}.json: missing entry '{id}'.");
 
+    /// <summary>Summarizes direct HP heal / revive / protect-buff effects at a script entry (sequential commands before end).</summary>
+    public (int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope) SummarizeSupportScript(int entryAddress, int maxSteps = 8)
+    {
+        if (entryAddress <= 0) return (0, false, false, false);
+        int healAmount = 0;
+        bool isRevive = false;
+        bool isProtect = false;
+        bool isParty = false;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end") break;
+            if (cmd.Op is "changeHp" or "changeHpMp")
+            {
+                int signedAmount = unchecked((short)cmd.Amount);
+                if (signedAmount > 0)
+                {
+                    healAmount += signedAmount;
+                    if (cmd.Scope != 0) isParty = true;
+                }
+            }
+            else if (cmd.Op == "revivePlayer")
+            {
+                isRevive = true;
+                if (cmd.Scope != 0) isParty = true;
+            }
+            else if (cmd.Op == "setStatusPlayer" && cmd.State == 6) // StatusProtect (金刚咒)
+            {
+                isProtect = true;
+            }
+            if (cmd.NextAddress is not int next || next == cur) break;
+            cur = next;
+        }
+        return (healAmount, isRevive, isProtect, isParty);
+    }
+
     /// <summary>Resolves a command's control-flow reference (goto / end redirect) to its address.</summary>
     internal int ResolveControlTarget(TriggerCommand command) =>
         Resolve(command.TargetReference!, command.Position.FileId, command.Position.ToString());

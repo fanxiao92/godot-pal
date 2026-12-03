@@ -9,7 +9,7 @@ function Fail([string]$Code, [string]$Message) { throw "[boundary:$Code] $Messag
 # Root-level entries are allowlisted: one-off helper scripts accidentally committed at the repository
 # root (e.g. _fix_loader.py in #53, _pb2.py caught by the M4 dual review) must fail here instead of
 # riding along in delivery diffs. Missing entries are fine; unexpected entries are not.
-$script:AllowedRootFiles = @('.editorconfig', '.gitattributes', '.gitignore', 'AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'GodotPal.sln', 'NuGet.Config', 'README.md', 'global.json', 'pal.ps1')
+$script:AllowedRootFiles = @('.editorconfig', '.env.local', '.gitattributes', '.gitignore', 'AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'GodotPal.sln', 'NuGet.Config', 'README.md', 'global.json', 'pal.ps1')
 # NuGet.Config and the locked GdUnit bootstrap require .packages; .pi holds project-trusted
 # Pi subagent configuration (docs/agents/execution-environment.md); .agents/.claude hold repo
 # engineering skills (local junction); signals holds LRA retro signals. None is a unit source.
@@ -145,6 +145,7 @@ function Test-UnitSources([string]$Path, [xml]$Xml) {
         $allowedLinks = @(
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs')); Link = 'Fixtures/Yj2TestData.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/BattleContextTestFixture.cs')); Link = 'BattleContextTestFixture.cs' }
+            @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Game.Tests/E2E/BattleTactics.cs')); Link = 'E2E/BattleTactics.cs' }
         )
         if (-not (@($allowedLinks | Where-Object { $_.Path -ieq $linkedPath -and $_.Link -ceq $compile.GetAttribute('Link') }))) {
             Fail 'source-selection' "$Path only permits the explicit pure shared fixture links, not: $include"

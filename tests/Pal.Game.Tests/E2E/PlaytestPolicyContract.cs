@@ -41,6 +41,7 @@ public sealed class PlaytestAction
     public string? ShopAction { get; init; }
     public int ItemIndex { get; init; }
     public int TargetSlot { get; init; }
+    public int? SourceStepIndex { get; init; }
     public string? Condition { get; init; }
     public List<string>? Assertions { get; init; }
     public string? FrameName { get; init; }
@@ -162,6 +163,7 @@ public sealed class ScriptedYamlPolicy : IPlaytestPolicy
             ShopAction = step.ShopAction,
             ItemIndex = step.ItemIndex,
             TargetSlot = step.TargetSlot,
+            SourceStepIndex = step.SourceStepIndex,
             Condition = step.Condition,
             Assertions = step.Assertions.Count > 0 ? new List<string>(step.Assertions) : null,
             FrameName = step.Name,

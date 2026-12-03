@@ -126,6 +126,7 @@ public sealed class YamlScenarioStep
     public List<string> Assertions { get; set; } = new();
     public int TimeoutMs { get; set; } = 15000;
     public int HoldUpdates { get; set; } = 0;
+    public int? SourceStepIndex { get; set; }
     public int HoldMs { get; set; } = 0;
     public int Repeat { get; set; } = 1;
     public int MaxRounds { get; set; } = 200;

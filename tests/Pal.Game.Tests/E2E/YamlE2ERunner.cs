@@ -214,14 +214,15 @@ public static class YamlE2ERunner
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
                     capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
-                var policy = new ScriptedYamlPolicy(doc.Name, session.Steps);
+                var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
+                var policy = new ScriptedYamlPolicy(doc.Name, effectiveSteps);
                 await driver.RunPolicyAsync(
                     policy,
                     doc.Name,
                     session.Name,
                     doc.Description,
                     deadline,
-                    maxSteps: Math.Max(1, session.Steps.Count + 4));
+                    maxSteps: Math.Max(1, effectiveSteps.Count + 4));
                 return;
             }
 
@@ -1066,6 +1067,62 @@ public static class YamlE2ERunner
         "q" => Key.Q,
         _ => throw new ArgumentException($"Unsupported key name '{name}'.")
     };
+
+    internal static List<YamlScenarioStep> ApplyDevResumeSlice(
+        string scenarioName,
+        string sessionName,
+        List<YamlScenarioStep> steps,
+        string artifactsDir,
+        string? explicitResumeFrom = null)
+    {
+        for (int i = 0; i < steps.Count; i++)
+            steps[i].SourceStepIndex = i;
+
+        string resumeFrom = (explicitResumeFrom ?? OS.GetEnvironment("PAL_E2E_RESUME_FROM") ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(resumeFrom))
+            return steps;
+
+        string devDir = Path.Combine(artifactsDir, "dev-checkpoints");
+        int startIndex = -1;
+        int matchIdx = steps.FindIndex(s =>
+            string.Equals(s.Action, "capture", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(s.Name, resumeFrom, StringComparison.OrdinalIgnoreCase));
+        if (matchIdx >= 0)
+        {
+            startIndex = matchIdx + 1;
+        }
+        else
+        {
+            string metaPath = SegmentCheckpointStore.GetMetadataPath(devDir, resumeFrom);
+            if (File.Exists(metaPath))
+            {
+                var meta = JsonSerializer.Deserialize<SegmentCheckpointMetadata>(File.ReadAllText(metaPath, Encoding.UTF8));
+                if (meta?.ResumeStepIndex is int rsi && rsi >= 0 && rsi < steps.Count)
+                    startIndex = rsi;
+            }
+        }
+        if (startIndex < 0)
+            throw new InvalidDataException($"PAL_E2E_RESUME_FROM='{resumeFrom}' was not found as a capture step or indexed dev-checkpoint (e.g. 'lastBattle') in '{scenarioName}/{sessionName}'.");
+
+        var sliced = new List<YamlScenarioStep>
+        {
+            new() { Action = "import_checkpoint", CheckpointDir = devDir, CheckpointName = resumeFrom, Slot = 1 },
+            new() { Action = "wait", Condition = "updates >= 1 && title.active == true && title.phase == IntroLogo", TimeoutMs = 25000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == IntroTitleSplash", TimeoutMs = 10000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == MainMenu && slot1.exists == true", TimeoutMs = 10000 },
+            new() { Action = "key_tap", Key = "Down" },
+            new() { Action = "wait", Condition = "title.selectedOption == LoadGame", TimeoutMs = 5000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1", TimeoutMs = 5000 },
+            new() { Action = "key_tap", Key = "Enter" },
+            new() { Action = "wait", Condition = "title.phase == Playing && world.enteringScene == false && dynamic.phase == Exploring", TimeoutMs = 25000 },
+        };
+        for (int i = startIndex; i < steps.Count; i++)
+            sliced.Add(steps[i]);
+        return sliced;
+    }
 
     private static string ResolveCheckpointDir(string artifactsDir, string? overrideDir)
     {

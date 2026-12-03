@@ -581,9 +581,18 @@ public partial class Main
         switch (WorldBattleMode)
         {
             case StoryBattlePresentation.AttackMenu:
+                if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                {
+                    HandleWorldBattleVictoryBoundary();
+                    return true;
+                }
                 if (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
                 {
                     WorldBattleMode = StoryBattlePresentation.Resolving;
+                    break;
+                }
+                if (lifecycle.Current.Combat.SelectingPlayerIndex is null)
+                {
                     break;
                 }
                 if (worldBattleFlee)

@@ -69,7 +69,7 @@ phases:
         name: "s0-02-cutscene-3ogv"
         segmentName: S0
         expectedGoal: "3.ogv playing with title menu overlay completely hidden and non-black video"
-        settleFrames: 90
+        settleFrames: 450
       - action: skip_cutscene
         condition: "title.phase == Playing && world.sceneId == 1"
         timeoutMs: 25000

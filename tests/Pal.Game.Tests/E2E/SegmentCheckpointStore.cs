@@ -22,6 +22,7 @@ public sealed class SegmentCheckpointMetadata
     public int? LeaderY { get; set; }
     public int PartyCount { get; set; }
     public uint Cash { get; set; }
+    public int? ResumeStepIndex { get; set; }
     public string ExportedAtUtc { get; set; } = "";
 }
 
@@ -44,7 +45,8 @@ public static class SegmentCheckpointStore
         string segmentName,
         byte[] saveBytes,
         ProbeSnapshot? probe = null,
-        byte[]? optionalRpgBytes = null)
+        byte[]? optionalRpgBytes = null,
+        int? resumeStepIndex = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(checkpointDir);
         ArgumentException.ThrowIfNullOrWhiteSpace(segmentName);
@@ -78,6 +80,7 @@ public static class SegmentCheckpointStore
             LeaderY = probe?.LeaderY,
             PartyCount = probe?.PartyCount ?? 0,
             Cash = probe?.PartyCash ?? 0u,
+            ResumeStepIndex = resumeStepIndex,
             ExportedAtUtc = DateTime.UtcNow.ToString("O")
         };
         File.WriteAllText(
@@ -118,14 +121,15 @@ public static class SegmentCheckpointStore
         string checkpointDir,
         string segmentName,
         int sourceSlot,
-        ProbeSnapshot? probe = null)
+        ProbeSnapshot? probe = null,
+        int? resumeStepIndex = null)
     {
         ArgumentNullException.ThrowIfNull(main);
         var storage = main.SaveStorage
             ?? throw new InvalidOperationException("ExportFromLiveSlot requires an active Main.SaveStorage.");
         byte[] bytes = storage.ReadSlot(sourceSlot)
             ?? throw new InvalidDataException($"Slot {sourceSlot} is empty; save before exporting Segment Checkpoint '{segmentName}'.");
-        return ExportRawSaveBytes(checkpointDir, segmentName, bytes, probe);
+        return ExportRawSaveBytes(checkpointDir, segmentName, bytes, probe, resumeStepIndex: resumeStepIndex);
     }
 
     public static SegmentCheckpointMetadata ImportIntoSaveSlot(

@@ -665,4 +665,37 @@ public sealed class ProbeSnapshot
         diagnostic = $"{field} {op} {rawExpected} (actual={actualText}) => {(result ? "PASS" : "FAIL")}";
         return result;
     }
+
+    /// <summary>Static dry-run validation for YAML condition/assert expressions (catches unsupported parens, bad operators, or unknown fields).</summary>
+    public static void ValidateExpressionSyntax(string expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression))
+            throw new ArgumentException("Probe condition expression cannot be empty.", nameof(expression));
+        if (expression.IndexOfAny(['(', ')']) >= 0)
+            throw new ArgumentException($"Unsupported parentheses in probe expression '{expression}'. StateProbe evaluates '&&' tighter than '||'.");
+
+        var dummy = new ProbeSnapshot();
+        foreach (string orPart in expression.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (string part in orPart.Split("&&", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] operators = ["==", "!=", ">=", "<=", ">", "<"];
+                int idx = -1;
+                string? op = null;
+                foreach (var candidate in operators)
+                {
+                    int found = part.IndexOf(candidate, StringComparison.Ordinal);
+                    if (found > 0) { op = candidate; idx = found; break; }
+                }
+                if (op is null)
+                    throw new ArgumentException($"Unsupported probe expression '{part}' in '{expression}'. Expected '<field> <op> <value>'.");
+
+                string field = part[..idx].Trim();
+                string rawExpected = part[(idx + op.Length)..].Trim();
+                if (string.IsNullOrWhiteSpace(rawExpected))
+                    throw new ArgumentException($"Missing expected value in probe expression '{part}'.");
+                _ = dummy.GetField(field);
+            }
+        }
+    }
 }
