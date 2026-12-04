@@ -225,6 +225,66 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public void Title_intro_and_main_menu_apply_win95_bgm_and_pat_1_3_palettes()
+    {
+        using var cutscenes = new SyntheticCutsceneFixture();
+        var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest);
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            var loadedPalettes = new List<(int PaletteId, bool Night)>();
+            Pal.Core.State.PaletteRgb[] LoadSyntheticPalette(int paletteId, bool night)
+            {
+                loadedPalettes.Add((paletteId, night));
+                byte marker = (byte)(paletteId * 30 + 10);
+                return Enumerable.Range(0, 256)
+                    .Select(i => new Pal.Core.State.PaletteRgb(marker, (byte)i, (byte)(night ? 1 : 0)))
+                    .ToArray();
+            }
+
+            var controller = new PalTitleMenuController(
+                player,
+                compositor,
+                audio,
+                _ => false,
+                paletteLoader: LoadSyntheticPalette);
+
+            // Step 1: IntroLogo (RNG 6) -> PAT 3 (main.c:199 PAL_SetPalette(3, FALSE))
+            controller.StartIntroSequence();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroLogo);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TrademarkPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(3);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)100); // 3 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(0);
+
+            // Step 2: IntroTitleSplash (FBP 3/4 + MGO 73/71) -> PAT 1 (main.c:224) + BGM 5 (NUM_RIX_TITLE)
+            controller.PressConfirm();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroTitleSplash);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TitleSplashPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(1);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)40); // 1 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleSplashBgmMusicId);
+            AssertThat(audio.MusicId).IsEqual(5);
+
+            // Step 3: MainMenu (FBP 2) -> PAT 0 (uigame.c:120) + BGM 4 (RIX_NUM_OPENINGMENU)
+            controller.PressConfirm();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.MainMenuPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(0);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)10); // 0 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.MainMenuBgmMusicId);
+            AssertThat(audio.MusicId).IsEqual(4);
+            AssertThat(loadedPalettes.Select(p => p.PaletteId).ToArray()).ContainsExactly(3, 1, 0);
+        }
+        finally
+        {
+            compositor.Free();
+        }
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task World_manifest_direct_automation_entry_remains_zero_breaking_without_title_menu()
     {

@@ -340,18 +340,20 @@ try {
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
     Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneRngIds) -and $defScope.CutsceneRngIds -ne 'all') 'default T3 prepare scope must select fast RNG subset'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneFbpIds) -and $defScope.CutsceneFbpIds -ne 'all') 'default T3 prepare scope must select fast FBP subset'
+    Assert-Equal 'default' $defScope.CutsceneFbpIds 'default T3 prepare scope must use default FBP baseline (0..4, 59..77)'
+    Assert-Equal 'default' $defScope.CutsceneMgoIds 'default T3 prepare scope must use default cutscene-only MGO baseline'
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
     Assert-Equal 'v4-full-r1' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r1'
     Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
-    Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/F/BALL/CampaignData)'
+    Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
     Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
     Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
     Assert-Equal 'all' $fullScope.CutsceneRngIds 'full T3 prepare scope must select all RNG cutscenes'
     Assert-Equal 'all' $fullScope.CutsceneFbpIds 'full T3 prepare scope must select all FBP bitmaps'
+    Assert-Equal 'default' $fullScope.CutsceneMgoIds 'full T3 prepare scope must export only the 5 cutscene-dedicated MGO sprites without duplicating world MGOs'
     Assert-Equal $true $fullScope.TranscodeVideos 'full T3 prepare scope must enable optional AVI->OGV transcode'
 
     # Verify per-subdomain incremental cache plan, isolation, and hit/miss behavior
@@ -364,11 +366,14 @@ try {
     $defPlan = Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes
     $defPlanNames = @($defPlan | ForEach-Object { $_.Name })
     Assert-True ('scene4' -in $defPlanNames -and 'story-packages' -in $defPlanNames) 'default plan must include legacy scene4 and story-packages'
+    Assert-True ('fighter-sprites' -in $defPlanNames) 'default plan must include unified fighter-sprites (F.MKF 0..18)'
+    Assert-True ('summon-sprites' -notin $defPlanNames) 'default plan must omit deprecated summon-sprites subdomain'
     Assert-True ('campaign-data' -notin $defPlanNames -and 'enemy-sprites' -notin $defPlanNames) 'default plan must omit full-only domains'
 
     $fullPlan = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $subRawHashes
     $fullPlanNames = @($fullPlan | ForEach-Object { $_.Name })
     Assert-True ('scene4' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'full plan must skip legacy scene4 and story-packages'
+    Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'

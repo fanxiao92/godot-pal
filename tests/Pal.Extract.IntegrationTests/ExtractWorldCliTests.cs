@@ -259,8 +259,8 @@ public sealed class ExtractWorldCliTests : IDisposable
             var dedup = manifest.RootElement.GetProperty("deduplication");
             // Static maps 1, 2 + dynamic 0x0099 maps 3 (scene 0) and 4 (scene 3).
             Assert.Equal([1, 2, 3, 4], IntArray(dedup.GetProperty("uniqueMapIds")));
-            // Default 0 + 0x008B palette 1 + WIN95 ending palettes 0, 4, 5, 8 (via 0x00A0).
-            Assert.Equal([0, 1, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
+            // Default 0 + WIN95 intro palettes 1, 3 + WIN95 ending palettes 0, 4, 5, 8 (via 0x00A0).
+            Assert.Equal([0, 1, 3, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
         }
 
         // Subset (--scenes 1): includes static map 1 + scene-0 dynamic map 3, excludes scene-3 dynamic map 4.
@@ -271,7 +271,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         {
             var dedup = manifest.RootElement.GetProperty("deduplication");
             Assert.Equal([1, 3], IntArray(dedup.GetProperty("uniqueMapIds")));
-            Assert.Equal([0, 1, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
+            Assert.Equal([0, 1, 3, 4, 5, 8], IntArray(dedup.GetProperty("uniquePaletteIds")));
         }
     }
 

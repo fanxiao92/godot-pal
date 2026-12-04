@@ -35,7 +35,7 @@ public sealed class CampaignClosureAuditorTests
         var byCat = report.Categories.ToDictionary(c => c.Category, StringComparer.Ordinal);
         Assert.Equal(3, byCat["maps"].RequiredCount);             // maps 1, 2, plus 0x0099 dynamic map 99
         Assert.True(byCat["sprites"].RequiredCount >= 9);         // event 10, roles 1..6, follower 20, override 21
-        Assert.Equal(5, byCat["palettes"].RequiredCount);         // 0, 2 (0x008B), plus ending 0, 4, 5, 8
+        Assert.Equal(7, byCat["palettes"].RequiredCount);         // 0, 2 (0x008B), intro 1/3, plus ending 0, 4, 5, 8
         Assert.Equal(3, byCat["portraits"].RequiredCount);        // 0x003C=5, 0x003D=6, role avatar=3
         Assert.Equal(2, byCat["dialogueMessages"].RequiredCount); // 100, 200
         Assert.Equal(3, byCat["audioBgm"].RequiredCount);         // 2, 14, 17 (BGM 3 skipped as empty chunk)
@@ -64,7 +64,7 @@ public sealed class CampaignClosureAuditorTests
         var missingAvailability = fixture.CompleteAvailability with
         {
             HasMap = id => id is 1 or 2,                    // missing dynamic 0x0099 map 99
-            HasPalette = id => id is 0 or 2 or 4 or 5,      // missing ending palette 8
+            HasPalette = id => id is 0 or 1 or 2 or 3 or 4 or 5, // missing ending palette 8
             HasPortrait = id => id is 3 or 6,               // missing portrait 5
             HasAudioBgm = id => id is 2 or 17,              // missing BGM 14
             HasBattleEnemySprite = _ => false,              // missing enemy sprite 0
@@ -101,6 +101,49 @@ public sealed class CampaignClosureAuditorTests
         string summary = CampaignClosureAuditor.FormatSummary(report);
         Assert.Contains("FAIL", summary);
         Assert.Contains("MISSING", summary);
+    }
+
+    [Fact]
+    public void AuditFromChunks_includes_all_engine_hardcoded_global_assets_when_non_empty()
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        var missingHardcoded = fixture.CompleteAvailability with
+        {
+            HasAudioBgm = id => id is 2 or 14 or 17,
+            HasAudioSfx = id => id is 7 or 8 or 9 or 10,
+            HasCutsceneRng = id => id == 1,
+            HasCutsceneFbp = id => id is 0 or 1 or 3 or 4 or 5,
+            HasCutsceneMgo = id => id == 71,
+        };
+
+        CampaignClosureReport report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects,
+            fixture.Scenes,
+            fixture.Objects,
+            fixture.Scripts,
+            fixture.Stores,
+            fixture.Enemies,
+            fixture.EnemyTeams,
+            fixture.Roles,
+            fixture.Magics,
+            fixture.BattleFields,
+            hasDataEffectSprite: true,
+            missingHardcoded,
+            isArchiveChunkPresentAndEmpty: (_, _) => false,
+            isArchiveChunkNonEmpty: (_, _) => true);
+
+        Assert.False(report.Passed);
+        var byCat = report.Categories.ToDictionary(c => c.Category, StringComparer.Ordinal);
+        foreach (int id in Win95AssetBaseline.HardcodedBgmIds.Where(i => i is not (2 or 17)))
+            Assert.Contains(id, byCat["audioBgm"].MissingIds);
+        foreach (int id in Win95AssetBaseline.HardcodedSfxIds)
+            Assert.Contains(id, byCat["audioSfx"].MissingIds);
+        foreach (int id in Win95AssetBaseline.HardcodedRngIds)
+            Assert.Contains(id, byCat["cutsceneRng"].MissingIds);
+        Assert.Contains(2, byCat["cutsceneFbp"].MissingIds);
+        Assert.Contains(59, byCat["cutsceneFbp"].MissingIds);
+        Assert.Contains(73, byCat["cutsceneMgo"].MissingIds);
+        Assert.Contains(635, byCat["cutsceneMgo"].MissingIds);
     }
 
     private sealed record SyntheticFixture(
@@ -196,7 +239,7 @@ public sealed class CampaignClosureAuditorTests
         var availability = new CampaignClosureAvailability(
             HasMap: id => id is 1 or 2 or 99,
             HasSprite: id => id is 1 or 2 or 3 or 4 or 5 or 6 or 10 or 20 or 21,
-            HasPalette: id => id is 0 or 2 or 4 or 5 or 8,
+            HasPalette: id => id is 0 or 1 or 2 or 3 or 4 or 5 or 8,
             HasPortrait: id => id is 3 or 5 or 6,
             HasDialogueMessage: id => id is 100 or 200,
             HasAudioBgm: id => id is 2 or 14 or 17,

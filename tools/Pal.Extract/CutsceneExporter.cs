@@ -28,12 +28,14 @@ public static class CutsceneExporter
     private const int MaximumMgoPixels = 16 * 1024 * 1024;
     private const int MaximumChunks = 65536;
 
-    /// <summary>WIN95 title/splash (3, 4) + ending/credits/mainmenu (59..77) FBP chunk IDs.</summary>
-    public static IReadOnlyList<int> DefaultCutsceneFbpIds { get; } =
-        [3, 4, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77];
+    /// <summary>WIN95 status/equip/mainmenu (0, 1, 2) + title/splash (3, 4) + ending/credits (59..77) FBP chunk IDs.</summary>
+    public static IReadOnlyList<int> DefaultCutsceneFbpIds => Win95AssetBaseline.HardcodedFbpIds;
 
     /// <summary>WIN95 title/splash (0x47=71, 0x49=73) + ending animation (571, 572) + ending petals (0x27b=635) MGO sprite IDs.</summary>
-    public static IReadOnlyList<int> DefaultCutsceneMgoIds { get; } = [71, 73, 571, 572, 635];
+    public static IReadOnlyList<int> DefaultCutsceneMgoIds => Win95AssetBaseline.HardcodedMgoIds;
+
+    /// <summary>WIN95 trademark (6) + ending (10, 11) RNG movie IDs.</summary>
+    public static IReadOnlyList<int> DefaultCutsceneRngIds => Win95AssetBaseline.HardcodedRngIds;
 
     public static bool TryParseSelection(string value, bool allowDefault, out CutsceneIdSelection selection)
     {
@@ -117,7 +119,7 @@ public static class CutsceneExporter
 
             if (rngArchive is not null)
             {
-                int[] targetIds = ResolveTargetIds(rngArchive, rngSelection, defaultIds: []);
+                int[] targetIds = ResolveTargetIds(rngArchive, rngSelection, DefaultCutsceneRngIds);
                 string rngDir = Path.Combine(staging, "rng");
                 foreach (int id in targetIds)
                 {

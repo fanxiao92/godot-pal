@@ -238,13 +238,16 @@ public static partial class CampaignClosureAuditor
         foreach (int spriteId in WorldBundleExporter.CollectPlayerOverrideSpriteIds(scriptRaw))
             requiredSprites.Add(spriteId);
 
-        // 2. Palettes
+        // 2. Palettes (default 0 + script 0x008B + engine-hardcoded intro PAT 1/3 + ending PAT 0/4/5/8)
         var requiredPalettes = new SortedSet<int> { 0 };
         foreach (int pid in WorldBundleExporter.CollectScriptPaletteIds(scriptRaw))
             requiredPalettes.Add(pid);
+        foreach (int pid in Win95AssetBaseline.IntroPaletteIds)
+            if (hasEnding || isArchiveChunkNonEmpty("pat.mkf", pid))
+                requiredPalettes.Add(pid);
         if (hasEnding)
         {
-            foreach (int pid in WorldBundleExporter.EndingPaletteIds)
+            foreach (int pid in Win95AssetBaseline.EndingPaletteIds)
                 requiredPalettes.Add(pid);
         }
 
@@ -411,15 +414,22 @@ public static partial class CampaignClosureAuditor
         for (int bf = 0; bf < battleFieldCount; bf++)
             requiredFbp.Add(bf);
 
-        if (hasEnding)
-        {
-            foreach (int id in CutsceneExporter.DefaultCutsceneFbpIds)
-                if (isArchiveChunkNonEmpty("fbp.mkf", id))
-                    requiredFbp.Add(id);
-            foreach (int id in CutsceneExporter.DefaultCutsceneMgoIds)
-                if (isArchiveChunkNonEmpty("mgo.mkf", id))
-                    requiredMgo.Add(id);
-        }
+        // Engine-hardcoded global assets from Win95AssetBaseline (single static source of truth)
+        foreach (int id in Win95AssetBaseline.HardcodedBgmIds)
+            if (isArchiveChunkNonEmpty("mus.mkf", id))
+                requiredBgm.Add(id);
+        foreach (int id in Win95AssetBaseline.HardcodedSfxIds)
+            if (isArchiveChunkNonEmpty("sounds.mkf", id))
+                requiredSfx.Add(id);
+        foreach (int id in Win95AssetBaseline.HardcodedRngIds)
+            if (isArchiveChunkNonEmpty("rng.mkf", id))
+                requiredRng.Add(id);
+        foreach (int id in Win95AssetBaseline.HardcodedFbpIds)
+            if (isArchiveChunkNonEmpty("fbp.mkf", id))
+                requiredFbp.Add(id);
+        foreach (int id in Win95AssetBaseline.HardcodedMgoIds)
+            if (isArchiveChunkNonEmpty("mgo.mkf", id))
+                requiredMgo.Add(id);
 
         // Filter optional-archive-backed references so empty (0-byte) raw chunks are not flagged missing.
         requiredPortraits.RemoveWhere(id => isArchiveChunkPresentAndEmpty("rgm.mkf", id));
@@ -435,7 +445,7 @@ public static partial class CampaignClosureAuditor
 
         var requiredEffectSprite = new SortedSet<int>();
         if (hasDataEffectSprite)
-            requiredEffectSprite.Add(BattleEffectSpriteDecoder.DataMkfChunkIndex);
+            requiredEffectSprite.Add(Win95AssetBaseline.DataBattleEffectSpriteChunk);
 
         var categories = new List<ClosureCategoryReport>
         {
@@ -653,12 +663,12 @@ public static partial class CampaignClosureAuditor
         || File.Exists(Path.Combine(root, "Cutscenes", "sprites", $"mgo_{id:D4}.json"));
 
     private static bool HasBattleSprite(string root, string domainDir, int id) =>
-        File.Exists(Path.Combine(root, domainDir, "Sprites", $"{id}.tres"))
+        File.Exists(Path.Combine(root, domainDir, "Sprites", $"{id}.res"))
+        || File.Exists(Path.Combine(root, domainDir, "Sprites", $"{id}.tres"))
         || File.Exists(Path.Combine(root, domainDir, "sprites", $"{id}.json"));
 
     private static bool HasFighterSprite(string root, int id) =>
-        HasBattleSprite(root, "FighterSprites", id)
-        || (id >= 10 && HasBattleSprite(root, "SummonSprites", id));
+        HasBattleSprite(root, "FighterSprites", id);
 
     private static HashSet<int> LoadAvailableDialogueMessages(string root)
     {

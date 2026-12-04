@@ -314,7 +314,7 @@ if (args.Length >= 5 && args[0] == "export-cutscenes")
     {
         CutsceneIdSelection rngSelection = new(CutsceneSelectionMode.All, []);
         bool rngOk = !options.TryGetValue("--rng-ids", out var rngText)
-            || CutsceneExporter.TryParseSelection(rngText, allowDefault: false, out rngSelection);
+            || CutsceneExporter.TryParseSelection(rngText, allowDefault: true, out rngSelection);
         CutsceneIdSelection fbpSelection = new(CutsceneSelectionMode.Default, []);
         bool fbpOk = !options.TryGetValue("--fbp-ids", out var fbpText)
             || CutsceneExporter.TryParseSelection(fbpText, allowDefault: true, out fbpSelection);
@@ -442,9 +442,15 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
     }
 }
 
+if (args.Length == 1 && args[0] == "export-asset-baseline")
+{
+    Console.WriteLine(Win95AssetBaseline.ToJson().ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    return 0;
+}
+
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -468,7 +474,8 @@ Console.WriteLine("""
            pal-extract author-battle-context --input <author.json> --output <new-or-empty-directory>
            pal-extract project-battle-data --input <verified-M5-directory> --roles <ordered-ids> --teams <ids> --output <new-or-empty-directory>
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
-           pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
+           pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids default|all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
+           pal-extract export-asset-baseline
            pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--templates <templates-directory>] [--output <report.json>]
            pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
