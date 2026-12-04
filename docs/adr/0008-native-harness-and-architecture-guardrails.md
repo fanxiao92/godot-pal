@@ -38,3 +38,5 @@
 
 - **收益**：架构红线在 `dotnet build` 编译期实时给出精确 `file(line,col)` 与自修复指引，零运行时依赖增加且与 Godot 4.7.2 `Godot.SourceGenerators` 无缝共存；能力账本与代码真相永不漂移；多宿主技能零重复维护。
 - **代价**：新增 `tools/Pal.Analyzers` 与 `tests/Pal.Analyzers.Tests` 两个轻量 `.NET` 工程；新增或调整子系统命名空间时需同步核对 `PalArchitectureAnalyzer` 轻红线与 `docs/generated/capabilities-ledger.md`。
+
+> **后续说明（2026-12-04）**：首批工程 Skill `verify` 已改名为 `change-verify`；`AGENTS.md` 与 `README.md` 不再列举具体 Skill 名，只指向 `.agents/skills/`。

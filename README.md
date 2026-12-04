@@ -115,7 +115,7 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 report --from .artifacts/pal/ver
 - `CODING_STANDARDS.md` —— `/code-review` Standards 轴评审标准
 - `GLOSSARY.md` —— 项目领域术语表
 - `.editorconfig` —— 编译期护栏（`RS0030` / `PAL0001`–`PAL0003`）与基础代码风格配置
-- `.agents/skills/` —— 仓内工程级 Skills 单一真源（`verify`、`garden`；Claude Code 本地桥接见 `scripts/Sync-AgentSkills.ps1`）
+- `.agents/skills/` —— 仓内工程级 Skills 单一真源（Claude Code 本地桥接见 `scripts/Sync-AgentSkills.ps1`）
 - `docs/` —— [文档导航](docs/README.md)
   - `testing/` —— [验证矩阵](docs/testing/verification-matrix.md)及 3 篇专题规范（Game 分层、时序边界、合并保护）
   - `adr/` —— 架构决策记录（`ADR-0001`–`ADR-0008`）

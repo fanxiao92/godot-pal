@@ -510,12 +510,12 @@ try {
 
     # Case 24: scripts/Sync-AgentSkills.ps1 is idempotent in a temp repo
     $syncRepo = Join-Path $workDir 'sync-skills-repo'
-    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/verify'))
-    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/verify/SKILL.md'), "# verify`n", $utf8)
+    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/sample-skill'))
+    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/sample-skill/SKILL.md'), "# sample-skill`n", $utf8)
     $syncScript = Join-Path $repoRoot 'scripts/Sync-AgentSkills.ps1'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'first Sync-AgentSkills.ps1 run must exit 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/verify/SKILL.md') -PathType Leaf) 'bridged .claude/skills/verify/SKILL.md must be readable'
+    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/sample-skill/SKILL.md') -PathType Leaf) 'bridged .claude/skills/sample-skill/SKILL.md must be readable'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'second Sync-AgentSkills.ps1 run must be idempotent and exit 0'
     Pass 'scripts/Sync-AgentSkills.ps1 bridges .claude/skills idempotently'
