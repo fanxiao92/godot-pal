@@ -301,7 +301,7 @@ public class WorldBattleVisualClosureTests
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"setBattlefield","battlefieldId":99,"next":"L0002","source":{"index":1,"opcode":74,"operands":[99,0,0]}},
-              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":false,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
               {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
@@ -376,7 +376,7 @@ public class WorldBattleVisualClosureTests
         try
         {
             view.Initialize(palette, font: null, configured.Words, [150], emptyChunkVisual, enemyTeamId: 2, ["P1"]);
-            var enemy = new ClassicBattleEnemy(0, 1, 50, 5, 5, 5, 0);
+            var enemy = new ClassicBattleEnemy(1, 1, 50, 5, 5, 5, 0);
             var player = new ClassicBattlePlayer(0, 150, 150, 20, 10, 10);
             var session = new ClassicBattleSession(
                 new ClassicBattleDefinition([player], [enemy]),
@@ -413,8 +413,8 @@ public class WorldBattleVisualClosureTests
         string commandsJson = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
-              {"label":"L0001","op":"setDialog","box":"upper","portraitId":77,"color":0,"playingRng":false,"next":"L0002","source":{"index":1,"opcode":60,"operands":[77,0,0]}},
-              {"label":"L0002","op":"showDialog","messageId":1,"next":"L0003","source":{"index":2,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0001","op":"setDialog","box":"upper","portraitId":77,"color":0,"rngWord":0,"next":"L0002","source":{"index":1,"opcode":60,"operands":[77,0,0]}},
+              {"label":"L0002","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0003","source":{"index":2,"opcode":65535,"operands":[1,0,0]}},
               {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
