@@ -285,4 +285,42 @@ public sealed class BattleTacticsSimulationTests
 
         Assert.True(wins == 20, $"Expected 20 wins, got {wins}. Sample losses: {string.Join(" | ", lossSummaries)}");
     }
+
+    [Fact]
+    public void ShouldHeal_scales_with_max_hp_for_late_game_three_member_boss_battles()
+    {
+        var counts = new ClassicBattleCounts(0, 0);
+        IReadOnlyList<ClassicBattlePlayerView> party =
+        [
+            new ClassicBattlePlayerView(0, 0, Hp: 720, counts, null) { MaxHp = 800, Mp = 300, MaxMp = 400 },
+            new ClassicBattlePlayerView(1, 1, Hp: 320, counts, null) { MaxHp = 800, Mp = 450, MaxMp = 500 },
+            new ClassicBattlePlayerView(2, 2, Hp: 760, counts, null) { MaxHp = 800, Mp = 260, MaxMp = 350 },
+        ];
+        IReadOnlyList<ClassicBattleEnemyView> boss =
+        [
+            new ClassicBattleEnemyView(0, 520, Hp: 3500)
+        ];
+
+        // Member 1 is at 320/800 (40% MaxHp) in a late-game boss fight; support (index 1 or 2) must heal!
+        Assert.True(BattleTactics.ShouldHeal(selectingIndex: 2, party, boss, healedThisRound: false));
+        // Primary DPS (index 0) does not stop attacking when only 1 member is injured
+        Assert.False(BattleTactics.ShouldHeal(selectingIndex: 0, party, boss, healedThisRound: false));
+    }
+
+    [Fact]
+    public void ShouldRestoreMp_triggers_only_for_low_mp_casters_in_sustained_boss_fights()
+    {
+        var counts = new ClassicBattleCounts(0, 0);
+        IReadOnlyList<ClassicBattlePlayerView> party =
+        [
+            new ClassicBattlePlayerView(0, 0, Hp: 600, counts, null) { MaxHp = 700, Mp = 200, MaxMp = 300 },
+            new ClassicBattlePlayerView(1, 1, Hp: 550, counts, null) { MaxHp = 700, Mp = 25, MaxMp = 400 },
+        ];
+        IReadOnlyList<ClassicBattleEnemyView> boss = [new ClassicBattleEnemyView(0, 520, Hp: 2500)];
+        IReadOnlyList<ClassicBattleEnemyView> weakMob = [new ClassicBattleEnemyView(0, 495, Hp: 120)];
+
+        Assert.False(BattleTactics.ShouldRestoreMp(0, party, boss));
+        Assert.True(BattleTactics.ShouldRestoreMp(1, party, boss));
+        Assert.False(BattleTactics.ShouldRestoreMp(1, party, weakMob));
+    }
 }

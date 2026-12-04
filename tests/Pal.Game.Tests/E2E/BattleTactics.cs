@@ -48,24 +48,45 @@ public static class BattleTactics
         int livingAllies = players.Count(p => p.Hp > 0);
         if (livingAllies == 0) return false;
         int livingEnemies = CountLivingEnemies(enemies);
-        int EffectiveThreshold(ClassicBattlePlayerView p, int baseThreshold) =>
-            HasProtectStatus(p) ? (int)(baseThreshold * 0.65) : baseThreshold;
+        int EffectiveThreshold(ClassicBattlePlayerView p, int baseFlat, double maxHpRatio)
+        {
+            int scaled = p.MaxHp > 0 ? Math.Max(baseFlat, (int)Math.Ceiling(p.MaxHp * maxHpRatio)) : baseFlat;
+            return HasProtectStatus(p) ? (int)(scaled * 0.65) : scaled;
+        }
         if (livingAllies == 1)
         {
             if (healedThisRound) return false;
             int baseThr = livingEnemies >= 2 ? 120 : 100;
-            return players.Any(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, baseThr));
+            double ratio = livingEnemies >= 2 ? 0.50 : 0.45;
+            return players.Any(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, baseThr, ratio));
         }
         bool isPrimaryDps = selectingIndex == 0;
         if (isPrimaryDps)
         {
             int baseThr = livingEnemies >= 2 ? 110 : 85;
-            int injuredCount = players.Count(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, baseThr));
+            double ratio = livingEnemies >= 2 ? 0.45 : 0.40;
+            int injuredCount = players.Count(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, baseThr, ratio));
             return injuredCount >= 2;
         }
         if (healedThisRound) return false;
         int supportThr = livingEnemies >= 2 ? 130 : 95;
-        return players.Any(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, supportThr));
+        double supportRatio = livingEnemies >= 2 ? 0.55 : 0.50;
+        return players.Any(p => p.Hp > 0 && p.Hp <= EffectiveThreshold(p, supportThr, supportRatio));
+    }
+
+    public static bool ShouldRestoreMp(
+        int selectingIndex,
+        IReadOnlyList<ClassicBattlePlayerView>? players,
+        IReadOnlyList<ClassicBattleEnemyView>? enemies,
+        int minSpellMpCost = 15)
+    {
+        if (players is null || selectingIndex < 0 || selectingIndex >= players.Count) return false;
+        var actor = players[selectingIndex];
+        if (actor.Hp <= 0 || actor.MaxMp < 60) return false;
+        int totalEnemyHp = enemies is null ? 0 : enemies.Sum(e => Math.Max(0, e.Hp));
+        if (totalEnemyHp < 250) return false;
+        int mpThreshold = Math.Max(minSpellMpCost, (int)Math.Ceiling(actor.MaxMp * 0.15));
+        return actor.Mp < mpThreshold;
     }
 
     public static MagicChoiceDecision SelectMagic(

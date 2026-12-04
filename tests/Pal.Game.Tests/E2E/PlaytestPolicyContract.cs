@@ -37,6 +37,8 @@ public sealed class PlaytestAction
     public int TargetX { get; init; }
     public int TargetY { get; init; }
     public bool InteractOnArrival { get; init; }
+    public bool AutoBattleOnEncounter { get; init; }
+    public int HealThresholdPercent { get; init; } = 85;
     public bool ConfirmYes { get; init; } = true;
     public string? ShopAction { get; init; }
     public int ItemIndex { get; init; }
@@ -159,6 +161,8 @@ public sealed class ScriptedYamlPolicy : IPlaytestPolicy
             TargetX = step.TargetX,
             TargetY = step.TargetY,
             InteractOnArrival = step.InteractOnArrival,
+            AutoBattleOnEncounter = step.AutoBattleOnEncounter,
+            HealThresholdPercent = step.HealThresholdPercent,
             ConfirmYes = step.ConfirmYes,
             ShopAction = step.ShopAction,
             ItemIndex = step.ItemIndex,

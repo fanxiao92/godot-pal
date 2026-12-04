@@ -177,6 +177,8 @@ public sealed class YamlScenarioStep
     public int TargetX { get; set; } = 0;
     public int TargetY { get; set; } = 0;
     public bool InteractOnArrival { get; set; } = false;
+    public bool AutoBattleOnEncounter { get; set; } = false;
+    public int HealThresholdPercent { get; set; } = 85;
     public string? CheckpointName { get; set; }
     public string? CheckpointDir { get; set; }
     public int? ObjectId { get; set; }

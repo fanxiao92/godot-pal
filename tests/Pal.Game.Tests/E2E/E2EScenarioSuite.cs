@@ -410,16 +410,27 @@ public class E2EHarnessSmokeTests
         {
             new() { Action = "key_tap", Key = "Enter", Repeat = 1 },
             new() { Action = "world_confirm", ConfirmYes = true },
+            new() { Action = "walk_to", TargetX = 512, TargetY = 512, AutoBattleOnEncounter = true },
+            new() { Action = "field_heal", HealThresholdPercent = 80 },
+            new() { Action = "advance_ending" },
             new() { Action = "capture", Name = "01-check", AllowBlackFrame = false }
         };
         IPlaytestPolicy yamlPolicy = new ScriptedYamlPolicy("c1-s0", steps);
         var obs = new PlaytestObservation { Scenario = "c1-s0", SegmentName = "S0", SubGoal = "Enter inn" };
         var a1 = await yamlPolicy.DecideNextAsync(obs);
         var a2 = await yamlPolicy.DecideNextAsync(obs);
+        var aWalk = await yamlPolicy.DecideNextAsync(obs);
+        var aHeal = await yamlPolicy.DecideNextAsync(obs);
+        var aEnd = await yamlPolicy.DecideNextAsync(obs);
         var a3 = await yamlPolicy.DecideNextAsync(obs);
         var a4 = await yamlPolicy.DecideNextAsync(obs);
         AssertThat(a1!.Kind).IsEqual("key_tap");
         AssertThat(a2!.Kind).IsEqual("world_confirm");
+        AssertThat(aWalk!.Kind).IsEqual("walk_to");
+        AssertThat(aWalk.AutoBattleOnEncounter).IsTrue();
+        AssertThat(aHeal!.Kind).IsEqual("field_heal");
+        AssertThat(aHeal.HealThresholdPercent).IsEqual(80);
+        AssertThat(aEnd!.Kind).IsEqual("advance_ending");
         AssertThat(a3!.Kind).IsEqual("capture");
         AssertThat(a4).IsNull();
 

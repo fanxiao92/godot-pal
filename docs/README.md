@@ -44,7 +44,8 @@
 - [M9 音视频与演出闭环](milestones/m9/plan.md)（已完成实施待评审与人工签收，PRD [#305](https://github.com/fanxiao92/godot-pal/issues/305)）：RIX/SFX 音频、路线 C 索引 LUT/离屏波浪屏缓冲、FBP/RNG/可选 AVI 过场、标题主菜单与结局、`FIRE.MKF`/`0x0092` 法术特效、合体技/敌方法术解封与 165 条具名 Opcode 运行时 `❌` 清零
 - [M10 全流程通关与桌面签收](milestones/m10/plan.md)（[PRD #327](https://github.com/fanxiao92/godot-pal/issues/327)）涵盖全量战役准备、八章主线回归、长跑与人工桌面通关验收。
 - [M11 Windows x64 纯引擎便携发行包与空壳出包 CI](milestones/m11/plan.md)（[PRD #355](https://github.com/fanxiao92/godot-pal/issues/355)）涵盖纯引擎空壳导出、外部原生 `.pck` 打包与挂载、独立 `package.yml` CI 与人工桌面双击签收。
-- [M12 Godot GPU 实机分段 E2E、AI 驱动契约与 C1 P0/P1 清零](milestones/m12/plan.md)（[PRD #373](https://github.com/fanxiao92/godot-pal/issues/373)）涵盖 `Observation → Policy → Action` 驱动解耦、L1–L3 离线硬门禁 + L4 语义视觉审阅、仓外 Reference Oracle 对照与 C1 余杭镇 `S0–S5` 串行接力闭环。
+- [M12 Godot GPU 实机分段 E2E、AI 驱动契约与 C1 P0/P1 清零](milestones/m12/plan.md)（已交付并合入 `main`，[PRD #373](https://github.com/fanxiao92/godot-pal/issues/373)）涵盖 `Observation → Policy → Action` 驱动解耦、L1–L3 离线硬门禁 + L4 语义视觉审阅、仓外 Reference Oracle 对照与 C1 余杭镇 `S0–S5` 串行接力闭环。
+- [M13 C2–C8 全通关实机 GPU 分段 E2E 与逐章 L4 P0/P1 清零](milestones/m13/plan.md)（[PRD #397](https://github.com/fanxiao92/godot-pal/issues/397)）复用 M12 底座从 `C1-S5` 严格串行接力至 `C8` 最终战与 `0x00A0` 真结局完整播放，并逐章清零 P0/P1 缺陷。
 
 M7（agent 适配与验证基建，已交付并合入 `main`）规格与叶票归档见 GitHub Issue [#249](https://github.com/fanxiao92/godot-pal/issues/249)；原生 Harness 整备见 [#270](https://github.com/fanxiao92/godot-pal/issues/270)。
 

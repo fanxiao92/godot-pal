@@ -793,7 +793,7 @@ public sealed partial class ClassicBattleSession
                 int? selected = targets[i];
                 var activePoisons = GetPlayerPoisonIds(i);
                 return new ClassicBattlePlayerView(i, p.RoleId, playerHp[i], counts[i], selected == AllTargets ? null : selected)
-                { Mp = playerMp[i], MaxMp = p.MaxMp,
+                { MaxHp = p.MaxHp, Mp = playerMp[i], MaxMp = p.MaxMp,
                     Attack = EffectivePanel(p.Attack, boostAttack[i]), Defense = EffectivePanel(p.Defense, boostDefense[i]),
                     Dexterity = EffectivePanel(p.Dexterity, boostDexterity[i]), BoostAttack = boostAttack[i], BoostMagicPower = boostMagicPower[i],
                     BoostDefense = boostDefense[i], BoostDexterity = boostDexterity[i], BoostFlee = boostFlee[i],
