@@ -260,7 +260,7 @@ public sealed class PalArchitectureAnalyzerTests
     }
 
     [Fact]
-    public async Task PAL0007_requires_CacheMode_IgnoreDeep_on_ResourceLoader_Load_in_PalGame_runtime_and_allows_Editor()
+    public async Task PAL0007_requires_CacheMode_IgnoreDeep_on_ResourceLoader_Load_in_PalGame_runtime()
     {
         const string godotStub = """
             namespace Godot
@@ -313,9 +313,90 @@ public sealed class PalArchitectureAnalyzerTests
             namespace Pal.Game.Editor;
             public sealed class EditorTool
             {
-                public void Run() => _ = ResourceLoader.Load<Resource>("res://c.tres");
+                public void Run() => _ = ResourceLoader.Load<Resource>("res://c.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             }
             """);
         Assert.DoesNotContain(good, x => x.Id == PalArchitectureAnalyzer.RuntimeResourceLoaderCacheModeId);
+    }
+
+    [Theory]
+    [InlineData("Pal.Game", "Pal.Game.Editor")]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests")]
+    public async Task PAL0007_requires_IgnoreDeep_in_Editor_and_GameTests(string assembly, string callerNamespace)
+    {
+        var diagnostics = await AnalyzeAsync(assembly,
+            """
+            namespace Godot {
+                public class Resource {}
+                public static class ResourceLoader {
+                    public enum CacheMode { Ignore, Reuse, Replace, IgnoreDeep, ReplaceDeep }
+                    public static T Load<T>(string path, string typeHint = "", CacheMode cacheMode = CacheMode.Reuse) => default;
+                }
+            }
+            """,
+            $$"""
+            namespace {{callerNamespace}};
+            public class Loader { public void Run() => Godot.ResourceLoader.Load<Godot.Resource>("res://a.tres"); }
+            """);
+        var diagnostic = Assert.Single(diagnostics.Where(d => d.Id == "PAL0007"));
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+    }
+
+    [Theory]
+    [InlineData("RL.Load<Resource>(\"a\")", 1)]
+    [InlineData("global::Godot.ResourceLoader.Load(\"a\", cacheMode: Mode.ReplaceDeep)", 1)]
+    [InlineData("Load(\"a\", cacheMode: Mode.Ignore)", 1)]
+    [InlineData("RL.Load(\"a\", cacheMode: Mode.Replace)", 1)]
+    [InlineData("RL.Load(\"a\", cacheMode: mode)", 1)]
+    [InlineData("RL.Load(\"a\", cacheMode: Safe)", 0)]
+    [InlineData("Load<Resource>(cacheMode: Mode.IgnoreDeep, path: \"a\")", 0)]
+    [InlineData("RL.Load(cacheMode: Mode.IgnoreDeep, typeHint: \"\", path: \"a\")", 0)]
+    [InlineData("GD.Load(\"a\")", 1)]
+    [InlineData("global::Godot.GD.Load<Resource>(\"a\")", 1)]
+    [InlineData("RL.LoadThreadedRequest(\"a\")", 1)]
+    [InlineData("RL.LoadThreadedRequest(\"a\", \"\", false, Mode.Reuse)", 1)]
+    [InlineData("RL.LoadThreadedRequest(cacheMode: Safe, path: \"a\", useSubThreads: true)", 0)]
+    [InlineData("RL.LoadThreadedGet(\"a\")", 0)]
+    [InlineData("RL.LoadThreadedGetStatus(\"a\")", 0)]
+    [InlineData("Other.Load(\"a\")", 0)]
+    [InlineData("new System.Func<string, string, Mode, Resource>(RL.Load)", 1)]
+    [InlineData("new System.Func<string, Resource>(GD.Load)", 1)]
+    [InlineData("new System.Func<string, string, bool, Mode, int>(RL.LoadThreadedRequest)", 1)]
+    [InlineData("nameof(RL.Load)", 0)]
+    [InlineData("new System.Func<Resource>(() => RL.Load(\"a\", cacheMode: Mode.IgnoreDeep))", 0)]
+    [InlineData("new System.Func<string, Resource>(RL.LoadThreadedGet)", 0)]
+    public async Task PAL0007_binds_cache_mode_and_blocks_resource_loading_shortcuts(string expression, int expected)
+    {
+        const string api = """
+            namespace Godot {
+                public class Resource {}
+                public static class ResourceLoader {
+                    public enum CacheMode { Ignore, Reuse, Replace, IgnoreDeep, ReplaceDeep }
+                    public static Resource Load(string path, string typeHint = "", CacheMode cacheMode = CacheMode.Reuse) => null;
+                    public static T Load<T>(string path, string typeHint = "", CacheMode cacheMode = CacheMode.Reuse) => default;
+                    public static int LoadThreadedRequest(string path, string typeHint = "", bool useSubThreads = false, CacheMode cacheMode = CacheMode.Reuse) => 0;
+                    public static Resource LoadThreadedGet(string path) => null;
+                    public static int LoadThreadedGetStatus(string path) => 0;
+                }
+                public static class GD {
+                    public static Resource Load(string path) => null;
+                    public static T Load<T>(string path) => default;
+                }
+            }
+            """;
+        string caller = $$"""
+            using Godot;
+            using RL = Godot.ResourceLoader;
+            using Mode = Godot.ResourceLoader.CacheMode;
+            using static Godot.ResourceLoader;
+            namespace Pal.Game.Tests;
+            public class Loader {
+                const Mode Safe = Mode.IgnoreDeep;
+                public void Run() { Mode mode = Mode.IgnoreDeep; _ = {{expression}}; }
+            }
+            public static class Other { public static object Load(string path) => null; }
+            """;
+        var diagnostics = await AnalyzeAsync("Pal.Game.Tests", api, caller);
+        Assert.Equal(expected, diagnostics.Count(d => d.Id == "PAL0007"));
     }
 }

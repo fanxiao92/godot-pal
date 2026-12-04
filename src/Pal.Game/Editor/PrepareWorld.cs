@@ -129,7 +129,7 @@ public partial class PrepareWorld : Node
     }
 
     private Texture2D Texture(string png) =>
-        ResourceLoader.Load<Texture2D>(output + "/" + TexturePath(png))
+        ResourceLoader.Load<Texture2D>(output + "/" + TexturePath(png), cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
         ?? throw new InvalidDataException(png + ": Godot Texture2D import missing");
 
     private T Save<T>(T resource, string relative, bool compress = false) where T : Resource

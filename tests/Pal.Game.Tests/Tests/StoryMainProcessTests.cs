@@ -86,11 +86,12 @@ public class StoryMainProcessTests
         // never saved — closes in the no-current-slot failure terminal with exactly one located
         // failure line, still exiting 0 through the normal process close. playerHp150 (same
         // shape as the SceneRunner case): the first-round flee attempt fails and the second
-        // round's attack trades into the killing enemy strike.
+        // round's attack trades into the killing enemy strike. LCG seed 1 evades that
+        // second strike; seed 2 preserves this fixture's original two-round Lost.
         using var fixture = new AuthoredStoryFixture("LostReload", playerHp: 150);
         var result = await MainProcessTests.Run(["--headless", "--path", ProjectSettings.GlobalizePath("res://"),
             "res://Tests/ObserveStoryLost.tscn", "--",
-            "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1"]);
+            "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "2"]);
         foreach (string line in result.Text.Split('\n')) GD.Print("Story-lost child: " + line.TrimEnd('\r'));
         AssertThat(result.ExitCode).IsEqual(0);
         int requested = 0, failed = 0;

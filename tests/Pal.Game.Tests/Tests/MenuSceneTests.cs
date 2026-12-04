@@ -673,7 +673,7 @@ public class MenuSceneTests
     {
         // The selected language is preflighted at host initialization; this pin keeps the
         // unselected language equally complete so no run can show mixed or missing glyphs.
-        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres")!;
+        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat(font).IsNotNull();
         int[] words =
         [
@@ -694,7 +694,7 @@ public class MenuSceneTests
         foreach (string language in new[] { "zh-Hans", "en" })
         {
             var resource = ResourceLoader.Load<Pal.Game.Resources.PalDialogueLanguage>(
-                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres")!;
+                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
             AssertThat(resource).IsNotNull();
             foreach (int word in words)
             {

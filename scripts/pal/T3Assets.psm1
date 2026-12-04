@@ -660,7 +660,8 @@ function Initialize-T3Assets {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [string]$GodotPath = '',
-        [string]$Scope = 'default'
+        [string]$Scope = 'default',
+        [scriptblock]$BeforeResourceLoad = $null
     )
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
@@ -675,6 +676,10 @@ function Initialize-T3Assets {
             $dirtySubdomains.Add($sub)
         }
     }
+
+    # The front door supplies its mandatory lint after existing read-only validation,
+    # before either a cache link or the first Godot/version/resource operation.
+    if ($null -ne $BeforeResourceLoad) { & $BeforeResourceLoad | Out-Host }
 
     if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
         $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir

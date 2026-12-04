@@ -59,6 +59,8 @@ Usage:
   pwsh -NoProfile -NonInteractive -File ./pal.ps1 <command> [subcommand] [options]
 
 Commands:
+  lint                   Compile Pal.Game + Pal.Game.Tests with mandatory resource-loading analyzers; no engine
+
   test affected          [T0] Incremental test selection (default when subcommand omitted)
        unit              Run Pal.Core.UnitTests and/or Pal.Extract.UnitTests
        integration       Run Pal.Extract.IntegrationTests and/or Pal.Prepare.Tests
@@ -69,6 +71,7 @@ Commands:
        check-map         Run MSBuild dependency graph & tests/affected-map.psd1 self-check
        check-ledger      Verify code-derived docs/generated/capabilities-ledger.md zero-drift (--update to regenerate)
        check-arch        Run syntax + boundary + hygiene (-AllDocs) + map + ledger + guardrail build
+       lint-guard        Run resource-lint front-door tests with fake compiler/engine processes
 
   ci   dotnet            [T1/T2 Job 1] Syntax + boundary + map self-check + Unit (coverlet) + CLI integration
        prepare           [T1/T2 Job 2] Prepare integration tests (requires Godot)
@@ -97,7 +100,7 @@ Common Options:
   --all                  test affected: bypass incremental selection and run full
   --coverage             test unit: enable coverlet.collector XPlat Code Coverage
   --blame-hang           test game: enable --blame-hang-timeout 2m and normal console logger
-  --no-build             test game/e2e: pass --no-build to dotnet test (reuse pre-built binaries/pack)
+  --no-build             test game/e2e: reuse test binaries/pack; mandatory startup lint still rebuilds
   --scenario <name|path> test e2e: scenario name, YAML file path, or all (default all)
   --phase <index>        test e2e: run only a single 0-based phase index for local debugging
   --dev-snapshot         test e2e: auto-save local dev checkpoints after each clean Exploring capture
@@ -441,6 +444,7 @@ function Invoke-IntegrationTarget {
             -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('prepare' -in $selected) {
+        Invoke-PalLintOnce
         Invoke-WithPalEngineSerialLock -OwnerLabel 'integration-prepare' -ScriptBlock {
             $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
             Invoke-DotnetTestStep -Name 'Pal.Prepare.Tests' `
@@ -462,6 +466,7 @@ function Invoke-GameTarget {
         [string]$ArtifactsDir,
         [hashtable]$State
     )
+    Invoke-PalLintOnce
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-game' -ScriptBlock {
         Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
@@ -537,6 +542,7 @@ function Invoke-FullTestSuite {
         [hashtable]$State
     )
     Invoke-MapSelfCheck
+    Invoke-PalLintOnce
     Invoke-UnitTarget -ProjectScope '' -Filter '' -Coverage:$Coverage -ArtifactsDir $ArtifactsDir -State $State
     Invoke-IntegrationTarget -ProjectScope '' -Filter '' -GodotPathOpt $GodotPathOpt -ArtifactsDir $ArtifactsDir -State $State
     Invoke-GameTarget -Categories @() -Filter '' -GodotPathOpt $GodotPathOpt -IncludeRealAssets:$IncludeRealAssets -ArtifactsDir $ArtifactsDir -State $State
@@ -633,7 +639,7 @@ function Invoke-E2ETarget {
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -ScriptBlock {
-    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
+    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
@@ -852,6 +858,7 @@ function Ensure-GodotImportCache {
 
 function Invoke-GodotImportWarmup {
     param([string]$GodotPathOpt)
+    Invoke-PalLintOnce
     Invoke-WithPalEngineSerialLock -OwnerLabel 'godot-import' -ScriptBlock {
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
         foreach ($relProj in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
@@ -866,6 +873,21 @@ function Invoke-GodotImportWarmup {
     }
 }
 
+function Invoke-PalLintOnce {
+    param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug')
+    if ($script:ResourceLintPassed) { return }
+    Invoke-ResourceLint -RepositoryRoot $script:RepoRoot -Configuration $Configuration
+    $script:ResourceLintPassed = $true
+}
+
+function Invoke-LintGuardSelfTest {
+    param([Parameter(Mandatory)][string]$ArtifactsDir)
+    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/PalLint.Tests.ps1') `
+        -EvidenceDirectory (Join-Path $ArtifactsDir 'lint-guard-selftest')
+    if ($LASTEXITCODE -ne 0) { throw "PalLint.Tests.ps1 failed (exit $LASTEXITCODE)." }
+}
+
+$script:ResourceLintPassed = $false
 $parsed = $null
 try {
     $parsed = Parse-Options -Tokens $CliArgs
@@ -974,6 +996,9 @@ try {
     $projectOpt = if ($parsed.Flags.ContainsKey('project')) { [string]$parsed.Flags['project'] } else { '' }
 
     switch ($cmd) {
+        'lint' {
+            Invoke-PalLintOnce
+        }
         'test' {
             $testSub = if ($sub) { $sub } else { 'affected' }
             $commandLabel = "test $testSub"
@@ -997,6 +1022,10 @@ try {
                     if ($explainOnly -or $sel.Mode -eq 'no-op') {
                         if ($sel.Mode -eq 'no-op') { Write-Host 'NO-OP: No tests required for this change set.' }
                         break
+                    }
+
+                    if ($sel.Mode -ne 'full' -and ('prepare' -in $sel.Targets -or @($sel.Targets | Where-Object { $_ -like 'game:*' }).Count -gt 0)) {
+                        Invoke-PalLintOnce
                     }
 
                     if ($sel.Mode -eq 'full') {
@@ -1045,6 +1074,9 @@ try {
                 'check-arch' {
                     Invoke-ArchCheck -RepositoryRoot $script:RepoRoot
                 }
+                'lint-guard' {
+                    Invoke-LintGuardSelfTest -ArtifactsDir $artifactsDir
+                }
                 'e2e' {
                     $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
@@ -1064,7 +1096,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, lra, full, all, check-map, check-ledger, check-arch."
+                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, lra, full, all, check-map, check-ledger, check-arch, lint-guard."
                 }
             }
         }
@@ -1098,6 +1130,9 @@ try {
                     & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/PalFrontDoor.Tests.ps1')
                     if ($LASTEXITCODE -ne 0) { throw "PalFrontDoor.Tests.ps1 failed (exit $LASTEXITCODE)." }
 
+                    Write-Host '==> Self-test: PalLint.Tests.ps1'
+                    Invoke-LintGuardSelfTest -ArtifactsDir $artifactsDir
+
                     Write-Host '==> Self-test: Test-PowerShellSyntax.Tests.ps1'
                     & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/Test-PowerShellSyntax.Tests.ps1')
                     if ($LASTEXITCODE -ne 0) { throw "Test-PowerShellSyntax.Tests.ps1 failed (exit $LASTEXITCODE)." }
@@ -1121,6 +1156,7 @@ try {
                     # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
                     # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
                     # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -ScriptBlock {
                         Ensure-GodotImportCache -GodotPathOpt $godotOpt
                         $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
@@ -1192,7 +1228,7 @@ try {
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     if (-not $kind) {
                         $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -ScriptBlock {
-                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
+                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
                         }
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
                         Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
@@ -1243,6 +1279,7 @@ try {
                         }
                     }
                     if ($godotOpt) { $prepArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
                         if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
@@ -1302,6 +1339,7 @@ try {
                         '-PrepareSignature', $info.CacheKey
                     )
                     if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
                         if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
@@ -1322,6 +1360,7 @@ try {
                     $pkgArgs = @('-OutDir', $artifactsDir)
                     if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
                     if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce -Configuration Release
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
                         if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
@@ -1335,7 +1374,7 @@ try {
         }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, package, report."
+            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report."
         }
     }
 } catch {

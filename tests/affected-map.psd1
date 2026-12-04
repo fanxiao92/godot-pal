@@ -34,6 +34,7 @@
                 '.gitignore',
                 'scripts/**',
                 'pal.ps1',
+                'tests/PalLint.Tests.ps1',
                 'tests/affected-map.psd1',
                 '.github/**'
             )

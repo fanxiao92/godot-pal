@@ -234,7 +234,7 @@ public partial class PalTriggerDialogue : Node
     {
         if (PreviewSessionFactory is { } factory) return factory();
         // Unknown legacy IBattleRandom implementations remain borrowed. Only the concrete
-        // Godot adapter promises a fork; Main always supplies its owned world + RNG factory.
+        // Core random stream promises a fork; Main always supplies its owned world + RNG factory.
         var fork = (_previewRandom as IForkableBattleRandom)?.Fork();
         try
         {

@@ -22,7 +22,7 @@ public partial class Main
     private CheckedStoryProfile? story;
     private CheckedBattleVisualProfile? storyVisual;
     private CheckedBattleVisualTeam? storyTeam;
-    private GodotBattleRandom? storyRandom;
+    private OriginalBattleRandom? storyRandom;
     private PalStoryBattleView? storyView;
     // #214: the story host's shared equipment/poison/inventory owners. The menu, the status page
     // and (with an authored equip context) the next trigger battle consume these same instances.
@@ -151,7 +151,7 @@ public partial class Main
         {
             checkedStory.Exploration.SetPalette(map.Data, checkedStory.Palette.ToArray());
             map.InitializeScene(checkedStory.Exploration.Plan, checkedStory.Exploration.TextureFor);
-            storyRandom = new GodotBattleRandom(selected.BattleSeed);
+            storyRandom = CreateBattleRandom(selected.BattleSeed);
             display = new PalDialogueDisplay();
             dialogue = new PalTriggerDialogue();
             // #224: the live role owner carries the complete six-row table the frozen v1

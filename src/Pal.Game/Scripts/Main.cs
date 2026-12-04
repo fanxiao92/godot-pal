@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Godot;
 using Pal.Core;
+using Pal.Core.Battle;
 using Pal.Game.Dialogue;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
@@ -35,9 +36,17 @@ public partial class Main : Node2D
     private FirstMandatoryBattleTriggerRequest? firstBattleActiveTrigger;
     private bool awaitingFirstBattleDraw;
     private bool firstBattleRendererSubscribed;
-    private GodotBattleRandom? firstBattleRandom;
+    private OriginalBattleRandom? firstBattleRandom;
+    // Configuration retains its ulong spelling; the original generator uses its low 32 bits.
+    // Missing configuration seeds once at startup, outside the deterministic Core generator.
+    private static OriginalBattleRandom CreateBattleRandom(ulong? seed)
+    {
+        uint initialSeed = seed is { } value ? unchecked((uint)value)
+            : (uint)System.Random.Shared.NextInt64(1L << 32);
+        return new OriginalBattleRandom(initialSeed);
+    }
     private ulong? initialFirstBattleSeed;
-    public GodotBattleRandom? FirstBattleRandom => firstBattleRandom;
+    public OriginalBattleRandom? FirstBattleRandom => firstBattleRandom;
     private DynamicEventWorld? firstBattleWorld;
     private RoleLiveState? roleLiveState;
     // #213 exploration menu: the story-profile host binds the Core menu session over the shared
@@ -257,7 +266,7 @@ public partial class Main : Node2D
                     roleLiveState, real.Resources.BattleContent.Players.Select(player => player.RoleId).ToArray());
                 Dialogue.FirstBattleWorld = world;
                 firstBattleWorld = world;
-                firstBattleRandom = new GodotBattleRandom(initialFirstBattleSeed ?? selected.BattleSeed);
+                firstBattleRandom = CreateBattleRandom(initialFirstBattleSeed ?? selected.BattleSeed);
                 Dialogue.PreviewSessionFactory = () =>
                 {
                     var fork = firstBattleRandom.Fork();
