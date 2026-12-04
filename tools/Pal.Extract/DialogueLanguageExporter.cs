@@ -4,39 +4,134 @@ using System.Text.Json;
 
 namespace Pal.Extract;
 
-internal static class DialogueLanguageExporter
+public static class DialogueLanguageExporter
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
 
     internal static void Export(string input, string reference, string output)
     {
         string destination = ExportPaths.Validate(input, output, ["m_chs.slf", "m_eng.slf", "RGM.MKF", "DATA.MKF"]);
-        var chinese = Parse(Path.Combine(input, "m_chs.slf"), "zh-Hans");
-        var english = Parse(Path.Combine(input, "m_eng.slf"), "en");
+        string zhPath = Path.Combine(input, "m_chs.slf");
+        string enPath = Path.Combine(input, "m_eng.slf");
+        string zhContent = ReadStrictUtf8(zhPath);
+        string enContent = ReadStrictUtf8(enPath);
+        var chinese = Parse(zhPath, zhContent, "zh-Hans");
+        var english = Parse(enPath, enContent, "en");
         Directory.CreateDirectory(destination);
         DialogueImageExporter.Export(input, destination);
-        Write(Path.Combine(destination, "zh-Hans.json"), chinese);
-        Write(Path.Combine(destination, "en.json"), english);
-        DialogueFontExporter.Export(reference, destination, ReadCodepoints(Path.Combine(destination, "zh-Hans.json"), Path.Combine(destination, "en.json")));
+        string zhJsonPath = Path.Combine(destination, "zh-Hans.json");
+        string enJsonPath = Path.Combine(destination, "en.json");
+        Write(zhJsonPath, chinese);
+        Write(enJsonPath, english);
+        IReadOnlySet<int> unionCodepoints = CollectFourClassFontCodepoints(
+            ReadMessageCodepoints(zhJsonPath, enJsonPath),
+            zhContent,
+            enContent,
+            Path.GetFileName(zhPath),
+            Path.GetFileName(enPath));
+        DialogueFontExporter.Export(reference, destination, unionCodepoints);
         Write(Path.Combine(destination, "index.json"), new
         {
             formatVersion = 1,
             defaultLanguage = "zh-Hans",
             languages = new[] { "en", "zh-Hans" },
-            messageReferences = "original-start-message-id-and-span"
+            messageReferences = "original-start-message-id-and-span",
+            fontCodepointClasses = new[]
+            {
+                "BEGIN MESSAGE",
+                "BEGIN WORDS",
+                "ASCII 0x20..0x7E",
+                "desktop-extension-ui-manifest"
+            }
         });
     }
 
-    private static object Parse(string path, string language)
+    /// <summary>Computes the 4-class bitmap font codepoint union:
+    /// <c>[BEGIN MESSAGE] ∪ [BEGIN WORDS] ∪ ASCII 0x20..0x7E ∪ DesktopExtensionUiStrings</c> (#415 / M14-4).</summary>
+    public static IReadOnlySet<int> CollectFourClassFontCodepoints(
+        string zhSlfContent,
+        string enSlfContent,
+        string zhSourceName = "m_chs.slf",
+        string enSourceName = "m_eng.slf")
+    {
+        ArgumentNullException.ThrowIfNull(zhSlfContent);
+        ArgumentNullException.ThrowIfNull(enSlfContent);
+        var messageCodepoints = new HashSet<int>();
+        CollectMessageCodepointsFromSlf(zhSlfContent, zhSourceName, messageCodepoints);
+        CollectMessageCodepointsFromSlf(enSlfContent, enSourceName, messageCodepoints);
+        return CollectFourClassFontCodepoints(messageCodepoints, zhSlfContent, enSlfContent, zhSourceName, enSourceName);
+    }
+
+    private static IReadOnlySet<int> CollectFourClassFontCodepoints(
+        IEnumerable<int> messageCodepoints,
+        string zhSlfContent,
+        string enSlfContent,
+        string zhSourceName,
+        string enSourceName)
+    {
+        var union = new HashSet<int>(messageCodepoints);
+
+        // Class 2: [BEGIN WORDS] vocabulary from both SLF files
+        foreach (CampaignWordEntry entry in CampaignDataExporter.ParseSlfWords(zhSlfContent, zhSourceName))
+            DesktopExtensionUiStrings.AddRunes(union, entry.Text);
+        foreach (CampaignWordEntry entry in CampaignDataExporter.ParseSlfWords(enSlfContent, enSourceName))
+            DesktopExtensionUiStrings.AddRunes(union, entry.Text);
+
+        // Class 3: Full printable ASCII (0x20..0x7E)
+        union.UnionWith(DesktopExtensionUiStrings.CollectPrintableAsciiCodepoints());
+
+        // Class 4: Separated desktop-extension UI string manifest
+        union.UnionWith(DesktopExtensionUiStrings.CollectDesktopExtensionCodepoints());
+
+        return union;
+    }
+
+    private static string ReadStrictUtf8(string path)
     {
         if (!File.Exists(path)) throw new InvalidDataException($"Missing required language source '{Path.GetFileName(path)}'.");
         byte[] bytes = File.ReadAllBytes(path);
-        string source;
-        try { source = StrictUtf8.GetString(bytes); }
+        try { return StrictUtf8.GetString(bytes); }
         catch (DecoderFallbackException exception)
         {
             throw new InvalidDataException($"{Path.GetFileName(path)} is not valid UTF-8.", exception);
         }
+    }
+
+    private static void CollectMessageCodepointsFromSlf(string source, string sourceName, ISet<int> target)
+    {
+        using var reader = new StringReader(source);
+        string? line;
+        string state = "outside";
+        int lineNumber = 0;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            lineNumber++;
+            if (state == "outside")
+            {
+                if (line.StartsWith("[BEGIN MESSAGE]", StringComparison.Ordinal))
+                    state = "message";
+                else if (line.StartsWith("[BEGIN ", StringComparison.Ordinal))
+                    state = OtherSectionName(line);
+                continue;
+            }
+            if (state == "message")
+            {
+                if (line.StartsWith("[END MESSAGE]", StringComparison.Ordinal))
+                    state = "outside";
+                else if (line != "[CLEAR MESSAGE]")
+                    DesktopExtensionUiStrings.AddRunes(target, line);
+                continue;
+            }
+            if (line.StartsWith("[END ", StringComparison.Ordinal))
+                state = "outside";
+        }
+        if (state == "message")
+            throw new InvalidDataException($"{sourceName}:{lineNumber}: message section is not terminated.");
+    }
+
+    private static object Parse(string path, string source, string language)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
 
         var messages = new List<object>();
         var identities = new HashSet<(int Start, int End)>();
@@ -133,7 +228,7 @@ internal static class DialogueLanguageExporter
     private static InvalidDataException Invalid(string path, int line, string reason) =>
         new($"{Path.GetFileName(path)}:{line}: {reason}.");
 
-    private static IEnumerable<int> ReadCodepoints(params string[] paths)
+    private static IEnumerable<int> ReadMessageCodepoints(params string[] paths)
     {
         var codepoints = new HashSet<int>();
         foreach (string path in paths)
