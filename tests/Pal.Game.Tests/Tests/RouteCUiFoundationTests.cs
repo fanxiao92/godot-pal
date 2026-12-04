@@ -1,0 +1,277 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Menu;
+using Pal.Core.State;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M14-4 (#415) Headless integration tests for the Route C layered hybrid UI shared foundation:
+/// - Unified fullscreen FBP entry on PalOffscreenCompositor (FBP 0/1/2 reuse, wave routing, fail-closed validation)
+/// - Shared RG8 UI slice table (PalUiSpriteSheet caching and fail-closed missing frame rejection)
+/// - Classic PAL nine-slice (0..8 / 9..17) and single-line (44..46) box drawer with 6px shadow
+/// - Batched indexed text buffer backed by PalRg8FrameBuffer (zero per-pixel DrawRect(1x1), 0xF9 sentinel)
+/// - Shared 256x1 LUT UI shader (color_shift, mono_color_index, selected_blink_slot without mutating LUT or BackupIndexViewport)
+/// - Standalone local 256x1 LUT fallback when no external compositor is attached.</summary>
+[TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
+[TestCategory("Rendering")]
+public class RouteCUiFoundationTests
+{
+    [TestCase(Timeout = 15000)]
+    public async Task Compositor_fullscreen_fbp_entry_routes_fbp_0_1_2_reuses_rg8_texture_and_rejects_invalid_fbp()
+    {
+        var compositor = new PalOffscreenCompositor();
+        using var runner = ISceneRunner.Load(compositor, autoFree: true);
+        await runner.AwaitIdleFrame();
+
+        AssertThat(compositor.ActiveFullScreenFbpId).IsNull();
+        AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(0);
+
+        var fbp0 = CreateSyntheticFbp(fbpId: 0, fillIndex: 0x12);
+        var fbp1 = CreateSyntheticFbp(fbpId: 1, fillIndex: 0x34);
+        var fbp2 = CreateSyntheticFbp(fbpId: 2, fillIndex: 0x56);
+
+        compositor.SetFullScreenFbpOverlay(fbp0);
+        AssertThat(compositor.ActiveFullScreenFbpId).IsEqual(0);
+        AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(1);
+        AssertThat(compositor.FullScreenOverlayUsesWave).IsFalse();
+
+        // Switching to FBP 1 and FBP 2 updates the reusable 320x200 RG8 texture in place
+        compositor.SetFullScreenFbpOverlay(fbp1);
+        AssertThat(compositor.ActiveFullScreenFbpId).IsEqual(1);
+        AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(2);
+
+        compositor.SetFullScreenFbpOverlay(fbp2, colorShift: 2, applyWave: true);
+        AssertThat(compositor.ActiveFullScreenFbpId).IsEqual(2);
+        AssertThat(compositor.FullScreenFbpUploadCount).IsEqual(3);
+        AssertThat(compositor.FullScreenOverlayUsesWave).IsTrue();
+        AssertThat(compositor.BackgroundColorShift).IsEqual(2);
+
+        compositor.ClearFullScreenFbpOverlay();
+        AssertThat(compositor.ActiveFullScreenFbpId).IsNull();
+        AssertThat(compositor.FullScreenOverlayUsesWave).IsFalse();
+
+        // Fail-closed on malformed FBP dimensions/byte length
+        var badFbp = new PalFbpImage { FbpId = 99, Width = 160, Height = 100, Indices = new byte[10] };
+        AssertThrown(() => compositor.SetFullScreenFbpOverlay(badFbp))
+            .IsInstanceOf<InvalidDataException>();
+
+        await runner.AwaitIdleFrame();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task UiSpriteSheet_and_BoxDrawer_cache_rg8_slices_and_build_exact_nineslice_and_singleline_plans_with_6px_shadow()
+    {
+        var uiSprite = CreateSyntheticUiSprite(frameCount: 71);
+        var sheet = new PalUiSpriteSheet(uiSprite);
+
+        AssertThat(sheet.SpriteId).IsEqual(9);
+        AssertThat(sheet.FrameCount).IsEqual(71);
+        AssertThat(sheet.CachedSliceCount).IsEqual(0);
+        AssertThat(sheet.HasFrame(44)).IsTrue();
+        AssertThat(sheet.HasFrame(999)).IsFalse();
+
+        // Repeated GetSlice returns cached RG8 ImageTexture instance
+        var first = sheet.GetSlice(44);
+        var second = sheet.GetSlice(44);
+        AssertThat(ReferenceEquals(first.Texture, second.Texture)).IsTrue();
+        AssertThat(sheet.CachedSliceCount).IsEqual(1);
+
+        // Fail-closed on missing frame
+        AssertThrown(() => sheet.GetSlice(999)).IsInstanceOf<InvalidDataException>();
+
+        // Nine-slice style 0 (frames 0..8): 2 interior rows x 3 interior cols => 4x5 = 20 tiles
+        var nineSlice0 = PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(16, 20), rows: 2, columns: 3, style: 0);
+        AssertThat(nineSlice0.ShadowOffset).IsEqual(PalUiBoxDrawer.DefaultShadowOffset);
+        AssertThat(nineSlice0.BodyRect).IsEqual(new Rect2I(16, 20, 8 + 16 * 3 + 8, 8 + 16 * 2 + 8));
+        AssertThat(nineSlice0.TotalRect).IsEqual(new Rect2I(16, 20, 64 + 6, 48 + 6));
+        AssertThat(nineSlice0.ForegroundCommands.Count).IsEqual(20);
+        AssertThat(nineSlice0.ShadowCommands.Count).IsEqual(20);
+        AssertThat(nineSlice0.ForegroundCommands[0].FrameIndex).IsEqual(0);
+        AssertThat(nineSlice0.ForegroundCommands[0].Position).IsEqual(new Vector2I(16, 20));
+        AssertThat(nineSlice0.ShadowCommands[0].Position).IsEqual(new Vector2I(22, 26));
+        AssertThat(nineSlice0.ForegroundCommands[^1].FrameIndex).IsEqual(8);
+
+        // Nine-slice style 1 (frames 9..17)
+        var nineSlice1 = PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(0, 0), rows: 1, columns: 1, style: 1);
+        AssertThat(nineSlice1.ForegroundCommands[0].FrameIndex).IsEqual(9);
+        AssertThat(nineSlice1.ForegroundCommands[^1].FrameIndex).IsEqual(17);
+
+        // Single-line box (frames 44, 45 * length, 46): length=4 => 6 tiles + 6 shadows
+        var singleLine = PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I(40, 100), length: 4);
+        AssertThat(singleLine.ShadowOffset).IsEqual(6);
+        AssertThat(singleLine.BodyRect).IsEqual(new Rect2I(40, 100, 8 + 16 * 4 + 8, 16));
+        AssertThat(singleLine.TotalRect).IsEqual(new Rect2I(40, 100, 80 + 6, 16 + 6));
+        AssertThat(singleLine.ForegroundCommands.Count).IsEqual(6);
+        AssertThat(singleLine.ShadowCommands.Count).IsEqual(6);
+        AssertThat(singleLine.ForegroundCommands[0].FrameIndex).IsEqual(44);
+        AssertThat(singleLine.ForegroundCommands[1].FrameIndex).IsEqual(45);
+        AssertThat(singleLine.ForegroundCommands[5].FrameIndex).IsEqual(46);
+        AssertThat(singleLine.ShadowCommands[0].Position).IsEqual(new Vector2I(46, 106));
+
+        // Mount PalUiBoxLayer with standalone local LUT fallback
+        using var lutContext = new PalUiLutContext();
+        var boxLayer = new PalUiBoxLayer();
+        boxLayer.BindLutContext(lutContext);
+        boxLayer.SetPlans([nineSlice0, singleLine]);
+        using var runner = ISceneRunner.Load(boxLayer, autoFree: true);
+        await runner.AwaitIdleFrame();
+
+        AssertThat(boxLayer.ShadowCommandCount).IsEqual(26);
+        AssertThat(boxLayer.ForegroundCommandCount).IsEqual(26);
+    }
+
+    [TestCase(Timeout = 15000)]
+    public void IndexedTextBuffer_batches_glyphs_into_single_rg8_texture_writes_0xF9_sentinel_and_fails_closed_on_missing_glyph()
+    {
+        var font = CreateSyntheticFont();
+        using var buffer = new PalIndexedTextBuffer(64, 32);
+
+        AssertThat(buffer.Width).IsEqual(64);
+        AssertThat(buffer.Height).IsEqual(32);
+        AssertThat(buffer.UploadCount).IsEqual(0);
+        AssertThat(buffer.Commit()).IsFalse();
+
+        // Draw normal text with shadow (color 0x4F) and selected text (sentinel 0xF9)
+        int advanceA = buffer.DrawText(font, "A", x: 4, y: 4, colorIndex: 0x4F, withShadow: true, shadowColorIndex: 0x00);
+        int advanceB = buffer.DrawSelectedText(font, "B", x: 4 + advanceA, y: 4, withShadow: true, shadowColorIndex: 0x00);
+
+        AssertThat(advanceA).IsEqual(8);
+        AssertThat(advanceB).IsEqual(8);
+        AssertThat(buffer.DrawnGlyphCount).IsEqual(2);
+
+        // Glyph 'A' has top-left pixel (0,0) set -> foreground at (4,4) is 0x4F, drop shadow at (5,4)/(4,5)/(5,5) is 0x00
+        AssertThat(buffer.GetPixel(4, 4)).IsEqual(((byte)0x4F, (byte)255));
+        AssertThat(buffer.GetPixel(5, 4)).IsEqual(((byte)0x00, (byte)255));
+        AssertThat(buffer.GetPixel(4, 5)).IsEqual(((byte)0x00, (byte)255));
+        AssertThat(buffer.GetPixel(5, 5)).IsEqual(((byte)0x00, (byte)255));
+
+        // Glyph 'B' drawn via DrawSelectedText writes sentinel 0xF9 at (12,4)
+        AssertThat(buffer.GetPixel(12, 4)).IsEqual((SelectedBlinkClock.SentinelPaletteIndex, (byte)255));
+
+        // Single batched RG8 upload; redundant Commit() is a no-op
+        AssertThat(buffer.Commit()).IsTrue();
+        AssertThat(buffer.UploadCount).IsEqual(1);
+        AssertThat(buffer.Commit()).IsFalse();
+        AssertThat(buffer.UploadCount).IsEqual(1);
+
+        // Clear resets pixels to transparent
+        buffer.Clear();
+        AssertThat(buffer.DrawnGlyphCount).IsEqual(0);
+        AssertThat(buffer.GetPixel(4, 4)).IsEqual(((byte)0, (byte)0));
+        AssertThat(buffer.Commit()).IsTrue();
+        AssertThat(buffer.UploadCount).IsEqual(2);
+
+        // Missing glyph fails closed
+        AssertThrown(() => buffer.DrawText(font, "Z", 0, 0, 0x4F))
+            .IsInstanceOf<InvalidDataException>();
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task UiLutContext_supports_standalone_fallback_external_compositor_binding_mono_tint_and_blink_without_mutating_palette_or_backup()
+    {
+        // 1. Standalone mode without external compositor falls back to local 256x1 LUT
+        using var lutContext = new PalUiLutContext();
+        AssertThat(lutContext.UsesLocalFallbackLut).IsTrue();
+        AssertThat(lutContext.ActiveLutTexture.GetWidth()).IsEqual(256);
+        AssertThat(lutContext.ActiveLutTexture.GetHeight()).IsEqual(1);
+
+        var palette = Enumerable.Range(0, 256)
+            .Select(i => new PaletteRgb((byte)i, (byte)((i * 2) & 255), (byte)(255 - i)))
+            .ToArray();
+        lutContext.SetFallbackPalette(palette);
+        AssertThat(lutContext.ActivePaletteController.LutUpdateCount).IsEqual(1);
+        AssertThat(lutContext.ActivePaletteController.ActivePalette[0xF9]).IsEqual(palette[0xF9]);
+
+        // 2. Bind to external PalOffscreenCompositor shared LUT
+        var compositor = new PalOffscreenCompositor();
+        using var runner = ISceneRunner.Load(compositor, autoFree: true);
+        await runner.AwaitIdleFrame();
+
+        compositor.Palette.SetPalette(palette);
+        lutContext.BindExternalPalette(compositor.Palette);
+        AssertThat(lutContext.UsesLocalFallbackLut).IsFalse();
+        AssertThat(ReferenceEquals(lutContext.ActiveLutTexture, compositor.Palette.LutTexture)).IsTrue();
+
+        // 3. Shader uniforms: color_shift, mono_color_index (poison/dead tint), and selected_blink_slot
+        var monoMaterial = lutContext.CreateMaterial(colorShift: -2, monoColorIndex: 0x10);
+        AssertThat(monoMaterial.GetShaderParameter("color_shift").AsInt32()).IsEqual(-2);
+        AssertThat(monoMaterial.GetShaderParameter("mono_color_index").AsInt32()).IsEqual(0x10);
+        AssertThat(monoMaterial.GetShaderParameter("selected_blink_slot").AsInt32()).IsEqual(-1);
+
+        // Drive selected_blink_slot via Pal.Core SelectedBlinkClock across all 6 slots
+        var blinkClock = new SelectedBlinkClock();
+        for (int step = 0; step < SelectedBlinkClock.SlotCount; step++)
+        {
+            lutContext.SetSelectedBlinkSlot(blinkClock.CurrentSlot);
+            AssertThat(lutContext.SelectedBlinkSlot).IsEqual(step);
+            AssertThat(lutContext.SharedTextMaterial.GetShaderParameter("selected_blink_slot").AsInt32()).IsEqual(step);
+            blinkClock.StepSlot();
+        }
+
+        // Verify original 0xF9..0xFE palette slots were NEVER mutated and BackupIndexViewport was NEVER touched
+        for (int idx = 0xF9; idx <= 0xFE; idx++)
+            AssertThat(compositor.Palette.ActivePalette[idx]).IsEqual(palette[idx]);
+        AssertThat(compositor.HasBackup).IsFalse();
+        AssertThat(compositor.BackupCount).IsEqual(0);
+
+        // 4. Unbinding external compositor seamlessly falls back to local 256x1 LUT again
+        lutContext.BindExternalPalette(null);
+        AssertThat(lutContext.UsesLocalFallbackLut).IsTrue();
+        AssertThat(lutContext.ActiveLutTexture.GetWidth()).IsEqual(256);
+    }
+
+    private static PalFbpImage CreateSyntheticFbp(int fbpId, byte fillIndex) => new()
+    {
+        FbpId = fbpId,
+        Width = PalFbpImage.ExpectedWidth,
+        Height = PalFbpImage.ExpectedHeight,
+        Indices = Enumerable.Repeat(fillIndex, PalFbpImage.ExpectedByteLength).ToArray(),
+    };
+
+    private static PalSprite CreateSyntheticUiSprite(int frameCount)
+    {
+        var sprite = new PalSprite { SpriteId = 9, FrameCount = frameCount };
+        for (int i = 0; i < frameCount; i++)
+        {
+            // Corner/edge frames 8x8, interior/mid frames 16x16 (and 44/46 8x16, 45 16x16)
+            int w = (i % 9) switch
+            {
+                0 or 2 or 3 or 5 or 6 or 8 when i < 18 => 8,
+                _ when i is 44 or 46 => 8,
+                _ => 16,
+            };
+            int h = (i % 9) switch
+            {
+                0 or 1 or 2 or 6 or 7 or 8 when i < 18 => 8,
+                _ => 16,
+            };
+            sprite.Frames.Add(new PalFrame
+            {
+                Index = i,
+                Width = w,
+                Height = h,
+                Indices = Enumerable.Repeat((byte)(0x20 + (i & 0x0F)), w * h).ToArray(),
+                Alpha = Enumerable.Repeat((byte)255, w * h).ToArray(),
+            });
+        }
+        return sprite;
+    }
+
+    private static PalDialogueFont CreateSyntheticFont()
+    {
+        var font = new PalDialogueFont { FormatVersion = 1, LineHeight = 16, SourceIdentity = "synthetic" };
+        // Single top-left pixel set (0x80 on row 0) for 'A' and 'B'
+        byte[] bitmap = new byte[15];
+        bitmap[0] = 0x80;
+        font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = (byte[])bitmap.Clone() });
+        font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'B', Width = 8, Height = 15, RowBytes = 1, Bitmap = (byte[])bitmap.Clone() });
+        return font;
+    }
+}

@@ -55,6 +55,15 @@ public class DialogueLanguageCliTests
             Assert.Equal("ISO", isoGlyph.GetProperty("source").GetString());
             Assert.Equal(8, isoGlyph.GetProperty("width").GetInt32());
             Assert.Equal(15, isoGlyph.GetProperty("height").GetInt32());
+
+            // Verify 4-class union: printable ASCII 0x20..0x7E + desktop extension UI codepoints are present
+            var exportedCodepoints = font.RootElement.GetProperty("glyphs").EnumerateArray()
+                .Select(glyph => glyph.GetProperty("codepoint").GetInt32())
+                .ToHashSet();
+            for (int cp = 0x20; cp <= 0x7E; cp++)
+                Assert.Contains(cp, exportedCodepoints);
+            Assert.Contains('音', exportedCodepoints);
+            Assert.Contains('量', exportedCodepoints);
         }
         finally
         {
@@ -148,12 +157,56 @@ public class DialogueLanguageCliTests
         }
     }
 
+    [Fact]
+    public async Task Extract_dialogue_exports_four_class_glyph_union_including_words_section()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"pal-dialogue-union-{Guid.NewGuid():N}");
+        string input = Path.Combine(root, "input");
+        string output = Path.Combine(root, "output");
+        string reference = Path.Combine(root, "reference");
+        Directory.CreateDirectory(input);
+        WriteReference(reference);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(input, "m_chs.slf"),
+                "[BEGIN WORDS]\n10=劍\n[END WORDS]\n[BEGIN MESSAGE] 61\n俠\n[END MESSAGE] 62\n",
+                new System.Text.UTF8Encoding(false));
+            await File.WriteAllTextAsync(Path.Combine(input, "m_eng.slf"),
+                "[BEGIN WORDS]\n10=Sword\n[END WORDS]\n[BEGIN MESSAGE] 61\nHero\n[END MESSAGE] 62\n",
+                new System.Text.UTF8Encoding(false));
+            WriteDialogueArchives(input);
+
+            var result = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", output]);
+
+            Assert.True(result.ExitCode == 0, result.Stderr);
+            using var font = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(output, "font.json")));
+            var codepoints = font.RootElement.GetProperty("glyphs").EnumerateArray()
+                .Select(g => g.GetProperty("codepoint").GetInt32())
+                .ToHashSet();
+
+            Assert.Contains('俠', codepoints); // [BEGIN MESSAGE]
+            Assert.Contains('劍', codepoints); // [BEGIN WORDS]
+            Assert.Contains('~', codepoints);  // Printable ASCII 0x7E
+            Assert.Contains(' ', codepoints);  // Printable ASCII 0x20
+            Assert.Contains('退', codepoints); // Desktop extension UI manifest ("退出游戏")
+            Assert.Contains('返', codepoints); // Desktop extension UI manifest ("返回标题")
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static void WriteReference(string reference)
     {
         Directory.CreateDirectory(reference);
         string iso = string.Join(",", Enumerable.Repeat("0", 256 * 15));
         File.WriteAllText(Path.Combine(reference, "ascii.h"), $"static unsigned char iso_font[] = {{{iso}}};");
-        File.WriteAllText(Path.Combine(reference, "fontglyph.h"), "// fixture reference tables");
+        // Minimal valid Unifont table: 1 zero row (DialogueFontExporter pads to 65536 rows) and 65536 width=32 entries.
+        string widths = string.Join(",", Enumerable.Repeat("32", 65536));
+        File.WriteAllText(
+            Path.Combine(reference, "fontglyph.h"),
+            $"static unsigned char unicode_font[65536][32] = {{{{0}}}};\nstatic unsigned char font_width[65536] = {{{widths}}};");
     }
 
     private static void WriteDialogueArchives(string input)
