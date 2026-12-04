@@ -107,6 +107,8 @@ public sealed class NativeCampaignData
     private readonly Dictionary<int, PalSprite> fighterSpriteCache = new();
     private readonly Dictionary<int, PalSprite> fireSpriteCache = new();
     private readonly Dictionary<int, PalSprite> itemBitmapCache = new();
+    private readonly Dictionary<int, BattleMagicVisualSpec?> magicVisualCache = new();
+    private BattleMagicTable? magicTableCache;
     private PalSprite? effectSpriteCache;
     private bool effectSpriteAttempted;
     private PalSprite? uiSpriteCache;
@@ -720,6 +722,43 @@ public sealed class NativeCampaignData
         return map;
     }
 
+    /// <summary>Loads and caches a prepared <c>FIRE.MKF</c> spell-effect sprite when
+    /// <see cref="FireSpritesDirectory"/> is configured, or null if omitted/absent.</summary>
+    public PalSprite? LoadFireEffectSprite(int effectId) =>
+        LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);
+
+    /// <summary>Projects and caches the <see cref="BattleMagicVisualSpec"/> for a magic object ID
+    /// from the campaign's object union table and <c>DATA.MKF #4</c> magic table.</summary>
+    public BattleMagicVisualSpec? ProjectMagicVisual(int magicObjectId)
+    {
+        if (magicObjectId <= 0) return null;
+        if (magicVisualCache.TryGetValue(magicObjectId, out var cached))
+            return cached;
+
+        magicTableCache ??= CreateMagicTable();
+        BattleMagicVisualSpec? projected = null;
+        if (ObjectTable is not null)
+        {
+            projected = BattleMagicVisualProjector.Project(magicObjectId, ObjectTable, magicTableCache);
+        }
+        else if (magicTableCache.TryGet(magicObjectId, out var rec) && rec is not null)
+        {
+            projected = BattleMagicVisualProjector.ProjectRecord(magicObjectId, rec);
+        }
+
+        magicVisualCache[magicObjectId] = projected;
+        return projected;
+    }
+
+    private void PreloadFireEffectForSpec(BattleMagicVisualSpec? spec, HashSet<int> visited)
+    {
+        if (spec is null || !visited.Add(spec.MagicObjectId)) return;
+        if (!string.IsNullOrEmpty(FireSpritesDirectory) && spec.Type != BattleMagicType.Summon && spec.Effect >= 0)
+            _ = LoadFireEffectSprite(spec.Effect);
+        if (spec.FollowUpVisual is not null)
+            PreloadFireEffectForSpec(spec.FollowUpVisual, visited);
+    }
+
     /// <summary>Builds a CheckedBattleVisualProfile for the current active party (1..3 roles) and
     /// enemy team using prepared ABC/F/FIRE/EFFECT native sprites and an optional battlefield FBP
     /// background (<c>fbp.mkf</c> chunk <c>wNumBattleField</c>, battle.c PAL_LoadBattleBackground),
@@ -728,38 +767,81 @@ public sealed class NativeCampaignData
         IReadOnlyList<int> partyRoleIds,
         int enemyTeamId,
         IReadOnlyList<Color> palette,
-        PalFbpImage? battleBackground = null)
+        PalFbpImage? battleBackground = null,
+        BattleEquipmentState? equipment = null,
+        RoleLiveState? liveRoles = null)
     {
         if (partyRoleIds.Count is < 1 or > 3)
             throw new InvalidDataException($"Battle visual profile requires 1..3 party roles, got {partyRoleIds.Count}.");
 
         var palPalette = new PalPalette { PaletteId = 0, SelectedLighting = "day", Rgb = ToRgbBytes(palette) };
         var effectSprite = LoadEffectSprite();
+        bool fighterDirConfigured = !string.IsNullOrEmpty(FighterSpritesDirectory);
+        bool enemyDirConfigured = !string.IsNullOrEmpty(EnemySpritesDirectory);
+        var projectedMagicVisuals = new Dictionary<int, BattleMagicVisualSpec>();
+        var preloadedMagicIds = new HashSet<int>();
+
+        void RegisterMagicVisual(int magicObjectId)
+        {
+            if (magicObjectId <= 0 || projectedMagicVisuals.ContainsKey(magicObjectId)) return;
+            var spec = ProjectMagicVisual(magicObjectId);
+            if (spec is null) return;
+            projectedMagicVisuals[magicObjectId] = spec;
+            PreloadFireEffectForSpec(spec, preloadedMagicIds);
+        }
 
         var visualPlayers = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer[partyRoleIds.Count];
         for (int i = 0; i < partyRoleIds.Count; i++)
         {
             int roleId = partyRoleIds[i];
-            int battleSpriteId = rolesById.TryGetValue(roleId, out var role) ? role.BattleSprite : roleId;
-            var fighterSprite = LoadSpriteCached(FighterSpritesDirectory, battleSpriteId, fighterSpriteCache)
-                ?? CreateFallbackSprite(battleSpriteId, frameCount: 12);
-            int atkIndex = roleId >= 0 && roleId < Data.BattleEffectAttackIndices.Length
-                ? Data.BattleEffectAttackIndices[roleId] : -1;
-            int preIndex = roleId >= 0 && roleId < Data.BattleEffectPreMagicIndices.Length
-                ? Data.BattleEffectPreMagicIndices[roleId] : -1;
+            int baseBattleSprite = liveRoles is not null && liveRoles.Roles.TryGetValue(roleId, out var liveRole)
+                ? liveRole.BattleSprite
+                : (rolesById.TryGetValue(roleId, out var role) ? role.BattleSprite : roleId);
+            int effectiveBattleSprite = BattleEffectIndexResolver.ResolveEffectiveBattleSprite(roleId, baseBattleSprite, equipment);
 
-            IReadOnlyList<PalFrame> atkFrames = ResolveEffectFrames(effectSprite, atkIndex);
-            IReadOnlyList<PalFrame> preFrames = ResolveEffectFrames(effectSprite, preIndex);
+            var loadedFighter = fighterDirConfigured
+                ? LoadSpriteCached(FighterSpritesDirectory, effectiveBattleSprite, fighterSpriteCache)
+                : null;
+            PalSprite fighterSprite = BattleSpriteLoadPolicy.ResolveFighterSprite(
+                fighterDirConfigured,
+                effectiveBattleSprite,
+                loadedFighter is not null,
+                loadedFighter?.Frames?.Count ?? 0) switch
+            {
+                BattleSpriteLoadResolution.UseLoaded => loadedFighter!,
+                BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(effectiveBattleSprite),
+                BattleSpriteLoadResolution.UseSyntheticFallback => CreateFallbackSprite(effectiveBattleSprite, frameCount: 12),
+                _ => throw new InvalidDataException(
+                    $"Missing required fighter battle sprite {effectiveBattleSprite} (role {roleId}) in configured directory '{FighterSpritesDirectory}'."),
+            };
+
+            BattleEffectSlice atkSlice = BattleEffectIndexResolver.ResolveAttackSlice(effectiveBattleSprite, Data.BattleEffectAttackIndices);
+            BattleEffectSlice preSlice = BattleEffectIndexResolver.ResolvePreMagicSlice(effectiveBattleSprite, Data.BattleEffectPreMagicIndices);
+
+            IReadOnlyList<PalFrame> atkFrames = ResolveEffectFrames(effectSprite, atkSlice);
+            IReadOnlyList<PalFrame> preFrames = ResolveEffectFrames(effectSprite, preSlice);
 
             visualPlayers[i] = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer(
                 roleId,
                 PlayerLayout[partyRoleIds.Count - 1][i],
                 fighterSprite,
-                atkIndex,
+                atkSlice.TableIndex,
                 effectSprite,
                 atkFrames,
-                preIndex,
+                preSlice.TableIndex,
                 preFrames);
+
+            if (liveRoles is not null && liveRoles.Roles.TryGetValue(roleId, out var lr))
+            {
+                foreach (int mid in lr.Magics) RegisterMagicVisual(mid);
+                if (lr.CooperativeMagic > 0) RegisterMagicVisual(lr.CooperativeMagic);
+            }
+            else if (rolesById.TryGetValue(roleId, out var campaignRole))
+            {
+                if (campaignRole.Magics is not null)
+                    foreach (int mid in campaignRole.Magics) RegisterMagicVisual(mid);
+                if (campaignRole.CooperativeMagic > 0) RegisterMagicVisual(campaignRole.CooperativeMagic);
+            }
         }
 
         var enemies = BattleContent.EnemyTeams[enemyTeamId];
@@ -783,8 +865,22 @@ public sealed class NativeCampaignData
             int attackFrames = Math.Max(1, template?.AttackFrames ?? 1);
             int actWait = Math.Max(0, template?.ActWaitFrames ?? 0);
             int yOffset = template is null ? 0 : ToSignedWord(template.YPosOffset);
-            var enemySprite = LoadSpriteCached(EnemySpritesDirectory, e.Id, enemySpriteCache)
-                ?? CreateFallbackSprite(e.Id, frameCount: Math.Max(1, idleFrames + magicFrames + attackFrames));
+
+            var loadedEnemy = enemyDirConfigured
+                ? LoadSpriteCached(EnemySpritesDirectory, e.Id, enemySpriteCache)
+                : null;
+            PalSprite enemySprite = BattleSpriteLoadPolicy.ResolveEnemySprite(
+                enemyDirConfigured,
+                e.Id,
+                loadedEnemy is not null,
+                loadedEnemy?.Frames?.Count ?? 0) switch
+            {
+                BattleSpriteLoadResolution.UseLoaded => loadedEnemy!,
+                BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(e.Id),
+                BattleSpriteLoadResolution.UseSyntheticFallback => CreateFallbackSprite(e.Id, frameCount: Math.Max(1, idleFrames + magicFrames + attackFrames)),
+                _ => throw new InvalidDataException(
+                    $"Missing required enemy battle sprite {e.Id} in configured directory '{EnemySpritesDirectory}'."),
+            };
 
             visualSlots[slot] = new CheckedBattleVisualEnemySlot(
                 e.Id,
@@ -795,6 +891,8 @@ public sealed class NativeCampaignData
                 magicFrames,
                 attackFrames,
                 actWait);
+
+            if (e.MagicId > 0) RegisterMagicVisual(e.MagicId);
         }
 
         byte[] bgIndices;
@@ -844,7 +942,7 @@ public sealed class NativeCampaignData
             effectSprite: effectSprite,
             fireEffectSprites: fireSpriteCache,
             summonSprites: null,
-            magicVisuals: null);
+            magicVisuals: projectedMagicVisuals);
     }
 
     private PalSprite? LoadUiSprite()
@@ -889,15 +987,31 @@ public sealed class NativeCampaignData
         return string.Empty;
     }
 
-    private static IReadOnlyList<PalFrame> ResolveEffectFrames(PalSprite? effectSprite, int startIndex)
+    private static IReadOnlyList<PalFrame> ResolveEffectFrames(PalSprite? effectSprite, BattleEffectSlice slice)
     {
-        if (effectSprite is null || startIndex < 0) return Array.Empty<PalFrame>();
-        var list = new List<PalFrame>();
+        if (effectSprite is null || !slice.IsValid || effectSprite.Frames is null || effectSprite.Frames.Count == 0)
+            return Array.Empty<PalFrame>();
+        var byIndex = new Dictionary<int, PalFrame>(effectSprite.Frames.Count);
         foreach (var frame in effectSprite.Frames)
-            if (frame.Index >= startIndex && frame.Index < startIndex + 3)
+            if (frame is not null)
+                byIndex.TryAdd(frame.Index, frame);
+        var list = new List<PalFrame>(slice.FrameCount);
+        for (int offset = 0; offset < slice.FrameCount; offset++)
+        {
+            if (byIndex.TryGetValue(slice.StartFrame + offset, out var frame))
                 list.Add(frame);
+        }
         return list;
     }
+
+    private static PalSprite CreateEmptySprite(int spriteId) =>
+        new()
+        {
+            SpriteId = Math.Max(0, spriteId),
+            DecodedByteLength = 0,
+            FrameCount = 0,
+            Frames = new Godot.Collections.Array<PalFrame>(),
+        };
 
     private static PalSprite CreateFallbackSprite(int spriteId, int frameCount)
     {

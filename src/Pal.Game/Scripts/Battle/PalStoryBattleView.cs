@@ -653,26 +653,26 @@ public partial class PalStoryBattleView : Node2D
     {
         var entries = new List<StoryBattleSpriteDrawEntry>();
 
-        // 1. Enemies (battle.c:384-387)
+        // 1. Enemies (battle.c:384-387; skip slots whose legal empty MKF chunk has 0 frames)
         if (party)
         {
             for (int slot = 0; slot < partyEnemies.Length; slot++)
             {
                 var enemyDraw = partyEnemies[slot];
-                if (!enemyDraw.Visible) continue;
+                if (!enemyDraw.Visible || !HasEnemySpriteFrames(slot)) continue;
                 entries.Add(new StoryBattleSpriteDrawEntry(
                     StoryBattleSpriteKind.Enemy, slot, enemyDraw.Frame, enemyDraw.Position,
                     0, (int)MathF.Round(enemyDraw.Position.Y), enemyDraw.ColorShift));
             }
         }
-        else if (IsEnemyVisible(0))
+        else if (IsEnemyVisible(0) && HasEnemySpriteFrames(0))
         {
             entries.Add(new StoryBattleSpriteDrawEntry(
                 StoryBattleSpriteKind.Enemy, 0, ef, enemy,
                 0, (int)MathF.Round(enemy.Y), enemyShift));
         }
 
-        // 2. Summon god OR Party players (battle.c:389-405)
+        // 2. Summon god OR Party players (battle.c:389-405; skip actors with 0-frame empty sprite)
         if (spellPresentation is { SummonChunkIndex: >= 0 } summon)
         {
             entries.Add(new StoryBattleSpriteDrawEntry(
@@ -685,13 +685,14 @@ public partial class PalStoryBattleView : Node2D
             {
                 for (int member = 0; member < partyPlayers.Length; member++)
                 {
+                    if (!HasPlayerSpriteFrames(member)) continue;
                     var memberDraw = partyPlayers[member];
                     entries.Add(new StoryBattleSpriteDrawEntry(
                         StoryBattleSpriteKind.Player, member, memberDraw.Frame, memberDraw.Position,
                         0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift));
                 }
             }
-            else
+            else if (HasPlayerSpriteFrames(0))
             {
                 entries.Add(new StoryBattleSpriteDrawEntry(
                     StoryBattleSpriteKind.Player, 0, pf, player,
@@ -795,20 +796,26 @@ public partial class PalStoryBattleView : Node2D
         compositor.SetFadeStep(shown.FadeStep);
     }
 
+    private bool HasPlayerSpriteFrames(int member) =>
+        member >= 0 && member < visual.Players.Count && visual.Players[member].PlayerSprite.Frames.Count > 0;
+
+    private bool HasEnemySpriteFrames(int slot) =>
+        slot >= 0 && slot < team.EnemySlots.Count && team.EnemySlots[slot].EnemySprite is { Frames.Count: > 0 };
+
     private ImageTexture? ResolveIndexedTexture(StoryBattleSpriteDrawEntry entry)
     {
         switch (entry.Kind)
         {
             case StoryBattleSpriteKind.Player:
+                if (!HasPlayerSpriteFrames(entry.SlotOrIndex)) return null;
                 if (indexedPlayerFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var pTex)) return pTex;
-                if (indexedPlayerFrames.TryGetValue((0, entry.Frame), out pTex)) return pTex;
-                indexedPlayerFrames.TryGetValue((0, 0), out pTex);
-                return pTex;
+                if (indexedPlayerFrames.TryGetValue((entry.SlotOrIndex, 0), out pTex)) return pTex;
+                return null;
             case StoryBattleSpriteKind.Enemy:
+                if (!HasEnemySpriteFrames(entry.SlotOrIndex)) return null;
                 if (indexedEnemyFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var eTex)) return eTex;
-                if (indexedEnemyFrames.TryGetValue((0, entry.Frame), out eTex)) return eTex;
-                indexedEnemyFrames.TryGetValue((0, 0), out eTex);
-                return eTex;
+                if (indexedEnemyFrames.TryGetValue((entry.SlotOrIndex, 0), out eTex)) return eTex;
+                return null;
             case StoryBattleSpriteKind.Summon:
                 indexedSummonFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var sTex);
                 return sTex;

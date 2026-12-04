@@ -39,7 +39,16 @@ public partial class Main
     private uint worldBattleNow;
     private StoryEnemyAttackPresentation? worldBattleEnemyPresentation;
     private IStoryPlayerStrikePresentation? worldBattlePlayerPresentation;
+    private StoryBattleSpellPresentation? worldBattleSpellPresentation;
+    private StoryBattleMagicCastDriver? worldBattleCastSegmentDriver;
+    private readonly StoryBattleNumbers worldBattleNumbers = new();
+    private bool worldBattleFeedbackBorn;
+    private int worldBattleFeedbackBeforeHp;
+    private int[] worldBattleFeedbackEnemiesBefore = [];
     private ClassicBattleAction? worldBattleLastAction;
+    private BattleSimulatedMagicEvent? worldBattleLastSimulatedMagic;
+    private bool worldBattleSpellWasEnemy;
+    private int worldBattleWavePhase;
     private ClassicBattleFleeAttempt? worldBattleLastFlee;
     private Vector2? worldBattleFleeOrigin;
     private int worldBattleFleePartyIndex = -1;
@@ -108,6 +117,14 @@ public partial class Main
     public int WorldBattlesCompleted { get; private set; }
     /// <summary>Outcome of the most recently completed 0x0007 world battle.</summary>
     public ClassicBattlePhase? LastWorldBattleOutcome { get; private set; }
+    /// <summary>Active spell presentation snapshot during world battle Feedback, if any.</summary>
+    public StoryBattleSpellSnapshot? WorldBattleSpellSnapshot => worldBattleSpellPresentation?.Current;
+    /// <summary>Active 0x0092 MagicCastSegment snapshot during world battle HookDialogue, if any.</summary>
+    public StoryBattleCastSegmentSnapshot? WorldBattleCastSegmentSnapshot => worldBattleCastSegmentDriver?.Current;
+    /// <summary>Total completed spell VFX animations in world battles.</summary>
+    public int WorldBattleSpellCompletions { get; private set; }
+    /// <summary>Total completed 0x0092 MagicCastSegment animations in world battles.</summary>
+    public int WorldBattleCastSegmentCompletions { get; private set; }
     /// <summary>Number of 0x004E lost-reload requests registered in --world-manifest mode.</summary>
     public int WorldLostReloadDiagnostics { get; private set; }
     /// <summary>Number of 0x004E lost-reload restores completed in --world-manifest mode.</summary>
@@ -131,6 +148,8 @@ public partial class Main
             : null;
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
+        WorldBattleSpellCompletions = 0;
+        WorldBattleCastSegmentCompletions = 0;
         WorldLostReloadDiagnostics = 0;
         WorldLostReloadCompletions = 0;
         WorldLostReloadFailure = null;
@@ -498,8 +517,20 @@ public partial class Main
 
             var world = dynamicSession.World;
             var palette = worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
-            var battleBackground = worldCutsceneManifest?.LoadFbpImage(world.Battlefield);
-            var visual = worldCampaign.BuildBattleVisualProfile(world.PartyRoles, pending.EnemyTeamId, palette, battleBackground);
+            Pal.Game.Resources.PalFbpImage? battleBackground = null;
+            if (worldCutsceneManifest is not null)
+            {
+                battleBackground = worldCutsceneManifest.LoadFbpImage(world.Battlefield)
+                    ?? throw new InvalidDataException(
+                        $"World battle requires battlefield FBP {world.Battlefield} in configured cutscene manifest '{worldCutsceneManifest.ManifestUri}'.");
+            }
+            var visual = worldCampaign.BuildBattleVisualProfile(
+                world.PartyRoles,
+                pending.EnemyTeamId,
+                palette,
+                battleBackground,
+                equipment: worldEquipment,
+                liveRoles: roleLiveState);
             var team = visual.Teams[pending.EnemyTeamId];
             var maxHps = world.PartyRoles.Select(roleId => roleLiveState!.Roles[roleId].MaxHp).ToArray();
             var playerNames = world.PartyRoles.Select((roleId, idx) =>
@@ -559,11 +590,20 @@ public partial class Main
             worldBattleTargetSlot = 0;
             worldBattleCycle = 0;
             worldBattleLastAction = null;
+            worldBattleLastSimulatedMagic = null;
+            worldBattleSpellWasEnemy = false;
+            worldBattleWavePhase = 0;
             worldBattleLastFlee = null;
             worldBattleFleeOrigin = null;
             worldBattleFleeEscaped = false;
             worldBattleEnemyPresentation = null;
             worldBattlePlayerPresentation = null;
+            worldBattleSpellPresentation = null;
+            worldBattleCastSegmentDriver = null;
+            worldBattleNumbers.Clear();
+            worldBattleFeedbackBorn = false;
+            worldBattleFeedbackBeforeHp = 0;
+            worldBattleFeedbackEnemiesBefore = [];
             WorldBattleMode = StoryBattlePresentation.AttackMenu;
             ClearHeldExplorationDirections();
 
@@ -877,6 +917,7 @@ public partial class Main
                 }
                 ClassicBattleAction? presented = null;
                 ClassicBattleFleeAttempt? presentedFlee = null;
+                BattleSimulatedMagicEvent? presentedSimulated = null;
                 int[] playersBefore = [], enemiesBefore = [];
                 while (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
                 {
@@ -899,8 +940,15 @@ public partial class Main
                         worldBattleLastAction = actionCandidate;
                         break;
                     }
+                    var simCandidate = lifecycle.Current.Combat.LastSimulatedMagic;
+                    if (simCandidate is not null && !ReferenceEquals(simCandidate, worldBattleLastSimulatedMagic))
+                    {
+                        presentedSimulated = simCandidate;
+                        worldBattleLastSimulatedMagic = simCandidate;
+                        break;
+                    }
                 }
-                if (presented is null && presentedFlee is null)
+                if (presented is null && presentedFlee is null && presentedSimulated is null)
                 {
                     if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
                     {
@@ -912,19 +960,72 @@ public partial class Main
                 }
                 if (presentedFlee is { } flee)
                 {
+                    worldBattleNumbers.BeginAction();
+                    worldBattleFeedbackBorn = true;
                     var origins = worldBattleVisual!.PlayerOrigins(lifecycle.Current.Combat.Players.Count);
                     worldBattleFleeEscaped = flee.Escaped;
                     worldBattleFleeOrigin = origins[flee.PartyIndex];
                     worldBattleFleePartyIndex = flee.PartyIndex;
                     worldBattleEnemyPresentation = null;
                     worldBattlePlayerPresentation = null;
+                    worldBattleSpellPresentation = null;
                     WorldBattleMode = StoryBattlePresentation.Feedback;
                     worldBattlePoseClock = StoryBattlePoseClock.Start(now);
+                    break;
+                }
+                if (presentedSimulated is { } simulated)
+                {
+                    var combatSim = lifecycle.Current.Combat;
+                    var simVisual = ResolveWorldMagicVisual(lifecycle, simulated.MagicObjectId);
+                    worldBattleNumbers.BeginAction();
+                    worldBattleFeedbackBorn = true;
+                    EnqueueWorldSimulatedMagicNumbers(simulated, now);
+                    if (simVisual is not null)
+                    {
+                        EnsureWorldBattleFireSpritesLoaded(simVisual);
+                        worldBattleEnemyPresentation = null;
+                        worldBattlePlayerPresentation = null;
+                        worldBattleSpellWasEnemy = false;
+                        worldBattleSpellPresentation = CreateWorldSpellPresentation(
+                            simVisual, casterIsPlayer: true, targetSlot: simulated.TargetSlot, combatSim, now);
+                        WorldBattleMode = StoryBattlePresentation.Feedback;
+                        worldBattlePoseClock = StoryBattlePoseClock.Start(now);
+                    }
+                    else if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    {
+                        HandleWorldBattleVictoryBoundary();
+                        return true;
+                    }
+                    else
+                    {
+                        WorldBattleMode = combatSim.Phase == ClassicBattlePhase.Selecting
+                            ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+                    }
                     break;
                 }
                 var action = presented!;
                 var combat = lifecycle.Current.Combat;
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
+                if (action.MagicObjectId is int magicObjectId
+                    && ResolveWorldMagicVisual(lifecycle, magicObjectId) is { } magicVisualSpec)
+                {
+                    worldBattleNumbers.BeginAction();
+                    worldBattleFeedbackBorn = true;
+                    EnqueueWorldHpDeltaNumbers(playersBefore, enemiesBefore, combat, playerOrigins, now);
+                    EnsureWorldBattleFireSpritesLoaded(magicVisualSpec);
+                    worldBattleEnemyPresentation = null;
+                    worldBattlePlayerPresentation = null;
+                    worldBattleSpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
+                    worldBattleSpellPresentation = CreateWorldSpellPresentation(
+                        magicVisualSpec,
+                        casterIsPlayer: action.Attacker == ClassicBattleSide.Player,
+                        targetSlot: action.AttackAll ? -1 : action.TargetIndex,
+                        combat,
+                        now);
+                    WorldBattleMode = StoryBattlePresentation.Feedback;
+                    worldBattlePoseClock = StoryBattlePoseClock.Start(now);
+                    break;
+                }
                 bool enemyHitsPlayer = action.Attacker == ClassicBattleSide.Enemy && !action.FriendlyFire
                     && action.ActorIndex >= 0 && action.ActorIndex < worldBattleTeam!.EnemySlots.Count
                     && action.TargetIndex >= 0 && action.TargetIndex < combat.Players.Count;
@@ -935,6 +1036,7 @@ public partial class Main
                     playersBefore[action.TargetIndex], combat.Players[action.TargetIndex].Hp,
                     worldBattlePlayerMaxHps[action.TargetIndex], action, worldBattleEnemyIdle![action.ActorIndex].Frame);
                 worldBattlePlayerPresentation = null;
+                worldBattleSpellPresentation = null;
                 worldBattleCustomFeedbackDuration = 0;
                 if (action.Attacker == ClassicBattleSide.Player && !action.TargetsAlly && !action.FriendlyFire)
                 {
@@ -961,8 +1063,21 @@ public partial class Main
                             StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp, worldBattlePlayerMaxHps[action.ActorIndex]));
                     }
                 }
+                worldBattleNumbers.BeginAction();
                 if (worldBattleEnemyPresentation is null && worldBattlePlayerPresentation is null)
+                {
                     worldBattleCustomFeedbackDuration = 4;
+                    worldBattleFeedbackBorn = true;
+                    EnqueueWorldHpDeltaNumbers(playersBefore, enemiesBefore, combat, playerOrigins, now);
+                }
+                else
+                {
+                    worldBattleFeedbackBorn = false;
+                    worldBattleFeedbackBeforeHp = action.Attacker == ClassicBattleSide.Player
+                        ? (action.TargetIndex >= 0 && action.TargetIndex < enemiesBefore.Length ? enemiesBefore[action.TargetIndex] : 0)
+                        : (action.TargetIndex >= 0 && action.TargetIndex < playersBefore.Length ? playersBefore[action.TargetIndex] : 0);
+                    worldBattleFeedbackEnemiesBefore = enemiesBefore;
+                }
                 WorldBattleMode = StoryBattlePresentation.Feedback;
                 worldBattlePoseClock = StoryBattlePoseClock.Start(now);
                 AdvanceWorldBattleGesture(0);
@@ -971,6 +1086,32 @@ public partial class Main
 
             case StoryBattlePresentation.Feedback:
             {
+                if (worldBattleSpellPresentation is not null)
+                {
+                    worldBattleSpellPresentation.Advance(now);
+                    if (worldBattleSpellPresentation.Current.AddedWave > 0)
+                        worldBattleWavePhase = (worldBattleWavePhase + 1) & 0xFF;
+                    if (!worldBattleSpellPresentation.IsCompleted) break;
+                    bool wasEnemySpell = worldBattleSpellWasEnemy;
+                    worldBattleSpellPresentation = null;
+                    worldBattleSpellWasEnemy = false;
+                    WorldBattleSpellCompletions++;
+                    if (wasEnemySpell) AdvanceWorldBattleEnemies();
+                    if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    {
+                        HandleWorldBattleVictoryBoundary();
+                        return true;
+                    }
+                    if (lifecycle.Current.Combat.PendingRoleHook is not null)
+                    {
+                        BeginWorldBattleHook();
+                        break;
+                    }
+                    worldBattleOuterDue = true;
+                    WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                        ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+                    break;
+                }
                 var nextPose = worldBattlePoseClock.Advance(now);
                 if (nextPose == worldBattlePoseClock) break;
                 worldBattlePoseClock = nextPose;
@@ -1020,6 +1161,34 @@ public partial class Main
                 break;
 
             case StoryBattlePresentation.HookDialogue:
+                if (dynamicSession.Trigger?.PendingTransition is { MagicCastSegment: { } castSpec } castTransition)
+                {
+                    if (worldBattleCastSegmentDriver is null || worldBattleCastSegmentDriver.TransitionRequestId != castTransition.Id)
+                    {
+                        worldBattleCastSegmentDriver = new StoryBattleMagicCastDriver(
+                            castTransition.Id, castSpec, lifecycle.Current.Combat.Players.Count, now);
+                    }
+                    else
+                    {
+                        worldBattleCastSegmentDriver.Advance(now);
+                    }
+                    worldBattleView!.Present(
+                        lifecycle.Current.Combat,
+                        WorldBattleMode.Value,
+                        worldBattleEnemyIdle!,
+                        highlightedEnemySlot: worldBattleTargetSlot,
+                        castSegmentPresentation: worldBattleCastSegmentDriver.Current);
+                    if (worldBattleCastSegmentDriver.IsCompleted)
+                    {
+                        Guid ackId = castTransition.Id;
+                        worldBattleCastSegmentDriver = null;
+                        if (!dynamicSession.Trigger.AcknowledgeTransition(ackId))
+                            throw new InvalidOperationException("World 0x0092 MagicCastSegment acknowledgement was not owned by the active trigger.");
+                        WorldBattleCastSegmentCompletions++;
+                        if (Display is not null) BindDynamicDisplay();
+                    }
+                    return true;
+                }
                 if (Display is not null) BindDynamicDisplay();
                 if (dynamicSession.Trigger is { RunningBattleHook: null, RunningBattleEndScript: null })
                 {
@@ -1081,7 +1250,45 @@ public partial class Main
             {
                 playerSnap = worldBattlePlayerPresentation.At(worldBattlePoseClock.Pose, worldBattleEffectEnemyHeight);
             }
+
+            if (fleeSnap is null && worldBattleSpellPresentation is null && combat.LastAction is { } action)
+            {
+                bool playerHit = worldBattlePlayerPresentation is not null && worldBattlePoseClock.Pose >= 7;
+                bool enemyEnqueue = worldBattleEnemyPresentation is { } enemy && worldBattlePoseClock.Pose >= enemy.ImpactPose - 1;
+                if (!worldBattleFeedbackBorn && (playerHit || enemyEnqueue))
+                {
+                    var origins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
+                    if (playerHit && action.AttackAll)
+                    {
+                        foreach (var record in combat.LastActionTargets)
+                        {
+                            if (record.TargetIndex < 0 || record.TargetIndex >= worldBattleTeam!.EnemySlots.Count) continue;
+                            Vector2 target = worldBattleTeam.EnemySlots[record.TargetIndex].EnemyPosition;
+                            target.Y = Math.Max(10, target.Y - 115);
+                            int beforeHp = record.TargetIndex < worldBattleFeedbackEnemiesBefore.Length
+                                ? worldBattleFeedbackEnemiesBefore[record.TargetIndex] : 0;
+                            worldBattleNumbers.EnqueueAction(beforeHp, record, target, worldBattleNow, pending: true);
+                        }
+                        worldBattleFeedbackBorn = true;
+                    }
+                    else
+                    {
+                        Vector2 target = playerHit
+                            ? worldBattleTeam!.EnemySlots[action.TargetIndex].EnemyPosition
+                            : origins[action.TargetIndex];
+                        target.Y = Math.Max(10, target.Y - (playerHit ? 115 : 75));
+                        worldBattleNumbers.EnqueueAction(worldBattleFeedbackBeforeHp, action, target, worldBattleNow, pending: true);
+                        worldBattleFeedbackBorn = true;
+                    }
+                }
+                if ((worldBattlePlayerPresentation is not null && worldBattlePoseClock.Pose >= 8)
+                    || enemySnap is { ResultVisible: true })
+                {
+                    worldBattleNumbers.RevealPending();
+                }
+            }
         }
+        int? resolvedFeedbackWord = fleeSnap is null ? worldBattleNumbers.LabelAt(worldBattleNow) : feedbackWord;
         BattleHudCommand activeHudCmd = activeMode switch
         {
             StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
@@ -1100,13 +1307,139 @@ public partial class Main
             worldBattleEnemyIdle!,
             enemyPresentation: enemySnap,
             playerPresentation: playerSnap,
-            feedbackWord: feedbackWord,
+            numberDigits: worldBattleNumbers.At(worldBattleNow),
+            feedbackWord: resolvedFeedbackWord,
             highlightedEnemySlot: worldBattleTargetSlot,
             fleePresentation: fleeSnap,
             escapePresentation: escapeSnap,
+            spellPresentation: activeMode == StoryBattlePresentation.Feedback ? worldBattleSpellPresentation?.Current : null,
+            wavePhase: worldBattleWavePhase,
             commandMenuLabel: BuildWorldBattleCommandMenuLabel(activeMode),
             highlightedAllySlot: worldBattleAllySlot,
             activeCommand: activeHudCmd);
+    }
+
+    private BattleMagicVisualSpec? ResolveWorldMagicVisual(ClassicBattleLifecycleSession lifecycle, int magicObjectId)
+    {
+        if (worldBattleVisual is not null && worldBattleVisual.MagicVisuals.TryGetValue(magicObjectId, out var prepared))
+            return prepared;
+        if (worldCampaign?.ProjectMagicVisual(magicObjectId) is { } projected)
+            return projected;
+        return lifecycle.ProjectBoundMagicVisual(magicObjectId);
+    }
+
+    private void EnsureWorldBattleFireSpritesLoaded(BattleMagicVisualSpec spec)
+    {
+        if (worldCampaign is null || worldBattleView is null) return;
+        var visited = new HashSet<int>();
+        void LoadRecursive(BattleMagicVisualSpec? current)
+        {
+            if (current is null || !visited.Add(current.MagicObjectId)) return;
+            if (current.Type != BattleMagicType.Summon && current.Effect >= 0)
+            {
+                if (worldCampaign.LoadFireEffectSprite(current.Effect) is { } sprite)
+                    worldBattleView.RegisterFireEffectSprite(current.Effect, sprite);
+            }
+            if (current.FollowUpVisual is not null)
+                LoadRecursive(current.FollowUpVisual);
+        }
+        LoadRecursive(spec);
+    }
+
+    private StoryBattleSpellPresentation CreateWorldSpellPresentation(
+        BattleMagicVisualSpec spec,
+        bool casterIsPlayer,
+        int targetSlot,
+        ClassicBattleView combat,
+        uint startedAtMs)
+    {
+        var playerPositions = worldBattleVisual!.PlayerOrigins(combat.Players.Count).Select(p => (Vector2)p).ToArray();
+        var enemyPositions = new Vector2[combat.Enemies.Count];
+        for (int i = 0; i < combat.Enemies.Count; i++)
+        {
+            enemyPositions[i] = i < worldBattleTeam!.EnemySlots.Count
+                ? worldBattleTeam.EnemySlots[i].EnemyPosition
+                : worldBattleTeam.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
+        }
+
+        int ResolveFireFrames(int effectId)
+        {
+            if (worldBattleVisual.FireEffectSprites.TryGetValue(effectId, out var prepared))
+                return Math.Max(1, prepared.Frames.Count);
+            if (worldCampaign?.LoadFireEffectSprite(effectId) is { } loaded)
+                return Math.Max(1, loaded.Frames.Count);
+            return 1;
+        }
+
+        int spriteFrames = spec.Type == BattleMagicType.Summon
+            ? (worldBattleVisual.SummonSprites.TryGetValue(spec.SummonSpriteChunkIndex, out var summonSprite)
+                ? Math.Max(1, summonSprite.Frames.Count) : 1)
+            : ResolveFireFrames(spec.Effect);
+
+        return new StoryBattleSpellPresentation(
+            spec,
+            casterIsPlayer,
+            targetSlot,
+            spriteFrames,
+            playerPositions,
+            enemyPositions,
+            startedAtMs,
+            baseScreenWave: 0,
+            fireFrameCountResolver: ResolveFireFrames);
+    }
+
+    private void EnqueueWorldHpDeltaNumbers(
+        int[] playersBefore,
+        int[] enemiesBefore,
+        ClassicBattleView combat,
+        IReadOnlyList<Vector2I> playerOrigins,
+        uint now)
+    {
+        int playerCount = Math.Min(playersBefore.Length, Math.Min(combat.Players.Count, playerOrigins.Count));
+        for (int i = 0; i < playerCount; i++)
+        {
+            int delta = combat.Players[i].Hp - playersBefore[i];
+            if (delta == 0) continue;
+            Vector2 pos = playerOrigins[i];
+            pos.Y = Math.Max(10, pos.Y - 75);
+            worldBattleNumbers.Enqueue(
+                (ushort)Math.Min(ushort.MaxValue, Math.Abs(delta)),
+                pos - new Vector2(9, 0),
+                delta < 0 ? StoryNumberColor.Blue : StoryNumberColor.Yellow,
+                now,
+                pending: false);
+        }
+        int enemyCount = Math.Min(enemiesBefore.Length, Math.Min(combat.Enemies.Count, worldBattleTeam!.EnemySlots.Count));
+        for (int s = 0; s < enemyCount; s++)
+        {
+            int delta = combat.Enemies[s].Hp - enemiesBefore[s];
+            if (delta == 0) continue;
+            Vector2 pos = worldBattleTeam.EnemySlots[s].EnemyPosition;
+            pos.Y = Math.Max(10, pos.Y - 115);
+            worldBattleNumbers.Enqueue(
+                (ushort)Math.Min(ushort.MaxValue, Math.Abs(delta)),
+                pos - new Vector2(9, 0),
+                delta < 0 ? StoryNumberColor.Blue : StoryNumberColor.Yellow,
+                now,
+                pending: false);
+        }
+    }
+
+    private void EnqueueWorldSimulatedMagicNumbers(BattleSimulatedMagicEvent simulated, uint now)
+    {
+        if (worldBattleTeam is null) return;
+        foreach (var (slot, damage) in simulated.DamageBySlot)
+        {
+            if (damage == 0 || slot < 0 || slot >= worldBattleTeam.EnemySlots.Count) continue;
+            Vector2 pos = worldBattleTeam.EnemySlots[slot].EnemyPosition;
+            pos.Y = Math.Max(10, pos.Y - 115);
+            worldBattleNumbers.Enqueue(
+                (ushort)Math.Min(ushort.MaxValue, Math.Abs(damage)),
+                pos - new Vector2(9, 0),
+                damage > 0 ? StoryNumberColor.Blue : StoryNumberColor.Yellow,
+                now,
+                pending: false);
+        }
     }
 
     private static RuntimeObjectUnionTable? ResolveWorldObjectTable(NativeWorldManifest? manifest, NativeCampaignData? campaign) =>
@@ -1326,7 +1659,16 @@ public partial class Main
         worldBattleEnemyIdle = null;
         worldBattleEnemyPresentation = null;
         worldBattlePlayerPresentation = null;
+        worldBattleSpellPresentation = null;
+        worldBattleCastSegmentDriver = null;
+        worldBattleNumbers.Clear();
+        worldBattleFeedbackBorn = false;
+        worldBattleFeedbackBeforeHp = 0;
+        worldBattleFeedbackEnemiesBefore = [];
         worldBattleLastAction = null;
+        worldBattleLastSimulatedMagic = null;
+        worldBattleSpellWasEnemy = false;
+        worldBattleWavePhase = 0;
         worldBattleLastFlee = null;
         worldBattleFleeOrigin = null;
         worldBattleFleePartyIndex = -1;
