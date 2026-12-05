@@ -37,6 +37,8 @@ T0 映射规则由 [`tests/affected-map.psd1`](../../tests/affected-map.psd1) �
 
 默认 `test unit` 包括 Core、Analyzer、Extract 和 Solver；默认 `test integration` 包括两套 CLI 与 Prepare。`ci dotnet` 执行全部纯 Unit 和两套 CLI，并保留 Solver 覆盖率/JUnit。`test full` 复用这些默认集合；本地完整 Game 验证可用 `ci game` 的四段串行会话。进程测试的 `PAL_ARTIFACTS_DIR` 由当前前门 run 设置，独立运行 Solver 进程测试时退回仓库忽略的 `.artifacts/solver-cli-tests/`。
 
+Solver CLI 的同一 15 秒运行期限覆盖退出、双流读取及刷新；失败先保存诊断，再以共享 2 秒上限清理。`solver-cli-processes/<id>/` 增量保留 `command.json`、单调时间 `stages.jsonl`、原始 `stdout.log` / `stderr.log` 与 `result.json`；有界活性回归只运行合成进程夹具。CI 仅上传这些进程证据及 `raw/Pal.BattleSolver.IntegrationTests/console.log`，不上传 `solver-cli-fixtures/` 开局/固定数据或真实资源。保护范围补齐不等于已定位历史 Linux 挂起根因。
+
 | 改动范围 | T0（本地默认） | T1 / T2（Linux CI） | T3（本地 GPU E2E） | 需交付证据 |
 | :--- | :--- | :--- | :--- | :--- |
 | 纯文档 / 只读参考（`docs/**`、`*.md`、`reference/**`） | `test affected` 自动判定 no-op（退出 `0`） | T1 全量（含仓库文档断链护栏 `Test-RepoHygiene.ps1`） | 不触发 | T1 全绿 |

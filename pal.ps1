@@ -268,9 +268,11 @@ function Invoke-DotnetTestStep {
     }
     $argsList.Add('--logger')
     $argsList.Add("trx;LogFileName=$trxName")
-    if ($BlameHang) {
+    if ($BlameHang -or $Name -eq 'Pal.BattleSolver.IntegrationTests') {
         $argsList.Add('--logger')
         $argsList.Add('console;verbosity=normal')
+    }
+    if ($BlameHang) {
         $argsList.Add('--blame-hang')
         $argsList.Add('--blame-hang-timeout')
         $argsList.Add('2m')
@@ -308,6 +310,10 @@ function Invoke-DotnetTestStep {
             }
             $exitCode = $LASTEXITCODE
             [IO.File]::WriteAllText($consoleLogPath, (($capturedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+        } elseif ($Name -eq 'Pal.BattleSolver.IntegrationTests') {
+            # Keep incremental synthetic process-suite progress even if the outer CI job is canceled.
+            & dotnet @argsList 2>&1 | Tee-Object -FilePath $consoleLogPath
+            $exitCode = $LASTEXITCODE
         } else {
             & dotnet @argsList
             $exitCode = $LASTEXITCODE

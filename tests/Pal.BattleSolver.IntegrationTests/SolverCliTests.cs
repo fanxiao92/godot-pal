@@ -89,8 +89,7 @@ public sealed class SolverCliTests
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunProcess(bool frontDoor, string cwd, params string[] arguments)
     {
-        string evidence = Path.Combine(ArtifactsDirectory(), "solver-cli-processes", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(evidence);
+        string evidence = CliProcessCapture.CreateEvidenceDirectory();
         var start = new ProcessStartInfo(frontDoor ? "pwsh" : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
@@ -102,78 +101,17 @@ public sealed class SolverCliTests
         }
         else start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cli", "Pal.SolveBattle.dll"));
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
-        File.WriteAllText(Path.Combine(evidence, "command.json"), JsonSerializer.Serialize(new
-        {
-            executable = start.FileName, argv = start.ArgumentList.ToArray(), workingDirectory = cwd, timeoutSeconds = 15
-        }));
-        using var process = new Process { StartInfo = start };
-        await using (var stdoutFile = File.Create(Path.Combine(evidence, "stdout.log")))
-        await using (var stderrFile = File.Create(Path.Combine(evidence, "stderr.log")))
-        {
-            Task stdout = Task.CompletedTask, stderr = Task.CompletedTask;
-            bool started = false;
-            Exception? failure = null;
-            try
-            {
-                if (!process.Start()) throw new InvalidOperationException("CLI did not start.");
-                started = true;
-                stdout = process.StandardOutput.BaseStream.CopyToAsync(stdoutFile);
-                stderr = process.StandardError.BaseStream.CopyToAsync(stderrFile);
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                try { await process.WaitForExitAsync(timeout.Token); }
-                catch (OperationCanceledException)
-                {
-                    process.Kill(entireProcessTree: true);
-                    await process.WaitForExitAsync();
-                    throw new TimeoutException("Solver CLI did not exit within 15 seconds.");
-                }
-                await Task.WhenAll(stdout, stderr);
-            }
-            catch (Exception error)
-            {
-                failure = error;
-                throw;
-            }
-            finally
-            {
-                try
-                {
-                    if (started && !process.HasExited)
-                    {
-                        process.Kill(entireProcessTree: true);
-                        await process.WaitForExitAsync();
-                    }
-                    await Task.WhenAll(stdout, stderr);
-                }
-                finally
-                {
-                    await stdoutFile.FlushAsync();
-                    await stderrFile.FlushAsync();
-                    File.WriteAllText(Path.Combine(evidence, "result.json"), JsonSerializer.Serialize(new
-                    {
-                        exitCode = started && process.HasExited ? (int?)process.ExitCode : null,
-                        error = failure?.ToString()
-                    }));
-                }
-            }
-        }
-        return (process.ExitCode, File.ReadAllText(Path.Combine(evidence, "stdout.log")),
-            File.ReadAllText(Path.Combine(evidence, "stderr.log")));
+        return await CliProcessCapture.Run(start, evidence, TimeSpan.FromSeconds(15));
     }
 
     private static string ArtifactsDirectory()
     {
-        string? configured = Environment.GetEnvironmentVariable("PAL_ARTIFACTS_DIR");
-        if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
-        return Path.Combine(RepositoryDirectory(), ".artifacts", "solver-cli-tests");
+        return CliProcessCapture.ArtifactsDirectory();
     }
 
     private static string RepositoryDirectory()
     {
-        for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "pal.ps1")))
-                return directory.FullName;
-        throw new InvalidOperationException("Solver CLI process tests require the repository directory.");
+        return CliProcessCapture.RepositoryDirectory();
     }
 
     private sealed class InputFiles : IDisposable
