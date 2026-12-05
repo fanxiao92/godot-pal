@@ -62,8 +62,8 @@ Commands:
   lint                   Compile Pal.Game + Pal.Game.Tests with mandatory resource-loading analyzers; no engine
 
   test affected          [T0] Incremental test selection (default when subcommand omitted)
-       unit              Run Pal.Core.UnitTests and/or Pal.Extract.UnitTests
-       integration       Run Pal.Extract.IntegrationTests and/or Pal.Prepare.Tests
+       unit              Run Core, Analyzer, Extract and Solver Unit tests (or --project)
+       integration       Run Extract CLI, Solver CLI and Prepare integration tests (or --project)
        game              Run tests/Pal.Game.Tests (Godot headless + GdUnit)
        e2e               [T3] End-to-end GPU YAML regression scenarios (--gpu required)
        lra               Run tools/long-running-agent npm test
@@ -91,8 +91,13 @@ Commands:
 
   report                 Render Markdown summary / PR evidence comment from run-summary.json & TRX
 
+  solve-battle           Solve one exported setup; emit the path-free solve report as JSON
+                         --input <battle-setup.json> [--data <fixed-data.json>] [--out <report.json>]
+                         [--goal win|lose|win-or-escape|continue-game] [--beam-width N]
+                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N]
+
 Common Options:
-  --project <name>       test unit: core|extract; test integration: extract|prepare
+  --project <name>       test unit: core|extract|solver; test integration: extract|solver|prepare
   --category <name>      test game: GdUnit [TestCategory] (repeatable)
   --filter <expr>        Test filter expression
   --base <ref>           test affected: git base ref (default merge-base origin/main HEAD)
@@ -282,11 +287,13 @@ function Invoke-DotnetTestStep {
         $argsList.Add('RunConfiguration.TreatNoTestsAsError=true')
     }
 
+    $previousArtifacts = $env:PAL_ARTIFACTS_DIR
     $prevGodot = $env:GODOT_BIN
     $prevPalGodot = $env:PAL_TEST_GODOT
     $consoleLogPath = Join-Path $rawDir 'console.log'
     $stepSw = [Diagnostics.Stopwatch]::StartNew()
     try {
+        $env:PAL_ARTIFACTS_DIR = $ArtifactsDir
         if ($GodotExe) {
             $env:GODOT_BIN = $GodotExe
             $env:PAL_TEST_GODOT = $GodotExe
@@ -309,6 +316,7 @@ function Invoke-DotnetTestStep {
         $stepSw.Stop()
         $env:GODOT_BIN = $prevGodot
         $env:PAL_TEST_GODOT = $prevPalGodot
+        $env:PAL_ARTIFACTS_DIR = $previousArtifacts
     }
 
     $trxCounts = $null
@@ -408,13 +416,15 @@ function Invoke-UnitTarget {
             @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
             @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' }
         ) }
+        'solver' { @(@{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }) }
         'extract' { @(@{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }) }
         ''        { @(
             @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
             @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' },
-            @{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }
+            @{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' },
+            @{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }
         ) }
-        default   { throw "Unknown unit project '$ProjectScope'. Allowed: core, extract." }
+        default   { throw "Unknown unit project '$ProjectScope'. Allowed: core, extract, solver." }
     }
     foreach ($item in $selected) {
         Invoke-DotnetTestStep -Name $item.Name -ProjectRelPath $item.Path -ArtifactsDir $ArtifactsDir `
@@ -434,9 +444,15 @@ function Invoke-IntegrationTarget {
     )
     $selected = switch ($ProjectScope) {
         'extract' { @('extract') }
+        'solver' { @('solver') }
         'prepare' { @('prepare') }
-        ''        { @('extract', 'prepare') }
-        default   { throw "Unknown integration project '$ProjectScope'. Allowed: extract, prepare." }
+        ''        { @('extract', 'solver', 'prepare') }
+        default   { throw "Unknown integration project '$ProjectScope'. Allowed: extract, solver, prepare." }
+    }
+    if ('solver' -in $selected) {
+        Invoke-DotnetTestStep -Name 'Pal.BattleSolver.IntegrationTests' `
+            -ProjectRelPath 'tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj' `
+            -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('extract' -in $selected) {
         Invoke-DotnetTestStep -Name 'Pal.Extract.IntegrationTests' `
@@ -888,6 +904,69 @@ function Invoke-LintGuardSelfTest {
 }
 
 $script:ResourceLintPassed = $false
+if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
+    # This report-producing command validates its own arguments before any .NET process.
+    # In particular, its --out names a report file rather than a test artifact directory.
+    $usage = 'Use solve-battle --input <battle-setup.json> [--data <fixed-data.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>].'
+    if ($CliArgs.Count -eq 2 -and $CliArgs[1] -eq '--help') { Write-Output $usage; exit 0 }
+    $options = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $allowed = @('input', 'data', 'goal', 'beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit', 'out', 'repo-root')
+    function Write-SolveBattleRunSummary {
+        param([string]$Status, [string]$ErrorMsg = '', [Nullable[int]]$NativeExitCode = $null)
+        $summaryOut = if ($env:PAL_ARTIFACTS_DIR) { Join-Path $env:PAL_ARTIFACTS_DIR ('solve-battle-host/' + [guid]::NewGuid().ToString('N')) } else { '' }
+        $summaryDirectory = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $summaryOut -Label 'solve-battle'
+        $summary = New-RunSummaryObject -Command 'solve-battle' -Status $Status -ErrorMsg $ErrorMsg `
+            -ArtifactsDir (ConvertTo-RepoRelativePath -RepositoryRoot $script:RepoRoot -Path $summaryDirectory)
+        if ($null -ne $NativeExitCode) { $summary['nativeExitCode'] = $NativeExitCode }
+        [void](Write-RunSummaryJson -ArtifactsDir $summaryDirectory -Summary $summary)
+        if ($ErrorMsg) { [Console]::Error.WriteLine($ErrorMsg) }
+    }
+    try {
+        for ($i = 1; $i -lt $CliArgs.Count; $i += 2) {
+            $token = $CliArgs[$i]
+            if (-not $token.StartsWith('--')) { throw 'option' }
+            $key = $token.Substring(2)
+            if ($key -cnotin $allowed -or $i + 1 -ge $CliArgs.Count -or [string]::IsNullOrWhiteSpace($CliArgs[$i + 1]) -or
+                $CliArgs[$i + 1].StartsWith('--') -or -not $options.TryAdd($key, $CliArgs[$i + 1])) { throw 'option' }
+            if ($key -eq 'repo-root') { $script:RepoRoot = [IO.Path]::GetFullPath($options[$key]) }
+        }
+        if (-not $options.ContainsKey('input')) { throw 'input' }
+        if ($options.ContainsKey('goal') -and $options['goal'] -cnotin @('win', 'lose', 'win-or-escape', 'continue-game')) { throw 'goal' }
+        foreach ($key in @('beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit')) {
+            if (-not $options.ContainsKey($key)) { continue }
+            $number = 0L
+            $minimum = if ($key -in @('time-limit-ms', 'round-limit')) { 0L } else { 1L }
+            $maximum = if ($key -eq 'time-limit-ms') { [long]::MaxValue } else { [int]::MaxValue }
+            if (-not [long]::TryParse($options[$key], [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or
+                $number -lt $minimum -or $number -gt $maximum) { throw 'budget' }
+        }
+    } catch {
+        Write-SolveBattleRunSummary -Status 'error' -ErrorMsg "Check required input and option values. $usage"
+        exit 1
+    }
+    $solverArguments = [Collections.Generic.List[string]]::new()
+    foreach ($key in $allowed) {
+        if ($key -ne 'repo-root' -and $options.ContainsKey($key)) {
+            $solverArguments.Add("--$key")
+            $solverArguments.Add($options[$key])
+        }
+    }
+    $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
+    & dotnet build $project --configuration Debug --nologo --verbosity quiet | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    $buildExit = $LASTEXITCODE
+    if ($buildExit -ne 0) {
+        Write-SolveBattleRunSummary -Status 'failed' -ErrorMsg 'Solver CLI build failed; inspect the compiler diagnostics.' -NativeExitCode $buildExit
+        exit 1
+    }
+    & dotnet (Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/bin/Debug/net10.0/Pal.SolveBattle.dll') @solverArguments
+    $solverExit = $LASTEXITCODE
+    if ($solverExit -ne 0) {
+        Write-SolveBattleRunSummary -Status 'error' -ErrorMsg "Solver CLI returned exit code $solverExit. Check input and fixed data. $usage" -NativeExitCode $solverExit
+        exit 1
+    }
+    Write-SolveBattleRunSummary -Status 'passed' -NativeExitCode 0
+    exit 0
+}
 $parsed = $null
 try {
     $parsed = Parse-Options -Tokens $CliArgs
@@ -1037,6 +1116,12 @@ try {
                         if ('extract-unit' -in $sel.Targets) {
                             Invoke-UnitTarget -ProjectScope 'extract' -Filter $filterOpt -Coverage:$parsed.Flags.ContainsKey('coverage') -ArtifactsDir $artifactsDir -State $state
                         }
+                        if ('solver-unit' -in $sel.Targets) {
+                            Invoke-UnitTarget -ProjectScope 'solver' -Filter $filterOpt -Coverage:$parsed.Flags.ContainsKey('coverage') -ArtifactsDir $artifactsDir -State $state
+                        }
+                        if ('solver-integration' -in $sel.Targets) {
+                            Invoke-IntegrationTarget -ProjectScope 'solver' -Filter $filterOpt -GodotPathOpt '' -ArtifactsDir $artifactsDir -State $state
+                        }
                         if ('extract-integration' -in $sel.Targets) {
                             Invoke-IntegrationTarget -ProjectScope 'extract' -Filter $filterOpt -GodotPathOpt $godotOpt -ArtifactsDir $artifactsDir -State $state
                         }
@@ -1148,6 +1233,7 @@ try {
                     Invoke-CapabilityLedgerCheck -RepositoryRoot $script:RepoRoot
                     Invoke-UnitTarget -ProjectScope '' -Filter '' -Coverage -EmitJunit -ArtifactsDir $artifactsDir -State $state
                     Invoke-IntegrationTarget -ProjectScope 'extract' -Filter '' -GodotPathOpt '' -EmitJunit -ArtifactsDir $artifactsDir -State $state
+                    Invoke-IntegrationTarget -ProjectScope 'solver' -Filter '' -GodotPathOpt '' -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'prepare' {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
@@ -1374,7 +1460,7 @@ try {
         }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report."
+            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report, solve-battle."
         }
     }
 } catch {

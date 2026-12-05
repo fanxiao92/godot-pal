@@ -123,6 +123,22 @@ flowchart LR
 
 ## 8. E2E 接入
 
+### 当前单场离线入口（#426）
+
+```powershell
+pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle --input '.artifacts/battles/battle-setup.json' --out '.artifacts/battles/solve-report.json'
+```
+
+固定内容默认从输入同目录的 `data-<sha256>.json` 读取，也可用 `--data` 显式指定。参数缺失或非法时在启动 .NET 前直接失败；有效参数先构建 CLI，构建失败立即停止，成功后调用同一求解库。stdout 只含求解报告 JSON；构建信息和可操作诊断走 stderr，并在本地忽略目录保留 `run-summary.json`，错误摘要不回显输入路径；进程失败另存实际 native exit。`found` 和 `not_found_within_scope` 退出 0，`invalid_input` 退出 1；报告不包含输入路径或异常原文。
+
+`--goal` 覆盖 Setup 已存目标；无请求覆盖时尊重已存目标。Source/Loss 默认规则由无显式目标的 `BattleConfiguration` 构造器应用，JSON 往返保留已有目标。`ContinueGame` 接受胜利、脚本逃跑及具有战败分支的战败，并报告 Core 的实际后续地址。`WinOrEscape` 先按胜利搜索，尚有节点/耗时预算才进入逃跑阶段；该阶段自然得到的胜利也满足目标。
+
+默认预算为束宽 16、节点 1000、耗时 5000ms、回合 30；可用对应 `--beam-width`、`--node-limit`、`--time-limit-ms`、`--round-limit` 覆盖。回合/耗时允许 0（验证输入后不搜索），其它预算至少 1；`--candidate-limit` 可选，默认不截断成员候选。节点计数是从开局重建的搜索前缀，包括部分回合的选人前缀；输入校验和独立最终回放不扣节点。两阶段共享节点/耗时，报告各阶段首停及累计节点。每次重建、指令、ACK/Advance 检查耗时，同一检查点耗时优先于节点。最终独立回放单独记录耗时，不受已消耗的搜索预算截断。
+
+当前启用的剪枝只有报告声明的束宽、阶段指令过滤和可选成员候选上限；未实现同敌目标去重或消耗品支配剪枝。`ContinueGame` 只取当前目录的第一个非逃跑合法指令，不做束搜索。近失、what-if、批量与正式实机/E2E 切换由后续票接入。
+
+### 后续实机消费
+
 1. `GameplayDriver` 在开战时导出 `BattleSetup`，在进程内调用求解器，然后通过真实菜单逐条输入指令。
 2. `autoBattleOnEncounter` 改为按 §5 的默认目标调用求解器。
 3. 必须获胜的战斗搜不到胜法时，这一段判为失败，并附上求解报告，不回退到任何旧策略。

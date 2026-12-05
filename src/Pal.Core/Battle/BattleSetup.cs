@@ -7,8 +7,17 @@ namespace Pal.Core.Battle;
 
 public enum BattleSource { Story, Encounter }
 public enum BattleGoal { Win, Lose, WinOrEscape, ContinueGame }
+[method: System.Text.Json.Serialization.JsonConstructor]
 public sealed record BattleConfiguration(int EnemyTeamId, bool IsBoss, int Battlefield,
-    int NextAddress, int? LossAddress, int? FleeAddress, BattleSource Source, BattleGoal Goal);
+    int NextAddress, int? LossAddress, int? FleeAddress, BattleSource Source, BattleGoal Goal)
+{
+    /// <summary>Resolve defaults once when authoring a setup. The stored goal remains authoritative on replay.</summary>
+    public BattleConfiguration(int enemyTeamId, bool isBoss, int battlefield, int nextAddress,
+        int? lossAddress, int? fleeAddress, BattleSource source)
+        : this(enemyTeamId, isBoss, battlefield, nextAddress, lossAddress, fleeAddress, source,
+            source == BattleSource.Encounter ? BattleGoal.WinOrEscape :
+                lossAddress.HasValue ? BattleGoal.ContinueGame : BattleGoal.Win) { }
+}
 public sealed record BattleObjectScript(int ObjectId, int SlotIndex, int Entry);
 public sealed record BattleMagicDamage(int MagicNumber, int BaseDamage);
 public sealed record BattlePoisonRow(int RoleId, IReadOnlyList<PoisonSlot> Slots);

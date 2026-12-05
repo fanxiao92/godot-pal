@@ -25,8 +25,8 @@
 | 引擎 | Godot .NET `4.7.2`（`Godot.NET.Sdk 4.7.2`） |
 | .NET SDK | `10.0.x`（以 `global.json` 为准） |
 | 统一前门 | 根目录 `./pal.ps1`（PowerShell 7 / `pwsh`，Windows 与 Linux 共用） |
-| 离线工具 | `tools/Pal.Extract`（纯 .NET CLI，零 Godot 依赖） |
-| 自动化测试 | Core/Extract xUnit + CLI/Prepare 集成 + `tests/Pal.Game.Tests`（官方 GdUnit4）+ T3 GPU YAML E2E |
+| 离线工具 | `tools/Pal.Extract`、`tools/Pal.SolveBattle`（纯 .NET CLI，零 Godot 依赖） |
+| 自动化测试 | Core/Extract/Solver xUnit + CLI/Prepare 集成 + `tests/Pal.Game.Tests`（官方 GdUnit4）+ T3 GPU YAML E2E |
 | 自动 CI | GitHub Actions `ubuntu-24.04` 3 并行必需 job（`dotnet` / `prepare` / `game`） |
 
 具体版本约束以 `global.json`、各项目 `.csproj` 与 `pal.ps1` 为准。
@@ -47,6 +47,8 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 test affected
 
 # 定向运行单层
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test unit
+pwsh -NoProfile -NonInteractive -File ./pal.ps1 test unit --project solver
+pwsh -NoProfile -NonInteractive -File ./pal.ps1 test integration --project solver
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test integration
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test game
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 test lra
@@ -109,7 +111,7 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 report --from .artifacts/pal/ver
 
 ## 仓库结构
 
-- `pal.ps1` —— 跨平台统一前门 CLI（测试、CI、架构/账本自检、Godot 安装预热、资源准备/脱敏自省、证据报告）
+- `pal.ps1` —— 跨平台统一前门 CLI（测试、CI、架构/账本自检、Godot 安装预热、资源准备/脱敏自省、单场战斗求解、证据报告）
 - `ARCHITECTURE.md` —— [架构总览](ARCHITECTURE.md)（三段管道、归位模块拓扑、编译期护栏与冻结切片边界）
 - `AGENTS.md` —— Agent 按需上下文指针与不可逆安全硬约束
 - `CODING_STANDARDS.md` —— `/code-review` Standards 轴评审标准
@@ -126,12 +128,14 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 report --from .artifacts/pal/ver
   - `archive/` —— [历史文档归档索引](docs/archive/README.md)（M0、早期设计稿与 M6 就绪度核对稿）
 - `src/Pal.Core/` —— 纯 .NET 核心类库（零 Godot 依赖，按 9 个子域目录与命名空间组织）
 - `src/Pal.Game/` —— 纯 Godot .NET 游戏生产工程（零测试依赖）
+- `src/Pal.BattleSolver/` —— 只依赖 Core 的纯内存战斗求解库，宿主提供单调耗时
 - `tools/Pal.Extract/` —— 独立离线提取、往返验证与能力账本导出 CLI
+- `tools/Pal.SolveBattle/` —— 单场战斗开局文件、固定数据版本包与求解报告的命令行薄壳
 - `tools/Pal.Analyzers/` —— 仓内编译期 Roslyn 架构护栏（`PAL0001`–`PAL0003`）与 `BannedSymbols.*.txt`
 - `tools/long-running-agent/` —— 基于 GitHub Issues 的长任务编排器
 - `tests/` —— 全部自动化测试工程：
-  - `Pal.Core.UnitTests/`、`Pal.Extract.UnitTests/`、`Pal.Analyzers.Tests/` —— 纯内存 xUnit 单元测试
-  - `Pal.Extract.IntegrationTests/`、`Pal.Prepare.Tests/` —— CLI 文件进程与 Godot Prepare 集成测试
+  - `Pal.Core.UnitTests/`、`Pal.Extract.UnitTests/`、`Pal.BattleSolver.UnitTests/`、`Pal.Analyzers.Tests/` —— 纯内存 xUnit 单元测试
+  - `Pal.Extract.IntegrationTests/`、`Pal.BattleSolver.IntegrationTests/`、`Pal.Prepare.Tests/` —— CLI 文件进程与 Godot Prepare 集成测试
   - `Pal.Game.Tests/` —— 独立 Godot .NET / 官方 GdUnit4 集成测试与 T3 GPU YAML E2E 场景
   - `affected-map.psd1` —— T0 增量选测映射表
 - `scripts/` —— `pal.ps1` 模块、离线资源准备原语、技能本地桥接与轻量仓库护栏脚本

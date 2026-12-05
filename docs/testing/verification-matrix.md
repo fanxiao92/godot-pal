@@ -14,7 +14,9 @@
 | :--- | :--- | :--- | :--- |
 | **Core Unit** | `tests/Pal.Core.UnitTests`（`./pal.ps1 test unit --project core`） | 纯 .NET，无 Godot / 外部进程 | 领域规则、状态机、精确显式时间边界 |
 | **Extract Unit** | `tests/Pal.Extract.UnitTests`（`./pal.ps1 test unit --project extract`） | 纯 .NET，无 Godot / 外部进程 | MKF/图像/脚本/数据表内存解码与往返逻辑 |
+| **Solver Unit** | `tests/Pal.BattleSolver.UnitTests`（`./pal.ps1 test unit --project solver`） | 纯 .NET、合成开局、显式宿主耗时 | 四目标、声明预算、正式脚本/ACK、独立回放及事件摘要 |
 | **CLI Integration** | `tests/Pal.Extract.IntegrationTests`（`./pal.ps1 test integration --project extract`） | 文件系统与真实 CLI 进程 | CLI 参数、退出码、文件输出与散列清单 |
+| **Solver CLI Integration** | `tests/Pal.BattleSolver.IntegrationTests`（`./pal.ps1 test integration --project solver`） | 合成文件与真实 CLI / `pal.ps1 solve-battle` 进程 | 参数/坏输入、正常退出、中文空格路径、报告脱敏；逐进程保留 argv、退出码、独立双流 |
 | **Prepare Integration** | `tests/Pal.Prepare.Tests`（`./pal.ps1 test integration --project prepare`） | 固定版 Godot headless | 离线资源准备脚本与 Godot 原生资源导入 |
 | **Game Integration** | `tests/Pal.Game.Tests`（`./pal.ps1 test game`） | 固定版 Godot headless + 官方 GdUnit4 | 场景装配、真实输入/信号、`UpdateCompleted` 边界与最小真实进程契约 |
 | **LRA** | `tools/long-running-agent`（`./pal.ps1 test lra`） | Node / npm | 长任务编排器单元测试与本地契约 |
@@ -33,11 +35,14 @@
 
 T0 映射规则由 [`tests/affected-map.psd1`](../../tests/affected-map.psd1) 与静态 `.csproj` 反向 `ProjectReference` 闭包共同驱动（映射自检命令：`./pal.ps1 test check-map`）。
 
+默认 `test unit` 包括 Core、Analyzer、Extract 和 Solver；默认 `test integration` 包括两套 CLI 与 Prepare。`ci dotnet` 执行全部纯 Unit 和两套 CLI，并保留 Solver 覆盖率/JUnit。`test full` 复用这些默认集合；本地完整 Game 验证可用 `ci game` 的四段串行会话。进程测试的 `PAL_ARTIFACTS_DIR` 由当前前门 run 设置，独立运行 Solver 进程测试时退回仓库忽略的 `.artifacts/solver-cli-tests/`。
+
 | 改动范围 | T0（本地默认） | T1 / T2（Linux CI） | T3（本地 GPU E2E） | 需交付证据 |
 | :--- | :--- | :--- | :--- | :--- |
 | 纯文档 / 只读参考（`docs/**`、`*.md`、`reference/**`） | `test affected` 自动判定 no-op（退出 `0`） | T1 全量（含仓库文档断链护栏 `Test-RepoHygiene.ps1`） | 不触发 | T1 全绿 |
 | `src/Pal.Core/**` 或 `tests/Pal.Core.UnitTests/**` | `test affected`（反向依赖闭包，命中 `core-unit` 及受影响下游） | T1 全量（含 coverlet 覆盖率展示） | 改动影响战斗/存档/对话/探索主链行为时触发 | T0 摘要 + T1 全绿（+ 按需 T3 评论） |
 | `tools/Pal.Extract/**` 或 `tests/Pal.Extract.*` | `test affected`（命中 `extract-unit` / `extract-integration` 及受影响下游） | T1 全量（含 coverlet 覆盖率展示） | 改动真实数据提取输出格式且影响 T3 场景时触发 | T0 摘要 + T1 全绿 |
+| `src/Pal.BattleSolver/**`、`tools/Pal.SolveBattle/**`、对应 Solver 测试及共享合成夹具 | `test affected`（库→两套 Solver 测试；CLI→Solver Integration；夹具→两套） | T1 全量（Solver Unit 覆盖率与 CLI） | 仅离线求解/宿主接线不触发；正式 Game/E2E 接入按对应行判断 | T0 摘要 + T1 全绿 |
 | `src/Pal.Game/**`（脚本/场景/资源/样例） | `test affected`（`Profiles/Resources/Editor/Samples` 命中 `game:Profiles`、`game:Map`、`prepare`；其余命中 `game:*`、`prepare`） | T1 全量 | **触发**（渲染、主链交互、对话字体、战斗演出、存档恢复或 UI 布局改动） | T0 摘要 + T1 全绿 + T3 PR 评论 |
 | `tests/Pal.Game.Tests/**` | `test affected`（按对应 `[TestCategory]` 收窄，或回退 `game:*`） | T1 全量 | 改动 `tests/Pal.Game.Tests/E2E/**` 时触发 | T0 摘要 + T1 全绿（+ 按需 T3 评论） |
 | `tools/long-running-agent/**` | `test affected`（命中 `lra`，等价 `./pal.ps1 test lra`） | T1 全量 | 不触发 | T0 `lra` 通过 + T1 全绿 |
