@@ -5,6 +5,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Pal.Analyzers;
 
@@ -13,7 +14,7 @@ namespace Pal.Analyzers;
 /// PAL0003 (no test-only switches/hooks in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
 /// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime),
 /// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource), and
-/// PAL0007 (require CacheMode.IgnoreDeep on ResourceLoader.Load in Pal.Game runtime).</summary>
+/// PAL0007 (require CacheMode.IgnoreDeep on resource loads in Pal.Game, Editor and Game.Tests).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -93,8 +94,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
     public static readonly DiagnosticDescriptor RuntimeResourceLoaderCacheModeRule = new(
         id: RuntimeResourceLoaderCacheModeId,
-        title: "Require ResourceLoader.CacheMode.IgnoreDeep in Pal.Game runtime",
-        messageFormat: "违规事实：运行时调用 {0} 未显式传入 ResourceLoader.CacheMode.IgnoreDeep。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 会在后台 GC.RunFinalizers() 时触发 mono_object_disposed_baseref / gchandle.is_released() 致命崩溃（signal 4）。自修复指引：请在 ResourceLoader.Load 调用中显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep。",
+        title: "Require ResourceLoader.CacheMode.IgnoreDeep in Pal.Game and Game.Tests",
+        messageFormat: "违规事实：资源加载调用 {0} 未显式传入 ResourceLoader.CacheMode.IgnoreDeep 常量。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 存在已知生命周期崩溃风险；Editor 与同进程测试也必须遵循同一加载约束。自修复指引：使用 ResourceLoader.Load / LoadThreadedRequest 并显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep；GD.Load 不提供此参数。仅刻意验证缓存语义的测试可用附明确理由的局部诊断豁免。",
         category: "Reliability",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -121,6 +122,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
         context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeRuntimeResourceLoaderCacheMode, SyntaxKind.InvocationExpression);
+        context.RegisterOperationAction(AnalyzeResourceLoaderMethodReference, OperationKind.MethodReference);
         context.RegisterSyntaxNodeAction(AnalyzeResourceExportPropertyDefault, SyntaxKind.PropertyDeclaration);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
     }
@@ -416,44 +418,49 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeRuntimeResourceLoaderCacheMode(SyntaxNodeAnalysisContext context)
     {
-        if (context.Compilation.AssemblyName != "Pal.Game") return;
+        if (context.Compilation.AssemblyName is not ("Pal.Game" or "Pal.Game.Tests")) return;
 
         var invocation = (InvocationExpressionSyntax)context.Node;
-        string callerNs = GetEnclosingNamespace(invocation);
-        if (IsInNamespace(callerNs, "Pal.Game.Editor")) return;
 
-        IMethodSymbol? method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
-        if (method is null || method.Name != "Load") return;
-        if (method.ContainingType?.ToDisplayString() != "Godot.ResourceLoader") return;
+        if (context.SemanticModel.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation operation) return;
+        IMethodSymbol method = operation.TargetMethod;
+        string? owner = method.ContainingType?.ToDisplayString();
+        bool resourceLoader = owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest";
+        bool shortcut = owner == "Godot.GD" && method.Name == "Load";
+        if (!resourceLoader && !shortcut) return;
 
-        ExpressionSyntax? cacheModeExpr = null;
-        SeparatedSyntaxList<ArgumentSyntax> args = invocation.ArgumentList.Arguments;
-        foreach (ArgumentSyntax arg in args)
-        {
-            if (arg.NameColon is not null && arg.NameColon.Name.Identifier.ValueText == "cacheMode")
-            {
-                cacheModeExpr = arg.Expression;
-                break;
-            }
-        }
-        if (cacheModeExpr is null && args.Count >= 3 && args[2].NameColon is null)
-            cacheModeExpr = args[2].Expression;
-
-        if (cacheModeExpr is not null)
-        {
-            ISymbol? argSymbol = context.SemanticModel.GetSymbolInfo(cacheModeExpr, context.CancellationToken).Symbol;
-            if (argSymbol is IFieldSymbol field
-                && field.Name == "IgnoreDeep"
-                && field.ContainingType?.ToDisplayString() == "Godot.ResourceLoader.CacheMode")
-            {
-                return;
-            }
-        }
+        // Bind by the API parameter symbol, not positional syntax: aliases, generic overloads,
+        // using static and reordered named arguments must all have identical semantics.
+        IArgumentOperation? cacheMode = operation.Arguments.FirstOrDefault(a =>
+            a.Parameter?.Name == "cacheMode" && a.ArgumentKind == ArgumentKind.Explicit);
+        INamedTypeSymbol? enumType = context.Compilation.GetTypeByMetadataName("Godot.ResourceLoader+CacheMode");
+        IFieldSymbol? ignoreDeep = enumType?.GetMembers("IgnoreDeep").OfType<IFieldSymbol>().SingleOrDefault();
+        if (resourceLoader && cacheMode is not null && ignoreDeep is { HasConstantValue: true }
+            && cacheMode.Value.ConstantValue.HasValue
+            && SymbolEqualityComparer.Default.Equals(cacheMode.Value.Type, enumType)
+            && Equals(cacheMode.Value.ConstantValue.Value, ignoreDeep.ConstantValue)) return;
 
         context.ReportDiagnostic(Diagnostic.Create(
             RuntimeResourceLoaderCacheModeRule,
             invocation.GetLocation(),
             invocation.Expression.ToString()));
+    }
+
+    private static void AnalyzeResourceLoaderMethodReference(OperationAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName is not ("Pal.Game" or "Pal.Game.Tests")) return;
+        var reference = (IMethodReferenceOperation)context.Operation;
+        IMethodSymbol method = reference.Method;
+        string? owner = method.ContainingType?.ToDisplayString();
+        if (!(owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest")
+            && !(owner == "Godot.GD" && method.Name == "Load")) return;
+
+        // A delegate hides the eventual cache argument from this compilation boundary.
+        // Callers can use a lambda with an explicit IgnoreDeep argument instead.
+        context.ReportDiagnostic(Diagnostic.Create(
+            RuntimeResourceLoaderCacheModeRule,
+            reference.Syntax.GetLocation(),
+            method.ToDisplayString()));
     }
 
     private static void AnalyzeResourceExportPropertyDefault(SyntaxNodeAnalysisContext context)

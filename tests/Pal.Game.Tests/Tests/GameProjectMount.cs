@@ -123,7 +123,9 @@ internal static class GameProjectMount
         foreach (string file in Directory.EnumerateFiles(dstSamples, "*.tres", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(TestProjectRoot, file).Replace('\\', '/');
-            var resource = ResourceLoader.Load<Resource>("res://" + relative);
+#pragma warning disable PAL0007 // Existing shared sample pinning contract deliberately loads the Reuse cache entry.
+            var resource = ResourceLoader.Load<Resource>("res://" + relative, cacheMode: ResourceLoader.CacheMode.Reuse);
+#pragma warning restore PAL0007
             if (resource is not null) pinnedSampleResources.Add(resource);
         }
     }

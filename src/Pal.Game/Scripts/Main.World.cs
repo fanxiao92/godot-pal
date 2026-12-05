@@ -34,7 +34,7 @@ public partial class Main
     private NativeWorldManifest? worldManifest;
     private ActiveSceneScope? worldActiveScene;
     private PalOffscreenCompositor? worldCompositor;
-    private GodotBattleRandom? worldRandom;
+    private OriginalBattleRandom? worldRandom;
     private BattleEquipmentState? worldEquipment;
     private PartyPoisonState? worldPoisons;
     private InventoryLiveState? worldInventory;
@@ -146,7 +146,7 @@ public partial class Main
             world.PartyRoles,
             world.PartyRoles.Select(_ => (IReadOnlyList<PoisonSlot>)zeroPoisons).ToArray(),
             restoreContent.PoisonLevels);
-        var random = new GodotBattleRandom(selected.BattleSeed);
+        var random = CreateBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
         var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
         desktopSettingsStorage = settingsStorage;

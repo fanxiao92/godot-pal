@@ -305,7 +305,7 @@ public class TriggerDialogueFixtureTests
         trigger.Start("scene-004", "npc", 60);
         AssertThat(display.Session is not null).IsTrue();
         AssertThat(trigger.Session!.Phase).IsEqual(TriggerScriptPhase.WaitingForDisplay);
-        var font = ResourceLoader.Load<PalDialogueFont>(files.Root + "/Font.tres");
+        var font = ResourceLoader.Load<PalDialogueFont>(files.Root + "/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(font.GetGlyph(65).IsSet(width - 1, 14)).IsTrue();
     }
 

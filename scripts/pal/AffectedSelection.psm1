@@ -260,7 +260,7 @@ function Resolve-AffectedSelection {
             ChangedFiles   = @($ChangedFiles)
             FileDecisions  = @()
             UnmatchedFiles = @()
-            Targets        = @('core-unit', 'extract-unit', 'extract-integration', 'prepare', 'game:*')
+            Targets        = @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:*')
         }
     }
 
@@ -396,7 +396,7 @@ function Resolve-AffectedSelection {
             ChangedFiles   = @($ChangedFiles)
             FileDecisions  = @($decisions)
             UnmatchedFiles = @($unmatched)
-            Targets        = @('core-unit', 'extract-unit', 'extract-integration', 'prepare', 'game:*')
+            Targets        = @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:*')
         }
     }
 

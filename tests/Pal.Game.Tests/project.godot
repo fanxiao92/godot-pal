@@ -5,6 +5,9 @@ config_version=5
 config/name="Pal.Game.Tests"
 config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 
+[autoload]
+GameTestHost="*res://Tests/GameTestHost.cs"
+
 [display]
 window/size/viewport_width=320
 window/size/viewport_height=200

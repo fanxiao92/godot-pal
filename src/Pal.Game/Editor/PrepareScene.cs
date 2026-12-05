@@ -41,7 +41,7 @@ public partial class PrepareScene : Node
         catch (Exception e) { GD.PrintErr("M1 native import failed: " + e.Message); GetTree().Quit(1); }
     }
     private static string TexturePath(string png) => png == "preview.png" ? "Maps/Preview.png" : png.StartsWith("tiles/", StringComparison.Ordinal) ? "Tiles/Textures/" + png[6..] : "Sprites/" + png[8..];
-    private Texture2D Texture(string png) => ResourceLoader.Load<Texture2D>(output + "/" + TexturePath(png)) ?? throw new InvalidDataException(png + ": Godot Texture2D import missing");
+    private Texture2D Texture(string png) => ResourceLoader.Load<Texture2D>(output + "/" + TexturePath(png), cacheMode: ResourceLoader.CacheMode.IgnoreDeep) ?? throw new InvalidDataException(png + ": Godot Texture2D import missing");
     private T Save<T>(T resource, string relative) where T : Resource
     {
         string uri = output + "/" + relative;

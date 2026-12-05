@@ -1,0 +1,81 @@
+using Pal.Core.Events;
+using Pal.Core.Dialogue;
+using Pal.Core.State;
+
+namespace Pal.Core.Battle;
+
+/// <summary>Versioned immutable content resolution. It performs no I/O and never carries live owners.</summary>
+public sealed class BattleDataRepository
+{
+    private readonly BattleFixedData data;
+    public string DataVersion { get; }
+    public string ExportJson() => BattleSetupJson.Canonical(new BattleDataEnvelope(1, DataVersion, data.Capture()));
+    public static BattleDataRepository ImportJson(string json)
+    {
+        BattleDataEnvelope? package;
+        try { package = BattleSetupJson.Read<BattleDataEnvelope>(json); }
+        catch (System.Text.Json.JsonException error) { throw new InvalidDataException("Battle data package is malformed.", error); }
+        if (package is not { FormatVersion: 1, Tables: not null } || string.IsNullOrWhiteSpace(package.DataVersion))
+            throw new InvalidDataException("Battle data package is incomplete or has an unsupported format.");
+        string expected = "sha256:" + BattleSetupJson.Hash(package.Tables);
+        if (!StringComparer.Ordinal.Equals(expected, package.DataVersion))
+            throw new InvalidDataException("Battle data package content hash mismatch.");
+        var repository = new BattleDataRepository(package.Tables.Restore());
+        if (repository.DataVersion != package.DataVersion)
+            throw new InvalidDataException("Battle data package content hash mismatch after reconstruction.");
+        return repository;
+    }
+    public BattleDataRepository(TriggerBattleContent content,
+        TriggerEventCollection? scripts = null, DialogueLanguagePackage? language = null,
+        RuntimeObjectUnionTable? objects = null, IReadOnlyList<ClassicBattleEnemy>? enemyTemplates = null,
+        IReadOnlyList<int>? battlefieldMagicEffects = null, IReadOnlyList<int>? storeZeroItems = null)
+        : this(new BattleFixedData(content, scripts, language, objects, enemyTemplates, battlefieldMagicEffects, storeZeroItems)) { }
+
+    private BattleDataRepository(BattleFixedData data)
+    {
+        this.data = data;
+        DataVersion = "sha256:" + BattleSetupJson.Hash(data.Capture());
+    }
+    internal BattleFixedData Resolve(string version) => StringComparer.Ordinal.Equals(version, DataVersion) ? data
+        : throw new InvalidDataException($"Unknown battle data version '{version}'.");
+}
+
+internal sealed class BattleFixedData
+{
+    internal TriggerBattleContent Content { get; }
+    internal TriggerEventCollection? Scripts { get; }
+    internal DialogueLanguagePackage? Language { get; }
+    internal RuntimeObjectUnionTable? Objects { get; }
+    internal BattleEnemyTemplateTable EnemyTemplates { get; }
+    internal IReadOnlyList<int>? BattlefieldMagicEffects { get; }
+    internal IReadOnlyList<int>? StoreZeroItems { get; }
+    internal BattleFixedTables Capture() => BattleFixedTables.Capture(this);
+    internal BattleFixedData(TriggerBattleContent content, TriggerEventCollection? scripts,
+        DialogueLanguagePackage? language, RuntimeObjectUnionTable? objects,
+        IReadOnlyList<ClassicBattleEnemy>? enemyTemplates, IReadOnlyList<int>? battlefieldMagicEffects,
+        IReadOnlyList<int>? storeZeroItems = null)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        Content = new(content.InitialRoles.Values.ToArray(), content.Players.Select(player => player with
+            { Magics = Array.AsReadOnly(player.Magics.ToArray()),
+                ElementalResistance = Array.AsReadOnly(player.ElementalResistance.ToArray()) }).ToArray(),
+            content.GrowthByRole, content.EnemyTeams.ToDictionary(pair => pair.Key,
+                pair => (IReadOnlyList<ClassicBattleEnemy>)Array.AsReadOnly(pair.Value.Select(enemy => enemy with
+                    { ElementalResistance = Array.AsReadOnly(enemy.ElementalResistance.ToArray()) }).ToArray())),
+            content.RoleEquipment, content.EquipmentObjects.Values.ToArray(),
+            content.PanelDeclaredRoles.ToArray(), content.InitialInventory, content.EquipMenu, content.UseMenu,
+            content.MagicMenu, content.ShopObjects.Values.ToArray(),
+            content.Stores.Values.Select(store => store with { Items = Array.AsReadOnly(store.Items.ToArray()) }).ToArray(), content.InitialCash,
+            content.CreateMagicTable().CaptureRecords(), content.IsFullRoster);
+        Scripts = scripts;
+        Language = language;
+        Objects = objects is null ? null : new(objects.Records);
+        EnemyTemplates = new(enemyTemplates?.Select(e => e with
+        {
+            Statuses = Array.AsReadOnly(e.Statuses.ToArray()), Poisons = Array.AsReadOnly(e.Poisons.ToArray()),
+            ElementalResistance = Array.AsReadOnly(e.ElementalResistance.ToArray())
+        }));
+        BattlefieldMagicEffects = battlefieldMagicEffects is null ? null : Array.AsReadOnly(battlefieldMagicEffects.ToArray());
+        StoreZeroItems = storeZeroItems is null ? null : Array.AsReadOnly(storeZeroItems.ToArray());
+    }
+}

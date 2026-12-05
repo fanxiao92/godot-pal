@@ -1,9 +1,9 @@
 ---
-name: verify
-description: "Tiered verification and evidence capture for godot-pal via ./pal.ps1 (T0/T1/T3, serial Godot execution, fail-stop without auto-retry, copyright-safe PR evidence)."
+name: change-verify
+description: "Per-change tiered verification and evidence capture for godot-pal via ./pal.ps1 (T0/T1/T3, serial Godot execution, fail-stop without auto-retry, copyright-safe PR evidence)."
 ---
 
-# Verify — 分级验证与取证
+# Change Verify — 单次改动的分级验证与取证
 
 本技能是 `godot-pal` 变更验证与取证的标准执行流程，权威规则见 [docs/testing/verification-matrix.md](../../../docs/testing/verification-matrix.md) 与 [docs/agents/test-diagnostics.md](../../../docs/agents/test-diagnostics.md)。
 

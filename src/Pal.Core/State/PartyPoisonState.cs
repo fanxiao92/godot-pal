@@ -15,6 +15,12 @@ public sealed class PartyPoisonState
     /// <summary>Read-only live membership order; reset never replaces this view.</summary>
     public IReadOnlyList<int> PartyRoleIds { get; }
 
+    /// <summary>Copies the current definition words, including levels supplied by previous poison writes.</summary>
+    public IReadOnlyDictionary<int, int> CaptureLevels(IReadOnlyDictionary<int, int>? fixedLevels = null) =>
+        new System.Collections.ObjectModel.ReadOnlyDictionary<int, int>(levels
+            .Where(pair => fixedLevels is null || !fixedLevels.TryGetValue(pair.Key, out int value) || value != pair.Value)
+            .ToDictionary(pair => pair.Key, pair => pair.Value));
+
     public PartyPoisonState(IReadOnlyList<int> partyRoleIds,
         IReadOnlyList<IReadOnlyList<PoisonSlot>> initialPoisons, IReadOnlyDictionary<int, int> poisonLevels)
     {

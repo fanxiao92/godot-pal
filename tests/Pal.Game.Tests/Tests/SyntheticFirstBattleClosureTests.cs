@@ -54,9 +54,9 @@ public class SyntheticFirstBattleClosureTests
             System.IO.File.Copy(GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/" + file),
                 ProjectSettings.GlobalizePath(statics.ResourceRoot + "/Palettes/" + file));
         using var fixture = new SyntheticFirstBattleFixture(statics, statics.ResourceRoot, staticProfile, lost: false);
-        var frozenProfile = ResourceLoader.Load<Pal.Game.Resources.PalFirstMandatoryBattleProfile>(fixture.ProfileUri)!;
-        var frozenContent = ResourceLoader.Load<Pal.Game.Resources.PalBattleContent>(frozenProfile.BattleContentUri)!;
-        var frozenVisual = ResourceLoader.Load<Pal.Game.Resources.PalBattleVisualProfile>(frozenProfile.VisualUri)!;
+        var frozenProfile = ResourceLoader.Load<Pal.Game.Resources.PalFirstMandatoryBattleProfile>(fixture.ProfileUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        var frozenContent = ResourceLoader.Load<Pal.Game.Resources.PalBattleContent>(frozenProfile.BattleContentUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        var frozenVisual = ResourceLoader.Load<Pal.Game.Resources.PalBattleVisualProfile>(frozenProfile.VisualUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         // String-URI manifests supplement the typed graph (notably modern event JSON).
         // Never walk author temp directories or generated .godot caches.
         var inputUris = Pal.Game.Resources.NativeContentDependencies.ContentDependencies(new[] {
@@ -85,7 +85,7 @@ public class SyntheticFirstBattleClosureTests
         }
         var main = new Main();
         main.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri));
-        Pal.Game.Battle.GodotBattleRandom? productionRandom = null;
+        Pal.Core.Battle.OriginalBattleRandom? productionRandom = null;
         Pal.Game.Dialogue.PalTriggerDialogue? ownedDialogue = null;
         Pal.Core.Events.DynamicEventWorld? observedWorld = null;
         Pal.Core.State.RoleLiveState? observedOwner = null;
@@ -241,13 +241,13 @@ public class SyntheticFirstBattleClosureTests
                     productionRandom = main.FirstBattleRandom;
                     ownedDialogue = main.Dialogue;
                     AssertCurrentPreview(main);
-                    // The real factory has already transferred this native lifetime. A caller's
+                    // The real factory has already transferred this random-stream lifetime. A caller's
                     // exceptional unwind is not production StartCall/factory-construction coverage.
                     var productionUnchanged = CaptureStableBusinessState();
                     var randomState = productionRandom!.CurrentState;
                     var entry = session.Entries.First();
                     var lease = main.Dialogue!.PreviewSessionFactory!();
-                    var fork = (Pal.Game.Battle.GodotBattleRandom)lease.Lifetime;
+                    var fork = (Pal.Core.Battle.OriginalBattleRandom)lease.Lifetime;
                     const string missingEntry = "U17-missing-preview-entry";
                     bool rejected = false;
                     try
@@ -629,7 +629,7 @@ public class SyntheticFirstBattleClosureTests
         fresh.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri));
         bool freshInitial = false, activeCaptured = false, exitObserved = false;
         Exception? lifetimeError = null;
-        Pal.Game.Battle.GodotBattleRandom? freshRandom = null;
+        Pal.Core.Battle.OriginalBattleRandom? freshRandom = null;
         Pal.Game.Dialogue.PalTriggerDialogue? freshAdapter = null;
         Pal.Game.Dialogue.PalDialogueDisplay? freshDisplay = null;
         Pal.Game.Battle.PalStoryBattleView? overlay = null;
@@ -733,7 +733,7 @@ public class SyntheticFirstBattleClosureTests
             try
             {
                 if (!freshRandom!.IsDisposed)
-                    throw new InvalidOperationException("First-battle active exit must dispose its owned native RNG.");
+                    throw new InvalidOperationException("First-battle active exit must dispose its owned RNG.");
                 AssertThat(fresh.FirstBattleRandom).IsNull();
                 AssertThat(freshAdapter!.PreviewSessionFactory).IsNull();
                 AssertThat(freshAdapter.FirstBattleWorld).IsNull();
@@ -838,7 +838,6 @@ public class SyntheticFirstBattleClosureTests
     [TestCase(Timeout = 280000)]
     public async Task Synthetic_closure_Lost_ends_in_the_real_reload_todo_terminal()
     {
-        AssertNativeRandomFork();
         using var battleFixture = new NativeBattleProfileFixture();
         var statics = battleFixture.Static;
         // The bound branch re-tints every scene frame when the display palette changes
@@ -869,16 +868,15 @@ public class SyntheticFirstBattleClosureTests
             System.IO.File.Copy(GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/" + file),
                 ProjectSettings.GlobalizePath(statics.ResourceRoot + "/Palettes/" + file));
         using var fixture = new SyntheticFirstBattleFixture(statics, statics.ResourceRoot, staticProfile, lost: true);
-        // Captured before any input in U6's real Main completion; this selects a Lost
-        // scenario, not the unknown seed/cause of U4's original deadline failure.
+        // The configured replay seed folds into the original generator's 32-bit seed.
         const ulong replayInitialSeed = 16843242877940428531UL;
-        const ulong replayInitialState = 1605564118000691017UL;
+        const uint replayInitialState = 3000526774u;
         var selection = GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri);
         var main = new Main();
         Pal.Core.Events.DynamicEventWorld? observedWorld = null;
         Pal.Core.State.RoleLiveState? observedOwner = null;
         Pal.Core.Events.TriggerScriptSession? observedSession = null;
-        Pal.Game.Battle.GodotBattleRandom? observedRandom = null;
+        Pal.Core.Battle.OriginalBattleRandom? observedRandom = null;
         Pal.Core.Battle.ClassicBattleLifecycleSession? firstLifecycle = null;
         Pal.Core.Battle.ClassicBattleLifecycleSession.CompletionReceipt? firstCompletion = null;
         Guid firstCall = Guid.Empty;
@@ -907,7 +905,7 @@ public class SyntheticFirstBattleClosureTests
                     observedStartup = true;
                     AssertThat(inputSent).IsFalse();
                     AssertThat(session.Phase).IsEqual(Pal.Core.Events.TriggerScriptPhase.Ready);
-                    AssertThat(random.CurrentState).IsEqual((replayInitialSeed, replayInitialState));
+                    AssertThat(random.CurrentState).IsEqual(replayInitialState);
                     observedWorld = world; observedOwner = owner;
                     observedSession = session; observedRandom = random;
                 }
@@ -916,7 +914,6 @@ public class SyntheticFirstBattleClosureTests
                 AssertThat(ReferenceEquals(session, observedSession)).IsTrue();
                 AssertThat(ReferenceEquals(random, observedRandom)).IsTrue();
                 AssertThat(random.IsDisposed).IsFalse();
-                AssertThat(random.CurrentState.Seed).IsEqual(replayInitialSeed);
                 foreach (int roleId in new[] { 0, 1 })
                     AssertThat(ReferenceEquals(session.BattleRoles![roleId], owner.Roles[roleId])).IsTrue();
                 if (firstLifecycle is null && main.StoryBattle is { } lifecycle)
@@ -1011,7 +1008,7 @@ public class SyntheticFirstBattleClosureTests
             obj.State, obj.VanishTime, obj.TriggerEntry, obj.AutoEntry, obj.AutoIdleCount)).ToArray();
         var roles = world.RoleLiveState!.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
         var lease = main.Dialogue.PreviewSessionFactory!();
-        var fork = (Pal.Game.Battle.GodotBattleRandom)lease.Lifetime;
+        var fork = (Pal.Core.Battle.OriginalBattleRandom)lease.Lifetime;
         using (lease.Lifetime)
         {
             var preview = lease.Session;
@@ -1055,39 +1052,6 @@ public class SyntheticFirstBattleClosureTests
         AssertThat(world.Objects.Select(obj => (obj.Id, obj.X, obj.Y, obj.Direction, obj.CurrentFrame,
             obj.State, obj.VanishTime, obj.TriggerEntry, obj.AutoEntry, obj.AutoIdleCount)).SequenceEqual(objects)).IsTrue();
         foreach (var pair in roles) AssertThat(ReferenceEquals(pair.Value, world.RoleLiveState.Roles[pair.Key])).IsTrue();
-    }
-
-    private static void AssertNativeRandomFork()
-    {
-        const ulong seed = 928451;
-        var native = new RandomNumberGenerator { Seed = seed };
-        using var source = new Pal.Game.Battle.GodotBattleRandom(seed);
-        for (int i = 0; i < 7; i++)
-        {
-            AssertThat(source.NextInclusive(-20, 300)).IsEqual(native.RandiRange(-20, 300));
-            AssertThat(source.NextInclusive(-1f, 2f)).IsEqual(native.RandfRange(-1f, 2f));
-        }
-        var state = source.CurrentState;
-        var first = source.Fork();
-        using var second = source.Fork();
-        try
-        {
-            var expected = new RandomNumberGenerator { Seed = native.Seed, State = native.State };
-            for (int i = 0; i < 12; i++)
-            {
-                AssertThat(first.NextInclusive(-100, 100)).IsEqual(expected.RandiRange(-100, 100));
-                AssertThat(first.NextInclusive(-3f, 7f)).IsEqual(expected.RandfRange(-3f, 7f));
-            }
-            AssertThat(source.CurrentState).IsEqual(state);
-            AssertThat(second.CurrentState).IsEqual(state);
-        }
-        finally { first.Dispose(); }
-        AssertThat(first.IsDisposed).IsTrue();
-        AssertThat(second.IsDisposed).IsFalse();
-        int next = native.RandiRange(-100, 100);
-        AssertThat(second.NextInclusive(-100, 100)).IsEqual(next);
-        AssertThat(source.CurrentState).IsEqual(state);
-        AssertThat(source.NextInclusive(-100, 100)).IsEqual(next);
     }
 
     private static string PathCombine(string a, string b) => System.IO.Path.Combine(a, b).Replace(System.IO.Path.DirectorySeparatorChar, '/');

@@ -687,9 +687,17 @@ public class StoryRoundtripSceneTests
                     await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
                     await host.ConfirmMemberTarget(battle);
                 }
-                await host.Wait(() => old.StoryBattleMode is StoryBattlePresentation.Feedback or StoryBattlePresentation.Settlement
+                await host.Wait(() => old.StoryBattleMode is StoryBattlePresentation.AttackMenu
+                    or StoryBattlePresentation.Feedback or StoryBattlePresentation.Settlement
                     || script.PendingBattle is null);
                 if (script.PendingBattle is null || old.StoryBattleMode == StoryBattlePresentation.Settlement) break;
+                // A completed round may already be selecting again at the observed update.
+                // Feed that legal menu boundary instead of waiting for feedback without input.
+                if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
+                {
+                    AssertThat(battle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Selecting);
+                    continue;
+                }
                 await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback
                     || script.PendingBattle is null);
             }
@@ -1288,9 +1296,9 @@ public class StoryRoundtripSceneTests
             AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
             AssertThat(script.CallId).IsEqual(call);
             // Distinct presented actions only; dead-enemy queue entries passed without
-            // re-presenting the previous action. Seed-1 dice: member 1 acts first (33..38 on slot 1,
-            // survives), member 0's 43+ hit kills slot 0, slot 1's enemy answers, and member 1
-            // finishes slot 1 in round 2 (slot 0's dead enemy passed without any presentation).
+            // re-presenting the previous action. LCG seed-1 dice: member 1 acts first (33..38 on slot 1,
+            // survives), member 0's 43+ hit kills slot 0, slot 1's enemy answers, and member 0
+            // finishes slot 1 for exactly 45 in round 2 (the dead slot never re-presents).
             AssertThat(host.Actions.Count).IsEqual(4);
             AssertThat(host.Actions.Select(a => a.Attacker).SequenceEqual(new[]
                 { ClassicBattleSide.Player, ClassicBattleSide.Player, ClassicBattleSide.Enemy, ClassicBattleSide.Player })).IsTrue();
@@ -1322,8 +1330,8 @@ public class StoryRoundtripSceneTests
                 && host.Actions[1].TargetIndex == 0 && host.Actions[1].Damage > 42).IsTrue();
             AssertThat(host.Actions[2].Attacker == ClassicBattleSide.Enemy && host.Actions[2].ActorIndex == 1
                 && host.Actions[2].TargetIndex is 0 or 1).IsTrue();
-            AssertThat(host.Actions[3].Attacker == ClassicBattleSide.Player && host.Actions[3].ActorIndex == 1
-                && host.Actions[3].TargetIndex == 1 && host.Actions[3].Damage is >= 33 and <= 38).IsTrue();
+            AssertThat(host.Actions[3].Attacker == ClassicBattleSide.Player && host.Actions[3].ActorIndex == 0
+                && host.Actions[3].TargetIndex == 1 && host.Actions[3].Damage == 45).IsTrue();
             // Members only lost HP to that one enemy action (0 or 20..24).
             int[] startHp = [97, 92];
             for (int i = 0; i < 2; i++)
@@ -2351,9 +2359,9 @@ public class StoryRoundtripSceneTests
     private static readonly System.Collections.Generic.HashSet<string> DyingHookFirstDisplaysEn =
         new(["I CAN FIGHT", "LET ME GO", "I LOST", "THANKS"]);
     private static readonly System.Collections.Generic.HashSet<string> FriendDeathHookFirstDisplays =
-        new(["兄弟", "我会胜", "悲为力", "回家"]);
+        new(["兄弟", "我会胜", "别倒", "回家"]);
     private static readonly System.Collections.Generic.HashSet<string> FriendDeathHookFirstDisplaysEn =
-        new(["BROTHER", "I WILL WIN", "GRIEF TO POWER", "HOME"]);
+        new(["BROTHER", "I WILL WIN", "DON'T FALL", "HOME"]);
 
     // Menus, action feedback and (once connected) the paused role-hook dialogue are all driven
     // from the real Main callback; no direct session advancing.
@@ -2427,7 +2435,7 @@ public class StoryRoundtripSceneTests
         // script dialogue over the real battle and the queue resumes from its saved position.
         using var fixture = new AuthoredStoryFixture("Midbattle");
         var selection = GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
-            "--battle-visual-profile", fixture.VisualUri, "--story-language", language, "--battle-seed", "1");
+            "--battle-visual-profile", fixture.VisualUri, "--story-language", language, "--battle-seed", "2");
         bool zh = language == "zh-Hans";
         var firstDisplays = zh ? DyingHookFirstDisplays : DyingHookFirstDisplaysEn;
         Main old;
@@ -2614,7 +2622,8 @@ public class StoryRoundtripSceneTests
                     AssertThat(battle.Current.Combat.Players[1].Hp).IsEqual(0); // the covered member died
                     GD.Print($"PAL_FRIEND_DEATH:before hp={hpBeforeHook} mp={mpBeforeHook} atk={attackBeforeHook}");
                 }
-                if (friendDeathSeen && script.PendingBattleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath }
+                if (friendDeathSeen && friendFirstText is null
+                    && script.PendingBattleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath }
                     && script.PendingDisplay is { } friendDisplay)
                 {
                     // The paused battle shows the coverer's script over the visible battle.
@@ -2631,8 +2640,7 @@ public class StoryRoundtripSceneTests
             old.UpdateCompleted -= CaptureFriendDeath;
             AssertThat(friendDeathSeen).IsTrue();
             var healed = battle.Current.Roles[0];
-            // The hook's changeHp +9999 healed the coverer full (capped at maxHp 150) before the
-            // Won half recovery, and the boost panel exposed the applied boost registers.
+            // The boost panel exposed the hook's applied boost registers before Won recovery.
             AssertThat(observedBoosts.Count > 0).IsTrue();
             // Midbattle declares attack=40, magicPower=20, dexterity=100 and fleeRate=10.
             // script.c 0x0030 scales each base word; the visible panel sums all five registers.
@@ -2641,7 +2649,7 @@ public class StoryRoundtripSceneTests
             {
                 "兄弟" => 2,    // L0044: 40 * 5 / 100
                 "我会胜" => 2,  // L0051: 20 * 10 / 100
-                "悲为力" => 15, // L0057-L0058: 40 * 25 / 100 + 20 * 25 / 100
+                "别倒" => 15,   // message20 opens L0053's block; L0057-L0058: 40 * 25 / 100 + 20 * 25 / 100
                 "回家" => 99,   // L0062-L0063: 100 * 90 / 100 + 10 * 90 / 100
                 _ => throw new InvalidOperationException($"Unexpected friend-death dialogue block: {friendFirstText}.")
             };
@@ -2658,7 +2666,8 @@ public class StoryRoundtripSceneTests
             AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
             // The hook's per-block effects are visible in the settled roles: the 兄弟 block healed
             // the coverer full before the Won half recovery, the 我会胜 block restored the mana, and
-            // 悲为力/回家 leave both to the half recovery (hp 149+0/2, mp 20+(50-20)/2=35).
+            // 别倒/回家 leave both to the half recovery. Combat retains the battle-end HP after
+            // later enemy strikes; the settled roles include the Won recovery (mp 20+(50-20)/2=35).
             GD.Print($"PAL_FRIEND_DEATH_AFTER:block={friendFirstText};hp={healed.Hp};mp={healed.Mp}");
             if (friendFirstText == "兄弟")
             {
@@ -2672,7 +2681,9 @@ public class StoryRoundtripSceneTests
             }
             else
             {
-                AssertThat(healed.Hp).IsEqual(hpBeforeHook + (150 - hpBeforeHook) / 2);
+                int hpBeforeRecovery = battle.Current.Combat.Players[0].Hp;
+                AssertThat(hpBeforeRecovery).IsEqual(148); // two later strikes each dealt 1 after the hook's HP150
+                AssertThat(healed.Hp).IsEqual(hpBeforeRecovery + (150 - hpBeforeRecovery) / 2);
                 AssertThat(healed.Mp).IsEqual(mpBeforeHook + (50 - mpBeforeHook) / 2);
             }
             AssertThat(script.PendingDisplay!.Content.Parts[0].Text!).IsEqual("胜");
@@ -2691,7 +2702,8 @@ public class StoryRoundtripSceneTests
         // The three retail random bands select different dialogue blocks; two fixed seeds must
         // produce at least two distinct first-display paths for the first hook in each battle.
         var firstTexts = new System.Collections.Generic.List<string>();
-        foreach (uint seed in new[] { 1u, 7u })
+        // LCG seeds 1/2 select message5/message12; the old PCG pair 1/7 shares message5 now.
+        foreach (uint seed in new[] { 1u, 2u })
         {
             using var fixture = new AuthoredStoryFixture("Midbattle");
             var selection = GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
@@ -2769,21 +2781,6 @@ public class StoryRoundtripSceneTests
             try { GameSceneConfiguration.FromArguments(valid.Concat(extra).ToArray()); }
             catch (System.IO.InvalidDataException) { rejected = true; }
             AssertThat(rejected).IsTrue();
-        }
-    }
-
-    [TestCase]
-    public void InclusiveGodotRandomDegenerateRangesDoNotConsumeEntropy()
-    {
-        using var subject = new GodotBattleRandom(91); using var control = new GodotBattleRandom(91);
-        AssertThat(subject.NextInclusive(2, 2)).IsEqual(2);
-        AssertThat(subject.NextInclusive(3, -1)).IsEqual(3);
-        AssertThat(subject.NextInclusive(2f, 2f)).IsEqual(2f);
-        AssertThat(subject.NextInclusive(3f, -1f)).IsEqual(3f);
-        for (int i = 0; i < 12; i++)
-        {
-            AssertThat(subject.NextInclusive(-5, 8)).IsEqual(control.NextInclusive(-5, 8));
-            AssertThat(subject.NextInclusive(.9f, 1.1f)).IsEqual(control.NextInclusive(.9f, 1.1f));
         }
     }
 

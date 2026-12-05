@@ -22,6 +22,135 @@ namespace Pal.Game.Tests;
 [TestCategory("MultiScene")]
 public class WorldBattleCommandsTests
 {
+#if DEBUG
+    [TestCase(Timeout = 20000)]
+    public void Battle_export_configuration_rejects_unsafe_path_components_before_any_file_output()
+    {
+        foreach (string invalid in new[] { ".artifacts/C:/outside", ".artifacts/C:relative", ".artifacts/file:stream",
+            ".artifacts/CON", ".artifacts/con.txt", ".artifacts/NUL", ".artifacts/COM1", ".artifacts/LPT9.log",
+            ".artifacts/end.", ".artifacts/end ", ".artifacts/a?b", ".artifacts/a*b", ".artifacts/a\"b",
+            ".artifacts/a<b", ".artifacts/a>b", ".artifacts/a|b", ".artifacts/a\u0001b", ".artifacts/../outside",
+            ".artifacts//outside", "C:/.artifacts/outside", "/.artifacts/outside", "\\server\\.artifacts\\outside" })
+        {
+            bool rejected = false;
+            try
+            {
+                GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
+                    "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", invalid);
+            }
+            catch (InvalidDataException) { rejected = true; }
+            AssertThat(rejected).OverrideFailureMessage(
+                "Battle export must reject unsafe path before file output: " + invalid).IsTrue();
+        }
+        var valid = GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
+            "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", ".artifacts/422-424/safe_export.1");
+        AssertThat(valid.BattleExportDirectory).IsEqual(".artifacts/422-424/safe_export.1");
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Native_battle_exports_complete_setup_before_play_and_reopens_through_the_same_offline_entry()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"addItem","itemId":101,"count":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands);
+        string artifacts = ".artifacts/422-424/game-export/" + Guid.NewGuid().ToString("N");
+        string saves = "user://battle-setup-export-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments("--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1", "--save-directory", saves,
+            "--battle-export-directory", artifacts);
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        bool sampled = false;
+        BattleSetupExportReceipt? receipt = null;
+        BattleSetup? captured = null;
+        void SampleOpening()
+        {
+            if (sampled || !host.Main.WorldBattleActive) return;
+            sampled = true;
+            receipt = host.Main.LastBattleSetupExport;
+            captured = host.Main.LastBattleSetup;
+        }
+        int previousMaxFps = Engine.MaxFps;
+        host.Main.UpdateCompleted += SampleOpening;
+        try
+        {
+            // Bound this fixture's render scheduling without changing the business clock.
+            Engine.MaxFps = 60;
+            AssertThat(Engine.MaxFps).IsEqual(60);
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => sampled);
+            AssertThat(receipt is not null && captured is not null).OverrideFailureMessage(
+                "The first battle update must expose its complete setup and separate fixed-data export.").IsTrue();
+            string repository = FindRepositoryForExportTest();
+            string setupJson = File.ReadAllText(Path.Combine(repository, receipt!.SetupPath));
+            string fixedJson = File.ReadAllText(Path.Combine(repository, receipt.FixedDataPath));
+            var parsed = BattleSetupJson.Deserialize(setupJson);
+            AssertThat(BattleSetupJson.Serialize(parsed)).IsEqual(BattleSetupJson.Serialize(captured!));
+            AssertThat(parsed.RandomState).IsEqual(1015568748u);
+            AssertThat(parsed.State.Roles.Count).IsEqual(6);
+            AssertThat(parsed.State.Equipment.Registers.Count).IsEqual(42);
+            AssertThat(parsed.State.Poisons[0].Slots.Count).IsEqual(16);
+            AssertThat(parsed.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(2);
+            AssertThat(parsed.Configuration.EnemyTeamId).IsEqual(1);
+            AssertThat(parsed.Configuration.IsBoss).IsTrue();
+            AssertThat(parsed.Configuration.NextAddress).IsEqual(3);
+            AssertThat(setupJson.Contains("initialRoles", StringComparison.Ordinal)).IsFalse();
+            AssertThat(Path.IsPathRooted(receipt.SetupPath)).IsFalse();
+            AssertThat(receipt.SetupPath.StartsWith(artifacts + "/", StringComparison.Ordinal)).IsTrue();
+            var offline = BattleSession.FromJson(setupJson, fixedJson);
+            AssertThat(offline.Current.Players[0].Hp).IsEqual(host.Main.WorldBattle!.Current.Combat.Players[0].Hp);
+            AssertThat(offline.Current.Players[0].Mp).IsEqual(50);
+            AssertThat(offline.Current.Enemies[0].Hp).IsEqual(250);
+            offline.SelectAutoBattle();
+            for (int action = 0; action < 100 && offline.Result is null; action++)
+            {
+                if (offline.PendingPause is { } pause) offline.Acknowledge(pause.Sequence);
+                else AssertThat(offline.Advance()).IsTrue();
+            }
+            AssertThat(offline.Result is not null).IsTrue();
+            AssertThat(offline.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            int automaticUpdates = host.Updates;
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            AssertThat(host.Updates - automaticUpdates).IsLessEqual(240);
+            AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(offline.Result.Outcome);
+            AssertThat(offline.Result.State.Script.AutoBattle).IsEqual(host.Main.Dynamic!.World.AutoBattle);
+            foreach (var role in offline.Result.State.Roles)
+            {
+                AssertThat(host.Main.RoleLiveState!.Roles[role.RoleId].Hp).IsEqual(role.Hp);
+                AssertThat(host.Main.RoleLiveState.Roles[role.RoleId].Mp).IsEqual(role.Mp);
+            }
+            AssertThat(BattleSetupJson.Serialize(captured!)).IsEqual(setupJson);
+            AssertThat(File.ReadAllText(Path.Combine(repository, receipt.SetupPath))).IsEqual(setupJson);
+        }
+        finally
+        {
+            Engine.MaxFps = previousMaxFps;
+            host.Main.UpdateCompleted -= SampleOpening;
+            CleanupNamespace(saves);
+            AssertThat(Engine.MaxFps).IsEqual(previousMaxFps);
+        }
+    }
+
+    private static string FindRepositoryForExportTest()
+    {
+        for (var directory = new DirectoryInfo(ProjectSettings.GlobalizePath("res://")); directory is not null; directory = directory.Parent)
+            if (File.Exists(Path.Combine(directory.FullName, "pal.ps1"))) return directory.FullName;
+        throw new InvalidOperationException("The test repository root was not found.");
+    }
+#endif
+
     [TestCase(Timeout = 60000)]
     public async Task World_battle_magic_item_and_auto_battle_commands_consume_resources_execute_and_settle()
     {
@@ -207,6 +336,101 @@ public class WorldBattleCommandsTests
         }
     }
 
+    private const string CatalogRouteCommands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"addItem","itemId":101,"count":2,"next":"L0002","source":{"index":1,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+    [TestCase(Timeout = 60000)]
+    public async Task Catalog_choices_drive_affordable_magic_dual_item_throw_and_cooperative_real_menu_routes()
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true);
+        string saves = "user://catalog-routes-" + Guid.NewGuid().ToString("N");
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
+            "--battle-seed", "1", "--save-directory", saves));
+        int maxFps = Engine.MaxFps;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            host.Tap(Key.M);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+            AssertThat(host.Main.WorldBattleMagicChoices.SequenceEqual(new[] { 201 })).OverrideFailureMessage(
+                "Real magic menu must list only the affordable catalog spell, excluding learned spell202 with cost51 and MP50.").IsTrue();
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            host.Tap(Key.I);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AllyTargetMenu);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            host.Tap(Key.T);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
+            AssertThat(host.Main.WorldBattleItemChoices.SequenceEqual(new[] { 101 })).IsTrue();
+            AssertThat(host.Main.WorldBattleView!.CommandMenuLabel!.StartsWith("THR:", StringComparison.Ordinal)).IsTrue();
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 1, maxFrames: 600);
+            AssertThat(host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101)).IsEqual(1);
+            AssertThat(host.Main.WorldBattle!.Current.Combat.Players[0].Mp).IsEqual(50);
+            host.Tap(Key.C);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 2, maxFrames: 600);
+            AssertThat(host.Main.WorldBattle!.Current.Combat.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
+            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Mp).IsEqual(50);
+            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Hp).IsLessEqual(85);
+            host.AssertHealthy();
+        }
+        finally { Engine.MaxFps = maxFps; CleanupNamespace(saves); }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Existing_item_menu_keeps_throw_only_items_and_submits_their_catalog_enemy_target()
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true, throwOnly: true);
+        string saves = "user://catalog-throw-only-" + Guid.NewGuid().ToString("N");
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
+            "--battle-seed", "1", "--save-directory", saves));
+        int maxFps = Engine.MaxFps;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            int before = host.Updates;
+            host.Tap(Key.I);
+            await host.Wait(() => host.Updates > before);
+            AssertThat(host.Main.WorldBattleItemChoices.SequenceEqual(new[] { 101 })).OverrideFailureMessage(
+                "Existing I menu must retain the throw-only catalog item without requiring the new T shortcut.").IsTrue();
+            AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.ItemMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 1, maxFrames: 600);
+            AssertThat(host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101)).IsEqual(1);
+            AssertThat(host.Main.WorldBattle!.Current.Combat.Players[0].Mp).IsEqual(50);
+            host.AssertHealthy();
+        }
+        finally { Engine.MaxFps = maxFps; CleanupNamespace(saves); }
+    }
+
     private static void CleanupNamespace(string saveRoot)
     {
         string path = ProjectSettings.GlobalizePath(saveRoot);
@@ -224,7 +448,9 @@ public class WorldBattleCommandsTests
             int obj1Trigger,
             string commandsJson,
             int[]? partyRoleIds = null,
-            int[]? enemyTeamIds = null)
+            int[]? enemyTeamIds = null,
+            bool catalogRoutes = false,
+            bool throwOnly = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -281,6 +507,7 @@ public class WorldBattleCommandsTests
             {
                 int[] learned = new int[32];
                 learned[0] = 201; // Offensive fire spell
+                if (catalogRoutes) learned[1] = 202;
                 baseline.Roles.Add(new PalWorldRoleBaseline
                 {
                     RoleId = r, SpriteNum = r + 1, Level = 1,
@@ -288,6 +515,7 @@ public class WorldBattleCommandsTests
                     Equipment = new int[6],
                     AttackStrength = 100, MagicStrength = 60, Defense = 50, Dexterity = 80, FleeRate = 99,
                     WalkFrames = 3, Magic = learned,
+                    CooperativeMagic = catalogRoutes ? 201 : 0,
                 });
             }
 
@@ -319,6 +547,7 @@ public class WorldBattleCommandsTests
             {
                 int[] learned = new int[32];
                 learned[0] = 201;
+                if (catalogRoutes) learned[1] = 202;
                 campaign.Roles.Add(new PalCampaignRole
                 {
                     RoleId = r, BattleSprite = r, SpriteNum = r + 1, NameWord = 36 + r, Level = 1,
@@ -327,6 +556,7 @@ public class WorldBattleCommandsTests
                     PoisonResistance = 10,
                     AttackStrength = 100, MagicStrength = 60, Defense = 50, Dexterity = 80, FleeRate = 99,
                     WalkFrames = 3,
+                    CooperativeMagic = catalogRoutes ? 201 : 0,
                 });
             }
             campaign.Enemies.Add(new PalCampaignEnemy
@@ -346,6 +576,12 @@ public class WorldBattleCommandsTests
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 50, 5, 0, 0, 0, 9] });
             // Magic 201: magicNumber = 10, usableInBattle | usableToEnemy (flags = (1<<1)|(1<<3) = 10)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "magic", RawWords = [10, 0, 0, 0, 0, 0, 10] });
+            if (catalogRoutes)
+            {
+                campaign.Objects.Single(o => o.ObjectId == 101).RawWords = [0, 50, 5, 0, 0, 0, throwOnly ? 12 : 13];
+                campaign.Magics.Add(new PalCampaignMagic { MagicId = 11, BaseDamage = 60, CostMp = 51, Type = 0 });
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 202, View = "magic", RawWords = [11, 0, 0, 0, 0, 0, 10] });
+            }
             campaign.WordsZhHans[36] = "李逍遥";
             campaign.WordsZhHans[37] = "赵灵儿";
             campaign.WordsZhHans[38] = "林月如";

@@ -393,7 +393,7 @@ public class ShopSceneTests
     {
         // The shop label words join the menu word contract: both languages carry them and every
         // rune has a visible glyph, so no run can show mixed or missing shop lettering.
-        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres")!;
+        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat(font).IsNotNull();
         int[] words =
         [
@@ -404,7 +404,7 @@ public class ShopSceneTests
         foreach (string language in new[] { "zh-Hans", "en" })
         {
             var resource = ResourceLoader.Load<Pal.Game.Resources.PalDialogueLanguage>(
-                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres")!;
+                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
             AssertThat(resource).IsNotNull();
             foreach (int word in words)
             {

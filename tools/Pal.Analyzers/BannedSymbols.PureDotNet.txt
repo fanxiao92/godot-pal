@@ -1,4 +1,4 @@
-# Pure .NET & deterministic time boundary for Pal.Core, Pal.Core.UnitTests, and Pal.Extract.UnitTests (#274).
+# Pure .NET & deterministic time boundary for Pal.Core, Pal.BattleSolver and their UnitTests, and Pal.Extract.UnitTests.
 # Preserves MemoryStream, BinaryReader, BinaryWriter, ZLibStream, and InvalidDataException.
 
 N:Godot;Pal.Core 和纯 Unit 测试严禁依赖 Godot 引擎类型；请将引擎适配逻辑移至 src/Pal.Game 或 tests/Pal.Game.Tests。

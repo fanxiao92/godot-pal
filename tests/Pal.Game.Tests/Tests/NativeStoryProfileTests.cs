@@ -277,7 +277,10 @@ public class NativeStoryProfileTests
     public void CoreProjectionIsDeeplyIsolatedAndNativeResourcesBelongToThisLoad()
     {
         using var fixture = new NativeStoryProfileFixture();
-        var cached = ResourceLoader.Load<PalDialogueFont>(fixture.Root + "/Font.tres");
+        // This test deliberately mutates a Reuse-cached font to prove the production load is isolated.
+#pragma warning disable PAL0007 // Cache-isolation negative control; only this cached baseline uses Reuse.
+        var cached = ResourceLoader.Load<PalDialogueFont>(fixture.Root + "/Font.tres", cacheMode: ResourceLoader.CacheMode.Reuse);
+#pragma warning restore PAL0007
         var loaded = NativeStoryProfile.Load(fixture.Uri, "en");
         AssertThat(ReferenceEquals(loaded.Font, cached) || ReferenceEquals(loaded.Font, fixture.Font)).IsFalse();
         cached.Glyphs[1].Width = 16;

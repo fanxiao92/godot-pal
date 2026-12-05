@@ -26,6 +26,8 @@
 - [ADR-0011：外部原生资产瘦身（运行期 RIX/OPL2 实时合成、剥离 Legacy 纹理与压缩 `.res`）](adr/0011-external-asset-size-optimization.md)
 - [ADR-0012：仓外本机参考运行器（Reference Oracle）与 GPLv3 / 版权隔离边界](adr/0012-local-reference-oracle-and-isolation.md)
 - [ADR-0013：分段实机 GPU E2E 可插拔驱动契约与 4 层解耦异常门禁](adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)
+- [ADR-0014：战斗随机数改用原版公式，并随战斗开局数据导出状态](adr/0014-original-lcg-battle-random-and-snapshot-state.md)
+- [ADR-0015：战斗逻辑与表现分离，逻辑只认“战斗开局数据”](adr/0015-battle-consumes-battle-setup-only.md)
 
 领域术语见根目录 [GLOSSARY.md](../GLOSSARY.md)。
 
@@ -49,7 +51,7 @@
 
 M7（agent 适配与验证基建，已交付并合入 `main`）规格与叶票归档见 GitHub Issue [#249](https://github.com/fanxiao92/godot-pal/issues/249)；原生 Harness 整备见 [#270](https://github.com/fanxiao92/godot-pal/issues/270)。
 
-## 有效格式契约与可行性：`design/`（5 篇）
+## 有效格式契约与可行性：`design/`（6 篇）
 
 仅保留仍为当前态真源的格式契约与项目可行性基线（历史切片过程稿与 M6 就绪度核对稿已归档至 [历史文档归档索引](archive/README.md)）：
 
@@ -58,6 +60,7 @@ M7（agent 适配与验证基建，已交付并合入 `main`）规格与叶票�
 - [事件格式契约](design/events-schema.md)
 - [现代战斗数据](design/modern-battle-data.md)
 - [战斗图像 schema](design/battle-image-schema.md)
+- [战斗求解器与战斗开局数据](design/battle-solver.md)
 
 引擎逻辑的只读参考源码导航见 [reference/README.md](../reference/README.md)。
 

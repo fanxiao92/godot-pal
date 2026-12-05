@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
-    [AllowEmptyCollection()][AllowEmptyString()][string[]]$Project = @('core', 'cli-unit')
+    [AllowEmptyCollection()][AllowEmptyString()][string[]]$Project = @('core', 'cli-unit', 'solver')
 )
 $ErrorActionPreference = 'Stop'
 function Fail([string]$Code, [string]$Message) { throw "[boundary:$Code] $Message" }
@@ -27,10 +27,12 @@ function Test-RootFiles([string]$Root) {
 $identities = @{
     core = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'
     'cli-unit' = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'
+    solver = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'
 }
 $production = @{
     core = 'src/Pal.Core/Pal.Core.csproj'
     'cli-unit' = 'tools/Pal.Extract/Pal.Extract.csproj'
+    solver = 'src/Pal.BattleSolver/Pal.BattleSolver.csproj'
 }
 function Test-ProjectShape([string]$Path, [xml]$Xml) {
     $allowedProperties = @('TargetFramework', 'ImplicitUsings', 'Nullable', 'IsPackable', 'IsTestProject', 'OutputType')
@@ -146,6 +148,7 @@ function Test-UnitSources([string]$Path, [xml]$Xml) {
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs')); Link = 'Fixtures/Yj2TestData.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/BattleContextTestFixture.cs')); Link = 'BattleContextTestFixture.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Game.Tests/E2E/BattleTactics.cs')); Link = 'E2E/BattleTactics.cs' }
+            @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/SolverBattleFixture.cs')); Link = 'SolverBattleFixture.cs' }
         )
         if (-not (@($allowedLinks | Where-Object { $_.Path -ieq $linkedPath -and $_.Link -ceq $compile.GetAttribute('Link') }))) {
             Fail 'source-selection' "$Path only permits the explicit pure shared fixture links, not: $include"
@@ -160,11 +163,11 @@ function Test-UnitSources([string]$Path, [xml]$Xml) {
     return ($sources | Sort-Object -Unique).Count
 }
 try {
-    if (-not $Project.Count) { Fail 'selection' 'Select at least one of core, cli-unit' }
+    if (-not $Project.Count) { Fail 'selection' 'Select at least one of core, cli-unit, solver' }
     $seen = @{}
     foreach ($name in $Project) {
         if (-not $name -or -not $identities.ContainsKey($name) -or $seen.ContainsKey($name)) {
-            Fail 'selection' "Unknown, empty or duplicate project selection: '$name'; allowed: core, cli-unit"
+            Fail 'selection' "Unknown, empty or duplicate project selection: '$name'; allowed: core, cli-unit, solver"
         }
         $seen[$name] = $true
     }
@@ -195,14 +198,30 @@ try {
         $approvedProductionReferences = @{
             core = @()
             'cli-unit' = @([IO.Path]::GetFullPath((Join-Path $root 'src/Pal.Core/Pal.Core.csproj')))
+            solver = @([IO.Path]::GetFullPath((Join-Path $root 'src/Pal.Core/Pal.Core.csproj')))
         }
         $approved = @($approvedProductionReferences[$name] | ForEach-Object { [string]$_ })
-        foreach ($reference in @($productionXml.SelectNodes('//ProjectReference') | Where-Object { $_.GetAttribute('OutputItemType') -cne 'Analyzer' })) {
+        $productionRuntimeRefs = @($productionXml.SelectNodes('//ProjectReference') | Where-Object { $_.GetAttribute('OutputItemType') -cne 'Analyzer' })
+        foreach ($reference in $productionRuntimeRefs) {
             $include = $reference.GetAttribute('Include')
             if ($include -match '[$*?;]') { Fail 'project-reference' "$expected has a nonliteral production reference: $include" }
             $resolved = [IO.Path]::GetFullPath((Join-Path (Split-Path $expected -Parent) $include))
             if ($resolved -cnotin $approved) {
                 Fail 'project-reference' "$expected has an unapproved transitive project reference: $include"
+            }
+        }
+        if ($name -eq 'solver') {
+            if ($productionRuntimeRefs.Count -ne 1) { Fail 'project-reference' "$expected must reference Pal.Core exactly once" }
+            foreach ($pure in @(@{ Path = $path; Xml = $xml }, @{ Path = $expected; Xml = $productionXml })) {
+                $symbols = [IO.Path]::GetFullPath((Join-Path $root 'tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt'))
+                $tables = @($pure.Xml.SelectNodes('//AdditionalFiles') | Where-Object {
+                    $include = $_.GetAttribute('Include')
+                    $include -and [IO.Path]::GetFullPath((Join-Path (Split-Path $pure.Path -Parent) $include)) -ieq $symbols
+                })
+                $analyzers = @($pure.Xml.SelectNodes('//PackageReference') | Where-Object { $_.Include -ceq 'Microsoft.CodeAnalysis.BannedApiAnalyzers' })
+                if ($tables.Count -ne 1 -or $analyzers.Count -ne 1) {
+                    Fail 'pure-symbols' "$($pure.Path) requires the PureDotNet symbol table and BannedApiAnalyzers exactly once"
+                }
             }
         }
         $sourceCount = Test-UnitSources $path $xml

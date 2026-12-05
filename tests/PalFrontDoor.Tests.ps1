@@ -72,8 +72,8 @@ try {
     # 1. Help & CLI routing
     $helpRes = Invoke-Pal @('--help')
     Assert-Equal 0 $helpRes.ExitCode 'pal --help should exit 0'
-    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report') 'help output must list all 5 top-level commands'
-    Pass 'help lists all 5 top-level commands'
+    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report' -and $helpRes.StdOut -match 'solve-battle') 'help output must include the public solve-battle command'
+    Pass 'help lists the public commands including solve-battle'
 
     # 2. Unknown command -> exit 1 + run-summary.json with status=error and errorMsg
     $badOut = Join-Path $workDir 'bad-cmd-out'
@@ -110,8 +110,21 @@ try {
 
     $selCore = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('src/Pal.Core/Battle/BattleEngine.cs')
     Assert-Equal 'targeted' $selCore.Mode 'Pal.Core only -> targeted'
-    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Prepare + game:Smoke'
-    Pass 'affected selection: Pal.Core only -> Core/Extract/Prepare + game:Smoke'
+    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Solver/Prepare + game:Smoke'
+    Pass 'affected selection: Pal.Core includes Solver reverse dependencies'
+
+    foreach ($case in @(
+        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'tools/Pal.SolveBattle/Program.cs'; Targets = @('solver-integration') },
+        @{ Path = 'tests/Fixtures/SolverBattleFixture.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs'; Targets = @('solver-unit') },
+        @{ Path = 'tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs'; Targets = @('solver-integration') }
+    )) {
+        $selection = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @($case.Path)
+        Assert-Equal 'targeted' $selection.Mode "$($case.Path) must be targeted"
+        Assert-SetEqual $case.Targets $selection.Targets "$($case.Path) exact consumers"
+    }
+    Pass 'affected selection: Solver library, CLI, tests and shared fixture select their exact consumers'
 
     $selExtract = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/Pal.Extract/Program.cs')
     Assert-Equal 'targeted' $selExtract.Mode 'Pal.Extract -> targeted'
@@ -150,11 +163,14 @@ try {
 
     $selUnknown = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('unmapped/random.txt')
     Assert-Equal 'full' $selUnknown.Mode 'unmatched path must safely fallback to full'
+    $fullTargets = @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:*')
+    Assert-SetEqual $fullTargets $selUnknown.Targets 'safe full fallback declares Solver targets'
     Assert-SetEqual @('unmapped/random.txt') $selUnknown.UnmatchedFiles 'unmatched path must be reported'
     Pass 'affected selection: unknown path safely falls back to full'
 
     $selForceAll = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('docs/README.md') -ForceAll
     Assert-Equal 'full' $selForceAll.Mode '--all must override pure docs to full'
+    Assert-SetEqual $fullTargets $selForceAll.Targets 'explicit full declares Solver targets'
     Pass 'affected selection: --all forces full'
 
     # 5. End-to-end git repo test for `./pal.ps1 test affected` (pure docs no-op + rename/delete)
@@ -510,12 +526,12 @@ try {
 
     # Case 24: scripts/Sync-AgentSkills.ps1 is idempotent in a temp repo
     $syncRepo = Join-Path $workDir 'sync-skills-repo'
-    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/verify'))
-    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/verify/SKILL.md'), "# verify`n", $utf8)
+    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/sample-skill'))
+    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/sample-skill/SKILL.md'), "# sample-skill`n", $utf8)
     $syncScript = Join-Path $repoRoot 'scripts/Sync-AgentSkills.ps1'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'first Sync-AgentSkills.ps1 run must exit 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/verify/SKILL.md') -PathType Leaf) 'bridged .claude/skills/verify/SKILL.md must be readable'
+    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/sample-skill/SKILL.md') -PathType Leaf) 'bridged .claude/skills/sample-skill/SKILL.md must be readable'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'second Sync-AgentSkills.ps1 run must be idempotent and exit 0'
     Pass 'scripts/Sync-AgentSkills.ps1 bridges .claude/skills idempotently'

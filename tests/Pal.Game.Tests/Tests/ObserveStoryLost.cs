@@ -26,7 +26,7 @@ public partial class ObserveStoryLost : Node
         try
         {
             GameProjectMount.EnsureMounted();
-            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn").Instantiate<Main>();
+            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn", cacheMode: ResourceLoader.CacheMode.IgnoreDeep).Instantiate<Main>();
             GetTree().Root.AddChild(main);
             await Frames(3);
             if (main.Failure is not null) { Fail("story failed to start: " + main.Failure); return; }

@@ -1884,6 +1884,9 @@ public sealed class DynamicEventSession
     /// for host-initiated exploration menu scripts (item on-use, magic on-use/on-success).</summary>
     public TriggerScriptSession CreateScriptSession() => CreateTriggerSession();
 
+    /// <summary>Configures optional host observations after all current script inputs are bound, before execution.</summary>
+    public event Action<TriggerScriptSession>? ScriptSessionCreated;
+
     private TriggerScriptSession CreateTriggerSession()
     {
         TriggerScriptSession trigger = battleContent is not null && random is not null && roleLiveState is not null
@@ -1898,6 +1901,7 @@ public sealed class DynamicEventSession
         trigger.MagicTable = magicTable;
         trigger.EnemyTemplates = enemyTemplates;
         trigger.BattlefieldMagicEffects = battlefieldMagicEffectsResolver?.Invoke(world.Battlefield);
+        ScriptSessionCreated?.Invoke(trigger);
         return trigger;
     }
 

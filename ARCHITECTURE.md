@@ -21,7 +21,7 @@
 - 运行时墙后零 MKF、零离线 JSON 解析、零自动同步；仅消费 Godot 原生 `Resource` / `PackedScene` / `Texture2D` / `AudioStreamWav`。
 - `src/Pal.Core` 为纯 .NET 10 单库，零 Godot/GdUnit/文件 I/O/墙钟时间依赖，精确业务时间经显式时间参数接口推进。
 
-## 2. 物理模块拓扑（保持 2 个核心 `.csproj`）
+## 2. 物理模块拓扑（Core、Game 与独立求解库）
 
 ### `src/Pal.Core/`（纯 .NET 10 单库，11 个子域 + 根入口）
 
@@ -39,6 +39,10 @@
 | `Menu/` | `Pal.Core.Menu` | 探索菜单与商店买卖会话 |
 | `Save/` | `Pal.Core.Save` | 5 槽玩家存档契约、JSON 编解码、恢复计划与存盘门禁 |
 | `Legacy/` | `Pal.Core.Legacy` | **冻结的历史切片**（M4 首战 `FirstMandatoryBattle*`），禁止正式域反向依赖 |
+
+### `src/Pal.BattleSolver/`（纯 .NET 10，只引用 Core）
+
+`BattleSolver.Solve` 接收 `BattleSetup`、固定数据版本包、可选目标/预算和宿主单调耗时接口。它只查询 Core 合法指令并从开局重放指令前缀；按回合做束搜索，找到后独立回放核对结果和事件摘要。`ContinueGame` 使用单轨最简合法打法。库不访问文件、墙钟、Godot 或共享世界；`tools/Pal.SolveBattle` 负责文件和宿主计时，统一入口为 `./pal.ps1 solve-battle`。
 
 ### `src/Pal.Game/Scripts/`（Godot 4.7.2 C# 工程，`.cs` 与 `.cs.uid` 成对管理）
 
@@ -64,9 +68,9 @@
 
 | 护栏载体 | 触发时机 | 拦截范围 |
 | :--- | :--- | :--- |
-| `.editorconfig` + `BannedApiAnalyzers` (`RS0030`) | 编译期（`dotnet build`） | `Pal.Core` 与 `*UnitTests` 封禁磁盘 I/O、进程、墙钟时间、P/Invoke、`Godot`/`GdUnit4`；`Pal.Game` 全禁 `InternalsVisibleTo` |
+| `.editorconfig` + `BannedApiAnalyzers` (`RS0030`) | 编译期（`dotnet build`） | `Pal.Core`、`Pal.BattleSolver` 与 `*UnitTests` 封禁磁盘 I/O、进程、墙钟时间、P/Invoke、`Godot`/`GdUnit4`；`Pal.Game` 全禁 `InternalsVisibleTo` |
 | `tools/Pal.Analyzers` (`PAL0001`–`PAL0003`) | 编译期（`dotnet build`） | `PAL0001` 4 条方向红线（禁正式域引 `Legacy`、禁运行时引 `Editor`、禁底座反引上层、禁视图层互引）；`PAL0002` 友元白名单；`PAL0003` 禁生产代码测试开关钩子 |
-| `scripts/Test-UnitBoundary.ps1` | T1 CI / 本地预检 | 根目录白名单、`.csproj` 窄形状、零 MSBuild 运行时依赖闭包 |
+| `scripts/Test-UnitBoundary.ps1` | T1 CI / 本地预检 | 根目录白名单、`.csproj` 窄形状、零 MSBuild 运行时依赖闭包；默认检查 Solver 单测→Solver→Core，并要求库及单测都挂载纯 .NET 禁用表 |
 | `scripts/Test-RepoHygiene.ps1 -AllDocs` | T1 CI / 本地预检 | `.gdignore` 孤儿 `.uid`、相对链接与 `#anchor` 有效性、活动文档孤儿可达性、脚本字面引用 |
 | `./pal.ps1 test check-ledger` | T1 CI / 本地预检 | `docs/generated/capabilities-ledger.md` 与代码真源零漂移 |
 

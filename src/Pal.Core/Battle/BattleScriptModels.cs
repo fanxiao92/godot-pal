@@ -68,6 +68,12 @@ public sealed class BattleMagicTable
 {
     private readonly Dictionary<int, BattleMagicRecord> records = new();
 
+    /// <summary>Owned values in stable table order, including rows created by scripts.</summary>
+    public IReadOnlyList<BattleMagicRecord> CaptureRecords() => Array.AsReadOnly(records.Values
+        .OrderBy(m => m.MagicNumber).Select(m => new BattleMagicRecord(m.MagicNumber, m.BaseDamage,
+            m.Elemental, m.CostMp, m.SoundId, m.Effect, m.Type, m.XOffset, m.YOffset, m.LayerOffset,
+            m.SummonEffect, m.Speed, m.KeepEffect, m.FireDelay, m.EffectTimes, m.Shake, m.Wave)).ToArray());
+
     public BattleMagicTable(IEnumerable<BattleMagicRecord>? initial = null)
     {
         if (initial is null) return;
@@ -96,6 +102,10 @@ public sealed class BattleMagicTable
 public sealed class BattleEnemyTemplateTable
 {
     private readonly Dictionary<int, ClassicBattleEnemy> templates = new();
+    public IReadOnlyList<ClassicBattleEnemy> CaptureRecords() => Array.AsReadOnly(templates.Values.OrderBy(e => e.Id)
+        .Select(e => e with { Statuses = Array.AsReadOnly(e.Statuses.ToArray()),
+            Poisons = Array.AsReadOnly(e.Poisons.ToArray()),
+            ElementalResistance = Array.AsReadOnly(e.ElementalResistance.ToArray()) }).ToArray());
 
     public BattleEnemyTemplateTable(IEnumerable<ClassicBattleEnemy>? initial = null)
     {
