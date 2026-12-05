@@ -104,6 +104,9 @@ function Invoke-TestPal([string[]]$Arguments, [int]$BuildExit = 0) {
         Error = Get-Content -LiteralPath $err -Raw
         Output = Get-Content -LiteralPath $out -Raw
         Summary = $summaryFile
+        Stages = @(if (Test-Path -LiteralPath (Join-Path (Split-Path $summaryFile -Parent) 'stages.jsonl')) {
+            Get-Content -LiteralPath (Join-Path (Split-Path $summaryFile -Parent) 'stages.jsonl') | ForEach-Object { $_ | ConvertFrom-Json }
+        })
     }
 }
 try {
@@ -138,6 +141,15 @@ try {
             $solverFailures.Add('solve_battle_builds_and_runs_only_its_cli')
         }
         Assert-True ($solverFailures.Count -eq 0) ($solverFailures -join '; ')
+        Assert-True ($solve.Calls[0] -match '(?:^| )--disable-build-servers(?: |$)') 'solve_battle_avoids_persistent_build_servers_at_the_public_process_boundary'
+        Assert-True (($solve.Stages.phase -join ',') -ceq 'build-enter,build-returned,solver-enter,solver-returned') 'solve stages distinguish a returned build pipeline from a solver that actually started'
+        Assert-True ($solve.Stages[1].nativeExitCode -eq 0 -and $solve.Stages[3].nativeExitCode -eq 0 -and $solve.Stages[3].reportExists) 'successful public solve stages preserve native exits and report existence'
+        $lastSolveElapsed = -1.0
+        foreach ($stage in $solve.Stages) {
+            Assert-True ($stage.elapsedMs -ge $lastSolveElapsed) 'solve stage evidence uses one monotonic elapsed clock'
+            Assert-True (($stage.PSObject.Properties.Name | Sort-Object) -join ',' -in @('elapsedMs,phase,reportExists', 'elapsedMs,nativeExitCode,phase,reportExists')) 'solve stage evidence contains only phase, elapsed, exit and report-existence metadata'
+            $lastSolveElapsed = $stage.elapsedMs
+        }
         Assert-True ((Get-Content -Raw -LiteralPath $solve.Summary | ConvertFrom-Json).status -eq 'passed') 'successful solve persists its summary without polluting JSON stdout'
         foreach ($item in @(
             @{ Args = @('solve-battle', '--input') },
@@ -158,6 +170,7 @@ try {
         Assert-True ($buildFailure.Code -eq 1 -and $buildFailure.Calls.Count -eq 1 -and $buildFailure.Calls[0] -match '^dotnet build ') 'failed solver build must never run an old CLI binary'
         $failedBuildSummary = Get-Content -Raw -LiteralPath $buildFailure.Summary | ConvertFrom-Json
         Assert-True ($failedBuildSummary.status -eq 'failed' -and $failedBuildSummary.nativeExitCode -eq 72) 'failed solver build summary preserves the exact native exit'
+        Assert-True (($buildFailure.Stages.phase -join ',') -ceq 'build-enter,build-returned' -and $buildFailure.Stages[1].nativeExitCode -eq 72) 'failed build stages must stop before solver entry and preserve its original native exit'
         foreach ($kind in @('unit', 'integration')) {
             $scoped = Invoke-TestPal @('test', $kind, '--project', 'solver')
             $identity = if ($kind -eq 'unit') { 'Pal.BattleSolver.UnitTests' } else { 'Pal.BattleSolver.IntegrationTests' }

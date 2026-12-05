@@ -917,10 +917,29 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
     if ($CliArgs.Count -eq 2 -and $CliArgs[1] -eq '--help') { Write-Output $usage; exit 0 }
     $options = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     $allowed = @('input', 'data', 'goal', 'beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit', 'out', 'repo-root')
+    $script:SolveBattleArtifactsDirectory = ''
+    $solveClock = [Diagnostics.Stopwatch]::StartNew()
+    function Get-SolveBattleArtifactsDirectory {
+        if (-not $script:SolveBattleArtifactsDirectory) {
+            $summaryOut = if ($env:PAL_ARTIFACTS_DIR) { Join-Path $env:PAL_ARTIFACTS_DIR ('solve-battle-host/' + [guid]::NewGuid().ToString('N')) } else { '' }
+            $script:SolveBattleArtifactsDirectory = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $summaryOut -Label 'solve-battle'
+        }
+        return $script:SolveBattleArtifactsDirectory
+    }
+    function Write-SolveBattleStage {
+        param([string]$Phase, [Nullable[int]]$NativeExitCode = $null)
+        $stage = [ordered]@{
+            phase = $Phase
+            elapsedMs = $solveClock.Elapsed.TotalMilliseconds
+            reportExists = $options.ContainsKey('out') -and [IO.File]::Exists($options['out'])
+        }
+        if ($null -ne $NativeExitCode) { $stage['nativeExitCode'] = $NativeExitCode }
+        $directory = Get-SolveBattleArtifactsDirectory
+        [IO.File]::AppendAllText((Join-Path $directory 'stages.jsonl'), ((ConvertTo-Json -InputObject $stage -Compress) + "`n"), [Text.UTF8Encoding]::new($false))
+    }
     function Write-SolveBattleRunSummary {
         param([string]$Status, [string]$ErrorMsg = '', [Nullable[int]]$NativeExitCode = $null)
-        $summaryOut = if ($env:PAL_ARTIFACTS_DIR) { Join-Path $env:PAL_ARTIFACTS_DIR ('solve-battle-host/' + [guid]::NewGuid().ToString('N')) } else { '' }
-        $summaryDirectory = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $summaryOut -Label 'solve-battle'
+        $summaryDirectory = Get-SolveBattleArtifactsDirectory
         $summary = New-RunSummaryObject -Command 'solve-battle' -Status $Status -ErrorMsg $ErrorMsg `
             -ArtifactsDir (ConvertTo-RepoRelativePath -RepositoryRoot $script:RepoRoot -Path $summaryDirectory)
         if ($null -ne $NativeExitCode) { $summary['nativeExitCode'] = $NativeExitCode }
@@ -958,14 +977,18 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
         }
     }
     $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
-    & dotnet build $project --configuration Debug --nologo --verbosity quiet | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    Write-SolveBattleStage -Phase 'build-enter'
+    & dotnet build $project --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
     $buildExit = $LASTEXITCODE
+    Write-SolveBattleStage -Phase 'build-returned' -NativeExitCode $buildExit
     if ($buildExit -ne 0) {
         Write-SolveBattleRunSummary -Status 'failed' -ErrorMsg 'Solver CLI build failed; inspect the compiler diagnostics.' -NativeExitCode $buildExit
         exit 1
     }
+    Write-SolveBattleStage -Phase 'solver-enter'
     & dotnet (Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/bin/Debug/net10.0/Pal.SolveBattle.dll') @solverArguments
     $solverExit = $LASTEXITCODE
+    Write-SolveBattleStage -Phase 'solver-returned' -NativeExitCode $solverExit
     if ($solverExit -ne 0) {
         Write-SolveBattleRunSummary -Status 'error' -ErrorMsg "Solver CLI returned exit code $solverExit. Check input and fixed data. $usage" -NativeExitCode $solverExit
         exit 1
