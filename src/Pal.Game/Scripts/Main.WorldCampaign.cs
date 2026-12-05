@@ -48,7 +48,7 @@ public partial class Main
     private int worldBattleSettlementStage;
     private uint worldBattleSettlementShownAt;
     private bool worldBattleSettlementPresented;
-    private enum WorldBattlePendingTargetCommand { Attack, Magic, ThrowItem, UseItem }
+    private enum WorldBattlePendingTargetCommand { Attack, Magic, CooperativeMagic, ThrowItem, UseItem }
 
     private int worldBattleTargetSlot;
     private int worldBattleAllySlot;
@@ -59,9 +59,12 @@ public partial class Main
     private bool worldBattleDefend;
     private bool worldBattleOpenMagic;
     private bool worldBattleOpenItem;
+    private bool worldBattleCooperative;
+    private BattleCommandKind worldBattleItemKind = BattleCommandKind.UseItem;
+    private IReadOnlyList<BattleCommandOption> worldBattlePendingOptions = [];
+    private IReadOnlyList<BattleCommandOption> worldBattleItemOptions = [];
     private bool worldBattleAutoToggle;
     private WorldBattlePendingTargetCommand worldBattlePendingCommand;
-    private int worldBattlePendingObjectId;
     private List<int> worldBattleMagicChoices = new();
     private List<int> worldBattleItemChoices = new();
     private int worldBattleMagicIndex;
@@ -243,6 +246,20 @@ public partial class Main
             if (key.Pressed && !key.Echo && key.Keycode == Key.I && WorldBattleMode == StoryBattlePresentation.AttackMenu)
             {
                 worldBattleOpenItem = true;
+                worldBattleItemKind = BattleCommandKind.UseItem;
+                GetViewport().SetInputAsHandled();
+                return true;
+            }
+            if (key.Pressed && !key.Echo && key.Keycode == Key.T && WorldBattleMode == StoryBattlePresentation.AttackMenu)
+            {
+                worldBattleOpenItem = true;
+                worldBattleItemKind = BattleCommandKind.ThrowItem;
+                GetViewport().SetInputAsHandled();
+                return true;
+            }
+            if (key.Pressed && !key.Echo && key.Keycode == Key.C && WorldBattleMode == StoryBattlePresentation.AttackMenu)
+            {
+                worldBattleCooperative = true;
                 GetViewport().SetInputAsHandled();
                 return true;
             }
@@ -551,7 +568,6 @@ public partial class Main
             worldBattleOpenItem = false;
             worldBattleAutoToggle = false;
             worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-            worldBattlePendingObjectId = 0;
             worldBattleMagicChoices.Clear();
             worldBattleItemChoices.Clear();
             worldBattleMagicIndex = 0;
@@ -616,7 +632,7 @@ public partial class Main
                     worldBattleFlee = false;
                     var selectingFlee = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle flee menu has no selecting party member.");
-                    lifecycle.SelectFlee(selectingFlee);
+                    lifecycle.SelectPlayerCommand(new(BattleCommandKind.Flee, selectingFlee));
                     WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving
                         ? StoryBattlePresentation.Resolving : StoryBattlePresentation.AttackMenu;
                     break;
@@ -626,7 +642,7 @@ public partial class Main
                     worldBattleDefend = false;
                     var selectingDefend = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle defend menu has no selecting party member.");
-                    lifecycle.SelectDefend(selectingDefend);
+                    lifecycle.SelectPlayerCommand(new(BattleCommandKind.Defend, selectingDefend));
                     WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving
                         ? StoryBattlePresentation.Resolving : StoryBattlePresentation.AttackMenu;
                     break;
@@ -639,11 +655,19 @@ public partial class Main
                         ? StoryBattlePresentation.Resolving : StoryBattlePresentation.AttackMenu;
                     break;
                 }
+                if (worldBattleCooperative)
+                {
+                    worldBattleCooperative = false;
+                    int actor = lifecycle.Current.Combat.SelectingPlayerIndex.Value;
+                    OpenWorldBattleCommandTargets(lifecycle, lifecycle.QueryCommands(actor).Options
+                        .Where(option => option.Command.Kind == BattleCommandKind.CooperativeMagic).ToArray());
+                    break;
+                }
                 if (worldBattleOpenMagic)
                 {
                     worldBattleOpenMagic = false;
                     var selectingMagic = lifecycle.Current.Combat.SelectingPlayerIndex;
-                    if (selectingMagic is int mIdx && lifecycle.CanCastMagic(mIdx))
+                    if (selectingMagic is int mIdx)
                     {
                         PopulateWorldBattleMagicChoices(lifecycle, mIdx);
                         if (worldBattleMagicChoices.Count > 0)
@@ -658,7 +682,7 @@ public partial class Main
                 if (worldBattleOpenItem)
                 {
                     worldBattleOpenItem = false;
-                    PopulateWorldBattleItemChoices();
+                    PopulateWorldBattleItemChoices(lifecycle, lifecycle.Current.Combat.SelectingPlayerIndex.Value);
                     if (worldBattleItemChoices.Count > 0)
                     {
                         worldBattleItemIndex = 0;
@@ -676,18 +700,8 @@ public partial class Main
                 {
                     var selectingMember = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle attack menu has no selecting party member.");
-                    if (lifecycle.Current.Combat.Players[selectingMember].CanAttackAll)
-                    {
-                        lifecycle.SelectAttackAll(selectingMember);
-                        WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
-                            ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
-                        break;
-                    }
-                    var enemies = lifecycle.Current.Combat.Enemies;
-                    worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-                    worldBattlePendingObjectId = 0;
-                    worldBattleTargetSlot = Enumerable.Range(0, enemies.Count).First(slot => enemies[slot].Hp > 0);
-                    WorldBattleMode = StoryBattlePresentation.TargetMenu;
+                    OpenWorldBattleCommandTargets(lifecycle, lifecycle.QueryCommands(selectingMember).Options
+                        .Where(option => option.Command.Kind is BattleCommandKind.Attack or BattleCommandKind.AttackAll).ToArray());
                 }
                 break;
 
@@ -708,43 +722,8 @@ public partial class Main
                     var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("World battle magic menu has no selecting party member.");
                     int magicObjId = worldBattleMagicChoices[worldBattleMagicIndex];
-                    var magicObj = ResolveWorldObjectTable(worldManifest, worldCampaign)?.GetMagic(magicObjId);
-                    int magicNum = magicObj?.MagicId ?? magicObjId;
-                    var magicTable = dynamicSession.Trigger?.MagicTable;
-                    BattleMagicRecord? magicRec = magicTable is not null && magicTable.TryGet(magicNum, out var rec) ? rec : null;
-                    int costMp = magicRec?.CostMp ?? 0;
-                    if (lifecycle.Current.Combat.Players[selecting].Mp < costMp)
-                        break;
-
-                    bool isDefensive = magicRec is not null
-                        ? (BattleMagicType)magicRec.Type is BattleMagicType.ApplyToPlayer or BattleMagicType.ApplyToParty or BattleMagicType.Trance
-                        : magicObj is { IsUsableToEnemy: false };
-                    bool applyAll = magicObj?.IsApplyToAll == true
-                        || (magicRec is not null && (isDefensive
-                            ? (BattleMagicType)magicRec.Type is BattleMagicType.ApplyToParty or BattleMagicType.Trance
-                            : (BattleMagicType)magicRec.Type != BattleMagicType.Normal));
-
-                    if (applyAll)
-                    {
-                        lifecycle.SelectMagic(selecting, magicObjId, targetSlot: -1);
-                        WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
-                            ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
-                    }
-                    else if (isDefensive)
-                    {
-                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.Magic;
-                        worldBattlePendingObjectId = magicObjId;
-                        worldBattleAllySlot = selecting;
-                        WorldBattleMode = StoryBattlePresentation.AllyTargetMenu;
-                    }
-                    else
-                    {
-                        var enemies = lifecycle.Current.Combat.Enemies;
-                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.Magic;
-                        worldBattlePendingObjectId = magicObjId;
-                        worldBattleTargetSlot = Enumerable.Range(0, enemies.Count).First(slot => enemies[slot].Hp > 0);
-                        WorldBattleMode = StoryBattlePresentation.TargetMenu;
-                    }
+                    OpenWorldBattleCommandTargets(lifecycle, lifecycle.QueryCommands(selecting).Options
+                        .Where(option => option.Command.Kind == BattleCommandKind.Magic && option.Command.ObjectId == magicObjId).ToArray());
                 }
                 break;
 
@@ -762,34 +741,9 @@ public partial class Main
                 }
                 if (confirm && worldBattleItemChoices.Count > 0)
                 {
-                    var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
-                        ?? throw new InvalidOperationException("World battle item menu has no selecting party member.");
                     int itemObjId = worldBattleItemChoices[worldBattleItemIndex];
-                    var itemObj = ResolveWorldObjectTable(worldManifest, worldCampaign)?.GetItem(itemObjId);
-                    bool isThrow = itemObj is { IsThrowable: true, IsUsable: false };
-                    bool applyAll = itemObj?.IsApplyToAll == true;
-
-                    if (applyAll)
-                    {
-                        lifecycle.SelectItem(selecting, itemObjId, targetSlot: -1, isThrow: isThrow);
-                        WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
-                            ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
-                    }
-                    else if (isThrow)
-                    {
-                        var enemies = lifecycle.Current.Combat.Enemies;
-                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.ThrowItem;
-                        worldBattlePendingObjectId = itemObjId;
-                        worldBattleTargetSlot = Enumerable.Range(0, enemies.Count).First(slot => enemies[slot].Hp > 0);
-                        WorldBattleMode = StoryBattlePresentation.TargetMenu;
-                    }
-                    else
-                    {
-                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.UseItem;
-                        worldBattlePendingObjectId = itemObjId;
-                        worldBattleAllySlot = selecting;
-                        WorldBattleMode = StoryBattlePresentation.AllyTargetMenu;
-                    }
+                    OpenWorldBattleCommandTargets(lifecycle, worldBattleItemOptions
+                        .Where(option => option.Command.ObjectId == itemObjId).ToArray());
                 }
                 break;
 
@@ -803,20 +757,13 @@ public partial class Main
                 }
                 if (worldBattleCycle != 0)
                 {
-                    int count = lifecycle.Current.Combat.Players.Count;
-                    worldBattleAllySlot = (worldBattleAllySlot + (worldBattleCycle > 0 ? 1 : count - 1)) % count;
+                    worldBattleAllySlot = CycleWorldBattleTarget(worldBattleAllySlot);
                     worldBattleCycle = 0;
                 }
                 if (confirm)
                 {
-                    var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
-                        ?? throw new InvalidOperationException("World battle ally target menu has no selecting party member.");
-                    if (worldBattlePendingCommand == WorldBattlePendingTargetCommand.Magic)
-                        lifecycle.SelectMagic(selecting, worldBattlePendingObjectId, worldBattleAllySlot);
-                    else
-                        lifecycle.SelectItem(selecting, worldBattlePendingObjectId, worldBattleAllySlot, isThrow: false);
+                    lifecycle.SelectPlayerCommand(worldBattlePendingOptions.Single(option => option.Command.TargetSlot == worldBattleAllySlot).Command);
                     worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-                    worldBattlePendingObjectId = 0;
                     WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
                         ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                 }
@@ -835,38 +782,18 @@ public partial class Main
                     if (WorldBattleMode == StoryBattlePresentation.AttackMenu)
                     {
                         worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-                        worldBattlePendingObjectId = 0;
                     }
                     break;
                 }
                 if (worldBattleCycle != 0)
                 {
-                    var enemies = lifecycle.Current.Combat.Enemies;
-                    for (int step = 0; step < enemies.Count; step++)
-                    {
-                        worldBattleTargetSlot = (worldBattleTargetSlot + (worldBattleCycle > 0 ? 1 : enemies.Count - 1)) % enemies.Count;
-                        if (enemies[worldBattleTargetSlot].Hp > 0) break;
-                    }
+                    worldBattleTargetSlot = CycleWorldBattleTarget(worldBattleTargetSlot);
                     worldBattleCycle = 0;
                 }
                 if (confirm)
                 {
-                    var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
-                        ?? throw new InvalidOperationException("World battle target menu has no selecting party member.");
-                    switch (worldBattlePendingCommand)
-                    {
-                        case WorldBattlePendingTargetCommand.Magic:
-                            lifecycle.SelectMagic(selecting, worldBattlePendingObjectId, worldBattleTargetSlot);
-                            break;
-                        case WorldBattlePendingTargetCommand.ThrowItem:
-                            lifecycle.SelectItem(selecting, worldBattlePendingObjectId, worldBattleTargetSlot, isThrow: true);
-                            break;
-                        default:
-                            lifecycle.SelectAttack(selecting, worldBattleTargetSlot);
-                            break;
-                    }
+                    lifecycle.SelectPlayerCommand(worldBattlePendingOptions.Single(option => option.Command.TargetSlot == worldBattleTargetSlot).Command);
                     worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-                    worldBattlePendingObjectId = 0;
                     WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
                         ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                 }
@@ -1092,7 +1019,7 @@ public partial class Main
             StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
             StoryBattlePresentation.TargetMenu or StoryBattlePresentation.AllyTargetMenu => worldBattlePendingCommand switch
             {
-                WorldBattlePendingTargetCommand.Magic => BattleHudCommand.Magic,
+                WorldBattlePendingTargetCommand.Magic or WorldBattlePendingTargetCommand.CooperativeMagic => BattleHudCommand.Magic,
                 WorldBattlePendingTargetCommand.UseItem or WorldBattlePendingTargetCommand.ThrowItem => BattleHudCommand.Item,
                 _ => BattleHudCommand.Attack,
             },
@@ -1119,30 +1046,63 @@ public partial class Main
     private void PopulateWorldBattleMagicChoices(ClassicBattleLifecycleSession lifecycle, int partyIndex)
     {
         worldBattleMagicChoices.Clear();
-        int roleId = lifecycle.Current.Combat.Players[partyIndex].RoleId;
-        if (!lifecycle.Current.Roles.TryGetValue(roleId, out var role)) return;
-        var objTable = ResolveWorldObjectTable(worldManifest, worldCampaign);
-        foreach (int magicId in role.Magics)
+        worldBattleMagicChoices.AddRange(lifecycle.QueryCommands(partyIndex).Options
+            .Where(option => option.Command.Kind == BattleCommandKind.Magic).Select(option => option.Command.ObjectId).Distinct());
+    }
+
+    private void PopulateWorldBattleItemChoices(ClassicBattleLifecycleSession lifecycle, int partyIndex)
+    {
+        worldBattleItemChoices.Clear();
+        worldBattleItemOptions = lifecycle.QueryCommands(partyIndex).Options
+            .Where(option => option.Command.Kind is BattleCommandKind.UseItem or BattleCommandKind.ThrowItem)
+            .GroupBy(option => option.Command.ObjectId).SelectMany(group =>
+            {
+                // I retains its established use-first / throw-only route. T exposes every throw,
+                // including dual-purpose items, without re-reading or reinterpreting item flags.
+                var kind = worldBattleItemKind == BattleCommandKind.ThrowItem ? BattleCommandKind.ThrowItem
+                    : group.Any(option => option.Command.Kind == BattleCommandKind.UseItem) ? BattleCommandKind.UseItem : BattleCommandKind.ThrowItem;
+                return group.Where(option => option.Command.Kind == kind);
+            }).ToArray();
+        worldBattleItemChoices.AddRange(worldBattleItemOptions.Select(option => option.Command.ObjectId).Distinct());
+    }
+
+    private void OpenWorldBattleCommandTargets(ClassicBattleLifecycleSession lifecycle, IReadOnlyList<BattleCommandOption> options)
+    {
+        if (options.Count == 0) return;
+        var first = options[0];
+        worldBattlePendingOptions = options;
+        worldBattlePendingCommand = first.Command.Kind switch
         {
-            if (magicId <= 0 || worldBattleMagicChoices.Contains(magicId)) continue;
-            var magicObj = objTable?.GetMagic(magicId);
-            if (magicObj is not null && !magicObj.IsUsableInBattle) continue;
-            worldBattleMagicChoices.Add(magicId);
+            BattleCommandKind.Magic => WorldBattlePendingTargetCommand.Magic,
+            BattleCommandKind.CooperativeMagic => WorldBattlePendingTargetCommand.CooperativeMagic,
+            BattleCommandKind.UseItem => WorldBattlePendingTargetCommand.UseItem,
+            BattleCommandKind.ThrowItem => WorldBattlePendingTargetCommand.ThrowItem,
+            _ => WorldBattlePendingTargetCommand.Attack
+        };
+        if (first.Target is BattleCommandTarget.AllEnemies or BattleCommandTarget.AllAllies or BattleCommandTarget.None)
+        {
+            lifecycle.SelectPlayerCommand(first.Command);
+            WorldBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+        }
+        else if (first.Target == BattleCommandTarget.Ally)
+        {
+            worldBattleAllySlot = options.Any(option => option.Command.TargetSlot == first.Command.PartyIndex)
+                ? first.Command.PartyIndex : first.Command.TargetSlot;
+            WorldBattleMode = StoryBattlePresentation.AllyTargetMenu;
+        }
+        else
+        {
+            worldBattleTargetSlot = first.Command.TargetSlot;
+            WorldBattleMode = StoryBattlePresentation.TargetMenu;
         }
     }
 
-    private void PopulateWorldBattleItemChoices()
+    private int CycleWorldBattleTarget(int current)
     {
-        worldBattleItemChoices.Clear();
-        if (worldInventory is null) return;
-        var objTable = ResolveWorldObjectTable(worldManifest, worldCampaign);
-        foreach (var slot in worldInventory.Slots)
-        {
-            if (slot.ItemId <= 0 || slot.Amount <= 0) continue;
-            var itemObj = objTable?.GetItem(slot.ItemId);
-            if (itemObj is not null && !itemObj.IsUsable && !itemObj.IsThrowable) continue;
-            worldBattleItemChoices.Add(slot.ItemId);
-        }
+        int[] slots = worldBattlePendingOptions.Select(option => option.Command.TargetSlot).ToArray();
+        int index = Array.IndexOf(slots, current);
+        return slots[(index + (worldBattleCycle > 0 ? 1 : slots.Length - 1)) % slots.Length];
     }
 
     private string? BuildWorldBattleCommandMenuLabel(StoryBattlePresentation activeMode)
@@ -1157,10 +1117,13 @@ public partial class Main
         {
             int itemId = worldBattleItemChoices[Math.Clamp(worldBattleItemIndex, 0, worldBattleItemChoices.Count - 1)];
             string name = worldCampaign?.Words.TryGetValue(itemId, out string? w) == true ? w : $"I{itemId}";
-            return $"ITM:{name}";
+            var kind = worldBattleItemOptions.First(option => option.Command.ObjectId == itemId).Command.Kind;
+            return $"{(kind == BattleCommandKind.ThrowItem ? "THR" : "ITM")}:{name}";
         }
         if (activeMode == StoryBattlePresentation.AllyTargetMenu)
             return $"ALLY:{worldBattleAllySlot + 1}";
+        if (activeMode == StoryBattlePresentation.TargetMenu && worldBattlePendingCommand == WorldBattlePendingTargetCommand.CooperativeMagic)
+            return "COOP";
         return null;
     }
 
@@ -1347,9 +1310,12 @@ public partial class Main
         worldBattleDefend = false;
         worldBattleOpenMagic = false;
         worldBattleOpenItem = false;
+        worldBattleCooperative = false;
+        worldBattleItemKind = BattleCommandKind.UseItem;
+        worldBattlePendingOptions = [];
+        worldBattleItemOptions = [];
         worldBattleAutoToggle = false;
         worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
-        worldBattlePendingObjectId = 0;
         worldBattleMagicChoices.Clear();
         worldBattleItemChoices.Clear();
         worldBattleMagicIndex = 0;

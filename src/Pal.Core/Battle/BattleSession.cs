@@ -26,6 +26,7 @@ public sealed class BattleSession
     public BattleStateSnapshot State => execution.State;
     public IReadOnlyList<BattleEvent> Events => execution.Events;
     public BattlePause? PendingPause => execution.PendingPause;
+    public BattleCommandCatalog QueryCommands(int partyIndex) => execution.QueryCommands(partyIndex);
     public void Select(BattleCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);

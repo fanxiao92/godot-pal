@@ -148,6 +148,16 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
+    public BattleCommandCatalog QueryCommands(int partyIndex) =>
+        activeCombat?.QueryCommands(partyIndex) ?? BattleCommandCatalog.Empty;
+
+    public void SelectPlayerCommand(BattleCommand command)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectPlayerCommand(command);
+        Current = View(activeCombat.Current);
+    }
+
     public void SelectAttack(int targetId)
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");

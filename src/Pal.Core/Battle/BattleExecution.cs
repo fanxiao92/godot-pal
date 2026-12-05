@@ -117,19 +117,20 @@ internal sealed class BattleExecution
     public ClassicBattleView Current => lifecycle.Current.Combat;
     public BattleStateSnapshot State => CaptureState();
     public IReadOnlyList<BattleEvent> Events => events.AsReadOnly();
-    public void SelectAttack(int partyIndex, int enemySlot) => lifecycle.SelectAttack(partyIndex, enemySlot);
+    public BattleCommandCatalog QueryCommands(int partyIndex) =>
+        PendingPause is null && Result is null ? lifecycle.QueryCommands(partyIndex) : BattleCommandCatalog.Empty;
     internal bool Accept(BattleInput input)
     {
         switch (input.Kind)
         {
-            case "attack": SelectAttack(input.PartyIndex, input.Target); return true;
-            case "magic": lifecycle.SelectMagic(input.PartyIndex, input.ObjectId, input.Target); return true;
-            case "defend": lifecycle.SelectDefend(input.PartyIndex); return true;
-            case "attackAll": lifecycle.SelectAttackAll(input.PartyIndex); return true;
-            case "flee": lifecycle.SelectFlee(input.PartyIndex); return true;
-            case "cooperative": lifecycle.SelectCooperativeMagic(input.PartyIndex, input.Target); return true;
-            case "item": lifecycle.SelectItem(input.PartyIndex, input.ObjectId, input.Target); return true;
-            case "throw": lifecycle.SelectItem(input.PartyIndex, input.ObjectId, input.Target, isThrow: true); return true;
+            case "attack": lifecycle.SelectPlayerCommand(new(BattleCommandKind.Attack, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "magic": lifecycle.SelectPlayerCommand(new(BattleCommandKind.Magic, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "defend": lifecycle.SelectPlayerCommand(new(BattleCommandKind.Defend, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "attackAll": lifecycle.SelectPlayerCommand(new(BattleCommandKind.AttackAll, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "flee": lifecycle.SelectPlayerCommand(new(BattleCommandKind.Flee, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "cooperative": lifecycle.SelectPlayerCommand(new(BattleCommandKind.CooperativeMagic, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "item": lifecycle.SelectPlayerCommand(new(BattleCommandKind.UseItem, input.PartyIndex, input.Target, input.ObjectId)); return true;
+            case "throw": lifecycle.SelectPlayerCommand(new(BattleCommandKind.ThrowItem, input.PartyIndex, input.Target, input.ObjectId)); return true;
             case "auto": lifecycle.SelectAutoBattle(); return true;
             case "manual": lifecycle.DisableAutoBattle(); return true;
             case "cancel": return lifecycle.CancelSelection();
