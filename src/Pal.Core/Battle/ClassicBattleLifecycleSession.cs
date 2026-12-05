@@ -14,7 +14,8 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
-    private readonly ClassicBattleEndScript[] battleEndScripts;
+    private ClassicBattleEndScript[] battleEndScripts;
+    private bool useCurrentEnemyEndScripts;
     private readonly bool isBossBattle;
     private readonly List<BattleSfxEvent> lifecycleSfxEvents = new();
     private AudioStateMachine? attachedAudio;
@@ -30,6 +31,11 @@ public sealed class ClassicBattleLifecycleSession
         battleEndScriptIndex >= 0 && battleEndScriptIndex < battleEndScripts.Length ? battleEndScripts[battleEndScriptIndex] : null;
     /// <summary>The victory settlement facts once growth has settled; null before a Won settlement.</summary>
     public ClassicBattleVictorySettlement? VictorySettlement { get; private set; }
+    internal void UseSetupObjectScriptEntries()
+    {
+        useCurrentEnemyEndScripts = true;
+        activeCombat?.UseSetupObjectScriptEntries();
+    }
 
     public ClassicBattleLifecycleSession(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleEnemy enemy,
         ClassicBattleGrowthData growth, IBattleRandom random, BattleEquipmentState? equipment = null)
@@ -290,6 +296,14 @@ public sealed class ClassicBattleLifecycleSession
         SettleCombatCompletion();
     }
 
+    internal void AcknowledgeSetupRoleHook()
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.AcknowledgeSetupRoleHook();
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+    }
+
     private void SyncPartyFromCombat()
     {
         foreach (var player in activeCombat!.Current.Players)
@@ -315,6 +329,7 @@ public sealed class ClassicBattleLifecycleSession
         {
             if (combat.Phase == ClassicBattlePhase.Won)
             {
+                if (useCurrentEnemyEndScripts) battleEndScripts = activeCombat.CaptureEnemyEndScripts();
                 attachedAudio?.EnterBattleVictory(isBossBattle, activeCombat.ExperienceGained > 0);
                 SettleGrowth(combat);
                 // battle.c 1334-1337: every enemy's post-victory script runs between the growth

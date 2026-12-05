@@ -149,7 +149,7 @@ public partial class Main
         PartyPoisonState poisons)
     {
         var campaign = worldCampaign;
-        return new DynamicEventSession(
+        var session = new DynamicEventSession(
             world,
             rules,
             manifest.Events,
@@ -165,6 +165,11 @@ public partial class Main
             magicTable: campaign?.CreateMagicTable(),
             enemyTemplates: campaign?.EnemyTemplates,
             battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects);
+#if DEBUG
+        if (configuration?.BattleExportDirectory is not null && campaign is not null)
+            session.ScriptSessionCreated += trigger => ObserveBattleSetupExport(trigger, campaign, language);
+#endif
+        return session;
     }
 
     private bool HandleWorldCampaignInput(InputEventKey key)

@@ -13,7 +13,7 @@ public enum TriggerScriptPhase { Ready, WaitingForDisplay, Completed, WaitingFor
 public enum TriggerScriptContext { Event, RoleHook, BattleEnd }
 
 /// <summary>Runs the supported trigger slice to a real display, battle or stop boundary, never one opcode per tick.</summary>
-public sealed class TriggerScriptSession
+public sealed partial class TriggerScriptSession
 {
     /// <summary>Authoritative runtime trigger opcode capability table. Guarded bidirectionally by
     /// OpcodeCapabilityClosureTests against ValidateCapabilityClosure and consumed by Pal.Extract
@@ -50,6 +50,26 @@ public sealed class TriggerScriptSession
     private readonly DialogueLanguagePackage _language;
     private int _address;
     private int _lastCaller;
+    internal int LastCaller => _lastCaller;
+    private BattleScriptState? _battleScriptState;
+    internal Func<int, int, ClassicBattleSession, (int NextEntry, bool Success)>? SetupNestedRunner { get; set; }
+    internal Action? SetupEquipmentReplayer { get; set; }
+    internal Action? SetupRoleHookReceipt { get; set; }
+    internal Action<TriggerCommandSource, string>? SetupInstructionObserved { get; set; }
+    internal int? LastBattleOwnedReturnEntry { get; private set; }
+
+    // A setup-owned invocation binds only private owners; this does not construct or retain a world.
+    internal void BindSetupInvocation(int caller, int lastCaller, ClassicBattleLifecycleSession? lifecycle,
+        BattleScriptState? battleScriptState = null)
+    {
+        Caller = caller;
+        _lastCaller = lastCaller;
+        _battleScriptState = battleScriptState;
+        if (lifecycle is null) return;
+        PendingBattle = new TriggerBattleRequest(Guid.Empty, caller, new TriggerPosition("battle", "setup", 0),
+            0, false, 0, null, null, lifecycle);
+        Phase = TriggerScriptPhase.WaitingForBattle;
+    }
     private readonly TriggerBattleContent? _battleContent;
     private readonly IBattleRandom? _battleRandom;
     private readonly DynamicEventWorld? _world;
@@ -191,6 +211,7 @@ public sealed class TriggerScriptSession
     private (int NextEntry, bool Success) RunNestedBattleScript(int scriptAddress, int caller, ClassicBattleSession battle)
     {
         if (scriptAddress == 0) return (0, true);
+        if (SetupNestedRunner is not null) return SetupNestedRunner(scriptAddress, caller, battle);
         TriggerScriptSession nested = _battleContent is not null && _roleLiveState is not null
             ? ForSharedRoles(_events, _language, _battleContent, _battleRandom!, _roleLiveState, _world,
                 Context.Color, CashLiveState, InventoryLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
@@ -345,6 +366,22 @@ public sealed class TriggerScriptSession
             : new TriggerScriptSession(events, language, inventoryLiveState: inventoryLiveState, random: random,
                 roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable);
 
+        ReplayEquipmentRows(roleLiveState, item => objectTable.GetScriptSlot(item, 1, world?.ObjectScripts),
+            (entry, role) => { runner.StartAtAddress(entry, role); return runner.ReturnEntry; },
+            world is null ? null : (item, entry) => world.SetObjectScript(item, entry, 1));
+    }
+
+    internal static void UpdateSetupEquipments(RoleLiveState roles, BattleEquipmentState equipment,
+        Func<int, int> readScript, Func<int, int, int> runScript, Action<int, int> writeReturn)
+    {
+        equipment.ClearAllEffectRegisters();
+        equipment.SyncFromRoles(roles);
+        ReplayEquipmentRows(roles, readScript, runScript, writeReturn);
+    }
+
+    private static void ReplayEquipmentRows(RoleLiveState roleLiveState, Func<int, int> readScript,
+        Func<int, int, int> runScript, Action<int, int>? writeReturn)
+    {
         for (int roleId = 0; roleId < BattleEquipmentState.RoleCount; roleId++)
         {
             if (!roleLiveState.Roles.TryGetValue(roleId, out var role)) continue;
@@ -352,11 +389,10 @@ public sealed class TriggerScriptSession
             {
                 int itemId = role.Equipment[slot];
                 if (itemId == 0) continue;
-                int equipScript = objectTable.GetScriptSlot(itemId, 1, world?.ObjectScripts);
+                int equipScript = readScript(itemId);
                 if (equipScript == 0) continue;
-                runner.StartAtAddress(equipScript, roleId);
-                if (world is not null)
-                    world.SetObjectScript(itemId, runner.ReturnEntry, 1);
+                int returned = runScript(equipScript, roleId);
+                writeReturn?.Invoke(itemId, returned);
             }
         }
     }
@@ -631,7 +667,11 @@ public sealed class TriggerScriptSession
         if (_battleHook is not null) throw new InvalidOperationException("A battle role hook is already running.");
         var hook = PendingBattleHook ?? throw new InvalidOperationException("The waiting battle has no pending role hook.");
         ValidateCapabilityClosure(hook.ScriptAddress, TriggerScriptContext.RoleHook, null, hook.RoleId);
-        _battleHookOwner = _world is not null && _battleContent!.Players[hook.PartyIndex].NameObjectId is int nameObjectId
+        var hookPlayer = _battleScriptState is null ? _battleContent!.Players[hook.PartyIndex]
+            : _battleContent!.Players.Single(player => player.RoleId == hook.RoleId);
+        int? hookName = hookPlayer.NameObjectId is null ? null
+            : _battleScriptState is null ? hookPlayer.NameObjectId : _roleLiveState!.Roles[hook.RoleId].NameWord;
+        _battleHookOwner = (_world is not null || _battleScriptState is not null) && hookName is int nameObjectId
             ? new CapturedBattleHookOwner(nameObjectId, hook.Kind == ClassicBattleHookKind.FriendDeath ? 0 : 1, hook.ScriptAddress)
             : null;
         _battleHook = hook;
@@ -674,8 +714,9 @@ public sealed class TriggerScriptSession
     private void ValidateCapabilityClosure(int address, TriggerScriptContext context, EntryRequirementsCollector? requirements = null,
         int? caller = null) =>
         ValidateCapabilityClosure(_events, _language, _battleContent, BattleRoles, Context.Color, address, requirements, context,
-            rejectMappedBattlesWithoutWorld: _world is null, validateNameMappings: true,
-            currentObjectScripts: _world?.ObjectScripts, rejectObjectScriptWithoutWorld: _world is null,
+            rejectMappedBattlesWithoutWorld: _world is null && _battleScriptState is null, validateNameMappings: true,
+            currentObjectScripts: _world?.ObjectScripts ?? _battleScriptState?.ObjectScripts,
+            rejectObjectScriptWithoutWorld: _world is null && _battleScriptState is null,
             hasCashOwner: CashLiveState is not null, hasInventoryOwner: InventoryLiveState is not null,
             equipmentState: EquipmentState,
             hasRemovalOwners: InventoryLiveState is not null && EquipmentState is not null && (_roleLiveState ?? _world?.RoleLiveState) is not null && PartyPoisons is not null,
@@ -685,7 +726,7 @@ public sealed class TriggerScriptSession
             hasEquipmentOwner: EquipmentState is not null,
             hasPoisonOwner: PartyPoisons is not null,
             hasCollectTransformItems: StoreZeroItems is { Count: > 0 },
-            hasBattle: ActiveBattle is not null);
+            hasBattle: ActiveBattle is not null, battleScriptState: _battleScriptState);
 
     internal sealed class EntryRequirementsCollector
     {
@@ -715,11 +756,11 @@ public sealed class TriggerScriptSession
         BattleEquipmentState? equipmentState = null, bool hasRemovalOwners = false, bool removalPartyMatchesWorld = true,
         DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false,
         bool hasRoleOwner = false, bool hasEquipmentOwner = false, bool hasPoisonOwner = false,
-        bool hasCollectTransformItems = false, bool hasBattle = false)
+        bool hasCollectTransformItems = false, bool hasBattle = false, BattleScriptState? battleScriptState = null)
     {
         bool rngAvailable = hasRandom || battleContent is not null;
         var sharedCaps = new SharedValidationCapabilities(
-            HasWorld: world is not null,
+            HasWorld: world is not null || battleScriptState is not null,
             HasCashOwner: hasCashOwner,
             HasInventoryOwner: hasInventoryOwner,
             HasRandom: rngAvailable,
@@ -1103,9 +1144,10 @@ public sealed class TriggerScriptSession
             // resolves the same event object the runtime gate will use (script.c 3196/3229).
             if (caller is null)
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound caller and scene event object.");
-            if (world is null)
+            if (world is null && battleScriptState is null)
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound scene with event object {caller}.");
-            if (caller == 0 || world.Find(caller.Value) is null)
+            if (caller == 0 || world is not null && world.Find(caller.Value) is null
+                || battleScriptState is not null && !battleScriptState.HasObject(caller.Value))
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires event object {caller} in the bound scene.");
         }
 
@@ -1234,6 +1276,7 @@ public sealed class TriggerScriptSession
             }
             var command = _events.CommandAt(_address);
             CurrentPosition = command.Position;
+            SetupInstructionObserved?.Invoke(command.Source, command.Op);
             switch (command.Op)
             {
                 case "end" when command.Mode == "keep":
@@ -1375,6 +1418,9 @@ public sealed class TriggerScriptSession
                 }
                 case "startBattle" when _battleContent is not null:
                 {
+                    BattleStarting?.Invoke(this, new(command.EnemyTeamId, command.IsBoss, _world?.Battlefield ?? 0,
+                        Next(command), command.LossAddress, command.FleeAddress, BattleSource.Story,
+                        command.LossAddress is null ? BattleGoal.Win : BattleGoal.ContinueGame));
                     var battleRoles = BattleRoles!;
                     var activeParty = _battleContent.IsFullRoster && _world is not null ? _world.PartyRoles : null;
                     var partyRoleSnapshots = activeParty is null
@@ -1483,11 +1529,12 @@ public sealed class TriggerScriptSession
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForShop;
                     return;
-                case "teleportParty" when _world is not null:
+                case "teleportParty" when _world is not null || _battleScriptState is not null:
                 {
                     // script.c 0x0038: synchronously invoke current scene's onTeleport (caller 0xFFFF);
                     // if in battle or no onTeleport script, markFailed and jump to operand[0].
-                    int onTeleport = _world.GetSceneOnTeleport(_world.EffectiveSceneId);
+                    int onTeleport = _world is not null ? _world.GetSceneOnTeleport(_world.EffectiveSceneId)
+                        : _battleScriptState!.GetSceneOnTeleport(_battleScriptState.EffectiveSceneId);
                     if (PendingBattle is null && onTeleport != 0)
                     {
                         _callFrames.Push(new CallFrame(Next(command), Caller));
@@ -1510,6 +1557,7 @@ public sealed class TriggerScriptSession
                         IsTrigger = true,
                         Caller = Caller,
                         World = _world,
+                        BattleScriptState = _battleScriptState,
                         CashLiveState = CashLiveState,
                         InventoryLiveState = InventoryLiveState,
                         Random = _battleRandom,
@@ -1600,6 +1648,8 @@ public sealed class TriggerScriptSession
     private int RunNestedPoisonPlayerScript(int scriptEntry, int roleId)
     {
         if (scriptEntry == 0) return 0;
+        if (SetupNestedRunner is not null && ActiveBattle is { } battle)
+            return SetupNestedRunner(scriptEntry, roleId, battle).NextEntry;
         var nested = _world is not null
             ? new TriggerScriptSession(_events, _language, _world, Context.Color, CashLiveState, InventoryLiveState,
                 _battleRandom, _roleLiveState ?? _world.RoleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
@@ -1616,6 +1666,8 @@ public sealed class TriggerScriptSession
     private int RunNestedPoisonEnemyScript(int scriptEntry, int enemySlot)
     {
         if (scriptEntry == 0) return 0;
+        if (SetupNestedRunner is not null && ActiveBattle is { } battle)
+            return SetupNestedRunner(scriptEntry, enemySlot, battle).NextEntry;
         var nested = _world is not null
             ? new TriggerScriptSession(_events, _language, _world, Context.Color, CashLiveState, InventoryLiveState,
                 _battleRandom, _roleLiveState ?? _world.RoleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
@@ -1631,6 +1683,7 @@ public sealed class TriggerScriptSession
 
     private void ReplayAllEquipmentsIfBound()
     {
+        if (SetupEquipmentReplayer is not null) { SetupEquipmentReplayer(); return; }
         var roles = _roleLiveState ?? _world?.RoleLiveState;
         if (ObjectTable is not null && roles is not null && EquipmentState is not null)
             UpdateAllEquipments(_events, _language, ObjectTable, roles, EquipmentState, InventoryLiveState, PartyPoisons, _world, _battleRandom);
@@ -1665,6 +1718,8 @@ public sealed class TriggerScriptSession
     private bool TakeIdleGate(TriggerCommand command)
     {
         if (command.Limit == 0) return true;
+        if (_battleScriptState is not null)
+            return _battleScriptState.TakeIdleGate(Caller, command.Limit, command.Position);
         var owner = (_world ?? throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound scene with event object {Caller}."))
             .Find(Caller) ?? throw new InvalidDataException($"{command.Position}: counted {command.Op} requires event object {Caller} in the bound scene.");
         if (++owner.TriggerIdleCount < command.Limit) return true;
@@ -1684,13 +1739,18 @@ public sealed class TriggerScriptSession
         // command and keeps the script's final dialog context (the reference dialog state is global).
         if (_battleHook is not null)
         {
+            LastBattleOwnedReturnEntry = _hookReturnEntry;
             if (_battleHookOwner is { } owner)
-                _world!.SetObjectScript(owner.NameObjectId, _hookReturnEntry, owner.SlotIndex);
+            {
+                if (_world is not null) _world.SetObjectScript(owner.NameObjectId, _hookReturnEntry, owner.SlotIndex);
+                else _battleScriptState!.ObjectScripts[(owner.NameObjectId, owner.SlotIndex)] = _hookReturnEntry;
+            }
             _battleHookOwner = null;
             _battleHook = null;
             _hookReturnEntry = 0;
             ExitBattleOwnedInvocation();
-            PendingBattle!.Lifecycle.AcknowledgeRoleHook();
+            if (SetupRoleHookReceipt is not null) SetupRoleHookReceipt();
+            else PendingBattle!.Lifecycle.AcknowledgeRoleHook();
             Caller = _parkedCaller; // the parked outer call keeps its own caller (PAL_RunTriggerScript state)
             Phase = TriggerScriptPhase.WaitingForBattle;
             return;

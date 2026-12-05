@@ -1,0 +1,291 @@
+using Pal.Core.State;
+using Pal.Core.Events;
+using Pal.Core.Dialogue;
+
+namespace Pal.Core.Battle;
+
+/// <summary>The setup-only battle entry. Commands and presentation receipts are its only subsequent inputs.</summary>
+internal sealed class BattleExecution
+{
+    private readonly BattleSetup setup;
+    private readonly BattleFixedData data;
+    private readonly OriginalBattleRandom random;
+    private readonly RoleLiveState roles;
+    private readonly BattleEquipmentState equipment;
+    private readonly InventoryLiveState? inventory;
+    private readonly CashLiveState? cash;
+    private readonly BattleMagicTable magics;
+    private readonly PartyPoisonState poisons;
+    private readonly IReadOnlyDictionary<int, int> fixedPoisonLevels;
+    private readonly Dictionary<(int ObjectId, int SlotIndex), int> objectScripts;
+    private readonly ClassicBattleLifecycleSession lifecycle;
+    private readonly List<BattleEvent> events = new();
+    private readonly List<BattleScriptOutcome> scriptOutcomes = new();
+    private readonly int acknowledged;
+    private int pauseCount;
+    private int caller, lastCaller;
+    private readonly BattleScriptState scriptState;
+
+    internal BattleExecution(BattleSetup setup, BattleDataRepository repository, int acknowledged = 0)
+    {
+        ArgumentNullException.ThrowIfNull(setup);
+        ArgumentNullException.ThrowIfNull(repository);
+        this.setup = BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
+        this.acknowledged = acknowledged;
+        data = repository.Resolve(this.setup.DataVersion);
+        var state = this.setup.State;
+        caller = state.Script.Caller;
+        lastCaller = state.Script.LastCaller;
+        if (state.PartyRoleIds.Count is < 1 or > 3 || state.PartyRoleIds.Distinct().Count() != state.PartyRoleIds.Count
+            || !state.PartyRoleIds.Contains(state.LeaderRoleId))
+            throw new InvalidDataException("Battle setup requires one to three distinct participants and their leader.");
+        roles = new(state.Roles);
+        equipment = BattleEquipmentState.FromSnapshot(state.Equipment);
+        inventory = state.Inventory is null ? null : new(state.Inventory);
+        cash = state.Cash is uint balance ? new(balance) : null;
+        objectScripts = state.ObjectScripts.ToDictionary(x => (x.ObjectId, x.SlotIndex), x => x.Entry);
+        scriptState = new(state.Script, objectScripts, state.PartyRoleIds, state.LeaderRoleId);
+        magics = data.Content.CreateMagicTable();
+        foreach (var damage in state.MagicDamage) magics.GetOrCreate(damage.MagicNumber).BaseDamage = damage.BaseDamage;
+        var poisonByRole = state.Poisons.ToDictionary(row => row.RoleId);
+        fixedPoisonLevels = data.Objects?.ExtractPoisonLevels() ?? new Dictionary<int, int>();
+        var poisonLevels = fixedPoisonLevels.ToDictionary(p => p.Key, p => p.Value);
+        foreach (var level in state.PoisonLevels) poisonLevels[level.PoisonId] = level.Level;
+        poisons = new(state.PartyRoleIds, state.PartyRoleIds.Select(id => poisonByRole[id].Slots).ToArray(), poisonLevels);
+        random = OriginalBattleRandom.FromState(this.setup.RandomState);
+        lifecycle = new(state.PartyRoleIds.Select(id => roles.Roles[id]).ToArray(),
+            state.PartyRoleIds.Select(ProjectPlayer).ToArray(),
+            data.Content.Enemies(this.setup.Configuration.EnemyTeamId).Select(ProjectEnemy).ToArray(),
+            data.Content.GrowthForParty(state.PartyRoleIds),
+            random, equipment, runEnemyBattleEndScripts: true, isBossBattle: this.setup.Configuration.IsBoss,
+            readRoleHookScript: ReadRoleHookScript, cashLiveState: cash, enableCombatScripts: true,
+            runEnemyScript: (combat, address, slot) => RunScript(address, slot, combat).NextEntry);
+        lifecycle.BindMagicContext(data.Objects, magics, data.BattlefieldMagicEffects);
+        lifecycle.BindPoisonContext(poisons,
+            (address, role) => RunScript(address, role, lifecycle.ActiveCombat!).NextEntry,
+            (address, slot) => RunScript(address, slot, lifecycle.ActiveCombat!).NextEntry);
+        lifecycle.BindCommandContext(inventory,
+            (address, scriptCaller) => RunScript(address, scriptCaller, lifecycle.ActiveCombat!),
+            (objectId, slot, entry) => objectScripts[(objectId, slot)] = entry,
+            objectScriptOverrides: objectScripts, roleLiveState: roles);
+        lifecycle.UseSetupObjectScriptEntries();
+        roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+        Record("started");
+    }
+
+    private ClassicBattlePlayer ProjectPlayer(int roleId)
+    {
+        var fixedPlayer = data.Content.Players.Single(player => player.RoleId == roleId);
+        var role = roles.Roles[roleId];
+        return fixedPlayer with
+        {
+            Hp = role.Hp, MaxHp = role.MaxHp, Mp = role.Mp, MaxMp = role.MaxMp,
+            Attack = role.Attack, MagicPower = role.MagicPower, Defense = role.Defense,
+            Dexterity = role.Dexterity, FleeRate = role.FleeRate, Equipment = role.Equipment,
+            Statuses = role.Statuses, Magics = role.Magics, AttackAll = role.AttackAll != 0,
+            CooperativeMagic = role.CooperativeMagic, CoveredByRoleId = role.CoveredByRoleId,
+            PoisonResistance = role.PoisonResistance, ElementalResistance = role.ElementalResistance,
+            NameObjectId = fixedPlayer.NameObjectId is null ? null : role.NameWord
+        };
+    }
+
+    private ClassicBattleEnemy ProjectEnemy(ClassicBattleEnemy enemy)
+    {
+        int objectId = enemy.ObjectId == 0 ? enemy.Id : enemy.ObjectId;
+        int Entry(int slot, int fallback) => objectScripts.GetValueOrDefault((objectId, slot),
+            data.Objects?.GetEnemy(objectId) is not null ? data.Objects.GetScriptSlot(objectId, slot) : fallback);
+        return enemy with
+        {
+            TurnStartScript = Entry(0, enemy.TurnStartScript),
+            BattleEndScript = Entry(1, enemy.BattleEndScript),
+            ReadyScript = Entry(2, enemy.ReadyScript)
+        };
+    }
+
+    private int ReadRoleHookScript(ClassicBattlePlayer player, ClassicBattleHookKind kind)
+    {
+        int slot = kind == ClassicBattleHookKind.FriendDeath ? 0 : 1;
+        int fallback = kind == ClassicBattleHookKind.FriendDeath ? player.FriendDeathScript : player.DyingScript;
+        if (player.NameObjectId is null) return fallback;
+        int name = roles.Roles[player.RoleId].NameWord;
+        return objectScripts.GetValueOrDefault((name, slot),
+            data.Objects?.GetPlayer(name) is not null ? data.Objects.GetScriptSlot(name, slot) : fallback);
+    }
+
+    public BattleResult? Result { get; private set; }
+    public BattlePause? PendingPause { get; private set; }
+    public ClassicBattleView Current => lifecycle.Current.Combat;
+    public BattleStateSnapshot State => CaptureState();
+    public IReadOnlyList<BattleEvent> Events => events.AsReadOnly();
+    public void SelectAttack(int partyIndex, int enemySlot) => lifecycle.SelectAttack(partyIndex, enemySlot);
+    internal bool Accept(BattleInput input)
+    {
+        switch (input.Kind)
+        {
+            case "attack": SelectAttack(input.PartyIndex, input.Target); return true;
+            case "magic": lifecycle.SelectMagic(input.PartyIndex, input.ObjectId, input.Target); return true;
+            case "defend": lifecycle.SelectDefend(input.PartyIndex); return true;
+            case "attackAll": lifecycle.SelectAttackAll(input.PartyIndex); return true;
+            case "flee": lifecycle.SelectFlee(input.PartyIndex); return true;
+            case "cooperative": lifecycle.SelectCooperativeMagic(input.PartyIndex, input.Target); return true;
+            case "item": lifecycle.SelectItem(input.PartyIndex, input.ObjectId, input.Target); return true;
+            case "throw": lifecycle.SelectItem(input.PartyIndex, input.ObjectId, input.Target, isThrow: true); return true;
+            case "auto": lifecycle.SelectAutoBattle(); return true;
+            case "manual": lifecycle.DisableAutoBattle(); return true;
+            case "cancel": return lifecycle.CancelSelection();
+            case "advance": return Advance();
+            default: throw new InvalidDataException("Unknown battle command.");
+        }
+    }
+    public bool Advance()
+    {
+        if (Result is not null || !lifecycle.ResolveNextAction()) return false;
+        roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+        Record("action");
+        while (lifecycle.Current.Combat.PendingRoleHook is { } hook)
+        {
+            Pause("roleHook", hook.ScriptAddress);
+            var trigger = CreateScript(lifecycle.ActiveCombat!, withLifecycle: true);
+            trigger.StartBattleHook();
+            ResumeScript(trigger);
+            scriptOutcomes.Add(new(scriptOutcomes.Count + 1, hook.ScriptAddress, hook.RoleId,
+                trigger.LastBattleOwnedReturnEntry, trigger.ScriptSuccess, "roleHook"));
+            roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+            Record("roleHookCompleted");
+        }
+        while (lifecycle.PendingBattleEndScript is { } endScript)
+        {
+            roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+            Pause("battleEnd", endScript.ScriptAddress);
+            var trigger = CreateScript(lifecycle.ActiveCombat!, withLifecycle: true);
+            trigger.StartBattleEndScript();
+            ResumeScript(trigger);
+            scriptOutcomes.Add(new(scriptOutcomes.Count + 1, endScript.ScriptAddress, endScript.EnemySlot,
+                null, trigger.ScriptSuccess, "battleEnd"));
+            Record("battleEndCompleted");
+        }
+        if (lifecycle.Completion is { } completion)
+        {
+            roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+            var configuration = setup.Configuration;
+            int branch = completion.Outcome switch
+            {
+                ClassicBattlePhase.Lost => configuration.LossAddress ?? configuration.NextAddress,
+                ClassicBattlePhase.Escaped => configuration.FleeAddress ?? configuration.NextAddress,
+                _ => configuration.NextAddress
+            };
+            var frozenEvents = Array.AsReadOnly(events.ToArray());
+            Result = new(completion.Outcome, Current.ScriptBattleResult, branch, CaptureState(), random.CurrentState,
+                completion.ExperienceGranted, completion.CashGranted, lifecycle.VictorySettlement,
+                frozenEvents, BattleSetupJson.Hash(frozenEvents))
+                { ScriptOutcomes = Array.AsReadOnly(scriptOutcomes.ToArray()) };
+        }
+        return true;
+    }
+
+    private TriggerScriptSession CreateScript(ClassicBattleSession? combat, bool withLifecycle = false)
+    {
+        if (data.Scripts is null || data.Language is null)
+            throw new InvalidDataException("Battle data version has no executable script package.");
+        var trigger = TriggerScriptSession.ForSharedRoles(data.Scripts, data.Language, data.Content, random,
+            roles, cashLiveState: cash, inventoryLiveState: inventory, equipmentState: equipment,
+            partyPoisons: poisons, objectTable: data.Objects, storeZeroItems: data.StoreZeroItems);
+        trigger.MagicTable = magics;
+        trigger.EnemyTemplates = data.EnemyTemplates;
+        trigger.BattlefieldMagicEffects = data.BattlefieldMagicEffects;
+        trigger.BindBattle(combat);
+        trigger.BindSetupInvocation(caller, lastCaller, withLifecycle ? lifecycle : null, scriptState);
+        trigger.SetupNestedRunner = RunScript;
+        trigger.SetupEquipmentReplayer = ReplayEquipments;
+        if (withLifecycle) trigger.SetupRoleHookReceipt = lifecycle.AcknowledgeSetupRoleHook;
+        trigger.SetupInstructionObserved = (source, op) =>
+        {
+            caller = trigger.Caller;
+            lastCaller = trigger.LastCaller;
+            var instruction = new BattleScriptEffect(events.Count + 1, source.Position.SourceAddress, op,
+                BattleSetupJson.Canonical(data.Scripts.GetCommandContent(source.Position.SourceAddress)));
+            events.Add(new(events.Count + 1, "script", Current, CaptureState(),
+                Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()), Script: instruction));
+        };
+        return trigger;
+    }
+
+    private (int NextEntry, bool Success) RunScript(int address, int scriptCaller, ClassicBattleSession? combat)
+    {
+        if (address == 0) return (0, true);
+        var trigger = CreateScript(combat);
+        if (combat is null) trigger.StartAtAddress(address, scriptCaller);
+        else trigger.RunBattleScript(address, scriptCaller, combat);
+        ResumeScript(trigger);
+        scriptOutcomes.Add(new(scriptOutcomes.Count + 1, address, trigger.Caller,
+            trigger.ReturnEntry, trigger.ScriptSuccess, "combat"));
+        return (trigger.ReturnEntry, trigger.ScriptSuccess);
+    }
+
+    private void ReplayEquipments()
+    {
+        if (data.Objects is null) return;
+        TriggerScriptSession.UpdateSetupEquipments(roles, equipment,
+            item => data.Objects.GetScriptSlot(item, 1, objectScripts),
+            (entry, role) => RunScript(entry, role, null).NextEntry,
+            (item, entry) => objectScripts[(item, 1)] = entry);
+    }
+
+    private void ResumeScript(TriggerScriptSession trigger)
+    {
+        while (true)
+        {
+            caller = trigger.Caller;
+            lastCaller = trigger.LastCaller;
+            if (trigger.Phase is TriggerScriptPhase.Completed or TriggerScriptPhase.WaitingForBattle) return;
+            if (trigger.PendingTransition is { } transition)
+            {
+                Pause(transition.Kind, transition.Position.SourceAddress, transition.MagicCastSegment,
+                    transition: new(transition.Kind, transition.Parameter, transition.ScreenTransition,
+                        transition.RngPlayback, transition.RestoreRngBackup));
+                trigger.AcknowledgeTransition(transition.Id);
+            }
+            else if (trigger.PendingDisplay is { } display)
+            {
+                Pause("display", display.MessageReferences[0].Position.SourceAddress,
+                    dialogue: new(display.Context, display.Content));
+                // Presentation receipts complete the same text-control machine with explicit
+                // virtual elapsed time. Wall-clock delay and host rendering never enter the rules.
+                while (display.Display.Current.Phase != DialogueDisplayPhase.Completed)
+                    display.Display.Update(1000, advancePressed: true, acceleratePressed: true);
+                trigger.AcknowledgeDisplay(display.Id);
+            }
+            else throw new InvalidDataException($"Battle script requires unsupported receipt {trigger.Phase}.");
+        }
+    }
+
+    private void Pause(string kind, int address, BattleMagicCastSegmentSpec? segment = null,
+        BattleDialoguePresentation? dialogue = null, BattleTransitionPresentation? transition = null)
+    {
+        var pause = new BattlePause(++pauseCount, kind, address, segment, dialogue, transition);
+        events.Add(new(events.Count + 1, "pause", Current, CaptureState(),
+            Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()), pause));
+        if (pauseCount <= acknowledged) return;
+        PendingPause = pause;
+        throw new BattleSuspendedException();
+    }
+
+    private BattleStateSnapshot CaptureState() => new(
+        Array.AsReadOnly(scriptState.PartyRoles.ToArray()), scriptState.LeaderRoleId,
+        Array.AsReadOnly(roles.Roles.Values.OrderBy(r => r.RoleId).Select(BattleRoleSnapshotHelper.Freeze).ToArray()),
+        equipment.Capture(), Array.AsReadOnly(poisons.PartyRoleIds.Select(id =>
+            new BattlePoisonRow(id, Array.AsReadOnly(poisons.Slots(id).ToArray()))).ToArray()),
+        inventory is null ? null : Array.AsReadOnly(inventory.Slots.Where(slot => slot.ItemId != 0).ToArray()),
+        cash?.Cash, Array.AsReadOnly(objectScripts.OrderBy(x => x.Key.ObjectId).ThenBy(x => x.Key.SlotIndex)
+            .Select(x => new BattleObjectScript(x.Key.ObjectId, x.Key.SlotIndex, x.Value)).ToArray()),
+        Array.AsReadOnly(magics.CaptureRecords().Select(m => new BattleMagicDamage(m.MagicNumber, m.BaseDamage)).ToArray()),
+        scriptState.Capture(caller, lastCaller))
+        {
+            ScriptEffects = scriptState.Effects,
+            PoisonLevels = Array.AsReadOnly(poisons.CaptureLevels(fixedPoisonLevels).OrderBy(p => p.Key)
+                .Select(p => new BattlePoisonLevel(p.Key, p.Value)).ToArray())
+        };
+
+    private void Record(string kind) => events.Add(new(events.Count + 1, kind, Current, CaptureState(),
+        Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray())));
+}

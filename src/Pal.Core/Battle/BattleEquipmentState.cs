@@ -30,7 +30,7 @@ public sealed record BattleEquipmentObject(int ObjectId, IReadOnlyList<BattleEqu
 /// projections (PAL_GetPlayerAttackStrength/Defense/Dexterity global.c 1736/1800/1832 and PAL_GetPlayerBattleSprite
 /// global.c 1978-2008). Retains the nullable field 65 equipment word for selected-combat validation;
 /// the field 4 attackAll word is the reference all-target capability source.</summary>
-public sealed class BattleEquipmentState
+public sealed partial class BattleEquipmentState
 {
     public const int RoleCount = 6;   // MAX_PLAYER_ROLES (palcommon.h)
     public const int SlotCount = 6;   // MAX_PLAYER_EQUIPMENTS (kBodyPartHead..kBodyPartWear)

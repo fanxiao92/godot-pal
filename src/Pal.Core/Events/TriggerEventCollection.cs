@@ -11,6 +11,10 @@ public sealed class TriggerEventCollection
     private readonly Dictionary<(string FileId, string Id), TriggerEventEntry> _entries = [];
     private readonly Dictionary<int, TriggerCommand> _commands = [];
     private readonly Dictionary<(string FileId, string Label), int> _labels = [];
+    private string sourceIndexText = "";
+    private IReadOnlyDictionary<string, string> sourceEventTexts = new Dictionary<string, string>();
+    internal (string IndexText, IReadOnlyDictionary<string, string> EventTexts) CaptureTexts() =>
+        (sourceIndexText, sourceEventTexts);
     internal TriggerCommand CommandAt(int address) => _commands[address];
     public int InstructionCount { get; private init; }
     public IReadOnlyList<TriggerEventEntry> Entries => Array.AsReadOnly(_entries.Values.ToArray());
@@ -208,7 +212,12 @@ public sealed class TriggerEventCollection
             throw new InvalidDataException("index.json: files must be sorted unique identifiers.");
         if (!fileIds.ToHashSet(StringComparer.Ordinal).SetEquals(eventTexts.Keys))
             throw new InvalidDataException("index.json: supplied event files do not match the complete files list.");
-        var collection = new TriggerEventCollection { InstructionCount = count };
+        var collection = new TriggerEventCollection
+        {
+            InstructionCount = count, sourceIndexText = indexText,
+            sourceEventTexts = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(
+                eventTexts.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))
+        };
         foreach (string fileId in fileIds)
         {
             using var file = EventJson.Parse(eventTexts[fileId], fileId + ".json");

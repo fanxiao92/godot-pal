@@ -11,6 +11,10 @@ namespace Pal.Game;
 /// <summary>Validated, immutable selection shared by the process entry and embedded scenes.</summary>
 public sealed class GameSceneConfiguration
 {
+#if DEBUG
+    /// <summary>Explicit local diagnostic export, restricted to a repository .artifacts directory.</summary>
+    public string? BattleExportDirectory { get; private set; }
+#endif
     private GameSceneConfiguration(string root, string profile, bool staticAcceptance, string? dialogueProfile,
         string? battleProfile, string language)
     {
@@ -89,6 +93,21 @@ public sealed class GameSceneConfiguration
 
     public static GameSceneConfiguration FromArguments(params string[] arguments)
     {
+#if DEBUG
+        int exportIndex = Array.IndexOf(arguments, "--battle-export-directory");
+        if (exportIndex >= 0)
+        {
+            if (arguments.Count(a => a == "--battle-export-directory") != 1 || exportIndex + 1 >= arguments.Length
+                || arguments[exportIndex + 1].StartsWith("--", StringComparison.Ordinal))
+                throw new InvalidDataException("Battle export requires exactly one directory value.");
+            string directory = Battle.BattleSetupExporter.ValidateDirectory(arguments[exportIndex + 1]);
+            var exportSelection = FromArguments(arguments.Where((_, i) => i != exportIndex && i != exportIndex + 1).ToArray());
+            if (exportSelection.WorldManifest is null || exportSelection.CampaignData is null)
+                throw new InvalidDataException("Battle export requires the native world and campaign data selection.");
+            exportSelection.BattleExportDirectory = directory;
+            return exportSelection;
+        }
+#endif
         if (arguments.Length == 0)
             return CreateDefault98TitleLaunch();
 

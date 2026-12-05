@@ -6,6 +6,8 @@ public sealed class DialogueLanguagePackage
     private readonly Dictionary<(int StartMessageId, int Span), DialogueMessageBlock> _blocks;
 
     public string Language { get; }
+    internal IReadOnlyList<DialogueMessageBlock> CaptureBlocks() => Array.AsReadOnly(_blocks.Values
+        .OrderBy(block => block.StartMessageId).ThenBy(block => block.EndMessageId).ToArray());
 
     public DialogueLanguagePackage(string language, IEnumerable<DialogueMessageBlock> blocks)
     {
