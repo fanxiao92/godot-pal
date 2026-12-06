@@ -2,6 +2,7 @@ name: dynamic-scene
 version: "1"
 description: "No-combat --dynamic-profile startup, trigger dialogue, auto-walker & NPC movement, and retained exploration exit."
 timeoutSeconds: 90
+battleCapacity: 0
 tolerancePercent: 1.0
 args:
   - --dynamic-profile

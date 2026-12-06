@@ -196,6 +196,7 @@ public sealed class BattleSolver
             while (battle.Result is null && battle.Current.SelectingPlayerIndex is null && battle.Current.Round <= round)
             {
                 if (!verification) CheckTime();
+                if (battle.PendingPause is { Kind: "roundBoundary" } && battle.Current.Round >= budget.RoundLimit) return;
                 if (battle.PendingPause is { } pause) battle.Acknowledge(pause.Sequence);
                 else if (!battle.Advance()) throw new InvalidOperationException("Battle made no progress at a round boundary.");
                 if (!verification) CheckTime();

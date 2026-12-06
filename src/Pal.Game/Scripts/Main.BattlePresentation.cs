@@ -367,6 +367,40 @@ public partial class Main
         return true;
     }
 
+    private bool EnterBattleRoundBoundary(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
+    {
+        if (request.Session.PendingPause is not { Kind: "roundBoundary" } pause) return false;
+        cursor.PauseSequence = pause.Sequence;
+        if (isStory) StoryBattleMode = StoryBattlePresentation.RoundBoundary;
+        else WorldBattleMode = StoryBattlePresentation.RoundBoundary;
+        if (Display is not null) { Display.ZIndex = 0; Display.SetProcess(false); }
+        return true;
+    }
+
+    private void ContinueBattleRound(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
+    {
+        var session = request.Session;
+        if (session.PendingPause is not { Kind: "roundBoundary" } pause || pause.Sequence != cursor.PauseSequence
+            || !session.Acknowledge(pause.Sequence))
+            throw new InvalidOperationException("Battle round-control receipt is stale.");
+        ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : dynamicSession?.World.Audio);
+        cursor.PresentedCombat = null;
+        // ACK rebuilds the execution. Match the already consumed event rather than treating
+        // its new record references as a new action (including dead actors' queue passes).
+        var presented = session.Events.FirstOrDefault(item => item.Sequence == cursor.ActionSequence && item.Kind == "action");
+        if (isStory)
+        {
+            storyLastPresentedAction = presented?.Combat.LastAction;
+            storyLastFleeAttempt = presented?.Combat.LastFleeAttempt;
+            storyLastPresentedSimulatedMagic = presented?.Combat.LastSimulatedMagic;
+        }
+        else
+        {
+            worldBattleLastAction = presented?.Combat.LastAction;
+            worldBattleLastFlee = presented?.Combat.LastFleeAttempt;
+        }
+    }
+
     private bool StepBattlePause(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory, uint now)
     {
         var session = request.Session;
@@ -374,6 +408,7 @@ public partial class Main
         ConsumeBattleEvents(request, cursor, audio);
         while (session.PendingPause is { } pause)
         {
+            if (EnterBattleRoundBoundary(request, cursor, isStory)) return true;
             // These boundaries start the private script only after feedback/settlement finishes.
             if (pause.Kind is "roleHook" or "battleEnd")
             {

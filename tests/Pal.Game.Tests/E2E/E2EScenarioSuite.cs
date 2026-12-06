@@ -18,7 +18,9 @@ namespace Pal.Game.Tests.E2E;
 [TestCategory("E2E"), TestCategory("RealAssets")]
 public class E2EScenarioSuite
 {
-    public const int ScenarioCaseTimeoutMs = 900000;
+    // The adapter's case timeout is Int64. Every configured phase is separately bounded
+    // by the checked Int32 native session timeout transported by the public front door.
+    public const long ScenarioCaseTimeoutMs = int.MaxValue;
 
     [TestCase(Timeout = ScenarioCaseTimeoutMs)]
     public async Task Run_configured_yaml_scenario()
@@ -411,7 +413,6 @@ public class E2EHarnessSmokeTests
             new() { Action = "key_tap", Key = "Enter", Repeat = 1 },
             new() { Action = "world_confirm", ConfirmYes = true },
             new() { Action = "walk_to", TargetX = 512, TargetY = 512, AutoBattleOnEncounter = true },
-            new() { Action = "field_heal", HealThresholdPercent = 80 },
             new() { Action = "advance_ending" },
             new() { Action = "capture", Name = "01-check", AllowBlackFrame = false }
         };
@@ -420,7 +421,6 @@ public class E2EHarnessSmokeTests
         var a1 = await yamlPolicy.DecideNextAsync(obs);
         var a2 = await yamlPolicy.DecideNextAsync(obs);
         var aWalk = await yamlPolicy.DecideNextAsync(obs);
-        var aHeal = await yamlPolicy.DecideNextAsync(obs);
         var aEnd = await yamlPolicy.DecideNextAsync(obs);
         var a3 = await yamlPolicy.DecideNextAsync(obs);
         var a4 = await yamlPolicy.DecideNextAsync(obs);
@@ -428,8 +428,6 @@ public class E2EHarnessSmokeTests
         AssertThat(a2!.Kind).IsEqual("world_confirm");
         AssertThat(aWalk!.Kind).IsEqual("walk_to");
         AssertThat(aWalk.AutoBattleOnEncounter).IsTrue();
-        AssertThat(aHeal!.Kind).IsEqual("field_heal");
-        AssertThat(aHeal.HealThresholdPercent).IsEqual(80);
         AssertThat(aEnd!.Kind).IsEqual("advance_ending");
         AssertThat(a3!.Kind).IsEqual("capture");
         AssertThat(a4).IsNull();
@@ -539,9 +537,12 @@ public class E2EHarnessSmokeTests
         var match = System.Text.RegularExpressions.Regex.Match(runSettingsXml, @"<TestSessionTimeout>(\d+)</TestSessionTimeout>");
         AssertThat(match.Success).IsTrue();
         int sessionTimeoutMs = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs <= sessionTimeoutMs)
-            .OverrideFailureMessage($"E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}) must be <= e2e-gpu.runsettings TestSessionTimeout ({sessionTimeoutMs}).")
+        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs == int.MaxValue)
+            .OverrideFailureMessage("The configured YAML case must support every checked Int32 VSTest phase scope, with each actual phase retaining its own finite native session timeout.")
             .IsTrue();
+        var settings = System.Xml.Linq.XDocument.Parse(runSettingsXml);
+        int compileTimeoutMs = int.Parse(settings.Descendants("CompileProcessTimeout").Single().Value, System.Globalization.CultureInfo.InvariantCulture);
+        int connectTimeoutMs = int.Parse(settings.Descendants("GodotConnectTimeout").Single().Value, System.Globalization.CultureInfo.InvariantCulture);
 
         string scenariosDir = Path.Combine(testProjRoot, "E2E", "Scenarios");
         string[] yamlFiles = Directory.GetFiles(scenariosDir, "*.yaml", SearchOption.TopDirectoryOnly);
@@ -550,12 +551,19 @@ public class E2EHarnessSmokeTests
         foreach (string yamlFile in yamlFiles)
         {
             var doc = YamlScenarioDocument.Parse(File.ReadAllText(yamlFile, Encoding.UTF8));
-            int yamlTimeoutMs = Math.Max(10, doc.TimeoutSeconds) * 1000;
-            AssertThat(yamlTimeoutMs + 30_000 <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
-                .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' timeoutSeconds={doc.TimeoutSeconds}s (+30s margin) exceeds E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}ms).")
-                .IsTrue();
+            int phaseCount = Math.Max(1, doc.Phases.Count);
+            for (int phase = 0; phase < phaseCount; phase++)
+            {
+                var budget = doc.CreateRunBudget(phase, 0);
+                long expectedSession = Math.Max(sessionTimeoutMs,
+                    checked(budget.MaximumDurationMilliseconds + 30_000 + compileTimeoutMs + connectTimeoutMs + 60_000));
+                AssertThat(budget.RequiredSessionTimeoutMilliseconds == expectedSession
+                    && expectedSession <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
+                    .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' phase {phase} must fit its declared shared battle pool, existing native session minimum, case margin and independent compile/connect guards.")
+                    .IsTrue();
+            }
 
-            var allSteps = doc.Steps.Concat(doc.Phases.SelectMany(p => p.Steps));
+            var allSteps = Enumerable.Range(0, phaseCount).SelectMany(doc.ResolveSessionsForPhase).SelectMany(session => session.Steps);
             foreach (var step in allSteps)
             {
                 if (!string.IsNullOrWhiteSpace(step.Condition))

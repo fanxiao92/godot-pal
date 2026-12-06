@@ -432,7 +432,8 @@ public sealed class TriggerEventCollection
                 "showMagicCastAnimation" => ["playerOperand"],
                 _ => TriggerNamedContentProfile.Fields(op, opcode)
             };
-            EventJson.Keys(node, context, ["label", "op", "next", "source", ..fields]);
+            EventJson.Keys(node, context, ["label", "op", "next", "source", ..fields],
+                op == "startBattle" ? ["battleSource"] : []);
             var position = new TriggerPosition(fileId, label, address);
             var retainedSource = new TriggerCommandSource(position, opcode, Array.AsReadOnly(operands.Select(value => value.GetInt32()).ToArray()));
             var command = new TriggerCommand(retainedSource, op, EventJson.Reference(node, "next"), node.Clone());
@@ -548,6 +549,12 @@ public sealed class TriggerEventCollection
                     break;
                 case "startBattle":
                     if (opcode != 7) throw new InvalidDataException("Invalid startBattle mapping.");
+                    command.BattleSource = node.TryGetProperty("battleSource", out _) ? EventJson.Text(node, "battleSource") switch
+                    {
+                        "story" => BattleSource.Story,
+                        "encounter" => BattleSource.Encounter,
+                        _ => throw new InvalidDataException("startBattle.battleSource must be story or encounter.")
+                    } : BattleSource.Story;
                     command.EnemyTeamId = EventJson.Word(node, "enemyTeamId");
                     command.LossReference = EventJson.Reference(node, "lossTarget");
                     command.FleeReference = EventJson.Reference(node, "fleeTarget");
@@ -1268,6 +1275,7 @@ internal sealed class TriggerCommand(TriggerCommandSource source, string op, str
     internal int RngWord { get; set; }
     internal int MessageId { get; set; }
     internal int EnemyTeamId { get; set; }
+    internal BattleSource BattleSource { get; set; }
     internal bool IsBoss { get; set; }
     internal string? LossReference { get; set; }
     internal string? FleeReference { get; set; }

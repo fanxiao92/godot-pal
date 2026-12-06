@@ -1535,7 +1535,10 @@ public sealed class TriggerScriptBattleBindingTests
         Assert.Equal(10u, cash.Cash);
         first.Session.SelectAttack(0, 0);
         for (int i = 0; i < 8 && first.Session.Current.Phase == ClassicBattlePhase.Resolving; i++)
+        {
             Assert.True(first.Session.Advance());
+            first.Session.AcknowledgeRoundBoundary();
+        }
         Assert.Equal(ClassicBattlePhase.Selecting, first.Session.Current.Phase);
         Assert.Equal(10u, cash.Cash);
         Assert.Equal(10u, first.Session.State.Cash); // a partial KO has not granted the full reward
@@ -1747,6 +1750,7 @@ public sealed class TriggerScriptBattleBindingTests
             Assert.Equal(expectedHp[round], session.Current.Enemies.Select(e => e.Hp));
             if (round < 4)
                 for (int remaining = 0; remaining < 5 - round; remaining++) Assert.True(session.Advance());
+            session.AcknowledgeRoundBoundary();
             Assert.Equal(round == 4 ? ClassicBattlePhase.Won : ClassicBattlePhase.Selecting, session.Current.Phase);
             Assert.Null(session.Result);
             Assert.Same(initialRole, script.BattleRole);

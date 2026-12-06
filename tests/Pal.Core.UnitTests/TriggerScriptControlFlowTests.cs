@@ -1530,6 +1530,7 @@ public class TriggerScriptControlFlowTests
         battle.Session.SelectAttack(0, 0);
         while (battle.Session.Result is null && battle.Session.EndScript() is null)
             if (!battle.Session.Advance()) break;
+        battle.Session.AcknowledgeRoundBoundary();
         if (battle.Session.EndScript() is null && battle.Session.Result is null) battle.Session.SelectAttack(0, 1);
         while (battle.Session.Result is null && battle.Session.EndScript() is null)
             if (!battle.Session.Advance()) break;

@@ -311,6 +311,10 @@ function Test-T3SubdomainCacheHit {
         $markerFull = Join-Path $AssetsDir $Subdomain.MarkerRelPath
         if (-not (Test-Path -LiteralPath $markerFull)) { return $false }
     }
+    if ($Subdomain.Name -ceq 'scene4' -and
+        -not (Test-PalNativeImportClosure -NativeOutputRoot (Join-Path $AssetsDir 'Scene4'))) {
+        return $false
+    }
     return $true
 }
 
@@ -675,6 +679,10 @@ function Initialize-T3Assets {
         if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sub)) {
             $dirtySubdomains.Add($sub)
         }
+    }
+    if (@($dirtySubdomains | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
+        @($dirtySubdomains | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
+        foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirtySubdomains.Add($sub) }
     }
 
     # The front door supplies its mandatory lint after existing read-only validation,

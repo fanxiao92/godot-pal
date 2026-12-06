@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Godot;
 
@@ -48,9 +50,12 @@ internal static class GameProjectMount
             throw new DirectoryNotFoundException("Production Pal.Game project not found at: " + gameRoot);
 
         string zipPath = Path.Combine(Path.GetTempPath(), $"pal-game-mount-{OS.GetProcessId()}-{Guid.NewGuid():N}.zip");
+        string? nativeImportPack = null;
+        string scene4Root = Path.Combine(gameRoot, "Assets", "T3Real", "Scene4");
         var referencedImports = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
+            if (includeRealAssets && Directory.Exists(scene4Root)) nativeImportPack = CreateNativeImportPack([scene4Root]);
             using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
             {
                 var filesToPack = baseProjectAlreadyMounted
@@ -58,8 +63,10 @@ internal static class GameProjectMount
                     : EnumeratePackFiles(gameRoot, includeRealAssets);
                 foreach ((string file, string relative) in filesToPack)
                 {
+                    bool declaredScene4 = includeRealAssets && relative.StartsWith("Assets/T3Real/Scene4/", StringComparison.Ordinal);
+                    if (declaredScene4 && relative.Contains("/.godot/imported/", StringComparison.Ordinal)) continue;
                     archive.CreateEntryFromFile(file, relative, CompressionLevel.NoCompression);
-                    if (relative.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
+                    if (!declaredScene4 && relative.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
                     {
                         foreach (Match match in ImportedAssetPattern.Matches(File.ReadAllText(file)))
                             referencedImports.Add(match.Groups[1].Value);
@@ -77,6 +84,7 @@ internal static class GameProjectMount
         catch
         {
             if (File.Exists(zipPath)) try { File.Delete(zipPath); } catch (IOException) { }
+            if (nativeImportPack is not null) try { File.Delete(nativeImportPack); } catch (IOException) { }
             throw;
         }
 
@@ -85,6 +93,7 @@ internal static class GameProjectMount
             if (File.Exists(zipPath)) File.Delete(zipPath);
             throw new InvalidOperationException("ProjectSettings.LoadResourcePack failed for: " + zipPath);
         }
+        if (nativeImportPack is not null) LoadNativeImportPack(nativeImportPack);
 
         if (!baseProjectAlreadyMounted)
         {
@@ -95,6 +104,90 @@ internal static class GameProjectMount
         {
             if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
                 try { File.Delete(zipPath); } catch (IOException) { }
+        };
+    }
+
+    internal static void MountNativeImports(params string[] nativeOutputRoots)
+    {
+        string? pack = CreateNativeImportPack(nativeOutputRoots);
+        if (pack is not null) LoadNativeImportPack(pack);
+    }
+
+    private static string? CreateNativeImportPack(IEnumerable<string> nativeOutputRoots)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (string nativeRoot in nativeOutputRoots)
+        {
+            string root = Path.GetFullPath(nativeRoot, GameProjectRoot);
+            foreach (string relative in DeclaredNativeImports(root))
+            {
+                string file = Path.GetFullPath(relative, root);
+                if (!File.Exists(file)) throw new InvalidDataException($"Declared native import dependency is missing from its output: res://{relative}");
+                if (files.TryGetValue(relative, out string? previous))
+                {
+                    using var first = File.OpenRead(previous);
+                    using var second = File.OpenRead(file);
+                    if (!SHA256.HashData(first).SequenceEqual(SHA256.HashData(second)))
+                        throw new InvalidDataException($"Conflicting native import dependency: res://{relative}");
+                }
+                else files.Add(relative, file);
+            }
+        }
+        if (files.Count == 0) return null;
+        string pack = Path.Combine(Path.GetTempPath(), $"pal-native-imports-{OS.GetProcessId()}-{Guid.NewGuid():N}.zip");
+        using (var archive = ZipFile.Open(pack, ZipArchiveMode.Create))
+            foreach (var entry in files.OrderBy(item => item.Key, StringComparer.Ordinal))
+                archive.CreateEntryFromFile(entry.Value, entry.Key, CompressionLevel.NoCompression);
+        return pack;
+    }
+
+    private static IEnumerable<string> DeclaredNativeImports(string root)
+    {
+        var references = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string sidecar in Directory.EnumerateFiles(root, "*.import", SearchOption.AllDirectories))
+        {
+            string section = "";
+            var uris = new List<string>();
+            foreach (string rawLine in File.ReadLines(sidecar))
+            {
+                string line = rawLine.Trim();
+                if (line.StartsWith('[') && line.EndsWith(']')) { section = line[1..^1]; continue; }
+                if (section == "remap" && Regex.IsMatch(line, @"^path(?:\.[^=\s]+)?\s*="))
+                {
+                    var match = Regex.Match(line, @"^path(?:\.[^=\s]+)?\s*=\s*""([^""]+)""\s*$");
+                    if (!match.Success) throw new InvalidDataException("Native import remap must declare a quoted resource URI.");
+                    uris.Add(match.Groups[1].Value);
+                }
+                else if (section == "deps" && Regex.IsMatch(line, @"^dest_files\s*="))
+                    uris.AddRange(Regex.Matches(line, @"""([^""]+)""").Select(match => match.Groups[1].Value));
+            }
+            if (uris.Count == 0) throw new InvalidDataException("Native import sidecar has no declared imported resource.");
+            foreach (string uri in uris)
+            {
+                if (!uri.StartsWith("res://.godot/imported/", StringComparison.Ordinal))
+                    throw new InvalidDataException("Native import dependency must be under res://.godot/imported/.");
+                string relative = uri["res://".Length..];
+                if (!relative.EndsWith(".ctex", StringComparison.Ordinal) || relative.Contains('\\') || relative.Contains(':')
+                    || Uri.UnescapeDataString(relative) != relative
+                    || relative.Split('/').Any(part => string.IsNullOrWhiteSpace(part) || part is "." or ".."))
+                    throw new InvalidDataException("Native texture import dependency must have a canonical .godot/imported .ctex path.");
+                references.Add(relative);
+            }
+        }
+        return references;
+    }
+
+    private static void LoadNativeImportPack(string pack)
+    {
+        // Only declared texture imports may replace consumer files; the main/script pack stays unchanged.
+        if (!ProjectSettings.LoadResourcePack(pack, replaceFiles: true))
+        {
+            File.Delete(pack);
+            throw new InvalidOperationException("Could not mount the declared native texture imports.");
+        }
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            if (File.Exists(pack)) try { File.Delete(pack); } catch (IOException) { }
         };
     }
 

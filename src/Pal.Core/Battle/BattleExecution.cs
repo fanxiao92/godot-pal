@@ -74,6 +74,7 @@ internal sealed class BattleExecution
             objectScriptOverrides: objectScripts, roleLiveState: roles);
         lifecycle.UseSetupObjectScriptEntries();
         roles.ScriptRoleChanged += lifecycle.ApplySetupScriptRoleChange;
+        lifecycle.EnableRoundBoundaryCheckpoints();
         roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
         Record("started");
     }
@@ -166,6 +167,15 @@ internal sealed class BattleExecution
                 trigger.LastBattleOwnedReturnEntry, trigger.ScriptSuccess, "roleHook"));
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
             Record("roleHookCompleted");
+        }
+        if (lifecycle.HasPendingNextRound)
+        {
+            // The low-level call has returned normally: the final action, status ticks and
+            // owned role state are already published before this external control checkpoint.
+            Pause("roundBoundary", 0);
+            lifecycle.ContinueNextRound();
+            roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+            Record("roundContinued");
         }
         while (lifecycle.PendingBattleEndScript is { } endScript)
         {

@@ -25,6 +25,5 @@
     <ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" />
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="BattleContextTestFixture.cs" />
     <Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="BattleSessionTestDriver.cs" />
-    <Compile Include="../Pal.Game.Tests/E2E/BattleTactics.cs" Link="E2E/BattleTactics.cs" />
   </ItemGroup>
 </Project>

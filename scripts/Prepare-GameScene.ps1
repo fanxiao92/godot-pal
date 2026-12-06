@@ -88,6 +88,14 @@ try {
     Invoke-Checked $godot @('--headless', '--path', $project, '--editor', '--import') ''
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
     Invoke-Checked $godot ($common + 'resources') 'PAL_PREPARE_NATIVE'
+    Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
+    foreach ($relative in @(Get-PalDeclaredImportPaths -NativeOutputRoot $outputRoot)) {
+        $source = [IO.Path]::GetFullPath($relative, $project)
+        $target = [IO.Path]::GetFullPath($relative, $outputRoot)
+        if (-not [IO.File]::Exists($source)) { throw "Declared native import dependency is missing: res://$relative" }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        [IO.File]::Copy($source, $target, $false)
+    }
     Write-Host 'Prepared native Godot scene: Scenes/Scene.tscn'
     exit 0
 } catch {

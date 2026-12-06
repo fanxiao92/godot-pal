@@ -159,14 +159,27 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle --input '.artifacts
 
 默认预算为束宽 16、节点 1000、耗时 5000ms、回合 30；可用对应 `--beam-width`、`--node-limit`、`--time-limit-ms`、`--round-limit` 覆盖。回合/耗时允许 0（验证输入后不搜索），其它预算至少 1；`--candidate-limit` 可选，默认不截断成员候选。节点计数是从开局重建的搜索前缀，包括部分回合的选人前缀；输入校验和独立最终回放不扣节点。两阶段共享节点/耗时，报告各阶段首停及累计节点。每次重建、指令、ACK/Advance 检查耗时，同一检查点耗时优先于节点。最终独立回放单独记录耗时，不受已消耗的搜索预算截断。
 
-当前启用的剪枝只有报告声明的束宽、阶段指令过滤和可选成员候选上限；未实现同敌目标去重或消耗品支配剪枝。`ContinueGame` 只取当前目录的第一个非逃跑合法指令，不做束搜索。近失、what-if、批量与正式实机/E2E 切换由后续票接入。
+当前启用的剪枝只有报告声明的束宽、阶段指令过滤和可选成员候选上限；未实现同敌目标去重或消耗品支配剪枝。`ContinueGame` 只取当前目录的第一个非逃跑合法指令，不做束搜索。近失、what-if、批量由后续票接入。
 
-### 后续实机消费
+### 正式实机消费（#429）
 
-1. `GameplayDriver` 在开战时导出 `BattleSetup`，在进程内调用求解器，然后通过真实菜单逐条输入指令。
-2. `autoBattleOnEncounter` 改为按 §5 的默认目标调用求解器。
-3. 必须获胜的战斗搜不到胜法时，这一段判为失败，并附上求解报告，不回退到任何旧策略。
-4. 每场战斗的开局数据和报告都写进 `.artifacts/`，不入库，可以离线复现。
+Story、首场强制战、World、policy/nonpolicy YAML 和 `walk_to` 遇战共用进程内正式求解器。指令经真实菜单输入，M/I/T/C 复用正式合法目录和敌我目标槽；不调用外部求解 CLI，也不保留旧策略或探索自动治疗回退。`autoBattleOnEncounter` 的旧输入标志不决定战斗分类，两种取值都走正式求解。
+
+每场保存原 accepted request 及其实际 trigger owner。完成条件包括原请求已被正式消费、其呈现/战后 ACK 完成，以及实际完整 `BattleResult` 和 `EventHash` 与独立 fresh Core 回放一致；私有 `Result` 提前就绪不算完成。同更新同步开始相邻新请求时，仍核对原 owner 的原请求，再处理新 ID。YAML 每个 session 成功释放 Main 前还必须确认本 session 的所有 accepted 战斗已完成上述核对。
+
+`found` 之外的算法结论或实际回放不一致都令该段失败。开局 Setup、固定 Data、原 action、报告和预期/实际结果保存在本机忽略目录，可离线复现。执行容量或宿主上限在求解前拒绝时，另存“未尝试：执行预算”和 `SolverAttempted=false` 元数据，不伪造算法结论；算法仍只有三个结论。
+
+### 分类、回合与宿主时间范围
+
+正式事件 `startBattle` 可显式声明 `battleSource: story|encounter`。这是新增分类元数据；原 `source: {index,opcode,operands}` 指令溯源对象不变。缺省仍为 Story，不从 World、walk 或自动战斗标志推断 Encounter。分类在正式 Session 接受 Setup 以前进入 Configuration，一次解析默认 Goal：Story 无 loss 分支为 Win，有 loss 分支为 ContinueGame，Encounter 为 WinOrEscape；action 的可选 `battleGoal` 只覆盖本次求解目标，不改写 accepted Setup。此运输不产生随机遇敌算法。
+
+GPU 每场的宿主上限为 **250 个实际 Core 回合、首次 accepted 后 1 小时**，覆盖求解、独立回放、真实输入、完整反馈及战后 owned ACK。每个唯一请求只领取一次额度；实际请求仍保存原 accepted 时刻，较小 action 范围只能收紧它。`maxRounds` 可取 0–250，0 保留验证后不搜索的算法语义；`battleTimeoutMs` 必须为正且不超过 3600000。实际搜索默认声明束宽 16、节点 1000、最多 5000ms 且不超过整战剩余时间；250 是回合上界，不能称为完整遍历。
+
+正式 Execution 在回合末状态/末毒和胜负检查之后先正常返回，再完成最后 action 事件记录及 owner 同步，才发布纯控制 `roundBoundary` pause；terminal 不被它阻挡。Game 在完整反馈结束后的下一次实际更新按确切 pause 序号 ACK，不增加 Basic 业务 tick。求解、独立回放及实际 driver 在回合上限均不越过该 marker，允许第 250 回合完整动作和必要结算，禁止启动第 251 回合的 TurnStart。未绑定正式 Execution 的 legacy Core 推进规则保持原样。
+
+YAML 必须显式提供非负 `battleCapacity`，可在文档中作为**每个 phase 的默认值**，也可逐 phase 覆盖；同 phase 的全部 `ResolveSessions` 共用一个池。容量是作者声明的运行范围，不是实际战数，也不假定每个 walk 只有一战；不足时立即失败并保留新请求输入。每场单独计时，探索时间排除实际战时的并集；walk 只补本步开始后的战时差量，原 caller 硬截止仍有效。直接 driver 调用也必须传入有限 context，短 Game 调用仍显式保留原 15 秒等宿主范围。
+
+phase、case 和原生 VSTest session 外层使用 checked 最坏声明范围及余量，且不缩短既有无战斗 GPU 上限；超过受支持 Int32 session 毫秒范围则拒绝。配置场景的 case ceiling 使用正式 adapter 的长整型接口，每个 phase 仍有前门传入的有效有限原生超时；filtered 配置 YAML 的不支持组合明确拒绝。compile/connect、CLI 15 秒、CI 15 分钟和短 Game 240 帧/60 秒保护均独立保留。
 
 ## 9. 战斗表现模式
 
@@ -207,6 +220,8 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle --input '.artifacts
 | S5 | E2E 接入：导出开局数据、进程内求解、按指令输入、遇敌接入；删除 `BattleTactics` 等旧代码；用 m13 卡住的战斗验证 | S4 |
 | S6 | 战斗表现模式：调试/E2E 专用的开战入口、开局数据模板 | S2（可与 S4 并行） |
 | S7 | 新建 `e2e-verify` skill 及两份 references；`change-verify` 的 T3 一节改为交给 `e2e-verify`；同步 AGENTS、验证矩阵、M13 计划、导航与账本 | S5、S6 |
+
+本轮 #429 按后续范围用合成公开契约和当前正式入口验证；原暂停 M13 卡战复现及 Issue 评论明确排除，不将本轮结果称为已跑 M13 原战。
 
 ## 12. 边界
 

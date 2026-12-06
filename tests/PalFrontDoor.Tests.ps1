@@ -114,7 +114,7 @@ try {
     Pass 'affected selection: Pal.Core includes Solver reverse dependencies'
 
     foreach ($case in @(
-        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration', 'prepare', 'game:*') },
         @{ Path = 'tools/Pal.SolveBattle/Program.cs'; Targets = @('solver-integration') },
         @{ Path = 'tests/Fixtures/SolverBattleFixture.cs'; Targets = @('solver-unit', 'solver-integration') },
         @{ Path = 'tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs'; Targets = @('solver-unit') },
@@ -412,6 +412,20 @@ try {
     [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
     Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
     Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
+    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
+    [void][IO.Directory]::CreateDirectory($spriteDir)
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
+    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
+    [void][IO.Directory]::CreateDirectory($importDir)
+    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
     [IO.File]::Delete($nativeScene)
     [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'

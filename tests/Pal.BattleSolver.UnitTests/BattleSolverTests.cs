@@ -6,6 +6,34 @@ namespace Pal.BattleSolver.Tests;
 public sealed class BattleSolverTests
 {
     [Theory]
+    [InlineData(1, "not_found_within_scope")]
+    [InlineData(2, "found")]
+    public void Round_limit_does_not_acknowledge_a_checkpoint_into_the_next_turn_start(int roundLimit, string conclusion)
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x89, "setBattleResult", new() { ["result"] = 3 }),
+            SolverBattleFixture.Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Create(30000, playerAttack: 1,
+            scripts: scripts, turnStartScript: 1);
+        var report = new BattleSolver().Solve(new(setup, data, BattleGoal.Win, new(RoundLimit: roundLimit)), new FixedClock());
+        Assert.True(report.Conclusion == conclusion,
+            "The solver must not acknowledge a completed-round checkpoint past its declared round limit.");
+        Assert.Equal(roundLimit, report.Scope.Budget.RoundLimit);
+        if (roundLimit == 1)
+        {
+            Assert.Equal("round_limit", report.Scope.StopCondition);
+            Assert.Empty(report.Rounds);
+            Assert.Null(report.Replay);
+        }
+        else
+        {
+            Assert.True(report.Replay!.Passed);
+            Assert.Equal(ClassicBattlePhase.Won, report.Replay.Outcome);
+            Assert.Single(report.Rounds);
+        }
+    }
+
+    [Theory]
     [InlineData("showMagicCastAnimation")]
     [InlineData("roleHook")]
     [InlineData("battleEnd")]

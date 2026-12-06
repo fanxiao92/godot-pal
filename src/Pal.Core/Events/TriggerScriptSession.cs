@@ -1436,8 +1436,7 @@ public sealed partial class TriggerScriptSession
                 case "startBattle" when _battleContent is not null:
                 {
                     var configuration = new BattleConfiguration(command.EnemyTeamId, command.IsBoss, _world?.Battlefield ?? 0,
-                        Next(command), command.LossAddress, command.FleeAddress, BattleSource.Story,
-                        command.LossAddress is null ? BattleGoal.Win : BattleGoal.ContinueGame);
+                        Next(command), command.LossAddress, command.FleeAddress, command.BattleSource);
                     BattleStarting?.Invoke(this, configuration);
                     var data = new BattleDataRepository(_battleContent, _events, _language, ObjectTable,
                         EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems);

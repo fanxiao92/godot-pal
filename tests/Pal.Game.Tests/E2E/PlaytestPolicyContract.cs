@@ -38,7 +38,6 @@ public sealed class PlaytestAction
     public int TargetY { get; init; }
     public bool InteractOnArrival { get; init; }
     public bool AutoBattleOnEncounter { get; init; }
-    public int HealThresholdPercent { get; init; } = 85;
     public bool ConfirmYes { get; init; } = true;
     public string? ShopAction { get; init; }
     public int ItemIndex { get; init; }
@@ -59,7 +58,9 @@ public sealed class PlaytestAction
     public string? SaveNamespace { get; init; }
     public int? ObjectId { get; init; }
     public int TimeoutMs { get; init; } = 15000;
-    public int MaxRounds { get; init; } = 200;
+    public int MaxRounds { get; init; } = 250;
+    public int BattleTimeoutMs { get; init; } = 3_600_000;
+    public string? BattleGoal { get; init; }
     public string? Note { get; init; }
 }
 
@@ -162,7 +163,6 @@ public sealed class ScriptedYamlPolicy : IPlaytestPolicy
             TargetY = step.TargetY,
             InteractOnArrival = step.InteractOnArrival,
             AutoBattleOnEncounter = step.AutoBattleOnEncounter,
-            HealThresholdPercent = step.HealThresholdPercent,
             ConfirmYes = step.ConfirmYes,
             ShopAction = step.ShopAction,
             ItemIndex = step.ItemIndex,
@@ -184,6 +184,8 @@ public sealed class ScriptedYamlPolicy : IPlaytestPolicy
             ObjectId = step.ObjectId,
             TimeoutMs = step.TimeoutMs,
             MaxRounds = step.MaxRounds,
+            BattleTimeoutMs = step.BattleTimeoutMs,
+            BattleGoal = step.BattleGoal,
             Note = step.ExpectedGoal
         };
         return Task.FromResult<PlaytestAction?>(action);

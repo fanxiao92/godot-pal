@@ -8,6 +8,7 @@ timeoutSeconds: 720
 tolerancePercent: 1.0
 phases:
   - name: S3
+    battleCapacity: 38
     saveNamespace: "user://t3-e2e-c1-s3"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -412,6 +413,7 @@ phases:
         slot: 1
 
   - name: S4
+    battleCapacity: 34
     saveNamespace: "user://t3-e2e-c1-s4"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -732,6 +734,7 @@ phases:
         expectedGoal: "First plot WorldBattle Team 18 active inside Inn Room with battle view visible"
         settleFrames: 2
       - action: world_battle_rounds
+        battleGoal: win
         condition: "worldBattle.active == false && worldBattle.completedCount >= 1 && worldBattle.lastOutcome == Won"
         timeoutMs: 90000
         maxRounds: 250
@@ -750,6 +753,7 @@ phases:
         slot: 1
 
   - name: S5
+    battleCapacity: 40
     saveNamespace: "user://t3-e2e-c1-s5"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -976,6 +980,7 @@ phases:
         expectedGoal: "Scene 4 Inn 1F Miao Commander Boss WorldBattle Team 19 with Xiaoyao and Ling'er"
         settleFrames: 2
       - action: world_battle_rounds
+        battleGoal: win
         condition: "worldBattle.active == false && worldBattle.completedCount >= 1 && worldBattle.lastOutcome == Won"
         timeoutMs: 180000
         maxRounds: 250

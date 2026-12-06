@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using GdUnit4;
@@ -17,6 +19,70 @@ namespace Pal.Game.Tests;
 [TestCategory("Process")]
 public class ExternalAssetPackMountTests
 {
+    [TestCase(Timeout = 20000)]
+    public void Native_import_missing_output_cannot_borrow_a_consumer_file()
+    {
+        using var fixture = new NativeImportFixture();
+        fixture.WriteConsumerStale();
+        string package = fixture.Package("missing", null);
+        InvalidDataException? failure = null;
+        try { GameProjectMount.MountNativeImports(package); }
+        catch (InvalidDataException error) { failure = error; }
+        AssertThat(failure is not null).IsTrue();
+        AssertThat(failure!.Message.Contains("missing from its output", StringComparison.Ordinal)).IsTrue();
+        AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(Encoding.UTF8.GetBytes("stale"))).IsTrue();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Native_import_declared_bytes_replace_stale_without_replacing_other_pack_entries()
+    {
+        using var fixture = new NativeImportFixture();
+        fixture.WriteConsumerStale();
+        fixture.MountStalePack();
+        byte[] canonical = Encoding.UTF8.GetBytes("declared canonical import");
+        string package = fixture.Package("canonical", canonical);
+        File.WriteAllText(Path.Combine(package, fixture.MarkerName), "unrelated replacement must not mount");
+        GameProjectMount.MountNativeImports(package);
+        AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(canonical)).IsTrue();
+        AssertThat(Encoding.UTF8.GetString(Godot.FileAccess.GetFileAsBytes("res://" + fixture.MarkerName))).IsEqual("keep unrelated");
+    }
+
+    [TestCase(false, Timeout = 20000)]
+    [TestCase(true, Timeout = 20000)]
+    public void Native_import_duplicate_declarations_deduplicate_or_reject_conflicting_bytes(bool conflict)
+    {
+        using var fixture = new NativeImportFixture();
+        byte[] canonical = Encoding.UTF8.GetBytes("canonical");
+        string first = fixture.Package("first", canonical);
+        string second = fixture.Package("second", conflict ? Encoding.UTF8.GetBytes("conflict") : canonical);
+        InvalidDataException? failure = null;
+        try { GameProjectMount.MountNativeImports(first, second); }
+        catch (InvalidDataException error) { failure = error; }
+        if (conflict)
+        {
+            AssertThat(failure is not null).IsTrue();
+            AssertThat(failure!.Message.Contains("Conflicting native import dependency", StringComparison.Ordinal)).IsTrue();
+        }
+        else
+        {
+            AssertThat(failure).IsNull();
+            AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(canonical)).IsTrue();
+        }
+    }
+
+    [TestCase("res://.godot/imported/../escape.ctex", Timeout = 20000)]
+    [TestCase("/outside/absolute.ctex", Timeout = 20000)]
+    public void Native_import_paths_cannot_escape_the_declared_import_directory(string uri)
+    {
+        using var fixture = new NativeImportFixture();
+        string package = fixture.Package("unsafe", null);
+        File.WriteAllText(Path.Combine(package, "pixel.png.import"), $"[remap]\npath=\"{uri}\"\n");
+        InvalidDataException? failure = null;
+        try { GameProjectMount.MountNativeImports(package); }
+        catch (InvalidDataException error) { failure = error; }
+        AssertThat(failure is not null).IsTrue();
+    }
+
     [TestCase(Timeout = 20000)]
     public async Task MissingExplicitAssetsPckDirFailsClosedWithoutBlockingInHeadless()
     {
@@ -132,6 +198,62 @@ public class ExternalAssetPackMountTests
         AssertThat(result.Text.Contains("FormatVersion 99", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
+    private sealed class NativeImportFixture : IDisposable
+    {
+        private readonly string root = Path.Combine(Path.GetTempPath(), "pal-native-import-test-" + Guid.NewGuid().ToString("N"));
+        private readonly string fileName = "native-import-" + Guid.NewGuid().ToString("N") + ".ctex";
+        private string? consumerFile;
+        internal string MarkerName { get; } = "native-import-marker-" + Guid.NewGuid().ToString("N") + ".txt";
+        internal string ResourceUri => "res://.godot/imported/" + fileName;
+
+        internal string Package(string name, byte[]? bytes)
+        {
+            string package = Path.Combine(root, name);
+            Directory.CreateDirectory(package);
+            File.WriteAllText(Path.Combine(package, "pixel.png.import"), $"[remap]\npath=\"{ResourceUri}\"\n[deps]\ndest_files=[\"{ResourceUri}\"]\n");
+            if (bytes is not null)
+            {
+                string imported = Path.Combine(package, ".godot", "imported");
+                Directory.CreateDirectory(imported);
+                File.WriteAllBytes(Path.Combine(imported, fileName), bytes);
+            }
+            return package;
+        }
+
+        internal void WriteConsumerStale()
+        {
+            consumerFile = Path.Combine(GameProjectMount.TestProjectRoot, ".godot", "imported", fileName);
+            AssertThat(File.Exists(consumerFile)).IsFalse();
+            Directory.CreateDirectory(Path.GetDirectoryName(consumerFile)!);
+            File.WriteAllBytes(consumerFile, Encoding.UTF8.GetBytes("stale"));
+        }
+
+        internal void MountStalePack()
+        {
+            string pack = Path.Combine(Path.GetTempPath(), "pal-native-import-stale-" + Guid.NewGuid().ToString("N") + ".zip");
+            using (var archive = ZipFile.Open(pack, ZipArchiveMode.Create))
+            {
+                using (var writer = new StreamWriter(archive.CreateEntry(ResourceUri["res://".Length..]).Open())) writer.Write("stale pack");
+                using (var writer = new StreamWriter(archive.CreateEntry(MarkerName).Open())) writer.Write("keep unrelated");
+            }
+            AssertThat(ProjectSettings.LoadResourcePack(pack, replaceFiles: true)).IsTrue();
+            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+            {
+                if (File.Exists(pack)) try { File.Delete(pack); } catch (IOException) { }
+            };
+        }
+
+        public void Dispose()
+        {
+            if (consumerFile is not null && File.Exists(consumerFile)) File.Delete(consumerFile);
+            string absolute = Path.GetFullPath(root, Path.GetTempPath());
+            string expectedParent = Path.GetFullPath(Path.GetTempPath(), GameProjectMount.TestProjectRoot).TrimEnd(Path.DirectorySeparatorChar);
+            if (!absolute.StartsWith(expectedParent + Path.DirectorySeparatorChar + "pal-native-import-test-", StringComparison.Ordinal))
+                throw new InvalidOperationException("Synthetic native import cleanup escaped its owned directory.");
+            if (Directory.Exists(absolute)) Directory.Delete(absolute, recursive: true);
+        }
     }
 
     private sealed class SyntheticPackDirectoryFixture : IDisposable

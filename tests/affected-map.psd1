@@ -158,11 +158,6 @@
             )
             Targets = @('extract-unit', 'extract-integration')
         }
-        @{
-            Name = 'linked-e2e-battle-tactics'
-            Paths = @('tests/Pal.Game.Tests/E2E/BattleTactics.cs')
-            Targets = @('core-unit', 'game:*')
-        }
 
         # 7) Godot content & scripts (not MSBuild items) + M4 native-map/profiles guard.
         @{

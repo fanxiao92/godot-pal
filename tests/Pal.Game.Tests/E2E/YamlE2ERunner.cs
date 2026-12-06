@@ -60,14 +60,15 @@ public static class YamlE2ERunner
             PhaseIndex = phaseIndex
         };
 
-        ulong deadline = Time.GetTicksMsec() + (ulong)Math.Max(10, doc.TimeoutSeconds) * 1000UL;
+        var runBudget = doc.CreateRunBudget(phaseIndex, Time.GetTicksMsec());
+        ulong deadline = runBudget.WallclockDeadline;
         var sessions = doc.ResolveSessionsForPhase(phaseIndex);
 
         try
         {
             foreach (var session in sessions)
             {
-                await RunSessionAsync(doc, session, deadline, artifactsDir, goldenDir, updateGolden, commitSha, result);
+                await RunSessionAsync(doc, session, deadline, runBudget, artifactsDir, goldenDir, updateGolden, commitSha, result);
             }
 
             if (result.Frames.Any(f => f.Status == "failed"))
@@ -102,6 +103,7 @@ public static class YamlE2ERunner
         YamlScenarioDocument doc,
         YamlScenarioSession session,
         ulong deadline,
+        PlaytestRunBudget runBudget,
         string artifactsDir,
         string goldenDir,
         bool updateGolden,
@@ -130,6 +132,7 @@ public static class YamlE2ERunner
             return activeBattleView;
         };
         main.Configure(config);
+        using var budgetBinding = runBudget.Bind(main, artifactsDir);
 
         var window = ((SceneTree)Engine.GetMainLoop()).Root;
         var origMinSize = window.MinSize;
@@ -160,8 +163,7 @@ public static class YamlE2ERunner
                     result.L1Anomalies.Add(msg);
                     throw new InvalidOperationException(msg);
                 }
-                if (Time.GetTicksMsec() > deadline)
-                    throw new TimeoutException($"Scenario '{doc.Name}/{session.Name}' exceeded liveness timeout ({doc.TimeoutSeconds}s).");
+                runBudget.Check(Time.GetTicksMsec());
             }
 
             async Task AwaitFrame()
@@ -193,9 +195,7 @@ public static class YamlE2ERunner
                 await AwaitFrame();
             }
 
-            if (doc.UsePolicyDriver)
-            {
-                var driver = new GameplayDriver(
+            var driver = new GameplayDriver(
                     main,
                     runner,
                     () => updates,
@@ -208,12 +208,15 @@ public static class YamlE2ERunner
                     goldenDir,
                     updateGolden,
                     commitSha,
+                    runBudget,
                     defaultTolerancePercent: doc.TolerancePercent,
                     defaultRequireGolden: doc.RequireGolden,
                     defaultSaveNamespace: session.SaveNamespace,
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
                     capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
+            if (doc.UsePolicyDriver)
+            {
                 var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
                 var policy = new ScriptedYamlPolicy(doc.Name, effectiveSteps);
                 await driver.RunPolicyAsync(
@@ -223,6 +226,7 @@ public static class YamlE2ERunner
                     doc.Description,
                     deadline,
                     maxSteps: Math.Max(1, effectiveSteps.Count + 4));
+                runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
                 return;
             }
 
@@ -234,6 +238,7 @@ public static class YamlE2ERunner
                     recentActions.Dequeue();
             }
 
+            int solverEntry = 0;
             foreach (var step in session.Steps)
             {
                 AssertHealthy();
@@ -338,29 +343,11 @@ public static class YamlE2ERunner
                         break;
                     }
                     case "battle_attack_rounds":
+                    case "world_battle_rounds":
+                    case "walk_to":
                     {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(1000, step.TimeoutMs));
-                        int rounds = 0;
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (snap.Evaluate(step.Condition ?? "battle.active == false", out var diag))
-                            {
-                                result.Assertions.Add($"[battle_attack_rounds] {diag}");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline || rounds > step.MaxRounds)
-                                throw new TimeoutException($"battle_attack_rounds stopped (rounds={rounds}): {diag}");
-                            if (snap.DialogueActive && snap.DialoguePhase == "WaitingForAdvance")
-                                await TapKey(Key.Enter);
-                            else if (snap.BattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
-                            {
-                                await TapKey(Key.Enter);
-                                rounds++;
-                            }
-                            else
-                                await AwaitFrame();
-                        }
+                        await driver.RunPolicyAsync(new ScriptedYamlPolicy(doc.Name, [step]), doc.Name,
+                            $"{session.Name}-solver-{solverEntry++}", doc.Description, deadline, maxSteps: 2);
                         break;
                     }
                     case "assert":
@@ -451,33 +438,6 @@ public static class YamlE2ERunner
                         }
                         break;
                     }
-                    case "world_battle_rounds":
-                    {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(1000, step.TimeoutMs));
-                        int rounds = 0;
-                        string cond = string.IsNullOrWhiteSpace(step.Condition) ? "worldBattle.active == false" : step.Condition!;
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (snap.Evaluate(cond, out var diag))
-                            {
-                                result.Assertions.Add($"[world_battle_rounds] {diag}");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline || rounds > step.MaxRounds)
-                                throw new TimeoutException($"world_battle_rounds stopped (rounds={rounds}): {diag}");
-                            if (snap.DialogueActive && snap.DialoguePhase == "WaitingForAdvance")
-                                await TapKey(Key.Enter);
-                            else if (snap.WorldBattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
-                            {
-                                await TapKey(Key.Enter);
-                                rounds++;
-                            }
-                            else
-                                await AwaitFrame();
-                        }
-                        break;
-                    }
                     case "skip_cutscene":
                     {
                         ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
@@ -495,39 +455,6 @@ public static class YamlE2ERunner
                             if (Time.GetTicksMsec() > stepDeadline)
                                 throw new TimeoutException($"skip_cutscene timed out: {diag}");
                             await TapKey(Key.Enter);
-                        }
-                        break;
-                    }
-                    case "walk_to":
-                    {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (!string.IsNullOrWhiteSpace(step.Condition) && snap.Evaluate(step.Condition, out var cDiag))
-                            {
-                                result.Assertions.Add($"[walk_to] {cDiag}");
-                                break;
-                            }
-                            int dx = step.TargetX - (snap.LeaderX ?? step.TargetX);
-                            int dy = step.TargetY - (snap.LeaderY ?? step.TargetY);
-                            if (Math.Abs(dx) <= 16 && Math.Abs(dy) <= 16)
-                            {
-                                if (step.InteractOnArrival)
-                                    await TapKey(Key.Enter);
-                                result.Assertions.Add($"[walk_to] reached ({snap.LeaderX},{snap.LeaderY}) near ({step.TargetX},{step.TargetY})");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline)
-                                throw new TimeoutException($"walk_to({step.TargetX},{step.TargetY}) timed out at ({snap.LeaderX},{snap.LeaderY}).");
-                            Key moveKey = Math.Abs(dx) >= Math.Abs(dy)
-                                ? (dx > 0 ? Key.Right : Key.Left)
-                                : (dy > 0 ? Key.Down : Key.Up);
-                            SendKey(moveKey, true);
-                            await AwaitFrame();
-                            await AwaitFrame();
-                            SendKey(moveKey, false);
-                            await AwaitFrame();
                         }
                         break;
                     }
@@ -868,6 +795,7 @@ public static class YamlE2ERunner
                         throw new InvalidDataException($"Unknown YAML step action '{step.Action}'.");
                 }
             }
+            runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
         }
         finally
         {
@@ -879,6 +807,7 @@ public static class YamlE2ERunner
                 foreach (var key in heldKeys.ToArray())
                     runner.SimulateKeyRelease(key);
             }
+            budgetBinding.Dispose();
             runner?.Dispose();
             if (GodotObject.IsInstanceValid(main)) main.Free();
             window.MinSize = origMinSize;

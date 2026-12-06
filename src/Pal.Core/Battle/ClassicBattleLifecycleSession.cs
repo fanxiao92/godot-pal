@@ -296,6 +296,16 @@ public sealed class ClassicBattleLifecycleSession
         return true;
     }
 
+    internal bool HasPendingNextRound => activeCombat?.HasPendingNextRound == true;
+    internal void EnableRoundBoundaryCheckpoints() => activeCombat!.EnableRoundBoundaryCheckpoints();
+    internal void ContinueNextRound()
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.ContinueNextRound();
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+    }
+
     /// <summary>Resumes the battle after its role hook completed (the script executor acknowledges the
     /// paused battle). Outcome settlement follows the same rules as a regular action resolution.</summary>
     public void AcknowledgeRoleHook()

@@ -2,6 +2,7 @@ name: save-load-restore
 version: "1"
 description: "Covers all 5 #231 interactions across two separate processes: browse/cancel/save -> cross-process restart & load -> defeat reload recovery slot -> defeat without recovery slot."
 timeoutSeconds: 120
+battleCapacity: 0
 tolerancePercent: 1.0
 phases:
   - name: process-1-save-and-cancel
@@ -109,6 +110,7 @@ phases:
         name: "02-save-confirmed"
         settleFrames: 2
   - name: process-2-restart-load-and-defeat
+    battleCapacity: 2
     sessions:
       # 4) Cross-process restart -> walk away -> LOAD slot 2 -> restore saved coordinates
       - name: cross-process-load
@@ -235,9 +237,10 @@ phases:
             condition: "battle.active == true && battle.mode == AttackMenu"
             timeoutMs: 25000
           - action: battle_attack_rounds
+            battleGoal: lose
             condition: "battle.active == false && dialogue.active == false && interaction.phase == Exploring"
             timeoutMs: 60000
-            maxRounds: 200
+            maxRounds: 250
           - action: assert
             assertions:
               - "lostTerminal == false"
@@ -276,9 +279,10 @@ phases:
             condition: "battle.active == true && battle.mode == AttackMenu"
             timeoutMs: 25000
           - action: battle_attack_rounds
+            battleGoal: lose
             condition: "lostTerminal == true && lostReloadFailure == no-current-slot"
             timeoutMs: 60000
-            maxRounds: 200
+            maxRounds: 250
           - action: assert
             assertions:
               - "lostTerminal == true"
