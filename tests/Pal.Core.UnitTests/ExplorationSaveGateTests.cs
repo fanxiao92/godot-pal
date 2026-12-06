@@ -209,12 +209,17 @@ public sealed class ExplorationSaveGateTests
         string before = fixture.DescribeLiveOwners();
 
         // A battle lifecycle in flight (its ClassicBattleSession owns the frame) blocks first.
-        var battle = new ClassicBattleLifecycleSession(
-            new BattleRoleSnapshot(1, 2, 100, 150, 20, 50, new(5, 2, 17), SevenTracks(), new int[6], new int[32], new int[9], 0),
-            new ClassicBattlePlayer(1, 100, 150, 40, 20, 100),
-            new ClassicBattleEnemy(7, 0, 43, 0, 0, 0, 1),
-            new ClassicBattleGrowthData(Enumerable.Repeat(100, 100).ToArray(), []),
-            new FirstDrawRandom());
+        var role = new BattleRoleSnapshot(1, 2, 100, 150, 20, 50, new(5, 2, 17),
+            SevenTracks(), new int[6], new int[32], new int[9], 0);
+        var content = new TriggerBattleContent(role, new(1, 100, 150, 40, 20, 100),
+            new(Enumerable.Repeat(100, 100).ToArray(), []),
+            new Dictionary<int, ClassicBattleEnemy> { [18] = new(7, 0, 43, 0, 0, 0, 1) });
+        var data = new BattleDataRepository(content);
+        var state = new BattleStateSnapshot([1], 1, [role], BattleEquipmentState.Initialize(content).Capture(),
+            [new(1, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())], null, null, [], [],
+            new(0, 0, false, 0, 0, [], []));
+        var battle = BattleSession.Start(new(1, data.DataVersion,
+            new(18, true, 0, 0, null, null, BattleSource.Story), 0x12345678, state), data);
         Assert.Equal(ExplorationSaveRejection.BattleActive,
             Reject(gate, fixture, battle: battle));
 
@@ -278,7 +283,7 @@ public sealed class ExplorationSaveGateTests
     }
 
     private static ExplorationSaveRejection Reject(ExplorationSaveGate gate, SaveFixture fixture,
-        ClassicBattleLifecycleSession? battle = null, TriggerScriptSession? trigger = null,
+        BattleSession? battle = null, TriggerScriptSession? trigger = null,
         DialogueDisplaySession? dialogue = null, NpcInteractionSession? npc = null)
     {
         var outcome = gate.TryCapture(gate.CreateRequest(),

@@ -102,8 +102,9 @@ public sealed class GameSceneConfiguration
                 throw new InvalidDataException("Battle export requires exactly one directory value.");
             string directory = Battle.BattleSetupExporter.ValidateDirectory(arguments[exportIndex + 1]);
             var exportSelection = FromArguments(arguments.Where((_, i) => i != exportIndex && i != exportIndex + 1).ToArray());
-            if (exportSelection.WorldManifest is null || exportSelection.CampaignData is null)
-                throw new InvalidDataException("Battle export requires the native world and campaign data selection.");
+            bool nativeWorldBattle = exportSelection.WorldManifest is not null && exportSelection.CampaignData is not null;
+            if (!nativeWorldBattle && exportSelection.StoryProfile is null && exportSelection.BattleProfile is null)
+                throw new InvalidDataException("Battle export requires native world campaign, story, or first-mandatory battle selection.");
             exportSelection.BattleExportDirectory = directory;
             return exportSelection;
         }

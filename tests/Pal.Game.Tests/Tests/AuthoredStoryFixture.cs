@@ -1,12 +1,16 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Godot;
 using Pal.Game.Editor;
 using Pal.Core.Battle;
+using Pal.Core.State;
+using Pal.Game.Profiles;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Tests;
 
@@ -25,7 +29,10 @@ internal sealed class AuthoredStoryFixture : IDisposable
         bool fleeEscape = false, bool menuEquip = false, bool menuItems = false, bool menuMagic = false,
         bool menuItemsBitmaps = false, bool menuItemsBitmapsMissingBinding = false,
         bool menuShop = false, bool menuShopBitmapsMissingBinding = false, bool menuShopEmptyBag = false,
-        bool controlFlow = false, int? cooperativeMagic = null)
+        bool controlFlow = false, int? cooperativeMagic = null,
+        IReadOnlyList<BattleMagicRecord>? battleMagics = null, RuntimeObjectUnionTable? battleObjects = null,
+        int? battleScreenPaletteId = null, bool battleScreenNight = false, bool battleScreenRed = false,
+        bool battleBasicWait = false, bool battleExplorationEgress = false, bool adjacentBattle = false)
     {
         if (heterogeneousEnemies && scenario != "PartyWin")
             throw new ArgumentException("Heterogeneous enemy art requires the two-slot PartyWin author.", nameof(heterogeneousEnemies));
@@ -65,6 +72,14 @@ internal sealed class AuthoredStoryFixture : IDisposable
             throw new ArgumentException("The empty-bag shop derivation requires the shop author (the sell menu of an empty bag).", nameof(menuShopEmptyBag));
         if (controlFlow && scenario != "Midbattle")
             throw new ArgumentException("The T03 control-flow derivation requires the Midbattle author.", nameof(controlFlow));
+        if (battleScreenPaletteId is not null && scenario != "Win")
+            throw new ArgumentException("The private screen derivation requires the Win author.", nameof(battleScreenPaletteId));
+        if (battleBasicWait && (scenario != "Win" || battleScreenPaletteId is not null))
+            throw new ArgumentException("The Basic wait derivation requires its own Win graph.", nameof(battleBasicWait));
+        if (battleExplorationEgress && (scenario != "Win" || battleBasicWait || battleScreenPaletteId is not null))
+            throw new ArgumentException("The exploration egress derivation requires its own Win graph.", nameof(battleExplorationEgress));
+        if (adjacentBattle && !battleExplorationEgress)
+            throw new ArgumentException("The adjacent battle derivation requires the exploration egress Win graph.", nameof(adjacentBattle));
         if (partyHpMpPrefixAmount is { } amount)
         {
             if (scenario != "PartyWin")
@@ -87,7 +102,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 : GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/Scenes/Scene.tscn"), Path.Combine(output, "Static/Scenes/Scene.tscn"));
             if (ownedStatic) File.Copy(Path.Combine(scenarioStatic, "Exploration.tres"), Path.Combine(output, "Static/Exploration.tres"));
             string numbers = Path.Combine(source, "Numbers");
-            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null)
+            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null || battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress)
             {
                 // Owned sibling, not an extra directory in strict Story input. Original author bytes stay read-only.
                 numericInput = Path.Combine(Path.GetTempPath(), "pal-story-numeric-" + Guid.NewGuid().ToString("N"));
@@ -96,6 +111,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 string dataPath = Path.Combine(numericInput, "battle-data.json");
                 var data = JsonNode.Parse(File.ReadAllText(dataPath, System.Text.Encoding.UTF8))!;
                 var team = System.Linq.Enumerable.Single(data["teams"]!.AsArray(), t => (int)t!["teamId"]! == 18)!;
+                if (battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress) team["enemies"]![0]!["battleEndScript"] = 10;
                 if (controlFlow)
                 {
                     // #234 (T03 production chain): the dying role hook starts with the appended
@@ -294,6 +310,14 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 numbers = numericInput;
             }
             string numeric = PrepareBattleData.Prepare(numbers, Path.Combine(output, "Numbers"));
+            if (battleMagics is not null || battleObjects is not null)
+            {
+                var preparedBattleResource = ResourceLoader.Load<PalBattleContent>(numeric, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                var core = NativeBattleContent.CreateCore(preparedBattleResource);
+                var fixedInput = NativeBattleContent.Write(core, null, battleObjects, battleMagics);
+                if (ResourceSaver.Save(fixedInput, numeric) != Error.Ok)
+                    throw new InvalidOperationException("Could not save the authored fixed battle input.");
+            }
             Directory.CreateDirectory(Path.Combine(input, "events"));
             foreach (string path in Directory.GetFiles(Path.Combine(source, "Story/events"))) File.Copy(path, Path.Combine(input, "events", Path.GetFileName(path)));
             if (fleeEscape) AddFleeEscapeBranch();
@@ -301,6 +325,8 @@ internal sealed class AuthoredStoryFixture : IDisposable
             if (menuMagic) AddMagicUseEntries();
             if (menuShop) AddShopEntries();
             if (controlFlow) AddControlFlowStream();
+            if (battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress)
+                AddBattleEndStream(battleScreenNight, battleScreenRed, battleBasicWait, battleExplorationEgress, adjacentBattle);
             var metadata = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "Story/story-package.json")))!;
             if (singlePlayerTwoEnemies)
             {
@@ -466,11 +492,98 @@ internal sealed class AuthoredStoryFixture : IDisposable
             File.WriteAllText(Path.Combine(input, "story-package.json"), metadata.ToJsonString());
             (string StoryUri, string VisualUri) prepared;
             using (GameProjectMount.StageSamplesInTestProject())
+            {
+                if (battleScreenPaletteId is int paletteId) BindOwnedScreenPalette(paletteId);
                 prepared = PrepareStoryPackage.Prepare(input, Path.Combine(output, "Story"));
+            }
             StoryUri = prepared.StoryUri; VisualUri = prepared.VisualUri;
         }
         catch { Dispose(); throw; }
     }
+    private void AddBattleEndStream(bool night, bool red, bool basicWait, bool explorationEgress, bool adjacentBattle)
+    {
+        string arenaPath = Path.Combine(input, "events/arena.json");
+        string indexPath = Path.Combine(input, "events/index.json");
+        var arena = JsonNode.Parse(File.ReadAllText(arenaPath))!;
+        var index = JsonNode.Parse(File.ReadAllText(indexPath))!;
+        var commands = arena["commands"]!.AsArray();
+        if (commands.Count != 10 || commands[3]!["op"]!.GetValue<string>() != "startBattle")
+            throw new InvalidDataException("The private screen derivation requires the known Win author shape.");
+        commands[9]!["next"] = "L000A";
+        if (explorationEgress)
+        {
+            commands[6]!["mode"] = "advance";
+            commands[6]!["source"]!["opcode"] = 1;
+            if (adjacentBattle)
+            {
+                var nextBattle = commands[3]!.DeepClone();
+                nextBattle["label"] = "L0004";
+                nextBattle["source"]!["index"] = 4;
+                nextBattle["next"] = "L0005";
+                commands[4] = nextBattle;
+            }
+        }
+        void Append(int opcode, JsonArray operands, string semantics)
+        {
+            int address = commands.Count;
+            var row = JsonNode.Parse(semantics)!.AsObject();
+            row["label"] = $"L{address:X4}";
+            row["next"] = address == (explorationEgress ? 14 : basicWait ? 12 : 15) ? null : $"L{address + 1:X4}";
+            row["source"] = new JsonObject { ["index"] = address, ["opcode"] = opcode, ["operands"] = operands };
+            commands.Add(row);
+        }
+        if (explorationEgress)
+        {
+            Append(0x46, new(12, 20, 1), """{"op":"setPartyPos","x":12,"y":20,"h":1}""");
+            Append(0x15, new(2, 0, 0), """{"op":"setPartyFacing","direction":2,"gesture":0,"memberIndex":0}""");
+            Append(0x13, new(1, 416, 320), """{"op":"setObjectPosition","eventObjectId":1,"x":416,"y":320}""");
+            Append(0x16, new(1, 3, 0), """{"op":"setObjectFacing","eventObjectId":1,"direction":3,"frame":0}""");
+        }
+        else if (basicWait) Append(0x0009, new(3, 0, 1), """{"op":"waitUpdate","frames":3,"runTriggers":0,"updateGestures":1}""");
+        else
+        {
+            Append(0x3D, new(0, 42, 0), """{"op":"setDialog","box":"lower","portraitId":0,"color":42,"rngWord":0}""");
+            Append(0x4D, new(0, 0, 0), """{"op":"waitForAnyKey"}""");
+            if (red) Append(0x4F, new(0, 0, 0), """{"op":"fadeToRed"}""");
+            else if (night) Append(0x80, new(1, 0, 0), """{"op":"toggleDayNightPalette","paletteOnly":1}""");
+            else Append(0x50, new(0, 0, 0), """{"op":"fadeOut","delay":0}""");
+            if (red) Append(0, new(0, 0, 0), """{"op":"end","mode":"keep"}""");
+            else Append(0x51, new(0, 0, 0), """{"op":"fadeIn","delay":0}""");
+        }
+        if (!explorationEgress) Append(0xFFFF, new(1, 0, 0), """{"op":"showDialog","messageId":1,"descriptionLineWord":0}""");
+        Append(0, new(0, 0, 0), """{"op":"end","mode":"keep"}""");
+        var bytes = new byte[commands.Count * 8];
+        for (int address = 0; address < commands.Count; address++)
+        {
+            var source = commands[address]!["source"]!;
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(address * 8), checked((ushort)source["opcode"]!.GetValue<int>()));
+            for (int word = 0; word < 3; word++)
+                BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(address * 8 + 2 + word * 2), checked((ushort)source["operands"]![word]!.GetValue<int>()));
+        }
+        index["source"]!["instructionCount"] = commands.Count;
+        index["source"]!["byteLength"] = bytes.Length;
+        index["source"]!["sha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        File.WriteAllText(arenaPath, arena.ToJsonString());
+        File.WriteAllText(indexPath, index.ToJsonString());
+    }
+
+    private void BindOwnedScreenPalette(int paletteId)
+    {
+        string sceneUri = Root + "/Static/Scenes/Scene.tscn";
+        var original = ResourceLoader.Load<PackedScene>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        var scene = original.Instantiate<PalMapScene>();
+        try
+        {
+            scene.Data = (PalSceneData)scene.Data.Duplicate(true);
+            scene.Data.Palette = (PalPalette)scene.Data.Palette.Duplicate(true);
+            scene.Data.Palette.PaletteId = paletteId;
+            var owned = new PackedScene();
+            if (owned.Pack(scene) != Error.Ok || ResourceSaver.Save(owned, sceneUri) != Error.Ok)
+                throw new InvalidOperationException("Could not save the owned native story palette binding.");
+        }
+        finally { scene.Free(); }
+    }
+
     private void AddFleeEscapeBranch()
     {
         // Only this owned authored shape is relocatable (same rule as the HP/MP prefix). The

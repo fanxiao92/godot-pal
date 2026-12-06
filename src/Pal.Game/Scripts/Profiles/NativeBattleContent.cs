@@ -67,9 +67,13 @@ public static class NativeBattleContent
             var content = new TriggerBattleContent(roles, players, growth, teams, ReadGrid(native.RoleEquipment), ReadEquipments(native.Equipments),
                 Items(native.Roles, "Roles").Where(role => role.PanelDeclared).Select(role => role.RoleId).ToArray(),
                 ReadInventory(native), ReadEquipMenu(native), ReadUseMenu(native), ReadMagicMenu(native),
-                ReadShopObjects(native), ReadStores(native), ReadCash(native));
+                ReadShopObjects(native), ReadStores(native), ReadCash(native),
+                Items(native.Magics, "Magics").Select(NativeCampaignData.ReadBattleMagic).ToArray());
             ModernBattleContent.Validate(content);
-            return new(content, ReadProjection(native, content));
+            var objects = Items(native.Objects, "Objects").ToDictionary(row => row.ObjectId);
+            if (objects.Keys.Any(id => id is < 0 or > 65535)) throw new InvalidDataException("Objects require WORD ids");
+            return new(content, ReadProjection(native, content), NativeCampaignData.BuildObjectTable(objects,
+                objects.ToDictionary(pair => pair.Key, pair => pair.Value.View)));
         }
         catch (Exception e) when (e is InvalidDataException or ArgumentException or NullReferenceException)
         { throw new InvalidDataException(identity + ": malformed typed native battle content: " + e.Message, e); }
@@ -77,7 +81,8 @@ public static class NativeBattleContent
 
     public static PalBattleContent Write(TriggerBattleContent content) => Write(content, null);
 
-    public static PalBattleContent Write(TriggerBattleContent content, BattleProjectionSourceInfo? projectedSource)
+    public static PalBattleContent Write(TriggerBattleContent content, BattleProjectionSourceInfo? projectedSource,
+        RuntimeObjectUnionTable? objects = null, IReadOnlyList<BattleMagicRecord>? magicRecords = null)
     {
         ModernBattleContent.Validate(content);
         projectedSource?.ValidateFor(content);
@@ -93,6 +98,8 @@ public static class NativeBattleContent
         return new()
         {
             FormatVersion = 1,
+            Magics = (magicRecords ?? content.Magics).Select(NativeCampaignData.WriteBattleMagic).ToArray(),
+            Objects = objects?.Records.Select(WriteObject).ToArray() ?? [],
             ProjectionPresent = projectedSource is not null,
             ProjectionFormatVersion = projectedSource?.FormatVersion ?? -1,
             ProjectionKind = projectedSource?.Kind ?? "",
@@ -140,6 +147,20 @@ public static class NativeBattleContent
                     Dexterity = effect.Dexterity, BattleSprite = effect.BattleSprite, Statuses = effect.Statuses.ToArray(),
                     MagicPower = effect.MagicPower ?? -1, FleeRate = effect.FleeRate ?? -1, PoisonResistance = effect.PoisonResistance ?? -1 }).ToArray() }).ToArray()
         };
+    }
+
+    private static PalCampaignObject WriteObject(ObjectUnionRecord record)
+    {
+        int[] words = record.RawWords?.ToArray() ?? (record.Kind switch
+        {
+            ObjectUnionKind.Player when record.Player is { } player => [0, 0, player.ScriptOnFriendDeath, player.ScriptOnDying, 0, 0, 0],
+            ObjectUnionKind.Item when record.Item is { } item => [item.Bitmap, item.Price, item.ScriptOnUse, item.ScriptOnEquip, item.ScriptOnThrow, item.ScriptDesc, item.Flags],
+            ObjectUnionKind.Magic when record.Magic is { } magic => [magic.MagicId, 0, magic.ScriptOnSuccess, magic.ScriptOnUse, magic.ScriptDesc, 0, magic.Flags],
+            ObjectUnionKind.Enemy when record.Enemy is { } enemy => [enemy.EnemyId, enemy.ResistanceToSorcery, enemy.ScriptOnTurnStart, enemy.ScriptOnBattleEnd, enemy.ScriptOnReady, 0, 0],
+            ObjectUnionKind.Poison when record.Poison is { } poison => [poison.PoisonLevel, poison.Color, poison.PlayerScript, 0, poison.EnemyScript, 0, 0],
+            _ => [0, 0, 0, 0, 0, 0, 0]
+        });
+        return new() { ObjectId = record.ObjectId, View = record.Kind.ToString().ToLowerInvariant(), RawWords = words };
     }
 
     private static BattleProjectionSourceInfo? ReadProjection(PalBattleContent native, TriggerBattleContent content)
@@ -340,8 +361,10 @@ public sealed class CheckedNativeBattleContent
 {
     public TriggerBattleContent Content { get; }
     public BattleProjectionSourceInfo? ProjectedSource { get; }
-    internal CheckedNativeBattleContent(TriggerBattleContent content, BattleProjectionSourceInfo? projectedSource)
-    { Content = content; ProjectedSource = projectedSource; }
+    public RuntimeObjectUnionTable? Objects { get; }
+    internal CheckedNativeBattleContent(TriggerBattleContent content, BattleProjectionSourceInfo? projectedSource,
+        RuntimeObjectUnionTable? objects = null)
+    { Content = content; ProjectedSource = projectedSource; Objects = objects; }
 }
 
 public sealed record BattleProjectionModernInput(string File, string Sha256, long ByteLength);

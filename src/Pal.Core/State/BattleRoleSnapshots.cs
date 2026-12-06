@@ -93,6 +93,19 @@ public sealed class BattleRoleState
 
 internal static class BattleRoleSnapshotHelper
 {
+    internal static bool SameValues(BattleRoleSnapshot first, BattleRoleSnapshot second) =>
+        first == second with
+        {
+            Equipment = first.Equipment, Magics = first.Magics, Statuses = first.Statuses,
+            HiddenExperience = first.HiddenExperience, ElementalResistance = first.ElementalResistance
+        }
+        && first.Equipment.SequenceEqual(second.Equipment)
+        && first.Magics.SequenceEqual(second.Magics)
+        && first.Statuses.SequenceEqual(second.Statuses)
+        && first.ElementalResistance.SequenceEqual(second.ElementalResistance)
+        && first.HiddenExperience.Count == second.HiddenExperience.Count
+        && first.HiddenExperience.All(pair => second.HiddenExperience.TryGetValue(pair.Key, out var value) && pair.Value == value);
+
     internal static BattleRoleSnapshot Freeze(BattleRoleSnapshot role) => role with
     {
         HiddenExperience = new ReadOnlyDictionary<string, BattleExperienceSnapshot>(role.HiddenExperience.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal)),

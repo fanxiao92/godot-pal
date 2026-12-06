@@ -67,7 +67,7 @@
 | `0x001A` | `setPlayerStat` | `Shared` | `Sequential` | ✅ | ✅ (Role/Equip) | ✅ (Role/Equip) | ✅ Core状态直通 |
 | `0x001B` | `changeHp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x001C` | `changeMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
-| `0x001D` | `changeHpMp` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x001D` | `changeHpMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x001E` | `changeCash` | `Shared` | `ConditionalJump` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x001F` | `addItem` | `Shared` | `Sequential` | ✅ | ✅ (Inv) | ✅ (Inv) | ✅ Core状态直通 |
 | `0x0020` | `removeItem` | `Shared` | `ConditionalJump` | ✅ | ✅ (Inv/Equip/Role/Poison) | ✅ (Inv/Equip/Role/Poison) | ✅ Core状态直通 |
@@ -240,7 +240,7 @@
 | `0x001A` | `setPlayerStat` | `Shared` | `Sequential` | ✅ | ✅ (Role/Equip) | ✅ (Role/Equip) | ✅ Core状态直通 |
 | `0x001B` | `changeHp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x001C` | `changeMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
-| `0x001D` | `changeHpMp` | `Shared` | `Sequential` | ✅ | ✅ (World) | ✅ (World) | ✅ Core状态直通 |
+| `0x001D` | `changeHpMp` | `Shared` | `Sequential` | ✅ | ✅ (Role/World) | ✅ (Role/World) | ✅ Core状态直通 |
 | `0x001E` | `changeCash` | `Shared` | `ConditionalJump` | ✅ | ✅ (Cash) | ✅ (Cash) | ✅ Core状态直通 |
 | `0x001F` | `addItem` | `Shared` | `Sequential` | ✅ | ✅ (Inv) | ✅ (Inv) | ✅ Core状态直通 |
 | `0x0020` | `removeItem` | `Shared` | `ConditionalJump` | ✅ | ✅ (Inv/Equip/Role/Poison) | ✅ (Inv/Equip/Role/Poison) | ✅ Core状态直通 |

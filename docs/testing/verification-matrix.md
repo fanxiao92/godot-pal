@@ -4,6 +4,8 @@
 
 `./pal.ps1 lint` 是不启动引擎、不运行游戏测试的轻量编译前检：强制 Rebuild `Pal.Game.Tests` 及其 `Pal.Game` 引用并运行 Analyzer。PAL0007 要求 Game、Editor 和同进程 Game 测试的资源加载显式传入 `CacheMode.IgnoreDeep` 常量，禁止缺省缓存、其它缓存模式及没有缓存参数的 `GD.Load`；线程加载请求同样受检查。加载 API 的方法组不能逃逸成委托，需要使用显式传入 IgnoreDeep 的 lambda。刻意验证缓存隔离或既有共享缓存契约的测试，只能在最小加载语句使用附明确理由的局部诊断豁免。
 
+PAL0007 同时禁止调用或传递 `Godot.Resource.TakeOverPath`：该接口会显式注册或覆盖全局 `ResourceCache`，反向破坏加载时的隔离约束。离线准备和人工测试资源需要保留原生父图的外部路径时，使用当前 Godot 4.7.2 的 `Resource.SetPathCache` 设置同一 URI，不注册缓存、不改变保存布局。检查按真实符号绑定，覆盖继承、类型别名和方法组，并保留 `SetPathCache` 与非 Godot 同名方法的合法调用。
+
 前门在首次游戏资源导入/执行前自动运行同一 lint，覆盖 `godot import`、Prepare、Game、E2E、相应 CI、full/affected、assets prepare/pack 和 package。一次前门调用只检查一次，失败退出 `1` 且不启动引擎；`--no-build` 仍执行检查。打包入口使用 Release 编译配置，其余入口使用 Debug。帮助、安装/定位、`--explain` 和无关纯 Unit 不强制 lint。假进程回归入口是 `./pal.ps1 test lint-guard`，也纳入 `ci dotnet`。静态检查通过只证明加载约束与编译，不代表原生生命周期崩溃或 Game/E2E 已验证。
 
 ## 1. 术语：层（Layer）与档（Tier）

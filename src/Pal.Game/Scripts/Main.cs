@@ -263,7 +263,9 @@ public partial class Main : Node2D
                 roleLiveState = new RoleLiveState(real.Resources.BattleContent.InitialRoles.Values.ToArray());
                 var world = DynamicEventWorld.ForHost(extendedRules, Battle.Current.Leader,
                     map.Data.SceneId, map.Data.WScriptOnEnter, map.Data.WScriptOnTeleport,
-                    roleLiveState, real.Resources.BattleContent.Players.Select(player => player.RoleId).ToArray());
+                    roleLiveState, real.Resources.BattleContent.Players.Select(player => player.RoleId).ToArray(),
+                    map.Data.Palette.PaletteId,
+                    (string.IsNullOrWhiteSpace(map.Data.Palette.SelectedLighting) ? map.Data.Palette.Lighting : map.Data.Palette.SelectedLighting) == "night");
                 Dialogue.FirstBattleWorld = world;
                 firstBattleWorld = world;
                 firstBattleRandom = CreateBattleRandom(initialFirstBattleSeed ?? selected.BattleSeed);
@@ -280,6 +282,9 @@ public partial class Main : Node2D
                     catch { fork.Dispose(); throw; }
                 };
                 Dialogue.Initialize(Display, real.Resources, language, firstBattleRandom, map.Data);
+#if DEBUG
+                ObserveDialogueBattleSetupExport(Dialogue.Session!);
+#endif
                 if (!Battle.InitializeTrigger(Dialogue.Session!))
                     throw new InvalidOperationException("First battle trigger could not initialize its production world before exploration.");
                 // The verified closure reuses the production story-battle machinery: the facade
@@ -292,7 +297,7 @@ public partial class Main : Node2D
                     "first-mandatory-battle verified closure", triggerEntry, res.Events,
                     language == "zh-Hans" ? res.Chinese : res.English, res.BattleContent, real.Closure.VerifiedRequirements,
                     checkedProfile, res.Font, res.Prompts.ToArray(),
-                    res.Portraits.ToDictionary(x => x.Key, x => x.Value), Palette(map.Data),
+                    res.Portraits.ToDictionary(x => x.Key, x => x.Value), Palette(map.Data), map.Data.Palette,
                     res.ResourceSha256.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal),
                     mapScenePackedScene(real.StaticResources), language == "zh-Hans" ? res.ChineseWords : res.EnglishWords);
                 storyVisual = real.Visual;
@@ -362,6 +367,7 @@ public partial class Main : Node2D
         if (Exploration is null) return;
         try
         {
+            if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
@@ -571,8 +577,8 @@ public partial class Main : Node2D
                 UpdateCompleted?.Invoke();
                 return;
             }
-            if (ProcessStoryBattle()) { StepAudioHost(); UpdateCompleted?.Invoke(); return; }
-            if (worldManifest is not null) { ProcessWorldScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (ProcessStoryBattle()) { PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec())); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (worldManifest is not null) { ProcessWorldScene(); PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec())); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
             if (dynamicSession is not null) { ProcessDynamicScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
             // The headless dummy renderer has no presented frame. Preserve the command/redraw
             // submission boundary across actual callbacks; graphical runs wait for FramePostDraw.
@@ -595,9 +601,8 @@ public partial class Main : Node2D
                 // of exploration movement commits; the acknowledged park may advance into a
                 // display, which is bound immediately.
                 uint now = unchecked((uint)Time.GetTicksMsec());
-                if (unchecked((int)(now - firstBattleWorldTick)) >= 100)
+                if (firstBattleScriptUpdates.TakeDue(now))
                 {
-                    firstBattleWorldTick = now;
                     world.AdvanceTriggerTick(trigger);
                     Dialogue!.BindPendingDisplays();
                     CompleteFirstBattleTrigger();
@@ -674,7 +679,8 @@ public partial class Main : Node2D
     }
 
     private uint firstBattleTransitionDeadline;
-    private uint firstBattleWorldTick;
+    private readonly Pal.Core.Events.ScriptUpdateClock firstBattleScriptUpdates = new(100);
+    private readonly Pal.Core.Events.ScriptUpdateClock checkedStoryScriptUpdates = new(100);
 
     private void CompleteFirstBattleTransition()
     {
@@ -721,6 +727,7 @@ public partial class Main : Node2D
         // a later Main observation frame. Palette/background consumers have already completed.
         if (!Interaction!.CompleteTrigger(request.Id, session, unchecked((uint)Time.GetTicksMsec())))
             throw new InvalidOperationException("NPC trigger completion does not match the active search request");
+        if (storyWorld is not null) mapScene!.UpdateScene(Interaction.Current.Plan);
         activeTrigger = null;
     }
 
@@ -945,6 +952,9 @@ public partial class Main : Node2D
 
     private void DisconnectRuntime()
     {
+#if DEBUG
+        StopObservingDialogueBattleSetupExport();
+#endif
         if (rendererSubscribed)
         {
             RenderingServer.FramePostDraw -= StartAfterSceneDraw;

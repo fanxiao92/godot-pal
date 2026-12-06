@@ -30,7 +30,7 @@ public sealed class TriggerScriptRemovalTests
         Assert.Same(seed.Poisons, script.PartyPoisons);
         Assert.Same(oldRole, script.BattleRoles![1]);
         Assert.Equal(Guid.Empty, script.CallId);
-        Assert.Equal(0, seed.Random.Draws);
+        Assert.Equal(0x12345678u, seed.Random.CurrentState);
         Assert.Equal(2, seed.Stock.GetAmount(7));
         Assert.Equal(20, seed.Gear.AttackBonus(1));
         script.Start("shared", "npc", 60);
@@ -56,13 +56,13 @@ public sealed class TriggerScriptRemovalTests
         Assert.True(script.AcknowledgeDisplay(display.Id));
         Assert.False(script.AcknowledgeDisplay(display.Id));
         var battle = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
-        Assert.Equal(50, battle.Lifecycle.Current.Combat.Players[0].Attack);
-        Assert.Equal(0, battle.Lifecycle.Current.Role.Statuses[8]);
+        Assert.Equal(50, battle.Session.Current.Players[0].Attack);
+        Assert.Equal(0, battle.Session.Role().Statuses[8]);
         Assert.False(script.AcknowledgeBattle(battle.Id, null));
         Win(battle);
-        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), battle.Lifecycle.Completion));
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
-        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), battle.Session.Result));
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
         Assert.True(script.ScriptSuccess);
         Assert.Equal(40, seed.Roles.Roles[1].Attack);
@@ -75,7 +75,7 @@ public sealed class TriggerScriptRemovalTests
         next.Start("shared", "npc", 60);
         Assert.NotEqual(firstCall, next.CallId);
         Assert.False(next.AcknowledgeDisplay(display.Id));
-        Assert.False(next.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.False(next.AcknowledgeBattle(battle.Id, battle.Session.Result));
         Assert.Equal(new int[6], seed.Gear.Equipment(1));
         Assert.Equal(new int[6], seed.Roles.Roles[1].Equipment);
         Assert.Equal(0, seed.Gear.AttackBonus(1));
@@ -115,7 +115,7 @@ public sealed class TriggerScriptRemovalTests
             var call = Bind(flow, data);
             call.GetCurrentEntryRequirements("shared", "npc", 60);
             Assert.Equal(stock, data.Stock.GetAmount(7));
-            Assert.Equal(0, data.Random.Draws);
+            Assert.Equal(0x12345678u, data.Random.CurrentState);
             call.Start("shared", "npc", 60);
             Assert.Equal(expectedStock, data.Stock.GetAmount(7));
             Assert.Equal(expectedHand, data.Gear.Equipment(1)[3]);
@@ -261,7 +261,7 @@ public sealed class TriggerScriptRemovalTests
     }
 
     private sealed record Owners(TriggerBattleContent Content, BattleEquipmentState Gear, InventoryLiveState Stock,
-        RoleLiveState Roles, PartyPoisonState Poisons, CountingRandom Random);
+        RoleLiveState Roles, PartyPoisonState Poisons, OriginalBattleRandom Random);
 
     private static Owners Seed(int stock = 2, bool roleHook = false, bool endScript = false)
     {
@@ -288,7 +288,7 @@ public sealed class TriggerScriptRemovalTests
         rows[0][1] = new(11, 65535);
         return new(content, BattleEquipmentState.Initialize(content), new([new(7, stock, 9)]),
             new([role, role with { RoleId = 3, Equipment = grid[3] }, role with { RoleId = 5, Equipment = grid[5] }]),
-            new([1, 3], rows, new Dictionary<int, int> { [10] = 99, [11] = 98 }), new());
+            new([1, 3], rows, new Dictionary<int, int> { [10] = 99, [11] = 98 }), OriginalBattleRandom.FromState(0x12345678));
     }
 
     private static TriggerScriptSession Bind(EventFixture fixture, Owners seed, DynamicEventWorld? world = null) =>
@@ -309,7 +309,7 @@ public sealed class TriggerScriptRemovalTests
         Assert.Same(role, seed.Roles.Roles[1]);
         Assert.Equal(20, seed.Gear.AttackBonus(1));
         Assert.Equal(new PoisonSlot(10, 1001), seed.Poisons.Slots(1)[0]);
-        Assert.Equal(0, seed.Random.Draws);
+        Assert.Equal(0x12345678u, seed.Random.CurrentState);
         Assert.Equal(Guid.Empty, call.CallId);
         Assert.Equal(TriggerScriptPhase.Ready, call.Phase);
         Assert.Null(call.CurrentPosition);
@@ -317,9 +317,9 @@ public sealed class TriggerScriptRemovalTests
 
     private static void Win(TriggerBattleRequest request)
     {
-        request.Lifecycle.SelectAttack(7);
-        Assert.True(request.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Won, request.Lifecycle.Completion!.Outcome);
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal(ClassicBattlePhase.Won, request.Session.Result!.Outcome);
     }
     private static DialogueLanguagePackage Language() => new("en", [new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A")])]);
     private static EventFixture Fixture()

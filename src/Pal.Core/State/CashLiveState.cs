@@ -4,6 +4,7 @@ namespace Pal.Core.State;
 /// accepted battle receipts and native starting contexts belongs to the host.</summary>
 public sealed class CashLiveState
 {
+    internal void RestoreBalance(uint balance) => Cash = balance;
     public uint Cash { get; private set; }
 
     public CashLiveState(uint initialCash) => Cash = initialCash;

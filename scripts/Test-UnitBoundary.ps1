@@ -147,6 +147,7 @@ function Test-UnitSources([string]$Path, [xml]$Xml) {
         $allowedLinks = @(
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs')); Link = 'Fixtures/Yj2TestData.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/BattleContextTestFixture.cs')); Link = 'BattleContextTestFixture.cs' }
+            @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/BattleSessionTestDriver.cs')); Link = 'BattleSessionTestDriver.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Pal.Game.Tests/E2E/BattleTactics.cs')); Link = 'E2E/BattleTactics.cs' }
             @{ Path = [IO.Path]::GetFullPath((Join-Path $root 'tests/Fixtures/SolverBattleFixture.cs')); Link = 'SolverBattleFixture.cs' }
         )

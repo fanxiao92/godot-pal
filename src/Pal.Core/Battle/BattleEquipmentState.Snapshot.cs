@@ -4,6 +4,20 @@ namespace Pal.Core.Battle;
 
 public sealed partial class BattleEquipmentState
 {
+    internal void RestoreFrom(BattleEquipmentState source)
+    {
+        foreach (var pair in new (Array Source, Array Target)[]
+        {
+            (source.equipment, equipment), (source.attack, attack), (source.defense, defense),
+            (source.dexterity, dexterity), (source.battleSprite, battleSprite), (source.magicPower, magicPower),
+            (source.fleeRate, fleeRate), (source.poisonResistance, poisonResistance),
+            (source.elementalResistance, elementalResistance), (source.attackAll, attackAll),
+            (source.cooperativeMagic, cooperativeMagic), (source.statuses, statuses)
+        }) Array.Copy(pair.Source, pair.Target, pair.Source.Length);
+        extraFieldRegisters.Clear();
+        foreach (var pair in source.extraFieldRegisters) extraFieldRegisters.Add(pair.Key, pair.Value);
+        LastUnequippedItem = source.LastUnequippedItem;
+    }
     private static readonly int[] SnapshotFields = [1, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27];
 
     /// <summary>Captures every register, including unwritten nullable WORDs and non-panel fields.</summary>

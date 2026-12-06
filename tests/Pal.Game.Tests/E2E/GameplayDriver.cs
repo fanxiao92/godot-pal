@@ -592,8 +592,8 @@ public sealed class GameplayDriver
         string? lastObsMode = null;
         void LogBattleAction(string tag)
         {
-            var ps = main.WorldBattle?.Current.Combat.Players;
-            var es = main.WorldBattle?.Current.Combat.Enemies;
+            var ps = main.WorldBattle?.Current.Players;
+            var es = main.WorldBattle?.Current.Enemies;
             string pStr = ps is null ? "-" : string.Join(",", ps.Select(p => $"{p.Hp}/{p.Mp}"));
             string eStr = es is null ? "-" : string.Join(",", es.Select(e => e.Hp));
             if (battleTrace.Count >= 14) battleTrace.Dequeue();
@@ -608,7 +608,7 @@ public sealed class GameplayDriver
                 return;
             }
             ulong nowTicks = Time.GetTicksMsec();
-            int obsRound = main.WorldBattle?.Current.Combat.Round ?? -1;
+            int obsRound = main.WorldBattle?.Current.Round ?? -1;
             if (obsRound != lastObsRound || snap.WorldBattleEnemyHpTotal != lastObsEnemyHp
                 || snap.WorldBattlePlayerHpTotal != lastObsPlayerHp || snap.WorldBattleMode != lastObsMode)
             {
@@ -627,7 +627,7 @@ public sealed class GameplayDriver
             else if (snap.WorldBattleMode == "AttackMenu")
             {
                 pendingConfirmMagicId = null;
-                int? sel = main.WorldBattle?.Current.Combat.SelectingPlayerIndex;
+                int? sel = main.WorldBattle?.Current.SelectingPlayerIndex;
                 if (sel != lastSelectingMember)
                 {
                     lastSelectingMember = sel;
@@ -635,12 +635,13 @@ public sealed class GameplayDriver
                     triedItemForSelection = false;
                     unaffordableMagics.Clear();
                 }
-                var players = main.WorldBattle?.Current.Combat.Players;
-                var enemies = main.WorldBattle?.Current.Combat.Enemies;
+                var players = main.WorldBattle?.Current.Players;
+                var enemies = main.WorldBattle?.Current.Enemies;
                 bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
                 bool anyLowHp = sel is int hpSel && BattleTactics.ShouldHeal(hpSel, players, enemies, healedThisRound);
                 bool lowMp = sel is int mpIdx && BattleTactics.ShouldRestoreMp(mpIdx, players, enemies);
-                if (!triedMagicForSelection && sel is int sIdx && main.WorldBattle is { } wb && wb.CanCastMagic(sIdx))
+                if (!triedMagicForSelection && sel is int sIdx && main.WorldBattle is { } wb
+                    && wb.QueryCommands(sIdx).Options.Any(option => option.Command.Kind == BattleCommandKind.Magic))
                 {
                     triedMagicForSelection = true;
                     await tapKey(Key.M);
@@ -664,9 +665,9 @@ public sealed class GameplayDriver
                     pendingConfirmMagicId = null;
                 }
                 var choices = main.WorldBattleMagicChoices;
-                var players = main.WorldBattle?.Current.Combat.Players;
-                var enemies = main.WorldBattle?.Current.Combat.Enemies;
-                int? sel = main.WorldBattle?.Current.Combat.SelectingPlayerIndex;
+                var players = main.WorldBattle?.Current.Players;
+                var enemies = main.WorldBattle?.Current.Enemies;
+                int? sel = main.WorldBattle?.Current.SelectingPlayerIndex;
                 int curMp = (sel is int sIdx && players is not null && sIdx < players.Count) ? players[sIdx].Mp : int.MaxValue;
                 bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
                 int livingEnemies = BattleTactics.CountLivingEnemies(enemies, snap.WorldBattleEnemyCount);
@@ -697,9 +698,9 @@ public sealed class GameplayDriver
             else if (snap.WorldBattleMode == "ItemMenu")
             {
                 var choices = main.WorldBattleItemChoices;
-                var players = main.WorldBattle?.Current.Combat.Players;
-                var enemies = main.WorldBattle?.Current.Combat.Enemies;
-                int? sel = main.WorldBattle?.Current.Combat.SelectingPlayerIndex;
+                var players = main.WorldBattle?.Current.Players;
+                var enemies = main.WorldBattle?.Current.Enemies;
+                int? sel = main.WorldBattle?.Current.SelectingPlayerIndex;
                 bool anyDead = players is not null && players.Any(p => p.Hp <= 0);
                 bool anyLowHp = BattleTactics.ShouldHeal(sel ?? 0, players, enemies, healedThisRound);
                 int desiredIdx = -1;
@@ -724,12 +725,12 @@ public sealed class GameplayDriver
             else if (snap.WorldBattleMode == "AllyTargetMenu")
             {
                 pendingConfirmMagicId = null;
-                int targetAlly = BattleTactics.SelectAllyTarget(main.WorldBattle?.Current.Combat.Players, pendingIsRevive, pendingIsProtect);
+                int targetAlly = BattleTactics.SelectAllyTarget(main.WorldBattle?.Current.Players, pendingIsRevive, pendingIsProtect);
                 if (main.WorldBattleSelectedAllySlot != targetAlly)
                     await tapKey(Key.Down);
                 else
                 {
-                    if (!pendingIsProtect && (main.WorldBattle?.Current.Combat.SelectingPlayerIndex ?? 0) > 0)
+                    if (!pendingIsProtect && (main.WorldBattle?.Current.SelectingPlayerIndex ?? 0) > 0)
                         healedThisRound = true;
                     pendingIsRevive = false;
                     pendingIsProtect = false;
@@ -741,7 +742,7 @@ public sealed class GameplayDriver
             {
                 pendingConfirmMagicId = null;
                 pendingIsRevive = false;
-                int targetEnemy = BattleTactics.SelectLowestHpLivingEnemy(main.WorldBattle?.Current.Combat.Enemies, main.WorldBattleSelectedTargetSlot);
+                int targetEnemy = BattleTactics.SelectLowestHpLivingEnemy(main.WorldBattle?.Current.Enemies, main.WorldBattleSelectedTargetSlot);
                 if (main.WorldBattleSelectedTargetSlot != targetEnemy)
                     await tapKey(Key.Down);
                 else

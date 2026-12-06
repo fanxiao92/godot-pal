@@ -78,10 +78,10 @@ public sealed class ModernBattleContentTests
         var content = ModernBattleContent.Parse(data.ToJsonString());
         ModernBattleContent.ValidatePhysicalBattle(content, 18);
         Assert.True(content.Player.AttackAll);
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
-        Assert.True(script.PendingBattle!.Lifecycle.Current.Combat.Players[0].CanAttackAll);
+        Assert.True(script.PendingBattle!.Session.Current.Players[0].CanAttackAll);
     }
 
     [Theory]
@@ -307,6 +307,11 @@ public sealed class ModernBattleContentTests
         Assert.Equal(new[] { 1, 4 }, content.GrowthByRole.Keys.OrderBy(x => x));
         Assert.Equal(firstName, content.Players[0].NameObjectId);
         Assert.Equal(secondName, content.Players[1].NameObjectId);
+        Assert.True(content.InitialRoles[4].NameWord == (firstName ?? 0)
+            && content.InitialRoles[1].NameWord == (secondName ?? 0),
+            "Modern JSON must bind declared nameObjectId to the corresponding initial role NameWord.");
+        Assert.Equal(firstName ?? 0, content.InitialRoles[4].NameWord);
+        Assert.Equal(secondName ?? 0, content.InitialRoles[1].NameWord);
         Assert.Equal(dying, content.Players[0].DyingScript);
         Assert.Equal(friend, content.Players[0].FriendDeathScript);
         Assert.Equal(dying, content.Players[1].DyingScript);
@@ -440,9 +445,40 @@ public sealed class ModernBattleContentTests
         ModernBattleContent.Validate(content);
         Assert.Equal(magicPower, content.Player.MagicPower);
         Assert.Equal(fleeRate, content.Player.FleeRate);
-        var script = Script(content, new BattleRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = Script(content, random);
         script.Start("shared", "npc", 28);
-        var battle = script.PendingBattle!.Lifecycle;
+        var request = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
+        Assert.True(request.Setup.Configuration.IsBoss);
+        Assert.Equal(0x12345678u, random.CurrentState);
+        var battle = request.Session;
+        battle.SelectFlee(0);
+        Assert.True(battle.Advance());
+        var attempt = Assert.IsType<ClassicBattleFleeAttempt>(battle.Current.LastFleeAttempt);
+        Assert.Equal((1, 0, 1, fleeRate, 24, false),
+            (attempt.Round, attempt.PartyIndex, attempt.RoleId, attempt.FleeRate, attempt.EnemyFleeDefense, attempt.Escaped));
+        Assert.InRange(attempt.Draw, 0, 24);
+        Assert.Equal(2, battle.Current.Players[0].Counts.Flee);
+        Assert.Null(battle.Result);
+        Assert.Same(request, script.PendingBattle);
+        Assert.False(script.AcknowledgeBattle(request.Id, null));
+        Assert.Equal(0x12345678u, random.CurrentState);
+    }
+
+    [Theory]
+    [InlineData(321, 654)]
+    [InlineData(0, 65535)]
+    [InlineData(65535, 0)]
+    [InlineData(0, 0)]
+    public void Typed_player_panel_WORDs_preserve_the_exact_boss_flee_rule(int magicPower, int fleeRate)
+    {
+        // Companion to the formal entry above: preserve its original draw0 oracle without
+        // introducing a fake-random mode into BattleSession.
+        var legacy = ModernBattleContent.Parse(Data().ToJsonString());
+        var content = new TriggerBattleContent(legacy.InitialRole,
+            legacy.Player with { MagicPower = magicPower, FleeRate = fleeRate }, legacy.Growth, legacy.Teams);
+        ModernBattleContent.Validate(content);
+        var (_, battle) = Rule(content, new BattleRandom());
         battle.SelectFlee(0);
         Assert.True(battle.ResolveNextAction());
         // fight.c: enemy dex0 + (level0+6)*4; draw0 cannot escape a boss even at WORD max.
@@ -454,12 +490,12 @@ public sealed class ModernBattleContentTests
     public void Two_roles_and_duplicate_enemy_slots_enter_the_same_owned_lifecycle()
     {
         var data = PartyData();
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(ModernBattleContent.Parse(data.ToJsonString()), random);
         script.Start("shared", "npc", 28);
-        Assert.Equal(0, random.Draws);
-        Assert.Equal(new[] { 4, 1 }, script.PendingBattle!.Lifecycle.Current.Combat.Players.Select(x => x.RoleId));
-        Assert.Equal(new[] { 7, 7 }, script.PendingBattle.Lifecycle.Current.Combat.Enemies.Select(x => x.Id));
+        Assert.Equal(0x12345678u, random.CurrentState); // The formal entry keeps its shared entropy owner untouched.
+        Assert.Equal(new[] { 4, 1 }, script.PendingBattle!.Session.Current.Players.Select(x => x.RoleId));
+        Assert.Equal(new[] { 7, 7 }, script.PendingBattle.Session.Current.Enemies.Select(x => x.Id));
     }
 
     [Fact]
@@ -473,12 +509,12 @@ public sealed class ModernBattleContentTests
             data[key]!.AsArray().Add(third);
         }
         var content = ModernBattleContent.Parse(data.ToJsonString());
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
-        Assert.Equal(0, random.Draws);
-        Assert.Equal(new[] { 4, 1, 0 }, script.PendingBattle!.Lifecycle.Current.Combat.Players.Select(x => x.RoleId));
-        Assert.Equal(new[] { 7, 7 }, script.PendingBattle.Lifecycle.Current.Combat.Enemies.Select(x => x.Id));
+        Assert.Equal(0x12345678u, random.CurrentState); // The formal entry keeps its shared entropy owner untouched.
+        Assert.Equal(new[] { 4, 1, 0 }, script.PendingBattle!.Session.Current.Players.Select(x => x.RoleId));
+        Assert.Equal(new[] { 7, 7 }, script.PendingBattle.Session.Current.Enemies.Select(x => x.Id));
         foreach (string key in new[] { "roles", "players", "growth" })
         {
             var fourth = data[key]![2]!.DeepClone();
@@ -502,27 +538,92 @@ public sealed class ModernBattleContentTests
             foreach (var enemy in data["teams"]![0]!["enemies"]!.AsArray()) { enemy!["hp"] = 1000; enemy["dexterity"] = 200; }
         }
         var content = ModernBattleContent.Parse(data.ToJsonString());
-        IBattleRandom random = lost ? new PartyLossRandom() : new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
         var request = script.PendingBattle!;
-        var old = request.Lifecycle.Current;
+        var old = request.Session.State;
+        string sharedBefore = System.Text.Json.JsonSerializer.Serialize(script.BattleRoles);
+        Assert.Equal(0x12345678u, random.CurrentState);
         Assert.Throws<InvalidOperationException>(() => _ = content.Player);
         Assert.Throws<InvalidOperationException>(() => _ = content.InitialRole);
         Assert.Throws<InvalidOperationException>(() => _ = content.Growth);
         Assert.Throws<InvalidOperationException>(() => _ = content.Teams);
         Assert.Throws<InvalidOperationException>(() => _ = script.BattleRole);
-        Assert.Throws<InvalidOperationException>(() => _ = old.Role);
         Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), null));
-        var battle = request.Lifecycle;
+        Assert.False(script.AcknowledgeBattle(request.Id, null));
+        var battle = request.Session;
+        for (int guard = 0; guard < 100 && battle.Result is null; guard++)
+        {
+            if (battle.Current.SelectingPlayerIndex is int party) battle.SelectAttack(party, battle.Current.Enemies.First(x => x.Hp > 0).Slot);
+            else Assert.True(battle.Advance());
+        }
+        Assert.NotNull(battle.Result);
+        Assert.Equal(lost ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won, battle.Result.Outcome);
+        Assert.False(battle.Result is null);
+        Assert.True(battle.OwnsResult(battle.Result));
+        Assert.Equal(sharedBefore, System.Text.Json.JsonSerializer.Serialize(script.BattleRoles));
+        Assert.Equal(0x12345678u, random.CurrentState);
+        foreach (var role in battle.Roles().Values)
+        {
+            int hp = battle.Current.Players.Single(x => x.RoleId == role.RoleId).Hp;
+            Assert.Equal(lost ? hp : hp + (150 - hp) / 2, role.Hp);
+            Assert.Equal(lost ? 20 : 35, role.Mp);
+            Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), role.PrimaryExperience);
+            Assert.All(role.Statuses, x => Assert.Equal(0, x));
+        }
+        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), battle.Result));
+        Assert.True(script.AcknowledgeBattle(request.Id, battle.Result));
+        Assert.False(script.AcknowledgeBattle(request.Id, battle.Result));
+        Assert.Equal(battle.Result.RandomState, random.CurrentState);
+        Assert.False(battle.Advance());
+        if (!lost) FinishDisplays(script);
+        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.Equal(1, script.ReturnEntry);
+        Assert.Equal(28, script.Caller);
+        script.Start("shared", "npc", 28);
+        var next = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
+        Assert.NotEqual(request.Id, next.Id);
+        Assert.NotSame(battle, next.Session);
+        Assert.False(script.AcknowledgeBattle(request.Id, battle.Result));
+        Assert.False(script.AcknowledgeBattle(next.Id, battle.Result));
+        Assert.Same(next, script.PendingBattle);
+        Assert.Equal(battle.Result.RandomState, random.CurrentState);
+        foreach (var role in battle.Roles().Values)
+        {
+            Assert.Equal(Math.Max(1, role.Hp), script.PendingBattle!.Session.Roles()[role.RoleId].Hp);
+            Assert.Equal(0, script.PendingBattle.Session.Roles()[role.RoleId].HiddenExperience["attack"].Count);
+        }
+        Assert.Throws<NotSupportedException>(() => ((IList<BattleRoleSnapshot>)battle.State.Roles).Clear());
+        Assert.Equal(lost ? 1 : 100, old.Roles.Single(role => role.RoleId == 4).Hp);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Party_terminal_rules_preserve_the_original_target_draws_and_role_settlement(bool lost)
+    {
+        // The associated formal test owns entry/result/next-battle identity. This companion
+        // retains the original per-target stream and numerical settlement on the same Classic rules.
+        var data = PartyData();
+        if (lost)
+        {
+            foreach (var role in data["roles"]!.AsArray()) role!["hp"] = 1;
+            foreach (var player in data["players"]!.AsArray()) { player!["hp"] = 1; player["dexterity"] = 0; }
+            foreach (var enemy in data["teams"]![0]!["enemies"]!.AsArray()) { enemy!["hp"] = 1000; enemy["dexterity"] = 200; }
+        }
+        IBattleRandom random = lost ? new PartyLossRandom() : new BattleRandom();
+        var (_, battle) = Rule(ModernBattleContent.Parse(data.ToJsonString()), random);
+        var old = battle.Current;
         for (int guard = 0; guard < 100 && battle.Completion is null; guard++)
         {
-            if (battle.Current.Combat.SelectingPlayerIndex is int party) battle.SelectAttack(party, battle.Current.Combat.Enemies.First(x => x.Hp > 0).Slot);
+            if (battle.Current.Combat.SelectingPlayerIndex is int party)
+                battle.SelectAttack(party, battle.Current.Combat.Enemies.First(x => x.Hp > 0).Slot);
             else Assert.True(battle.ResolveNextAction());
         }
         Assert.NotNull(battle.Completion);
         Assert.Equal(lost ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won, battle.Completion.Outcome);
-        Assert.False(battle.Current.IsInBattle);
+        Assert.Equal(new[] { 4, 1 }, battle.Current.Combat.Players.Select(player => player.RoleId));
         foreach (var role in battle.Current.Roles.Values)
         {
             int hp = battle.Current.Combat.Players.Single(x => x.RoleId == role.RoleId).Hp;
@@ -531,20 +632,8 @@ public sealed class ModernBattleContentTests
             Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), role.PrimaryExperience);
             Assert.All(role.Statuses, x => Assert.Equal(0, x));
         }
-        Assert.True(script.AcknowledgeBattle(request.Id, battle.Completion));
-        Assert.False(script.AcknowledgeBattle(request.Id, battle.Completion));
+        if (random is PartyLossRandom partyLoss) partyLoss.AssertComplete();
         Assert.False(battle.ResolveNextAction());
-        if (!lost) FinishDisplays(script);
-        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
-        Assert.Equal(1, script.ReturnEntry);
-        Assert.Equal(28, script.Caller);
-        script.Start("shared", "npc", 28);
-        foreach (var role in battle.Current.Roles.Values)
-        {
-            Assert.Equal(Math.Max(1, role.Hp), script.PendingBattle!.Lifecycle.Current.Roles[role.RoleId].Hp);
-            Assert.Equal(0, script.PendingBattle.Lifecycle.Current.Roles[role.RoleId].HiddenExperience["attack"].Count);
-        }
-        Assert.Throws<NotSupportedException>(() => ((IDictionary<int, BattleRoleSnapshot>)battle.Current.Roles).Clear());
         Assert.Equal(lost ? 1 : 100, old.Roles[4].Hp);
     }
 
@@ -660,16 +749,44 @@ public sealed class ModernBattleContentTests
         ModernBattleContent.ValidatePhysicalBattle(content, 18);
         Assert.Equal(new[] { (7, 43, false), (0, 0, true), (7, 43, false), (0, 0, true) },
             content.EnemyTeams[18].Select(e => (e.Id, e.Hp, e.IsEmpty)));
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
-        Assert.Equal(0, random.Draws);
-        var combat = script.PendingBattle!.Lifecycle.Current.Combat;
+        Assert.Equal(0x12345678u, random.CurrentState); // The formal entry keeps its shared entropy owner untouched.
+        var combat = script.PendingBattle!.Session.Current;
         Assert.Equal(new[] { (0, 7, 43, false), (1, 0, 0, true), (2, 7, 43, false), (3, 0, 0, true) },
             combat.Enemies.Select(e => (e.Slot, e.Id, e.Hp, e.IsEmpty)));
-        Assert.Throws<ArgumentOutOfRangeException>(() => script.PendingBattle.Lifecycle.SelectAttack(0, 1));
-        script.PendingBattle.Lifecycle.SelectAttack(0, 0);
-        Assert.Equal(0, script.PendingBattle.Lifecycle.Current.Combat.Players[0].SelectedEnemySlot);
+        var session = script.PendingBattle.Session;
+        string before = System.Text.Json.JsonSerializer.Serialize(new { session.Current, session.State });
+        var error = Assert.Throws<InvalidOperationException>(() => session.SelectAttack(0, 1));
+        Assert.Equal("This player command is not available at the current selection boundary.", error.Message);
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(new { session.Current, session.State }));
+        Assert.Equal(0x12345678u, random.CurrentState);
+        session.SelectAttack(0, 0);
+        Assert.Equal(0, session.Current.Players[0].SelectedEnemySlot);
+    }
+
+    [Fact]
+    public void Sparse_zero_slots_keep_the_exact_classic_target_rejection()
+    {
+        // The formal companion above tests its command catalog; the low-level rule still owns
+        // the original argument-domain rejection and canonical slot identities.
+        var data = Data();
+        var loaded = data["teams"]![0]!["enemies"]![0]!.DeepClone();
+        var enemies = data["teams"]![0]!["enemies"]!.AsArray();
+        enemies.Clear();
+        enemies.Add(loaded);
+        enemies.Add(EmptyJsonEnemy());
+        enemies.Add(loaded.DeepClone());
+        enemies.Add(EmptyJsonEnemy());
+        var random = new BattleRandom();
+        var (_, battle) = Rule(ModernBattleContent.Parse(data.ToJsonString()), random);
+        Assert.Equal(new[] { (0, 7, 43, false), (1, 0, 0, true), (2, 7, 43, false), (3, 0, 0, true) },
+            battle.Current.Combat.Enemies.Select(e => (e.Slot, e.Id, e.Hp, e.IsEmpty)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => battle.SelectAttack(0, 1));
+        Assert.Equal(0, random.Draws);
+        battle.SelectAttack(0, 0);
+        Assert.Equal(0, battle.Current.Combat.Players[0].SelectedEnemySlot);
     }
 
     [Theory]
@@ -885,29 +1002,57 @@ public sealed class ModernBattleContentTests
     public void Parsed_content_runs_real_Won_settlement_and_event_dialogue_to_end()
     {
         var content = ModernBattleContent.Parse(Data().ToJsonString());
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
-        Assert.Equal(0, random.Draws);
+        Assert.Equal(0x12345678u, random.CurrentState);
         var request = script.PendingBattle!;
         Assert.False(script.AcknowledgeBattle(request.Id, null));
-        request.Lifecycle.SelectAttack(7);
-        Assert.True(request.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Won, request.Lifecycle.Completion!.Outcome);
-        Assert.Equal(43, request.Lifecycle.Current.Combat.LastAction!.Damage);
-        Assert.False(request.Lifecycle.Current.Combat.LastAction.Critical);
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal(ClassicBattlePhase.Won, request.Session.Result!.Outcome);
+        Assert.True(request.Session.OwnsResult(request.Session.Result));
+        Assert.Equal(0, request.Session.Current.Enemies[0].Hp);
+        Assert.Equal(125, request.Session.Role().Hp);
+        Assert.Equal(35, request.Session.Role().Mp);
         Assert.Equal(100, script.BattleRole!.Hp);
-        Assert.True(script.AcknowledgeBattle(request.Id, request.Lifecycle.Completion));
+        Assert.Equal(20, script.BattleRole.Mp);
+        Assert.Equal(0x12345678u, random.CurrentState);
+        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), request.Session.Result));
+        Assert.True(script.AcknowledgeBattle(request.Id, request.Session.Result));
         Assert.Equal(125, script.BattleRole.Hp);
         Assert.Equal(35, script.BattleRole.Mp);
         Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), script.BattleRole.PrimaryExperience);
         Assert.Equal(new BattleExperienceSnapshot(7, 3, 1), script.BattleRole.HiddenExperience["attack"]);
-        Assert.Equal(new BattleExperienceSnapshot(7, 3, 2), script.BattleRole.HiddenExperience["health"]);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, request.Session.Current.Counts.Health), script.BattleRole.HiddenExperience["health"]);
+        Assert.InRange(script.BattleRole.HiddenExperience["health"].Count, 2, 3);
+        Assert.Equal(request.Session.Result.RandomState, random.CurrentState);
         FinishDisplays(script);
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
         Assert.Equal(1, script.ReturnEntry);
         Assert.Equal(28, script.Caller);
-        Assert.False(script.AcknowledgeBattle(request.Id, request.Lifecycle.Completion));
+        Assert.False(script.AcknowledgeBattle(request.Id, request.Session.Result));
+        Assert.Equal(request.Session.Result.RandomState, random.CurrentState);
+    }
+
+    [Fact]
+    public void Parsed_content_Won_rules_preserve_damage_counts_recovery_and_six_draws()
+    {
+        // Companion to the real owned entry above. These are its unchanged original numerical inputs.
+        var content = ModernBattleContent.Parse(Data().ToJsonString());
+        var random = new BattleRandom();
+        var (_, battle) = Rule(content, random);
+        Assert.Equal(0, random.Draws);
+        battle.SelectAttack(0, 0);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Completion!.Outcome);
+        Assert.Equal(43, battle.Current.Combat.LastAction!.Damage);
+        Assert.False(battle.Current.Combat.LastAction.Critical);
+        Assert.Equal(125, battle.Current.Role.Hp);
+        Assert.Equal(35, battle.Current.Role.Mp);
+        Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), battle.Current.Role.PrimaryExperience);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, 1), battle.Current.Role.HiddenExperience["attack"]);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, 2), battle.Current.Role.HiddenExperience["health"]);
         Assert.Equal(6, random.Draws);
     }
 
@@ -963,27 +1108,60 @@ public sealed class ModernBattleContentTests
         data["roles"]![0]!["hp"] = 20;
         data["players"]![0]!["hp"] = 20;
         data["teams"]![0]!["enemies"]![0]!["hp"] = 100;
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(ModernBattleContent.Parse(data.ToJsonString()), random);
         script.Start("shared", "npc", 28);
         var request = script.PendingBattle!;
-        request.Lifecycle.SelectAttack(7);
-        Assert.True(request.Lifecycle.ResolveNextAction());
-        Assert.Null(request.Lifecycle.Completion);
-        Assert.True(request.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Lost, request.Lifecycle.Completion!.Outcome);
-        Assert.Equal(20, request.Lifecycle.Current.Combat.LastAction!.Damage);
-        Assert.True(script.AcknowledgeBattle(request.Id, request.Lifecycle.Completion));
+        Assert.Equal(0x12345678u, random.CurrentState);
+        Assert.False(script.AcknowledgeBattle(request.Id, null));
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Null(request.Session.Result);
+        Assert.True(request.Session.Advance());
+        Assert.Equal(ClassicBattlePhase.Lost, request.Session.Result!.Outcome);
+        Assert.Equal(20, request.Session.Current.LastAction!.Damage);
+        Assert.Equal(0, request.Session.Role().Hp);
+        Assert.Equal(20, request.Session.Role().Mp);
+        Assert.Equal(20, script.BattleRole!.Hp);
+        Assert.Equal(0x12345678u, random.CurrentState);
+        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), request.Session.Result));
+        Assert.True(script.AcknowledgeBattle(request.Id, request.Session.Result));
         Assert.Equal(0, script.BattleRole!.Hp);
         Assert.Equal(20, script.BattleRole.Mp);
         Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), script.BattleRole.PrimaryExperience);
         Assert.Equal(new BattleExperienceSnapshot(7, 3, 1), script.BattleRole.HiddenExperience["attack"]);
-        Assert.Equal(new BattleExperienceSnapshot(7, 3, 2), script.BattleRole.HiddenExperience["health"]);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, request.Session.Current.Counts.Health), script.BattleRole.HiddenExperience["health"]);
+        Assert.InRange(script.BattleRole.HiddenExperience["health"].Count, 2, 3);
         Assert.Null(script.PendingDisplay);
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
         Assert.Equal(new TriggerPosition("shared", "L0004", 4), script.CurrentPosition);
         Assert.Equal(1, script.ReturnEntry);
         Assert.Equal(28, script.Caller);
+        Assert.Equal(request.Session.Result.RandomState, random.CurrentState);
+        Assert.False(script.AcknowledgeBattle(request.Id, request.Session.Result));
+        Assert.Equal(request.Session.Result.RandomState, random.CurrentState);
+    }
+
+    [Fact]
+    public void Parsed_content_Lost_rules_preserve_damage_counts_no_recovery_and_eleven_draws()
+    {
+        var data = Data();
+        data["roles"]![0]!["hp"] = 20;
+        data["players"]![0]!["hp"] = 20;
+        data["teams"]![0]!["enemies"]![0]!["hp"] = 100;
+        var random = new BattleRandom();
+        var (_, battle) = Rule(ModernBattleContent.Parse(data.ToJsonString()), random);
+        battle.SelectAttack(0, 0);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Null(battle.Completion);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(ClassicBattlePhase.Lost, battle.Completion!.Outcome);
+        Assert.Equal(20, battle.Current.Combat.LastAction!.Damage);
+        Assert.Equal(0, battle.Current.Role.Hp);
+        Assert.Equal(20, battle.Current.Role.Mp);
+        Assert.Equal(new BattleExperienceSnapshot(5, 2, 17), battle.Current.Role.PrimaryExperience);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, 1), battle.Current.Role.HiddenExperience["attack"]);
+        Assert.Equal(new BattleExperienceSnapshot(7, 3, 2), battle.Current.Role.HiddenExperience["health"]);
         Assert.Equal(11, random.Draws);
     }
 
@@ -1046,7 +1224,7 @@ public sealed class ModernBattleContentTests
         var content = ModernBattleContent.Parse(data.ToJsonString());
         Assert.Equal(1, content.InitialRole.CoveredByRoleId);
         Assert.Equal(1, content.Player.CoveredByRoleId);
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
         Assert.NotNull(script.PendingBattle);
@@ -1089,7 +1267,8 @@ public sealed class ModernBattleContentTests
         var data = Data();
         Set(data, path, JsonValue.Create(value));
         var content = ModernBattleContent.Parse(data.ToJsonString());
-        var script = Script(content, new BattleRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = Script(content, random);
         script.Start("shared", "npc", 28);
         Assert.NotNull(script.PendingBattle);
     }
@@ -1103,7 +1282,8 @@ public sealed class ModernBattleContentTests
             """);
         var content = ModernBattleContent.Parse(data.ToJsonString());
         Assert.Equal(new BattleLevelUpMagic[] { new(2, 9), new(2, 0), new(2, 9), new(2, 0), new(3, 10) }, content.Growth.LevelUpMagics);
-        var script = Script(content, new BattleRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = Script(content, random);
         script.Start("shared", "npc", 28);
         Assert.NotNull(script.PendingBattle);
     }
@@ -1244,11 +1424,11 @@ public sealed class ModernBattleContentTests
         var content = ModernBattleContent.Parse(data.ToJsonString());
         Assert.Equal(7, content.Teams[19].Id);
         Assert.Equal(5, content.Teams[19].Cash);
-        var random = new BattleRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var script = Script(content, random);
         script.Start("shared", "npc", 28);
         Assert.NotNull(script.PendingBattle);
-        Assert.Equal(0, random.Draws);
+        Assert.Equal(0x12345678u, random.CurrentState); // The formal entry keeps its shared entropy owner untouched.
     }
 
     public static IEnumerable<object[]> RequiredFields()
@@ -1432,6 +1612,11 @@ public sealed class ModernBattleContentTests
         Assert.Equal(new TriggerPosition("shared", "L0004", 4), script.CurrentPosition);
     }
 
+    private static (TriggerScriptSession Script, ClassicBattleLifecycleSession Battle) Rule(
+        TriggerBattleContent content, IBattleRandom random) =>
+        BattleScriptRuleFixture.Create(new EventFixture().Load(), TriggerScriptSessionTests.Language(),
+            content, random, isBossBattle: true);
+
     // Four speed draws, then two enemy hits. Targets 0 and 1 are fixed independently of SUT state.
     private sealed class PartyLossRandom : IBattleRandom
     {
@@ -1452,6 +1637,11 @@ public sealed class ModernBattleContentTests
             var hit = hits.Dequeue();
             Assert.Equal((hit.From, hit.To), (from, to));
             return hit.Value;
+        }
+        public void AssertComplete()
+        {
+            Assert.Equal(4, speeds);
+            Assert.Empty(hits);
         }
     }
 

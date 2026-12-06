@@ -49,7 +49,7 @@ public partial class PrepareScene : Node
         Require(!File.Exists(full), "native resource already exists: " + relative);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         Require(ResourceSaver.Save(resource, uri) == Error.Ok, "could not save native resource: " + relative);
-        resource.TakeOverPath(uri);
+        resource.SetPathCache(uri);
         return resource;
     }
     private Godot.Collections.Array<PalFrame> Frames(JsonElement data)

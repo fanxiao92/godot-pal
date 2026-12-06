@@ -72,6 +72,12 @@ try {
     Put 'tests/Fixtures/SolverBattleFixture.cs' 'class SolverBattleFixture { string Leak = File.ReadAllText("fixture"); }'
     Check 'solver explicitly shared fixture is inspected' 1 '[boundary:source-forbidden]' @('solver')
     Reset-Fixture
+    Put 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" /><Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="BattleSessionTestDriver.cs" /></ItemGroup></Project>'
+    Put 'tests/Fixtures/BattleSessionTestDriver.cs' 'class BattleSessionTestDriver { int[] State = new int[] { 1 }; }'
+    Check 'pure battle session explicitly shared driver is accepted' 0 'PASS unit-boundary: core' @('core')
+    Put 'tests/Fixtures/BattleSessionTestDriver.cs' 'class BattleSessionTestDriver { string Leak = File.ReadAllText("fixture"); }'
+    Check 'battle session explicitly shared driver is inspected' 1 '[boundary:source-forbidden]' @('core')
+    Reset-Fixture
     Check 'pure projects / Chinese and spaces / foreign cwd / production Exe I/O allowed' 0 'PASS unit-boundary: cli-unit'
     Put '.packages/gdunit/cached.nupkg' 'artificial cache bytes: File.ReadAllText is not a unit compilation source'
     Put '.artifacts/pal/run/run-summary.json' '{"status":"passed"}'

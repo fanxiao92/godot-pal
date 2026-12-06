@@ -140,7 +140,7 @@ public partial class PrepareWorld : Node
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         ResourceSaver.SaverFlags flags = compress ? ResourceSaver.SaverFlags.Compress : ResourceSaver.SaverFlags.None;
         Require(ResourceSaver.Save(resource, uri, flags) == Error.Ok, "could not save native resource: " + relative);
-        resource.TakeOverPath(uri);
+        resource.SetPathCache(uri);
         return resource;
     }
 

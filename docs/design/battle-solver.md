@@ -68,7 +68,31 @@ flowchart LR
 - 配置中的战场 ID 是开战时的当前值。旧触发会话在创建时已经绑定五元素修正切片，脚本后续改战场 ID 不会重绑该会话；此阶段捕获实际已经绑定的切片，并将其纳入版本包哈希，因此 ID 与切片可以来自不同绑定时刻。保持原绑定时机，不在导出时重新查表改变旧玩法。
 - 脚本改队伍后，结果 `State.PartyRoleIds`/`LeaderRoleId` 表示当前脚本世界队伍；本场已经建成的 `Current.Players` 仍是本场出战阵容。全部角色状态保持独立，后续世界合并须分别处理两者。
 - Debug 构建可显式传入 `--battle-export-directory .artifacts/<子目录>`，在真实开战边界只读捕获，并分别写入开局 JSON 和按内容哈希命名的固定版本包。路径组件、完整路径包含关系和链接检查将文件限制在仓库忽略目录；不上传、不提交导出数据。Release 不编译该参数、导出器和调试观察属性。
-- 本阶段仍由旧实机路径继续游玩，新入口与其并存。离线立即确认与实机等待表现完成使用相同数值规则；新入口的脚本闭包按实际固定内容和当前覆写验证，不把固定版本的可达性审计当作任意输入的普遍保证。正式玩法切换及旧路径删除由后续票完成。
+- #424 引入时保留旧实机路径；#427 的正式接入见下节。离线立即确认与实机等待表现完成使用相同数值规则；脚本闭包按实际固定内容和当前覆写验证，不把固定版本的可达性审计当作任意输入的普遍保证。
+
+### 实机入口、私有脚本状态与一次合并（#427）
+
+剧情战、冻结首战 Profile 的实机接线和世界战役在实际 `startBattle` 边界捕获 `BattleSetup`，由 `BattleSession` 持有独立的规则和可变 owner。Game 菜单查询该会话的合法指令，逐动作消费事件流，并在实际对话、移动、屏效或动画完成后确认表现停顿。表现端不以共享世界作为战斗数值来源；同一份导出的 Setup/Data 与同一指令可离线运行并比较完整 `BattleResult` 和事件哈希。
+
+外层触发脚本在战斗期间保留原调用身份、返回入口和请求，世界 owner 保持冻结。只有本请求产生的真实完成结果，经过全部 owner 校验后才一次合并，并续接战败/逃跑分支、战后脚本或外层显示。提前、重复、跨请求或伪造的回执不写入世界；全角色域与本场参战阵容分别合并，不能用本场 roster 覆盖世界队伍。随机数对象保持原引用，只恢复完成结果的当前状态，不在开战或合并时重新播种。
+
+checked Story 仅在真正 owned ACK 的调用作用域内，临时订阅第一次完整合并的 `WorldChanged` 通知：所有 owner、上下文和 RNG 写回后，在同步脚本续接捕获相邻下一战之前刷新原有探索 owner 的投影与碰撞规则。处理器先自解绑，`finally` 兜底移除；ACK 返回后仍刷新投影并提交绘制计划，覆盖续接脚本的后效，外层对白暂停时的下一次更新也使用该投影。投影保留当前对象窗口和选定入口的原静态 dispatch word，运行时对象的返回 WORD 单独保存，重触发仍走经过检查的作者入口。规则先验证计划再发布；没有长期世界事件订阅或战中 FullScene 刷新。
+
+| 原战斗脚本读取的世界值 | 开局与战斗中的处理 | 完成后的归属 |
+|---|---|---|
+| 世界队伍、队长、完整角色数值、metadata、已学法术 | `BattleStateSnapshot` 复制完整角色域；`CombatRoleIds` 单独声明本场阵容；私有脚本增量同步生命周期 | 合并实际改变的角色和队伍；保留未变行与非出战成员，成长及习得法术供后续菜单使用 |
+| 背包槽与占用、现金、毒槽/级别、装备寄存器、当前魔法伤害 | 复制到独立的库存、现金、毒、装备与角色 owner；先验证所需能力和输入域 | 校验全部目标后原位合并，不以只比较 HP/MP 代替完整结果 |
+| 名字对象 friend/dying、敌/物品/法术/毒/装备脚本入口 | 私有脚本 bank 保留键、显式零和 slot 身份；返回写入调用时捕获的 owner | 保留 Name 0/FFFF、重复敌槽、跨文件返回、`LastCaller` 与外层 `ReturnEntry` |
+| 有效/已加载场景、onEnter/onTeleport、地图及待切场请求 | `BattleScriptSnapshot` 复制 scene bank、场景地图与 pending 意图；按原脚本顺序更新 | 还原最后写入的场景事实和待处理请求，不仅比较最终场景 ID |
+| 全局场景对象及活跃对象窗口 | 复制全局对象池的坐标、朝向、帧、状态、入口、消失与 idle counter，另存 active ID | 全局查找不收窄成当前窗口；更新同一对象 owner |
+| leader/trail、队伍姿态/偏移、碰撞、帧号、chase、战场 | 复制值和碰撞刷新意图；私有 Basic 更新复用相同移动规则 | 有效 ACK 推进一个逻辑 tick；Game 独立 100ms 调度，晚到不补步，不新增战中 FullScene auto |
+| CollectValue、全局 AutoBattle、当前 RNG、对白上下文及成功标志 | 显式进入脚本快照；全局 AutoBattle 与本场自动指令分别持有 | 回写原 owner；普通嵌套脚本与 owned hook/end 的上下文分别续接 |
+| 音乐、stop/CD fallback、SFX | 纯值状态加 typed audio intent，由现有音频宿主播放 | 持久音乐事实一次合并；保持战后与外层续接顺序 |
+| palette/night/NeedToFadeIn、shake/wave、屏幕备份/恢复与 RNG 意图 | 复制脚本可见事实，发出 typed visual intent；Game 私有画布、原生 LUT、播放器和 driver 消费 | 实际表现完成后确认；画布在外层继续前交还，历史 buffer 操作不重复重放 |
+
+现代作者 JSON 仍只在 `players.nameObjectId` 声明初始名字。`ModernBattleContent.Parse` 按角色 ID 将明确声明的 0/FFFF/普通 WORD 一次绑定到初始 `NameWord`；不增加 role JSON 字段。typed content、原生资源和运行中的角色值保持自身权威，明确的 role Name 0 不从 player Name 37 回退。原生角色两条资源链运输全部 metadata 并独立复制五元素抗性数组；冻结 Legacy canonical 与 `fieldSources` 仍是原有投影范围，不声称旧 envelope hash 认证新增 metadata 的每个字段。
+
+直接确认/购物以及私有战中 reload/ending 保持明确的 unsupported 输入诊断，普通非战斗入口沿用原协议。Story 调色板只消费已绑定的原生 palette identity；没有绑定的 Story RNG manifest 或调色板会明确拒绝。像素、播放时钟与 GPU 资源由宿主持有，不进入 Core 结果或事件哈希。此处记录当前可执行能力，不替代 headless 接线、T3 像素和人工桌面观感的独立验证。
 
 ## 5. 战斗目标
 

@@ -22,6 +22,12 @@ public sealed class OriginalBattleRandom(uint seed) : IForkableBattleRandom
     public static OriginalBattleRandom FromState(uint state) => new(0) { state = state };
 
     public OriginalBattleRandom Fork() => FromState(CurrentState);
+    /// <summary>Continues the shared stream in place after an isolated battle, without seed mixing.</summary>
+    internal void RestoreState(uint continuation)
+    {
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
+        state = continuation;
+    }
     IForkableBattleRandom IForkableBattleRandom.Fork() => Fork();
 
     public int NextInclusive(int from, int to) => to <= from ? from :

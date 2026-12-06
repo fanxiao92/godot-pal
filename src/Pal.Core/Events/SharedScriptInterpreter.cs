@@ -24,6 +24,7 @@ internal readonly struct SharedExecutionContext
     public required int Caller { get; init; }
     public required DynamicEventWorld? World { get; init; }
     public BattleScriptState? BattleScriptState { get; init; }
+    public bool PlayingRng { get; init; }
     public required CashLiveState? CashLiveState { get; init; }
     public required InventoryLiveState? InventoryLiveState { get; init; }
     public required IBattleRandom? Random { get; init; }
@@ -83,7 +84,7 @@ internal static class SharedScriptInterpreter
         new(0x001A, "setPlayerStat", OpcodeSupportLevel.Full, "Role/Equip"),
         new(0x001B, "changeHp", OpcodeSupportLevel.Full, "Role/World"),
         new(0x001C, "changeMp", OpcodeSupportLevel.Full, "Role/World"),
-        new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "World"),
+        new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "Role/World"),
         new(0x001E, "changeCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x001F, "addItem", OpcodeSupportLevel.Full, "Inv"),
         new(0x0020, "removeItem", OpcodeSupportLevel.Full, "Inv/Equip/Role/Poison"),
@@ -1042,9 +1043,14 @@ internal static class SharedScriptInterpreter
                 world.SetStateRange(command.EventObjectId, command.ToEventObjectId, command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
-            case "changeHpMp" when world is not null:
+            case "changeHpMp" when world is not null || roles is not null:
             {
-                bool changed = world.ChangeHpMp(command.Scope, caller, command.Amount, command.Position);
+                bool changed = false;
+                if (world is not null)
+                    changed = world.ChangeHpMp(command.Scope, caller, command.Amount, command.Position);
+                else
+                    foreach (int roleId in ResolvePartyTargets(command.Scope, caller, null, ctx.PartyPoisons, roles))
+                        changed |= roles!.IncreaseHpMp(roleId, command.Amount, command.Amount);
                 if (command.Scope == 0 && !changed) ctx.MarkFailed();
                 outcome = new(Next(command));
                 return true;

@@ -22,6 +22,12 @@ public sealed class BattleSession
     public static BattleSession FromJson(string setupJson, string fixedDataJson) =>
         Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
     public BattleResult? Result => execution.Result;
+    /// <summary>The exact independent input accepted by this session.</summary>
+    public BattleSetup Setup => BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
+    public bool OwnsResult(BattleResult? result) => result is not null && ReferenceEquals(Result, result);
+    /// <summary>Growth facts become visible before enemy post-victory scripts and recovery.</summary>
+    public ClassicBattleVictorySettlement? Settlement => execution.Settlement;
+    public BattleMagicVisualSpec? ProjectMagicVisual(int objectId) => execution.ProjectMagicVisual(objectId);
     public ClassicBattleView Current => execution.Current;
     public BattleStateSnapshot State => execution.State;
     public IReadOnlyList<BattleEvent> Events => execution.Events;

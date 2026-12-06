@@ -120,7 +120,7 @@ public partial class Main
     /// <summary>Per-member sum of the live role-hook boost registers; empty while none applied.</summary>
     public IReadOnlyList<int> StoryBattleBoosts => storyView?.DrawSnapshot.PartyBoosts ?? [];
     public StoryBattlePresentation? StoryBattleMode { get; private set; }
-    public ClassicBattleLifecycleSession? StoryBattle => storyRequest?.Lifecycle;
+    public BattleSession? StoryBattle => storyRequest?.Session;
     /// <summary>The current victory-settlement line, or null outside the Settlement presentation.</summary>
     public string? StorySettlementLine => StoryBattleMode == StoryBattlePresentation.Settlement
         ? storyView?.SettlementLine : null;
@@ -193,7 +193,7 @@ public partial class Main
             // the live world. The content identity folds the bundle and resource hashes only.
             storyWorld = DynamicEventWorld.ForHost(checkedStory.Exploration.Rules,
                 checkedStory.Exploration.Leader, map.Data.SceneId, map.Data.WScriptOnEnter, map.Data.WScriptOnTeleport,
-                roleLiveState, storyPartyRoleIds);
+                roleLiveState, storyPartyRoleIds, checkedStory.PaletteId, checkedStory.PaletteNight ?? false);
             // #234: the interaction's completed trigger publishes its returned entry into the same
             // runtime world the save chain consumes (play.c 153), not the static exploration copy.
             var interaction = NpcInteractionSession.ForSelectedEntry(checkedStory.Exploration.Rules,
@@ -207,6 +207,9 @@ public partial class Main
             dialogue.Initialize(display, checkedStory, storyRandom,
                 equipmentPage ? storyEquipment : null, equipmentPage ? storyPoisons : null,
                 shopContext ? storyCash : null, shopContext ? storyInventory : null);
+#if DEBUG
+            ObserveDialogueBattleSetupExport(dialogue.Session!);
+#endif
             story = checkedStory; storyVisual = checkedVisual; mapScene = map;
             Interaction = interaction; Display = display; Dialogue = dialogue; SelectedLanguage = selected.Language;
             // #213/#214: the exploration menu host binding. The session resolves the prepared menu,
@@ -266,6 +269,10 @@ public partial class Main
         }
         catch
         {
+#if DEBUG
+            StopObservingBattleSetupExport(dialogue?.Session);
+            StopObservingDialogueBattleSetupExport();
+#endif
             ReleaseAudioHost();
             ReleaseStory();
             foreach (Node? node in new Node?[] { dialogue, display, map })
@@ -324,11 +331,18 @@ public partial class Main
     private void StoryPaletteChanged(Color[] colors)
     {
         if (Failure is not null || exited || story is null || mapScene is null) return;
+        if (storyRequest is not null && storyBattleCursor?.Display is { } display
+            && ReferenceEquals(Display?.Session, display.Display) && storyView?.Compositor is { } compositor)
+        {
+            compositor.Palette.SetPalette(colors.Select(color => new PaletteRgb((byte)color.R8, (byte)color.G8, (byte)color.B8)).ToArray());
+            return;
+        }
         story.Exploration.SetPalette(mapScene.Data, colors);
         mapScene.UpdateScene(Exploration!.Plan);
     }
     private void RestoreStoryMap()
     {
+        if (RestorePrivateBattleBackground(isStory: true)) return;
         if (Failure is null && !exited && mapScene is not null) mapScene.UpdateScene(Exploration!.Plan);
     }
     private void ResumeStoryDisplay()
@@ -353,10 +367,13 @@ public partial class Main
             // battle.c1782 startup, then the immediately due first StartFrame (battle.c763–792).
             AdvanceStoryEnemies(); AdvanceStoryEnemies();
             outerClock = StoryBattlePoseClock.Start(now); outerDue = false;
-            storyRequest = pending; storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
+            storyRequest = pending;
+            storyBattleCursor = new(firstBattleWorld is null ? checkedStoryScriptUpdates : firstBattleScriptUpdates,
+                pending.Setup.State.Script.Screen, (storyWorld ?? firstBattleWorld)!.CutsceneCanvas);
+            storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
             if (storyWorld is not null)
             {
-                pending.Lifecycle.AttachAudio(storyWorld.Audio, startBattleMusic: true);
+                storyWorld.Audio.EnterBattle();
                 view.AttachAudio(storyWorld.Audio);
             }
             storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
@@ -365,10 +382,11 @@ public partial class Main
             ClearHeldExplorationDirections();
             Display!.SetProcess(false);
             mapScene!.Visible = false; AddChild(view);
-            view.Present(pending.Lifecycle.Current.Combat, StoryBattleMode.Value, enemyIdle, highlightedEnemySlot: storyTargetSlot);
+            view.Present(pending.Session.Current, StoryBattleMode.Value, enemyIdle, highlightedEnemySlot: storyTargetSlot);
             return true;
         }
-        var lifecycle = storyRequest.Lifecycle;
+        var lifecycle = storyRequest.Session;
+        ConsumeBattleEvents(storyRequest, storyBattleCursor!, (storyWorld ?? firstBattleWorld)?.Audio);
         if (StoryBattleMode != StoryBattlePresentation.Feedback)
         {
             var nextOuter = outerClock.Advance(now);
@@ -382,7 +400,7 @@ public partial class Main
         switch (StoryBattleMode)
         {
             case StoryBattlePresentation.AttackMenu:
-                if (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
+                if (StoryBattleCombat.Phase == ClassicBattlePhase.Resolving)
                 {
                     StoryBattleMode = StoryBattlePresentation.Resolving;
                     break;
@@ -392,10 +410,10 @@ public partial class Main
                     // input.c kKeyFlee ('q'): the committer's flee covers every later member
                     // (fight.c 1965-1978), so the queue builds without further menus.
                     storyFlee = false;
-                    var selectingFlee = lifecycle.Current.Combat.SelectingPlayerIndex
+                    var selectingFlee = StoryBattleCombat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("Flee menu has no selecting party member.");
                     lifecycle.SelectFlee(selectingFlee);
-                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving
+                    StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Resolving
                         ? StoryBattlePresentation.Resolving : StoryBattlePresentation.AttackMenu;
                     break;
                 }
@@ -405,10 +423,10 @@ public partial class Main
                     // target menu; the member's pose and count land when the action performs in
                     // the round (fight.c 4110-4116), never at the commit itself.
                     storyDefend = false;
-                    var selectingDefender = lifecycle.Current.Combat.SelectingPlayerIndex
+                    var selectingDefender = StoryBattleCombat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("Defend menu has no selecting party member.");
                     lifecycle.SelectDefend(selectingDefender);
-                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving
+                    StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Resolving
                         ? StoryBattlePresentation.Resolving : StoryBattlePresentation.AttackMenu;
                     break;
                 }
@@ -422,19 +440,19 @@ public partial class Main
                 }
                 if (confirm)
                 {
-                    var selectingMember = lifecycle.Current.Combat.SelectingPlayerIndex
+                    var selectingMember = StoryBattleCombat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("Attack menu has no selecting party member.");
-                    if (lifecycle.Current.Combat.Players[selectingMember].CanAttackAll)
+                    if (StoryBattleCombat.Players[selectingMember].CanAttackAll)
                     {
                         // uibattle.c 1094-1099 + 1611-1617 (PAL_CLASSIC): an attack-all member's
                         // Attack confirm commits sTarget -1 directly; the classic target menu is
                         // never entered for such a member.
                         lifecycle.SelectAttackAll(selectingMember);
-                        StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                        StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Selecting
                             ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                         break;
                     }
-                    var enemies = lifecycle.Current.Combat.Enemies;
+                    var enemies = StoryBattleCombat.Enemies;
                     // No previous-target memory: each member starts from the first alive slot.
                     storyTargetSlot = Enumerable.Range(0, enemies.Count).First(slot => enemies[slot].Hp > 0);
                     StoryBattleMode = StoryBattlePresentation.TargetMenu;
@@ -451,7 +469,7 @@ public partial class Main
                 }
                 if (storyCycle != 0)
                 {
-                    var enemies = lifecycle.Current.Combat.Enemies;
+                    var enemies = StoryBattleCombat.Enemies;
                     for (int step = 0; step < enemies.Count; step++)
                     {
                         storyTargetSlot = (storyTargetSlot + (storyCycle > 0 ? 1 : enemies.Count - 1)) % enemies.Count;
@@ -461,10 +479,10 @@ public partial class Main
                 }
                 if (confirm)
                 {
-                    var selecting = lifecycle.Current.Combat.SelectingPlayerIndex
+                    var selecting = StoryBattleCombat.SelectingPlayerIndex
                         ?? throw new InvalidOperationException("Target menu has no selecting party member.");
                     lifecycle.SelectAttack(selecting, storyTargetSlot);
-                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                    StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Selecting
                         ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                 }
                 break;
@@ -472,32 +490,34 @@ public partial class Main
             {
                 // fight.c 768-880: the paused battle shows its role-hook dialogue before the queue
                 // continues; the resume returns to this saved queue position afterwards.
-                if (lifecycle.Current.Combat.PendingRoleHook is not null) { BeginStoryBattleHook(); break; }
+                if (lifecycle.PendingPause is not null && !HasBattleAction(storyRequest, storyBattleCursor!)) { BeginStoryBattleHook(); break; }
                 // Dead actors' queue entries pass without a new LastAction; queue advancement and
                 // action feedback are distinguished by reference so a pass never re-presents it.
                 ClassicBattleAction? presented = null;
                 ClassicBattleFleeAttempt? presentedFlee = null;
                 BattleSimulatedMagicEvent? presentedSimulated = null;
                 int[] playersBefore = [], enemiesBefore = [];
-                while (lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
+                while (StoryBattleCombat.Phase == ClassicBattlePhase.Resolving || HasBattleAction(storyRequest, storyBattleCursor!))
                 {
-                    var before = lifecycle.Current.Combat;
+                    var before = StoryBattleCombat;
+                    if (!ResolveBattleAction(storyRequest, storyBattleCursor!, out before)) break;
                     playersBefore = before.Players.Select(member => member.Hp).ToArray();
                     enemiesBefore = before.Enemies.Select(slot => slot.Hp).ToArray();
-                    if (!lifecycle.ResolveNextAction())
-                        throw new InvalidOperationException("Battle action owner did not resolve an action.");
-                    var fleeCandidate = lifecycle.Current.Combat.LastFleeAttempt;
+                    var fleeCandidate = StoryBattleCombat.LastFleeAttempt;
                     if (fleeCandidate is not null && !ReferenceEquals(fleeCandidate, storyLastFleeAttempt))
                     { presentedFlee = fleeCandidate; storyLastFleeAttempt = fleeCandidate; break; }
-                    var candidate = lifecycle.Current.Combat.LastAction;
+                    var candidate = StoryBattleCombat.LastAction;
                     if (candidate is not null && !ReferenceEquals(candidate, storyLastPresentedAction))
                     { presented = candidate; storyLastPresentedAction = candidate; break; }
-                    var simCandidate = lifecycle.Current.Combat.LastSimulatedMagic;
+                    var simCandidate = StoryBattleCombat.LastSimulatedMagic;
                     if (simCandidate is not null && !ReferenceEquals(simCandidate, storyLastPresentedSimulatedMagic))
                     { presentedSimulated = simCandidate; storyLastPresentedSimulatedMagic = simCandidate; break; }
                 }
                 if (presented is null && presentedFlee is null && presentedSimulated is null)
                 {
+                    storyBattleCursor!.PresentedCombat = null;
+                    if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
+                    if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
                     // The queue ended on passes; the next round selects without new feedback.
                     StoryBattleMode = StoryBattlePresentation.AttackMenu;
                     break;
@@ -508,7 +528,7 @@ public partial class Main
                     // label holds for eight frames; battle.c 1458-1528 (success): every living
                     // member walks off the screen together before the battle releases.
                     storyNumbers.BeginAction(); feedbackBorn = true;
-                    var origins = storyVisual!.PlayerOrigins(lifecycle.Current.Combat.Players.Count);
+                    var origins = storyVisual!.PlayerOrigins(StoryBattleCombat.Players.Count);
                     fleeEscaped = flee.Escaped;
                     fleeOrigin = origins[flee.PartyIndex];
                     fleePartyIndex = flee.PartyIndex;
@@ -519,7 +539,7 @@ public partial class Main
                 }
                 if (presentedSimulated is { } simulated)
                 {
-                    var combatSim = lifecycle.Current.Combat;
+                    var combatSim = StoryBattleCombat;
                     var simVisual = ResolveStoryMagicVisual(lifecycle, simulated.MagicObjectId);
                     if (simVisual is not null)
                     {
@@ -531,7 +551,7 @@ public partial class Main
                         StoryBattleMode = StoryBattlePresentation.Feedback;
                         poseClock = StoryBattlePoseClock.Start(now);
                     }
-                    else if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    else if (lifecycle.Result is not null || lifecycle.Settlement is not null || lifecycle.PendingPause is { Kind: "battleEnd" })
                     {
                         HandleStoryVictoryBoundary();
                         return true;
@@ -556,7 +576,7 @@ public partial class Main
                         magicVisualSpec,
                         casterIsPlayer: action.Attacker == ClassicBattleSide.Player,
                         targetSlot: action.AttackAll ? -1 : action.TargetIndex,
-                        lifecycle.Current.Combat,
+                        StoryBattleCombat,
                         now);
                     StoryBattleMode = StoryBattlePresentation.Feedback;
                     poseClock = StoryBattlePoseClock.Start(now);
@@ -567,7 +587,7 @@ public partial class Main
                 storyNumbers.BeginAction(); feedbackBorn = false;
                 feedbackBeforeHp = action.Attacker == ClassicBattleSide.Player ? beforeEnemyHp : beforeHp;
                 feedbackEnemiesBefore = enemiesBefore;
-                var combat = lifecycle.Current.Combat;
+                var combat = StoryBattleCombat;
                 var playerOrigins = storyVisual!.PlayerOrigins(combat.Players.Count);
                 var actingEnemy = action.Attacker == ClassicBattleSide.Enemy ? storyTeam!.EnemySlots[action.ActorIndex] : null;
                 enemyPresentation = actingEnemy is null ? null : new(
@@ -602,19 +622,20 @@ public partial class Main
                 {
                     storySpellPresentation.Advance(now);
                     if (!storySpellPresentation.IsCompleted) break;
+                    storyBattleCursor!.PresentedCombat = null;
                     bool wasEnemySpell = storySpellWasEnemy;
                     storySpellPresentation = null;
                     storySpellWasEnemy = false;
                     StoryBattleSpellCompletions++;
                     if (wasEnemySpell) AdvanceStoryEnemies();
-                    if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                    if (lifecycle.Result is not null || lifecycle.Settlement is not null || lifecycle.PendingPause is { Kind: "battleEnd" })
                     {
                         HandleStoryVictoryBoundary();
                         return true;
                     }
-                    if (lifecycle.Current.Combat.PendingRoleHook is not null) { BeginStoryBattleHook(); break; }
+                    if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
                     outerDue = true;
-                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                    StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Selecting
                         ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                     break;
                 }
@@ -626,19 +647,20 @@ public partial class Main
                     : enemyPresentation?.Duration ?? StoryPlayerAttackPresentation.Duration;
                 if (poseClock.Pose < poses) AdvanceStoryGesture(poseClock.Pose);
                 if (poseClock.Pose < poses) break;
+                storyBattleCursor!.PresentedCombat = null;
                 // Enemy action's final UpdateFighters is not another timed pose (fight.c5137).
                 if (enemyPresentation is not null) AdvanceStoryEnemies();
                 if (fleeOrigin is not null) { fleeOrigin = null; fleeEscaped = false; }
-                if (lifecycle.Completion is not null || lifecycle.VictorySettlement is not null || lifecycle.PendingBattleEndScript is not null)
+                if (lifecycle.Result is not null || lifecycle.Settlement is not null || lifecycle.PendingPause is { Kind: "battleEnd" })
                 {
                     HandleStoryVictoryBoundary();
                     return true;
                 }
                 // The triggering action's feedback is done; a paused role hook shows its script now.
-                if (lifecycle.Current.Combat.PendingRoleHook is not null) { BeginStoryBattleHook(); break; }
+                if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
                 // The outer deadline set before the blocking action is already overdue.
                 outerDue = true;
-                StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+                StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Selecting
                     ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
                 break;
             case StoryBattlePresentation.Settlement:
@@ -660,77 +682,36 @@ public partial class Main
                 }
                 break;
             case StoryBattlePresentation.HookDialogue:
-                // M9-10 (#315): consume M9-8 0x0092 MagicCastSegment performance (17-frame pre-magic
-                // + 5-frame party color shift + backup/update/16ms fade-in) and acknowledge Core at completion.
-                if (Dialogue?.Session?.PendingTransition is { MagicCastSegment: { } castSpec } castTransition)
+                if (StepBattlePause(storyRequest, storyBattleCursor!, true, now)) return true;
+                if (HasBattleAction(storyRequest, storyBattleCursor!))
+                    StoryBattleMode = StoryBattlePresentation.Resolving;
+                else
                 {
-                    if (storyCastSegmentDriver is null || storyCastSegmentDriver.TransitionRequestId != castTransition.Id)
-                    {
-                        storyCastSegmentDriver = new StoryBattleMagicCastDriver(
-                            castTransition.Id, castSpec, lifecycle.Current.Combat.Players.Count, now);
-                    }
-                    else
-                    {
-                        storyCastSegmentDriver.Advance(now);
-                    }
-                    storyView!.Present(lifecycle.Current.Combat, StoryBattleMode.Value, enemyIdle!,
-                        highlightedEnemySlot: storyTargetSlot,
-                        castSegmentPresentation: storyCastSegmentDriver.Current);
-                    if (storyCastSegmentDriver.IsCompleted)
-                    {
-                        Guid ackId = castTransition.Id;
-                        storyCastSegmentDriver = null;
-                        if (!Dialogue.AcknowledgeTransition(ackId))
-                            throw new InvalidOperationException("0x0092 MagicCastSegment acknowledgement was not owned by the active trigger.");
-                        StoryBattleCastSegmentCompletions++;
-                    }
-                    return true;
-                }
-                // The hook script runs on the real display; its completion acknowledges the paused
-                // battle (TriggerScriptSession.Complete), which is observed through the combat phase.
-                // A battle-end script keeps the Won combat phase, so its running record gates the end.
-                if (lifecycle.Current.Combat.Phase != ClassicBattlePhase.RoleHook
-                    && Dialogue!.Session!.RunningBattleEndScript is null)
-                {
-                    EndStoryBattleHook();
-                    if (lifecycle.PendingBattleEndScript is not null) { BeginStoryBattleEndScript(); break; }
-                    if (lifecycle.Completion is { } hookCompletion)
-                    {
-                        CompleteStoryBattle(hookCompletion);
-                        return true;
-                    }
-                    outerDue = true;
-                    StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
-                        ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
+                    HandleStoryVictoryBoundary();
+                    if (storyRequest is null) return true;
                 }
                 break;
-                // The outer deadline set before the blocking action is already overdue.
-                outerDue = true;
-                StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
-                    ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
-                break;
-        }
-        var shownEnemy = StoryBattleMode == StoryBattlePresentation.Feedback ? enemyPresentation?.At(poseClock.Pose) : null;
-        if (shownEnemy is { } shown) shownEnemy = shown with { EnemyFrame = enemyIdle![lifecycle.Current.Combat.LastAction!.ActorIndex].Frame };
+        }        var shownEnemy = StoryBattleMode == StoryBattlePresentation.Feedback ? enemyPresentation?.At(poseClock.Pose) : null;
+        if (shownEnemy is { } shown) shownEnemy = shown with { EnemyFrame = enemyIdle![StoryBattleCombat.LastAction!.ActorIndex].Frame };
         var fleeSnapshot = StoryBattleMode == StoryBattlePresentation.Feedback && fleeOrigin is { } fleeAt && !fleeEscaped
             ? (StoryPlayerFleeSnapshot?)StoryPlayerFleePresentation.At(poseClock.Pose, fleeAt, fleePartyIndex) : null;
         var escapeSnapshots = StoryBattleMode == StoryBattlePresentation.Feedback && fleeOrigin is not null && fleeEscaped
-            ? StoryPlayerEscapePresentation.At(poseClock.Pose, lifecycle.Current.Combat.Players) : null;
+            ? StoryPlayerEscapePresentation.At(poseClock.Pose, StoryBattleCombat.Players) : null;
         if (StoryBattleMode == StoryBattlePresentation.Feedback && fleeSnapshot is null && storySpellPresentation is null)
         {
-            var action = lifecycle.Current.Combat.LastAction!;
+            var action = StoryBattleCombat.LastAction!;
             bool playerHit = playerPresentation is not null && poseClock.Pose >= 7;
             // Enemy stat-change queues after the last prehit UIUpdate, before the impact
             // Delay(FALSE) waits40ms. Preserve that real birth even if the next callback is late.
             bool enemyEnqueue = enemyPresentation is { } enemy && poseClock.Pose >= enemy.ImpactPose - 1;
             if (!feedbackBorn && (playerHit || enemyEnqueue))
             {
-                var origins = storyVisual!.PlayerOrigins(lifecycle.Current.Combat.Players.Count);
+                var origins = storyVisual!.PlayerOrigins(StoryBattleCombat.Players.Count);
                 if (playerHit && action.AttackAll)
                 {
                     // fight.c 2198-2212: every struck enemy's stat change displays together at its
                     // own position after the first FX frame — one pending number per struck slot.
-                    foreach (var record in lifecycle.Current.Combat.LastActionTargets)
+                    foreach (var record in StoryBattleCombat.LastActionTargets)
                     {
                         Vector2 target = storyTeam!.EnemySlots[record.TargetIndex].EnemyPosition;
                         target.Y = Math.Max(10, target.Y - 115);
@@ -752,7 +733,7 @@ public partial class Main
         }
         string? settlementLine = StoryBattleMode == StoryBattlePresentation.Settlement && settlementLines is { } current
             ? current[Math.Clamp(settlementStage, 0, current.Count - 1)] : null;
-        storyView!.Present(lifecycle.Current.Combat, StoryBattleMode!.Value, enemyIdle!,
+        storyView!.Present(StoryBattleCombat, StoryBattleMode!.Value, enemyIdle!,
             shownEnemy, StoryBattleMode == StoryBattlePresentation.Feedback ? playerPresentation?.At(poseClock.Pose, effectEnemyHeight) : null,
             storyNumbers.At(now), fleeSnapshot is null ? storyNumbers.LabelAt(now)
                 : poseClock.Pose >= StoryPlayerFleePresentation.LabelPose ? PalStoryBattleView.EscapeFailWord : null,
@@ -761,11 +742,11 @@ public partial class Main
         return true;
     }
 
-    private BattleMagicVisualSpec? ResolveStoryMagicVisual(ClassicBattleLifecycleSession lifecycle, int magicObjectId)
+    private BattleMagicVisualSpec? ResolveStoryMagicVisual(BattleSession lifecycle, int magicObjectId)
     {
         if (storyVisual is not null && storyVisual.MagicVisuals.TryGetValue(magicObjectId, out var prepared))
             return prepared;
-        return lifecycle.ProjectBoundMagicVisual(magicObjectId);
+        return lifecycle.ProjectMagicVisual(magicObjectId);
     }
 
     private StoryBattleSpellPresentation CreateStorySpellPresentation(
@@ -849,8 +830,8 @@ public partial class Main
         StoryBattleMode = StoryBattlePresentation.HookDialogue;
         Display!.ZIndex = 200; // above the battle view's ZIndex 100
         Display!.SetProcess(true);
-        Dialogue!.StartBattleHook();
-        storyView!.Present(storyRequest!.Lifecycle.Current.Combat, StoryBattleMode.Value,
+
+        storyView!.Present(StoryBattleCombat, StoryBattleMode.Value,
             enemyIdle!, highlightedEnemySlot: storyTargetSlot);
     }
 
@@ -861,8 +842,8 @@ public partial class Main
         StoryBattleMode = StoryBattlePresentation.HookDialogue;
         Display!.ZIndex = 200;
         Display!.SetProcess(true);
-        Dialogue!.StartBattleEndScript();
-        storyView!.Present(storyRequest!.Lifecycle.Current.Combat, StoryBattleMode.Value,
+
+        storyView!.Present(StoryBattleCombat, StoryBattleMode.Value,
             enemyIdle!, highlightedEnemySlot: storyTargetSlot);
     }
 
@@ -871,8 +852,8 @@ public partial class Main
     /// owned completion. PAL_BattleWon order (battle.c 1003-1349).</summary>
     private void HandleStoryVictoryBoundary()
     {
-        var lifecycle = storyRequest!.Lifecycle;
-        if (!settlementPresented && lifecycle.VictorySettlement is { } victory)
+        var lifecycle = storyRequest!.Session;
+        if (!settlementPresented && lifecycle.Settlement is { } victory)
         {
             settlementPresented = true;
             settlementLines = SettlementLines(victory);
@@ -885,11 +866,11 @@ public partial class Main
                 return;
             }
         }
-        if (lifecycle.PendingBattleEndScript is not null) { BeginStoryBattleEndScript(); return; }
-        if (lifecycle.Completion is { } completion) { CompleteStoryBattle(completion); return; }
+        if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); return; }
+        if (lifecycle.Result is { } completion) { CompleteStoryBattle(completion); return; }
         // A non-victory completion (e.g. Loss) resumes the queue normally.
         outerDue = true;
-        StoryBattleMode = lifecycle.Current.Combat.Phase == ClassicBattlePhase.Selecting
+        StoryBattleMode = StoryBattleCombat.Phase == ClassicBattlePhase.Selecting
             ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
     }
 
@@ -901,7 +882,7 @@ public partial class Main
         if (victory.ExperienceGranted > 0)
             lines.Add(words[PalStoryBattleView.ExpWord] + ":" + victory.ExperienceGranted
                 + " " + words[PalStoryBattleView.CashWord] + ":" + victory.CashGranted);
-        var members = storyRequest.Lifecycle.Current.Combat.Players;
+        var members = StoryBattleCombat.Players;
         foreach (var growth in victory.Growth)
         {
             int member = 0;
@@ -917,7 +898,7 @@ public partial class Main
 
     private void PresentStorySettlement()
     {
-        storyView!.Present(storyRequest!.Lifecycle.Current.Combat, StoryBattlePresentation.Settlement,
+        storyView!.Present(StoryBattleCombat, StoryBattlePresentation.Settlement,
             enemyIdle!, highlightedEnemySlot: storyTargetSlot,
             settlementLine: settlementLines![settlementStage]);
     }
@@ -928,8 +909,13 @@ public partial class Main
         Display!.SetProcess(false);
     }
 
-    private void CompleteStoryBattle(ClassicBattleLifecycleSession.CompletionReceipt completion)
+    private void CompleteStoryBattle(BattleResult completion)
     {
+        if (storyBattleCursor?.FadeToRed is { IsCompleted: false })
+        {
+            BeginStoryBattleHook();
+            return;
+        }
         var request = storyRequest;
         // The story ledger consumes the granted totals exactly once per owned Won receipt.
         if (completion.Outcome == ClassicBattlePhase.Won)
@@ -938,6 +924,15 @@ public partial class Main
             StoryExperienceGranted += completion.ExperienceGranted;
         }
         settlementLines = null; settlementStage = 0; settlementPresented = false;
+        if (storyBattleCursor is { } screenCursor)
+        {
+            if (screenCursor.CanvasChanged) (storyWorld ?? firstBattleWorld)!.CutsceneCanvas.CopyFrom(screenCursor.Canvas);
+            if (screenCursor.PaletteChanged)
+                story!.Exploration.SetPalette(mapScene!.Data, storyView!.Compositor!.Palette.CopyActivePalette()
+                    .Select(color => Color.Color8(color.R, color.G, color.B)).ToArray());
+            screenCursor.Cutscenes?.Dispose();
+            screenCursor.Cutscenes = null;
+        }
         // Remove the complete feedback overlay and restore the map before the owned receipt.
         storyNumbers.Clear();
         RemoveChild(storyView!); storyView!.Free(); storyView = null;
@@ -945,9 +940,36 @@ public partial class Main
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
         storySpellPresentation = null; storyCastSegmentDriver = null;
         storyLastPresentedSimulatedMagic = null; storySpellWasEnemy = false;
-        request!.Lifecycle.NotifyBattleExited();
-        if (!Dialogue!.AcknowledgeBattle(request.Id, completion))
-            throw new InvalidOperationException("Story battle completion was not owned by the active trigger.");
+        (storyWorld ?? firstBattleWorld)?.Audio.ExitBattle(completion.State.Script.Audio);
+        var commitWorld = storyWorld ?? firstBattleWorld;
+        var commitInteraction = Interaction;
+        bool refreshAtCommit = commitWorld is not null && commitInteraction is not null && request is not null
+            && ReferenceEquals(Dialogue?.Session?.PendingBattle, request) && request.Session.OwnsResult(completion);
+        bool projectionRefreshed = false;
+        void RefreshCommittedProjection()
+        {
+            if (projectionRefreshed) return;
+            projectionRefreshed = true;
+            commitWorld!.WorldChanged -= RefreshCommittedProjection;
+            commitInteraction!.RefreshWorldProjection();
+        }
+        // The owned merge publishes after all owners and RNG are written, before Continue
+        // can synchronously capture an adjacent battle. Observe only that first commit.
+        if (refreshAtCommit) commitWorld!.WorldChanged += RefreshCommittedProjection;
+        try
+        {
+            if (!Dialogue!.AcknowledgeBattle(request.Id, completion))
+                throw new InvalidOperationException("Story battle completion was not owned by the active trigger.");
+        }
+        finally
+        {
+            if (refreshAtCommit) commitWorld!.WorldChanged -= RefreshCommittedProjection;
+        }
+        if (Interaction is not null)
+        {
+            Interaction.RefreshWorldProjection();
+            mapScene.UpdateScene(Interaction.Current.Plan);
+        }
         // A child display must not consume this battle callback's delta.
         resumeStoryDisplay = true;
         CompleteTrigger();
@@ -966,7 +988,7 @@ public partial class Main
             // Four TRUE windup, three TRUE approach, three manual FX, three TRUE recoil,
             // UpdateFighters at13 followed by three TRUE tail frames.
             // ShowPlayerAttackAnim reads target height after windup, before its first TRUE approach delay.
-            int target = storyRequest!.Lifecycle.Current.Combat.LastAction!.TargetIndex;
+            int target = StoryBattleCombat.LastAction!.TargetIndex;
             if (pose == 4) effectEnemyHeight = storyTeam!.EnemySlots[target].EnemySprite!
                 .Frames.Single(f => f.Index == enemyIdle![target].Frame).Height;
             if (pose == 13) AdvanceStoryEnemies();
@@ -975,7 +997,7 @@ public partial class Main
         else if (enemyPresentation is { } enemy)
         {
             long tail = enemy.Duration - 5;
-            int actor = storyRequest!.Lifecycle.Current.Combat.LastAction!.ActorIndex;
+            int actor = StoryBattleCombat.LastAction!.ActorIndex;
             if (pose < tail) enemyIdle![actor].SetFrame(enemy.At(pose).EnemyFrame);
             else AdvanceStoryEnemies();
         }
@@ -984,6 +1006,11 @@ public partial class Main
     }
     private void ReleaseStory()
     {
+#if DEBUG
+        StopObservingDialogueBattleSetupExport();
+#endif
+        storyBattleCursor?.Cutscenes?.Dispose();
+        storyBattleCursor = null;
         if (Display is not null)
         {
             Display.ActivePaletteChanged -= StoryPaletteChanged;
@@ -1175,7 +1202,7 @@ public partial class Main
     private void CompleteMenuSave(ExplorationMenuSaveRequest pending)
     {
         var gate = storySaveGate!;
-        var activity = new ExplorationSaveActivity(storyRequest?.Lifecycle, Dialogue?.Session,
+        var activity = new ExplorationSaveActivity(storyRequest?.Session, Dialogue?.Session,
             Display?.Session, Interaction, menu);
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
             storySaveCount + 1, SaveContentIdentity!);
@@ -1281,10 +1308,24 @@ public partial class Main
                 equipmentPage ? roles.Equipment : null, equipmentPage ? roles.Poisons : null,
                 shopContext ? roles.Cash : null, shopContext ? roles.Inventory : null);
             if (world.Music is { } music) newDialogue.Session!.RestoreMusic(music);
+#if DEBUG
+            ObserveBattleSetupExport(newDialogue.Session!);
+#endif
         }
-        catch { newDialogue.Free(); throw; }
+        catch
+        {
+#if DEBUG
+            StopObservingBattleSetupExport(newDialogue.Session);
+#endif
+            newDialogue.Free();
+            throw;
+        }
         // One-shot ownership commit (Decision 25): field swaps only — nothing below can throw.
         var oldDialogue = Dialogue!;
+#if DEBUG
+        StopObservingBattleSetupExport(oldDialogue.Session);
+        ObserveDialogueBattleSetupExport(newDialogue.Session!);
+#endif
         roleLiveState = roles.Roles;
         storyEquipment = roles.Equipment;
         storyPoisons = roles.Poisons;

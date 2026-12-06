@@ -113,18 +113,33 @@ public class AuthoredBattlePackageTests
                 AssertThat(visual.Teams[18].Background.PaletteIndices[0]).IsEqual((byte)1);
                 AssertThat(visual.Teams[18].Background.PaletteIndices[120 * 320 + 32]).IsEqual((byte)3);
                 AssertThat(visual.Teams[18].EnemySlots[0].ActWaitFrames).IsEqual(0);
-                var script = new TriggerScriptSession(story.Events, story.Language, story.BattleContent, new VerificationRandom());
+                // Preserve the original numeric rule oracle with its declared random input.
+                // Formal trigger entry captures only the original LCG state.
+                var legacyRules = new ClassicBattleLifecycleSession(story.BattleContent.InitialRoles.Values.ToArray(),
+                    story.BattleContent.Players, story.BattleContent.EnemyTeams[18], story.BattleContent.GrowthByRole,
+                    new VerificationRandom(), BattleEquipmentState.Initialize(story.BattleContent), isBossBattle: true);
+                legacyRules.SelectAttack(0, 0);
+                AssertThat(legacyRules.ResolveNextAction()).IsTrue();
+                AssertThat(legacyRules.Current.Combat.Phase).IsEqual(scenario == "Win" ? ClassicBattlePhase.Won : ClassicBattlePhase.Lost);
+                AssertThat(legacyRules.Current.Roles[0].Hp).IsEqual(scenario == "Win" ? 125 : 0);
+                AssertThat(legacyRules.Current.Roles[0].Mp).IsEqual(scenario == "Win" ? 35 : 20);
+                using var originalRandom = new OriginalBattleRandom(1);
+                var script = new TriggerScriptSession(story.Events, story.Language, story.BattleContent, originalRandom);
                 script.Start("arena", "challenge", match.ObjectId);
                 FinishDisplay(script, 1);
                 var request = script.PendingBattle!;
+                // lsrand mixes seed1 once; the capture exports this continuation state.
+                AssertThat(request.Setup.RandomState).IsEqual(1015568748u);
                 AssertThat(script.AcknowledgeBattle(request.Id, null)).IsFalse();
-                request.Lifecycle.SelectAttack(7);
-                AssertThat(request.Lifecycle.ResolveNextAction()).IsTrue();
-                var completion = request.Lifecycle.Completion!;
+                request.Session.SelectAttack(0, 0);
+                AssertThat(request.Session.Advance()).IsTrue();
+                var completion = request.Session.Result!;
+                AssertThat(request.Session.OwnsResult(completion)).IsTrue();
                 AssertThat(completion.Outcome).IsEqual(scenario == "Win" ? ClassicBattlePhase.Won : ClassicBattlePhase.Lost);
-                AssertThat(request.Lifecycle.Current.Role.Hp).IsEqual(scenario == "Win" ? 125 : 0);
-                AssertThat(request.Lifecycle.Current.Role.Mp).IsEqual(scenario == "Win" ? 35 : 20);
+                AssertThat(request.Session.Role().Hp).IsEqual(scenario == "Win" ? 125 : 0);
+                AssertThat(request.Session.Role().Mp).IsEqual(scenario == "Win" ? 35 : 20);
                 AssertThat(script.AcknowledgeBattle(request.Id, completion)).IsTrue();
+                AssertThat(originalRandom.CurrentState).IsEqual(completion.RandomState);
                 FinishDisplay(script, scenario == "Win" ? 2 : 3);
                 AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
                 AssertThat(script.CurrentPosition!.SourceAddress).IsEqual(scenario == "Win" ? 6 : 9);

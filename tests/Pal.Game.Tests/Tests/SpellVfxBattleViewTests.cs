@@ -396,7 +396,40 @@ public class SpellVfxBattleViewTests
     {
         const int coopMagicObjectId = 300;
         const int coopMagicNumber = 30;
-        using var fixture = new AuthoredStoryFixture("Win", enemyHp: 200, cooperativeMagic: coopMagicObjectId);
+        // Author the same fixed objects and magic metadata before Main starts its private battle.
+        var unionRecords = Enumerable.Range(0, coopMagicObjectId + 1)
+            .Select(id => id == coopMagicObjectId
+                ? new ObjectUnionRecord(id, ObjectUnionKind.Magic,
+                    Magic: new MagicObjectInfo(coopMagicNumber, 0, 0, 0, Flags: 0),
+                    RawWords: [coopMagicNumber, 0, 0, 0, 0, 0, 0])
+                : new ObjectUnionRecord(id, ObjectUnionKind.Undetermined,
+                    RawWords: [0, 0, 0, 0, 0, 0, 0]))
+            .ToArray();
+        var objectTable = new RuntimeObjectUnionTable(unionRecords);
+        var magicTable = new BattleMagicTable(
+        [
+            new BattleMagicRecord(
+                magicNumber: coopMagicNumber,
+                baseDamage: 25,
+                elemental: 0,
+                costMp: 0,
+                soundId: 77,
+                effect: 3,
+                type: (int)BattleMagicType.Normal,
+                xOffset: 0,
+                yOffset: 0,
+                layerOffset: 0,
+                summonEffect: 0,
+                speed: 0,
+                keepEffect: 0,
+                fireDelay: 0,
+                effectTimes: 2,
+                shake: 1,
+                wave: 3),
+        ]);
+
+        using var fixture = new AuthoredStoryFixture("Win", enemyHp: 200, cooperativeMagic: coopMagicObjectId,
+            battleMagics: magicTable.CaptureRecords(), battleObjects: objectTable);
         var selection = GameSceneConfiguration.FromArguments(
             "--story-profile", fixture.StoryUri,
             "--battle-visual-profile", fixture.VisualUri,
@@ -445,40 +478,6 @@ public class SpellVfxBattleViewTests
                 AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
                 await runner.SimulateFrames(2, 20);
             }
-
-            // Bind magic tables so ClassicBattleSession projects BattleMagicVisualSpec for cooperative magic 300
-            var unionRecords = Enumerable.Range(0, coopMagicObjectId + 1)
-                .Select(id => id == coopMagicObjectId
-                    ? new ObjectUnionRecord(id, ObjectUnionKind.Magic,
-                        Magic: new MagicObjectInfo(coopMagicNumber, 0, 0, 0, Flags: 0),
-                        RawWords: [coopMagicNumber, 0, 0, 0, 0, 0, 0])
-                    : new ObjectUnionRecord(id, ObjectUnionKind.Undetermined,
-                        RawWords: [0, 0, 0, 0, 0, 0, 0]))
-                .ToArray();
-            var objectTable = new RuntimeObjectUnionTable(unionRecords);
-            var magicTable = new BattleMagicTable(
-            [
-                new BattleMagicRecord(
-                    magicNumber: coopMagicNumber,
-                    baseDamage: 25,
-                    elemental: 0,
-                    costMp: 0,
-                    soundId: 77,
-                    effect: 3,
-                    type: (int)BattleMagicType.Normal,
-                    xOffset: 0,
-                    yOffset: 0,
-                    layerOffset: 0,
-                    summonEffect: 0,
-                    speed: 0,
-                    keepEffect: 0,
-                    fireDelay: 0,
-                    effectTimes: 2,
-                    shake: 1,
-                    wave: 3),
-            ]);
-            main.StoryBattle!.BindMagicContext(objectTable, magicTable);
-
             // Commit cooperative magic turn in the live battle; Main.Story.cs must instantiate and step StoryBattleSpellPresentation!
             main.StoryBattle.SelectCooperativeMagic(0, 0);
             AssertThat(main.StoryBattleSpellCompletions).IsEqual(0);

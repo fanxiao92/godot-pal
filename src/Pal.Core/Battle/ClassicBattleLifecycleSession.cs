@@ -332,6 +332,40 @@ public sealed class ClassicBattleLifecycleSession
         }
     }
 
+    // Script writes and combat/growth have distinct timing. Import only the words changed by
+    // the private script owner, retaining this lifecycle's newer action counts and settled growth.
+    internal void ApplySetupScriptRoleChange(BattleRoleSnapshot previous, BattleRoleSnapshot next)
+    {
+        if (!roles.TryGetValue(next.RoleId, out var current)) return;
+        var merged = Snapshot(current);
+        for (int field = 0; field < 75; field++)
+        {
+            int value = RoleLiveState.ReadField(next, field);
+            if (value != RoleLiveState.ReadField(previous, field))
+                merged = RoleLiveState.ApplyField(merged, field, value);
+        }
+        int[] statuses = merged.Statuses.ToArray();
+        for (int slot = 0; slot < statuses.Length; slot++)
+            if (next.Statuses[slot] != previous.Statuses[slot]) statuses[slot] = next.Statuses[slot];
+        var hidden = merged.HiddenExperience.ToDictionary(pair => pair.Key, pair =>
+            ApplyExperienceChange(previous.HiddenExperience[pair.Key], next.HiddenExperience[pair.Key], pair.Value),
+            StringComparer.Ordinal);
+        roles[next.RoleId] = new(merged with
+        {
+            Statuses = statuses,
+            PrimaryExperience = ApplyExperienceChange(previous.PrimaryExperience, next.PrimaryExperience, merged.PrimaryExperience),
+            HiddenExperience = hidden
+        });
+        activeCombat!.ApplySetupScriptMagics(previous, next);
+        Current = View(activeCombat!.Current);
+    }
+
+    private static BattleExperienceSnapshot ApplyExperienceChange(BattleExperienceSnapshot previous,
+        BattleExperienceSnapshot next, BattleExperienceSnapshot current) => new(
+        next.Value != previous.Value ? next.Value : current.Value,
+        next.Level != previous.Level ? next.Level : current.Level,
+        next.Count != previous.Count ? next.Count : current.Count);
+
     private void SettleCombatCompletion()
     {
         ClassicBattleView combat = activeCombat!.Current;

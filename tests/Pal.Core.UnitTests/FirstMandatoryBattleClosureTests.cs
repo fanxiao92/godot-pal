@@ -317,7 +317,7 @@ public sealed class FirstMandatoryBattleClosureTests
         var session = new FirstMandatoryBattleSession(profile, 2, Rules(), ReturnLeader(), receipt);
         var owner = new RoleLiveState(content.InitialRoles.Values.ToArray());
         var world = DynamicEventWorld.ForHost(session.Rules, session.Current.Leader, 2, 0, 0, owner);
-        var random = new ClosureRandom();
+        using var random = OriginalBattleRandom.FromState(0x12345678);
         var trigger = new TriggerScriptSession(events, language, content, random, world);
         Assert.True(session.InitializeTrigger(trigger));
         session.PressSearch(); Assert.True(session.Update(0));
@@ -331,7 +331,7 @@ public sealed class FirstMandatoryBattleClosureTests
         Assert.True(trigger.AcknowledgeDisplay(display.Id));
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, trigger.Phase);
         var battle = Assert.IsType<TriggerBattleRequest>(trigger.PendingBattle);
-        var combat = battle.Lifecycle.Current;
+        var combat = battle.Session.Current;
         var pending = session.PendingTrigger;
         var current = session.Current;
         var rules = session.Rules;
@@ -340,7 +340,7 @@ public sealed class FirstMandatoryBattleClosureTests
         string actual = System.Text.Json.JsonSerializer.Serialize(world);
         var roles = owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
         string roleWords = System.Text.Json.JsonSerializer.Serialize(owner.Roles);
-        int draws = random.Draws;
+        uint randomState = random.CurrentState;
         session.PressSearch(); session.Press(ExplorationKey.SouthPrimary);
         Assert.False(session.CompleteTrigger(id, trigger, 100));
         Assert.False(session.BindTrigger(id, trigger));
@@ -354,11 +354,11 @@ public sealed class FirstMandatoryBattleClosureTests
         Assert.Same(owner, world.RoleLiveState);
         foreach (var pair in roles) Assert.Same(pair.Value, owner.Roles[pair.Key]);
         Assert.Equal(roleWords, System.Text.Json.JsonSerializer.Serialize(owner.Roles));
-        Assert.Equal(draws, random.Draws);
+        Assert.Equal(randomState, random.CurrentState);
         Assert.Equal((call, id), (trigger.CallId, trigger.SourceRequestId));
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, trigger.Phase);
         Assert.Same(battle, trigger.PendingBattle);
-        Assert.Same(combat, battle.Lifecycle.Current);
+        Assert.Same(combat, battle.Session.Current);
     }
 
     [Fact]

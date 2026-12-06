@@ -36,9 +36,9 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(0x12345678u, observedRandom);
         Assert.Equal(0x12345678u, random.CurrentState);
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, trigger.Phase);
-        Assert.Equal(100, trigger.PendingBattle!.Lifecycle.Current.Combat.Players[0].Hp);
-        Assert.Equal(100, trigger.PendingBattle.Lifecycle.Current.Combat.Enemies[0].Hp);
-        Assert.Equal(ClassicBattlePhase.Selecting, trigger.PendingBattle.Lifecycle.Current.Combat.Phase);
+        Assert.Equal(100, trigger.PendingBattle!.Session.Current.Players[0].Hp);
+        Assert.Equal(100, trigger.PendingBattle.Session.Current.Enemies[0].Hp);
+        Assert.Equal(ClassicBattlePhase.Selecting, trigger.PendingBattle.Session.Current.Phase);
     }
 
     [Fact]
@@ -834,6 +834,1231 @@ public sealed class BattleSetupEntryTests
         Assert.True(result.Events.Last().Combat.AutoBattle);
     }
 
+    [Fact]
+    public void Private_rng_playback_uses_the_script_selected_rng_before_the_owned_merge()
+    {
+        var scripts = Scripts(
+            Command(1, 0x36, "setPlayingRng", new() { ["rngId"] = 4 }),
+            Command(2, 0x37, "playRng", new() { ["startFrame"] = 2, ["endFrame"] = 0, ["speed"] = 0 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.True(battle.Advance());
+        Assert.True(battle.State.Script.CurrentPlayingRng == 4,
+            "Battle RNG playback must consume the captured private RNG selection.");
+        var playback = Assert.IsType<Pal.Core.Cutscene.RngPlaybackSpec>(battle.PendingPause?.Transition?.RngPlayback);
+        Assert.Equal((4, 2, -1, 16, false),
+            (playback.RngId, playback.StartFrame, playback.EndFrame, playback.SpeedFps, playback.IsSkippable));
+        Assert.Equal(0, setup.State.Script.CurrentPlayingRng);
+        Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+        Assert.Equal(4, battle.Result!.State.Script.CurrentPlayingRng);
+    }
+
+    [Fact]
+    public void Private_rng_receipt_consumes_the_captured_fade_in_flag_without_a_clock()
+    {
+        var scripts = Scripts(Command(1, 0x37, "playRng", new() { ["startFrame"] = 0, ["endFrame"] = 1, ["speed"] = 16 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        setup = setup with { State = setup.State with { Script = setup.State.Script with
+            { Palette = setup.State.Script.Palette with { NeedToFadeIn = true } } } };
+        var session = BattleSession.Start(setup, data);
+        session.SelectMagic(0, 40, 0);
+        Assert.True(session.Advance());
+        var pause = Assert.IsType<BattlePause>(session.PendingPause);
+        Assert.Equal("playRng", pause.Kind);
+        Assert.True(session.State.Script.Palette.NeedToFadeIn);
+        Assert.True(session.Acknowledge(pause.Sequence));
+        var result = Assert.IsType<BattleResult>(session.Result);
+        Assert.False(result.State.Script.Palette.NeedToFadeIn,
+            "A completed private RNG receipt must consume the captured fade-in flag.");
+        Assert.True(setup.State.Script.Palette.NeedToFadeIn);
+        Assert.False(session.Acknowledge(pause.Sequence));
+    }
+
+    [Theory]
+    [InlineData(0, 76, 20)]
+    [InlineData(1, 86, 30)]
+    public void Private_combined_vitals_match_the_existing_world_command_before_cast_ack(int scope, int otherHp, int otherMp)
+    {
+        var scripts = Scripts(
+            Command(1, 0x1D, "changeHpMp", new() { ["scope"] = scope, ["amount"] = 10 }),
+            Command(2, 0x92, "showMagicCastAnimation", new() { ["playerOperand"] = 1 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var roles = new RoleLiveState(setup.State.Roles);
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, new uint[16384]), []),
+            new StaticLeader(320, 320, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])),
+            6, 0, 0, roles, [0, 5]);
+        var reference = new TriggerScriptSession(Scripts(
+            Command(1, 0x1D, "changeHpMp", new() { ["scope"] = scope, ["amount"] = 10 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" })), new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(1, 0);
+        Assert.Equal((110, 30, otherHp, otherMp),
+            (roles.Roles[0].Hp, roles.Roles[0].Mp, roles.Roles[5].Hp, roles.Roles[5].Mp));
+        var state = setup.State with
+        {
+            PartyRoleIds = [0, 5],
+            Poisons = [setup.State.Poisons[0], new(5, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())]
+        };
+        var battle = BattleSession.Start(setup with { State = state, CombatRoleIds = [0] }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "changeHpMp");
+        var observed = (battle.Roles()[0].Hp, battle.Roles()[0].Mp, battle.Roles()[5].Hp, battle.Roles()[5].Mp);
+        Assert.True(failure is null && observed.Equals((110, 30, otherHp, otherMp)),
+            "Private battle HP/MP commands must retain the world owner's combined vital changes.");
+        Assert.Equal((110, 30, otherHp, otherMp),
+            observed);
+        Assert.Equal("showMagicCastAnimation", battle.PendingPause?.Kind);
+        Assert.Equal((100, 20, 76, 20),
+            (setup.State.Roles[0].Hp, setup.State.Roles[0].Mp, setup.State.Roles[1].Hp, setup.State.Roles[1].Mp));
+    }
+
+    [Theory]
+    [InlineData(1, 2, 2, -3, 0, 3)]
+    [InlineData(65535, 65534, 3, -5, -4, 0)]
+    public void Private_npc_step_matches_world_short_wrap_and_three_frame_animation(
+        int x, int y, int frame, int expectedX, int expectedY, int expectedFrame)
+    {
+        var scripts = Scripts(
+            Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x0C, "walkStep", new() { ["direction"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, new uint[16384]),
+            [new SceneObject(23, (ushort)x, (ushort)y, 1, 0, 0, 17, 3, 0, (ushort)frame)]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])), 6, 0, 0);
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(3, 23);
+        var expected = (expectedX, expectedY, 1, expectedFrame);
+        var live = world.AllObjects.Single(obj => obj.Id == 23);
+        Assert.Equal(expected, (live.X, live.Y, live.Direction, live.CurrentFrame));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var inputObject = setup.State.Script.Objects[0] with
+            { X = x, Y = y, Direction = 0, CurrentFrame = frame, SpriteFrames = 3 };
+        var input = setup with { State = setup.State with { Script = setup.State.Script with { Objects = [inputObject] } } };
+        var battle = BattleSession.Start(input, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "walkStep");
+        var actual = battle.State.Script.Objects.Single(obj => obj.Id == 23);
+        Assert.True(failure is null && (actual.X, actual.Y, actual.Direction, actual.CurrentFrame).Equals(expected),
+            "Battle object steps must reuse the captured world movement rules.");
+        Assert.Equal((x, y, 0, frame), (inputObject.X, inputObject.Y, inputObject.Direction, inputObject.CurrentFrame));
+    }
+
+    [Theory]
+    [InlineData("face", 0x0F, 23, 65535, 65534, 2, 3)]
+    [InlineData("walkNpcStep", 0x6C, 23, 1, 1, 2, 0)]
+    [InlineData("animateObject", 0x87, 23, -1, -2, 2, 0)]
+    [InlineData("animateObject", 0x87, 24, 65535, 65534, 2, 3)]
+    [InlineData("setObjectGesture", 0x14, 23, 65535, 65534, 0, 5)]
+    public void Private_npc_pose_commands_preserve_world_keep_wrap_and_absent_object_rules(
+        string op, int opcode, int objectId, int x, int y, int direction, int frame)
+    {
+        JsonObject fields = op switch
+        {
+            "face" => new() { ["direction"] = 65535, ["frame"] = 65535 },
+            "walkNpcStep" => new() { ["eventObjectId"] = objectId, ["xOffset"] = 2, ["yOffset"] = 3 },
+            "animateObject" => new() { ["eventObjectId"] = objectId },
+            _ => new() { ["frame"] = 5 }
+        };
+        var scripts = Scripts(
+            Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, opcode, op, fields), Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, new uint[16384]),
+            [new SceneObject(23, 65535, 65534, 1, 0, 0, 17, 3, 2, 3)]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])), 6, 0, 0);
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(3, 23);
+        var expected = (x, y, direction, frame);
+        var live = world.AllObjects.Single(obj => obj.Id == 23);
+        Assert.Equal(expected, (live.X, live.Y, live.Direction, live.CurrentFrame));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var initial = setup.State.Script.Objects[0] with
+            { X = 65535, Y = 65534, Direction = 2, CurrentFrame = 3, SpriteFrames = 3 };
+        var battle = BattleSession.Start(setup with
+            { State = setup.State with { Script = setup.State.Script with { Objects = [initial] } } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == op);
+        var actual = battle.State.Script.Objects.Single(obj => obj.Id == 23);
+        Assert.True(failure is null && (actual.X, actual.Y, actual.Direction, actual.CurrentFrame).Equals(expected),
+            "Private NPC pose commands must retain their original world value semantics.");
+        Assert.Equal((65535, 65534, 2, 3), (initial.X, initial.Y, initial.Direction, initial.CurrentFrame));
+    }
+
+    [Theory]
+    [InlineData("walkTo", 0x10, 326, 323, 332, 326)]
+    [InlineData("walkToSlow", 0x11, 324, 322, 324, 322)]
+    [InlineData("walkToFast", 0x7C, 328, 324, 328, 324)]
+    [InlineData("walkToFastest", 0x82, 336, 328, 352, 336)]
+    public void Private_npc_target_movement_uses_single_receipted_world_steps(
+        string op, int opcode, int firstX, int firstY, int secondX, int secondY)
+    {
+        var scripts = Scripts(
+            Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, opcode, op, new() { ["x"] = 11, ["y"] = 21, ["h"] = 0 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, new uint[16384]),
+            [new SceneObject(23, 320, 320, 1, 0, 0, 17, 3, 0, 3)]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])), 6, 0, 0);
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(3, 23);
+        Assert.Equal(TriggerScriptPhase.WaitingForMovement, reference.Phase);
+        world.AdvanceTriggerTick(reference);
+        Assert.Equal((firstX, firstY), (world.Objects[0].X, world.Objects[0].Y));
+        world.AdvanceTriggerTick(reference);
+        Assert.Equal((secondX, secondY), (world.Objects[0].X, world.Objects[0].Y));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var initial = setup.State.Script.Objects[0] with { X = 320, Y = 320, CurrentFrame = 3, SpriteFrames = 3 };
+        var battle = BattleSession.Start(setup with
+            { State = setup.State with { Script = setup.State.Script with { Objects = [initial] } } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == op);
+        Assert.True(failure is null && battle.PendingPause?.Kind == "movement",
+            "Battle target movement must park at a private single-step update boundary.");
+        Assert.Equal(initial, battle.State.Script.Objects[0]);
+        int sequence = battle.PendingPause!.Sequence;
+        Assert.True(battle.Acknowledge(sequence));
+        Assert.False(battle.Acknowledge(sequence));
+        var first = battle.State.Script.Objects[0];
+        Assert.Equal((firstX, firstY, 3, 0), (first.X, first.Y, first.Direction, first.CurrentFrame));
+        Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+        Assert.Equal((secondX, secondY), (battle.State.Script.Objects[0].X, battle.State.Script.Objects[0].Y));
+        int remaining = 32;
+        while (battle.PendingPause is { Kind: "movement" } pause && remaining-- > 0)
+        {
+            Assert.True(battle.Acknowledge(pause.Sequence));
+        }
+        Assert.True(remaining > 0);
+        var final = battle.State.Script.Objects[0];
+        Assert.Equal((352, 336, 3, 0), (final.X, final.Y, final.Direction, final.CurrentFrame));
+        Assert.Equal(ClassicBattlePhase.Won, battle.Result?.Outcome);
+        Assert.Equal((320, 320, 3), (initial.X, initial.Y, initial.CurrentFrame));
+    }
+
+    [Fact]
+    public void Host_script_clock_preserves_due_late_reset_and_wrap_without_battle_time_inputs()
+    {
+        var clock = new ScriptUpdateClock();
+        Assert.True(clock.TakeDue(500), "The host update clock must retain the existing due-tick contract.");
+        Assert.False(clock.TakeDue(500));
+        Assert.False(clock.TakeDue(599));
+        Assert.True(clock.TakeDue(600));
+        Assert.True(clock.TakeDue(1200));
+        Assert.False(clock.TakeDue(1200));
+        Assert.False(clock.TakeDue(1299));
+        Assert.True(clock.TakeDue(1300));
+        clock.Reset(1400);
+        Assert.False(clock.TakeDue(1399));
+        Assert.True(clock.TakeDue(1400));
+        clock.Reset();
+        Assert.True(clock.TakeDue(uint.MaxValue - 49));
+        Assert.False(clock.TakeDue(49));
+        Assert.True(clock.TakeDue(50));
+        Assert.False(clock.TakeDue(50));
+    }
+
+    [Theory]
+    [InlineData("partyWalkToSlow", 0x70, 164, 114, 100, 100)]
+    [InlineData("partyWalkTo", 0x7A, 168, 116, 100, 100)]
+    [InlineData("partyWalkToFast", 0x7B, 176, 120, 100, 100)]
+    [InlineData("rideEventObjectSlow", 0x3F, 164, 114, 104, 102)]
+    [InlineData("rideEventObject", 0x44, 168, 116, 108, 104)]
+    [InlineData("rideEventObjectFast", 0x97, 176, 120, 116, 108)]
+    public void Private_party_and_ride_steps_preserve_leader_mount_and_trail(
+        string op, int opcode, int firstX, int firstY, int mountX, int mountY)
+    {
+        var scripts = Scripts(
+            Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, opcode, op, new() { ["x"] = 6, ["y"] = 8, ["h"] = 0 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, new uint[16384]),
+            [new SceneObject(23, 100, 100, 1, 0, 0, 17, 3, 0, 0)]),
+            new StaticLeader(160, 112, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])), 6, 0, 0);
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        var initialTrail = world.PartyTrail.ToArray();
+        reference.StartAtAddress(3, 23);
+        world.AdvanceTriggerTick(reference);
+        Assert.Equal((firstX, firstY, mountX, mountY),
+            ((int)world.Leader.X, (int)world.Leader.Y, world.Objects[0].X, world.Objects[0].Y));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var script = setup.State.Script with { LeaderX = 160, LeaderY = 112, LeaderDirection = 0,
+            PartyTrail = initialTrail, Objects = [setup.State.Script.Objects[0] with { X = 100, Y = 100, SpriteFrames = 3 }] };
+        var battle = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == op);
+        Assert.True(failure is null && battle.PendingPause?.Kind == "movement",
+            "Private party and ride movement must retain the original shared world step.");
+        Assert.Equal((160, 112, 100, 100), (battle.State.Script.LeaderX, battle.State.Script.LeaderY,
+            battle.State.Script.Objects[0].X, battle.State.Script.Objects[0].Y));
+        Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+        Assert.Equal((firstX, firstY, mountX, mountY), (battle.State.Script.LeaderX, battle.State.Script.LeaderY,
+            battle.State.Script.Objects[0].X, battle.State.Script.Objects[0].Y));
+        Assert.Equal(world.PartyTrail, battle.State.Script.PartyTrail);
+        int guard = 32;
+        while (battle.PendingPause is { Kind: "movement" } pause && guard-- > 0)
+        {
+            world.AdvanceTriggerTick(reference);
+            Assert.True(battle.Acknowledge(pause.Sequence));
+            Assert.Equal(((int)world.Leader.X, (int)world.Leader.Y, world.Objects[0].X, world.Objects[0].Y),
+                (battle.State.Script.LeaderX, battle.State.Script.LeaderY,
+                    battle.State.Script.Objects[0].X, battle.State.Script.Objects[0].Y));
+            Assert.Equal(world.PartyTrail, battle.State.Script.PartyTrail);
+        }
+        Assert.True(guard > 0);
+        Assert.Equal((192, 128), (battle.State.Script.LeaderX, battle.State.Script.LeaderY));
+        Assert.Equal(op.StartsWith("ride", StringComparison.Ordinal) ? (132, 116) : (100, 100),
+            (battle.State.Script.Objects[0].X, battle.State.Script.Objects[0].Y));
+        Assert.Equal(ClassicBattlePhase.Won, battle.Result?.Outcome);
+    }
+
+    [Theory]
+    [InlineData(BattleScriptUpdatePolicy.Basic, 0, 0, 1, 0u)]
+    [InlineData(BattleScriptUpdatePolicy.Basic, 1, 0, 1, 0u)]
+    public void Private_scene_wait_matches_its_explicit_update_owner(
+        BattleScriptUpdatePolicy policy, int runTriggers, int vanish, int objectState, uint frame)
+    {
+        var scripts = Scripts(
+            Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 9, "waitUpdate", new() { ["frames"] = 2, ["runTriggers"] = runTriggers, ["updateGestures"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }),
+            Command(5, 0x52, "hide", new() { ["frames"] = 5 }),
+            Command(6, 0, "end", new() { ["mode"] = "keep" }));
+        var rules = new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 16)]),
+            [new SceneObject(23, 144, 120, 1, 0, 0, 17, 3, 0, 0) { AutoEntry = 5 }]);
+        var world = DynamicEventWorld.ForHost(rules,
+            new StaticLeader(160, 112, 0, 0, 0, 3, new SceneSprite(17, Enumerable.Range(0, 12).Select(id => new SceneFrame(id, 20, 30)))), 6, 3, 0);
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(3, 23);
+        world.AdvanceTriggerTick(reference);
+        world.AdvanceTriggerTick(reference);
+        Assert.Equal((vanish, objectState, 2, frame),
+            (world.Objects[0].VanishTime, world.Objects[0].State, world.Leader.StepPhase, world.FrameNumber));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var script = setup.State.Script with { UpdatePolicy = policy, LeaderX = 160, LeaderY = 112,
+            LeaderStepPhase = 0, ActiveObjectIds = [23],
+            Objects = [setup.State.Script.Objects[0] with { X = 144, Y = 120, VanishTime = 0,
+                State = 1, AutoEntry = 5, AutoIdleCount = 0, SpriteNumber = 17, SpriteFrames = 3 }] };
+        var battle = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "waitUpdate");
+        Assert.True(failure is null && battle.PendingPause?.Kind == "sceneWait",
+            "Private scene waits must use the explicitly captured host update policy.");
+        int sequence = battle.PendingPause!.Sequence;
+        Assert.True(battle.Acknowledge(sequence));
+        Assert.False(battle.Acknowledge(sequence));
+        Assert.Equal(1, battle.State.Script.LeaderStepPhase);
+        Assert.Equal(0, battle.State.Script.Objects[0].VanishTime);
+        Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+        var final = battle.Result!.State.Script;
+        Assert.Equal((vanish, objectState, 2, frame),
+            (final.Objects[0].VanishTime, final.Objects[0].State, final.LeaderStepPhase, final.FrameNumber));
+        Assert.Equal((0, 1), (script.Objects[0].VanishTime, script.Objects[0].State));
+    }
+
+    [Theory]
+    [InlineData(false, 160, 112)]
+    [InlineData(true, 168, 116)]
+    public void Private_chase_preserves_collision_snapshot_refresh_independently_of_update_policy(bool refresh, int x, int y)
+    {
+        var scripts = Scripts(Command(1, 0x49, "setState", new() { ["eventObjectId"] = 24, ["state"] = 0 }),
+            Command(2, 0x4C, "chasePlayer", new() { ["chaseRange"] = 8, ["speed"] = 4, ["floating"] = 0 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var rules = new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 16)]),
+            [new SceneObject(23, 160, 112, 1, 0, 0, 17, 3, 0, 0), new SceneObject(24, 176, 120, 2, 0, 0, 0, 0, 0, 0)]);
+        var world = DynamicEventWorld.ForHost(rules,
+            new StaticLeader(192, 128, 0, 0, 0, 3, new SceneSprite(17, Enumerable.Range(0, 12).Select(id => new SceneFrame(id, 20, 30)))), 6, 0, 0);
+        if (refresh) _ = new DynamicEventSession(world, rules, scripts, new DialogueLanguagePackage("zh-Hans", []));
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(1, 23);
+        Assert.Equal((x, y, 3, 1), (world.Objects[0].X, world.Objects[0].Y, world.Objects[0].Direction, world.Objects[0].CurrentFrame));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        // The magic caller is an enemy slot; the explicit call retains the NPC caller instead.
+        var called = Scripts(Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x49, "setState", new() { ["eventObjectId"] = 24, ["state"] = 0 }),
+            Command(4, 0x4C, "chasePlayer", new() { ["chaseRange"] = 8, ["speed"] = 4, ["floating"] = 0 }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        (setup, data, _) = Input(called, magicScript: 1);
+        var script = setup.State.Script with { LeaderX = 192, LeaderY = 128, UpdatePolicy = BattleScriptUpdatePolicy.Basic,
+            ActiveObjectIds = [23, 24], RefreshCollisionObjects = refresh,
+            Collision = new(new uint[16384], [new(23, 160, 112, 1), new(24, 176, 120, 2)]),
+            Objects = [setup.State.Script.Objects[0] with { X = 160, Y = 112, CurrentFrame = 0, SpriteFrames = 3 },
+                new(24, 176, 120, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0)] };
+        var battle = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "chasePlayer");
+        var actual = battle.State.Script.Objects[0];
+        Assert.True(failure is null && (actual.X, actual.Y, actual.Direction, actual.CurrentFrame).Equals((x, y, 3, 1)),
+            "Private chase must retain the captured collision snapshot and its actual refresh owner.");
+        Assert.Equal(refresh ? 0 : 2, battle.State.Script.Collision!.Objects.Single(obj => obj.Id == 24).State);
+        Assert.Throws<NotSupportedException>(() => ((IList<uint>)battle.State.Script.Collision!.MapCells).Clear());
+    }
+
+    [Theory]
+    [InlineData("moveParty", 0x6E, 140, 118, 2)]
+    [InlineData("setFollower", 0x98, 160, 112, 2)]
+    [InlineData("setPartyPos", 0x46, 192, 128, 2)]
+    [InlineData("gatherParty", 0xA1, 160, 112, 2)]
+    [InlineData("setParty", 0x75, 160, 112, 1)]
+    public void Private_party_commands_preserve_derived_member_and_follower_poses(
+        string op, int opcode, int leaderX, int leaderY, int partySize)
+    {
+        JsonObject fields = op switch
+        {
+            "moveParty" => new() { ["xOffset"] = -20, ["yOffset"] = 6, ["layerUnits"] = 2 },
+            "setFollower" => new() { ["spriteNum0"] = 17, ["spriteNum1"] = 18 },
+            "setPartyPos" => new() { ["x"] = 6, ["y"] = 8, ["h"] = 0 },
+            "setParty" => new() { ["roleId0"] = 6, ["roleId1"] = 0, ["roleId2"] = 0 },
+            _ => new()
+        };
+        var scripts = Scripts(Command(1, 4, "call", new() { ["to"] = "L0003", ["eventObjectId"] = 23 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }), Command(3, opcode, op, fields),
+            Command(4, 0x92, "showMagicCastAnimation", new() { ["playerOperand"] = 1 }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var mapCells = new uint[16384];
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, mapCells),
+            [new SceneObject(23, 144, 120, 1, 0, 0, 17, 3, 0, 0)]),
+            new StaticLeader(160, 112, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])),
+            6, 0, 0, new RoleLiveState(setup.State.Roles), [0, 5]);
+        var script = setup.State.Script with { LeaderX = 160, LeaderY = 112,
+            PartyTrail = world.PartyTrail.ToArray(), PartyMemberPoses = world.PartyMemberPoses.ToArray(),
+            Collision = new(mapCells.ToArray(), world.ActiveRules!.Objects.Select(obj =>
+                new BattleCollisionObject(obj.Id, obj.X, obj.Y, obj.State)).ToArray()),
+            ActiveObjectIds = [23], Objects = [setup.State.Script.Objects[0] with { X = 144, Y = 120, SpriteFrames = 3 }] };
+        var reference = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), world);
+        reference.StartAtAddress(3, 23);
+        Assert.Equal((leaderX, leaderY, partySize), ((int)world.Leader.X, (int)world.Leader.Y, world.PartyRoles.Count));
+        if (op == "setPartyPos") Assert.Equal((208, 120), (world.PartyMemberPoses[0].X, world.PartyMemberPoses[0].Y));
+        if (op == "gatherParty") Assert.Equal((160, 111), (world.PartyMemberPoses[0].X, world.PartyMemberPoses[0].Y));
+        var state = setup.State with { Script = script, PartyRoleIds = [0, 5],
+            Poisons = [setup.State.Poisons[0], new(5, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())] };
+        var battle = BattleSession.Start(setup with { State = state, CombatRoleIds = [0] }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == op);
+        var actual = battle.State.Script;
+        Assert.True(failure is null && (actual.LeaderX, actual.LeaderY, battle.State.PartyRoleIds.Count).Equals((leaderX, leaderY, partySize))
+            && actual.PartyMemberPoses.SequenceEqual(world.PartyMemberPoses) && actual.Followers.SequenceEqual(world.Followers),
+            "Private party commands must preserve the original member and follower projection.");
+        Assert.Equal(world.PartyTrail, actual.PartyTrail);
+        Assert.Equal(world.IsPartyWalking, actual.IsPartyWalking);
+        Assert.Equal((int)world.Leader.Layer, actual.LeaderLayer);
+        Assert.Equal(world.Leader.StepPhase, actual.LeaderStepPhase);
+        Assert.Equal("showMagicCastAnimation", battle.PendingPause?.Kind);
+        Assert.Equal(0, battle.Current.Players.Single().RoleId);
+        Assert.Equal((160, 112), (script.LeaderX, script.LeaderY));
+    }
+
+    [Theory]
+    [InlineData("map-order")]
+    [InlineData("same-scene")]
+    [InlineData("sprite-order")]
+    [InlineData("atomic")]
+    public void Owned_result_preserves_ordered_world_values_and_publishes_a_complete_commit(string scenario)
+    {
+        var body = new List<(int Opcode, string Op, JsonObject Fields)>();
+        if (scenario is "map-order" or "atomic")
+        {
+            body.Add((0x59, "changeScene", new() { ["sceneId"] = 2 }));
+            body.Add((0x99, "changeSceneMap", new() { ["sceneId"] = 65535, ["mapNum"] = 777 }));
+            body.Add((0x59, "changeScene", new() { ["sceneId"] = 3 }));
+            body.Add((0x6E, "moveParty", new() { ["xOffset"] = 0, ["yOffset"] = 0, ["layerUnits"] = 2 }));
+        }
+        if (scenario == "same-scene")
+        {
+            body.Add((0x59, "changeScene", new() { ["sceneId"] = 2 }));
+            body.Add((0x59, "changeScene", new() { ["sceneId"] = 1 }));
+        }
+        if (scenario is "sprite-order" or "atomic")
+        {
+            body.Add((0x65, "setPlayerSprite", new() { ["playerRole"] = 5, ["spriteNum"] = 111, ["reload"] = 1 }));
+            body.Add((0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 2, ["value"] = 222 }));
+        }
+        if (scenario == "atomic") body.Add((0x98, "setFollower", new() { ["spriteNum0"] = 17, ["spriteNum1"] = 18 }));
+        var commands = new List<JsonObject>
+        {
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true,
+                ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" })
+        };
+        commands.AddRange(body.Select((step, index) => Command(index + 3, step.Opcode, step.Op, step.Fields)));
+        commands.Add(Command(body.Count + 3, 0, "end", new() { ["mode"] = "keep" }));
+        var scripts = Scripts(commands.ToArray());
+        var reference = WorldCommitFixture.Create(scripts);
+        var referenceScript = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), reference.World);
+        referenceScript.StartAtAddress(3, 0);
+        if (scenario is "map-order" or "atomic")
+            Assert.Equal((1, 3, 101, 777, 303, 2, 777, 16),
+                (reference.World.SceneId, reference.World.EffectiveSceneId, reference.World.Scenes[1].MapId,
+                    reference.World.Scenes[2].MapId, reference.World.Scenes[3].MapId,
+                    reference.World.PendingMapReload!.SceneId, reference.World.PendingMapReload.NewMapId,
+                    (int)reference.World.Leader.Layer));
+        if (scenario == "same-scene") Assert.Equal((1, true),
+            (reference.World.PendingSceneChange!.TargetSceneId, reference.World.EnteringScene));
+        if (scenario is "sprite-order" or "atomic") Assert.Equal((222, 111),
+            (reference.Roles.Roles[5].SpriteNum, reference.World.PlayerSpriteNumbers[5]));
+
+        var live = WorldCommitFixture.Create(scripts);
+        string before = live.Observe();
+        live.Trigger.StartAtAddress(1, 1);
+        var request = Assert.IsType<TriggerBattleRequest>(live.Trigger.PendingBattle);
+        Assert.Equal(new[] { 0 }, request.Session.Current.Players.Select(player => player.RoleId));
+        request.Session.SelectAttack(0, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, request.Session.Current.Phase);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause?.Kind);
+        int budget = 16;
+        while (request.Session.PendingPause is { } pause && budget-- > 0) Assert.True(request.Session.Acknowledge(pause.Sequence));
+        Assert.True(budget > 0);
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.Equal(ClassicBattlePhase.Won, result.Outcome);
+        Assert.Equal(7, result.CashGranted);
+        foreach (var step in body.Select((value, index) => (value.Op, Address: index + 3)))
+            Assert.Contains(result.Events, item => item.Script?.ScriptAddress == step.Address && item.Script.Op == step.Op);
+        if (scenario is "sprite-order" or "atomic") Assert.Equal(222, result.State.Roles.Single(role => role.RoleId == 5).SpriteNum);
+        Assert.Equal(before, live.Observe());
+        string expected = reference.Observe(result);
+        var publications = new List<string>();
+        bool attempted = false, reentrant = false;
+        live.World.WorldChanged += () =>
+        {
+            if (scenario == "atomic" && !attempted)
+            {
+                attempted = true;
+                reentrant = live.Trigger.AcknowledgeBattle(request.Id, result);
+            }
+            publications.Add(live.Observe());
+        };
+        var failure = Record.Exception(() => Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result)));
+        Assert.True(failure is null && live.Observe() == expected && publications.Count == 1
+            && publications.All(value => value == expected) && !reentrant,
+            "An owned result must preserve ordered world values and publish only its complete commit.");
+        Assert.Equal(130u, live.Cash.Cash);
+        Assert.False(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.Single(publications);
+    }
+
+    [Theory]
+    [InlineData("confirmNoJump", 0x0A, "interactive")]
+    [InlineData("showBuyMenu", 0x26, "interactive")]
+    [InlineData("showSellMenu", 0x27, "interactive")]
+    [InlineData("requestReload", 0x4E, "terminal")]
+    [InlineData("quitGame", 0xA0, "terminal")]
+    public void Private_closure_rejects_external_inputs_by_opcode_without_publishing_world_values(string op, int opcode, string category)
+    {
+        JsonObject fields = op switch
+        {
+            "confirmNoJump" => new() { ["to"] = "L0006" },
+            "showBuyMenu" => new() { ["storeId"] = 1 },
+            _ => new()
+        };
+        var scripts = Scripts(Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true,
+                ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x1E, "changeCash", new() { ["amount"] = 5, ["to"] = "L0006" }),
+            Command(4, opcode, op, fields), Command(5, 0, "end", new() { ["mode"] = "keep" }),
+            Command(6, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts, includeShops: true);
+        string before = live.Observe();
+        int notifications = 0;
+        live.World.WorldChanged += () => notifications++;
+        live.Trigger.StartAtAddress(1, 1);
+        var request = live.Trigger.PendingBattle!;
+        Assert.NotNull(request.Setup.State.Cash);
+        Assert.NotNull(request.Setup.State.Inventory);
+        request.Session.SelectAttack(0, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, request.Session.Current.Phase);
+        Assert.True(request.Session.Advance());
+        var pause = Assert.IsType<BattlePause>(request.Session.PendingPause);
+        Assert.Equal(("battleEnd", 3), (pause.Kind, pause.ScriptAddress));
+        var failure = Record.Exception(() => request.Session.Acknowledge(pause.Sequence));
+        Assert.Equal(before, live.Observe());
+        Assert.Equal(0, notifications);
+        Assert.True(failure is InvalidDataException
+            && failure.Message.Contains($"unsupported {category} input", StringComparison.Ordinal)
+            && failure.Message.Contains($"0x{opcode:X4}", StringComparison.Ordinal),
+            "A private closure must diagnose its unsupported external input and exact opcode.");
+        Assert.Null(request.Session.Result);
+        Assert.False(live.Trigger.AcknowledgeBattle(request.Id, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Teleport_validates_the_current_selected_callee_before_any_callee_effect(bool changeScene)
+    {
+        var scripts = Scripts(
+            changeScene ? Command(1, 0x59, "changeScene", new() { ["sceneId"] = 2 }) :
+                Command(1, 0x6D, "setSceneScripts", new() { ["sceneId"] = 1, ["onEnter"] = 0, ["onTeleport"] = 20 }),
+            Command(2, 0x38, "teleportParty", new() { ["to"] = "L0004" }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }),
+            Command(10, 0, "end", new() { ["mode"] = "keep" }),
+            Command(20, 0x1E, "changeCash", new() { ["amount"] = 5, ["to"] = "L0017" }),
+            Command(21, 0x0A, "confirmNoJump", new() { ["to"] = "L0017" }),
+            Command(22, 0, "end", new() { ["mode"] = "keep" }),
+            Command(23, 0, "end", new() { ["mode"] = "keep" }));
+        var reference = WorldCommitFixture.Create(scripts, scene1Teleport: 10, scene2Teleport: 20);
+        var ordinary = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), reference.World,
+            cashLiveState: reference.Cash);
+        ordinary.StartAtAddress(1, 0);
+        Assert.Equal(TriggerScriptPhase.WaitingForConfirm, ordinary.Phase);
+        Assert.Equal(128u, reference.Cash.Cash);
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var script = setup.State.Script with { EffectiveSceneId = 1, LoadedSceneId = 1,
+            SceneMaps = [new(1, 101), new(2, 202)], SceneScripts = [new(1, 0, 10), new(2, 0, 20)] };
+        var battle = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "teleportParty");
+        Assert.True(failure is InvalidDataException && failure.Message.Contains("unsupported interactive input", StringComparison.Ordinal)
+            && failure.Message.Contains("0x000A", StringComparison.Ordinal) && battle.State.Cash == 123,
+            "The selected teleport callee must be validated before any callee effect.");
+        Assert.Null(battle.Result);
+        Assert.Equal(123u, setup.State.Cash);
+    }
+
+    [Theory]
+    [InlineData(false, true, 222, 1000, true)]
+    [InlineData(false, false, 0, 555, false)]
+    [InlineData(true, true, 0, 555, false)]
+    public void Teleport_keeps_combat_success_empty_entry_and_battle_end_failure_arms(
+        bool battleEnd, bool hasEntry, int sprite, int dexterity, bool success)
+    {
+        var scripts = Scripts(Command(1, 0x38, "teleportParty", new() { ["to"] = "L0004" }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(4, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 20, ["value"] = 555 }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }),
+            Command(10, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 2, ["value"] = 222 }),
+            Command(11, 0, "end", new() { ["mode"] = "keep" }),
+            Command(20, 0x0A, "confirmNoJump", new() { ["to"] = "L0016" }),
+            Command(21, 0, "end", new() { ["mode"] = "keep" }),
+            Command(22, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, battleEndScript: battleEnd ? 1 : 0, magicScript: battleEnd ? 0 : 1);
+        var script = setup.State.Script with { EffectiveSceneId = 1, LoadedSceneId = 1,
+            SceneMaps = [new(1, 101), new(2, 202)], SceneScripts = [new(1, 0, hasEntry ? 10 : 0), new(2, 0, 20)] };
+        var session = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        if (battleEnd) session.SelectAttack(0, 0); else session.SelectMagic(0, 40, 0);
+        Assert.True(session.Advance());
+        while (session.PendingPause is { } pause) Assert.True(session.Acknowledge(pause.Sequence));
+        var result = Assert.IsType<BattleResult>(session.Result);
+        Assert.Equal((sprite, dexterity), (result.State.Roles.Single(role => role.RoleId == 5).SpriteNum,
+            result.State.Roles.Single(role => role.RoleId == 5).Dexterity));
+        Assert.Equal(success, result.ScriptOutcomes.Single(row => row.Context == (battleEnd ? "battleEnd" : "combat")).Success);
+    }
+
+    [Theory]
+    [InlineData(1, false, 2, 444)]
+    [InlineData(1, true, 1, 555)]
+    [InlineData(2, false, 1, 555)]
+    public void Private_item_placement_preserves_active_scene_obstacles_and_branch(int objectId, bool blocked, int objectState, int dexterity)
+    {
+        var scripts = Scripts(Command(1, 0x84, "placeUsedItem", new() { ["eventObjectId"] = objectId, ["state"] = 2, ["to"] = "L0004" }),
+            Command(2, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 20, ["value"] = 444 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            Command(4, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 20, ["value"] = 555 }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var reference = WorldCommitFixture.Create(scripts, blockPlacement: blocked);
+        var ordinary = new TriggerScriptSession(scripts, new DialogueLanguagePackage("zh-Hans", []), reference.World);
+        ordinary.StartAtAddress(1, 0);
+        Assert.Equal((objectState, dexterity), (reference.World.AllObjects.Single(obj => obj.Id == objectId).State, reference.Roles.Roles[5].Dexterity));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var script = setup.State.Script with { EffectiveSceneId = 1, LoadedSceneId = 1, LeaderX = 160, LeaderY = 112,
+            ActiveObjectIds = [1], Objects = reference.InitialObjects.Select(obj => new BattleEventObject(obj.Id,
+                obj.X, obj.Y, obj.Layer, obj.Direction, obj.CurrentFrame,
+                obj.State, obj.VanishTime, obj.TriggerMode, obj.TriggerEntry, obj.AutoEntry, 0, 0)).ToArray(),
+            Collision = new(reference.MapCells, [new(1, 144, 120, 1)]) };
+        var battle = BattleSession.Start(setup with { State = setup.State with { Script = script } }, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        var failure = Record.Exception(() => battle.Advance());
+        Assert.Contains(battle.Events, item => item.Script?.Op == "placeUsedItem");
+        Assert.True(failure is null && battle.Result is { } result
+            && result.State.Script.Objects.Single(obj => obj.Id == objectId).State == objectState
+            && result.State.Roles.Single(role => role.RoleId == 5).Dexterity == dexterity,
+            "Private item placement must retain the active scene, obstacle query and original branch.");
+    }
+
+    [Fact]
+    public void Owned_enemy_end_inherits_the_outer_dialogue_and_returns_its_final_globals()
+    {
+        var scripts = Scripts(
+            Command(1, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 0, ["color"] = 42, ["rngWord"] = 1 }),
+            Command(2, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(3, 0xFFFF, "showDialog", new() { ["messageId"] = 61, ["descriptionLineWord"] = 0 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }),
+            Command(10, 0xFFFF, "showDialog", new() { ["messageId"] = 61, ["descriptionLineWord"] = 0 }),
+            Command(11, 0x3E, "setDialog", new() { ["box"] = "centerWindow", ["color"] = 51 }),
+            Command(12, 0x43, "setMusic", new() { ["musicId"] = 12, ["mode"] = 1 }),
+            Command(13, 0x4F, "fadeToRed", new()),
+            Command(14, 0x41, "markFailed", new()),
+            Command(15, 0, "end", new() { ["mode"] = "keep" }));
+        var language = new DialogueLanguagePackage("zh-Hans", [new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A")])]);
+        var live = WorldCommitFixture.Create(scripts, battleEndScript: 10, language: language);
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(1, 28);
+        var initial = new TriggerDialogueContext("lower", 0, 42, true, 24);
+        Assert.Equal(initial, live.Trigger.Context);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        Assert.Equal("display", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.PendingPause.Dialogue!.Context == initial,
+            "Owned enemy-end dialogue must inherit the complete parked outer context.");
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        Assert.Equal(initial, live.Trigger.Context);
+        Assert.Null(live.Trigger.Music);
+        Assert.False(live.Trigger.FadedToRed);
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.False(Assert.Single(result.ScriptOutcomes).Success);
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.Equal(TriggerScriptPhase.WaitingForDisplay, live.Trigger.Phase);
+        Assert.Equal(new TriggerDialogueContext("centerWindow", 0, 51, true, 24), live.Trigger.PendingDisplay!.Context);
+        Assert.Equal(new TriggerMusicState(12, 1), live.Trigger.Music);
+        Assert.True(live.Trigger.FadedToRed);
+        Assert.False(live.Trigger.ScriptSuccess);
+        Assert.Equal(28, live.Trigger.Caller);
+        Assert.Equal(1, live.Trigger.ReturnEntry);
+    }
+
+    [Fact]
+    public void Ordinary_combat_script_inherits_only_the_callers_color()
+    {
+        var language = new DialogueLanguagePackage("zh-Hans", [new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A")])]);
+        var (setup, data, _) = Input(Scripts(
+            Command(1, 0xFFFF, "showDialog", new() { ["messageId"] = 61, ["descriptionLineWord"] = 0 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" })), magicScript: 1, language: language);
+        var scriptJson = JsonNode.Parse(BattleSetupJson.Serialize(setup))!;
+        scriptJson["state"]!["script"]!["dialogueContext"] = JsonSerializer.SerializeToNode(
+            new TriggerDialogueContext("lower", 0, 42, true, 7), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        // Use the public transport, so omitted input capture cannot masquerade as inheritance.
+        Exception? rejected = Record.Exception(() => setup = BattleSetupJson.Deserialize(scriptJson.ToJsonString()));
+        Assert.True(rejected is null, "Battle setup must transport the parked dialogue context as a value.");
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.True(battle.Advance());
+        Assert.Equal("display", battle.PendingPause!.Kind);
+        Assert.Equal(new TriggerDialogueContext("upper", 0, 42, false, 24), battle.PendingPause.Dialogue!.Context);
+    }
+
+    [Theory]
+    [InlineData("setMusic", 0x43, 12, 3, "SetMusic", 12, 3, 5)]
+    [InlineData("setBattleMusic", 0x45, 17, 0, "SetBattleMusic", 9, 0, 17)]
+    [InlineData("playSound", 0x47, 7, 0, "PlaySound", 9, 0, 5)]
+    [InlineData("stopMusic", 0x77, 0, 0, "StopMusic", 0, 0, 5)]
+    [InlineData("stopMusic", 0x77, 2, 0, "StopMusic", 0, 0, 5)]
+    [InlineData("playCdMusic", 0xA3, -1, 12, "PlayCdMusic", 12, 0, 5)]
+    [InlineData("playCdMusic", 0xA3, 6, 13, "PlayCdMusic", 13, 0, 5)]
+    public void Script_audio_keeps_typed_original_operands_and_merges_only_persisted_facts(
+        string op, int opcode, int value, int parameter, string kind, int musicId, int mode, int battleMusic)
+    {
+        JsonObject fields = op switch
+        {
+            "setMusic" => new() { ["musicId"] = value, ["mode"] = parameter },
+            "setBattleMusic" => new() { ["battleMusicId"] = value },
+            "playSound" => new() { ["soundId"] = value },
+            "stopMusic" => new() { ["fadeUnits"] = value },
+            _ => new() { ["track"] = value, ["musicId"] = parameter }
+        };
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, opcode, op, fields), Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var reference = WorldCommitFixture.Create(scripts);
+        using var referenceRandom = reference.Random;
+        reference.World.Audio.ApplySetMusic(9, 0);
+        reference.World.Audio.ApplySetBattleMusic(5);
+        reference.Trigger.StartAtAddress(3, 0);
+        Assert.Equal(new TriggerMusicState(musicId, mode), reference.World.Audio.PersistedMusic);
+        Assert.Equal(battleMusic, reference.World.Audio.BattleMusicId);
+        var live = WorldCommitFixture.Create(scripts);
+        using var random = live.Random;
+        live.World.Audio.ApplySetMusic(9, 0);
+        live.World.Audio.ApplySetBattleMusic(5);
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        var effect = Assert.Single(result.Events, item => item.Script?.Op == op).Script!;
+        var effectJson = JsonSerializer.SerializeToElement(effect, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        Assert.True(effectJson.TryGetProperty("audio", out var intent) && intent.ValueKind == JsonValueKind.Object,
+            "Battle script audio must expose typed original operands without reinterpreting CommandJson.");
+        Assert.Equal(kind, intent.GetProperty("kind").GetString());
+        Assert.Equal(value, intent.GetProperty("value").GetInt32());
+        Assert.Equal(parameter, intent.GetProperty("parameter").GetInt32());
+        Assert.Equal(new TriggerMusicState(9, 0), live.World.Audio.PersistedMusic);
+        Assert.Equal(5, live.World.Audio.BattleMusicId);
+        Assert.Null(live.World.LastStopMusicRequest);
+        Assert.Null(live.World.LastCdMusicRequest);
+        Assert.Empty(live.World.SoundRequests);
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.Equal(reference.World.Audio.PersistedMusic, live.World.Audio.PersistedMusic);
+        Assert.Equal(reference.World.Audio.BattleMusicId, live.World.Audio.BattleMusicId);
+        Assert.Equal(reference.World.LastStopMusicRequest, live.World.LastStopMusicRequest);
+        Assert.Equal(reference.World.LastCdMusicRequest, live.World.LastCdMusicRequest);
+        Assert.Equal(reference.World.SoundRequests, live.World.SoundRequests);
+        // Playing time is a host observation, and cannot change serialized rule results.
+        string frozen = JsonSerializer.Serialize(result);
+        live.World.Audio.Advance(100);
+        Assert.Equal(frozen, JsonSerializer.Serialize(result));
+    }
+
+    [Theory]
+    [InlineData("fadeOut", 0x50, 0)]
+    [InlineData("fadeOut", 0x50, 3)]
+    [InlineData("fadeIn", 0x51, 65535)]
+    [InlineData("sceneFade", 0x93, -2)]
+    [InlineData("fadeScene", 0x73, 1)]
+    [InlineData("fadeToScene", 0x9B, 0)]
+    [InlineData("toggleDayNightPalette", 0x80, 0)]
+    [InlineData("toggleDayNightPalette", 0x80, 1)]
+    [InlineData("colorFade", 0x8C, 0)]
+    [InlineData("redraw", 5, 2)]
+    public void Private_screen_transitions_keep_the_existing_spec_and_ordered_palette_facts(string op, int opcode, int argument)
+    {
+        JsonObject fields = op switch
+        {
+            "fadeOut" or "fadeIn" => new() { ["delay"] = argument },
+            "sceneFade" => new() { ["step"] = argument },
+            "fadeScene" => new() { ["speed"] = argument },
+            "toggleDayNightPalette" => new() { ["paletteOnly"] = argument },
+            "colorFade" => new() { ["color"] = 7, ["delay"] = argument, ["fromColor"] = 1 },
+            "redraw" => new() { ["delayUnits"] = argument, ["updateGestures"] = 0 },
+            _ => new()
+        };
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x8B, "setPalette", new() { ["paletteId"] = 7 }),
+            Command(4, 0x53, "useDayPalette", new()),
+            Command(5, opcode, op, fields), Command(6, 0, "end", new() { ["mode"] = "keep" }),
+            Command(20, 0x50, "fadeOut", new() { ["delay"] = 0 }),
+            Command(21, 0, "end", new() { ["mode"] = "keep" }));
+        WorldCommitFixture Prepare()
+        {
+            var fixture = WorldCommitFixture.Create(scripts);
+            fixture.World.SetPalette(4);
+            fixture.World.SetNightPalette(true);
+            if (op == "redraw")
+            {
+                fixture.Trigger.StartAtAddress(20, 0);
+                Assert.Equal("fadeOut", fixture.Trigger.PendingTransition!.Kind);
+                Assert.True(fixture.Trigger.AcknowledgeTransition(fixture.Trigger.PendingTransition.Id));
+                Assert.True(fixture.World.NeedToFadeIn);
+            }
+            return fixture;
+        }
+        ScreenTransitionSpec expected = op switch
+        {
+            "fadeOut" => ScreenTransitionSpec.FadeOut(argument, 7, false),
+            "fadeIn" => ScreenTransitionSpec.FadeIn(argument, 7, false),
+            "sceneFade" => ScreenTransitionSpec.SceneFade(argument, 7, false),
+            "fadeScene" => ScreenTransitionSpec.FadeScene(argument, 7, false),
+            "fadeToScene" => ScreenTransitionSpec.FadeToScene(7, false),
+            "toggleDayNightPalette" => ScreenTransitionSpec.ToggleDayNightPalette(argument != 0, 7, true),
+            "colorFade" => ScreenTransitionSpec.ColorFade(7, argument, true, 7, false),
+            _ => ScreenTransitionSpec.FadeIn(1, 7, false)
+        };
+        var reference = Prepare();
+        using var referenceRandom = reference.Random;
+        reference.Trigger.StartAtAddress(3, 0);
+        Assert.Equal(op, reference.Trigger.PendingTransition!.Kind);
+        Assert.Equal(expected, reference.Trigger.PendingTransition.ScreenTransition);
+        Assert.True(reference.Trigger.AcknowledgeTransition(reference.Trigger.PendingTransition.Id));
+        var live = Prepare();
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        Assert.Equal(op, request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.PendingPause.Transition!.ScreenTransition == expected,
+            "Private screen transitions must retain the existing explicit-time spec and current palette facts.");
+        Assert.Equal(4, live.World.PaletteId);
+        Assert.True(live.World.NightPalette);
+        Assert.Equal(op == "redraw", live.World.NeedToFadeIn);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.Equal(reference.World.PaletteId, live.World.PaletteId);
+        Assert.Equal(reference.World.NightPalette, live.World.NightPalette);
+        Assert.Equal(reference.World.NeedToFadeIn, live.World.NeedToFadeIn);
+        Assert.Equal(reference.World.PendingPaletteApply, live.World.PendingPaletteApply);
+    }
+
+    [Theory]
+    [InlineData("avatar")]
+    [InlineData("addMagic")]
+    [InlineData("removeMagic")]
+    public void Active_role_enemy_end_writes_survive_settlement_and_the_owned_merge(string mutation)
+    {
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            mutation == "avatar"
+                ? Command(3, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 1, ["field"] = 0, ["value"] = 321 })
+                : Command(3, mutation == "addMagic" ? 0x55 : 0x56, mutation,
+                    new() { ["magicId"] = 40, ["roleOperand"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts, activeMagics: mutation == "removeMagic"
+            ? new[] { 40 }.Concat(new int[31]).ToArray() : null);
+        using var random = live.Random;
+        var original = live.Roles.Roles[0];
+        bool Expected(BattleRoleSnapshot role) => mutation switch
+        {
+            "avatar" => role.Avatar == 321,
+            "addMagic" => role.Magics.Contains(40),
+            _ => !role.Magics.Contains(40)
+        };
+        Assert.False(Expected(original));
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        Assert.Contains(request.Session.Events, e => e.Script?.ScriptAddress == 4
+            && Expected(e.State.Roles.Single(role => role.RoleId == 0)));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.True(Expected(result.State.Roles.Single(role => role.RoleId == 0)),
+            "Private active role script writes must survive the lifecycle settlement.");
+        Assert.Same(original, live.Roles.Roles[0]);
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.True(Expected(live.Roles.Roles[0]));
+        Assert.Equal((125, 35), (live.Roles.Roles[0].Hp, live.Roles.Roles[0].Mp));
+        Assert.Equal(1, live.Roles.Roles[0].HiddenExperience["attack"].Count);
+    }
+
+    [Theory]
+    [InlineData("avatar")]
+    [InlineData("addMagic")]
+    [InlineData("removeMagic")]
+    public void Active_role_combat_script_writes_survive_the_action_and_victory(string mutation)
+    {
+        var scripts = Scripts(mutation == "avatar"
+                ? Command(3, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 1, ["field"] = 0, ["value"] = 321 })
+                : Command(3, mutation == "addMagic" ? 0x55 : 0x56, mutation,
+                    new() { ["magicId"] = mutation == "addMagic" ? 41 : 40, ["roleOperand"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 3);
+        bool Expected(BattleRoleSnapshot role) => mutation switch
+        {
+            "avatar" => role.Avatar == 321,
+            "addMagic" => role.Magics.Contains(41),
+            _ => !role.Magics.Contains(40)
+        };
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        Assert.True(battle.Advance());
+        Assert.Contains(battle.Events, e => e.Script?.ScriptAddress == 4
+            && Expected(e.State.Roles.Single(role => role.RoleId == 0)));
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.True(Expected(result.State.Roles.Single(role => role.RoleId == 0)),
+            "Private active role script writes must survive the combat action.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Active_role_script_magic_changes_reach_the_next_command_catalog(bool learn)
+    {
+        int magic = learn ? 41 : 40;
+        var scripts = Scripts(Command(3, learn ? 0x55 : 0x56, learn ? "addMagic" : "removeMagic",
+                new() { ["magicId"] = magic, ["roleOperand"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 3, enemy: new(7, 0, 10000, 0, 0, 0, 1));
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.True(battle.Advance());
+        for (int action = 0; action < 8 && battle.Current.Phase == ClassicBattlePhase.Resolving; action++)
+            Assert.True(battle.Advance());
+        Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
+        Assert.Null(battle.Result);
+        Assert.Contains(battle.Events, e => e.Script?.ScriptAddress == 4);
+        Assert.Equal(learn, battle.State.Roles.Single(role => role.RoleId == 0).Magics.Contains(magic));
+        Assert.True(battle.QueryCommands(0).Options.Any(option => option.Command.Kind == BattleCommandKind.Magic
+                && option.Command.ObjectId == magic) == learn,
+            "Private script magic changes must reach the next formal command catalog.");
+        if (learn)
+        {
+            battle.SelectMagic(0, magic, 0);
+            Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+            Assert.True(battle.Advance());
+        }
+        else
+        {
+            string before = BattleSetupJson.Serialize(setup with { State = battle.State });
+            var error = Assert.Throws<InvalidOperationException>(() => battle.SelectMagic(0, magic, 0));
+            Assert.Equal("This player command is not available at the current selection boundary.", error.Message);
+            Assert.Equal(before, BattleSetupJson.Serialize(setup with { State = battle.State }));
+        }
+    }
+
+    [Fact]
+    public void Active_role_writes_are_visible_to_the_next_owned_enemy_end_before_recovery()
+    {
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 1, ["field"] = 0, ["value"] = 321 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }),
+            Command(6, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts, battleEndScripts: [3, 6]);
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(1, 28);
+        var battle = live.Trigger.PendingBattle!.Session;
+        for (int target = 0; target < 2; target++)
+        {
+            battle.SelectAttack(0, target);
+            Assert.True(battle.Advance());
+            for (int action = 0; action < 8 && battle.Current.Phase == ClassicBattlePhase.Resolving; action++)
+                Assert.True(battle.Advance());
+        }
+        Assert.Equal(("battleEnd", 3, 0), (battle.PendingPause!.Kind, battle.PendingPause.ScriptAddress, battle.PendingPause.Caller));
+        Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
+        Assert.Equal(("battleEnd", 6, 1), (battle.PendingPause!.Kind, battle.PendingPause.ScriptAddress, battle.PendingPause.Caller));
+        Assert.Equal(321, battle.State.Roles.Single(role => role.RoleId == 0).Avatar);
+        Assert.Equal(0, live.Roles.Roles[0].Avatar);
+        Assert.Null(battle.Result);
+        Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
+        Assert.Equal(321, battle.Result!.State.Roles.Single(role => role.RoleId == 0).Avatar);
+    }
+
+    [Fact]
+    public void Active_role_hook_metadata_and_magic_keep_the_live_action_counts_and_recovery()
+    {
+        var scripts = Scripts(
+            Command(1, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 0, ["value"] = 321 }),
+            Command(2, 0x55, "addMagic", new() { ["magicId"] = 41, ["roleOperand"] = 6 }),
+            Command(3, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 65535 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, friendDeathScript: 1, enemy: new(7, 0, 1000, 1000, 0, 1000, 1));
+        setup = setup with { State = setup.State with { PartyRoleIds = [0, 5],
+            Roles = setup.State.Roles.Select(role => role with { Hp = 100, Attack = 1, Defense = 0, Dexterity = 1,
+                CoveredByRoleId = role.RoleId == 0 ? 5 : 0 }).ToArray(),
+            Poisons = [setup.State.Poisons[0], new(5, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())] } };
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectDefend(0);
+        battle.SelectDefend(1);
+        Assert.True(battle.Advance());
+        Assert.Equal("roleHook", battle.PendingPause!.Kind);
+        var counts = battle.Current.Players.ToDictionary(player => player.RoleId, player => player.Counts);
+        Assert.All(counts.Values, count => Assert.Equal((0, 0), (count.Attack, count.Health)));
+        Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.Equal(321, result.State.Roles.Single(role => role.RoleId == 5).Avatar);
+        Assert.Contains(41, result.State.Roles.Single(role => role.RoleId == 5).Magics);
+        Assert.Equal(new[] { 75, 125 }, result.State.Roles.Select(role => role.Hp).Order());
+        foreach (var role in result.State.Roles)
+        {
+            Assert.Equal(counts[role.RoleId].Attack, role.HiddenExperience["attack"].Count);
+            Assert.Equal(counts[role.RoleId].Health, role.HiddenExperience["health"].Count);
+        }
+    }
+
+    [Theory]
+    [InlineData("template")]
+    [InlineData("object")]
+    [InlineData("typed")]
+    public void Enemy_template_ID_does_not_alias_a_player_name_object_script_bank(string identity)
+    {
+        var scripts = Scripts(Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts,
+            enemy: new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { ObjectId = identity == "object" ? 7 : 0 },
+            enemyObjectScript: identity == "typed" ? 3 : 0);
+        setup = setup with { State = setup.State with { ObjectScripts = [new(7, 1, 5)] } };
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectAttack(0, 0);
+        Assert.True(battle.Advance());
+        if (identity == "template")
+            Assert.True(battle.PendingPause is null && battle.Result is not null,
+                "Template enemy IDs must not consume unrelated global object script slots.");
+        else
+        {
+            Assert.Equal(("battleEnd", 5), (battle.PendingPause!.Kind, battle.PendingPause.ScriptAddress));
+            Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
+            Assert.NotNull(battle.Result);
+            var zero = setup with { State = setup.State with { ObjectScripts = [new(7, 1, 0)] } };
+            var disabled = BattleSession.Start(zero, data);
+            disabled.SelectAttack(0, 0);
+            Assert.True(disabled.Advance());
+            Assert.Null(disabled.PendingPause);
+            Assert.NotNull(disabled.Result);
+        }
+    }
+
+    [Theory]
+    [InlineData("shake")]
+    [InlineData("wave")]
+    [InlineData("buffers")]
+    [InlineData("rng-dialog")]
+    [InlineData("redraw-rng")]
+    [InlineData("fadeRed")]
+    public void Private_screen_facts_and_ordered_buffer_intents_merge_like_the_existing_world_rules(string effect)
+    {
+        var body = effect switch
+        {
+            "shake" => new[] { Command(3, 0x35, "shakeScreen", new() { ["times"] = 3, ["level"] = 0 }),
+                Command(4, 0x35, "shakeScreen", new() { ["times"] = 0, ["level"] = 2 }) },
+            "wave" => new[] { Command(3, 0x71, "waveScreen", new() { ["level"] = 65535, ["progression"] = -1 }) },
+            "buffers" => new[] { Command(3, 0xA6, "backupScreen", new()), Command(4, 0xA6, "backupScreen", new()),
+                Command(5, 0x8E, "restoreScreen", new()) },
+            "fadeRed" => new[] { Command(3, 0x4F, "fadeToRed", new()) },
+            _ => new[] { Command(3, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 0, ["color"] = 42, ["rngWord"] = 1 }),
+                effect == "redraw-rng" ? Command(4, 5, "redraw", new() { ["delayUnits"] = 1, ["updateGestures"] = 0 }) : Command(4, 0x8E, "restoreScreen", new()) }
+        };
+        var scripts = Scripts(new[] {
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }) }.Concat(body)
+            .Append(Command(3 + body.Length, 0, "end", new() { ["mode"] = "keep" })).ToArray());
+        WorldCommitFixture Prepare()
+        {
+            var fixture = WorldCommitFixture.Create(scripts);
+            fixture.World.SetScreenShake(2, 9);
+            fixture.World.SetScreenWave(7, -1);
+            Assert.Equal(new ScreenWaveFrame(6, 0, true), fixture.World.StepScreenWave());
+            fixture.World.RequestScreenBackup();
+            Assert.Equal(new[] { new ScreenBufferOperation(1, ScreenBufferOperationKind.Backup) }, fixture.World.DrainScreenBufferOperations());
+            return fixture;
+        }
+        static string Facts(DynamicEventWorld world) => JsonSerializer.Serialize(new {
+            world.ShakeTime, world.ShakeLevel, world.ScreenWave, world.ScreenWaveProgression, world.ScreenWavePhase,
+            world.HasScreenBackup, world.ScreenBackupRevision, world.ScreenRestoreRevision, world.ScreenRefreshRevision,
+            world.ScreenClearRevision, world.LastFadeToRedSpec });
+        var reference = Prepare();
+        using var referenceRandom = reference.Random;
+        reference.Trigger.StartAtAddress(3, 0);
+        if (reference.Trigger.PendingTransition is { } transition)
+        {
+            Assert.Equal("redraw", transition.Kind);
+            Assert.True(transition.RestoreRngBackup);
+            Assert.True(reference.Trigger.AcknowledgeTransition(transition.Id));
+        }
+        Assert.Equal(TriggerScriptPhase.Completed, reference.Trigger.Phase);
+        if (effect == "shake") Assert.Equal((0, 2, 1), (reference.World.ShakeTime, reference.World.ShakeLevel, reference.World.ScreenRefreshRevision));
+        if (effect == "wave") Assert.Equal((65535, -1, 1), (reference.World.ScreenWave, reference.World.ScreenWaveProgression, reference.World.ScreenWavePhase));
+        if (effect == "buffers") Assert.Equal((3, 1, 1), (reference.World.ScreenBackupRevision, reference.World.ScreenRestoreRevision, reference.World.ScreenRefreshRevision));
+        if (effect is "rng-dialog" or "redraw-rng") Assert.Equal((2, 1, 1), (reference.World.ScreenBackupRevision, reference.World.ScreenRestoreRevision, reference.World.ScreenRefreshRevision));
+        if (effect == "fadeRed") Assert.Equal(ScreenTransitionSpec.FadeToRed(0, false), reference.World.LastFadeToRedSpec);
+        var expectedOperations = reference.World.DrainScreenBufferOperations();
+        var live = Prepare();
+        using var random = live.Random;
+        string opening = Facts(live.World);
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        if (request.Session.PendingPause is { } pause)
+        {
+            Assert.Equal("redraw", pause.Kind);
+            Assert.True(pause.Transition!.RestoreRngBackup);
+            Assert.True(request.Session.Acknowledge(pause.Sequence));
+        }
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.Contains(result.Events, item => item.Script?.ScriptAddress == 3 + body.Length);
+        Assert.Equal(opening, Facts(live.World));
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.True(Facts(reference.World) == Facts(live.World)
+                && expectedOperations.SequenceEqual(live.World.DrainScreenBufferOperations()),
+            "Private screen facts and ordered buffer intents must merge with the existing world rules.");
+        if (effect is "buffers" or "rng-dialog") Assert.Equal(1, live.Trigger.ScreenRestoreCount);
+        Assert.Contains(result.Events, item => item.Script?.Visual is not null);
+        Assert.False(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.Empty(live.World.DrainScreenBufferOperations());
+    }
+
+    private sealed record WorldCommitFixture(TriggerScriptSession Trigger, DynamicEventWorld World,
+        RoleLiveState Roles, CashLiveState Cash, InventoryLiveState Inventory, BattleEquipmentState Equipment,
+        PartyPoisonState Poisons, OriginalBattleRandom Random, IReadOnlyList<uint> MapCells, IReadOnlyList<SceneObject> InitialObjects)
+    {
+        internal static WorldCommitFixture Create(TriggerEventCollection scripts, bool includeShops = false,
+            int scene1Teleport = 0, int scene2Teleport = 0, bool blockPlacement = false,
+            int battleEndScript = 3, DialogueLanguagePackage? language = null, IReadOnlyList<int>? activeMagics = null,
+            IReadOnlyList<int>? battleEndScripts = null)
+        {
+            var roles = new[] { Role(0), Role(5) };
+            if (activeMagics is not null) roles[0] = roles[0] with { Magics = activeMagics };
+            var sprite = new SceneSprite(17, Enumerable.Range(0, 12).Select(id => new SceneFrame(id, 20, 30)));
+            var objects = new[] { new SceneObject(1, 144, 120, 1, 0, 0, 0, 0, 0, 0),
+                new SceneObject(2, 200, 200, 1, 0, 0, 0, 0, 0, 0) };
+            var mapCells = new uint[16384];
+            if (blockPlacement) mapCells[905] = 0x2000; // (144,120) resolves to map cell (4,7,1).
+            var rules = new StaticSceneRules(new SceneMap(101, mapCells, [new SceneFrame(0, 32, 16)]), [objects[0]]);
+            var bundle = DynamicEventWorld.CreateNewGame(new(
+                [new(1, 101, 0, scene1Teleport, 0, 1), new(2, 202, 0, scene2Teleport, 1, 2), new(3, 303, 0, 0, 2, 2)],
+                objects, roles, sprite, rules));
+            bundle.World.EnteringScene = false;
+            var content = new TriggerBattleContent(roles,
+                roles.Select(role => new ClassicBattlePlayer(role.RoleId, role.Hp, role.MaxHp, 1000, 1000, 1000)).ToArray(),
+                roles.ToDictionary(role => role.RoleId, _ => Growth()),
+                new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = (battleEndScripts ?? [battleEndScript])
+                    .Select(entry => new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { Cash = 7, BattleEndScript = entry }).ToArray() },
+                shopObjects: includeShops ? [new(30, 2, true, 0)] : null,
+                stores: includeShops ? [new(1, new[] { 30 })] : null, allowFullRoster: true);
+            var random = OriginalBattleRandom.FromState(0x12345678);
+            var inventory = new InventoryLiveState([new(30, 4, 2)]);
+            var cash = new CashLiveState(123);
+            var equipment = BattleEquipmentState.Initialize(content);
+            var poisons = new PartyPoisonState([0], [Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray()], new Dictionary<int, int>());
+            var trigger = TriggerScriptSession.ForSharedRoles(scripts, language ?? new DialogueLanguagePackage("zh-Hans", []),
+                content, random, bundle.RoleLiveState, bundle.World, cashLiveState: cash, inventoryLiveState: inventory,
+                equipmentState: equipment, partyPoisons: poisons);
+            trigger.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
+            return new(trigger, bundle.World, bundle.RoleLiveState, cash, inventory, equipment, poisons, random,
+                Array.AsReadOnly(mapCells), Array.AsReadOnly(objects));
+        }
+
+        internal string Observe(BattleResult? result = null) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            World.SceneId, World.EffectiveSceneId, World.EnteringScene, World.PendingSceneChange, World.PendingMapReload,
+            Maps = World.Scenes.Values.OrderBy(row => row.SceneId).Select(row => new { row.SceneId, row.MapId }).ToArray(),
+            World.Leader.X, World.Leader.Y, World.Leader.Layer, World.Leader.Direction, World.Leader.StepPhase,
+            World.PartyTrail, World.PartyRoles, World.Followers, World.PartyMemberPoses, World.IsPartyWalking,
+            World.PlayerSpriteNumbers, World.PendingPlayerSpriteReload,
+            Roles = (result?.State.Roles ?? Roles.Roles.Values.OrderBy(role => role.RoleId).ToArray())
+                .Select(role => role with { HiddenExperience = role.HiddenExperience.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                    .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal) }).ToArray(),
+            Cash = result?.State.Cash ?? Cash.Cash,
+            Stock = result?.State.Inventory ?? Inventory.Slots.Where(slot => slot.ItemId != 0).ToArray(),
+            Equipment = result?.State.Equipment ?? Equipment.Capture(),
+            Random = result?.RandomState ?? Random.CurrentState
+        });
+    }
+
     private static (BattleSetup Setup, BattleDataRepository Data, BattleMagicRecord FixedMagic) Input(
         TriggerEventCollection? scripts = null, int battleEndScript = 0, int magicScript = 0,
         int friendDeathScript = 0, ClassicBattleEnemy? enemy = null, int poisonEnemyScript = 0,
@@ -859,7 +2084,7 @@ public sealed class BattleSetupEntryTests
             equipment.Capture() with { LastUnequippedItem = 89 }, [new(0, poison)],
             [new(30, 4, 2)], 123, [new(40, 1, 0)], [new(10, 543)],
             new(6, 12, false, 23, 19, [new(23, 1, 2, 0, 0, 0, 1, 0, 1, 4, 5, 7, 8)],
-                [new(6, 10, 11)]));
+                [new(6, 10, 11)]) { UpdatePolicy = BattleScriptUpdatePolicy.Basic });
         var objects = new RuntimeObjectUnionTable(Enumerable.Range(0, 45)
             .Select(id => id == 40 && magicScript != 0
                 ? new ObjectUnionRecord(id, ObjectUnionKind.Magic, Magic: new(10, magicScript, 99, 0, 10))

@@ -95,6 +95,7 @@ public partial class PalTriggerDialogue : Node
         Session = FirstBattleWorld is { } world
             ? new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random, world)
             : new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random);
+        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 
@@ -118,14 +119,15 @@ public partial class PalTriggerDialogue : Node
             ? TriggerScriptSession.ForSharedRoles(story.Events, story.Language, story.BattleContent, random,
                 world.RoleLiveState ?? throw new InvalidOperationException("The shared story world must bind its live role owner before trigger initialization."),
                 world, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState)
+                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, objectTable: story.BattleObjects)
             : equipmentState is null && partyPoisons is null && cashLiveState is null && inventoryLiveState is null
                 ? new TriggerScriptSession(story.Events, story.Language, story.BattleContent, random)
                 : throw new InvalidOperationException("Shared equipment, poison, cash or inventory owners require the shared story world host.");
+        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 
-    public bool AcknowledgeBattle(Guid requestId, ClassicBattleLifecycleSession.CompletionReceipt? completion)
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion)
     {
         if (Session is null || !Session.AcknowledgeBattle(requestId, completion)) return false;
         BindPendingDisplay();
