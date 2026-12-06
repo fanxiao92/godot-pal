@@ -64,12 +64,21 @@ public sealed partial class TriggerScriptSession
     {
         Caller = caller;
         _lastCaller = lastCaller;
+        ScriptSuccess = true;
         _battleScriptState = battleScriptState;
         if (lifecycle is null) return;
-        PendingBattle = new TriggerBattleRequest(Guid.Empty, caller, new TriggerPosition("battle", "setup", 0),
-            0, false, 0, null, null, lifecycle);
+        _setupLifecycle = lifecycle;
+        if (battleScriptState is not null)
+        {
+            var globals = battleScriptState.Capture(caller, lastCaller);
+            Context = globals.DialogueContext;
+            Music = globals.Music;
+            FadedToRed = globals.FadedToRed;
+            ScreenRestoreCount = globals.ScreenRestoreCount;
+        }
         Phase = TriggerScriptPhase.WaitingForBattle;
     }
+    private ClassicBattleLifecycleSession? _setupLifecycle;
     private readonly TriggerBattleContent? _battleContent;
     private readonly IBattleRandom? _battleRandom;
     private readonly DynamicEventWorld? _world;
@@ -151,7 +160,7 @@ public sealed partial class TriggerScriptSession
     public int ScreenRestoreCount { get; private set; }
     /// <summary>The battle's paused role hook (fight.c 768-880) awaiting StartBattleHook; the paused combat
     /// is the only source of this state, never a host-written input.</summary>
-    public ClassicBattleRoleHook? PendingBattleHook => PendingBattle?.Lifecycle.Current.Combat.PendingRoleHook;
+    public ClassicBattleRoleHook? PendingBattleHook => _setupLifecycle?.Current.Combat.PendingRoleHook;
     /// <summary>The role hook whose script this executor is currently running; null outside a hook run.</summary>
     public ClassicBattleRoleHook? RunningBattleHook => _battleHook;
     /// <summary>The enemy post-victory script this executor is currently running; null outside a battle-end run.</summary>
@@ -177,7 +186,7 @@ public sealed partial class TriggerScriptSession
     public int? LastTransformedItemId { get; private set; }
     /// <summary>Optional explicitly bound in-battle session (takes precedence alongside PendingBattle).</summary>
     private ClassicBattleSession? _boundBattle;
-    public ClassicBattleSession? ActiveBattle => _boundBattle ?? PendingBattle?.Lifecycle.ActiveCombat;
+    public ClassicBattleSession? ActiveBattle => _boundBattle ?? _setupLifecycle?.ActiveCombat;
     /// <summary>Optional mutable lprgMagic table consumed by 0x0042/0x0057/0x0066/0x0088.</summary>
     public BattleMagicTable? MagicTable { get; set; }
     /// <summary>Optional lprgEnemy template table consumed by 0x0064/0x009E/0x009F.</summary>
@@ -555,23 +564,16 @@ public sealed partial class TriggerScriptSession
     }
 
     /// <summary>Only this request's settled lifecycle completion can release the event; presentation timing belongs to the host.</summary>
-    public bool AcknowledgeBattle(Guid requestId, ClassicBattleLifecycleSession.CompletionReceipt? completion)
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion)
     {
         if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is not { } request || request.Id != requestId
-            || !request.Lifecycle.OwnsCompletion(completion)) return false;
-        if (_roleLiveState is not null)
-            _roleLiveState.MergeSettledRoles(request.Lifecycle.Current.Roles.Values.ToArray());
-        else _battleRoles = request.Lifecycle.Current.Roles;
+            || _mergedBattleRequestId == requestId || !request.Session.OwnsResult(completion)) return false;
+        MergeBattleResult(request, completion!);
         // The reload diagnostic carries the enemy team/context of the battle that actually lost.
         if (completion!.Outcome == ClassicBattlePhase.Lost) _lostBattleContext = (request.EnemyTeamId, request.IsBoss);
         // script.c 0x0007: kBattleResultLost jumps operand[1] when present, kBattleResultFleed
         // jumps operand[2] (the authored flee target), and every other result continues at next.
-        _address = completion!.Outcome switch
-        {
-            ClassicBattlePhase.Lost => request.LossAddress ?? request.NextAddress,
-            ClassicBattlePhase.Escaped => request.FleeAddress ?? request.NextAddress,
-            _ => request.NextAddress,
-        };
+        _address = completion!.BranchAddress;
         PendingBattle = null;
         Continue();
         return true;
@@ -597,10 +599,11 @@ public sealed partial class TriggerScriptSession
             return false;
         // Premature receipts are rejected against the world itself: only an object/party actually at
         // the target words completes the movement, never a claimed arrival.
-        if (!arrived || _world is null) return false;
-        bool atTarget = request.Kind == TriggerMovementKind.NpcWalk
-            ? _world.Find(request.ObjectId) is { } obj && obj.X == request.TargetX && obj.Y == request.TargetY
-            : _world.Leader.X == request.TargetX && _world.Leader.Y == request.TargetY;
+        if (!arrived) return false;
+        bool atTarget = _battleScriptState is not null ? _battleScriptState.IsAtTarget(request) :
+            _world is not null && (request.Kind == TriggerMovementKind.NpcWalk
+                ? _world.Find(request.ObjectId) is { } obj && obj.X == request.TargetX && obj.Y == request.TargetY
+                : _world.Leader.X == request.TargetX && _world.Leader.Y == request.TargetY);
         if (!atTarget) return false;
         _address = request.NextAddress;
         PendingMovement = null;
@@ -662,7 +665,7 @@ public sealed partial class TriggerScriptSession
     /// startBattle command; preflight covers every random branch before any side effect.</summary>
     public void StartBattleHook()
     {
-        if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is null)
+        if (Phase != TriggerScriptPhase.WaitingForBattle || _setupLifecycle is null)
             throw new InvalidOperationException("No battle is waiting for this trigger call.");
         if (_battleHook is not null) throw new InvalidOperationException("A battle role hook is already running.");
         var hook = PendingBattleHook ?? throw new InvalidOperationException("The waiting battle has no pending role hook.");
@@ -692,11 +695,11 @@ public sealed partial class TriggerScriptSession
     /// every random branch before any side effect.</summary>
     public void StartBattleEndScript()
     {
-        if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is null)
+        if (Phase != TriggerScriptPhase.WaitingForBattle || _setupLifecycle is null)
             throw new InvalidOperationException("No battle is waiting for this trigger call.");
         if (_battleHook is not null || _battleEndScript is not null)
             throw new InvalidOperationException("A battle script is already running.");
-        var script = PendingBattle.Lifecycle.PendingBattleEndScript
+        var script = _setupLifecycle.PendingBattleEndScript
             ?? throw new InvalidOperationException("The waiting battle has no pending enemy battle-end script.");
         ValidateCapabilityClosure(script.ScriptAddress, TriggerScriptContext.BattleEnd, null, script.EnemySlot);
         _battleEndScript = script;
@@ -838,6 +841,8 @@ public sealed partial class TriggerScriptSession
                 // fight.c 768-880 always invokes a role hook with a real party role word; a call
                 // operand that names someone else must fail before any prefix display or effect.
                 throw new InvalidDataException($"{command.Position}: role hook caller {hookCaller} is not a battle participant.");
+            if (battleScriptState is not null && command.Op is "confirmNoJump" or "requestReload" or "quitGame")
+                RejectPrivateExternalInput(command);
             if (command.Op == "removeItem")
             {
                 if (!hasRemovalOwners)
@@ -859,6 +864,7 @@ public sealed partial class TriggerScriptSession
                     throw new InvalidDataException($"{command.Position}: {command.Op} requires explicit cash and inventory owners.");
                 if (command.Op == "showBuyMenu" && !battleContent.Stores.ContainsKey(command.StoreId))
                     throw new InvalidDataException($"{command.Position}: showBuyMenu store {command.StoreId} is not authored.");
+                if (battleScriptState is not null) RejectPrivateExternalInput(command);
                 pending.Push(item with { Address = Next(command) });
                 continue;
             }
@@ -1090,6 +1096,8 @@ public sealed partial class TriggerScriptSession
                         pending.Push(new WalkState(onTeleport, TriggerScriptContext.Event, item.Last, item.Last,
                             new WalkFrame(Next(command), item.Caller, item.Frames), item.EndSlot));
                 }
+                // Private callers validate the actually selected entry immediately before the
+                // call below. Earlier scene/entry writes can change it; unrelated scenes are not roots.
             }
             else if (command.Op is "requestReload" or "quitGame")
             {
@@ -1199,6 +1207,13 @@ public sealed partial class TriggerScriptSession
             throw new InvalidDataException($"{position}: role hook address {scriptAddress:X4} is outside the event collection.");
         // fight.c 768-880 enters its own invocation with the hook role as both words.
         pending.Push(new WalkState(scriptAddress, TriggerScriptContext.RoleHook, caller, caller, null, null));
+    }
+
+    private static void RejectPrivateExternalInput(TriggerCommand command)
+    {
+        string category = command.Op is "requestReload" or "quitGame" ? "terminal" : "interactive";
+        throw new InvalidDataException($"{command.Position}: unsupported {category} input '{command.Op}' "
+            + $"(0x{command.Source.Opcode:X4}) in a private battle script.");
     }
 
     private static void PushScript(TriggerEventCollection events, Stack<WalkState> pending,
@@ -1343,6 +1358,7 @@ public sealed partial class TriggerScriptSession
                         // text.c:1271-1275: backup RNG still frame before drawing portrait and enter RNG dialog mode.
                         _world?.CutsceneCanvas.Backup();
                         _world?.RequestScreenBackup();
+                        _battleScriptState?.BackupScreen();
                         playingRng = true;
                     }
                     Context = Context with
@@ -1362,6 +1378,7 @@ public sealed partial class TriggerScriptSession
                     {
                         _world?.CutsceneCanvas.Backup();
                         _world?.RequestScreenBackup();
+                        _battleScriptState?.BackupScreen();
                         playingRng = true;
                     }
                     // text.c: the centered boxes carry no portrait; the plain center box is the
@@ -1386,11 +1403,11 @@ public sealed partial class TriggerScriptSession
                     if (command.Scope != 0)
                     {
                         bool anyChanged = false;
-                        foreach (var player in PendingBattle!.Lifecycle.Current.Combat.Players)
+                        foreach (var player in _setupLifecycle!.Current.Combat.Players)
                         {
                             bool changed = command.Op == "changeHp"
-                                ? PendingBattle.Lifecycle.ApplyRoleHookHp(player.PartyIndex, command.Amount)
-                                : PendingBattle.Lifecycle.ApplyRoleHookMp(player.PartyIndex, command.Amount);
+                                ? _setupLifecycle!.ApplyRoleHookHp(player.PartyIndex, command.Amount)
+                                : _setupLifecycle!.ApplyRoleHookMp(player.PartyIndex, command.Amount);
                             if (changed) anyChanged = true;
                         }
                         if (command.Op == "changeHp") ScriptSuccess = anyChanged;
@@ -1401,8 +1418,8 @@ public sealed partial class TriggerScriptSession
                         // hook that started the invocation, so a nested callee routes by its caller.
                         int routedParty = HookPartyIndex(command);
                         bool roleHookChanged = command.Op == "changeHp"
-                            ? PendingBattle!.Lifecycle.ApplyRoleHookHp(routedParty, command.Amount)
-                            : PendingBattle!.Lifecycle.ApplyRoleHookMp(routedParty, command.Amount);
+                            ? _setupLifecycle!.ApplyRoleHookHp(routedParty, command.Amount)
+                            : _setupLifecycle!.ApplyRoleHookMp(routedParty, command.Amount);
                         if (!roleHookChanged) ScriptSuccess = false;
                     }
                     _address = Next(command);
@@ -1412,48 +1429,24 @@ public sealed partial class TriggerScriptSession
                     int targetPartyIndex = command.RoleOperand == 0
                         ? HookPartyIndex(command)
                         : PartyIndexForRole(command.RoleOperand - 1, command);
-                    PendingBattle!.Lifecycle.ApplyRoleHookStatBoost(targetPartyIndex, command.StatField, command.Amount);
+                    _setupLifecycle!.ApplyRoleHookStatBoost(targetPartyIndex, command.StatField, command.Amount);
                     _address = Next(command);
                     break;
                 }
                 case "startBattle" when _battleContent is not null:
                 {
-                    BattleStarting?.Invoke(this, new(command.EnemyTeamId, command.IsBoss, _world?.Battlefield ?? 0,
+                    var configuration = new BattleConfiguration(command.EnemyTeamId, command.IsBoss, _world?.Battlefield ?? 0,
                         Next(command), command.LossAddress, command.FleeAddress, BattleSource.Story,
-                        command.LossAddress is null ? BattleGoal.Win : BattleGoal.ContinueGame));
-                    var battleRoles = BattleRoles!;
-                    var activeParty = _battleContent.IsFullRoster && _world is not null ? _world.PartyRoles : null;
-                    var partyRoleSnapshots = activeParty is null
-                        ? battleRoles.Values.ToArray()
-                        : activeParty.Select(id => battleRoles[id]).ToArray();
-                    bool useCombatScripts = _battleContent.IsFullRoster;
-                    Func<ClassicBattleSession, int, int, int>? enemyScriptRunner = useCombatScripts
-                        ? (combat, addr, slot) => RunNestedBattleScript(addr, slot, combat).NextEntry
-                        : null;
-                    var lifecycle = new ClassicBattleLifecycleSession(partyRoleSnapshots,
-                        _battleContent.SettledPlayers(battleRoles, useCurrentEquipment: EquipmentState is not null, partyRoleIds: activeParty),
-                        _battleContent.Enemies(command.EnemyTeamId), _battleContent.GrowthForParty(activeParty), _battleRandom!,
-                        EquipmentState ?? BattleEquipmentState.Initialize(_battleContent), runEnemyBattleEndScripts: true, isBossBattle: command.IsBoss,
-                        readRoleHookScript: _world is null ? null : ReadRoleHookScript, cashLiveState: CashLiveState,
-                        enableCombatScripts: useCombatScripts, runEnemyScript: enemyScriptRunner);
-                    if (ObjectTable is not null || MagicTable is not null || BattlefieldMagicEffects is not null)
-                        lifecycle.BindMagicContext(ObjectTable, MagicTable, BattlefieldMagicEffects);
-                    if (useCombatScripts && lifecycle.ActiveCombat is { } activeCombat)
-                    {
-                        lifecycle.BindPoisonContext(
-                            PartyPoisons,
-                            runPlayerPoisonScript: (addr, roleId) => RunNestedBattleScript(addr, roleId, activeCombat).NextEntry,
-                            runEnemyPoisonScript: (addr, slot) => RunNestedBattleScript(addr, slot, activeCombat).NextEntry);
-                        lifecycle.BindCommandContext(
-                            InventoryLiveState,
-                            runTriggerScript: (addr, callerId) => RunNestedBattleScript(addr, callerId, activeCombat),
-                            writeObjectScriptSlot: _world is null ? null : (objId, slotIdx, nextAddr) => _world.SetObjectScript(objId, nextAddr, slotIdx),
-                            objectScriptOverrides: _world?.ObjectScripts,
-                            roleLiveState: _roleLiveState);
-                    }
+                        command.LossAddress is null ? BattleGoal.Win : BattleGoal.ContinueGame);
+                    BattleStarting?.Invoke(this, configuration);
+                    var data = new BattleDataRepository(_battleContent, _events, _language, ObjectTable,
+                        EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems);
+                    var setup = CaptureBattleSetup(data.DataVersion, configuration);
+                    var session = BattleSession.Start(setup, data);
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,
-                        Next(command), command.LossAddress, command.FleeAddress, lifecycle);
+                        Next(command), command.LossAddress, command.FleeAddress, setup, data, session);
                     Phase = TriggerScriptPhase.WaitingForBattle;
+                    BattleStarted?.Invoke(PendingBattle);
                     return;
                 }
                 case "removeItem" when InventoryLiveState is not null && EquipmentState is not null && _roleLiveState is not null && PartyPoisons is not null:
@@ -1466,6 +1459,7 @@ public sealed partial class TriggerScriptSession
                     Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
                     ScreenRestoreCount++;
                     _world?.RequestScreenRestore();
+                    _battleScriptState?.RestoreScreen();
                     _address = Next(command);
                     break;
                 case "showDialog":
@@ -1480,9 +1474,10 @@ public sealed partial class TriggerScriptSession
                     CurrentPosition = _events.CommandAt(_address).Position;
                     Phase = TriggerScriptPhase.WaitingForDisplay;
                     return;
-                case "waitUpdate" when _world is not null:
+                case "waitUpdate" when _world is not null || _battleScriptState is not null:
                     // script.c 0x0009: the real scene update advances once per due tick while the
                     // call parks; the world's update owner is the single advancing authority.
+                    _battleScriptState?.RequireBasicUpdateOwner(command.Position);
                     PendingSceneWait = new TriggerSceneWaitRequest(Guid.NewGuid(), command.Position,
                         command.Frames == 0 ? 1 : command.Frames, command.RunTriggers != 0, command.UpdateGestures != 0);
                     _address = Next(command); // resume after the wait when its frames complete
@@ -1535,8 +1530,10 @@ public sealed partial class TriggerScriptSession
                     // if in battle or no onTeleport script, markFailed and jump to operand[0].
                     int onTeleport = _world is not null ? _world.GetSceneOnTeleport(_world.EffectiveSceneId)
                         : _battleScriptState!.GetSceneOnTeleport(_battleScriptState.EffectiveSceneId);
-                    if (PendingBattle is null && onTeleport != 0)
+                    if (PendingBattle is null && _setupLifecycle is null && onTeleport != 0)
                     {
+                        if (_battleScriptState is not null)
+                            ValidateCapabilityClosure(onTeleport, TriggerScriptContext.Event, caller: _lastCaller);
                         _callFrames.Push(new CallFrame(Next(command), Caller));
                         Caller = _lastCaller;
                         ScriptSuccess = true;
@@ -1558,6 +1555,7 @@ public sealed partial class TriggerScriptSession
                         Caller = Caller,
                         World = _world,
                         BattleScriptState = _battleScriptState,
+                        PlayingRng = Context.PlayingRng,
                         CashLiveState = CashLiveState,
                         InventoryLiveState = InventoryLiveState,
                         Random = _battleRandom,
@@ -1708,7 +1706,7 @@ public sealed partial class TriggerScriptSession
 
     private int PartyIndexForRole(int roleId, TriggerCommand command)
     {
-        foreach (var player in PendingBattle!.Lifecycle.Current.Combat.Players)
+        foreach (var player in _setupLifecycle!.Current.Combat.Players)
             if (player.RoleId == roleId) return player.PartyIndex;
         throw new InvalidDataException($"{command.Position}: role hook caller {roleId} is not a battle participant.");
     }
@@ -1750,7 +1748,7 @@ public sealed partial class TriggerScriptSession
             _hookReturnEntry = 0;
             ExitBattleOwnedInvocation();
             if (SetupRoleHookReceipt is not null) SetupRoleHookReceipt();
-            else PendingBattle!.Lifecycle.AcknowledgeRoleHook();
+            else _setupLifecycle!.AcknowledgeRoleHook();
             Caller = _parkedCaller; // the parked outer call keeps its own caller (PAL_RunTriggerScript state)
             Phase = TriggerScriptPhase.WaitingForBattle;
             return;
@@ -1759,7 +1757,7 @@ public sealed partial class TriggerScriptSession
         {
             _battleEndScript = null;
             ExitBattleOwnedInvocation();
-            PendingBattle!.Lifecycle.AcknowledgeBattleEndScript();
+            _setupLifecycle!.AcknowledgeBattleEndScript();
             Caller = _parkedCaller;
             Phase = TriggerScriptPhase.WaitingForBattle;
             return;

@@ -324,6 +324,14 @@ public sealed partial class ClassicBattleSession
         }
     }
 
+    internal void ApplySetupScriptMagics(BattleRoleSnapshot previous, BattleRoleSnapshot next)
+    {
+        if (previous.Magics.SequenceEqual(next.Magics)) return;
+        int party = Array.FindIndex(players, player => player.RoleId == next.RoleId);
+        if (party < 0) return;
+        players[party] = players[party] with { Magics = Array.AsReadOnly(next.Magics.ToArray()) };
+    }
+
     private void ExecuteEnemyAttackEquivItem(int itemObjectId, int targetPartyIndex)
     {
         int scriptAddr = boundObjectTable?.GetScriptSlot(itemObjectId, 0, boundObjectScriptOverrides) ?? 0;

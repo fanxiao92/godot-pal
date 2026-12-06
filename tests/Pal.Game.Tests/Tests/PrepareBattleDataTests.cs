@@ -281,6 +281,11 @@ public class PrepareBattleDataTests
         AssertThat(content.GrowthByRole.Keys.ToArray()).IsEqual(new[] { 1, 4 });
         AssertThat(content.Players[0].NameObjectId == first).IsTrue();
         AssertThat(content.Players[1].NameObjectId == second).IsTrue();
+        AssertThat(content.InitialRoles[4].NameWord == (first ?? 0)
+            && content.InitialRoles[1].NameWord == (second ?? 0))
+            .OverrideFailureMessage("Standard Prepare and Load must retain the declared initial role NameWord.").IsTrue();
+        AssertThat(content.InitialRoles[4].NameWord).IsEqual(first ?? 0);
+        AssertThat(content.InitialRoles[1].NameWord).IsEqual(second ?? 0);
         AssertThat(content.Players.Select(player => player.DyingScript).ToArray()).IsEqual(new[] { dying, dying });
         AssertThat(content.Players.Select(player => player.FriendDeathScript).ToArray()).IsEqual(new[] { friend, friend });
         AssertThat(File.ReadAllBytes(fixture.Source)).IsEqual(before);

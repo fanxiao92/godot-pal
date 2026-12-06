@@ -10,6 +10,7 @@ using Pal.Core.Battle;
 using Pal.Core.Events;
 using Pal.Core.State;
 using Pal.Game.Battle;
+using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using static GdUnit4.Assertions;
 
@@ -22,6 +23,550 @@ namespace Pal.Game.Tests;
 [TestCategory("MultiScene")]
 public class WorldBattleCommandsTests
 {
+    [TestCase]
+    public void Native_world_authoring_preserves_external_resource_paths_without_cache_registration()
+    {
+        var saved = new List<(Resource Resource, string Uri)>();
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands,
+            onSaved: (resource, uri) => saved.Add((resource, uri)));
+        AssertThat(saved.Count).IsGreater(0);
+        foreach (var (resource, uri) in saved)
+        {
+            AssertThat(resource.ResourcePath).IsEqual(uri);
+            AssertThat(ResourceLoader.HasCached(uri)).OverrideFailureMessage(
+                "Native world authoring must preserve external paths without registering ResourceCache entries.").IsFalse();
+        }
+        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.tres";
+        string sceneText = Godot.FileAccess.GetFileAsString(sceneUri);
+        foreach (string relative in new[] { "Maps/Map-1.tres", "Palettes/Palette-0.tres", "Sprites/Sprite-10.tres", "Sprites/Sprite-11.tres" })
+            AssertThat(sceneText).Contains("path=\"" + fixture.RootUri + "/" + relative + "\"");
+        AssertThat(Godot.FileAccess.GetFileAsString(fixture.RootUri + "/Maps/Map-1.tres"))
+            .Contains("path=\"" + fixture.RootUri + "/Tiles/Tiles-1.tres\"");
+        var scene = ResourceLoader.Load<PalSceneData>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        AssertThat((scene.SceneId, scene.MapId, scene.WEventObjectIndex, scene.NextEventObjectIndex)).IsEqual((1, 1, 0, 2));
+        AssertThat((scene.Map.MapId, scene.Map.Width, scene.Map.Height, scene.Map.RawCells.Length)).IsEqual((1, 64, 128, 16384));
+        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.tres");
+        AssertThat(scene.Map.Tiles.Frames.Count).IsEqual(2);
+        AssertThat(scene.Sprites.Select(sprite => sprite.SpriteId).ToArray()).ContainsExactly(10, 11);
+        AssertThat((scene.Sprites[0].Frames[0].Width, scene.Sprites[0].Frames[0].Height)).IsEqual((16, 24));
+        AssertThat((scene.Palette.Rgb[1], scene.Palette.Rgb[2])).IsEqual(((byte)40, (byte)80));
+        AssertThat(saved.All(item => !ResourceLoader.HasCached(item.Uri))).IsTrue();
+    }
+
+    [TestCase(0)]
+    [TestCase(37)]
+    [TestCase(65535)]
+    public void Native_world_baseline_metadata_survives_load_and_new_game(int word)
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, authorRole: role =>
+        {
+            role.Avatar = 11; role.BattleSprite = 12; role.SpriteNum = 13; role.NameWord = word;
+            role.AttackAll = word; role.PoisonResistance = 17; role.ElementalResistance = [1, 2, 3, 4, 5];
+            role.WalkFrames = 3; role.CooperativeMagic = word;
+        });
+        var native = NativeWorldManifest.Load(fixture.ManifestUri);
+        var owner = DynamicEventWorld.CreateNewGame(native.Campaign).RoleLiveState;
+        void Check(BattleRoleSnapshot role)
+        {
+            AssertThat(new[] { role.Avatar, role.BattleSprite, role.SpriteNum, role.NameWord, role.AttackAll,
+                role.PoisonResistance, role.WalkFrames, role.CooperativeMagic }).OverrideFailureMessage(
+                "World baseline role metadata must survive native load and New Game ownership.")
+                .ContainsExactly(11, 12, 13, word, word, 17, 3, word);
+            AssertThat(role.ElementalResistance.ToArray()).ContainsExactly(1, 2, 3, 4, 5);
+            AssertThat(((IList<int>)role.ElementalResistance).IsReadOnly).IsTrue();
+        }
+        Check(native.Campaign.InitialRoles[0]);
+        Check(owner.Roles[0]);
+        native.Manifest.NewGameBaseline.Roles[0].ElementalResistance[0] = 99;
+        native.Manifest.NewGameBaseline.Roles[0].CooperativeMagic = 99;
+        Check(native.Campaign.InitialRoles[0]);
+        Check(owner.Roles[0]);
+    }
+
+    [TestCase]
+    public void Native_world_baseline_default_empty_elements_keep_five_zero_resistances()
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands);
+        var native = NativeWorldManifest.Load(fixture.ManifestUri);
+        AssertThat(native.Manifest.NewGameBaseline.Roles[0].ElementalResistance.Length).IsEqual(0);
+        AssertThat(native.Campaign.InitialRoles[0].ElementalResistance.ToArray()).ContainsExactly(0, 0, 0, 0, 0);
+    }
+
+    [TestCase("Avatar")]
+    [TestCase("BattleSprite")]
+    [TestCase("SpriteNum")]
+    [TestCase("NameWord")]
+    [TestCase("AttackAll")]
+    [TestCase("PoisonResistance")]
+    [TestCase("WalkFrames")]
+    [TestCase("CooperativeMagic")]
+    public void Native_world_baseline_rejects_invalid_metadata_word(string field)
+    {
+        foreach (int word in new[] { -1, 65536 })
+        {
+            using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, authorRole: role =>
+            {
+                switch (field)
+                {
+                    case "Avatar": role.Avatar = word; break;
+                    case "BattleSprite": role.BattleSprite = word; break;
+                    case "SpriteNum": role.SpriteNum = word; break;
+                    case "NameWord": role.NameWord = word; break;
+                    case "AttackAll": role.AttackAll = word; break;
+                    case "PoisonResistance": role.PoisonResistance = word; break;
+                    case "WalkFrames": role.WalkFrames = word; break;
+                    case "CooperativeMagic": role.CooperativeMagic = word; break;
+                    default: throw new ArgumentOutOfRangeException(nameof(field));
+                }
+            });
+            bool rejected = false;
+            try { _ = NativeWorldManifest.Load(fixture.ManifestUri); }
+            catch (InvalidDataException error)
+            {
+                AssertThat(error.Message).IsEqual($"World baseline Role.{field} must be a WORD.");
+                rejected = true;
+            }
+            AssertThat(rejected).OverrideFailureMessage("World baseline WORD metadata must reject an out-of-domain author value.").IsTrue();
+        }
+    }
+
+    [TestCase(4)]
+    [TestCase(6)]
+    public void Native_world_baseline_rejects_invalid_element_shape(int length)
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands,
+            authorRole: role => role.ElementalResistance = Enumerable.Repeat(1, length).ToArray());
+        bool rejected = false;
+        try { _ = NativeWorldManifest.Load(fixture.ManifestUri); }
+        catch (InvalidDataException error)
+        {
+            AssertThat(error.Message).IsEqual("World baseline Role.ElementalResistance requires zero or five WORDs.");
+            rejected = true;
+        }
+        AssertThat(rejected).OverrideFailureMessage("World baseline elemental metadata must reject malformed nonempty shape.").IsTrue();
+    }
+
+    [TestCase(-1)]
+    [TestCase(65536)]
+    public void Native_world_baseline_rejects_invalid_element_word(int word)
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands,
+            authorRole: role => role.ElementalResistance = [0, 0, word, 0, 0]);
+        bool rejected = false;
+        try { _ = NativeWorldManifest.Load(fixture.ManifestUri); }
+        catch (InvalidDataException error)
+        {
+            AssertThat(error.Message).IsEqual("World baseline Role.ElementalResistance must contain WORDs.");
+            rejected = true;
+        }
+        AssertThat(rejected).OverrideFailureMessage("World baseline elemental metadata must reject an out-of-domain WORD.").IsTrue();
+    }
+
+    [TestCase(0, Timeout = 60000)]
+    [TestCase(201, Timeout = 60000)]
+    public async Task World_baseline_cooperative_magic_is_the_accepted_current_owner(int cooperativeMagic)
+    {
+        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true,
+            authorRole: role => role.CooperativeMagic = cooperativeMagic);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+        AssertThat(host.Main.Dynamic.World.RoleLiveState!.Roles[0].CooperativeMagic).OverrideFailureMessage(
+            "World baseline cooperative metadata must reach the current owner before battle capture.").IsEqual(cooperativeMagic);
+        AssertThat(request.Setup.State.Roles.Single(role => role.RoleId == 0).CooperativeMagic).IsEqual(cooperativeMagic);
+        AssertThat(request.Session.Current.Players[0].CooperativeMagic).IsEqual(cooperativeMagic);
+        AssertThat(request.Session.QueryCommands(0).Options.Any(option => option.Command.Kind == BattleCommandKind.CooperativeMagic))
+            .IsEqual(cooperativeMagic != 0);
+        host.AssertHealthy();
+    }
+
+    [TestCase("palette", Timeout = 60000)]
+    [TestCase("opening-palette", Timeout = 60000)]
+    [TestCase("red", Timeout = 60000)]
+    [TestCase("red-outer", Timeout = 60000)]
+    public async Task Private_battle_palette_and_red_fade_finish_before_the_owned_world_publication(string effect)
+    {
+        var commands = JsonNode.Parse("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"useNightPalette","next":"L0006","source":{"index":5,"opcode":84,"operands":[0,0,0]}},
+              {"label":"L0006","op":"waitForAnyKey","next":"L0007","source":{"index":6,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """)!.AsArray();
+        if (effect == "opening-palette")
+        {
+            commands[1] = JsonNode.Parse("""{"label":"L0001","op":"useNightPalette","next":"L0002","source":{"index":1,"opcode":84,"operands":[0,0,0]}}""");
+            commands[2] = JsonNode.Parse("""{"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}}""");
+            commands[5] = JsonNode.Parse("""{"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}}""");
+            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
+        }
+        bool redEffect = effect.StartsWith("red", StringComparison.Ordinal);
+        if (redEffect)
+        {
+            commands[5] = JsonNode.Parse("""{"label":"L0005","op":"fadeToRed","next":"L0006","source":{"index":5,"opcode":79,"operands":[0,0,0]}}""");
+            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
+        }
+        if (effect == "red-outer")
+        {
+            commands[2] = JsonNode.Parse("""{"label":"L0002","op":"fadeToRed","next":"L0003","source":{"index":2,"opcode":79,"operands":[0,0,0]}}""");
+            commands[3] = JsonNode.Parse("""{"label":"L0003","op":"delay","delayUnits":2,"next":"L0004","source":{"index":3,"opcode":133,"operands":[2,0,0]}}""");
+        }
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5, distinctNightPalette: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        int previousMaxFps = Engine.MaxFps;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            var compositor = host.Main.WorldBattleView!.Compositor!;
+            if (effect == "opening-palette")
+            {
+                AssertThat(request.Setup.State.Script.Palette.NightPalette).IsTrue();
+                AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
+                    .OverrideFailureMessage("The accepted opening palette must be presented by the battle compositor.").IsTrue();
+            }
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            ScreenTransitionSession? red = null;
+            if (redEffect)
+            {
+                int entered = host.Updates;
+                await host.Wait(() => host.Updates >= entered + 4);
+                AssertThat(host.Main.WorldBattleActive && host.Main.ActiveWorldTransition is { Spec.Kind: ScreenTransitionKind.FadeToRed }
+                    && host.Main.Dynamic.World.LastFadeToRedSpec is null)
+                    .OverrideFailureMessage("The private red-fade driver must finish before the owned world publication.").IsTrue();
+                red = host.Main.ActiveWorldTransition!;
+                AssertThat(red.IsCompleted).IsFalse();
+                AssertThat((red.Spec.StepCount, red.Spec.StepIntervalMs)).IsEqual((32, 75));
+                await host.Wait(() => !host.Main.WorldBattleActive);
+                AssertThat(red.IsCompleted).IsTrue();
+                AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(125, 0, 0));
+                AssertThat(compositor.Palette.CopyActivePalette()[79]).IsEqual(new PaletteRgb(237, 40, 80));
+            }
+            else
+            {
+                await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
+                    && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
+                AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
+                    .OverrideFailureMessage("The private palette intent must be presented before the owned ACK.").IsTrue();
+                AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(effect == "opening-palette");
+                host.Tap(Key.H);
+                await host.Wait(() => !host.Main.WorldBattleActive);
+            }
+            int returned = host.Updates;
+            await host.Wait(() => host.Updates >= returned + 4);
+            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0) : new PaletteRgb(7, 8, 9));
+            if (effect == "red-outer")
+            {
+                var outerRed = host.Main.ActiveWorldTransition!;
+                AssertThat(ReferenceEquals(red, outerRed)).IsFalse();
+                AssertThat(outerRed.Spec.Kind).IsEqual(ScreenTransitionKind.FadeToRed);
+                AssertThat(outerRed.IsCompleted).IsFalse();
+                await host.Wait(() => outerRed.IsCompleted);
+                AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(95, 0, 0));
+            }
+            else if (red is not null) AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            offline.SelectAutoBattle();
+            for (int step = 0; step < 100 && offline.Result is null; step++)
+            {
+                if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
+                else AssertThat(offline.Advance()).IsTrue();
+            }
+            AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            host.AssertHealthy();
+        }
+        finally { Engine.MaxFps = previousMaxFps; }
+    }
+
+    [TestCase(false, Timeout = 60000)]
+    [TestCase(true, Timeout = 60000)]
+    public async Task Private_battle_rng_dialogue_restores_its_frame_and_hands_canvas_back_before_outer_redraw(bool fadeBeforeRng)
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"redraw","delayUnits":1,"updateGestures":0,"next":"L0003","source":{"index":2,"opcode":5,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"setPlayingRng","rngId":1,"next":"L0006","source":{"index":5,"opcode":54,"operands":[1,0,0]}},
+              {"label":"L0006","op":"playRng","startFrame":0,"endFrame":1,"speed":16,"next":"L0007","source":{"index":6,"opcode":55,"operands":[0,1,16]}},
+              {"label":"L0007","op":"setDialog","box":"lower","portraitId":0,"color":42,"rngWord":1,"next":"L0008","source":{"index":7,"opcode":61,"operands":[0,42,1]}},
+              {"label":"L0008","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0009","source":{"index":8,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0009","op":"waitForAnyKey","next":"L000A","source":{"index":9,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture();
+        string selectedCommands = commands;
+        if (fadeBeforeRng)
+        {
+            var input = JsonNode.Parse(commands)!.AsArray();
+            input[1] = JsonNode.Parse("""{"label":"L0001","op":"fadeOut","delay":0,"next":"L0002","source":{"index":1,"opcode":80,"operands":[0,0,0]}}""");
+            input[2] = JsonNode.Parse("""{"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}}""");
+            input[3] = JsonNode.Parse("""{"label":"L0003","op":"redraw","delayUnits":1,"updateGestures":0,"next":"L0004","source":{"index":3,"opcode":5,"operands":[1,0,0]}}""");
+            selectedCommands = input.ToJsonString();
+        }
+        using var fixture = new SyntheticBattleCommandsFixture(1, selectedCommands, battleEndScript: 5, rngDialogue: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
+            "--dialogue-directory", fixture.RootUri + "/Dialogue", "--cutscene-manifest", cutscenes.ManifestUri,
+            "--battle-seed", "1"));
+        int previousMaxFps = Engine.MaxFps;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            var canvas = host.Main.Dynamic!.World.CutsceneCanvas;
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var request = host.Main.Dynamic.Trigger!.PendingBattle!;
+            var compositor = host.Main.WorldBattleView!.Compositor!;
+            int backups = compositor.BackupCount, screenRestores = compositor.RestoreCount;
+            AssertThat(request.Setup.State.Script.Palette.NeedToFadeIn).IsEqual(fadeBeforeRng);
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "display"
+                && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+            AssertThat(canvas.Revision == 0 && !canvas.HasBackup && host.Main.WorldCutscenePlayer!.RngFramesPresented == 0)
+                .OverrideFailureMessage("Private RNG playback and dialogue backup must not mutate or use the exploration canvas owner before the owned ACK.").IsTrue();
+            AssertThat(request.Session.State.Script.DialogueContext.PlayingRng).IsTrue();
+            AssertThat(host.Main.Dynamic.Trigger.Context.PlayingRng).IsFalse();
+            AssertThat(request.Session.State.Script.Palette.NeedToFadeIn).IsFalse();
+            AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsEqual(fadeBeforeRng);
+            AssertThat(compositor.BackupCount).IsEqual(backups + 1);
+            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(126, 40, 80));
+            var privatePlayer = host.Main.ActiveBattleCutscenePlayer!;
+            AssertThat(privatePlayer.RngFramesPresented).IsEqual(2);
+            AssertThat(privatePlayer.IsOverlayVisible).IsTrue();
+            AssertThat(new[] { privatePlayer.CanvasRg8Buffer![0], privatePlayer.CanvasRg8Buffer[2],
+                privatePlayer.CanvasRg8Buffer[4], privatePlayer.CanvasRg8Buffer[6] }).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
+            int restores = host.Main.WorldDialogueBackgroundRestoreCount;
+            var explorationPlan = host.Main.WorldRenderPlan;
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldDialogueBackgroundRestoreCount > restores);
+            AssertThat(canvas.Revision).IsEqual(0);
+            AssertThat(ReferenceEquals(explorationPlan, host.Main.WorldRenderPlan)).IsTrue();
+            AssertThat(ReferenceEquals(privatePlayer, host.Main.ActiveBattleCutscenePlayer)).IsTrue();
+            AssertThat(privatePlayer.IsOverlayVisible).IsTrue();
+            AssertThat(new[] { privatePlayer.CanvasRg8Buffer![0], privatePlayer.CanvasRg8Buffer[2],
+                privatePlayer.CanvasRg8Buffer[4], privatePlayer.CanvasRg8Buffer[6] }).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
+            await host.Wait(() => host.Main.Display!.Current!.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+            host.Tap(Key.Enter);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
+            host.Tap(Key.H);
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            int returned = host.Updates;
+            await host.Wait(() => host.Updates >= returned + 2);
+            AssertThat(ReferenceEquals(canvas, host.Main.Dynamic.World.CutsceneCanvas)).IsTrue();
+            AssertThat(canvas.HasBackup).IsTrue();
+            AssertThat(canvas.Revision).IsEqual(3); // two native frames, then the synchronous outer redraw restores the handed-back backup
+            AssertThat(compositor.BackupCount).IsEqual(backups + 1);
+            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + 1);
+            AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsFalse();
+            AssertThat(canvas.Pixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
+            AssertThat(canvas.BackupPixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            offline.SelectAutoBattle();
+            for (int step = 0; step < 100 && offline.Result is null; step++)
+            {
+                if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
+                else AssertThat(offline.Advance()).IsTrue();
+            }
+            AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            host.AssertHealthy();
+        }
+        finally { Engine.MaxFps = previousMaxFps; }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Private_battle_buffers_wave_and_shake_are_presented_before_owned_outer_restore()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"restoreScreen","next":"L0003","source":{"index":2,"opcode":142,"operands":[0,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"backupScreen","next":"L0006","source":{"index":5,"opcode":166,"operands":[0,0,0]}},
+              {"label":"L0006","op":"shakeScreen","times":3,"level":0,"next":"L0007","source":{"index":6,"opcode":53,"operands":[3,0,0]}},
+              {"label":"L0007","op":"waveScreen","level":5,"progression":1,"next":"L0008","source":{"index":7,"opcode":113,"operands":[5,1,0]}},
+              {"label":"L0008","op":"delay","delayUnits":2,"next":"L0009","source":{"index":8,"opcode":133,"operands":[2,0,0]}},
+              {"label":"L0009","op":"restoreScreen","next":"L000A","source":{"index":9,"opcode":142,"operands":[0,0,0]}},
+              {"label":"L000A","op":"waitForAnyKey","next":"L000B","source":{"index":10,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L000B","op":"end","mode":"keep","next":null,"source":{"index":11,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        int previousMaxFps = Engine.MaxFps;
+        bool sawShake = false, sawWave = false;
+        void Sample()
+        {
+            var compositor = host.Main.WorldBattleView?.Compositor;
+            sawShake |= compositor?.ShakeOffsetY is < 0 or > 0;
+            sawWave |= compositor?.WaveLevel > 0;
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            var compositor = host.Main.WorldBattleView!.Compositor!;
+            int backups = compositor.BackupCount, restores = compositor.RestoreCount;
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
+                && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
+            AssertThat(compositor.BackupCount == backups + 1 && compositor.RestoreCount == restores + 1
+                && sawShake && sawWave).OverrideFailureMessage(
+                "Private buffer, wave and shake intents must reach the active battle compositor before the owned ACK.").IsTrue();
+            AssertThat(compositor.IsShowingBackup).IsTrue();
+            AssertThat(host.Main.Dynamic.World.ScreenBackupRevision).IsEqual(0);
+            AssertThat(host.Main.Dynamic.World.ScreenRestoreRevision).IsEqual(0);
+            AssertThat(host.Main.Dynamic.World.ScreenWave).IsEqual(0);
+            host.Tap(Key.H);
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            int returnedUpdate = host.Updates;
+            await host.Wait(() => host.Updates >= returnedUpdate + 2);
+            AssertThat(compositor.BackupCount).IsEqual(backups + 1);
+            AssertThat(compositor.RestoreCount).IsEqual(restores + 2); // one private restore, then the real outer restore
+            AssertThat(host.Main.Dynamic.World.ScreenBackupRevision).IsEqual(1);
+            AssertThat(host.Main.Dynamic.World.ScreenRestoreRevision).IsEqual(2);
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            offline.SelectAutoBattle();
+            for (int step = 0; step < 100 && offline.Result is null; step++)
+            {
+                if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
+                else AssertThat(offline.Advance()).IsTrue();
+            }
+            AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            host.AssertHealthy();
+        }
+        finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
+    }
+
+    [TestCase(Key.H, Timeout = 60000)]
+    [TestCase(Key.Up, Timeout = 60000)]
+    public async Task Private_battle_any_key_and_screen_receipts_follow_real_updates_without_early_world_commit(Key anyKey)
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0006","op":"fadeOut","delay":0,"next":"L0007","source":{"index":6,"opcode":80,"operands":[0,0,0]}},
+              {"label":"L0007","op":"fadeIn","delay":0,"next":"L0008","source":{"index":7,"opcode":81,"operands":[0,0,0]}},
+              {"label":"L0008","op":"stopMusic","fadeUnits":0,"next":"L0009","source":{"index":8,"opcode":119,"operands":[0,0,0]}},
+              {"label":"L0009","op":"playCdMusic","track":-1,"musicId":7,"next":"L000A","source":{"index":9,"opcode":163,"operands":[65535,7,0]}},
+              {"label":"L000A","op":"setState","eventObjectId":2,"state":9,"next":"L000B","source":{"index":10,"opcode":73,"operands":[2,9,0]}},
+              {"label":"L000B","op":"end","mode":"keep","next":null,"source":{"index":11,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        bool sawFade = false, sawCompletedFade = false, sawPrivateFade = false;
+        ScreenTransitionSession? firstFade = null;
+        int previousMaxFps = Engine.MaxFps;
+        bool prematureFadeReceipt = false;
+        void Sample()
+        {
+            if (host.Main.ActiveWorldTransition is { Spec.Kind: ScreenTransitionKind.FadeOut } driver)
+            {
+                firstFade ??= driver;
+                sawFade = true;
+                sawPrivateFade |= host.Main.WorldBattle?.PendingPause?.Kind == "fadeOut"
+                    && !host.Main.Dynamic!.World.NeedToFadeIn && host.Main.WorldBattle.Result is null;
+            }
+            sawCompletedFade |= firstFade?.IsCompleted == true;
+            if (firstFade is { IsCompleted: false } && host.Main.WorldBattle?.PendingPause?.Kind != "fadeOut")
+                prematureFadeReceipt = true;
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            Engine.MaxFps = 60;
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var session = host.Main.WorldBattle!;
+            var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
+                && session.PendingPause?.Kind == "waitForAnyKey");
+            int waiting = session.PendingPause!.Sequence;
+            int before = host.Updates;
+            await host.Wait(() => host.Updates >= before + 3);
+            AssertThat(session.PendingPause!.Sequence).IsEqual(waiting);
+            var leaderBefore = host.Main.Dynamic.World.Leader;
+            host.Tap(anyKey);
+            before = host.Updates;
+            await host.Wait(() => host.Updates >= before + 4);
+            AssertThat(session.PendingPause?.Sequence != waiting).OverrideFailureMessage(
+                "A real key must receipt the private any-key pause at UpdateCompleted.").IsTrue();
+            AssertThat(sawFade).OverrideFailureMessage("The private transition must expose the existing real screen driver.").IsTrue();
+            AssertThat(sawPrivateFade).IsTrue();
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            AssertThat(sawCompletedFade).IsTrue();
+            AssertThat(prematureFadeReceipt).IsFalse();
+            AssertThat(session.Result is not null).IsTrue();
+            AssertThat(host.Main.Dynamic!.World.AllObjects.Single(row => row.Id == 2).State).IsEqual(9);
+            AssertThat(host.Main.Dynamic.World.Audio.PersistedMusic).IsEqual(new TriggerMusicState(7, 0));
+            AssertThat(host.Main.Dynamic.World.LastStopMusicRequest!.FadeSeconds).IsEqual(2);
+            AssertThat(host.Main.Dynamic.World.LastCdMusicRequest!.Track).IsEqual(-1);
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            offline.SelectAutoBattle();
+            for (int action = 0; action < 100 && offline.Result is null; action++)
+            {
+                if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
+                else AssertThat(offline.Advance()).IsTrue();
+            }
+            AssertThat(offline.Result is not null).IsTrue();
+            AssertThat(offline.Result!.EventHash).IsEqual(session.Result!.EventHash);
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(session.Result));
+            before = host.Updates;
+            await host.Wait(() => host.Updates >= before + 3);
+            AssertThat(host.Main.Dynamic.World.Leader.X).IsEqual(leaderBefore.X);
+            AssertThat(host.Main.Dynamic.World.Leader.Y).IsEqual(leaderBefore.Y);
+            host.AssertHealthy();
+        }
+        finally
+        {
+            host.Main.UpdateCompleted -= Sample;
+            Engine.MaxFps = previousMaxFps;
+        }
+    }
+
 #if DEBUG
     [TestCase(Timeout = 20000)]
     public void Battle_export_configuration_rejects_unsafe_path_components_before_any_file_output()
@@ -45,6 +590,16 @@ public class WorldBattleCommandsTests
         var valid = GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
             "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", ".artifacts/422-424/safe_export.1");
         AssertThat(valid.BattleExportDirectory).IsEqual(".artifacts/422-424/safe_export.1");
+        foreach (string[] selection in new[]
+        {
+            new[] { "--story-profile", "res://Tests/Story.tres", "--battle-visual-profile", "res://Tests/Visual.tres" },
+            new[] { "--m4-first-battle-profile", "res://Tests/First.tres" },
+        })
+        {
+            var diagnostic = GameSceneConfiguration.FromArguments(selection.Concat(new[]
+                { "--battle-export-directory", ".artifacts/427/accepted-export" }).ToArray());
+            AssertThat(diagnostic.BattleExportDirectory).IsEqual(".artifacts/427/accepted-export");
+        }
     }
 
     [TestCase(Timeout = 60000)]
@@ -71,12 +626,20 @@ public class WorldBattleCommandsTests
         bool sampled = false;
         BattleSetupExportReceipt? receipt = null;
         BattleSetup? captured = null;
+        TriggerBattleRequest? acceptedRequest = null;
+        Exception? exportError = null;
         void SampleOpening()
         {
             if (sampled || !host.Main.WorldBattleActive) return;
             sampled = true;
             receipt = host.Main.LastBattleSetupExport;
             captured = host.Main.LastBattleSetup;
+            try
+            {
+                acceptedRequest = host.Main.Dynamic!.Trigger!.PendingBattle!;
+                _ = AcceptedBattleExportAssertions.Read(host.Main, acceptedRequest, artifacts);
+            }
+            catch (Exception error) { exportError = error; }
         }
         int previousMaxFps = Engine.MaxFps;
         host.Main.UpdateCompleted += SampleOpening;
@@ -88,6 +651,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             host.Tap(Key.Enter);
             await host.Wait(() => sampled);
+            if (exportError is not null) throw exportError;
             AssertThat(receipt is not null && captured is not null).OverrideFailureMessage(
                 "The first battle update must expose its complete setup and separate fixed-data export.").IsTrue();
             string repository = FindRepositoryForExportTest();
@@ -107,7 +671,7 @@ public class WorldBattleCommandsTests
             AssertThat(Path.IsPathRooted(receipt.SetupPath)).IsFalse();
             AssertThat(receipt.SetupPath.StartsWith(artifacts + "/", StringComparison.Ordinal)).IsTrue();
             var offline = BattleSession.FromJson(setupJson, fixedJson);
-            AssertThat(offline.Current.Players[0].Hp).IsEqual(host.Main.WorldBattle!.Current.Combat.Players[0].Hp);
+            AssertThat(offline.Current.Players[0].Hp).IsEqual(host.Main.WorldBattle!.Current.Players[0].Hp);
             AssertThat(offline.Current.Players[0].Mp).IsEqual(50);
             AssertThat(offline.Current.Enemies[0].Hp).IsEqual(250);
             offline.SelectAutoBattle();
@@ -125,6 +689,10 @@ public class WorldBattleCommandsTests
             await host.Wait(() => !host.Main.WorldBattleActive);
             AssertThat(host.Updates - automaticUpdates).IsLessEqual(240);
             AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(offline.Result.Outcome);
+            AssertThat(acceptedRequest!.Session.Result is not null).IsTrue();
+            AssertThat(offline.Result.EventHash).IsEqual(acceptedRequest.Session.Result!.EventHash);
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result))
+                .IsEqual(System.Text.Json.JsonSerializer.Serialize(acceptedRequest.Session.Result));
             AssertThat(offline.Result.State.Script.AutoBattle).IsEqual(host.Main.Dynamic!.World.AutoBattle);
             foreach (var role in offline.Result.State.Roles)
             {
@@ -189,9 +757,11 @@ public class WorldBattleCommandsTests
             // Trigger battle (gives 2x item 101 then enters battle against 250-HP enemy)
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var trigger = host.Main.Dynamic!.Trigger!;
+            var request = trigger.PendingBattle!;
 
-            int mpBeforeMagic = host.Main.WorldBattle!.Current.Combat.Players[0].Mp;
-            int enemyHpBeforeMagic = host.Main.WorldBattle.Current.Combat.Enemies[0].Hp;
+            int mpBeforeMagic = host.Main.WorldBattle!.Current.Players[0].Mp;
+            int enemyHpBeforeMagic = host.Main.WorldBattle.Current.Enemies[0].Hp;
             AssertThat(mpBeforeMagic).IsEqual(50);
             AssertThat(enemyHpBeforeMagic).IsEqual(250);
 
@@ -204,13 +774,13 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Combat.Round >= 1, maxFrames: 600);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Round >= 1, maxFrames: 600);
 
-            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Mp).IsEqual(35);
-            AssertThat(host.Main.WorldBattle.Current.Combat.Enemies[0].Hp).IsLess(enemyHpBeforeMagic);
+            AssertThat(host.Main.WorldBattle.Current.Players[0].Mp).IsEqual(35);
+            AssertThat(host.Main.WorldBattle.Current.Enemies[0].Hp).IsLess(enemyHpBeforeMagic);
 
             // 2. Player Item command: I -> ItemMenu -> Enter (select herb 101) -> AllyTargetMenu -> Enter
-            int hpBeforeItem = host.Main.WorldBattle.Current.Combat.Players[0].Hp;
+            int hpBeforeItem = host.Main.WorldBattle.Current.Players[0].Hp;
             int itemCountBefore = host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101);
             AssertThat(itemCountBefore).IsEqual(2);
 
@@ -221,11 +791,13 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AllyTargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Combat.Round >= 2, maxFrames: 600);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle.Current.Round >= 2, maxFrames: 600);
 
-            AssertThat(host.Main.Dynamic.Trigger.InventoryLiveState.GetAmount(101)).IsEqual(1);
+            AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(1);
+            AssertThat(request.Session.Result is null).IsTrue();
+            AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(2);
             // Healing script (+30) kept HP healthy even after enemy's turn
-            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Hp).IsGreaterEqual(hpBeforeItem);
+            AssertThat(host.Main.WorldBattle.Current.Players[0].Hp).IsGreaterEqual(hpBeforeItem);
 
             // 3. Player Auto-Battle command: A -> auto-attacks until enemy is defeated -> Settlement -> Won!
             host.Tap(Key.A);
@@ -241,6 +813,10 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 2).State == 5);
             AssertThat(host.Main.WorldBattlesCompleted).IsEqual(1);
             AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(request.Session.OwnsResult(request.Session.Result)).IsTrue();
+            AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(1);
+            AssertThat(trigger.AcknowledgeBattle(request.Id, request.Session.Result)).IsFalse();
+            AssertThat(trigger.InventoryLiveState.GetAmount(101)).IsEqual(1);
         }
         finally
         {
@@ -363,6 +939,10 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var trigger = host.Main.Dynamic!.Trigger!;
+            var request = trigger.PendingBattle!;
+            AssertThat(host.Main.Dynamic.World.RoleLiveState!.Roles[0].CooperativeMagic).OverrideFailureMessage(
+                "World baseline cooperative metadata must reach the current owner before the original C route.").IsEqual(201);
             host.Tap(Key.M);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
             AssertThat(host.Main.WorldBattleMagicChoices.SequenceEqual(new[] { 201 })).OverrideFailureMessage(
@@ -384,16 +964,18 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 1, maxFrames: 600);
-            AssertThat(host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101)).IsEqual(1);
-            AssertThat(host.Main.WorldBattle!.Current.Combat.Players[0].Mp).IsEqual(50);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 1, maxFrames: 600);
+            AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(1);
+            AssertThat(request.Session.Result is null).IsTrue();
+            AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(2);
+            AssertThat(host.Main.WorldBattle!.Current.Players[0].Mp).IsEqual(50);
             host.Tap(Key.C);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 2, maxFrames: 600);
-            AssertThat(host.Main.WorldBattle!.Current.Combat.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
-            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Mp).IsEqual(50);
-            AssertThat(host.Main.WorldBattle.Current.Combat.Players[0].Hp).IsLessEqual(85);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 2, maxFrames: 600);
+            AssertThat(host.Main.WorldBattle!.Current.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
+            AssertThat(host.Main.WorldBattle.Current.Players[0].Mp).IsEqual(50);
+            AssertThat(host.Main.WorldBattle.Current.Players[0].Hp).IsLessEqual(85);
             host.AssertHealthy();
         }
         finally { Engine.MaxFps = maxFps; CleanupNamespace(saves); }
@@ -414,6 +996,8 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var trigger = host.Main.Dynamic!.Trigger!;
+            var request = trigger.PendingBattle!;
             int before = host.Updates;
             host.Tap(Key.I);
             await host.Wait(() => host.Updates > before);
@@ -423,9 +1007,11 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round == 1, maxFrames: 600);
-            AssertThat(host.Main.Dynamic!.Trigger!.InventoryLiveState!.GetAmount(101)).IsEqual(1);
-            AssertThat(host.Main.WorldBattle!.Current.Combat.Players[0].Mp).IsEqual(50);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 1, maxFrames: 600);
+            AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(1);
+            AssertThat(request.Session.Result is null).IsTrue();
+            AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(2);
+            AssertThat(host.Main.WorldBattle!.Current.Players[0].Mp).IsEqual(50);
             host.AssertHealthy();
         }
         finally { Engine.MaxFps = maxFps; CleanupNamespace(saves); }
@@ -443,6 +1029,7 @@ public class WorldBattleCommandsTests
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldBattleCmds-" + Guid.NewGuid().ToString("N");
         public string ManifestUri => RootUri + "/WorldManifest.tres";
         public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        private readonly Action<Resource, string>? onSaved;
 
         public SyntheticBattleCommandsFixture(
             int obj1Trigger,
@@ -450,13 +1037,34 @@ public class WorldBattleCommandsTests
             int[]? partyRoleIds = null,
             int[]? enemyTeamIds = null,
             bool catalogRoutes = false,
-            bool throwOnly = false)
+            bool throwOnly = false,
+            int battleEndScript = 0,
+            bool rngDialogue = false,
+            bool distinctNightPalette = false,
+            Action<PalWorldRoleBaseline>? authorRole = null,
+            Action<Resource, string>? onSaved = null)
         {
+            this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+            if (rngDialogue)
+            {
+                var font = new PalDialogueFont { SourceIdentity = FakeSha };
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+                Save(font, "Dialogue/Font.tres");
+                var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
+                language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
+                    Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
+                Save(language, "Dialogue/Language.zh-Hans.tres");
+                for (int i = 0; i < 3; i++)
+                    Save(new PalDialogueIndexedImage { Width = 8, Height = 8, PaletteIndices = new byte[64],
+                        Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Prompt-{i:00}.tres");
+            }
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
             var palDay = Save(new PalPalette { PaletteId = 0, Lighting = "day", SelectedLighting = "day", Rgb = dayRgb }, "Palettes/Palette-0.tres");
-            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = dayRgb }, "Palettes/Palette-0-night.tres");
+            byte[] nightRgb = distinctNightPalette
+                ? Enumerable.Range(0, 256).SelectMany(_ => new byte[] { 7, 8, 9 }).ToArray() : dayRgb;
+            Save(new PalPalette { PaletteId = 0, Lighting = "night", SelectedLighting = "night", Rgb = nightRgb }, "Palettes/Palette-0-night.tres");
 
             var map1 = SaveMap(1);
             int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -519,6 +1127,8 @@ public class WorldBattleCommandsTests
                 });
             }
 
+            authorRole?.Invoke(baseline.Roles[0]);
+
             var manifest = new PalWorldManifest
             {
                 FormatVersion = 1, BundleSha256 = FakeSha, ScenesSelection = "1",
@@ -567,6 +1177,8 @@ public class WorldBattleCommandsTests
                 ElementalResistance = new int[5],
             });
             campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = enemyTeamIds ?? [1] });
+            if (battleEndScript != 0)
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, 0, battleEndScript, 0, 0, 0] });
             campaign.Magics.Add(new PalCampaignMagic
             {
                 MagicId = 10, BaseDamage = 60, Elemental = 0, CostMp = 15,
@@ -631,7 +1243,8 @@ public class WorldBattleCommandsTests
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             var err = ResourceSaver.Save(resource, uri);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
-            resource.TakeOverPath(uri);
+            resource.SetPathCache(uri);
+            onSaved?.Invoke(resource, uri);
             return resource;
         }
 

@@ -13,24 +13,48 @@ public sealed record BattleSetupExportReceipt(string SetupPath, string FixedData
 public partial class Main
 {
     private BattleSetupExporter? battleSetupExporter;
+    // A child clears Dialogue.Session during _ExitTree before Main can unsubscribe.
+    // Retain only the current dialogue trigger, not every short-lived World trigger.
+    private TriggerScriptSession? dialogueBattleSetupExportTrigger;
     public BattleSetup? LastBattleSetup { get; private set; }
     public BattleSetupExportReceipt? LastBattleSetupExport { get; private set; }
 
     private void ObserveBattleSetupExport(TriggerScriptSession trigger, NativeCampaignData campaign,
-        DialogueLanguagePackage language)
+        DialogueLanguagePackage language) => ObserveBattleSetupExport(trigger);
+
+    private void ObserveBattleSetupExport(TriggerScriptSession trigger)
     {
-        trigger.BattleStarting += (owner, config) =>
-        {
-            // Freeze the slice already bound when this trigger was created. Its battlefield ID
-            // may since have changed in the script; replacing it with a fresh lookup changes rules.
-            var fixedData = new BattleDataRepository(campaign.BattleContent, owner.Events, language,
-                owner.ObjectTable, owner.EnemyTemplates?.CaptureRecords(), owner.BattlefieldMagicEffects, owner.StoreZeroItems);
-            var setup = owner.CaptureBattleSetup(fixedData.DataVersion, config);
-            battleSetupExporter ??= new(ProjectSettings.GlobalizePath("res://"), configuration!.BattleExportDirectory!);
-            var receipt = battleSetupExporter.Export(setup, fixedData);
-            LastBattleSetup = setup;
-            LastBattleSetupExport = receipt;
-        };
+        if (configuration?.BattleExportDirectory is null) return;
+        trigger.BattleStarted -= ExportAcceptedBattleSetup;
+        trigger.BattleStarted += ExportAcceptedBattleSetup;
+    }
+
+    private void StopObservingBattleSetupExport(TriggerScriptSession? trigger)
+    {
+        if (trigger is not null) trigger.BattleStarted -= ExportAcceptedBattleSetup;
+    }
+
+    private void ObserveDialogueBattleSetupExport(TriggerScriptSession trigger)
+    {
+        if (configuration?.BattleExportDirectory is null) return;
+        ObserveBattleSetupExport(trigger);
+        if (!ReferenceEquals(dialogueBattleSetupExportTrigger, trigger))
+            StopObservingBattleSetupExport(dialogueBattleSetupExportTrigger);
+        dialogueBattleSetupExportTrigger = trigger;
+    }
+
+    private void StopObservingDialogueBattleSetupExport()
+    {
+        StopObservingBattleSetupExport(dialogueBattleSetupExportTrigger);
+        dialogueBattleSetupExportTrigger = null;
+    }
+
+    private void ExportAcceptedBattleSetup(TriggerBattleRequest request)
+    {
+        battleSetupExporter ??= new(ProjectSettings.GlobalizePath("res://"), configuration!.BattleExportDirectory!);
+        var receipt = battleSetupExporter.Export(request.Setup, request.Data);
+        LastBattleSetup = request.Setup;
+        LastBattleSetupExport = receipt;
     }
 }
 #endif

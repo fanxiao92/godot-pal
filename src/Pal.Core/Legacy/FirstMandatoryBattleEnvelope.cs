@@ -40,7 +40,8 @@ public sealed class FirstMandatoryBattleEnvelope
         ArgumentNullException.ThrowIfNull(role);
         var hidden = new System.Collections.ObjectModel.ReadOnlyDictionary<string,BattleExperienceSnapshot>(
             (role.HiddenExperience ?? throw new ArgumentNullException(nameof(role.HiddenExperience))).ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal));
-        return role with { HiddenExperience = hidden, Equipment = Copy(role.Equipment,nameof(role.Equipment)), Magics = Copy(role.Magics,nameof(role.Magics)), Statuses = Copy(role.Statuses,nameof(role.Statuses)) };
+        return role with { HiddenExperience = hidden, Equipment = Copy(role.Equipment,nameof(role.Equipment)), Magics = Copy(role.Magics,nameof(role.Magics)), Statuses = Copy(role.Statuses,nameof(role.Statuses)),
+            ElementalResistance = Copy(role.ElementalResistance, nameof(role.ElementalResistance)) };
     }
 
     private static IReadOnlyList<T> Copy<T>(IReadOnlyList<T> values, string name) =>

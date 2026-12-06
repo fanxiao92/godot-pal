@@ -84,7 +84,14 @@ public class SyntheticFirstBattleClosureTests
             AssertRoleNumbers(frozenRoles[1], 100, 5, 0);
         }
         var main = new Main();
+#if DEBUG
+        string exportDirectory = ".artifacts/427/first-export/" + Guid.NewGuid().ToString("N");
+        main.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri,
+            "--battle-export-directory", exportDirectory));
+        AcceptedBattleExportAssertions.Export? firstExport = null, secondExport = null;
+#else
         main.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri));
+#endif
         Pal.Core.Battle.OriginalBattleRandom? productionRandom = null;
         Pal.Game.Dialogue.PalTriggerDialogue? ownedDialogue = null;
         Pal.Core.Events.DynamicEventWorld? observedWorld = null;
@@ -99,7 +106,7 @@ public class SyntheticFirstBattleClosureTests
         bool observeSecondMovement = false;
         Guid secondOrigin = Guid.Empty, secondCall = Guid.Empty;
         int firstRewards = 0, secondRewards = 0;
-        Pal.Core.Battle.ClassicBattleLifecycleSession? firstLifecycle = null, secondLifecycle = null;
+        Pal.Core.Battle.BattleSession? firstLifecycle = null, secondLifecycle = null;
         Exception? observationError = null;
         bool observedBattle = false, observedReturn = false;
         bool observeMovement = false, observedMovement = false;
@@ -111,7 +118,7 @@ public class SyntheticFirstBattleClosureTests
         bool wrongOwnedRequestRejected = false, firstReplayRejected = false, secondReplayRejected = false;
         bool staleReceiptsRejected = false;
         Guid firstBattleRequest = Guid.Empty, secondBattleRequest = Guid.Empty;
-        Pal.Core.Battle.ClassicBattleLifecycleSession.CompletionReceipt? firstReceipt = null;
+        Pal.Core.Battle.BattleResult? firstReceipt = null;
         Action? echoInvariant = null;
         bool echoObserved = false, observeTargetMenu = false, targetMenuObserved = false;
         // Complete records are an invariance oracle, never the numeric expected-value bank.
@@ -131,8 +138,8 @@ public class SyntheticFirstBattleClosureTests
             bool blocksScene = session.BlocksSceneUpdates;
             var pending = session.PendingBattle; var display = session.PendingDisplay;
             var lifecycle = main.StoryBattle;
-            var current = lifecycle?.Current; var receipt = lifecycle?.Completion;
-            var settlement = lifecycle?.VictorySettlement;
+            var current = lifecycle?.Current; var receipt = lifecycle?.Result;
+            var settlement = lifecycle?.Settlement;
             var mode = main.StoryBattleMode;
             var outer = main.Battle!.PendingTrigger; var outerId = main.Battle.PendingRequestId;
             var exploration = main.Exploration!; var explorationLeader = exploration.Leader;
@@ -171,8 +178,8 @@ public class SyntheticFirstBattleClosureTests
                 AssertThat(ReferenceEquals(session.PendingDisplay, display)).IsTrue();
                 AssertThat(ReferenceEquals(main.StoryBattle, lifecycle)).IsTrue();
                 AssertThat(ReferenceEquals(lifecycle?.Current, current)).IsTrue();
-                AssertThat(ReferenceEquals(lifecycle?.Completion, receipt)).IsTrue();
-                AssertThat(ReferenceEquals(lifecycle?.VictorySettlement, settlement)).IsTrue();
+                AssertThat(ReferenceEquals(lifecycle?.Result, receipt)).IsTrue();
+                AssertThat(ReferenceEquals(lifecycle?.Settlement, settlement)).IsTrue();
                 if (main.StoryBattleMode != mode)
                     throw new InvalidOperationException($"Story rejected receipt or Enter echo must preserve presentation mode: expected {mode}, actual {main.StoryBattleMode}.");
                 AssertThat(ReferenceEquals(main.Battle.PendingTrigger, outer)).IsTrue();
@@ -188,7 +195,7 @@ public class SyntheticFirstBattleClosureTests
                 AssertThat(main.StoryExperienceGranted).IsEqual(experience);
             };
         }
-        void RejectReceipt(Guid request, Pal.Core.Battle.ClassicBattleLifecycleSession.CompletionReceipt receipt)
+        void RejectReceipt(Guid request, Pal.Core.Battle.BattleResult receipt)
         {
             var unchanged = CaptureStableBusinessState();
             AssertThat(main.Dialogue!.AcknowledgeBattle(request, receipt)).IsFalse();
@@ -317,19 +324,19 @@ public class SyntheticFirstBattleClosureTests
                     AssertRoleNumbers(owner.Roles[1], secondSearch ? 95 : 97, secondSearch ? 0 : 2, secondSearch ? 52 : 0);
                     // Enemy dex18 * .9..1.1 < player dex100 * .9..1.1;
                     // both HP1 slots die before any enemy action (including dual corpse hits).
-                    if (lifecycle.Current.Combat.LastAction is { } action)
+                    if (lifecycle.Current.LastAction is { } action)
                         AssertThat(action.Attacker).IsEqual(Pal.Core.Battle.ClassicBattleSide.Player);
-                    foreach (var player in lifecycle.Current.Combat.Players)
+                    foreach (var player in lifecycle.Current.Players)
                         AssertThat(player.Hp).IsEqual(secondSearch ? (player.RoleId == 0 ? 120 : 95) : 97);
-                    if (!secondSearch && !wrongOwnedRequestRejected && lifecycle.Completion is { } ownedReceipt)
+                    if (!secondSearch && !wrongOwnedRequestRejected && lifecycle.Result is { } ownedReceipt)
                     {
                         wrongOwnedRequestRejected = true;
-                        AssertThat(lifecycle.OwnsCompletion(ownedReceipt)).IsTrue();
+                        AssertThat(lifecycle.OwnsResult(ownedReceipt)).IsTrue();
                         AssertThat(session!.Phase).IsEqual(Pal.Core.Events.TriggerScriptPhase.WaitingForBattle);
                         AssertThat(session.PendingBattle!.Id != Guid.Empty).IsTrue();
                         RejectReceipt(Guid.Empty, ownedReceipt); // owned receipt, wrong ID while waiting
                     }
-                    if (lifecycle.VictorySettlement is { } reward)
+                    if (lifecycle.Settlement is { } reward)
                     {
                         AssertThat(reward.ExperienceGranted).IsEqual(52);
                         AssertThat(reward.CashGranted).IsEqual(96);
@@ -342,8 +349,11 @@ public class SyntheticFirstBattleClosureTests
                     AssertThat(firstPrefix).IsTrue();
                     firstLifecycle = main.StoryBattle;
                     firstBattleRequest = session!.PendingBattle!.Id;
-                    AssertRoleNumbers(firstLifecycle.Current.Roles[0], 97, 17, 0);
-                    AssertRoleNumbers(firstLifecycle.Current.Roles[1], 97, 2, 0);
+#if DEBUG
+                    firstExport = AcceptedBattleExportAssertions.Read(main, session.PendingBattle, exportDirectory);
+#endif
+                    AssertRoleNumbers(firstLifecycle.Roles()[0], 97, 17, 0);
+                    AssertRoleNumbers(firstLifecycle.Roles()[1], 97, 2, 0);
                     AssertThat(ReferenceEquals(firstPrefixZero, owner.Roles[0])).IsTrue();
                     AssertThat(ReferenceEquals(firstPrefixOne, owner.Roles[1])).IsTrue();
                     firstOrigin = main.Battle!.PendingRequestId;
@@ -358,9 +368,12 @@ public class SyntheticFirstBattleClosureTests
                     // First published Main completion after the owned final receipt, not a
                     // coroutine's later read. The held initial record remains frozen.
                     observedReturn = true;
-                    AssertThat(firstLifecycle!.Completion).IsNotNull();
-                    firstReceipt = firstLifecycle.Completion;
-                    AssertThat(firstLifecycle.OwnsCompletion(firstReceipt)).IsTrue();
+                    AssertThat(firstLifecycle!.Result).IsNotNull();
+                    firstReceipt = firstLifecycle.Result;
+#if DEBUG
+                    AcceptedBattleExportAssertions.AssertFirstConfirmedAttacks(firstExport!, firstReceipt!);
+#endif
+                    AssertThat(firstLifecycle.OwnsResult(firstReceipt)).IsTrue();
                     AssertThat(firstReceipt!.CashGranted).IsEqual(96);
                     AssertThat(firstReceipt.ExperienceGranted).IsEqual(52);
                     RejectReceipt(firstBattleRequest, firstReceipt);
@@ -437,28 +450,35 @@ public class SyntheticFirstBattleClosureTests
                     secondOrigin = main.Battle.PendingRequestId; secondCall = session.CallId;
                     secondLifecycle = main.StoryBattle;
                     secondBattleRequest = session.PendingBattle!.Id;
+#if DEBUG
+                    secondExport = AcceptedBattleExportAssertions.Read(main, session.PendingBattle, exportDirectory, battleCount: 2);
+                    AssertThat(secondExport.SetupPath != firstExport!.SetupPath).IsTrue();
+#endif
                     AssertThat(ReferenceEquals(firstLifecycle, secondLifecycle)).IsFalse();
-                    AssertThat(secondLifecycle.OwnsCompletion(firstReceipt)).IsFalse();
+                    AssertThat(secondLifecycle.OwnsResult(firstReceipt)).IsFalse();
                     RejectReceipt(Guid.Empty, firstReceipt!);
                     RejectReceipt(secondBattleRequest, firstReceipt!); // current ID, foreign lifecycle receipt
                     RejectReceipt(firstBattleRequest, firstReceipt!); // stale ID + consumed receipt
                     staleReceiptsRejected = true;
-                    AssertRoleNumbers(secondLifecycle.Current.Roles[0], 120, 30, 52);
-                    AssertRoleNumbers(secondLifecycle.Current.Roles[1], 95, 0, 52);
+                    AssertRoleNumbers(secondLifecycle.Roles()[0], 120, 30, 52);
+                    AssertRoleNumbers(secondLifecycle.Roles()[1], 95, 0, 52);
                     AssertThat(ReferenceEquals(secondPrefixZero, owner.Roles[0])).IsTrue();
                     AssertThat(ReferenceEquals(secondPrefixOne, owner.Roles[1])).IsTrue();
-                    AssertThat(main.StoryBattle.Current.Combat.Players.Select(player => player.RoleId)
+                    AssertThat(main.StoryBattle.Current.Players.Select(player => player.RoleId)
                         .SequenceEqual(new[] { 0, 1 })).IsTrue();
                 }
                 if (main.StoryBattle is null && observedSecondBattle && !secondReturn)
                 {
                     secondReturn = true;
-                    AssertThat(secondLifecycle!.Completion).IsNotNull();
-                    AssertThat(ReferenceEquals(firstReceipt, secondLifecycle.Completion)).IsFalse();
-                    AssertThat(secondLifecycle.OwnsCompletion(secondLifecycle.Completion)).IsTrue();
-                    AssertThat(secondLifecycle.Completion!.CashGranted).IsEqual(96);
-                    AssertThat(secondLifecycle.Completion.ExperienceGranted).IsEqual(52);
-                    RejectReceipt(secondBattleRequest, secondLifecycle.Completion);
+                    AssertThat(secondLifecycle!.Result).IsNotNull();
+#if DEBUG
+                    AcceptedBattleExportAssertions.AssertFirstConfirmedAttacks(secondExport!, secondLifecycle.Result!);
+#endif
+                    AssertThat(ReferenceEquals(firstReceipt, secondLifecycle.Result)).IsFalse();
+                    AssertThat(secondLifecycle.OwnsResult(secondLifecycle.Result)).IsTrue();
+                    AssertThat(secondLifecycle.Result!.CashGranted).IsEqual(96);
+                    AssertThat(secondLifecycle.Result.ExperienceGranted).IsEqual(52);
+                    RejectReceipt(secondBattleRequest, secondLifecycle.Result);
                     secondReplayRejected = true;
                     AssertThat(main.StoryCashGranted).IsEqual(192); // host grants, not a persistent wallet
                     AssertThat(main.StoryExperienceGranted).IsEqual(104);
@@ -526,7 +546,7 @@ public class SyntheticFirstBattleClosureTests
             System.Console.WriteLine($"SYN_PARK:pages={pages} phase={main.Dialogue?.Session?.Phase} pos={main.Dialogue?.Session?.CurrentPosition} pending={main.Dialogue?.Session?.PendingBattle is not null} display={main.Dialogue?.Session?.PendingDisplay is not null} failure={main.Failure}");
             if (observationError is not null) throw observationError;
             AssertThat(main.StoryBattle is not null).IsTrue();
-            AssertThat(main.StoryBattle!.Current.Combat.Enemies.Count).IsEqual(2);
+            AssertThat(main.StoryBattle!.Current.Enemies.Count).IsEqual(2);
             AssertThat(main.StoryBattleMode).IsEqual(Pal.Game.Battle.StoryBattlePresentation.AttackMenu);
             await ObserveEnterEcho(scene);
             // Reuse the driver's first real confirm, then prove echo cannot select its target.
@@ -682,9 +702,9 @@ public class SyntheticFirstBattleClosureTests
                     var position = session.CurrentPosition; int returnEntry = session.ReturnEntry;
                     var current = lifecycle.Current; var leader = world.Leader;
                     AssertThat(pending).IsNotNull();
-                    AssertThat(ReferenceEquals(pending.Lifecycle, lifecycle)).IsTrue();
-                    AssertThat(lifecycle.Completion).IsNull();
-                    AssertThat(lifecycle.VictorySettlement).IsNull();
+                    AssertThat(ReferenceEquals(pending.Session, lifecycle)).IsTrue();
+                    AssertThat(lifecycle.Result).IsNull();
+                    AssertThat(lifecycle.Settlement).IsNull();
                     AssertThat(origin != Guid.Empty && call != Guid.Empty).IsTrue();
                     AssertThat(outerPending).IsNotNull();
                     AssertThat(session.SourceRequestId).IsEqual(origin);
@@ -695,10 +715,10 @@ public class SyntheticFirstBattleClosureTests
                     assertUnsettled = () =>
                     {
                         AssertThat(ReferenceEquals(session.PendingBattle, pending)).IsTrue();
-                        AssertThat(ReferenceEquals(pending.Lifecycle, lifecycle)).IsTrue();
+                        AssertThat(ReferenceEquals(pending.Session, lifecycle)).IsTrue();
                         AssertThat(ReferenceEquals(lifecycle.Current, current)).IsTrue();
-                        AssertThat(lifecycle.Completion).IsNull();
-                        AssertThat(lifecycle.VictorySettlement).IsNull();
+                        AssertThat(lifecycle.Result).IsNull();
+                        AssertThat(lifecycle.Settlement).IsNull();
                         AssertThat(session.Phase).IsEqual(Pal.Core.Events.TriggerScriptPhase.WaitingForBattle);
                         AssertThat(session.PendingDisplay).IsNull();
                         AssertThat(session.CallId).IsEqual(call);
@@ -877,8 +897,8 @@ public class SyntheticFirstBattleClosureTests
         Pal.Core.State.RoleLiveState? observedOwner = null;
         Pal.Core.Events.TriggerScriptSession? observedSession = null;
         Pal.Core.Battle.OriginalBattleRandom? observedRandom = null;
-        Pal.Core.Battle.ClassicBattleLifecycleSession? firstLifecycle = null;
-        Pal.Core.Battle.ClassicBattleLifecycleSession.CompletionReceipt? firstCompletion = null;
+        Pal.Core.Battle.BattleSession? firstLifecycle = null;
+        Pal.Core.Battle.BattleResult? firstCompletion = null;
         Guid firstCall = Guid.Empty;
         Guid? firstOrigin = null;
         Exception? observationError = null;
@@ -930,11 +950,11 @@ public class SyntheticFirstBattleClosureTests
                     AssertThat(session.SourceRequestId).IsEqual(firstOrigin);
                     if (main.StoryBattle is { } active)
                         AssertThat(ReferenceEquals(active, firstLifecycle)).IsTrue();
-                    if (firstCompletion is null && firstLifecycle.Completion is { } receipt)
+                    if (firstCompletion is null && firstLifecycle.Result is { } receipt)
                     {
                         // First real owned receipt, sampled inside Main's completion callback.
                         firstCompletion = receipt;
-                        AssertThat(firstLifecycle.OwnsCompletion(receipt)).IsTrue();
+                        AssertThat(firstLifecycle.OwnsResult(receipt)).IsTrue();
                         AssertThat(receipt.Outcome).IsEqual(Pal.Core.Battle.ClassicBattlePhase.Lost);
                     }
                 }

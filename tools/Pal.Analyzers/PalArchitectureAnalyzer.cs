@@ -14,7 +14,7 @@ namespace Pal.Analyzers;
 /// PAL0003 (no test-only switches/hooks or PAL_E2E_* env reads in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
 /// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime),
 /// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource),
-/// PAL0007 (require CacheMode.IgnoreDeep on resource loads in Pal.Game, Editor and Game.Tests),
+/// PAL0007 (require CacheMode.IgnoreDeep and forbid manual ResourceCache registration in Pal.Game, Editor and Game.Tests),
 /// PAL0008 (no new System.Text.Json offline parsing in Pal.Game runtime),
 /// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
 /// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly), and
@@ -112,8 +112,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
     public static readonly DiagnosticDescriptor RuntimeResourceLoaderCacheModeRule = new(
         id: RuntimeResourceLoaderCacheModeId,
-        title: "Require ResourceLoader.CacheMode.IgnoreDeep in Pal.Game and Game.Tests",
-        messageFormat: "违规事实：资源加载调用 {0} 未显式传入 ResourceLoader.CacheMode.IgnoreDeep 常量。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 存在已知生命周期崩溃风险；Editor 与同进程测试也必须遵循同一加载约束。自修复指引：使用 ResourceLoader.Load / LoadThreadedRequest 并显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep；GD.Load 不提供此参数。仅刻意验证缓存语义的测试可用附明确理由的局部诊断豁免。",
+        title: "Keep resource loading and authoring out of ResourceCache in Pal.Game and Game.Tests",
+        messageFormat: "违规事实：资源入口 {0} {1}。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 存在已知生命周期崩溃风险；Editor 与同进程测试也必须遵循同一隔离约束。自修复指引：{2} 仅刻意验证缓存语义的测试可用附明确理由的局部诊断豁免。",
         category: "Reliability",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -496,7 +496,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         string? owner = method.ContainingType?.ToDisplayString();
         bool resourceLoader = owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest";
         bool shortcut = owner == "Godot.GD" && method.Name == "Load";
-        if (!resourceLoader && !shortcut) return;
+        bool manualRegistration = IsManualResourceCacheRegistration(context.Compilation, method);
+        if (!resourceLoader && !shortcut && !manualRegistration) return;
 
         // Bind by the API parameter symbol, not positional syntax: aliases, generic overloads,
         // using static and reordered named arguments must all have identical semantics.
@@ -509,10 +510,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             && SymbolEqualityComparer.Default.Equals(cacheMode.Value.Type, enumType)
             && Equals(cacheMode.Value.ConstantValue.Value, ignoreDeep.ConstantValue)) return;
 
-        context.ReportDiagnostic(Diagnostic.Create(
-            RuntimeResourceLoaderCacheModeRule,
-            invocation.GetLocation(),
-            invocation.Expression.ToString()));
+        context.ReportDiagnostic(CreateResourceCacheDiagnostic(
+            invocation.GetLocation(), invocation.Expression.ToString(), manualRegistration, methodReference: false));
     }
 
     private static void AnalyzeResourceLoaderMethodReference(OperationAnalysisContext context)
@@ -521,15 +520,31 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         var reference = (IMethodReferenceOperation)context.Operation;
         IMethodSymbol method = reference.Method;
         string? owner = method.ContainingType?.ToDisplayString();
+        bool manualRegistration = IsManualResourceCacheRegistration(context.Compilation, method);
         if (!(owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest")
-            && !(owner == "Godot.GD" && method.Name == "Load")) return;
+            && !(owner == "Godot.GD" && method.Name == "Load") && !manualRegistration) return;
 
         // A delegate hides the eventual cache argument from this compilation boundary.
         // Callers can use a lambda with an explicit IgnoreDeep argument instead.
-        context.ReportDiagnostic(Diagnostic.Create(
-            RuntimeResourceLoaderCacheModeRule,
-            reference.Syntax.GetLocation(),
-            method.ToDisplayString()));
+        context.ReportDiagnostic(CreateResourceCacheDiagnostic(
+            reference.Syntax.GetLocation(), method.ToDisplayString(), manualRegistration, methodReference: true));
+    }
+
+    private static bool IsManualResourceCacheRegistration(Compilation compilation, IMethodSymbol method) =>
+        method.Name == "TakeOverPath" && SymbolEqualityComparer.Default.Equals(
+            method.ContainingType, compilation.GetTypeByMetadataName("Godot.Resource"));
+
+    private static Diagnostic CreateResourceCacheDiagnostic(
+        Location location, string expression, bool manualRegistration, bool methodReference)
+    {
+        string fact = manualRegistration
+            ? "使用了显式注册或覆盖全局 ResourceCache 的 Resource.TakeOverPath"
+            : methodReference ? "作为资源加载方法组逃逸，无法验证缓存参数"
+            : "未显式传入 ResourceLoader.CacheMode.IgnoreDeep 常量";
+        string repair = manualRegistration
+            ? "保留作者化资源路径时使用 Resource.SetPathCache，不将资源注册到全局缓存。"
+            : "使用 ResourceLoader.Load / LoadThreadedRequest 并显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep；方法组改为带该常量的 lambda，GD.Load 不提供此参数。";
+        return Diagnostic.Create(RuntimeResourceLoaderCacheModeRule, location, expression, fact, repair);
     }
 
     private static void AnalyzeResourceExportPropertyDefault(SyntaxNodeAnalysisContext context)

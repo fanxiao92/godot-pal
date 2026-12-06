@@ -36,7 +36,7 @@ public partial class ObserveStoryLost : Node
             Tap(Key.Enter); // advance the pre-battle text into the action menu
             if (!await Wait(() => main.StoryBattleMode == StoryBattlePresentation.AttackMenu, 300)) { Fail("attack menu missing"); return; }
             Tap(Key.Q); // input.c kKeyFlee: the boss flee attempt
-            if (!await Wait(() => main.StoryBattle!.Current.Combat.LastFleeAttempt is not null, 300)) { Fail("no failed flee attempt"); return; }
+            if (!await Wait(() => main.StoryBattle!.Current.LastFleeAttempt is not null, 300)) { Fail("no failed flee attempt"); return; }
             // The failed flee stayed in battle: the action menu returns for the killing round.
             if (!await Wait(() => main.StoryBattleMode == StoryBattlePresentation.AttackMenu, 600)) { Fail("menu did not return after the failed flee"); return; }
             Tap(Key.Enter); // attack

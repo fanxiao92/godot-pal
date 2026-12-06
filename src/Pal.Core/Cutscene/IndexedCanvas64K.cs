@@ -36,6 +36,17 @@ public sealed class IndexedCanvas64K
 
     public IndexedCanvas64K Clone() => new(this);
 
+    /// <summary>Returns an isolated host presentation's pixels and backup to this existing
+    /// canvas owner before its synchronous script continuation resumes.</summary>
+    public void CopyFrom(IndexedCanvas64K source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        Array.Copy(source.pixels, pixels, ByteLength);
+        Array.Copy(source.backup, backup, ByteLength);
+        HasBackup = source.HasBackup;
+        Revision = source.Revision;
+    }
+
     /// <summary>Clears the 64 KB canvas to a single palette index (0 = black for WIN95 0x0076).</summary>
     public void Clear(byte colorIndex = 0)
     {

@@ -114,6 +114,24 @@ public sealed class AudioStateMachine
     /// <summary>Creates an independent copy of this audio state machine for isolated world snapshots.</summary>
     public AudioStateMachine Clone() => new(this);
 
+    public AudioScriptState CaptureScriptState() => new(PersistedMusic, BattleMusicId);
+
+    /// <summary>Commits script words without restarting playback, fades or queued sounds.</summary>
+    public void RestoreScriptState(AudioScriptState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        PersistedMusic = state.Music;
+        BattleMusicId = state.BattleMusicId;
+    }
+
+    /// <summary>Presents an owned script output while its persistent words remain private until commit.</summary>
+    public void PresentScript(ScriptAudioIntent intent)
+    {
+        var persistent = CaptureScriptState();
+        try { intent.ApplyTo(this); }
+        finally { RestoreScriptState(persistent); }
+    }
+
     /// <summary>Advances the explicit-time BGM fade state machine by <paramref name="deltaSeconds"/>.</summary>
     public void Advance(double deltaSeconds)
     {
@@ -419,10 +437,13 @@ public sealed class AudioStateMachine
     }
 
     /// <summary>battle.c:1849: restores persisted world BGM with 1.0s fade when exiting battle.</summary>
-    public void ExitBattle()
+    public void ExitBattle() => ExitBattle(CaptureScriptState());
+
+    /// <summary>Restores the settled script's world track before the outer trigger continues.</summary>
+    public void ExitBattle(AudioScriptState state)
     {
         CdTrack = null;
-        int worldMusic = PersistedMusic?.MusicId ?? 0;
+        int worldMusic = state.Music?.MusicId ?? 0;
         PlayMusic(worldMusic, loop: true, fadeSeconds: 1.0);
     }
 

@@ -14,7 +14,7 @@ public sealed class EquipmentEntryRedTests
     {
         var requirements = TriggerScriptSession.ValidateEntry(Events(), TriggerScriptSessionTests.Language(), Content(), "shared", "npc");
         Assert.Equal(new[] { 18 }, requirements.BattleTeamIds);
-        var script = new TriggerScriptSession(Events(), TriggerScriptSessionTests.Language(), Content(), new EmptyRandom());
+        var script = new TriggerScriptSession(Events(), TriggerScriptSessionTests.Language(), Content(), OriginalBattleRandom.FromState(0x12345678));
         script.Start("shared", "npc", 28);
         Assert.NotNull(script.PendingBattle);
     }

@@ -14,6 +14,13 @@ public sealed class PartyPoisonState
     private readonly List<int> partyRoles = new();
     /// <summary>Read-only live membership order; reset never replaces this view.</summary>
     public IReadOnlyList<int> PartyRoleIds { get; }
+    internal void RestoreFrom(PartyPoisonState source)
+    {
+        ResetForPartyChange(source.PartyRoleIds);
+        foreach (int role in source.PartyRoleIds) Array.Copy(source.slots[role], slots[role], Capacity);
+        levels.Clear();
+        foreach (var pair in source.levels) levels.Add(pair.Key, pair.Value);
+    }
 
     /// <summary>Copies the current definition words, including levels supplied by previous poison writes.</summary>
     public IReadOnlyDictionary<int, int> CaptureLevels(IReadOnlyDictionary<int, int>? fixedLevels = null) =>

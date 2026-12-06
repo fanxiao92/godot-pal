@@ -398,10 +398,9 @@ public sealed class BattleEquipmentStateTests
         Assert.DoesNotContain(351, content.InitialRole.Magics);
         Assert.Equal(0, content.Player.RoleId);
         Assert.False(content.Player.AttackAll);
-        var script = Script(content, new CountingRandom());
-        script.Start("shared", "npc", 28);
-        var battle = Assert.IsType<TriggerBattleRequest>(script.PendingBattle).Lifecycle;
-        battle.SelectAttack(7);
+        var battle = new ClassicBattleLifecycleSession(content.InitialRoles.Values.ToArray(),
+            content.Players, content.EnemyTeams[18], content.GrowthByRole, new CountingRandom(), state);
+        battle.SelectAttack(0, 0);
         Assert.True(battle.ResolveNextAction());
         // Independent classic example: attack40 vs effective defense24 => 42+1, x3 critical,
         // role0 bonus x2, scale1 => 258. Enemy43 dies; dormant equipment does not become an ability.
@@ -413,6 +412,36 @@ public sealed class BattleEquipmentStateTests
         Assert.Equal(9, battle.Current.Roles[0].Magics[0]);
         Assert.Equal(1, state.AttackAllWord(2, 3));
         Assert.Equal(351, state.CooperativeMagicWord(3, 5));
+    }
+
+    [Fact]
+    public void SixRoleDormantWordsEnterTheFormalSessionWithoutLeakingIntoRoleZero()
+    {
+        var content = SixRoleWordContent();
+        var random = OriginalBattleRandom.FromState(0x12345678);
+        uint sharedState = random.CurrentState;
+        var script = Script(content, random);
+        script.Start("shared", "npc", 28);
+        var request = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
+        Assert.Equal(sharedState, random.CurrentState);
+        Assert.False(request.Session.Current.Players[0].CanAttackAll);
+        Assert.Equal(0, request.Session.Current.Players[0].CooperativeMagic);
+        Assert.Equal(1, Assert.Single(request.Setup.State.Equipment.Registers,
+            row => row.RoleId == 2 && row.RegisterIndex == 3).AttackAll);
+        Assert.Equal(351, Assert.Single(request.Setup.State.Equipment.Registers,
+            row => row.RoleId == 3 && row.RegisterIndex == 5).CooperativeMagic);
+        for (int i = 0; i < 100 && request.Session.Result is null; i++)
+        {
+            if (request.Session.PendingPause is { } pause)
+                Assert.True(request.Session.Acknowledge(pause.Sequence));
+            else if (request.Session.Current.Phase == ClassicBattlePhase.Selecting)
+                request.Session.SelectAttack(0, 0);
+            else
+                Assert.True(request.Session.Advance());
+        }
+        Assert.Equal(ClassicBattlePhase.Won, Assert.IsType<BattleResult>(request.Session.Result).Outcome);
+        Assert.Equal(sharedState, random.CurrentState);
+        Assert.Equal(9, request.Session.State.Roles.Single(role => role.RoleId == 0).Magics[0]);
     }
 
     [Fact]

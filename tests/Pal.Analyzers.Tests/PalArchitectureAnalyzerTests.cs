@@ -591,4 +591,63 @@ public sealed class PalArchitectureAnalyzerTests
             """);
         Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
     }
+
+    [Theory]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 0, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 1, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 2, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 3, 0)]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 4, 0)]
+    [InlineData("Pal.Game", "Pal.Game.Profiles", 5, 0)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 0, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 1, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 2, 1)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 3, 0)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 4, 0)]
+    [InlineData("Pal.Game", "Pal.Game.Editor", 5, 0)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 0, 1)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 1, 1)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 2, 1)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 3, 0)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 4, 0)]
+    [InlineData("Pal.Game.Tests", "Pal.Game.Tests", 5, 0)]
+    [InlineData("Other.Assembly", "Other", 0, 0)]
+    public async Task PAL0007_binds_manual_resource_registration_by_symbol(
+        string assembly, string callerNamespace, int variant, int expected)
+    {
+        const string api = """
+            namespace Godot {
+                public class Resource {
+                    public void TakeOverPath(string path) {}
+                    public void SetPathCache(string path) {}
+                }
+            }
+            """;
+        string statement = variant switch
+        {
+            0 => "resource.TakeOverPath(\"res://a.tres\");",
+            1 => "derived.TakeOverPath(\"res://a.tres\");",
+            2 => "_ = new System.Action<string>(resource.TakeOverPath);",
+            3 => "resource.SetPathCache(\"res://a.tres\");",
+            4 => "Other.TakeOverPath(\"res://a.tres\");",
+            _ => "_ = nameof(R.TakeOverPath);"
+        };
+        string caller = $$"""
+            using R = Godot.Resource;
+            namespace {{callerNamespace}};
+            public class Derived : R {}
+            public static class Other { public static void TakeOverPath(string path) {} }
+            public class Author {
+                public void Run() {
+                    R resource = new();
+                    Derived derived = new();
+                    {{statement}}
+                }
+            }
+            """;
+        var diagnostics = await AnalyzeAsync(assembly, api, caller);
+        var policy = diagnostics.Where(d => d.Id == "PAL0007").ToArray();
+        Assert.Equal(expected, policy.Length);
+        Assert.All(policy, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+    }
 }

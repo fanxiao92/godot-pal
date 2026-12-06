@@ -10,6 +10,7 @@ public sealed class InventoryLiveState
     public const int Capacity = 256;
     private readonly InventorySlot[] slots = new InventorySlot[Capacity];
     public IReadOnlyList<InventorySlot> Slots { get; }
+    internal void RestoreFrom(InventoryLiveState source) => Array.Copy(source.slots, slots, Capacity);
 
     public InventoryLiveState(IReadOnlyList<InventorySlot> initialItems)
     {

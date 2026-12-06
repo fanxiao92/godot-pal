@@ -791,7 +791,7 @@ public static class YamlE2ERunner
                             Wave: step.Wave,
                             SoundId: (short)step.SfxId);
 
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var playerPos = Enumerable.Range(0, combat.Players.Count)
                             .Select(i => new Vector2(210 - i * 32, 165 - i * 16)).ToArray();
                         var enemyPos = Enumerable.Range(0, combat.Enemies.Count)
@@ -822,7 +822,7 @@ public static class YamlE2ERunner
                     {
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_0x0092 requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_0x0092 requires captured PalStoryBattleView.");
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var idle = Enumerable.Range(0, combat.Enemies.Count)
                             .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
 
@@ -856,7 +856,7 @@ public static class YamlE2ERunner
                     {
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_clear_spell requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_clear_spell requires captured PalStoryBattleView.");
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var idle = Enumerable.Range(0, combat.Enemies.Count)
                             .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
                         view.Present(combat, StoryBattlePresentation.AttackMenu, idle);

@@ -349,7 +349,7 @@ try {
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
     Assert-Equal 'v4' $defScope.VersionTag 'default T3 prepare scope must use v4'
-    Assert-Equal 'v4-r1' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r1 for ADR-0011 compressed cache'
+    Assert-Equal 'v4-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r2 for lossless native role metadata'
     Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
     Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
@@ -360,7 +360,7 @@ try {
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
-    Assert-Equal 'v4-full-r1' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r1'
+    Assert-Equal 'v4-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r2'
     Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
     Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/F/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
@@ -402,6 +402,19 @@ try {
     $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
     Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
+
+    $scene4Sub = @($defPlan | Where-Object { $_.Name -eq 'scene4' })[0]
+    $scene4Layout = Join-Path $workDir 't3-native-scene4-layout'
+    [void][IO.Directory]::CreateDirectory((Join-Path $scene4Layout 'Scene4/Scenes'))
+    $nativeScene = Join-Path $scene4Layout 'Scene4/Scenes/Scene.tscn'
+    [IO.File]::WriteAllText($nativeScene, "[gd_scene format=3]`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Exploration.tres'), "native profile`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
+    Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
+    [IO.File]::Delete($nativeScene)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'
 
     # Verify test e2e forwards --scope to T3 scope validation
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'

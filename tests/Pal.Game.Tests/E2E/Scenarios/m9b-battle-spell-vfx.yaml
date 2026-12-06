@@ -31,7 +31,7 @@ steps:
   # 1) Player / Cooperative Magic VFX on real prepared FIRE.MKF sprite + Y-Sort + persistent background bake + frame-0 SFX
   - action: battle_demo_spell
     effectId: 1
-    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/1.tres"
+    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/1.res"
     magicType: "AttackWhole"
     casterIsPlayer: true
     targetSlot: -1
@@ -57,9 +57,9 @@ steps:
   # 2) Summon + Enemy Magic VFX on real prepared F.MKF summon sprite (chunk 10) + FIRE.MKF + dynamic color shift
   - action: battle_demo_spell
     effectId: 3
-    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/3.tres"
+    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/3.res"
     summonChunk: 10
-    summonSpriteUri: "res://Assets/T3Real/SummonSprites/Sprites/10.tres"
+    summonSpriteUri: "res://Assets/T3Real/SummonSprites/Sprites/10.res"
     magicType: "Summon"
     casterIsPlayer: false
     targetSlot: 0
