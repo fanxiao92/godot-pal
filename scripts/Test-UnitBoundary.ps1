@@ -73,8 +73,16 @@ function Test-ProjectShape([string]$Path, [xml]$Xml) {
         if ($node.Name -ceq 'PackageReference' -and ($node.Include -cnotin $allowedPackages -or $node.Version -notmatch '^\d[\w.+-]*$')) {
             Fail 'project-shape' "$Path unapproved package dependency: $($node.Include)"
         }
-        if ($node.Name -ceq 'AssemblyAttribute' -and $node.Include -cnotin $allowedAssemblyAttributes) {
-            Fail 'project-shape' "$Path unapproved assembly attribute: $($node.Include)"
+        if ($node.Name -ceq 'AssemblyAttribute') {
+            if ($node.Include -cnotin $allowedAssemblyAttributes) {
+                Fail 'project-shape' "$Path unapproved assembly attribute: $($node.Include)"
+            }
+            $relProj = [IO.Path]::GetRelativePath($root, $Path).Replace('\', '/')
+            $param1Node = $node.SelectSingleNode('_Parameter1')
+            $friend = if ($param1Node) { $param1Node.InnerText.Trim() } else { '' }
+            if ($relProj -cne 'src/Pal.Core/Pal.Core.csproj' -or $friend -cne 'Pal.Extract') {
+                Fail 'project-shape' "$Path unauthorized InternalsVisibleTo friend assembly '$friend' (only src/Pal.Core/Pal.Core.csproj -> Pal.Extract is allowed)"
+            }
         }
         if ($node.Name -ceq 'AdditionalFiles') {
             $addInclude = $node.GetAttribute('Include')

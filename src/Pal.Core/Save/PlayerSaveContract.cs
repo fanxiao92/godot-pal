@@ -11,7 +11,8 @@ namespace Pal.Core.Save;
 /// fail-closed construction-time validation, no clamping and no silent repair. Limits mirror the
 /// fixed SDLPal reference (palcommon.h) and the live owners' single-source constants. This file
 /// freezes data shapes and validation only — it owns no FileAccess, menu, capture or restore
-/// wiring; see docs/milestones/m6/m6c-save-matrix.md and #280/#283 for the per-domain matrix.</summary>
+/// wiring. Intentional modern deviation (#148): restore preserves depleted inventory slots carrying a
+/// non-zero ItemId without implicit PAL_CompressInventory compaction, matching InventoryLiveState ownership.</summary>
 public static class PlayerSaveContract
 {
     /// <summary>The only supported format version; missing, v1 or any non-2 version rejects

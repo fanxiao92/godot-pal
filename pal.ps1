@@ -117,7 +117,7 @@ Common Options:
   --destination <dir>    godot install / install-templates: target directory
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
+  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v4) or full (prepare:v4-full; default for assets pack)
   --only <name>          assets pack: assets|audio|all (default all)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory

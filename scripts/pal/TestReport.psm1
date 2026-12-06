@@ -1,4 +1,4 @@
-﻿Set-StrictMode -Version Latest
+Set-StrictMode -Version Latest
 
 if (-not (Get-Command Read-SafeXmlDocument -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSScriptRoot 'PalCommon.psm1') -Global

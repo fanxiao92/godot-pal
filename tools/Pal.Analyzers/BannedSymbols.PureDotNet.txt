@@ -17,10 +17,10 @@ M:System.IO.Path.GetTempFileName;纯内存边界禁止在本机临时目录创�
 
 T:System.Diagnostics.Process;纯内存边界禁止启动外部子进程；请将进程测试移入 Pal.Extract.IntegrationTests 或 Pal.Prepare.Tests。
 T:System.Diagnostics.ProcessStartInfo;纯内存边界禁止构造子进程启动配置；请移入 Integration 工程。
-T:System.Diagnostics.Stopwatch;业务与纯 Unit 逻辑禁止依赖墙钟计时器；请使用 Pal.Core 显式确定性时间参数接口（见 docs/testing/time-boundaries.md）。
+T:System.Diagnostics.Stopwatch;业务与纯 Unit 逻辑禁止依赖墙钟计时器；请使用 Pal.Core 显式确定性时间参数接口。
 
-P:System.DateTime.Now;禁止依赖墙钟时间 DateTime.Now；请通过 Pal.Core 显式确定性时间参数传入（见 docs/testing/time-boundaries.md）。
-P:System.DateTime.UtcNow;禁止依赖墙钟时间 DateTime.UtcNow；请通过 Pal.Core 显式确定性时间参数传入（见 docs/testing/time-boundaries.md）。
+P:System.DateTime.Now;禁止依赖墙钟时间 DateTime.Now；请通过 Pal.Core 显式确定性时间参数传入。
+P:System.DateTime.UtcNow;禁止依赖墙钟时间 DateTime.UtcNow；请通过 Pal.Core 显式确定性时间参数传入。
 P:System.DateTimeOffset.Now;禁止依赖墙钟时间 DateTimeOffset.Now；请通过 Pal.Core 显式确定性时间参数传入。
 P:System.DateTimeOffset.UtcNow;禁止依赖墙钟时间 DateTimeOffset.UtcNow；请通过 Pal.Core 显式确定性时间参数传入。
 

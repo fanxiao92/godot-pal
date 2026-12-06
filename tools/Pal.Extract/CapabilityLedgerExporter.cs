@@ -399,7 +399,25 @@ public static class CapabilityLedgerExporter
             foreach (var host in GameHostOverrides)
                 VerifyRepoPaths(fullRoot, $"host override 0x{host.Opcode:X4}", host.RepoPathsToVerify);
             foreach (var row in ModuleAlignments)
+            {
                 VerifyRepoPaths(fullRoot, $"alignment row '{row.SdlPalModule}'", row.RepoPathsToVerify);
+                VerifyBacktickedTypes(fullRoot, row.SdlPalModule, "tools/Pal.Extract", row.ExtractTypes);
+                VerifyBacktickedTypes(fullRoot, row.SdlPalModule, "src/Pal.Core", row.CoreTypes);
+                VerifyBacktickedTypes(fullRoot, row.SdlPalModule, "src/Pal.Game/Scripts", row.GameTypes);
+            }
+        }
+    }
+
+    private static void VerifyBacktickedTypes(string fullRoot, string moduleLabel, string baseRelDir, string cellText)
+    {
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(cellText, "`([^`]+)`"))
+        {
+            string token = m.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(token) || token.Contains('*')) continue;
+            if (token == "Events/DynamicEventWorld") continue; // record declared inside CampaignWorldTypes.cs
+            string candidate = Path.Combine(fullRoot, baseRelDir, token.Replace('/', Path.DirectorySeparatorChar) + ".cs");
+            if (!File.Exists(candidate))
+                throw new InvalidDataException($"Capability ledger alignment '{moduleLabel}' references missing C# file for `{token}`: {baseRelDir}/{token}.cs");
         }
     }
 
