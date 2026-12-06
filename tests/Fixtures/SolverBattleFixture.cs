@@ -8,6 +8,50 @@ namespace Pal.BattleSolver.Tests;
 
 internal static class SolverBattleFixture
 {
+    internal static (BattleSetup Setup, BattleDataRepository Data) UndeclaredEquipment()
+    {
+        var (setup, data) = Equipment();
+        var roles = setup.State.Roles.Select(r => r with { Equipment = new int[6] }).ToArray();
+        var equipment = BattleEquipmentState.FromSnapshot(setup.State.Equipment);
+        equipment.SyncFromRoles(new(roles));
+        equipment.SetEffectRegisterField(0, 6, 17, 77);
+        return (setup with { State = setup.State with
+            { Roles = roles, Equipment = equipment.Capture() with { Declared = false } } }, data);
+    }
+
+    internal static (BattleSetup Setup, BattleDataRepository Data) Equipment(TriggerEventCollection? overrideScripts = null,
+        bool fullRoster = false, int readyScript = 0, int poisonScript = 0)
+    {
+        var (seed, _) = Create(1000, playerAttack: 20);
+        var role = seed.State.Roles[0] with { Equipment = [0, 0, 0, 99, 0, 0] };
+        var roles = fullRoster ? Enumerable.Range(0, 6).Select(id => role with
+            { RoleId = id, Equipment = id == 0 ? role.Equipment : new int[6] }).ToArray() : new[] { role };
+        var scripts = overrideScripts ?? Scripts(
+            Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 }),
+            Command(2, 0x1A, "setPlayerStat", new() { ["field"] = 17, ["value"] = 35, ["roleOperand"] = 0 }),
+            Command(3, 0x17, "setExtraAttr", new() { ["equipPartWord"] = 14, ["field"] = 19, ["value"] = 10 }),
+            Command(4, 0x1E, "changeCash", new() { ["amount"] = 7, ["to"] = "L0005" }),
+            Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var content = new TriggerBattleContent(roles, roles.Select(r => new ClassicBattlePlayer(r.RoleId, 100, 100, 20, 0, 1000)).ToArray(),
+            roles.ToDictionary(r => r.RoleId, _ => new ClassicBattleGrowthData(Enumerable.Repeat(100, 100).ToArray(), [])),
+            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 1000, 0, 0, 0, 1) { ReadyScript = readyScript }] },
+            shopObjects: [new(100, 40, true, 0), new(101, 0, true, 0), new(102, 60, true, 0)],
+            stores: [new(2, [100, 101, 102])], initialCash: 999, allowFullRoster: true);
+        var objects = new RuntimeObjectUnionTable(Enumerable.Range(0, 103).Select(id => id switch
+        {
+            44 when poisonScript != 0 => new ObjectUnionRecord(id, ObjectUnionKind.Poison, Poison: new(1, 0, poisonScript, 0)),
+            99 => new ObjectUnionRecord(id, ObjectUnionKind.Item, Item: new(0, 70, 0, 0, 0, 0, 2 | 64)),
+            100 => new ObjectUnionRecord(id, ObjectUnionKind.Item, Item: new(0, 40, 0, 1, 0, 0, 2 | 64)),
+            102 => new ObjectUnionRecord(id, ObjectUnionKind.Item, Item: new(0, 60, 0, 1, 0, 0, 2 | 128)),
+            _ => new ObjectUnionRecord(id, ObjectUnionKind.Undetermined)
+        }).ToArray());
+        var data = new BattleDataRepository(content, scripts, new DialogueLanguagePackage("zh-Hans", []), objects);
+        var equipment = BattleEquipmentState.CreateEmpty();
+        equipment.SyncFromRoles(new(roles));
+        return (seed with { DataVersion = data.DataVersion, State = seed.State with
+            { Roles = roles, Equipment = equipment.Capture() with { Declared = true }, Inventory = [new(100, 1, 0)] } }, data);
+    }
+
     internal static (BattleSetup Setup, BattleDataRepository Data) Create(int enemyHp = 1, int enemyAttack = 0,
         int playerAttack = 1000, bool boss = false, TriggerEventCollection? scripts = null,
         int readyScript = 0, int battleEndScript = 0, int roleHookScript = 0, int magicScript = 0, int turnStartScript = 0)

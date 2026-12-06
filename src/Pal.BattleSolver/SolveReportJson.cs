@@ -12,4 +12,5 @@ public static class SolveReportJson
         Converters = { new JsonStringEnumConverter() }
     };
     public static string Serialize(SolveReport report) => JsonSerializer.Serialize(report, Options);
+    public static string Serialize(BatchSolveReport report) => JsonSerializer.Serialize(report, Options);
 }

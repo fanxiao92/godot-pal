@@ -130,6 +130,8 @@ internal sealed class BattleExecution
     public BattlePause? PendingPause { get; private set; }
     public ClassicBattleView Current => lifecycle.Current.Combat;
     public BattleStateSnapshot State => CaptureState();
+    internal uint RandomState => random.CurrentState;
+    internal string EventHash => Result?.EventHash ?? BattleSetupJson.Hash(events.ToArray());
     public IReadOnlyList<BattleEvent> Events => events.AsReadOnly();
     public BattleCommandCatalog QueryCommands(int partyIndex) =>
         PendingPause is null && Result is null ? lifecycle.QueryCommands(partyIndex) : BattleCommandCatalog.Empty;

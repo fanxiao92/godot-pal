@@ -5,7 +5,7 @@ using Pal.Core.State;
 namespace Pal.Core.Battle;
 
 /// <summary>Versioned immutable content resolution. It performs no I/O and never carries live owners.</summary>
-public sealed class BattleDataRepository
+public sealed partial class BattleDataRepository
 {
     private readonly BattleFixedData data;
     public string DataVersion { get; }

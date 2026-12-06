@@ -31,6 +31,9 @@ public sealed class BattleSession
     public ClassicBattleView Current => execution.Current;
     public BattleStateSnapshot State => execution.State;
     public IReadOnlyList<BattleEvent> Events => execution.Events;
+    /// <summary>Entropy and canonical event digest at the exact current receipt boundary.</summary>
+    public uint RandomState => execution.RandomState;
+    public string EventHash => execution.EventHash;
     public BattlePause? PendingPause => execution.PendingPause;
     public BattleCommandCatalog QueryCommands(int partyIndex) => execution.QueryCommands(partyIndex);
     public void Select(BattleCommand command)

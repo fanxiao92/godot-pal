@@ -964,10 +964,10 @@ $script:ResourceLintPassed = $false
 if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
     # This report-producing command validates its own arguments before any .NET process.
     # In particular, its --out names a report file rather than a test artifact directory.
-    $usage = 'Use solve-battle --input <battle-setup.json> [--data <fixed-data.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>].'
+    $usage = 'Use solve-battle --input <battle-setup.json> [--data <fixed-data.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>], or solve-battle --batch <manifest.json> --out <report-directory>.'
     if ($CliArgs.Count -eq 2 -and $CliArgs[1] -eq '--help') { Write-Output $usage; exit 0 }
     $options = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
-    $allowed = @('input', 'data', 'goal', 'beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit', 'out', 'repo-root')
+    $allowed = @('input', 'data', 'equipment-plan', 'batch', 'goal', 'beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit', 'out', 'repo-root')
     $script:SolveBattleArtifactsDirectory = ''
     $solveClock = [Diagnostics.Stopwatch]::StartNew()
     function Get-SolveBattleArtifactsDirectory {
@@ -1006,7 +1006,10 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
                 $CliArgs[$i + 1].StartsWith('--') -or -not $options.TryAdd($key, $CliArgs[$i + 1])) { throw 'option' }
             if ($key -eq 'repo-root') { $script:RepoRoot = [IO.Path]::GetFullPath($options[$key]) }
         }
-        if (-not $options.ContainsKey('input')) { throw 'input' }
+        if ($options.ContainsKey('input') -eq $options.ContainsKey('batch')) { throw 'input' }
+        if ($options.ContainsKey('batch')) {
+            if (-not $options.ContainsKey('out') -or @($options.Keys | Where-Object { $_ -notin @('batch', 'out', 'repo-root') }).Count -gt 0) { throw 'batch' }
+        }
         if ($options.ContainsKey('goal') -and $options['goal'] -cnotin @('win', 'lose', 'win-or-escape', 'continue-game')) { throw 'goal' }
         foreach ($key in @('beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit')) {
             if (-not $options.ContainsKey($key)) { continue }

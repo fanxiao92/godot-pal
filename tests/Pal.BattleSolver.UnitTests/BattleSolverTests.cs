@@ -5,6 +5,405 @@ namespace Pal.BattleSolver.Tests;
 
 public sealed class BattleSolverTests
 {
+    [Fact]
+    public void Equipment_plan_preserves_declared_mode_without_activating_unrelated_effect_registers()
+    {
+        var (setup, data) = SolverBattleFixture.UndeclaredEquipment();
+        string original = BattleSetupJson.Serialize(setup);
+        Assert.Equal(20, BattleSession.Start(setup, data).Current.Players[0].Attack);
+        var changed = data.ApplyEquipmentPlan(setup, [new(0, 0, 0)]);
+        Assert.True(!changed.State.Equipment.Declared,
+            "Equipment plans must preserve the declared-effect mode instead of enabling unrelated registers.");
+        Assert.Equal(77, Assert.Single(changed.State.Equipment.Registers, r => r.RoleId == 0 && r.RegisterIndex == 6).Fields[17]);
+        Assert.Equal(20, BattleSession.Start(changed, data).Current.Players[0].Attack);
+        Assert.Equal(setup.RandomState, changed.RandomState);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void A_nonempty_plan_in_undeclared_mode_is_rejected_by_the_existing_battle_input_domain()
+    {
+        var (setup, data) = SolverBattleFixture.UndeclaredEquipment();
+        string original = BattleSetupJson.Serialize(setup);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0), EquipmentPlan: [new(0, 3, 100)]), new FixedClock());
+        Assert.True(report.Conclusion == "invalid_input",
+            "Undeclared equipment mode must not be silently expanded by an equipment plan.");
+        Assert.Equal("equipment_plan", report.FailureStage);
+        Assert.Equal("unsupported_effective_battle_setup", report.FailureReason);
+        Assert.Equal(0, report.Scope.NodesEvaluated);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void Nested_poison_scripts_cannot_reset_the_equipment_plans_shared_instruction_allowance()
+    {
+        var commands = new List<System.Text.Json.Nodes.JsonObject>
+        {
+            SolverBattleFixture.Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 })
+        };
+        for (int address = 2; address < 2102; address++) commands.Add(SolverBattleFixture.Command(address, 0x90,
+            "setObjectScript", new() { ["objectId"] = 99, ["slotIndex"] = 1, ["value"] = 0 }));
+        commands.Add(SolverBattleFixture.Command(2102, 0x29, "applyPoisonToPlayer", new() { ["scope"] = 0, ["objectId"] = 44 }));
+        commands.Add(SolverBattleFixture.Command(2103, 0, "end", new() { ["mode"] = "keep" }));
+        for (int address = 2104; address < 4204; address++) commands.Add(SolverBattleFixture.Command(address, 0x90,
+            "setObjectScript", new() { ["objectId"] = 99, ["slotIndex"] = 1, ["value"] = 0 }));
+        commands.Add(SolverBattleFixture.Command(4204, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Equipment(SolverBattleFixture.Scripts(commands.ToArray()), poisonScript: 2104);
+        string original = BattleSetupJson.Serialize(setup);
+        var report = new BattleSolver().Solve(new(setup, data, EquipmentPlan: [new(0, 3, 100)]), new FixedClock());
+        Assert.Equal("invalid_input", report.Conclusion);
+        Assert.Equal("replay_step_limit", report.FailureReason);
+        Assert.Equal(0, report.Scope.NodesEvaluated);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void Nested_poison_scripts_share_the_equipment_plans_private_owners_and_entropy()
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 }),
+            SolverBattleFixture.Command(2, 0x29, "applyPoisonToPlayer", new() { ["scope"] = 0, ["objectId"] = 44 }),
+            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            SolverBattleFixture.Command(4, 0x90, "setObjectScript", new() { ["objectId"] = 99, ["slotIndex"] = 1, ["value"] = 0 }),
+            SolverBattleFixture.Command(5, 1, "end", new() { ["mode"] = "advance" }));
+        var (setup, data) = SolverBattleFixture.Equipment(scripts, poisonScript: 4);
+        string original = BattleSetupJson.Serialize(setup);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0), EquipmentPlan: [new(0, 3, 100)]), new FixedClock());
+        Assert.True(report.Conclusion == "not_found_within_scope",
+            "Nested poison scripts must use the plan's private owners and execution scope.");
+        var changed = data.ApplyEquipmentPlan(setup, [new(0, 3, 100)]);
+        Assert.Equal(0x75432777u, changed.RandomState);
+        Assert.Contains(changed.State.ObjectScripts, s => s.ObjectId == 99 && s.SlotIndex == 1 && s.Entry == 0);
+        var poison = Assert.Single(changed.State.Poisons[0].Slots.Where(s => s.PoisonId == 44));
+        Assert.Equal(6, poison.ScriptEntry);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void Enemy_equip_exchange_reports_disappearing_inventory_stock_as_exhausted()
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 }),
+            SolverBattleFixture.Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Equipment(scripts, readyScript: 1);
+        var battle = BattleSession.Start(setup, data);
+        Assert.Equal(1, new Pal.Core.State.InventoryLiveState(battle.State.Inventory!).GetAmount(100));
+        battle.SelectAttack(0, 0);
+        int remaining = 100;
+        while (battle.Result is null && battle.PendingPause?.Kind != "roundBoundary" && --remaining > 0)
+        {
+            if (battle.PendingPause is { } pause) Assert.True(battle.Acknowledge(pause.Sequence));
+            else Assert.True(battle.Advance());
+        }
+        Assert.True(remaining > 0);
+        Assert.Equal("roundBoundary", battle.PendingPause?.Kind);
+        var inventory = new Pal.Core.State.InventoryLiveState(battle.State.Inventory!);
+        Assert.Equal(0, inventory.GetAmount(100));
+        Assert.Equal(1, inventory.GetAmount(99));
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1, CandidatesPerMember: 1)), new FixedClock());
+        var trace = Assert.Single(report.NearMisses);
+        Assert.Equal(battle.EventHash, trace.EventHash);
+        Assert.True(trace.Diagnosis.ExhaustedResources.Any(r => r.Kind == "item" && r.Id == 100 && r.Round == 1),
+            "An observed inventory exchange must report the incoming stock reaching zero.");
+    }
+
+    [Fact]
+    public void Near_miss_reports_observed_knockout_mana_exhaustion_and_fatal_state_without_claiming_causation()
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x1C, "changeMp", new() { ["scope"] = 0, ["amount"] = -20 }),
+            SolverBattleFixture.Command(2, 0x2D, "setStatusPlayer", new() { ["status"] = 3, ["rounds"] = 4 }),
+            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Create(30000, enemyAttack: 1000, playerAttack: 1, scripts: scripts, magicScript: 1);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1)), new FixedClock());
+        Assert.Equal("not_found_within_scope", report.Conclusion);
+        var trace = Assert.Single(report.NearMisses.Where(n => n.Rounds.SelectMany(r => r.Commands).Any(c => c.Kind == BattleCommandKind.Magic)));
+        Assert.Equal(1, trace.Diagnosis.FirstDeathRound);
+        Assert.Equal(1, trace.Diagnosis.SurvivalShortfallHpLowerBound);
+        Assert.Equal(1, trace.Diagnosis.ResourceExhaustionRound);
+        Assert.Contains(trace.Diagnosis.ExhaustedResources, resource => resource.Kind == "mp" && resource.Id == 0 && resource.Round == 1);
+        Assert.Contains(BattleStatus.Silence, Assert.Single(trace.Diagnosis.FatalStates).Statuses);
+        Assert.Contains("causation is unproven", trace.Diagnosis.Meaning);
+        Assert.InRange(trace.Diagnosis.DamageShortfallHp, 1, 30000);
+    }
+
+    [Fact]
+    public void What_if_preserves_all_six_roles_raw_words_poison_and_real_random_continuation()
+    {
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 }),
+            SolverBattleFixture.Command(2, 6, "randomJump", new() { ["rate"] = 50, ["to"] = "L0003" }),
+            SolverBattleFixture.Command(3, 0x1A, "setPlayerStat", new() { ["field"] = 17, ["value"] = 35, ["roleOperand"] = 0 }),
+            SolverBattleFixture.Command(4, 0x90, "setObjectScript", new() { ["objectId"] = 99, ["slotIndex"] = 1, ["value"] = 0 }),
+            SolverBattleFixture.Command(5, 1, "end", new() { ["mode"] = "advance" }));
+        var (setup, data) = SolverBattleFixture.Equipment(scripts, fullRoster: true);
+        int?[] attackAll = [null, 0, 1, 65535, 42, null];
+        int?[] cooperative = [65535, null, 0, 1, null, 99];
+        var equipment = BattleEquipmentState.FromSnapshot(setup.State.Equipment);
+        for (int role = 0; role < 6; role++)
+        {
+            if (attackAll[role] is int word) equipment.SetEffectRegisterField(role, 6, 4, word);
+            if (cooperative[role] is int magic) equipment.SetEffectRegisterField(role, 6, 65, magic);
+        }
+        var poisonSlots = setup.State.Poisons[0].Slots.ToArray();
+        poisonSlots[0] = new(5, 0);
+        setup = setup with { UseCurrentEquipment = false, CombatRoleIds = [0], State = setup.State with
+            { Equipment = equipment.Capture(), Poisons = [new(0, poisonSlots)], PoisonLevels = [new(5, 99)] } };
+        string original = BattleSetupJson.Serialize(setup);
+        var changed = data.ApplyEquipmentPlan(setup, [new(0, 3, 100)]);
+        Assert.Equal(0x75432777u, changed.RandomState);
+        Assert.Equal(6, changed.State.Roles.Count);
+        Assert.False(changed.UseCurrentEquipment);
+        Assert.Equal(new[] { 0 }, changed.CombatRoleIds);
+        var restored = BattleEquipmentState.FromSnapshot(changed.State.Equipment);
+        for (int role = 0; role < 6; role++)
+        {
+            Assert.Equal(attackAll[role], restored.AttackAllWord(role, 6));
+            Assert.Equal(cooperative[role], restored.CooperativeMagicWord(role, 6));
+        }
+        Assert.Equal(5, changed.State.Poisons[0].Slots[0].PoisonId);
+        Assert.Contains(changed.State.ObjectScripts, row => row.ObjectId == 99 && row.SlotIndex == 1 && row.Entry == 0);
+        Assert.Contains(changed.State.ObjectScripts, row => row.ObjectId == 100 && row.SlotIndex == 1 && row.Entry == 6);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Theory]
+    [InlineData("purchase", "not_found_within_scope")]
+    [InlineData("missing_stock", "invalid_input")]
+    [InlineData("unknown_inventory", "invalid_input")]
+    [InlineData("unknown_cash", "invalid_input")]
+    [InlineData("unquoted_store", "invalid_input")]
+    [InlineData("fake_item", "invalid_input")]
+    [InlineData("ineligible", "invalid_input")]
+    [InlineData("active_zero_entry", "invalid_input")]
+    public void Equipment_transactions_require_real_stock_or_an_explicit_store_quote_and_known_cash(string scenario, string conclusion)
+    {
+        var (setup, data) = SolverBattleFixture.Equipment();
+        setup = setup with { State = setup.State with { Inventory = [] } };
+        int item = scenario == "fake_item" ? 101 : scenario == "ineligible" ? 102 : 100;
+        int? store = scenario == "missing_stock" ? null : scenario == "unquoted_store" ? 3 : 2;
+        if (scenario == "unknown_inventory") setup = setup with { State = setup.State with { Inventory = null } };
+        if (scenario == "unknown_cash") setup = setup with { State = setup.State with { Cash = null } };
+        if (scenario == "active_zero_entry") setup = setup with { State = setup.State with { ObjectScripts = [new(100, 1, 0)] } };
+        string original = BattleSetupJson.Serialize(setup);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0),
+            EquipmentPlan: [new(0, 3, item, store)]), new FixedClock());
+        Assert.Equal(conclusion, report.Conclusion);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+        if (scenario == "purchase")
+        {
+            Assert.Equal(123u, report.OriginalEquipment!.Cash);
+            Assert.Equal(90u, report.Equipment!.Cash); // real price40, then actual equip script cash+7
+            Assert.Equal(2, Assert.Single(report.EquipmentPlan).StoreId);
+            Assert.False(report.Equipment.Candidates[0].ProgressReachabilityVerified);
+        }
+        else
+        {
+            Assert.Equal("equipment_plan", report.FailureStage);
+            Assert.Equal("invalid_plan", report.FailureReason);
+            Assert.Equal(0, report.Scope.NodesEvaluated);
+        }
+    }
+
+    [Fact]
+    public void Same_item_replay_and_unload_preserve_real_inventory_and_hand_cleanup()
+    {
+        var (setup, data) = SolverBattleFixture.Equipment();
+        var first = data.ApplyEquipmentPlan(setup, [new(0, 3, 100)]);
+        var status = first.State.Roles[0].Statuses.ToArray();
+        status[8] = 1000;
+        first = first with { State = first.State with { Roles = [first.State.Roles[0] with { Statuses = status }] } };
+        var same = data.ApplyEquipmentPlan(first, [new(0, 3, 100)]);
+        Assert.Equal(35, BattleEquipmentState.FromSnapshot(same.State.Equipment).AttackBonus(0));
+        Assert.Equal(0, same.State.Roles[0].Statuses[8]);
+        Assert.Equal(137u, same.State.Cash);
+        var removed = data.ApplyEquipmentPlan(same, [new(0, 3, 0)]);
+        Assert.Equal(0, removed.State.Roles[0].Equipment[3]);
+        Assert.Equal(0, BattleEquipmentState.FromSnapshot(removed.State.Equipment).AttackBonus(0));
+        Assert.Equal(1, new Pal.Core.State.InventoryLiveState(removed.State.Inventory!).GetAmount(100));
+        Assert.Equal(1, new Pal.Core.State.InventoryLiveState(removed.State.Inventory!).GetAmount(99));
+    }
+
+    [Theory]
+    [InlineData(false, "replay_step_limit")]
+    [InlineData(true, "interactive_decision_outside_replay_scope")]
+    public void Equipment_replay_rejects_unsupported_scope_without_entering_search(bool interactive, string reason)
+    {
+        var scripts = SolverBattleFixture.Scripts(interactive
+            ? SolverBattleFixture.Command(1, 0xA, "confirmNoJump", new() { ["to"] = "L0002" })
+            : SolverBattleFixture.Command(1, 3, "goto", new() { ["to"] = "L0001", ["limit"] = 0 }));
+        var (setup, data) = SolverBattleFixture.Equipment(scripts);
+        string original = BattleSetupJson.Serialize(setup);
+        var report = new BattleSolver().Solve(new(setup, data, EquipmentPlan: [new(0, 3, 100)]), new FixedClock());
+        Assert.Equal("invalid_input", report.Conclusion);
+        Assert.Equal("equipment_plan", report.FailureStage);
+        Assert.Equal(reason, report.FailureReason);
+        Assert.Equal(0, report.Scope.NodesEvaluated);
+        Assert.Empty(report.NearMisses);
+        Assert.Contains("4096", report.EquipmentExecutionScope);
+        Assert.Contains("16", report.EquipmentExecutionScope);
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void Batch_keeps_every_independent_report_and_separates_invalid_input_from_bottlenecks()
+    {
+        var (setup, data) = SolverBattleFixture.Create();
+        SolveRequest[] requests = [new(setup, data), new(setup, data, Budget: new(RoundLimit: 0)),
+            new(setup with { DataVersion = "C:\\synthetic-private\\input.json" }, data)];
+        var batch = new BattleSolver().SolveBatch(requests, () => new FixedClock());
+        Assert.True(batch.Summary.Found == 1 && batch.Summary.NotFound == 1 && batch.Summary.InvalidInput == 1,
+            "A batch must keep separate found, not-found and invalid-input counts.");
+        Assert.Equal(new[] { 1, 2, 3 }, batch.Items.Select(i => i.Index));
+        Assert.Equal(new[] { "found", "not_found_within_scope", "invalid_input" }, batch.Items.Select(i => i.Report.Conclusion));
+        Assert.Equal(SolveReportJson.Serialize(new BattleSolver().Solve(requests[0], new FixedClock())),
+            SolveReportJson.Serialize(batch.Items[0].Report));
+        Assert.Equal(2, Assert.Single(batch.Summary.Bottlenecks).Index);
+        Assert.Equal("round_limit", batch.Summary.Bottlenecks[0].StopCondition);
+        Assert.DoesNotContain("synthetic-private", System.Text.Json.JsonSerializer.Serialize(batch));
+        var changed = requests.ToArray();
+        changed[0] = changed[0] with { Goal = BattleGoal.Lose, Budget = new(RoundLimit: 1) };
+        var second = new BattleSolver().SolveBatch(changed, () => new FixedClock());
+        Assert.Equal(SolveReportJson.Serialize(batch.Items[1].Report), SolveReportJson.Serialize(second.Items[1].Report));
+    }
+
+    [Fact]
+    public void Explicit_equipment_plan_replays_real_scripts_and_solves_an_independent_complete_setup()
+    {
+        var (setup, data) = SolverBattleFixture.Equipment();
+        setup = setup with { CombatRoleIds = [0], State = setup.State with
+        {
+            Script = setup.State.Script with { EffectiveSceneId = 7, CollectValue = 12, FadedToRed = true, ScreenRestoreCount = 2 },
+            ObjectScripts = [new(100, 1, 1), new(99, 1, 0)],
+            ScriptEffects = [new(1, 0, "synthetic-existing-effect", "{}")]
+        } };
+        string original = BattleSetupJson.Serialize(setup);
+        string fixedData = data.ExportJson();
+        BattleEquipmentReplacement[] plan = [new(0, 3, 100)];
+        var changed = data.ApplyEquipmentPlan(setup, plan);
+        Assert.True(changed.State.Roles[0].Equipment[3] == 100,
+            "An explicit replacement must execute the real equipment script on an independent setup.");
+        Assert.Equal(20, changed.State.Roles[0].Attack);
+        var register = BattleEquipmentState.FromSnapshot(changed.State.Equipment);
+        Assert.Equal(35, register.AttackBonus(0));
+        Assert.Equal(10, register.DefenseBonus(0));
+        Assert.Equal(99, register.LastUnequippedItem);
+        var inventory = new Pal.Core.State.InventoryLiveState(changed.State.Inventory!);
+        Assert.Equal(0, inventory.GetAmount(100));
+        Assert.Equal(1, inventory.GetAmount(99));
+        Assert.Equal(130u, changed.State.Cash);
+        Assert.Equal(setup.RandomState, changed.RandomState);
+        Assert.Equal(7, changed.State.Script.EffectiveSceneId);
+        Assert.Equal(12, changed.State.Script.CollectValue);
+        Assert.True(changed.State.Script.FadedToRed);
+        Assert.Equal(2, changed.State.Script.ScreenRestoreCount);
+        Assert.Equal(setup.CombatRoleIds, changed.CombatRoleIds);
+        Assert.Equal(setup.UseCurrentEquipment, changed.UseCurrentEquipment);
+        Assert.Contains(changed.State.ObjectScripts, s => s.ObjectId == 99 && s.SlotIndex == 1 && s.Entry == 0);
+        Assert.Contains(changed.State.ScriptEffects, e => e.Op == "synthetic-existing-effect");
+        var battle = BattleSession.Start(changed, data);
+        Assert.Equal(55, battle.Current.Players[0].Attack);
+        Assert.Equal(10, battle.Current.Players[0].Defense);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0), EquipmentPlan: plan), new FixedClock());
+        Assert.Equal(130u, report.Equipment!.Cash);
+        Assert.Equal(123u, report.OriginalEquipment!.Cash);
+        using var json = System.Text.Json.JsonDocument.Parse(SolveReportJson.Serialize(report));
+        Assert.Equal(100, json.RootElement.GetProperty("equipmentPlan")[0].GetProperty("itemId").GetInt32());
+        Assert.Equal(original, BattleSetupJson.Serialize(setup));
+        Assert.Equal(fixedData, data.ExportJson());
+    }
+
+    [Fact]
+    public void Equipment_facts_distinguish_owned_items_real_store_quotes_and_unknown_cash()
+    {
+        var (setup, data) = SolverBattleFixture.Equipment();
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0)), new FixedClock());
+        using var json = System.Text.Json.JsonDocument.Parse(SolveReportJson.Serialize(report));
+        Assert.True(json.RootElement.TryGetProperty("equipment", out var equipment),
+            "The report must attach real equipment facts and the setup wallet.");
+        Assert.Equal(123u, equipment.GetProperty("cash").GetUInt32());
+        var rows = equipment.GetProperty("candidates").EnumerateArray().ToArray();
+        Assert.Equal(new[] { 99, 100 }, rows.Select(r => r.GetProperty("objectId").GetInt32()));
+        var candidate = rows[1];
+        Assert.Equal(40, candidate.GetProperty("price").GetInt32());
+        Assert.Equal(1, candidate.GetProperty("bagCount").GetInt32());
+        Assert.Equal(2, Assert.Single(candidate.GetProperty("storeIds").EnumerateArray()).GetInt32());
+        Assert.False(candidate.GetProperty("progressReachabilityVerified").GetBoolean());
+        Assert.Equal(35, candidate.GetProperty("numericSummary")[0].GetProperty("attack").GetInt32());
+        var unknown = new BattleSolver().Solve(new(setup with { State = setup.State with { Cash = null } }, data,
+            Budget: new(RoundLimit: 0)), new FixedClock());
+        using var unknownJson = System.Text.Json.JsonDocument.Parse(SolveReportJson.Serialize(unknown));
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, unknownJson.RootElement.GetProperty("equipment").GetProperty("cash").ValueKind);
+    }
+
+    [Fact]
+    public void Bounded_search_reports_three_distinct_complete_traces_with_observed_diagnoses()
+    {
+        var (setup, data) = SolverBattleFixture.Create(30000, playerAttack: 1, boss: true);
+        setup = setup with { State = setup.State with { Roles = setup.State.Roles.Select(r => r with { Hp = 30000, MaxHp = 30000 }).ToArray() } };
+        var request = new SolveRequest(setup, data, Budget: new(RoundLimit: 3));
+        var report = new BattleSolver().Solve(request, new FixedClock());
+        Assert.Equal("not_found_within_scope", report.Conclusion);
+        Assert.True(report.NearMisses.Count == 3,
+            "A bounded search must report its three highest-ranked distinct completed traces.");
+        Assert.Equal(3, report.NearMisses.Select(n => string.Join(";", n.Rounds.SelectMany(r => r.Commands))).Distinct().Count());
+        Assert.Equal(report.NearMisses.Select(n => n.Score).OrderByDescending(s => s), report.NearMisses.Select(n => n.Score));
+        Assert.All(report.NearMisses, trace =>
+        {
+            Assert.InRange(trace.Rounds.Count, 1, 3);
+            Assert.NotEmpty(trace.EventHash);
+            Assert.InRange(trace.Diagnosis.DamageShortfallHp, 1, 30000);
+            Assert.Equal(0, trace.Diagnosis.SurvivalShortfallHpLowerBound);
+            Assert.Null(trace.Diagnosis.FirstDeathRound);
+            Assert.Null(trace.Diagnosis.ResourceExhaustionRound);
+            Assert.Empty(trace.Diagnosis.FatalStates);
+            var battle = BattleSession.Start(setup, data);
+            for (int index = 0; index < trace.Rounds.Count; index++)
+            {
+                foreach (var command in trace.Rounds[index].Commands) battle.Select(command);
+                int remaining = 100;
+                while (battle.Result is null && battle.PendingPause?.Kind != "roundBoundary" && --remaining > 0)
+                {
+                    if (battle.PendingPause is { } pause) Assert.True(battle.Acknowledge(pause.Sequence));
+                    else Assert.True(battle.Advance());
+                }
+                Assert.True(remaining > 0, "Independent near-miss replay must reach a completed-round receipt.");
+                if (index + 1 < trace.Rounds.Count) Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+            }
+            Assert.Equal(trace.EventHash, battle.EventHash);
+            Assert.Equal(trace.RandomState, battle.RandomState);
+            Assert.Equal(trace.EventCount, battle.Events.Count);
+            Assert.InRange(battle.Current.Round, 1, 3);
+        });
+        var again = new BattleSolver().Solve(request, new FixedClock());
+        Assert.Equal(SolveReportJson.Serialize(report), SolveReportJson.Serialize(again));
+    }
+
+    [Fact]
+    public void Unmet_goal_keeps_the_actual_terminal_trace_and_replay_hash()
+    {
+        var (setup, data) = SolverBattleFixture.Create();
+        var report = new BattleSolver().Solve(new(setup, data, BattleGoal.Lose,
+            new(RoundLimit: 1, CandidatesPerMember: 1)), new FixedClock());
+        Assert.Equal("not_found_within_scope", report.Conclusion);
+        using var json = System.Text.Json.JsonDocument.Parse(SolveReportJson.Serialize(report));
+        Assert.True(json.RootElement.TryGetProperty("nearMisses", out var traces),
+            "An unmet goal must retain the actual completed trace in nearMisses.");
+        var trace = Assert.Single(traces.EnumerateArray());
+        Assert.Equal(0, trace.GetProperty("diagnosis").GetProperty("enemyRemainingHp").GetInt64());
+        Assert.Equal("Won", trace.GetProperty("outcome").GetString());
+        Assert.Single(trace.GetProperty("rounds").EnumerateArray());
+        var battle = BattleSession.Start(setup, data);
+        battle.SelectAttack(0, 0);
+        while (battle.Result is null)
+        {
+            if (battle.PendingPause is { } pause) Assert.True(battle.Acknowledge(pause.Sequence));
+            else Assert.True(battle.Advance());
+        }
+        Assert.Equal(battle.Result.EventHash, trace.GetProperty("eventHash").GetString());
+        Assert.Equal(battle.Result.RandomState, trace.GetProperty("randomState").GetUInt32());
+    }
+
     [Theory]
     [InlineData(1, "not_found_within_scope")]
     [InlineData(2, "found")]

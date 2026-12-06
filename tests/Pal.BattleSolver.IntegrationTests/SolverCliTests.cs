@@ -8,6 +8,101 @@ namespace Pal.BattleSolver.Tests;
 public sealed class SolverCliTests
 {
     [Theory]
+    [InlineData("roleId")]
+    [InlineData("slot")]
+    [InlineData("itemId")]
+    public async Task Missing_required_equipment_fields_are_input_errors_in_single_and_batch(string missing)
+    {
+        using var fixture = new InputFiles(equipment: true);
+        var fields = new Dictionary<string, int> { ["roleId"] = 0, ["slot"] = 3, ["itemId"] = 100 };
+        fields.Remove(missing);
+        string planJson = JsonSerializer.Serialize(new[] { fields });
+        string plan = Path.Combine(fixture.Root, "incomplete-plan.json");
+        File.WriteAllText(plan, planJson);
+        var single = await Run(fixture.Root, "--input", fixture.SetupPath, "--equipment-plan", plan, "--round-limit", "0");
+        using var singleJson = JsonDocument.Parse(single.Stdout);
+        Assert.True(singleJson.RootElement.GetProperty("conclusion").GetString() == "invalid_input" &&
+            singleJson.RootElement.GetProperty("failureStage").GetString() == "input",
+            "Equipment plan transport must reject every missing required coordinate before executing it.");
+        Assert.Equal(1, single.ExitCode);
+        string manifest = Path.Combine(fixture.Root, "incomplete-batch.json");
+        File.WriteAllText(manifest, "{\"formatVersion\":1,\"items\":[{\"input\":\"战斗 setup.json\",\"equipmentPlan\":" + planJson + "}," +
+            "{\"input\":\"战斗 setup.json\",\"budget\":{\"roundLimit\":0},\"equipmentPlan\":[{\"roleId\":0,\"slot\":3,\"itemId\":0}]}]}");
+        var batch = await Run(fixture.Root, "--batch", manifest, "--out", Path.Combine(fixture.Root, "incomplete-batch-out"));
+        using var batchJson = JsonDocument.Parse(batch.Stdout);
+        Assert.Equal(1, batch.ExitCode);
+        Assert.Equal(1, batchJson.RootElement.GetProperty("summary").GetProperty("invalidInput").GetInt32());
+        Assert.Equal(1, batchJson.RootElement.GetProperty("summary").GetProperty("notFound").GetInt32());
+        Assert.Equal("input", batchJson.RootElement.GetProperty("items")[0].GetProperty("report").GetProperty("failureStage").GetString());
+    }
+
+    [Fact]
+    public async Task Explicit_zero_equipment_item_is_a_legal_unload_in_the_single_cli()
+    {
+        using var fixture = new InputFiles(equipment: true);
+        string plan = Path.Combine(fixture.Root, "unload.json");
+        File.WriteAllText(plan, "[{\"roleId\":0,\"slot\":3,\"itemId\":0}]");
+        var process = await Run(fixture.Root, "--input", fixture.SetupPath, "--equipment-plan", plan, "--round-limit", "0");
+        using var json = JsonDocument.Parse(process.Stdout);
+        Assert.Equal(0, process.ExitCode);
+        var oldItem = json.RootElement.GetProperty("equipment").GetProperty("candidates").EnumerateArray()
+            .Single(candidate => candidate.GetProperty("objectId").GetInt32() == 99);
+        Assert.Equal(0, oldItem.GetProperty("equippedCount").GetInt32());
+        Assert.Equal(1, oldItem.GetProperty("bagCount").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Batch_manifest_writes_every_report_and_one_summary_with_manifest_relative_inputs(bool frontDoor)
+    {
+        using var fixture = new InputFiles();
+        string manifests = Path.Combine(fixture.Root, "manifests");
+        Directory.CreateDirectory(manifests);
+        string manifest = Path.Combine(manifests, "batch.json");
+        File.WriteAllText(manifest, JsonSerializer.Serialize(new { formatVersion = 1, items = new[]
+        {
+            new { input = "../战斗 setup.json", budget = new { roundLimit = 1 } },
+            new { input = "../战斗 setup.json", budget = new { roundLimit = 0 } },
+            new { input = "missing.json", budget = new { roundLimit = 1 } }
+        } }));
+        string output = Path.Combine(fixture.Root, "批量 reports");
+        var process = await RunProcess(frontDoor, fixture.Root, "--batch", manifest, "--out", output);
+        Assert.True(process.Stdout.TrimStart().StartsWith('{'),
+            "Batch CLI must write per-item reports and a combined summary.");
+        using var json = JsonDocument.Parse(process.Stdout);
+        Assert.True(json.RootElement.TryGetProperty("summary", out var summary),
+            "Batch CLI must write per-item reports and a combined summary.");
+        Assert.Equal(1, process.ExitCode);
+        Assert.Equal(1, summary.GetProperty("found").GetInt32());
+        Assert.Equal(1, summary.GetProperty("notFound").GetInt32());
+        Assert.Equal(1, summary.GetProperty("invalidInput").GetInt32());
+        Assert.Equal(process.Stdout.Trim(), File.ReadAllText(Path.Combine(output, "summary.json")).Trim());
+        for (int index = 1; index <= 3; index++)
+        {
+            using var item = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, $"battle-{index:D4}.json")));
+            Assert.Equal(new[] { "found", "not_found_within_scope", "invalid_input" }[index - 1], item.RootElement.GetProperty("conclusion").GetString());
+        }
+        Assert.DoesNotContain(fixture.Root, process.Stdout, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fixture.Root, process.Stderr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Single_cli_accepts_an_explicit_equipment_plan_file()
+    {
+        using var fixture = new InputFiles(equipment: true);
+        string plan = Path.Combine(fixture.Root, "plan.json");
+        File.WriteAllText(plan, "[{\"roleId\":0,\"slot\":3,\"itemId\":100}]");
+        var process = await Run(fixture.Root, "--input", fixture.SetupPath, "--equipment-plan", plan, "--round-limit", "0");
+        using var json = JsonDocument.Parse(process.Stdout);
+        Assert.True(json.RootElement.GetProperty("conclusion").GetString() == "not_found_within_scope",
+            "Single CLI must accept and execute the explicit equipment plan file.");
+        Assert.Equal(0, process.ExitCode);
+        Assert.Equal(130u, json.RootElement.GetProperty("equipment").GetProperty("cash").GetUInt32());
+        Assert.Equal(100, json.RootElement.GetProperty("equipmentPlan")[0].GetProperty("itemId").GetInt32());
+    }
+
+    [Theory]
     [InlineData("missing")]
     [InlineData("missing-value")]
     [InlineData("next-flag")]
@@ -119,11 +214,11 @@ public sealed class SolverCliTests
         private readonly string fixturesRoot = Path.GetFullPath(Path.Combine(ArtifactsDirectory(), "solver-cli-fixtures"));
         internal string Root { get; }
         internal string SetupPath => Path.Combine(Root, "战斗 setup.json");
-        internal InputFiles()
+        internal InputFiles(bool equipment = false)
         {
             Root = Path.Combine(fixturesRoot, "求解器 process test " + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Root);
-            var (setup, data) = SolverBattleFixture.Create();
+            var (setup, data) = equipment ? SolverBattleFixture.Equipment() : SolverBattleFixture.Create();
             File.WriteAllText(SetupPath, BattleSetupJson.Serialize(setup));
             File.WriteAllText(Path.Combine(Root, "data-" + data.DataVersion[7..] + ".json"), data.ExportJson());
         }

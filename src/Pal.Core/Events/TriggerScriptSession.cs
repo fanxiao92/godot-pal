@@ -53,6 +53,7 @@ public sealed partial class TriggerScriptSession
     internal int LastCaller => _lastCaller;
     private BattleScriptState? _battleScriptState;
     internal Func<int, int, ClassicBattleSession, (int NextEntry, bool Success)>? SetupNestedRunner { get; set; }
+    internal Func<int, int, int>? SetupPrivateNestedRunner { get; set; }
     internal Action? SetupEquipmentReplayer { get; set; }
     internal Action? SetupRoleHookReceipt { get; set; }
     internal Action<TriggerCommandSource, string>? SetupInstructionObserved { get; set; }
@@ -69,14 +70,18 @@ public sealed partial class TriggerScriptSession
         if (lifecycle is null) return;
         _setupLifecycle = lifecycle;
         if (battleScriptState is not null)
-        {
-            var globals = battleScriptState.Capture(caller, lastCaller);
-            Context = globals.DialogueContext;
-            Music = globals.Music;
-            FadedToRed = globals.FadedToRed;
-            ScreenRestoreCount = globals.ScreenRestoreCount;
-        }
+            RestoreSetupOwnedGlobals(battleScriptState);
         Phase = TriggerScriptPhase.WaitingForBattle;
+    }
+    // Equipment preparation explicitly owns the captured globals. Ordinary combat calls retain
+    // their existing new-dialogue-context rule (only the caller's color is inherited).
+    internal void RestoreSetupOwnedGlobals(BattleScriptState state)
+    {
+        var globals = state.Capture(Caller, _lastCaller);
+        Context = globals.DialogueContext;
+        Music = globals.Music;
+        FadedToRed = globals.FadedToRed;
+        ScreenRestoreCount = globals.ScreenRestoreCount;
     }
     private ClassicBattleLifecycleSession? _setupLifecycle;
     private readonly TriggerBattleContent? _battleContent;
@@ -1213,7 +1218,7 @@ public sealed partial class TriggerScriptSession
     {
         string category = command.Op is "requestReload" or "quitGame" ? "terminal" : "interactive";
         throw new InvalidDataException($"{command.Position}: unsupported {category} input '{command.Op}' "
-            + $"(0x{command.Source.Opcode:X4}) in a private battle script.");
+            + $"(0x{command.Source.Opcode:X4}) in a private battle script.", new PrivateScriptExternalInputException());
     }
 
     private static void PushScript(TriggerEventCollection events, Stack<WalkState> pending,
@@ -1645,6 +1650,7 @@ public sealed partial class TriggerScriptSession
     private int RunNestedPoisonPlayerScript(int scriptEntry, int roleId)
     {
         if (scriptEntry == 0) return 0;
+        if (SetupPrivateNestedRunner is not null) return SetupPrivateNestedRunner(scriptEntry, roleId);
         if (SetupNestedRunner is not null && ActiveBattle is { } battle)
             return SetupNestedRunner(scriptEntry, roleId, battle).NextEntry;
         var nested = _world is not null
@@ -1663,6 +1669,7 @@ public sealed partial class TriggerScriptSession
     private int RunNestedPoisonEnemyScript(int scriptEntry, int enemySlot)
     {
         if (scriptEntry == 0) return 0;
+        if (SetupPrivateNestedRunner is not null) return SetupPrivateNestedRunner(scriptEntry, enemySlot);
         if (SetupNestedRunner is not null && ActiveBattle is { } battle)
             return SetupNestedRunner(scriptEntry, enemySlot, battle).NextEntry;
         var nested = _world is not null
@@ -1796,6 +1803,7 @@ public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position,
     BattleMagicCastSegmentSpec? MagicCastSegment = null);
 /// <summary>The parked 0x00A0 quitGame ending sequence (WIN95 PAL_EndingScreen, excluding PAL_AdditionalCredits).</summary>
 public sealed record TriggerEndingRequest(Guid Id, TriggerPosition Position, EndingSequenceSession Session);
+internal sealed class PrivateScriptExternalInputException : Exception;
 /// <summary>The parked 0x0026/0x0027 shop menu: IsBuy names PAL_BuyMenu over the authored store
 /// row (StoreId = lprgStore index), otherwise PAL_SellMenu over the player's bag (StoreId 0).</summary>
 public sealed record TriggerShopRequest(Guid Id, TriggerPosition Position, bool IsBuy, int StoreId);
