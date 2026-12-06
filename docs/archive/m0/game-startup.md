@@ -31,7 +31,7 @@ dotnet restore GodotPal.sln
 dotnet build GodotPal.sln --no-restore
 dotnet test tests/Pal.Core.Tests/Pal.Core.Tests.csproj --no-build
 pwsh -NoProfile -File scripts/Test-GameStartup.ps1 `
-  -GodotPath "C:/Users/fanxiao/scoop/apps/godot-mono/current/godot-mono.console.exe"
+  -GodotPath "C:/Users/<user>/scoop/apps/godot-mono/current/godot-mono.console.exe"
 ```
 
 Godot 路径替换为自己的完整安装目录内的 console 可执行文件，不使用普通版引擎或 Scoop shim。脚本校验引擎版本，运行 headless 导入与启动，日志写入唯一的系统临时目录。
@@ -55,7 +55,7 @@ headless 启动使用 `--quit-after 60` 运行有限帧数，正式游戏本身�
 ## 桌面可视验收（已通过）
 
 ```powershell
-& "C:/Users/fanxiao/scoop/apps/godot-mono/current/godot-mono.console.exe" --path src/Pal.Game
+& "C:/Users/<user>/scoop/apps/godot-mono/current/godot-mono.console.exe" --path src/Pal.Game
 ```
 
 或者在 Godot .NET 编辑器中导入 `src/Pal.Game/project.godot` 并运行。

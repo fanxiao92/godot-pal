@@ -10,7 +10,7 @@ The static loader requires an `Assets` root. Explicitly copy the committed nativ
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-$Godot = 'C:/Users/xiaofan/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe'
+$Godot = $env:GODOT_BIN
 $existing = @(Get-Process -Name 'godot*' -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
 if ($existing.Count) { $existing | Format-Table; throw 'Confirm existing Godot ownership before preparing.' }
 $static = 'src/Pal.Game/Assets/AuthoredBattle/Static'

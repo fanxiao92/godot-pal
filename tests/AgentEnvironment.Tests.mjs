@@ -19,8 +19,12 @@ test('installed pi-subagents resolves project worker override and assembles fres
   const cwd = path.join(directory, 'project with spaces');
   const agentDir = path.join(directory, 'isolated-agent');
   fs.mkdirSync(agentDir); fs.mkdirSync(path.join(cwd, '.pi'), { recursive: true });
-  fs.mkdirSync(path.join(cwd, 'docs/agents'), { recursive: true });
-  for (const file of ['.pi/settings.json', 'AGENTS.md', 'docs/agents/execution-environment.md']) fs.copyFileSync(path.join(repository, file), path.join(cwd, file));
+  const projectSettingsRaw = JSON.parse(fs.readFileSync(path.join(repository, '.pi/settings.json'), 'utf8'));
+  const configuredReads = projectSettingsRaw?.subagents?.agentOverrides?.worker?.defaultReads ?? ['context.md', 'plan.md'];
+  for (const file of ['.pi/settings.json', 'AGENTS.md', ...configuredReads.filter(f => fs.existsSync(path.join(repository, f)))]) {
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+    fs.copyFileSync(path.join(repository, file), path.join(cwd, file));
+  }
   fs.writeFileSync(path.join(cwd, 'context.md'), 'Synthetic context material');
   fs.writeFileSync(path.join(cwd, 'plan.md'), 'Synthetic plan material');
   fs.writeFileSync(path.join(agentDir, 'AGENTS.md'), 'PRIVATE_GLOBAL_CANARY_NOT_FOR_WORKER');

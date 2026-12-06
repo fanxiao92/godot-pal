@@ -190,7 +190,7 @@ export function codingTools(sdk: Sdk, request: CodingRequest, signal: AbortSigna
         catch (error) { return reject(error); }
       },
     }));
-    tools.push(typedTool({ name: 'unit_test', label: 'Run Unit project via pal.ps1', description: 'Run a complete approved Core/CLI Unit project via ./pal.ps1 test unit, optionally narrowed by one FullyQualifiedName= or ~ method/class-prefix filter. Optional exact RED declaration is frozen before launch; abnormal results stop.', parameters: Type.Object({ project: Type.Union([Type.Literal(unitProjects[0]), Type.Literal(unitProjects[1])]), filter: Type.Optional(Type.String()), expectedFailure }, { additionalProperties: false }),
+    tools.push(typedTool({ name: 'unit_test', label: 'Run Unit project via pal.ps1', description: 'Run a complete approved Core/CLI/Solver Unit project via ./pal.ps1 test unit, optionally narrowed by one FullyQualifiedName= or ~ method/class-prefix filter. Optional exact RED declaration is frozen before launch; abnormal results stop.', parameters: Type.Object({ project: Type.Union([Type.Literal(unitProjects[0]), Type.Literal(unitProjects[1]), Type.Literal(unitProjects[2])]), filter: Type.Optional(Type.String()), expectedFailure }, { additionalProperties: false }),
       execute: async (_id, params) => serialize(() => perform({ scope: 'unit', ...params })),
     }));
     if (engine) tools.push(typedTool({ name: 'engine_test', label: 'Run approved Prepare/Game check via pal.ps1', description: 'Unified ./pal.ps1 front-door only; Prepare whole scope or committable Game suite with optional approved TestCategory and optional one FQN method/class-prefix filter. Global engine lock and PID/Name guard. No full gate, private RealAssets data, GPU, arbitrary commands or timeout overrides.', parameters: Type.Object({ scope: Type.Union([Type.Literal('prepare'), Type.Literal('game')]), category: Type.Optional(Type.Union(gameCategories.map(category => Type.Literal(category)))), filter: Type.Optional(Type.String()), expectedFailure }, { additionalProperties: false }),
@@ -200,28 +200,30 @@ export function codingTools(sdk: Sdk, request: CodingRequest, signal: AbortSigna
   return tools;
 }
 // Use the harness's versioned contract, not an unrelated file in the target checkout.
-const environmentContract = fileURLToPath(new URL('../../docs/agents/execution-environment.md', import.meta.url));
+const defaultEnvironmentContract = fileURLToPath(new URL('../../docs/agents/execution-environment.md', import.meta.url));
+const fallbackRootAgents = fileURLToPath(new URL('../../AGENTS.md', import.meta.url));
 export async function codingResourceLoader(sdk: Sdk, request: CodingRequest, agentDir: string, settingsManager: Pi.SettingsManager, tools: Pi.ToolDefinition[]): Promise<Pi.DefaultResourceLoader> {
-  const contract = fs.readFileSync(environmentContract, 'utf8');
+  const contractSource = fs.existsSync(defaultEnvironmentContract) ? defaultEnvironmentContract : fallbackRootAgents;
+  const contract = fs.existsSync(contractSource) ? fs.readFileSync(contractSource, 'utf8') : '';
   const environment = {
     capturedUtc: new Date().toISOString(),
     platform: process.platform, release: os.release(), arch: process.arch,
     cwd: request.cwd, node: process.version, nodeExecutable: process.execPath,
     tools: tools.map(tool => tool.name), engineChecksAuthorized: tools.some(tool => tool.name === 'engine_test'),
     nativeExecution: { shell: false, arguments: 'argv', textEncoding: 'utf8' },
-    contract: { source: environmentContract, sha256: hash(contract) },
+    contract: { source: contractSource, sha256: hash(contract) },
   };
   const environmentFile = path.join(request.directory, 'environment.json');
   const contractFile = path.join(request.directory, 'environment-contract.txt');
   atomicJson(environmentFile, environment);
   fs.writeFileSync(contractFile, contract, 'utf8');
+  const extraAgents = contract
+    ? [{ path: contractFile, content: contract }, { path: environmentFile, content: `# Host execution environment (capabilities, not permission)\n${JSON.stringify(environment, null, 2)}` }]
+    : [{ path: environmentFile, content: `# Host execution environment (capabilities, not permission)\n${JSON.stringify(environment, null, 2)}` }];
   const loader = new sdk.DefaultResourceLoader({
     cwd: request.cwd, agentDir, settingsManager,
     noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true,
-    agentsFilesOverride: current => ({ agentsFiles: [...current.agentsFiles,
-      { path: contractFile, content: contract },
-      { path: environmentFile, content: `# Host execution environment (capabilities, not permission)\n${JSON.stringify(environment, null, 2)}` },
-    ] }),
+    agentsFilesOverride: current => ({ agentsFiles: [...current.agentsFiles, ...extraAgents] }),
   });
   await loader.reload();
   return loader;

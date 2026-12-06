@@ -16,7 +16,7 @@ M3 已完成主线交付。最终回填见[父规格 #20](https://github.com/fan
 
 新独立完整门在`task/m3-finalize@fa5c4a4fd71d82aa22ac13bf6cd060bab6e2b07a`加读取器/前置回归补丁运行，UTC **2026-10-23T17:26:39.629120Z–17:36:13.458793Z**，own pwsh PID54856，实际**exit0/573.830秒**、无outer timeout。metadata12组、strict journal回归、boundary8及全部后续阶段从头完整：Core328P、CLI330P＋2原skip、Prepare52P；Game66/79/97三轮各242P，discovery245；3控制各指定失败/exit1，startup六stage exit0；15完整TRX/15runId/1441executionId、1436P＋2原skip＋3指定F，19主dotnet均完整、前16exit0后三个指定exit1。独立审计核逐条图/状态/诊断与源码期望，不拼此前成功。
 
-1064候选源在运行区间SHA/长度/mtime全恒定，运行结束先仅说明同步；原main958/integration1058源/Git状态及5278资源保护全同，最终受限进程快照空。固定工具/预算、独立空NuGet两缓存并保留bin/.godot，非clean checkout，无新GPU/人工/真实资源准备。原件`C:/Users/xiaofan/.pi/m3-closeout-02/gate-03/`、`gate-03-run/`、`gate-03-audit.json`和`journal-fix-01/`。三次本轮失败CI及旧失败均不改判，精确远端与主线交付仍按页首#26/#20入口分列。
+1064候选源在运行区间SHA/长度/mtime全恒定，运行结束先仅说明同步；原main958/integration1058源/Git状态及5278资源保护全同，最终受限进程快照空。固定工具/预算、独立空NuGet两缓存并保留bin/.godot，非clean checkout，无新GPU/人工/真实资源准备。原件`C:/Users/<user>/.pi/m3-closeout-02/gate-03/`、`gate-03-run/`、`gate-03-audit.json`和`journal-fix-01/`。三次本轮失败CI及旧失败均不改判，精确远端与主线交付仍按页首#26/#20入口分列。
 
 随后Spec增量复核发现journal-check失败先抛错、跳过平面复制的P1。只调整前置证据顺序：保存实际退出码，先复制原日志与存在的结果，再按原退出码阻断；失败缺结果不补造。实际AST块＋真实fixture指定失败先RED（缺平面日志），修后failure/success两路均GREEN、原日志/已有JSON字节相同且失败仍exit90/不伪造结果，重跑该前置及原八例也通过。这是gate03之后的小型采证排序修复，不倒签gate03为新脚本完整门；最终精确候选CI另行签全部阶段。
 
@@ -35,7 +35,7 @@ M3 已完成主线交付。最终回填见[父规格 #20](https://github.com/fan
 - 3个控制各exit1且仅指定失败；version/import/fixture-build/prepare/profile/startup六阶段均exit0/未超时。
 - 19主dotnet命令完整，前16exit0后三个指定exit1；15完整TRX、15唯一runId、1441唯一executionId，1436P＋2原skip＋3指定F；Results/Definitions/Entries、Summary/Counters/RunInfo/Times逐条核对。
 
-1064候选源在完整运行区间SHA/长度/mtime全恒定，之后只同步文档；原main958/integration1058源、Git状态及5278资源原样，最终受限进程快照为空。原main5份用户未提交文档另有独立可恢复备份，合main时保留，不混入提交。没有新GPU/物理键盘/真实资源准备，继续按原身份使用下文已有GPU及用户Windows反馈。完整本机原件在`C:/Users/xiaofan/.pi/m3-closeout-02/gate-02/`、`gate-02-run/`、`gate-02-audit.json`和`ci-boundary-diagnostic-01/`；前两CI原件均留存且仍失败，不上传真实资源或私密Observer记录。
+1064候选源在完整运行区间SHA/长度/mtime全恒定，之后只同步文档；原main958/integration1058源、Git状态及5278资源原样，最终受限进程快照为空。原main5份用户未提交文档另有独立可恢复备份，合main时保留，不混入提交。没有新GPU/物理键盘/真实资源准备，继续按原身份使用下文已有GPU及用户Windows反馈。完整本机原件在`C:/Users/<user>/.pi/m3-closeout-02/gate-02/`、`gate-02-run/`、`gate-02-audit.json`和`ci-boundary-diagnostic-01/`；前两CI原件均留存且仍失败，不上传真实资源或私密Observer记录。
 
 ### 首次统一候选与历史收尾背景
 
@@ -63,7 +63,7 @@ Test-M0仅修复dotnet函数的root+双流EOF共享600s预算和额外最多5s�
 
 源码1064文件在运行区间SHA/长度/mtime全不变，后续只同步证据文档；原main958/integration1058源/Git状态及5278资源精确保护。最终受限进程快照为空；不恢复Observer、不采未知详情、不推断所有历史后代生命周期。本次headless不新增GPU/物理键盘/人工结果，继续按原身份复用适用的双语GPU及用户Windows反馈。原143中止、前次CLI核验误报和CI39884910037取消均保留。
 
-原件在本机 `C:/Users/xiaofan/.pi/m3-closeout-02/gate-01/`、`gate-01-run/`、`gate-01-audit.json`和源码/保护快照；不是清洁检出依赖或应上传的真实资源。本次完整门通过不自动等于CI、合main或Issue关闭；后续按用户已给交付授权分别记录。
+原件在本机 `C:/Users/<user>/.pi/m3-closeout-02/gate-01/`、`gate-01-run/`、`gate-01-audit.json`和源码/保护快照；不是清洁检出依赖或应上传的真实资源。本次完整门通过不自动等于CI、合main或Issue关闭；后续按用户已给交付授权分别记录。
 
 ### 历史：2026-10-23 固定串行拆批第一次完整入口未通过
 
@@ -79,7 +79,7 @@ Test-M0仅修复dotnet函数的root+双流EOF共享600s预算和额外最多5s�
 | 门禁失败 | 新增 `Read-TestRunIdentity` 对所有框架错误要求显示名唯一；xUnit byte-array MemberData截断显示产生2组同名（分别6/2例），但案例ID不同且关联正确。当前helper因此误报duplicate identity。这是本轮新增脚本误判，不是CLI功能失败、历史问题归因或120秒会话中止 |
 | 未运行 | Prepare、9个Game批次、discovery、3个控制及startup；未产生PASS.txt，不能以两个完整TRX替代15份完整门，也未验证拆批运行效果 |
 
-完整入口额度已使用一次，失败后只读核验并停链，未修helper、自动重试、从Prepare续跑或修改时限。完整源在运行区间SHA/长度/mtime均不变；原main/integration源/Git状态和5278资源精确保护，退出受限进程快照为空。未启动实际Godot、CI、GPU/人工、提交/合main/推送/Issue写。原件保存在本机 `C:/Users/xiaofan/.pi/m3-batched-gate-01/` 的 `full-gate/`、`gate/`、`gate-audit.json`、`source-before.json`、`source-after-run.json`、`runtime-manifest.json`及保护记录。
+完整入口额度已使用一次，失败后只读核验并停链，未修helper、自动重试、从Prepare续跑或修改时限。完整源在运行区间SHA/长度/mtime均不变；原main/integration源/Git状态和5278资源精确保护，退出受限进程快照为空。未启动实际Godot、CI、GPU/人工、提交/合main/推送/Issue写。原件保存在本机 `C:/Users/<user>/.pi/m3-batched-gate-01/` 的 `full-gate/`、`gate/`、`gate-audit.json`、`source-before.json`、`source-after-run.json`、`runtime-manifest.json`及保护记录。
 
 下一步建议而非已执行：按testId/executionId核通用TRX图，保留非空显示名和逐项对应，仅对Game源码完整FQN要求唯一；补xUnit合法同名反例与不合法重号/错连回归，再另获一次全新证据目录的完整入口许可，不拼接本次partial阶段。该历史核验缺陷及后续修复、完整门结果以上一节为准，不用成功结果覆盖本次原失败。
 
@@ -95,7 +95,7 @@ Test-M0仅修复dotnet函数的root+双流EOF共享600s预算和额外最多5s�
 
 上述GREEN均完整exit0；两个RED均是指定断言失败，不以会话中止替代，TRX中的预期Error RunInfo逐项对应指定断言日志。共执行CLI restore一次、CLI显式build两次、Game显式build两次、boundary fixture build一次、纯谓词核对小项目build一次（其本地无包restore包含在build中）；未重新跑Core、旧Game143/66/77、Prepare、import、完整门、CI或桌面/GPU。Game前后有效全局Godot PID/Name快照为空，未检查未知进程详情或清理进程。CLI两次build均有1条 `xUnit2031` warning（`DialogueLanguageCliTests.cs:53`），build exit0/0 errors；本轮未处理该warning，未把代码位置未改当作其归因证据。
 
-独立源码计数保留全部旧案例，再增加CLI8例与Game2例；门禁要求和使用说明同步为Core328、CLI330+2既有skip、Prepare52、Game242/245。这些是源码库存，不是全套通过。原 `allowFrameHeader` 恒真参数仅为可选整理，非有效契约缺陷，本轮不作无关重构。本轮定点证据独立保存在本机 `C:/Users/xiaofan/.pi/m3-p2-fixes-01/`；旧合并候选及其审查/失败记录不改判；上述修复验证阶段未做独立双轴审查、提交、合入main、推送或Issue写入，后续复核及提交单独记录，不回填为新增测试。
+独立源码计数保留全部旧案例，再增加CLI8例与Game2例；门禁要求和使用说明同步为Core328、CLI330+2既有skip、Prepare52、Game242/245。这些是源码库存，不是全套通过。原 `allowFrameHeader` 恒真参数仅为可选整理，非有效契约缺陷，本轮不作无关重构。本轮定点证据独立保存在本机 `C:/Users/<user>/.pi/m3-p2-fixes-01/`；旧合并候选及其审查/失败记录不改判；上述修复验证阶段未做独立双轴审查、提交、合入main、推送或Issue写入，后续复核及提交单独记录，不回填为新增测试。
 
 ### 2026-10-23 P2前统一候选的局部验证
 
@@ -147,11 +147,11 @@ CLI两个精确历史skip：
 
 三个control分别为320/321断言不等、故意500ms **case** timeout、实际加载scene/script后 `ExpectedReadyException._Ready()` 抛出的 `ISSUE13_EXPECTED_READY_EXCEPTION`。六个startup stage为version/import/fixture-build/prepare/profile/startup，最后Main打印所选synthetic scene及 `PAL_GAME_READY:Core ready`；这仍是M2 synthetic链，不是真实NPC桌面验收。
 
-离线审计核9份TRX的Summary/Counters/RunInfo/Times、definitions/entries/results与unique IDs；9个run ID、1423个execution ID唯一，正常层无坏会话计数，controls各仅指定失败。独立evidence reviewer另核原命令/日志/TRX及FQN集合逻辑，支持原自动门PASS，不据PASS.txt或aborted=0代替完整性。精确原件见本机 `C:/Users/xiaofan/.pi/m3-execution/final-shared-gate.md`、`final-evidence-review.md` 及 `final-gate-evidence-20261022T212917Z-3fd7bfd3`；这些工程外路径不是清洁检出依赖，也不上传真实证据。
+离线审计核9份TRX的Summary/Counters/RunInfo/Times、definitions/entries/results与unique IDs；9个run ID、1423个execution ID唯一，正常层无坏会话计数，controls各仅指定失败。独立evidence reviewer另核原命令/日志/TRX及FQN集合逻辑，支持原自动门PASS，不据PASS.txt或aborted=0代替完整性。精确原件见本机 `C:/Users/<user>/.pi/m3-execution/final-shared-gate.md`、`final-evidence-review.md` 及 `final-gate-evidence-20261022T212917Z-3fd7bfd3`；这些工程外路径不是清洁检出依赖，也不上传真实证据。
 
 ## 已有证据及源码适用性
 
-以下为先前组件运行，本阶段不重复全量。详细原件和数字退出在本机任务交接记录 `C:/Users/xiaofan/.pi/m3-execution/26-pre-gate.md`，后续边界修复及输入/时序记录分别为同目录26-boundary-fixes.md与26-dialogue-fidelity-fix.md；该工程外记录不是清洁检出依赖，真实内容从不上传。
+以下为先前组件运行，本阶段不重复全量。详细原件和数字退出在本机任务交接记录 `C:/Users/<user>/.pi/m3-execution/26-pre-gate.md`，后续边界修复及输入/时序记录分别为同目录26-boundary-fixes.md与26-dialogue-fidelity-fix.md；该工程外记录不是清洁检出依赖，真实内容从不上传。
 
 | 组件 | 已实现/已核证据 | 不能外推为 |
 |---|---|---|
@@ -187,10 +187,10 @@ GPU具有全部1049 tracked与Core/Game DLL/PDB的fresh pre-GPU/post-GPU hash/si
 以下原命令与清单保留为复现指南，不是待执行任务。从此integration仓库根运行，复用既有本机真实 `res://Assets/NpcInteractionReal25/Profile.tres`，不重新Prepare/author/复制资源。所有engine已释放后再人工运行，不能与自动lane并行；下列为普通非headless命令，用户参数在 `--` 后：
 
 ```powershell
-& 'C:/Users/xiaofan/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe' --path src/Pal.Game -- `
+& 'C:/Users/<user>/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe' --path src/Pal.Game -- `
   --m3-dialogue-profile res://Assets/NpcInteractionReal25/Profile.tres
 # 简中正常关闭后，另开英文会话：
-& 'C:/Users/xiaofan/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe' --path src/Pal.Game -- `
+& 'C:/Users/<user>/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe' --path src/Pal.Game -- `
   --m3-dialogue-profile res://Assets/NpcInteractionReal25/Profile.tres --m3-dialogue-language en
 ```
 

@@ -17,7 +17,7 @@
 | gdUnit4.test.adapter | `3.1.1` |
 | Microsoft.NET.Test.Sdk / TestPlatform | `18.0.1` |
 
-Godot executable 为 `C:/Users/xiaofan/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe`，SHA256 为 `2445d009a5e0474fc7064b9767100e9d2c09521890ac5625476bfb81cf03f2d4`。可选 GdUnit analyzers 未引入。
+Godot executable 为 `C:/Users/<user>/scoop/apps/godot-mono/4.7.2/godot-mono.console.exe`，SHA256 为 `2445d009a5e0474fc7064b9767100e9d2c09521890ac5625476bfb81cf03f2d4`。可选 GdUnit analyzers 未引入。
 
 - 公开版本查询：[API 索引](https://api.nuget.org/v3-flatcontainer/gdunit4.api/index.json)、[adapter 索引](https://api.nuget.org/v3-flatcontainer/gdunit4.test.adapter/index.json)、[Test.Sdk 索引](https://api.nuget.org/v3-flatcontainer/microsoft.net.test.sdk/index.json)。相应固定版本的 nupkg 均成功下载。
 - [master README](https://github.com/godot-gdunit-labs/gdUnit4Net/blob/a5f20fb8c12864b17c77d433cad14f9bf0094458/README.md) 宣称 rc6 / adapter 3.2.0 与 .NET 10 / Godot 4.7.2，但查询时索引未列出这些框架版本，直接下载 API rc6 返回 HTTP 404。不能把 master 声明作为已发布组合。
@@ -53,7 +53,7 @@ Godot executable 为 `C:/Users/xiaofan/scoop/apps/godot-mono/4.7.2/godot-mono.co
 所有样例、下载、项目/包缓存及原始证据保存在仓库外：
 
 ```text
-C:/Users/xiaofan/.pi/agent/task-context/godot-pal-m2/gdunit-probe/
+C:/Users/<user>/.pi/agent/task-context/godot-pal-m2/gdunit-probe/
   README.md                     # 完整复制/复现步骤与限制
   sample/                       # csproj、global.json、NuGet.Config、runsettings、人工场景/用例
   Run-Probe.ps1                 # 增量逻辑/场景/输入切片

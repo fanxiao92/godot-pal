@@ -1,11 +1,15 @@
-# Lightweight offline repository hygiene guard (#276 upgraded):
+# Lightweight offline repository hygiene guard (#276, context-audit upgraded):
 # 1. Verifies .gdignore-isolated directories under Godot projects contain zero stray .uid files.
-# 2. Verifies relative Markdown links AND #anchor fragments (cross-doc and intra-doc, GitHub slug rules).
-# 3. Verifies active docs reachability (zero orphan docs from AGENTS.md / README.md / ARCHITECTURE.md / docs/README.md;
-#    exempts individual files under docs/archive/, docs/generated/, and signals/).
+# 2. Verifies relative Markdown links AND #anchor fragments across all non-reference .md files.
+# 3. Verifies active docs reachability (zero orphan docs from root entrypoints when docs/ exists).
 # 4. Verifies literal script references in pal.ps1 and scripts/*.ps1|*.psm1 resolve to existing files.
 # 5. Verifies tests creating symbolic links do not use unguarded Directory.Delete (breaks on Linux).
 # 6. Verifies .cs scripts under Godot project roots (outside .godot/bin/obj/Assets/.gdignore) have paired .cs.uid files.
+# 7. Verifies zero tracked copyright/raw/extracted/Assets artifacts and zero personal user home paths.
+# 8. Verifies reference/sdlpal/ is unmodified, free of build outputs, and never compiled/executed by repo projects/CI.
+# 9. Verifies PowerShell scripts respect Godot process privacy (PID/Name only; no Win32_Process / CommandLine scraping).
+# 10. Verifies standalone Godot .tscn observers mount Pal.Game, [TestSuite] classes declare [TestCategory],
+#     export_presets.cfg & *.runsettings invariants hold, and retired legacy scripts do not return.
 [CmdletBinding()]
 param(
     [string]$RepositoryRoot = (Split-Path $PSScriptRoot -Parent),
@@ -17,18 +21,14 @@ $failures = [Collections.Generic.List[string]]::new()
 
 function ConvertTo-GitHubHeadingSlug([string]$HeadingText) {
     $s = $HeadingText.Trim()
-    # Strip trailing closing ATX hashes
     $s = [regex]::Replace($s, '\s+#+\s*$', '')
-    # Strip inline markdown links [label](url) -> label
     $s = [regex]::Replace($s, '\[([^\]]+)\]\([^)]+\)', '$1')
-    # Strip inline code backticks and emphasis markers
     $s = $s -replace '[`*_~]', ''
     $s = $s.ToLowerInvariant()
     $sb = [Text.StringBuilder]::new($s.Length)
     foreach ($ch in $s.ToCharArray()) {
         if ($ch -eq ' ') { [void]$sb.Append('-') }
         elseif ($ch -eq '-' -or $ch -eq '_' -or [char]::IsLetterOrDigit($ch)) { [void]$sb.Append($ch) }
-        # Punctuation (including CJK punctuation, colons, slashes, parens, etc.) is stripped per GitHub slug rules
     }
     return $sb.ToString()
 }
@@ -70,7 +70,6 @@ function Get-MarkdownHeadingSlugs([string]$FilePath) {
                 [void]$slugs.Add($base)
             }
         }
-        # Also honor explicit HTML <a id="..."> or <a name="..."> anchors
         foreach ($am in [regex]::Matches($line, '<a\s+(?:id|name)="([^"]+)"')) {
             [void]$slugs.Add($am.Groups[1].Value.ToLowerInvariant())
         }
@@ -96,11 +95,16 @@ foreach ($godotDir in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
     }
 }
 
-# 2. Relative Markdown links and #anchor fragments resolve to existing paths and headings.
+# 2. Relative Markdown links and #anchor fragments resolve across all non-reference .md files.
 $docFiles = [Collections.Generic.List[string]]::new()
+$reachabilityPool = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($top in @('AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'README.md', 'docs/README.md')) {
     $p = Join-Path $root $top
-    if ([IO.File]::Exists($p)) { $docFiles.Add([IO.Path]::GetFullPath($p)) }
+    if ([IO.File]::Exists($p)) {
+        $full = [IO.Path]::GetFullPath($p)
+        if ($full -notin $docFiles) { $docFiles.Add($full) }
+        [void]$reachabilityPool.Add($full)
+    }
 }
 if ($AllDocs) {
     $docsRoot = Join-Path $root 'docs'
@@ -108,6 +112,24 @@ if ($AllDocs) {
         foreach ($f in @(Get-ChildItem -LiteralPath $docsRoot -Recurse -Filter '*.md' -File)) {
             $full = [IO.Path]::GetFullPath($f.FullName)
             if ($full -notin $docFiles) { $docFiles.Add($full) }
+            [void]$reachabilityPool.Add($full)
+        }
+    }
+    $excludedDirNames = @('.git', '.godot', '.packages', '.artifacts', '.claude', 'bin', 'obj', 'node_modules', 'TestResults')
+    $stack = [Collections.Generic.Stack[string]]::new()
+    $stack.Push($root)
+    while ($stack.Count -gt 0) {
+        $curDir = $stack.Pop()
+        foreach ($child in @(Get-ChildItem -LiteralPath $curDir -Force)) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $relChild = [IO.Path]::GetRelativePath($root, $child.FullName).Replace('\', '/')
+            if ($relChild -eq 'reference/sdlpal' -or $relChild.StartsWith('reference/sdlpal/', [StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ($child.PSIsContainer) {
+                if ($child.Name -notin $excludedDirNames) { $stack.Push($child.FullName) }
+            } elseif ($child.Extension -ieq '.md') {
+                $full = [IO.Path]::GetFullPath($child.FullName)
+                if ($full -notin $docFiles) { $docFiles.Add($full) }
+            }
         }
     }
 } else {
@@ -117,21 +139,29 @@ if ($AllDocs) {
             foreach ($f in @(Get-ChildItem -LiteralPath $subDir -Filter '*.md' -File)) {
                 $full = [IO.Path]::GetFullPath($f.FullName)
                 if ($full -notin $docFiles) { $docFiles.Add($full) }
+                [void]$reachabilityPool.Add($full)
             }
         }
     }
 }
+
+$privatePathRegex = [regex]::new('(?:[A-Za-z]:[/\\]Users[/\\](?!explicit-user\b|Public\b|<)[A-Za-z0-9._-]+|(?<![A-Za-z0-9_:])/(?:Users|home)/(?!runner\b|ubuntu\b|user\b|<)[A-Za-z0-9._-]+/)', [Text.RegularExpressions.RegexOptions]::Compiled)
 
 $adjacency = @{}
 foreach ($doc in $docFiles) {
     $dir = Split-Path $doc -Parent
     $relDoc = [IO.Path]::GetRelativePath($root, $doc).Replace('\', '/')
     $rawText = [IO.File]::ReadAllText($doc, [Text.Encoding]::UTF8)
+
+    $privMatch = $privatePathRegex.Match($rawText)
+    if ($privMatch.Success) {
+        $failures.Add("[hygiene:private-path] $relDoc contains machine-specific user path '$($privMatch.Value)'")
+    }
+
     $text = Strip-FencedCodeBlocks $rawText
     $edges = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $adjacency[$doc] = $edges
 
-    # Match [label](target#anchor), [label](target), and [label](#anchor)
     foreach ($m in [regex]::Matches($text, '\[[^\]]+\]\(([^)\s]+)\)')) {
         $rawTarget = $m.Groups[1].Value
         if ($rawTarget -match '^(https?:|mailto:|file:|conversation:)') { continue }
@@ -164,8 +194,7 @@ foreach ($doc in $docFiles) {
     }
 }
 
-# 3. Orphan document reachability check (active docs must be reachable from root entrypoints).
-# Exempts individual files under docs/archive/ (except docs/archive/README.md), docs/generated/ (except reachable index), and signals/.
+# 3. Orphan document reachability check (active root/docs markdown must be reachable from root entrypoints).
 if ($AllDocs) {
     $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $queue = [Collections.Generic.Queue[string]]::new()
@@ -184,10 +213,9 @@ if ($AllDocs) {
         }
     }
 
-    foreach ($doc in $docFiles) {
+    foreach ($doc in $reachabilityPool) {
         if ($visited.Contains($doc)) { continue }
         $rel = [IO.Path]::GetRelativePath($root, $doc).Replace('\', '/')
-        # Exempt individual archived/generated/signal files (directory index docs like docs/archive/README.md stay checked)
         if ($rel -match '^docs/archive/.+/.+\.md$') { continue }
         if ($rel -match '^docs/generated/.+\.md$' -and $rel -ne 'docs/generated/capabilities-ledger.md') { continue }
         if ($rel -match '^signals/.+\.md$') { continue }
@@ -195,12 +223,17 @@ if ($AllDocs) {
     }
 }
 
-# 4. Literal script references in pal.ps1 and scripts/*.ps1|*.psm1 resolve to existing files.
+# 4. Literal script references in pal.ps1 and scripts/*.ps1|*.psm1 resolve to existing files + process privacy + no retired scripts.
 $psFiles = [Collections.Generic.List[string]]::new()
 $palFile = Join-Path $root 'pal.ps1'
 if ([IO.File]::Exists($palFile)) { $psFiles.Add($palFile) }
 $scriptsDir = Join-Path $root 'scripts'
 if ([IO.Directory]::Exists($scriptsDir)) {
+    foreach ($retired in @('Test-M0.ps1', 'Test-Unit.ps1', 'Test-Range.ps1', 'GameTestBatches.ps1')) {
+        if ([IO.File]::Exists((Join-Path $scriptsDir $retired))) {
+            $failures.Add("[hygiene:retired-script] Retired script must not reappear in scripts/: $retired")
+        }
+    }
     foreach ($f in @(Get-ChildItem -LiteralPath $scriptsDir -Recurse -File | Where-Object { $_.Extension -in '.ps1', '.psm1' })) {
         $psFiles.Add($f.FullName)
     }
@@ -208,7 +241,8 @@ if ([IO.Directory]::Exists($scriptsDir)) {
 foreach ($psFile in $psFiles) {
     $psDir = Split-Path $psFile -Parent
     $relPs = [IO.Path]::GetRelativePath($root, $psFile).Replace('\', '/')
-    foreach ($line in [IO.File]::ReadAllLines($psFile, [Text.Encoding]::UTF8)) {
+    $psLines = [IO.File]::ReadAllLines($psFile, [Text.Encoding]::UTF8)
+    foreach ($line in $psLines) {
         if ($line.TrimStart().StartsWith('#')) { continue }
         foreach ($m in [regex]::Matches($line, "Join-Path\s+\`$PSScriptRoot\s+'([^'\$\*]+?\.(?:ps1|psm1))'")) {
             $target = $m.Groups[1].Value
@@ -224,11 +258,13 @@ foreach ($psFile in $psFiles) {
                 $failures.Add("[hygiene:missing-script-ref] $relPs -> $target")
             }
         }
+        if ($relPs -ne 'scripts/Test-RepoHygiene.ps1' -and $line -match '\b(?:Win32_Process|wmic)\b|\.\s*(?:CommandLine|ParentProcessId)\b') {
+            $failures.Add("[hygiene:process-privacy] $relPs inspects external process CommandLine/ParentProcessId/Win32_Process; Godot checks may inspect PID/Name only.")
+        }
     }
 }
 
-# 5. Cross-platform symlink cleanup guard: test files creating symbolic links must use
-#    GameProjectMount.DeleteDirectoryLink or guard Directory.Delete with OperatingSystem.IsWindows().
+# 5. Cross-platform symlink cleanup guard.
 $testsDir = Join-Path $root 'tests'
 if ([IO.Directory]::Exists($testsDir)) {
     foreach ($cs in @(Get-ChildItem -LiteralPath $testsDir -Recurse -File -Filter '*.cs')) {
@@ -263,10 +299,131 @@ foreach ($godotDir in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
     }
 }
 
+# 7 & 8. Git tracked-asset isolation, private-path scan across non-test source files, and reference/sdlpal read-only isolation.
+$sdlpalDir = Join-Path $root 'reference/sdlpal'
+if ([IO.Directory]::Exists($sdlpalDir)) {
+    foreach ($artifact in @(Get-ChildItem -LiteralPath $sdlpalDir -Recurse -File -Force | Where-Object {
+        $_.Extension -in @('.o', '.obj', '.a', '.lib', '.dll', '.exe', '.so', '.dylib') -or $_.Name -ieq 'CMakeCache.txt'
+    })) {
+        $relArt = [IO.Path]::GetRelativePath($root, $artifact.FullName).Replace('\', '/')
+        $failures.Add("[hygiene:reference-readonly] Build artifact found inside read-only reference/sdlpal: $relArt")
+    }
+}
+if (Test-Path -LiteralPath (Join-Path $root '.git')) {
+    $trackedFiles = @(& git -C $root ls-files)
+    if ($LASTEXITCODE -eq 0) {
+        foreach ($trk in $trackedFiles) {
+            if ($trk -match '^data/raw/(?!README\.md$|\.gitkeep$).+' -or
+                $trk -match '^data/extracted/' -or
+                $trk -match '^src/Pal\.Game/Assets/' -or
+                $trk -match '(?i)\.(?:mkf|slf|rpg|avi|ogv|pck|dmp)$' -or
+                $trk -match '(?i)(?:^|/)(?:m\.msg|word\.dat)$' -or
+                $trk -match '(?i)^[^/]+\.(?:png|jpg|jpeg)$') {
+                $failures.Add("[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: $trk")
+            }
+            if ($trk -notlike 'reference/sdlpal/*' -and $trk -notmatch '\.md$' -and $trk -notlike 'tests/*' -and
+                $trk -match '\.(?:cs|ps1|psm1|psd1|json|cfg|yml|yaml|ts|mjs|csproj|sln)$') {
+                $fullTrk = Join-Path $root $trk
+                if ([IO.File]::Exists($fullTrk)) {
+                    $pm = $privatePathRegex.Match([IO.File]::ReadAllText($fullTrk, [Text.Encoding]::UTF8))
+                    if ($pm.Success) {
+                        $failures.Add("[hygiene:private-path] $trk contains machine-specific user path '$($pm.Value)'")
+                    }
+                }
+            }
+        }
+    }
+    if ([IO.Directory]::Exists($sdlpalDir)) {
+        $refDirty = @(& git -C $root status --porcelain --ignored -- reference/sdlpal)
+        if ($LASTEXITCODE -eq 0 -and $refDirty.Count -gt 0) {
+            $failures.Add("[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean: $($refDirty[0])")
+        }
+    }
+}
+
+foreach ($scanDir in @('src', '.github/workflows')) {
+    $absScan = Join-Path $root $scanDir
+    if (-not [IO.Directory]::Exists($absScan)) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $absScan -Recurse -File | Where-Object { $_.FullName -notmatch '(?:\\|/)(?:bin|obj|\.godot)(?:\\|/)' -and $_.Extension -in @('.cs', '.csproj', '.yml', '.yaml') })) {
+        $relF = [IO.Path]::GetRelativePath($root, $f.FullName).Replace('\', '/')
+        $txt = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8)
+        if ($f.Extension -eq '.csproj' -and $txt -match 'reference[/\\]sdlpal') {
+            $failures.Add("[hygiene:reference-readonly] Project $relF must never reference reference/sdlpal")
+        }
+        if ($scanDir -eq '.github/workflows' -and $txt -match 'Compare-ReferenceOracle\.ps1|reference[/\\]sdlpal') {
+            $failures.Add("[hygiene:reference-readonly] Workflow $relF must never invoke Compare-ReferenceOracle.ps1 or reference/sdlpal")
+        }
+    }
+}
+
+# 9 & 10. Standalone observer mount, [TestSuite] category, project purity, export_presets.cfg, and *.runsettings guards.
+$gameProjFile = Join-Path $root 'src/Pal.Game/Pal.Game.csproj'
+if ([IO.File]::Exists($gameProjFile)) {
+    $gpText = [IO.File]::ReadAllText($gameProjFile, [Text.Encoding]::UTF8)
+    if ($gpText -match '(?i)gdUnit4|Microsoft\.NET\.Test\.Sdk|\bxunit\b') {
+        $failures.Add("[hygiene:project-purity] src/Pal.Game/Pal.Game.csproj must not reference test SDKs or GdUnit4/xUnit")
+    }
+}
+$gameTestsRoot = Join-Path $root 'tests/Pal.Game.Tests'
+if ([IO.Directory]::Exists($gameTestsRoot)) {
+    $gtProj = Join-Path $gameTestsRoot 'Pal.Game.Tests.csproj'
+    if ([IO.File]::Exists($gtProj)) {
+        $gtText = [IO.File]::ReadAllText($gtProj, [Text.Encoding]::UTF8)
+        if ($gtText -match '(?i)PackageReference\s+Include="(?:OpenAI|Anthropic|Azure\.AI|Google\.GenAI)') {
+            $failures.Add("[hygiene:project-purity] tests/Pal.Game.Tests/Pal.Game.Tests.csproj must not couple cloud AI SDK packages")
+        }
+    }
+    foreach ($tscn in @(Get-ChildItem -LiteralPath $gameTestsRoot -Recurse -File -Filter '*.tscn' | Where-Object { $_.FullName -notmatch '(?:\\|/)(?:\.godot|bin|obj|Assets)(?:\\|/)' })) {
+        $tscnText = [IO.File]::ReadAllText($tscn.FullName, [Text.Encoding]::UTF8)
+        if ($tscnText -match '\[ext_resource\s+type="Script"\s+path="res://(Tests/[^"]+\.cs)"\s+id="1"\]') {
+            $scriptRel = $Matches[1]
+            $scriptFull = Join-Path $gameTestsRoot ($scriptRel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+            if (-not [IO.File]::Exists($scriptFull) -or ([IO.File]::ReadAllText($scriptFull, [Text.Encoding]::UTF8)) -notmatch 'GameProjectMount\.EnsureMounted\s*\(') {
+                $relTscn = [IO.Path]::GetRelativePath($root, $tscn.FullName).Replace('\', '/')
+                $failures.Add("[hygiene:observer-mount] Standalone observer scene $relTscn ($scriptRel) must call GameProjectMount.EnsureMounted()")
+            }
+        }
+    }
+    $suitesDir = Join-Path $gameTestsRoot 'Tests'
+    if ([IO.Directory]::Exists($suitesDir)) {
+        foreach ($suiteCs in @(Get-ChildItem -LiteralPath $suitesDir -Recurse -File -Filter '*Tests.cs')) {
+            $sTxt = [IO.File]::ReadAllText($suiteCs.FullName, [Text.Encoding]::UTF8)
+            if ($sTxt -match '\[TestSuite\b' -and $sTxt -notmatch '\[TestCategory\s*\(') {
+                $relSuite = [IO.Path]::GetRelativePath($root, $suiteCs.FullName).Replace('\', '/')
+                $failures.Add("[hygiene:game-test-category] [TestSuite] file $relSuite must declare an explicit [TestCategory(...)]")
+            }
+        }
+    }
+}
+
+$exportCfg = Join-Path $root 'src/Pal.Game/export_presets.cfg'
+if ([IO.File]::Exists($exportCfg)) {
+    $cfgTxt = [IO.File]::ReadAllText($exportCfg, [Text.Encoding]::UTF8)
+    if ($cfgTxt -notmatch 'export_path=""' -or
+        $cfgTxt -notmatch 'binary_format/embed_pck=false' -or
+        $cfgTxt -notmatch 'codesign/enable=false' -or
+        $cfgTxt -notmatch 'exclude_filter="Assets/\*, Editor/\*, Samples/\*, gdunit4_testadapter_v5/\*"' -or
+        $cfgTxt -match '[A-Za-z]:[/\\]') {
+        $failures.Add('[hygiene:export-presets] src/Pal.Game/export_presets.cfg violated shell-only export preset or zero-local-path invariant')
+    }
+}
+
+foreach ($rsRel in @('tests/unit.runsettings', 'tests/Pal.Game.Tests/game.runsettings', 'tests/Pal.Game.Tests/e2e-gpu.runsettings')) {
+    $rsFull = Join-Path $root $rsRel
+    if (-not [IO.File]::Exists($rsFull)) { continue }
+    $rsTxt = [IO.File]::ReadAllText($rsFull, [Text.Encoding]::UTF8)
+    if ($rsTxt -notmatch '<TreatNoTestsAsError>\s*true\s*</TreatNoTestsAsError>') {
+        $failures.Add("[hygiene:runsettings-strict] $rsRel must keep <TreatNoTestsAsError>true</TreatNoTestsAsError>")
+    }
+    if ($rsRel -eq 'tests/unit.runsettings' -and $rsTxt -notmatch '<FailSkips>\s*true\s*</FailSkips>') {
+        $failures.Add("[hygiene:runsettings-strict] $rsRel must keep <FailSkips>true</FailSkips>")
+    }
+}
+
 if ($failures.Count -gt 0) {
     foreach ($line in $failures) { [Console]::Error.WriteLine($line) }
     exit 1
 }
 
-Write-Output "PASS repo-hygiene: checked $($docFiles.Count) markdown files, $($psFiles.Count) script files, Godot .cs.uid pairs, and all .gdignore directories (0 stray .uid, 0 missing .cs.uid, 0 broken links/anchors, 0 orphan docs, 0 missing script refs)."
+Write-Output "PASS repo-hygiene: checked $($docFiles.Count) markdown files, $($psFiles.Count) script files, Godot .cs.uid pairs, and all .gdignore/asset/privacy/config guards."
 exit 0

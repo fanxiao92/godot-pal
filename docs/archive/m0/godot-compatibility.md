@@ -39,7 +39,7 @@
 
 ```powershell
 pwsh -NoProfile -File scripts/Test-GodotCompatibility.ps1 `
-  -GodotPath "C:/Users/fanxiao/scoop/apps/godot-mono/current/godot-mono.console.exe"
+  -GodotPath "C:/Users/<user>/scoop/apps/godot-mono/current/godot-mono.console.exe"
 ```
 
 脚本行为：
@@ -63,7 +63,7 @@ pwsh -NoProfile -File scripts/Test-GodotCompatibility.ps1 `
 最终检查前还补充了 ANSI 颜色转义清理，保留原始日志、使用清理后的文本做判定，并再次完整运行通过。
 
 最终完整运行目录（本机辅助证据，不作为可移植依赖）：
-`C:\Users\fanxiao\AppData\Local\Temp\pal-compat-57f8bced58884f398c899bd8773eae08`。
+`C:/Users/<user>/AppData\Local\Temp\pal-compat-57f8bced58884f398c899bd8773eae08`。
 
 | 步骤 | 退出码 | 结果 |
 |---|---:|---|

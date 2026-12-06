@@ -476,8 +476,11 @@ try {
     $ledgerRes = Invoke-Pal @('test', 'check-ledger')
     Assert-Equal 0 $ledgerRes.ExitCode "check-ledger on synced repo must exit 0; stderr=$($ledgerRes.Stderr)"
     Import-Module (Join-Path $repoRoot 'scripts/pal/CapabilityLedger.psm1') -Force
+    $freshLedger = Join-Path $workDir 'fresh-capabilities-ledger.md'
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger -Update
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger
     $tamperedLedger = Join-Path $workDir 'tampered-capabilities-ledger.md'
-    $origLedgerText = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs/generated/capabilities-ledger.md'), $utf8)
+    $origLedgerText = [IO.File]::ReadAllText($freshLedger, $utf8)
     [IO.File]::WriteAllText($tamperedLedger, ($origLedgerText + "`n<!-- tampered -->`n"), $utf8)
     $driftThrew = $false
     $driftMsg = ''
@@ -489,6 +492,7 @@ try {
     }
     Assert-True $driftThrew 'tampered isolated ledger copy must throw drift error'
     Assert-True ($driftMsg -match 'check-ledger --update') "drift error must include regeneration command; got: $driftMsg"
+    Assert-True ($helpRes.StdOut -match 'prepare:v4') 'pal.ps1 --help must reflect current T3PrepareVersion (prepare:v4)'
     Pass 'test check-ledger passes when synced and detects drift on isolated copy'
 
     # Case 23: assets inspect fails cleanly when PAL_RAW_DATA_DIR is unset, and outputs pure redacted JSON on synthetic MKF fixture

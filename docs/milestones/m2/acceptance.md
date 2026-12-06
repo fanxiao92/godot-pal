@@ -88,7 +88,7 @@
 
 最终主树准备仅执行必要的 `dotnet build src/Pal.Game --nologo`：**2026-10-22T01:44:30.527835–01:44:41.746157Z**，exit0、0warnings/errors（依赖Core build，不是Core测试）。固定发布URL bootstrap四文件已验证；当前主树使用普通user NuGet cache，不是原gate隔离cache。准备manifest32/32由父核验。
 
-本次实际命令为官方 Godot4.7.2 console `--path C:/Users/xiaofan/Repos/godot-pal/src/Pal.Game`，普通Main、默认原生profile、RTX3070；owned **PID50896 / creation134371092375406819**，**02:20:37.5406819–02:26:36.2513578Z**。原stdout含两个完整ready/map标记，exit0、stderr0、diagnostics[]。操作者随后报告“以上窗口检查未发现异常，游戏窗口已关闭。”，覆盖默认1280×800、宽矮/窄高/非8:5/非整数尺寸、nearest整数放大与黑边、同320×200视野、返回8:5及正常X关闭全部新清单。此为 **operator-reported**，不是agent物理观察或新逐像素diff。
+本次实际命令为官方 Godot4.7.2 console `--path C:/Users/<user>/Repos/godot-pal/src/Pal.Game`，普通Main、默认原生profile、RTX3070；owned **PID50896 / creation134371092375406819**，**02:20:37.5406819–02:26:36.2513578Z**。原stdout含两个完整ready/map标记，exit0、stderr0、diagnostics[]。操作者随后报告“以上窗口检查未发现异常，游戏窗口已关闭。”，覆盖默认1280×800、宽矮/窄高/非8:5/非整数尺寸、nearest整数放大与黑边、同320×200视野、返回8:5及正常X关闭全部新清单。此为 **operator-reported**，不是agent物理观察或新逐像素diff。
 
 原 `manual-result.json` 在人反馈前记录 `manualAccepted=false` 并保持不可变；父以单独 `parent-manual-acceptance.json` 接受后续反馈。wrapper显示的两行 `System.Threading.Tasks.VoidTaskResult` 是两个CopyToAsync返回值，不是Godot ERROR，未为掩盖日志改脚本。父于 **02:28:11.5226017Z** 仅查询全局Godot PID/Name，结果0；只证明该时点。P947/S945源文件、P/S各816Assets、P416M1/S0、空RuntimeProfiles、四归档及旧证据在人工前后路径集合/字节/size/mtime相等；后续文档写入以此为新基线白名单，不把正常engine cache变化算成原资源变化。
 
@@ -103,4 +103,4 @@
 | 历史失败 | hook abort、85ms观测判据失败、零字节scene Parse Error、包装/代理失败及首次CI跨盘夹具失败均保留原结论；各次修复、归档与后续运行分别有授权和证据，成功不改写旧失败或证明概率零。详[测试异常说明](../../agents/test-diagnostics.md)。 |
 | 功能边界 | 无事件/对话/语言包/字库、多队员、对象动态脚本/计时；M3需另行规划批准，未来事件JSON设计未取消。 |
 
-私有本机证据根 `R=C:/Users/xiaofan/.pi/agent/task-context/godot-pal-m2`：`issue18-gdunit-consumer-gate-02`（原完整门、105文件manifest与四归档）、`issue18-integration-01`（合入）、`issue17-final-manual-01`（准备/build、owned命令/退出、原stdout/stderr、父接受和保护）、`main-delivery-01`（主干推送、worktree清理/856文件归档、首次CI失败原件）、`ci-path-safety-fix-01`（#19原源码/红绿TRX/临时盘符清理、单文件提交与新CI全51原件及核验）。这些不是可移植Markdown链接，也不提交真实资源、缓存或私有原始日志。本轮文档只做静态链接/围栏/接口事实与保护核对，未重新执行SDK/引擎/测试。
+私有本机证据根 `R=C:/Users/<user>/.pi/agent/task-context/godot-pal-m2`：`issue18-gdunit-consumer-gate-02`（原完整门、105文件manifest与四归档）、`issue18-integration-01`（合入）、`issue17-final-manual-01`（准备/build、owned命令/退出、原stdout/stderr、父接受和保护）、`main-delivery-01`（主干推送、worktree清理/856文件归档、首次CI失败原件）、`ci-path-safety-fix-01`（#19原源码/红绿TRX/临时盘符清理、单文件提交与新CI全51原件及核验）。这些不是可移植Markdown链接，也不提交真实资源、缓存或私有原始日志。本轮文档只做静态链接/围栏/接口事实与保护核对，未重新执行SDK/引擎/测试。

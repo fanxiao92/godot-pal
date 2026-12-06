@@ -399,4 +399,183 @@ public sealed class PalArchitectureAnalyzerTests
         var diagnostics = await AnalyzeAsync("Pal.Game.Tests", api, caller);
         Assert.Equal(expected, diagnostics.Count(d => d.Id == "PAL0007"));
     }
+
+    [Fact]
+    public async Task PAL0001_complement_rules_cover_Audio_Cutscene_Rendering_and_frozen_M3_slice()
+    {
+        var coreAudioLegacy = await AnalyzeAsync("Pal.Core",
+            "namespace Pal.Core.Legacy; public sealed class OldSlice {}",
+            "using Pal.Core.Legacy; namespace Pal.Core.Audio; public sealed class Synth { OldSlice? _x; }");
+        Assert.Contains(coreAudioLegacy, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
+
+        var foundationToCutscene = await AnalyzeAsync("Pal.Core",
+            "namespace Pal.Core.Cutscene; public sealed class Movie {}",
+            "using Pal.Core.Cutscene; namespace Pal.Core.State; public sealed class BadState {}");
+        Assert.Contains(foundationToCutscene, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
+
+        var resourcesToRendering = await AnalyzeAsync("Pal.Game",
+            "namespace Pal.Game.Rendering; public sealed class Lut {}",
+            "using Pal.Game.Rendering; namespace Pal.Game.Resources; public sealed class BadRes {}");
+        Assert.Contains(resourcesToRendering, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
+
+        var crossViewCutsceneAudio = await AnalyzeAsync("Pal.Game",
+            "namespace Pal.Game.Audio; public sealed class Host {}",
+            "using Pal.Game.Audio; namespace Pal.Game.Cutscene; public sealed class Player {}");
+        Assert.Contains(crossViewCutsceneAudio, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
+
+        var frozenM3 = await AnalyzeAsync("Pal.Game",
+            "namespace Pal.Game.Resources { public sealed class PalNpcInteractionProfile {} }",
+            "namespace Pal.Game.Battle { public sealed class View { Pal.Game.Resources.PalNpcInteractionProfile? _p; } }");
+        Assert.Contains(frozenM3, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
+    }
+
+    [Fact]
+    public async Task PAL0003_rejects_PAL_E2E_environment_variable_reads_in_production()
+    {
+        var bad = await AnalyzeAsync("Pal.Game",
+            """
+            namespace Pal.Game;
+            public sealed class Main
+            {
+                public string? ReadHook() => System.Environment.GetEnvironmentVariable("PAL_E2E_SCENARIO_PATH");
+            }
+            """);
+        Assert.Contains(bad, d => d.Id == PalArchitectureAnalyzer.ProductionTestHookId);
+    }
+
+    [Fact]
+    public async Task PAL0008_rejects_new_System_Text_Json_in_PalGame_runtime_and_allows_Editor_and_allowlist()
+    {
+        const string jsonStub = "namespace System.Text.Json { public sealed class JsonDocument {} }";
+        var bad = await AnalyzeAsync("Pal.Game",
+            jsonStub,
+            "using System.Text.Json; namespace Pal.Game.Battle; public sealed class BadJsonView { JsonDocument? _d; }");
+        Assert.NotEmpty(bad.Where(d => d.Id == PalArchitectureAnalyzer.RuntimeOfflineJsonForbiddenId));
+
+        var goodEditor = await AnalyzeAsync("Pal.Game",
+            jsonStub,
+            "using System.Text.Json; namespace Pal.Game.Editor; public sealed class PrepareX { JsonDocument? _d; }");
+        Assert.DoesNotContain(goodEditor, d => d.Id == PalArchitectureAnalyzer.RuntimeOfflineJsonForbiddenId);
+
+        var goodAllowlisted = await AnalyzeAsync("Pal.Game",
+            jsonStub,
+            "using System.Text.Json; namespace Pal.Game; public sealed class DesktopSettingsStorage { JsonDocument? _d; }");
+        Assert.DoesNotContain(goodAllowlisted, d => d.Id == PalArchitectureAnalyzer.RuntimeOfflineJsonForbiddenId);
+    }
+
+    [Fact]
+    public async Task PAL0009_rejects_view_NextInclusive_and_non_GameStartup_SceneTree_Quit()
+    {
+        const string stubs = """
+            namespace Godot { public class SceneTree { public void Quit(int exitCode = 0) {} } }
+            namespace Pal.Core.Battle {
+                public interface IBattleRandom { int NextInclusive(int from, int to); }
+                public interface IForkableBattleRandom : IBattleRandom { System.IDisposable Fork(); }
+            }
+            """;
+
+        var badRng = await AnalyzeAsync("Pal.Game",
+            stubs,
+            """
+            namespace Pal.Game.Battle;
+            public sealed class View {
+                public int Sample(Pal.Core.Battle.IBattleRandom rng) => rng.NextInclusive(0, 5);
+            }
+            """);
+        Assert.Single(badRng, d => d.Id == PalArchitectureAnalyzer.PresentationRandomAndQuitId);
+
+        var badQuit = await AnalyzeAsync("Pal.Game",
+            stubs,
+            """
+            namespace Pal.Game.Cutscene;
+            public sealed class Ending {
+                public void Finish(Godot.SceneTree tree) => tree.Quit(0);
+            }
+            """);
+        Assert.Single(badQuit, d => d.Id == PalArchitectureAnalyzer.PresentationRandomAndQuitId);
+
+        var goodQuit = await AnalyzeAsync("Pal.Game",
+            stubs,
+            """
+            namespace Pal.Game;
+            public sealed class GameStartup {
+                public void Finish(Godot.SceneTree tree) => tree.Quit(0);
+            }
+            """);
+        Assert.DoesNotContain(goodQuit, d => d.Id == PalArchitectureAnalyzer.PresentationRandomAndQuitId);
+    }
+
+    [Fact]
+    public async Task PAL0010_rejects_untyped_empty_catch_and_Windows_only_Normal_ReadOnly_FileAttributes()
+    {
+        var badCatch = await AnalyzeAsync("Pal.Core",
+            """
+            namespace Pal.Core.Save;
+            public sealed class Cleanup {
+                public void Run() { try { } catch { } }
+            }
+            """);
+        Assert.Single(badCatch, d => d.Id == PalArchitectureAnalyzer.SilentCatchAndPlatformAttrId);
+
+        var badAttrs = await AnalyzeAsync("Pal.Game.Tests",
+            """
+            using System.IO;
+            namespace Pal.Game.Tests;
+            public sealed class AttrTest {
+                public FileAttributes Bad() => FileAttributes.Normal | FileAttributes.ReadOnly;
+            }
+            """);
+        Assert.Single(badAttrs, d => d.Id == PalArchitectureAnalyzer.SilentCatchAndPlatformAttrId);
+
+        var good = await AnalyzeAsync("Pal.Core",
+            """
+            using System.IO;
+            namespace Pal.Core.Save;
+            public sealed class SafeCleanup {
+                public FileAttributes Good() => FileAttributes.ReadOnly;
+                public void Run() { try { } catch (IOException) { } }
+            }
+            """);
+        Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.SilentCatchAndPlatformAttrId);
+    }
+
+    [Fact]
+    public async Task PAL0011_requires_sample_staging_when_calling_PrepareStoryPackage_Prepare_in_GameTests()
+    {
+        const string prepStub = """
+            namespace Pal.Game.Editor {
+                public static class PrepareStoryPackage {
+                    public static (string, string) Prepare(string input, string output) => ("a", "b");
+                }
+            }
+            namespace Pal.Game.Tests {
+                internal static class GameProjectMount {
+                    internal static System.IDisposable? StageSamplesInTestProject() => null;
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game.Tests",
+            prepStub,
+            """
+            namespace Pal.Game.Tests;
+            public sealed class UnstagedTests {
+                public void Run() => _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
+            }
+            """);
+        Assert.Single(bad, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
+
+        var good = await AnalyzeAsync("Pal.Game.Tests",
+            prepStub,
+            """
+            namespace Pal.Game.Tests;
+            public sealed class StagedTests {
+                public void Run() {
+                    using (GameProjectMount.StageSamplesInTestProject())
+                        _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
+                }
+            }
+            """);
+        Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
+    }
 }
