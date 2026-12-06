@@ -1,4 +1,4 @@
-﻿# Offline public-command regression; artificial UTF-8 projects only, no SDK/engine required.
+# Offline public-command regression; artificial UTF-8 projects only, no SDK/engine required.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'

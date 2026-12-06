@@ -420,6 +420,21 @@ foreach ($rsRel in @('tests/unit.runsettings', 'tests/Pal.Game.Tests/game.runset
     }
 }
 
+# 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.
+$bomTrackedFiles = @(git -C $root ls-files 2>$null)
+if ($LASTEXITCODE -eq 0) {
+    foreach ($relPath in $bomTrackedFiles) {
+        if ($relPath -match '^reference/sdlpal/') { continue }
+        if ($relPath -notmatch '\.(cs|ps1|psm1|ts|mjs|json|md)$') { continue }
+        $fullPath = Join-Path $root ($relPath.Replace('/', [IO.Path]::DirectorySeparatorChar))
+        if (-not [IO.File]::Exists($fullPath)) { continue }
+        $bytes = [IO.File]::ReadAllBytes($fullPath)
+        if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            $failures.Add("[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: $relPath")
+        }
+    }
+}
+
 if ($failures.Count -gt 0) {
     foreach ($line in $failures) { [Console]::Error.WriteLine($line) }
     exit 1

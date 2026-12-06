@@ -1,4 +1,4 @@
-﻿# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
+# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
 [CmdletBinding()]
 param([string]$EvidenceDirectory)
 
