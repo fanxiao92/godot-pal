@@ -1142,7 +1142,11 @@ test('SDK coding sessions inherit Pi configuration, are fresh, stream progress a
     created.push(options);
     const contextFiles = options.resourceLoader!.getAgentsFiles().agentsFiles;
     assert.ok(contextFiles.some(file => file.path === path.join(f.directory, 'environment.json') && file.content.includes('"engineChecksAuthorized": false')));
-    assert.ok(contextFiles.some(file => file.path === path.join(f.directory, 'environment-contract.txt') && file.content.includes('# Fresh session 执行环境契约')));
+    const expectedContract = fs.readFileSync(new URL('../../AGENTS.md', import.meta.url), 'utf8');
+    const contractFile = contextFiles.find(file => file.path === path.join(f.directory, 'environment-contract.txt'));
+    assert.ok(contractFile, 'Inject the repository root AGENTS fallback as a context file');
+    assert.equal(contractFile.content, expectedContract, 'Inject the complete root AGENTS contract');
+    assert.equal(fs.readFileSync(contractFile.path, 'utf8'), expectedContract, 'Persist the same complete contract');
     let listener: Parameters<Pi.AgentSession['subscribe']>[0] = () => {};
     const session = {
       model: { id: 'configured-model', provider: 'configured-provider' },

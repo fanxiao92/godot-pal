@@ -32,7 +32,8 @@ internal sealed class AuthoredStoryFixture : IDisposable
         bool controlFlow = false, int? cooperativeMagic = null,
         IReadOnlyList<BattleMagicRecord>? battleMagics = null, RuntimeObjectUnionTable? battleObjects = null,
         int? battleScreenPaletteId = null, bool battleScreenNight = false, bool battleScreenRed = false,
-        bool battleBasicWait = false, bool battleExplorationEgress = false, bool adjacentBattle = false)
+        bool battleBasicWait = false, bool battleExplorationEgress = false, bool adjacentBattle = false,
+        bool battleCatalog = false)
     {
         if (heterogeneousEnemies && scenario != "PartyWin")
             throw new ArgumentException("Heterogeneous enemy art requires the two-slot PartyWin author.", nameof(heterogeneousEnemies));
@@ -102,7 +103,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 : GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/Scenes/Scene.tscn"), Path.Combine(output, "Static/Scenes/Scene.tscn"));
             if (ownedStatic) File.Copy(Path.Combine(scenarioStatic, "Exploration.tres"), Path.Combine(output, "Static/Exploration.tres"));
             string numbers = Path.Combine(source, "Numbers");
-            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null || battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress)
+            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null || battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress || battleCatalog)
             {
                 // Owned sibling, not an extra directory in strict Story input. Original author bytes stay read-only.
                 numericInput = Path.Combine(Path.GetTempPath(), "pal-story-numeric-" + Guid.NewGuid().ToString("N"));
@@ -214,6 +215,16 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 if (cooperativeMagic is int coopMagicId)
                 {
                     data["players"]![0]!["cooperativeMagic"] = coopMagicId;
+                }
+                if (battleCatalog)
+                {
+                    data["roles"]![0]!["magics"]![0] = 300;
+                    data["inventory"] = new JsonArray(new JsonObject { ["itemId"] = 101, ["amount"] = 2 });
+                    data["cash"] = 0;
+                    data["shopObjects"] = new JsonArray(new JsonObject
+                    {
+                        ["objectId"] = 101, ["price"] = 0, ["sellable"] = false, ["bitmap"] = 0
+                    });
                 }
                 if (menuEquip)
                 {
@@ -489,11 +500,26 @@ internal sealed class AuthoredStoryFixture : IDisposable
                     + $" Test-owned numeric copy: team18/enemy7 hp={hp2} only; not retail data.";            metadata["staticResources"] = Root + "/Static";
             if (ownedStatic) metadata["staticProfile"] = Root + "/Static/Exploration.tres";
             metadata["battleContentUri"] = numeric;
-            File.WriteAllText(Path.Combine(input, "story-package.json"), metadata.ToJsonString());
             (string StoryUri, string VisualUri) prepared;
             using (GameProjectMount.StageSamplesInTestProject())
             {
                 if (battleScreenPaletteId is int paletteId) BindOwnedScreenPalette(paletteId);
+                if (battleCatalog)
+                {
+                    string dialogue = Path.Combine(output, "Dialogue");
+                    Directory.CreateDirectory(dialogue);
+                    foreach (string native in Directory.GetFiles(ProjectSettings.GlobalizePath("res://Samples/AuthoredBattle/Dialogue"), "*.tres"))
+                        File.Copy(native, Path.Combine(dialogue, Path.GetFileName(native)));
+                    foreach (string language in new[] { "zh-Hans", "en" })
+                    {
+                        string uri = Root + $"/Dialogue/Language.{language}.tres";
+                        var native = ResourceLoader.Load<PalDialogueLanguage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+                        native.Words[101] = "ITEM";
+                        NativeProfileFixture.SaveResource(native, uri);
+                    }
+                    metadata["dialogueDirectory"] = Root + "/Dialogue";
+                }
+                File.WriteAllText(Path.Combine(input, "story-package.json"), metadata.ToJsonString());
                 prepared = PrepareStoryPackage.Prepare(input, Path.Combine(output, "Story"));
             }
             StoryUri = prepared.StoryUri; VisualUri = prepared.VisualUri;

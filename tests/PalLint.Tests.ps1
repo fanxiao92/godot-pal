@@ -1,7 +1,7 @@
 # Public CLI tests with fake process boundaries. Never starts a real Godot or dotnet.
 [CmdletBinding()]
 param(
-    [ValidateSet('lint', 'gate', 'solver', 'all')][string]$Case = 'all',
+    [ValidateSet('lint', 'gate', 'solver', 'e2e-budget', 'all')][string]$Case = 'all',
     [Parameter(Mandatory)][string]$EvidenceDirectory
 )
 Set-StrictMode -Version Latest
@@ -46,12 +46,25 @@ if ($args[0] -eq 'msbuild') {
     exit 0
 }
 [IO.File]::AppendAllText($env:PAL_LINT_TEST_CALLS, "dotnet " + ($args -join ' ') + "`n")
+if ($args[0] -eq 'build' -and [int]$env:PAL_LINT_TEST_EXIT -eq 0 -and $env:PAL_LINT_TEST_YAML_DLL) {
+    $target = Join-Path (Split-Path $args[1] -Parent) '.godot/mono/temp/bin/Debug/YamlDotNet.dll'
+    [void][IO.Directory]::CreateDirectory((Split-Path $target -Parent))
+    [IO.File]::Copy($env:PAL_LINT_TEST_YAML_DLL, $target, $true)
+}
 if ($env:PAL_LINT_TEST_TRX -eq '1' -and $args[0] -eq 'test' -and [int]$env:PAL_LINT_TEST_EXIT -eq 0) {
     $directory = $args[[Array]::IndexOf($args, '--results-directory') + 1]
     $logger = @($args | Where-Object { $_ -like 'trx;LogFileName=*' })[0]
     [void][IO.Directory]::CreateDirectory($directory)
     $xml = '<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results><UnitTestResult testName="SyntheticProcessBoundary" outcome="Passed" duration="00:00:00.001" /></Results><ResultSummary outcome="Completed"><Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" /></ResultSummary></TestRun>'
     [IO.File]::WriteAllText((Join-Path $directory $logger.Substring('trx;LogFileName='.Length)), $xml)
+    if ($env:PAL_LINT_TEST_E2E -eq '1' -and $env:PAL_E2E_SCENARIO_PATH) {
+        $scenario = [IO.Path]::GetFileNameWithoutExtension($env:PAL_E2E_SCENARIO_PATH)
+        $resultDir = Join-Path $env:PAL_E2E_ARTIFACTS_DIR 'e2e-results'
+        [void][IO.Directory]::CreateDirectory($resultDir)
+        @{ Scenario=$scenario; PhaseIndex=[int]$env:PAL_E2E_PHASE_INDEX; Status='passed'; ProbePassed=$true;
+            DurationSec=0.001; Frames=@(); L1Passed=$true; L1Anomalies=@() } | ConvertTo-Json -Depth 5 |
+            Set-Content -LiteralPath (Join-Path $resultDir "$scenario.phase$($env:PAL_E2E_PHASE_INDEX).json")
+    }
 }
 if ($args[0] -like '*Pal.SolveBattle.dll' -and [int]$env:PAL_LINT_TEST_EXIT -eq 0) {
     $json = '{"conclusion":"found"}'
@@ -68,7 +81,7 @@ exit 0
 '@
 Set-Content -LiteralPath (Join-Path $bin 'fake-godot.ps1') -Value $fakeGodot
 $saved = @{}
-foreach ($name in @('PATH', 'PAL_NO_ENV_LOCAL', 'PAL_ARTIFACTS_DIR', 'PAL_LINT_TEST_CALLS', 'PAL_LINT_TEST_EXIT', 'PAL_LINT_TEST_TRX', 'PAL_LINT_TEST_CHANGED', 'RunAnalyzers', 'RunAnalyzersDuringBuild', 'PAL_RAW_DATA_DIR', 'PAL_CACHE_DIR')) {
+foreach ($name in @('PATH', 'PAL_NO_ENV_LOCAL', 'PAL_ARTIFACTS_DIR', 'PAL_LINT_TEST_CALLS', 'PAL_LINT_TEST_EXIT', 'PAL_LINT_TEST_TRX', 'PAL_LINT_TEST_CHANGED', 'PAL_LINT_TEST_YAML_DLL', 'PAL_LINT_TEST_E2E', 'PAL_E2E_SCENARIO_PATH', 'RunAnalyzers', 'RunAnalyzersDuringBuild', 'PAL_RAW_DATA_DIR', 'PAL_CACHE_DIR')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $hostExe = (Get-Process -Id $PID).Path
@@ -109,6 +122,27 @@ function Invoke-TestPal([string[]]$Arguments, [int]$BuildExit = 0) {
         })
     }
 }
+function Initialize-TestSyntheticT3Cache {
+    Import-Module (Join-Path $root 'scripts/pal/T3Assets.psm1') -Force
+    $env:PAL_RAW_DATA_DIR = Join-Path $evidence 'synthetic-raw'
+    $env:PAL_CACHE_DIR = Join-Path $evidence 'synthetic-cache'
+    [void][IO.Directory]::CreateDirectory($env:PAL_RAW_DATA_DIR)
+    foreach ($name in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
+        Set-Content -LiteralPath (Join-Path $env:PAL_RAW_DATA_DIR $name) -Value 'synthetic metadata only'
+    }
+    $info = Get-T3CacheInfo -RepositoryRoot $fakeRoot -Scope full
+    [void][IO.Directory]::CreateDirectory($info.AssetsDir)
+    Set-Content -LiteralPath (Join-Path $info.AssetsDir 'cache-manifest.json') -Value '{}'
+    $rawHashes = Get-T3RawArchiveMap -RawDataDir $env:PAL_RAW_DATA_DIR
+    foreach ($sub in @(Get-T3SubdomainPlan -ScopeInfo (Resolve-T3PrepareScope -Scope full) -RawFileHashes $rawHashes)) {
+        if ($sub.MarkerRelPath) {
+            $marker = Join-Path $info.AssetsDir $sub.MarkerRelPath
+            [void][IO.Directory]::CreateDirectory((Split-Path $marker -Parent))
+            Set-Content -LiteralPath $marker -Value 'synthetic metadata only'
+        }
+        Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $sub
+    }
+}
 try {
     $env:PATH = $bin + [IO.Path]::PathSeparator + $env:PATH
     $env:PAL_NO_ENV_LOCAL = '1'
@@ -116,6 +150,63 @@ try {
     # Hostile inherited build switches must be overridden by the front door.
     $env:RunAnalyzers = 'false'
     $env:RunAnalyzersDuringBuild = 'false'
+    if ($Case -in @('e2e-budget', 'all')) {
+        Initialize-TestSyntheticT3Cache
+        $env:PAL_LINT_TEST_YAML_DLL = Join-Path $root 'tests/Pal.Game.Tests/.godot/mono/temp/bin/Debug/YamlDotNet.dll'
+        Assert-True (Test-Path -LiteralPath $env:PAL_LINT_TEST_YAML_DLL -PathType Leaf) 'budget process contracts require the existing pinned dependency produced by pal lint'
+        Copy-Item -LiteralPath (Join-Path $root 'tests/Pal.Game.Tests/e2e-gpu.runsettings') -Destination (Join-Path $fakeRoot 'tests/Pal.Game.Tests/e2e-gpu.runsettings')
+        $env:PAL_LINT_TEST_TRX = '1'
+        $env:PAL_LINT_TEST_E2E = '1'
+        Remove-Item Env:PAL_E2E_SCENARIO_PATH -ErrorAction SilentlyContinue
+        $yaml = Join-Path $evidence 'budget-scenario.yaml'
+        @'
+name: budget-scenario
+timeoutSeconds: "90"
+battleCapacity: "41"
+phases:
+  - name: shared-inherited
+    sessions:
+      - name: first
+        steps: []
+      - name: second
+        steps: []
+  - name: overridden
+    battleCapacity: "2"
+    steps: []
+'@ | Set-Content -LiteralPath $yaml
+        $result = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--no-build', '--scenario', $yaml)
+        $testCalls = @($result.Calls | Where-Object { $_ -match '^dotnet test ' })
+        Assert-True ($result.Code -eq 0 -and $testCalls.Count -eq 2) 'the real front door must execute both declared phases with synthetic receipts'
+        Assert-True ($testCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=148005000(?: |$)' -and
+            $testCalls[1] -match ' -- RunConfiguration.TestSessionTimeout=7605000(?: |$)') 'each phase must transport its checked shared-capacity wallclock to the real VSTest argv, including capacity greater than 40'
+        Assert-True (@($result.Calls | Where-Object { $_ -match '^dotnet build .*Rebuild' }).Count -eq 1) 'no-build must still lint once before loading the copied pinned YAML dependency'
+        $singleYaml = Join-Path $evidence 'budget-single.yaml'
+        "name: budget-single`ntimeoutSeconds: 90`nbattleCapacity: 0`nsteps: []" | Set-Content -LiteralPath $singleYaml
+        $single = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $singleYaml)
+        $singleCalls = @($single.Calls | Where-Object { $_ -match '^dotnet test ' })
+        Assert-True ($single.Code -eq 0 -and $singleCalls.Count -eq 1 -and
+            $singleCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=900000(?: |$)') 'a single YAML mapping with no battle capacity must retain the existing non-battle session bound'
+        $onePhaseYaml = Join-Path $evidence 'budget-one-phase.yaml'
+        "name: budget-one-phase`ntimeoutSeconds: 90`nbattleCapacity: 1`nphases:`n  - name: only`n    steps: []" | Set-Content -LiteralPath $onePhaseYaml
+        $onePhase = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $onePhaseYaml)
+        $onePhaseCalls = @($onePhase.Calls | Where-Object { $_ -match '^dotnet test ' })
+        Assert-True ($onePhase.Code -eq 0 -and $onePhaseCalls.Count -eq 1 -and
+            $onePhaseCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=4005000(?: |$)') 'a one-element phase sequence must retain the YAML mapping and its declared budget'
+        $filtered = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--no-build', '--filter', 'FullyQualifiedName~ShortSyntheticCase')
+        Assert-True ($filtered.Code -eq 0 -and @($filtered.Calls | Where-Object { $_ -match '^dotnet test ' -and $_ -match 'RunConfiguration.TestSessionTimeout=' }).Count -eq 0) 'non-YAML filtered cases must retain their original settings and case bounds'
+        $unsupported = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--filter', 'FullyQualifiedName~E2EScenarioSuite', '--scenario', $yaml)
+        Assert-True ($unsupported.Code -eq 1 -and $unsupported.Error -match 'configured YAML' -and
+            @($unsupported.Calls | Where-Object { $_ -match '^dotnet test ' }).Count -eq 0) 'filtered configured YAML must be clearly rejected instead of silently inheriting the short default session timeout'
+        foreach ($invalid in @($null, '', '-1', '2147483648', '600')) {
+            $capacityLine = if ($null -eq $invalid) { '' } else { "battleCapacity: $invalid" }
+            "name: budget-scenario`ntimeoutSeconds: 90`n$capacityLine`nsteps: []" | Set-Content -LiteralPath $yaml
+            $bad = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $yaml)
+            Assert-True ($bad.Code -eq 1 -and $bad.Error -match 'battleCapacity|milliseconds range' -and
+                @($bad.Calls | Where-Object { $_ -match '^dotnet test ' }).Count -eq 0) 'missing, negative, scalar overflow and derived milliseconds overflow must fail before scenario execution'
+        }
+        Write-Output 'PASS e2e_phase_budget_checked_native_argv_shared_scope_and_filtered_short_bounds'
+        Remove-Item Env:PAL_LINT_TEST_TRX,Env:PAL_LINT_TEST_E2E,Env:PAL_LINT_TEST_YAML_DLL
+    }
     if ($Case -in @('solver', 'all')) {
         $solverFailures = [Collections.Generic.List[string]]::new()
         $missing = Invoke-TestPal @('solve-battle')
@@ -178,9 +269,18 @@ try {
         }
         $env:PAL_LINT_TEST_CHANGED = 'src/Pal.BattleSolver/BattleSolver.cs'
         $affected = Invoke-TestPal @('test', 'affected', '--base', 'HEAD')
-        Assert-True ($affected.Code -eq 0 -and $affected.Calls.Count -eq 2 -and
-            $affected.Calls[0] -match '^dotnet test .*Pal.BattleSolver.UnitTests.csproj ' -and
-            $affected.Calls[1] -match '^dotnet test .*Pal.BattleSolver.IntegrationTests.csproj ') 'affected solver change must execute both exact consumers'
+        $affectedProjects = @($affected.Calls | ForEach-Object { if ($_ -match '^dotnet test .*[/\\]([^/\\]+)\.csproj ') { $Matches[1] } })
+        $expectedAffected = @('Pal.BattleSolver.UnitTests', 'Pal.BattleSolver.IntegrationTests', 'Pal.Prepare.Tests', 'Pal.Game.Tests')
+        $affectedBuilds = @($affected.Calls | Where-Object { $_ -match '^dotnet build ' })
+        $affectedImports = @($affected.Calls | Where-Object { $_ -match '^godot --headless ' })
+        $affectedOtherCalls = @($affected.Calls | Where-Object { $_ -notmatch '^dotnet (test|build) ' -and $_ -ne 'godot --version' -and $_ -notmatch '^godot --headless ' })
+        Assert-True ($affected.Code -eq 0 -and
+            ($affectedProjects -join ',') -ceq ($expectedAffected -join ',') -and
+            $affectedBuilds.Count -eq 1 -and $affectedBuilds[0] -match '^dotnet build .*[/\\]Pal.Game.Tests[/\\]Pal.Game.Tests\.csproj .* -t:Rebuild ' -and
+            $affectedImports.Count -eq 2 -and
+            $affectedImports[0] -match '^godot --headless --path .*[/\\]src[/\\]Pal.Game --editor --import$' -and
+            $affectedImports[1] -match '^godot --headless --path .*[/\\]tests[/\\]Pal.Game.Tests --editor --import$' -and
+            $affectedOtherCalls.Count -eq 0) 'affected solver change must execute its exact four consumers, one mandatory lint rebuild and both project imports'
         Remove-Item Env:PAL_LINT_TEST_CHANGED
         $full = Invoke-TestPal @('test', 'full')
         $fullProjects = @($full.Calls | ForEach-Object { if ($_ -match '^dotnet test .*[/\\]([^/\\]+)\.csproj ') { $Matches[1] } })

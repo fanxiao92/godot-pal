@@ -960,6 +960,10 @@ public partial class Main
                     WorldBattleMode = StoryBattlePresentation.Resolving;
                 else HandleWorldBattleVictoryBoundary();
                 break;
+            case StoryBattlePresentation.RoundBoundary:
+                ContinueBattleRound(worldBattleRequest, worldBattleCursor!, false);
+                HandleWorldBattleVictoryBoundary();
+                break;
         }        if (worldBattleView is not null && WorldBattleMode is { } activeMode)
         {
             PresentWorldBattleFrame(activeMode);
@@ -1118,6 +1122,7 @@ public partial class Main
 
     private void BeginWorldBattleHook()
     {
+        if (EnterBattleRoundBoundary(worldBattleRequest!, worldBattleCursor!, false)) return;
         WorldBattleMode = StoryBattlePresentation.HookDialogue;
         if (Display is not null)
         {

@@ -64,10 +64,13 @@ public class M12ControlledAiAndC1Tests
             main.UpdateCompleted += () => updates++;
             main.EndingCompleted += () => endingSignals++;
             main.Configure(config);
+            var runBudget = new PlaytestRunBudget(Time.GetTicksMsec(), 90_000, battleCapacity: 0, maximumBattleMilliseconds: 90_000);
+            using var budgetBinding = runBudget.Bind(main, artifactsDir);
 
             var container = new Node();
             container.AddChild(main);
             using var runner = ISceneRunner.Load(container, autoFree: true);
+            using var boundBudgetLifetime = budgetBinding;
             ulong deadline = Time.GetTicksMsec() + 90000UL;
 
             void AssertHealthy()
@@ -112,7 +115,7 @@ public class M12ControlledAiAndC1Tests
             var driver = new GameplayDriver(
                 main, runner, () => updates, () => endingSignals, AssertHealthy, AwaitFrame, TapKey,
                 (k, p) => { if (p) runner.SimulateKeyPress(k); else runner.SimulateKeyRelease(k); },
-                artifactsDir, goldenDir, updateGolden: false, commitSha: OS.GetEnvironment("PAL_E2E_COMMIT_SHA") ?? "");
+                artifactsDir, goldenDir, updateGolden: false, commitSha: OS.GetEnvironment("PAL_E2E_COMMIT_SHA") ?? "", runBudget: runBudget);
 
             using var bridge = new ExternalPolicyBridge(
                 "c1-demo-ai",

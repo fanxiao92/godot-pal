@@ -114,7 +114,7 @@ try {
     Pass 'affected selection: Pal.Core includes Solver reverse dependencies'
 
     foreach ($case in @(
-        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration', 'prepare', 'game:*') },
         @{ Path = 'tools/Pal.SolveBattle/Program.cs'; Targets = @('solver-integration') },
         @{ Path = 'tests/Fixtures/SolverBattleFixture.cs'; Targets = @('solver-unit', 'solver-integration') },
         @{ Path = 'tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs'; Targets = @('solver-unit') },
@@ -387,6 +387,39 @@ try {
     Assert-True ('scene4' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'full plan must skip legacy scene4 and story-packages'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
+    # Frozen r2 synthetic identities: only the authored equipment serialization contract migrates.
+    $expectedDefaultIdentities = @(
+        'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
+        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=f39e63dbd6b427a7',
+        'cutscenes=228060db0d9678ce', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
+        'ui-sprite=f0244e9954b8ba47', 'summon-sprites=bbc1297cfbbb0cab'
+    )
+    $expectedFullIdentities = @(
+        'dialogue=7122f1c1a5bd1312', 'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
+        'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
+        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c', 'summon-sprites=dd20432ae7c634a4',
+        'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
+        'campaign-data=6134a7c1c78a3da4'
+    )
+    Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
+    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every full r2 domain identity'
+    Write-Host 'CHECK story-packages producer serialization contract'
+    $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal 'd14fae9945da576e' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
+    $storyCache = Join-Path $workDir 't3-story-serialization-cache'
+    [void][IO.Directory]::CreateDirectory((Join-Path $storyCache 'DynamicStory/Story'))
+    [IO.File]::WriteAllText((Join-Path $storyCache $storySub.MarkerRelPath), "synthetic native story marker`n", $utf8)
+    $legacyStorySub = $storySub.Clone()
+    $legacyStorySub.Hash = '7a55a165fd85dc73'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $legacyStorySub) 'the old authored contract stamp must remain independently readable'
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the old authored contract stamp must be dirty for equipment WORD serialization'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $storySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the current authored contract must hit after its producer stamp is written'
+    $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
+    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
@@ -412,6 +445,20 @@ try {
     [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
     Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
     Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
+    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
+    [void][IO.Directory]::CreateDirectory($spriteDir)
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
+    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
+    [void][IO.Directory]::CreateDirectory($importDir)
+    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
     [IO.File]::Delete($nativeScene)
     [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'

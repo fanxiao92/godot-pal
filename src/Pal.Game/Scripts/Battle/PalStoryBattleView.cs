@@ -12,7 +12,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
-public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu }
+public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary }
 
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect }
 

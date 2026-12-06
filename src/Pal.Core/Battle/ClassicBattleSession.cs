@@ -678,9 +678,21 @@ public sealed partial class ClassicBattleSession
     private bool IsPlayerDying(int partyIndex) =>
         playerHp[partyIndex] < Math.Min(100, players[partyIndex].MaxHp / 5);
 
+    private bool deferNextRound;
+    internal bool HasPendingNextRound { get; private set; }
+    internal void EnableRoundBoundaryCheckpoints() => deferNextRound = true;
+
+    internal void ContinueNextRound()
+    {
+        if (!HasPendingNextRound) throw new InvalidOperationException("This battle has no completed round awaiting continuation.");
+        HasPendingNextRound = false;
+        BeginNextRound();
+        Publish();
+    }
+
     private void SettleRoundOrFinish()
     {
-        if (Completion is not null) return;
+        if (Completion is not null || HasPendingNextRound) return;
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) Finish(ClassicBattlePhase.Won);
         else if (playerHp.All(hp => hp == 0)) Finish(ClassicBattlePhase.Lost);
         else if (actionIndex == queue.Length)
@@ -695,33 +707,39 @@ public sealed partial class ClassicBattleSession
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
             if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
 
-            // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
-            if (hidingTime > 0) hidingTime--;
-            if (hidingTime == 0 && runEnemyScript is not null)
-            {
-                for (int i = 0; i < enemyCount; i++)
-                {
-                    if (enemyObjectIds[i] == 0 || enemyHp[i] == 0) continue;
-                    if (enemyTurnStartScripts[i] != 0)
-                        enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
-                    if (Completion is not null) return;
-                }
-            }
-            if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
-            if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
-            Array.Clear(targets);
-            Array.Clear(coopTargets);
-            Array.Clear(scriptActions);
-            Array.Clear(magicSelections);
-            Array.Clear(itemSelections);
-            Array.Clear(fleeing);
-            Array.Clear(defendingSelection);
-            Array.Clear(defending);
-            queue = [];
-            Current = Current with { Phase = ClassicBattlePhase.Selecting };
-            if (autoBattle) ApplyAutoBattleSelections();
-            CommitRoundWhenComplete();
+            if (deferNextRound) { HasPendingNextRound = true; return; }
+            BeginNextRound();
         }
+    }
+
+    private void BeginNextRound()
+    {
+        // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
+        if (hidingTime > 0) hidingTime--;
+        if (hidingTime == 0 && runEnemyScript is not null)
+        {
+            for (int i = 0; i < enemyCount; i++)
+            {
+                if (enemyObjectIds[i] == 0 || enemyHp[i] == 0) continue;
+                if (enemyTurnStartScripts[i] != 0)
+                    enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
+                if (Completion is not null) return;
+            }
+        }
+        if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
+        if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
+        Array.Clear(targets);
+        Array.Clear(coopTargets);
+        Array.Clear(scriptActions);
+        Array.Clear(magicSelections);
+        Array.Clear(itemSelections);
+        Array.Clear(fleeing);
+        Array.Clear(defendingSelection);
+        Array.Clear(defending);
+        queue = [];
+        Current = Current with { Phase = ClassicBattlePhase.Selecting };
+        if (autoBattle) ApplyAutoBattleSelections();
+        CommitRoundWhenComplete();
     }
 
     /// <summary>fight.c 768-817 (friend death) then 820-880 (dying): at most one script per post-action

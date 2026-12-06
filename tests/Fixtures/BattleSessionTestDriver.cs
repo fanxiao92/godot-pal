@@ -25,4 +25,10 @@ internal static class BattleSessionTestDriver
             if (!session.Acknowledge(pause.Sequence))
                 throw new System.InvalidOperationException("The current battle pause must accept its own sequence.");
     }
+
+    internal static void AcknowledgeRoundBoundary(this BattleSession session)
+    {
+        if (session.PendingPause is { Kind: "roundBoundary" } pause && !session.Acknowledge(pause.Sequence))
+            throw new System.InvalidOperationException("The current round control must accept its own sequence.");
+    }
 }

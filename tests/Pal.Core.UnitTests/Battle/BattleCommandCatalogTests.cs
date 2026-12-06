@@ -63,7 +63,11 @@ public sealed class BattleCommandCatalogTests
         if (silenced)
         {
             battle.SelectDefend(0);
-            for (int i = 0; i < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; i++) battle.Advance();
+            for (int i = 0; i < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; i++)
+            {
+                battle.Advance();
+                battle.AcknowledgeRoundBoundary();
+            }
             Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
             Assert.True(battle.Current.Players[0].Statuses[(int)BattleStatus.Silence] > 0);
         }
@@ -171,7 +175,11 @@ public sealed class BattleCommandCatalogTests
             Assert.Empty(battle.QueryCommands(actor).Options);
         }
         Assert.Empty(battle.QueryCommands(0).Options);
-        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++) Assert.True(battle.Advance());
+        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++)
+        {
+            Assert.True(battle.Advance());
+            battle.AcknowledgeRoundBoundary();
+        }
         Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
         Assert.Equal(0, battle.State.Inventory!.Single().Amount);
         Assert.DoesNotContain(battle.QueryCommands(0).Options, o => o.Command.Kind is BattleCommandKind.UseItem or BattleCommandKind.ThrowItem);
@@ -184,7 +192,11 @@ public sealed class BattleCommandCatalogTests
         var (setup, data) = Input();
         var battle = BattleSession.Start(setup, data);
         battle.SelectFlee(0);
-        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++) Assert.True(battle.Advance());
+        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++)
+        {
+            Assert.True(battle.Advance());
+            battle.AcknowledgeRoundBoundary();
+        }
         Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
         Assert.False(battle.Current.LastFleeAttempt!.Escaped);
         Assert.Equal(2, battle.Current.Counts.Flee);
@@ -195,7 +207,11 @@ public sealed class BattleCommandCatalogTests
             if (inspect) for (int i = 0; i < 10; i++) Assert.Equal(4, session.QueryCommands(0).Options.Count);
             session.SelectAutoBattle();
             Assert.Empty(session.QueryCommands(0).Options);
-            for (int action = 0; action < 1000 && session.Result is null; action++) Assert.True(session.Advance());
+            for (int action = 0; action < 1000 && session.Result is null; action++)
+            {
+                Assert.True(session.Advance());
+                session.AcknowledgeRoundBoundary();
+            }
             Assert.NotNull(session.Result);
             Assert.Empty(session.QueryCommands(0).Options);
             return session.Result!;
@@ -216,7 +232,11 @@ public sealed class BattleCommandCatalogTests
         Assert.Equal(new[] { 1, 3 }, battle.QueryCommands(0).Options.Where(o => o.Command.Kind == BattleCommandKind.Attack).Select(o => o.Command.TargetSlot));
         foreach (int invalid in new[] { -1, 0, 2, 4, 7 }) Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, invalid));
         battle.SelectAttack(0, 1);
-        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++) Assert.True(battle.Advance());
+        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++)
+        {
+            Assert.True(battle.Advance());
+            battle.AcknowledgeRoundBoundary();
+        }
         Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
         Assert.Equal(0, battle.Current.Enemies[1].Hp);
         Assert.False(battle.Current.Enemies[1].IsEmpty);
@@ -243,7 +263,11 @@ public sealed class BattleCommandCatalogTests
         Assert.Equal(100, battle.Current.Players[1].Hp);
         battle.SelectItem(0, 50, 0);
         battle.SelectDefend(1);
-        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++) Assert.True(battle.Advance());
+        for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++)
+        {
+            Assert.True(battle.Advance());
+            battle.AcknowledgeRoundBoundary();
+        }
         Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
         Assert.Equal(0, battle.Current.Players[0].Hp);
         Assert.Equal(1, battle.Current.SelectingPlayerIndex);

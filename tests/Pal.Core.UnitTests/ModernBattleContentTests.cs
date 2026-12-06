@@ -556,7 +556,11 @@ public sealed class ModernBattleContentTests
         for (int guard = 0; guard < 100 && battle.Result is null; guard++)
         {
             if (battle.Current.SelectingPlayerIndex is int party) battle.SelectAttack(party, battle.Current.Enemies.First(x => x.Hp > 0).Slot);
-            else Assert.True(battle.Advance());
+            else
+            {
+                Assert.True(battle.Advance());
+                battle.AcknowledgeRoundBoundary();
+            }
         }
         Assert.NotNull(battle.Result);
         Assert.Equal(lost ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won, battle.Result.Outcome);

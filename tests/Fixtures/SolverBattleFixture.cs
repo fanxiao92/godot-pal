@@ -10,7 +10,7 @@ internal static class SolverBattleFixture
 {
     internal static (BattleSetup Setup, BattleDataRepository Data) Create(int enemyHp = 1, int enemyAttack = 0,
         int playerAttack = 1000, bool boss = false, TriggerEventCollection? scripts = null,
-        int readyScript = 0, int battleEndScript = 0, int roleHookScript = 0, int magicScript = 0)
+        int readyScript = 0, int battleEndScript = 0, int roleHookScript = 0, int magicScript = 0, int turnStartScript = 0)
     {
         var role = new BattleRoleSnapshot(0, 2, 100, 100, 20, 20, new(0, 2, 0),
             new Dictionary<string, BattleExperienceSnapshot>
@@ -27,7 +27,7 @@ internal static class SolverBattleFixture
                 { FriendDeathScript = roleHookScript }).ToArray(),
             roles.ToDictionary(r => r.RoleId, _ => new ClassicBattleGrowthData(Enumerable.Repeat(100, 100).ToArray(), [])),
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, enemyHp, enemyAttack, 0, 0, 1)
-                { ReadyScript = readyScript, BattleEndScript = battleEndScript }] },
+                { ReadyScript = readyScript, BattleEndScript = battleEndScript, TurnStartScript = turnStartScript }] },
             magics: magicScript == 0 ? null : [new BattleMagicRecord(10, 1000)], allowFullRoster: true);
         var objects = magicScript == 0 ? null : new RuntimeObjectUnionTable(Enumerable.Range(0, 41)
             .Select(id => id == 40 ? new ObjectUnionRecord(id, ObjectUnionKind.Magic, Magic: new(10, magicScript, 0, 0, 10))

@@ -230,6 +230,7 @@ function Invoke-DotnetTestStep {
         [Parameter(Mandatory)][string]$ProjectRelPath,
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [string]$RunSettingsRelPath = '',
+        [ValidateRange(0, 2147483647)][int]$SessionTimeoutMs = 0,
         [string]$Filter = '',
         [switch]$CollectCoverage,
         [string]$CoveragePackage = '',
@@ -284,9 +285,10 @@ function Invoke-DotnetTestStep {
     if ($CollectCoverage) {
         $argsList.Add('--collect:XPlat Code Coverage')
     }
-    if (-not $RunSettingsRelPath) {
+    if (-not $RunSettingsRelPath -or $SessionTimeoutMs -gt 0) {
         $argsList.Add('--')
-        $argsList.Add('RunConfiguration.TreatNoTestsAsError=true')
+        if (-not $RunSettingsRelPath) { $argsList.Add('RunConfiguration.TreatNoTestsAsError=true') }
+        if ($SessionTimeoutMs -gt 0) { $argsList.Add("RunConfiguration.TestSessionTimeout=$SessionTimeoutMs") }
     }
 
     $previousArtifacts = $env:PAL_ARTIFACTS_DIR
@@ -570,22 +572,61 @@ function Invoke-FullTestSuite {
     Invoke-GameTarget -Categories @() -Filter '' -GodotPathOpt $GodotPathOpt -IncludeRealAssets:$IncludeRealAssets -ArtifactsDir $ArtifactsDir -State $State
 }
 
-function Get-YamlPhaseCount {
+function Read-E2EPhaseBudgets {
     param([Parameter(Mandatory)][string]$YamlPath)
-    $lines = [IO.File]::ReadAllLines($YamlPath, [Text.Encoding]::UTF8)
-    $inPhases = $false
-    $count = 0
-    foreach ($line in $lines) {
-        if ($line -match '^phases:\s*$') {
-            $inPhases = $true
-            continue
-        }
-        if ($inPhases) {
-            if ($line -match '^[a-zA-Z0-9_-]+:') { break }
-            if ($line -match '^\s{2}-\s+') { $count++ }
-        }
+    # Initialize-T3Assets has already invoked mandatory Debug lint/Rebuild, even for
+    # --no-build/cache-hit. Load the pinned dependency from that exact project output.
+    $dependency = Join-Path $script:RepoRoot 'tests/Pal.Game.Tests/.godot/mono/temp/bin/Debug/YamlDotNet.dll'
+    if (-not (Test-Path -LiteralPath $dependency -PathType Leaf)) {
+        throw 'The mandatory Game.Tests lint build did not produce its pinned YamlDotNet dependency.'
     }
-    return [Math]::Max(1, $count)
+    Add-Type -LiteralPath $dependency -ErrorAction Stop
+    $yaml = [YamlDotNet.RepresentationModel.YamlStream]::new()
+    $reader = [IO.StringReader]::new([IO.File]::ReadAllText($YamlPath, [Text.Encoding]::UTF8))
+    try { $yaml.Load($reader) } finally { $reader.Dispose() }
+    if ($yaml.Documents.Count -ne 1 -or $yaml.Documents[0].RootNode -isnot [YamlDotNet.RepresentationModel.YamlMappingNode]) {
+        throw 'An E2E scenario must contain one YAML mapping document.'
+    }
+    function Read-DecimalBudgetValue($Mapping, [string]$Key, $Default, [int]$Minimum) {
+        $nodeKey = [YamlDotNet.RepresentationModel.YamlScalarNode]::new($Key)
+        if (-not $Mapping.Children.ContainsKey($nodeKey)) { return $Default }
+        $node = $Mapping.Children[$nodeKey]
+        $number = 0
+        if ($node -isnot [YamlDotNet.RepresentationModel.YamlScalarNode] -or
+            -not [int]::TryParse($node.Value, [Globalization.NumberStyles]::Integer,
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or $number -lt $Minimum) {
+            throw "$Key must be a decimal integer in the supported nonnegative milliseconds scope."
+        }
+        return $number
+    }
+    $document = $yaml.Documents[0].RootNode
+    $timeoutSeconds = Read-DecimalBudgetValue $document 'timeoutSeconds' 90 1
+    $defaultCapacity = Read-DecimalBudgetValue $document 'battleCapacity' $null 0
+    $phaseKey = [YamlDotNet.RepresentationModel.YamlScalarNode]::new('phases')
+    $phases = ,$document
+    if ($document.Children.ContainsKey($phaseKey)) {
+        $phaseSequence = $document.Children[$phaseKey]
+        if ($phaseSequence -isnot [YamlDotNet.RepresentationModel.YamlSequenceNode]) { throw 'phases must be a YAML sequence.' }
+        if ($phaseSequence.Children.Count -gt 0) { $phases = @($phaseSequence.Children) }
+    }
+    $settingsPath = Join-Path $script:RepoRoot 'tests/Pal.Game.Tests/e2e-gpu.runsettings'
+    [xml]$settings = [IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8)
+    $existingSession = [long]$settings.SelectSingleNode('/RunSettings/RunConfiguration/TestSessionTimeout').InnerText
+    $compileTimeout = [long]$settings.SelectSingleNode('/RunSettings/GdUnit4/CompileProcessTimeout').InnerText
+    $connectTimeout = [long]$settings.SelectSingleNode('/RunSettings/GdUnit4/GodotConnectTimeout').InnerText
+    if ($existingSession -le 0 -or $compileTimeout -le 0 -or $connectTimeout -le 0) { throw 'E2E timeout settings must be positive.' }
+    $budgets = [Collections.Generic.List[object]]::new()
+    foreach ($phase in $phases) {
+        if ($phase -isnot [YamlDotNet.RepresentationModel.YamlMappingNode]) { throw 'Each E2E phase must be a YAML mapping.' }
+        $capacity = Read-DecimalBudgetValue $phase 'battleCapacity' $defaultCapacity 0
+        if ($null -eq $capacity) { throw 'Each E2E phase requires an explicit battleCapacity, directly or as the document per-phase default.' }
+        [long]$explorationMs = [long][Math]::Max(10, $timeoutSeconds) * 1000L
+        [long]$phaseEnvelope = $explorationMs + [long]$capacity * 3600000L + 30000L
+        [long]$requiredSession = [Math]::Max($existingSession, $phaseEnvelope + 30000L + $compileTimeout + $connectTimeout + 60000L)
+        if ($requiredSession -gt [int]::MaxValue) { throw 'The declared phase budget exceeds the supported VSTest milliseconds range.' }
+        $budgets.Add([ordered]@{ Capacity = $capacity; PhaseEnvelopeMs = $phaseEnvelope; SessionTimeoutMs = [int]$requiredSession })
+    }
+    return [ordered]@{ Phases = $budgets.ToArray() }
 }
 
 function Resolve-E2EScenarioFiles {
@@ -660,6 +701,11 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
+    if (-not [string]::IsNullOrWhiteSpace($Filter) -and
+        (-not [string]::IsNullOrWhiteSpace($ScenarioOpt) -or -not [string]::IsNullOrWhiteSpace($PhaseOpt) -or
+         -not [string]::IsNullOrWhiteSpace($env:PAL_E2E_SCENARIO_PATH))) {
+        throw 'Filtered tests do not support configured YAML budgets; use --scenario and --phase instead.'
+    }
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -ScriptBlock {
     $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
@@ -725,7 +771,8 @@ function Invoke-E2ETarget {
 
     foreach ($yamlFile in $scenarioFiles) {
         $scenarioName = [IO.Path]::GetFileNameWithoutExtension($yamlFile)
-        $phaseCount = Get-YamlPhaseCount -YamlPath $yamlFile
+        $phaseBudgets = Read-E2EPhaseBudgets -YamlPath $yamlFile
+        $phaseCount = $phaseBudgets.Phases.Count
         $mergedFrames = [Collections.Generic.List[object]]::new()
         $mergedDuration = 0.0
         $mergedProbe = $true
@@ -778,6 +825,7 @@ function Invoke-E2ETarget {
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                     -ArtifactsDir $ArtifactsDir `
                     -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
+                    -SessionTimeoutMs $phaseBudgets.Phases[$phaseIdx].SessionTimeoutMs `
                     -Filter 'FullyQualifiedName=Pal.Game.Tests.E2E.E2EScenarioSuite.Run_configured_yaml_scenario' `
                     -NoBuild:$NoBuild -CheckL1Anomalies `
                     -GodotExe $godot -State $State
@@ -904,6 +952,9 @@ function Invoke-PalLintOnce {
 
 function Invoke-LintGuardSelfTest {
     param([Parameter(Mandatory)][string]$ArtifactsDir)
+    # The self-test remains a fake-process boundary. Its pinned YAML fixture is
+    # materialized by the same formal producer even on a clean independent entry.
+    Invoke-PalLintOnce
     & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/PalLint.Tests.ps1') `
         -EvidenceDirectory (Join-Path $ArtifactsDir 'lint-guard-selftest')
     if ($LASTEXITCODE -ne 0) { throw "PalLint.Tests.ps1 failed (exit $LASTEXITCODE)." }
@@ -1192,7 +1243,7 @@ try {
                     Invoke-LintGuardSelfTest -ArtifactsDir $artifactsDir
                 }
                 'e2e' {
-                    $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
+                    $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { '' }
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
                     $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }

@@ -1023,7 +1023,7 @@ public class WorldBattleCommandsTests
         if (Directory.Exists(path)) Directory.Delete(path, true);
     }
 
-    private sealed class SyntheticBattleCommandsFixture : IDisposable
+    internal sealed class SyntheticBattleCommandsFixture : IDisposable
     {
         private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldBattleCmds-" + Guid.NewGuid().ToString("N");

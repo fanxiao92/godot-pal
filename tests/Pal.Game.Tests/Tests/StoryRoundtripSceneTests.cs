@@ -982,7 +982,7 @@ public class StoryRoundtripSceneTests
             }
             AssertThat(host.NonterminalReturns[0].Mode == StoryBattlePresentation.Resolving).IsTrue();
             AssertThat(host.PendingOuterCallbacks[0].Mode == StoryBattlePresentation.Feedback).IsTrue();
-            AssertThat(host.NonterminalReturns[1].Mode == StoryBattlePresentation.AttackMenu).IsTrue();
+            AssertThat(host.NonterminalReturns[1].Mode == StoryBattlePresentation.RoundBoundary).IsTrue();
             AssertThat(host.PendingOuterCallbacks[1].Mode == StoryBattlePresentation.AttackMenu).IsTrue();
             AssertThat(host.NonterminalReturns[0].Counter != host.NonterminalReturns[1].Counter).IsTrue();
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);

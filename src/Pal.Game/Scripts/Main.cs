@@ -369,6 +369,7 @@ public partial class Main : Node2D
         {
             if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
+            if (HandleStoryBattleCommandKey(key)) return;
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
@@ -376,7 +377,8 @@ public partial class Main : Node2D
                 {
                     // The active story battle owns direction keys: both horizontal and vertical
                     // arrows/WASD cycle the enemy-slot target highlight and never bleed into exploration.
-                    if (key.Pressed && !key.Echo && StoryBattleMode == StoryBattlePresentation.TargetMenu)
+                    if (key.Pressed && !key.Echo && StoryBattleMode is StoryBattlePresentation.TargetMenu
+                        or StoryBattlePresentation.AllyTargetMenu or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu)
                     {
                         storyCycle = i / 2 is 0 or 3 ? 1 : -1;
                         GetViewport().SetInputAsHandled();
@@ -525,7 +527,8 @@ public partial class Main : Node2D
             // display owns its own input and exploration never sees battle-frame keys.
             if (key.Pressed && !key.Echo && storyRequest is not null
                 && IsCancelKey(key)
-                && StoryBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu)
+                && StoryBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
+                    or StoryBattlePresentation.AllyTargetMenu or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu)
             {
                 storyCancel = true;
                 GetViewport().SetInputAsHandled();
