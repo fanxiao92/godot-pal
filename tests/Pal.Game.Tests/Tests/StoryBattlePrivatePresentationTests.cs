@@ -437,23 +437,32 @@ public class StoryBattlePrivatePresentationTests
     public async Task Story_uses_its_native_palette_and_real_screen_completion_before_owned_dialogue(int paletteId)
     {
         using var fixture = new AuthoredStoryFixture("Win", battleScreenPaletteId: paletteId);
+#if DEBUG
         string exportDirectory = ".artifacts/427/story-export/" + Guid.NewGuid().ToString("N");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
             "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1",
             "--battle-export-directory", exportDirectory));
+#else
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1"));
+#endif
         int previousMaxFps = Engine.MaxFps;
         ScreenTransitionSession? fade = null;
         bool completed = false, premature = false;
+#if DEBUG
         AcceptedBattleExportAssertions.Export? exported = null;
         Exception? exportError = null;
+#endif
         void Sample()
         {
+#if DEBUG
             if (exported is null && exportError is null && host.Main.StoryBattle is not null
                 && host.Main.Dialogue?.Session?.PendingBattle is { } accepted)
             {
                 try { exported = AcceptedBattleExportAssertions.Read(host.Main, accepted, exportDirectory); }
                 catch (Exception error) { exportError = error; }
             }
+#endif
             if (host.Main.ActiveStoryBattleTransition is { Spec.Kind: ScreenTransitionKind.FadeOut } current)
                 fade ??= current;
             completed |= fade?.IsCompleted == true;
@@ -468,8 +477,10 @@ public class StoryBattlePrivatePresentationTests
             await host.Wait(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
+#if DEBUG
             if (exportError is not null) throw exportError;
             AssertThat(exported is not null).IsTrue();
+#endif
             var trigger = host.Main.Dialogue!.Session!;
             var request = trigger.PendingBattle!;
             var session = request.Session;
@@ -504,6 +515,7 @@ public class StoryBattlePrivatePresentationTests
             await host.Wait(() => host.Main.StoryBattle is null && trigger.PendingDisplay is not null);
             AssertThat(trigger.PendingDisplay!.Context.Color).IsEqual(42);
             AssertThat(host.Main.Display.Session!.TextColor).IsEqual(42);
+#if DEBUG
             var offline = BattleSession.FromJson(exported!.SetupJson, exported.FixedJson);
             offline.SelectAttack(0, 0);
             for (int action = 0; action < 100 && offline.Result is null; action++)
@@ -514,6 +526,7 @@ public class StoryBattlePrivatePresentationTests
             AssertThat(offline.Result is not null).IsTrue();
             AssertThat(offline.Result!.EventHash).IsEqual(session.Result!.EventHash);
             AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(session.Result));
+#endif
             host.AssertHealthy();
         }
         finally

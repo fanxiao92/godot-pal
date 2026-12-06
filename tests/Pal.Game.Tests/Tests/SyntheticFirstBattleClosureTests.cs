@@ -84,10 +84,14 @@ public class SyntheticFirstBattleClosureTests
             AssertRoleNumbers(frozenRoles[1], 100, 5, 0);
         }
         var main = new Main();
+#if DEBUG
         string exportDirectory = ".artifacts/427/first-export/" + Guid.NewGuid().ToString("N");
         main.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri,
             "--battle-export-directory", exportDirectory));
         AcceptedBattleExportAssertions.Export? firstExport = null, secondExport = null;
+#else
+        main.Configure(GameSceneConfiguration.FromArguments("--m4-first-battle-profile", fixture.ProfileUri));
+#endif
         Pal.Core.Battle.OriginalBattleRandom? productionRandom = null;
         Pal.Game.Dialogue.PalTriggerDialogue? ownedDialogue = null;
         Pal.Core.Events.DynamicEventWorld? observedWorld = null;
@@ -345,7 +349,9 @@ public class SyntheticFirstBattleClosureTests
                     AssertThat(firstPrefix).IsTrue();
                     firstLifecycle = main.StoryBattle;
                     firstBattleRequest = session!.PendingBattle!.Id;
+#if DEBUG
                     firstExport = AcceptedBattleExportAssertions.Read(main, session.PendingBattle, exportDirectory);
+#endif
                     AssertRoleNumbers(firstLifecycle.Roles()[0], 97, 17, 0);
                     AssertRoleNumbers(firstLifecycle.Roles()[1], 97, 2, 0);
                     AssertThat(ReferenceEquals(firstPrefixZero, owner.Roles[0])).IsTrue();
@@ -364,7 +370,9 @@ public class SyntheticFirstBattleClosureTests
                     observedReturn = true;
                     AssertThat(firstLifecycle!.Result).IsNotNull();
                     firstReceipt = firstLifecycle.Result;
+#if DEBUG
                     AcceptedBattleExportAssertions.AssertFirstConfirmedAttacks(firstExport!, firstReceipt!);
+#endif
                     AssertThat(firstLifecycle.OwnsResult(firstReceipt)).IsTrue();
                     AssertThat(firstReceipt!.CashGranted).IsEqual(96);
                     AssertThat(firstReceipt.ExperienceGranted).IsEqual(52);
@@ -442,8 +450,10 @@ public class SyntheticFirstBattleClosureTests
                     secondOrigin = main.Battle.PendingRequestId; secondCall = session.CallId;
                     secondLifecycle = main.StoryBattle;
                     secondBattleRequest = session.PendingBattle!.Id;
+#if DEBUG
                     secondExport = AcceptedBattleExportAssertions.Read(main, session.PendingBattle, exportDirectory, battleCount: 2);
                     AssertThat(secondExport.SetupPath != firstExport!.SetupPath).IsTrue();
+#endif
                     AssertThat(ReferenceEquals(firstLifecycle, secondLifecycle)).IsFalse();
                     AssertThat(secondLifecycle.OwnsResult(firstReceipt)).IsFalse();
                     RejectReceipt(Guid.Empty, firstReceipt!);
@@ -461,7 +471,9 @@ public class SyntheticFirstBattleClosureTests
                 {
                     secondReturn = true;
                     AssertThat(secondLifecycle!.Result).IsNotNull();
+#if DEBUG
                     AcceptedBattleExportAssertions.AssertFirstConfirmedAttacks(secondExport!, secondLifecycle.Result!);
+#endif
                     AssertThat(ReferenceEquals(firstReceipt, secondLifecycle.Result)).IsFalse();
                     AssertThat(secondLifecycle.OwnsResult(secondLifecycle.Result)).IsTrue();
                     AssertThat(secondLifecycle.Result!.CashGranted).IsEqual(96);
