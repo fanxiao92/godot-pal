@@ -665,40 +665,38 @@ function Initialize-T3Assets {
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
     $rawFileHashes = Get-T3RawArchiveMap -RawDataDir $rawDir
-    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
-    [void][IO.Directory]::CreateDirectory($info.GoldensDir)
-
     $subdomainPlan = Get-T3SubdomainPlan -ScopeInfo $scopeInfo -RawFileHashes $rawFileHashes
-    $dirtySubdomains = [Collections.Generic.List[hashtable]]::new()
-    foreach ($sub in $subdomainPlan) {
-        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sub)) {
-            $dirtySubdomains.Add($sub)
+
+    function Resolve-T3CacheHitState {
+        $currentInfo = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
+        $dirty = [Collections.Generic.List[hashtable]]::new()
+        foreach ($sub in $subdomainPlan) {
+            if (-not (Test-T3SubdomainCacheHit -AssetsDir $currentInfo.AssetsDir -Subdomain $sub)) {
+                $dirty.Add($sub)
+            }
         }
+        if ($currentInfo.AssetsHit -and $dirty.Count -eq 0) {
+            $currentInfo['LinkMode'] = Set-T3WorktreeLink -WorktreeLinkDir $currentInfo.WorktreeLinkDir -CacheAssetsDir $currentInfo.AssetsDir
+            $currentInfo['PreparedNow'] = $false
+            $currentInfo['RebuiltSubdomains'] = @()
+            return @{ IsHit = $true; Info = $currentInfo; DirtySubdomains = $dirty }
+        }
+        return @{ IsHit = $false; Info = $currentInfo; DirtySubdomains = $dirty }
     }
 
-    if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
-        $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir
-        $info['LinkMode'] = $linkMode
-        $info['PreparedNow'] = $false
-        $info['RebuiltSubdomains'] = @()
-        return $info
+    $initialState = Resolve-T3CacheHitState
+    [void][IO.Directory]::CreateDirectory($initialState.Info.GoldensDir)
+    if ($initialState.IsHit) {
+        return $initialState.Info
     }
 
     return (Invoke-WithPalSharedCacheWriteLock -OwnerLabel 't3-assets-prepare' -ScriptBlock {
-    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
-    $dirtySubdomains = [Collections.Generic.List[hashtable]]::new()
-    foreach ($sub in $subdomainPlan) {
-        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sub)) {
-            $dirtySubdomains.Add($sub)
-        }
+    $lockedState = Resolve-T3CacheHitState
+    if ($lockedState.IsHit) {
+        return $lockedState.Info
     }
-    if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
-        $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir
-        $info['LinkMode'] = $linkMode
-        $info['PreparedNow'] = $false
-        $info['RebuiltSubdomains'] = @()
-        return $info
-    }
+    $info = $lockedState.Info
+    $dirtySubdomains = $lockedState.DirtySubdomains
 
     [void][IO.Directory]::CreateDirectory($info.AssetsDir)
     $dirtyNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

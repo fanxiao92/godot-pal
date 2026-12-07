@@ -825,6 +825,20 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
             Assert-Equal 0 $childRes.ExitCode "child process inheriting parent worktree lock token must succeed; stderr=$($childRes.StdErr)"
             Assert-True ($childRes.StdOut -match 'child-ok') 'child re-entrant lock must execute body'
             Assert-True (Test-Path -LiteralPath "$lockPathA.owner.json" -PathType Leaf) 'child exit must not delete parent owner sidecar'
+
+            # Same-process nested acquisition on a DIFFERENT worktree fails closed without leaking or corrupting the held lock
+            $nestedDiffErr = ''
+            try {
+                Invoke-WithPalEngineSerialLock -OwnerLabel 'nested-diff-wt' -RepositoryRoot $wtB -ScriptBlock { 'unreachable' } | Out-Null
+            } catch {
+                $nestedDiffErr = $_.Exception.Message
+            }
+            Assert-True ($nestedDiffErr -match 'already held in this process' -and $nestedDiffErr -match 'different lock path') "nested lock for different worktree must fail-closed; got: $nestedDiffErr"
+            Assert-True (Test-Path -LiteralPath "$lockPathA.owner.json" -PathType Leaf) 'failed nested different-path lock must preserve outer owner sidecar'
+            $contendAfterNested = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtA)
+            Assert-True ($contendAfterNested.ExitCode -ne 0) 'outer lock must remain actively held after failed nested different-path acquisition'
+            $otherWtAfterNested = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtB)
+            Assert-Equal 0 $otherWtAfterNested.ExitCode "failed nested different-path acquisition must not leak lock on second worktree; stderr=$($otherWtAfterNested.StdErr)"
         }
 
         # After release, independent process on wtA can acquire cleanly
@@ -1089,6 +1103,22 @@ Write-Output ($out | ConvertTo-Json -Compress)
         # Parent env must be restored cleanly after Invoke-WithPalIsolatedUserEnv exits
         Assert-Equal $null ([Environment]::GetEnvironmentVariable('PAL_CACHE_DIR')) 'parent PAL_CACHE_DIR must be restored to unset after scoped isolation'
         Assert-Equal $prevEnv35['APPDATA'] ([Environment]::GetEnvironmentVariable('APPDATA')) 'parent APPDATA must be restored after scoped isolation'
+
+        # Set-PalDirectoryLink cleanly updates link targets and replaces dangling links without throwing
+        $linkTgt1 = Join-Path $workDir 'dirlink-tgt-1'
+        $linkTgt2 = Join-Path $workDir 'dirlink-tgt-2'
+        $linkPath35 = Join-Path $workDir 'dirlink-node'
+        [void][IO.Directory]::CreateDirectory($linkTgt1)
+        [void][IO.Directory]::CreateDirectory($linkTgt2)
+        [IO.File]::WriteAllText((Join-Path $linkTgt1 'marker.txt'), 'v1', $utf8)
+        [IO.File]::WriteAllText((Join-Path $linkTgt2 'marker.txt'), 'v2', $utf8)
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt1
+        Assert-Equal 'v1' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must link to initial target'
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt2
+        Assert-Equal 'v2' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must retarget existing link'
+        Remove-Item -LiteralPath $linkTgt2 -Recurse -Force
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt1
+        Assert-Equal 'v1' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must cleanly replace a dangling link'
     } finally {
         foreach ($k in $prevEnv35.Keys) {
             if ($null -eq $prevEnv35[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }

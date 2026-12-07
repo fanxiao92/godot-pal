@@ -19,11 +19,53 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $projectDir = Join-Path $repoRoot 'src/Pal.Game'
 Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
 
+function Resolve-RealPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $cur = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
+    $suffix = [Collections.Generic.Stack[string]]::new()
+    $hops = 0
+
+    while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $resolved = $null
+        if ([IO.Directory]::Exists($cur)) {
+            $resolved = ([IO.DirectoryInfo]::new($cur)).ResolveLinkTarget($true)
+        } elseif ([IO.File]::Exists($cur)) {
+            $resolved = ([IO.FileInfo]::new($cur)).ResolveLinkTarget($true)
+        }
+
+        if ($null -ne $resolved -and $hops -lt 32) {
+            $targetFull = $resolved.FullName
+            if ($IsWindows -and $targetFull -match '^\\\\\?\\([A-Za-z]:.*)$') {
+                $targetFull = $Matches[1]
+            }
+            $cur = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($targetFull))
+            $hops++
+            continue
+        }
+
+        $parent = Split-Path -Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) {
+            break
+        }
+        $leaf = Split-Path -Path $cur -Leaf
+        if (-not [string]::IsNullOrWhiteSpace($leaf)) {
+            $suffix.Push($leaf)
+        }
+        $cur = [IO.Path]::TrimEndingDirectorySeparator($parent)
+    }
+
+    $result = $cur
+    while ($suffix.Count -gt 0) {
+        $result = Join-Path $result $suffix.Pop()
+    }
+    return [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($result))
+}
+
 function Test-PathInside {
     param([string]$Child, [string]$Parent)
     $cmp = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
-    $c = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Child))
-    $p = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Parent))
+    $c = Resolve-RealPath -Path $Child
+    $p = Resolve-RealPath -Path $Parent
     return $c.Equals($p, $cmp) -or $c.StartsWith($p + [IO.Path]::DirectorySeparatorChar, $cmp)
 }
 

@@ -2,18 +2,40 @@ Set-StrictMode -Version Latest
 
 $script:PinnedGodotVersion = '4.7.2.stable.mono.official.ed1daf0bf'
 $script:PinnedGodotTemplateVersionDirName = '4.7.2.stable.mono'
-$script:PalEngineLockStream = $null
-$script:PalEngineLockPathHeld = $null
-$script:PalEngineLockDepth = 0
-$script:PalEngineLockInherited = $false
-$script:PalEngineLockPrevHeldPath = $null
-$script:PalEngineLockPrevToken = $null
-$script:PalCacheWriteLockStream = $null
-$script:PalCacheWriteLockPathHeld = $null
-$script:PalCacheWriteLockDepth = 0
-$script:PalCacheWriteLockInherited = $false
-$script:PalCacheWriteLockPrevHeldPath = $null
-$script:PalCacheWriteLockPrevToken = $null
+
+function New-PalFileLockState {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$HeldPathEnvVar,
+        [Parameter(Mandatory)][string]$TokenEnvVar,
+        [Parameter(Mandatory)][string]$ContentionMessageTemplate
+    )
+    return @{
+        Name                      = $Name
+        HeldPathEnvVar            = $HeldPathEnvVar
+        TokenEnvVar               = $TokenEnvVar
+        ContentionMessageTemplate = $ContentionMessageTemplate
+        Stream                    = $null
+        PathHeld                  = $null
+        Depth                     = 0
+        Inherited                 = $false
+        PrevHeldPath              = $null
+        PrevToken                 = $null
+    }
+}
+
+$script:PalFileLocks = @{
+    engine     = New-PalFileLockState `
+        -Name 'Worktree engine serial lock' `
+        -HeldPathEnvVar 'PAL_WORKTREE_LOCK_HELD_PATH' `
+        -TokenEnvVar 'PAL_WORKTREE_LOCK_TOKEN' `
+        -ContentionMessageTemplate 'Worktree engine serial lock is already held ({0}); same-worktree Godot, GdUnit, asset prepare, and packaging operations must run serially.'
+    cacheWrite = New-PalFileLockState `
+        -Name 'Global shared cache write lock' `
+        -HeldPathEnvVar 'PAL_CACHE_WRITE_LOCK_HELD_PATH' `
+        -TokenEnvVar 'PAL_CACHE_WRITE_LOCK_TOKEN' `
+        -ContentionMessageTemplate 'Global shared cache write lock is already held ({0}); concurrent writes to shared T3 asset cache or shared external pack output are not allowed.'
+}
 $script:RequiredGodotExportTemplateFiles = @(
     'version.txt',
     'windows_release_x86_64.exe',
@@ -266,32 +288,34 @@ function Test-PalLockFileIsActivelyHeld {
     }
 }
 
-function Enter-PalEngineSerialLock {
+function Enter-PalManagedFileLock {
     param(
-        [string]$OwnerLabel = 'pal',
-        [string]$RepositoryRoot = ''
+        [Parameter(Mandatory)][hashtable]$LockState,
+        [Parameter(Mandatory)][string]$LockPath,
+        [Parameter(Mandatory)][string]$OwnerLabel,
+        [hashtable]$ExtraMeta = $null
     )
 
-    $lockPath = Get-PalEngineLockPath -RepositoryRoot $RepositoryRoot
-    $normLockPath = Get-PalNormalizedPathForComparison -Path $lockPath
+    $normLockPath = Get-PalNormalizedPathForComparison -Path $LockPath
 
-    if ($script:PalEngineLockDepth -gt 0 -and -not [string]::IsNullOrWhiteSpace($script:PalEngineLockPathHeld)) {
-        $heldNorm = Get-PalNormalizedPathForComparison -Path $script:PalEngineLockPathHeld
+    if ($LockState.Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($LockState.PathHeld)) {
+        $heldNorm = Get-PalNormalizedPathForComparison -Path $LockState.PathHeld
         if ($heldNorm -ceq $normLockPath) {
-            $script:PalEngineLockDepth++
+            $LockState.Depth++
             return
         }
+        throw "$($LockState.Name) is already held in this process for '$($LockState.PathHeld)'; nested acquisition for a different lock path '$LockPath' is not allowed."
     }
 
-    $parent = Split-Path -Path $lockPath -Parent
+    $parent = Split-Path -Path $LockPath -Parent
     if (-not [string]::IsNullOrWhiteSpace($parent)) {
         [void][IO.Directory]::CreateDirectory($parent)
     }
-    $ownerMetaPath = "$lockPath.owner.json"
+    $ownerMetaPath = "$LockPath.owner.json"
 
-    # Safe parent -> child worktree lock re-entrancy via inherited token verified against active lock sidecar.
-    $inheritedPath = $env:PAL_WORKTREE_LOCK_HELD_PATH
-    $inheritedToken = $env:PAL_WORKTREE_LOCK_TOKEN
+    # Safe parent -> child lock re-entrancy via inherited token verified against active lock sidecar.
+    $inheritedPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
+    $inheritedToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
     if (-not [string]::IsNullOrWhiteSpace($inheritedPath) -and -not [string]::IsNullOrWhiteSpace($inheritedToken)) {
         $inheritedNorm = Get-PalNormalizedPathForComparison -Path $inheritedPath
         if ($inheritedNorm -ceq $normLockPath -and (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf)) {
@@ -304,11 +328,11 @@ function Enter-PalEngineSerialLock {
             } catch {
                 $tokenMatched = $false
             }
-            if ($tokenMatched -and (Test-PalLockFileIsActivelyHeld -LockPath $lockPath)) {
-                $script:PalEngineLockStream = $null
-                $script:PalEngineLockPathHeld = $lockPath
-                $script:PalEngineLockDepth = 1
-                $script:PalEngineLockInherited = $true
+            if ($tokenMatched -and (Test-PalLockFileIsActivelyHeld -LockPath $LockPath)) {
+                $LockState.Stream = $null
+                $LockState.PathHeld = $LockPath
+                $LockState.Depth = 1
+                $LockState.Inherited = $true
                 return
             }
         }
@@ -316,7 +340,7 @@ function Enter-PalEngineSerialLock {
 
     try {
         $stream = [IO.FileStream]::new(
-            $lockPath,
+            $LockPath,
             [IO.FileMode]::OpenOrCreate,
             [IO.FileAccess]::ReadWrite,
             [IO.FileShare]::None
@@ -330,36 +354,44 @@ function Enter-PalEngineSerialLock {
                     $holderPid = if ($rawMeta.PSObject.Properties['pid']) { [string]$rawMeta.pid } else { '?' }
                     $holderOwner = if ($rawMeta.PSObject.Properties['owner']) { [string]$rawMeta.owner } else { 'unknown' }
                     $holderSince = if ($rawMeta.PSObject.Properties['acquiredAtUtc']) { [string]$rawMeta.acquiredAtUtc } else { '?' }
-                    $holderKey = if ($rawMeta.PSObject.Properties['worktreeKey']) { [string]$rawMeta.worktreeKey } else { '?' }
-                    $holderInfo = "pid=$holderPid, owner=$holderOwner, worktreeKey=$holderKey, since=$holderSince"
+                    $parts = [Collections.Generic.List[string]]::new()
+                    $parts.Add("pid=$holderPid")
+                    $parts.Add("owner=$holderOwner")
+                    if ($rawMeta.PSObject.Properties['worktreeKey']) {
+                        $parts.Add("worktreeKey=$([string]$rawMeta.worktreeKey)")
+                    }
+                    $parts.Add("since=$holderSince")
+                    $holderInfo = ($parts -join ', ')
                 }
             } catch {
                 # Ignore unreadable sidecar metadata; never probe external process command lines.
             }
         }
-        throw "Worktree engine serial lock is already held ($holderInfo); same-worktree Godot, GdUnit, asset prepare, and packaging operations must run serially."
+        throw ($LockState.ContentionMessageTemplate -f $holderInfo)
     }
 
-    $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
     $token = [guid]::NewGuid().ToString('N')
-
-    $script:PalEngineLockStream = $stream
-    $script:PalEngineLockPathHeld = $lockPath
-    $script:PalEngineLockDepth = 1
-    $script:PalEngineLockInherited = $false
-    $script:PalEngineLockPrevHeldPath = $env:PAL_WORKTREE_LOCK_HELD_PATH
-    $script:PalEngineLockPrevToken = $env:PAL_WORKTREE_LOCK_TOKEN
-    $env:PAL_WORKTREE_LOCK_HELD_PATH = $lockPath
-    $env:PAL_WORKTREE_LOCK_TOKEN = $token
+    $LockState.Stream = $stream
+    $LockState.PathHeld = $LockPath
+    $LockState.Depth = 1
+    $LockState.Inherited = $false
+    $LockState.PrevHeldPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
+    $LockState.PrevToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
+    Set-Item -LiteralPath "Env:$($LockState.HeldPathEnvVar)" -Value $LockPath
+    Set-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -Value $token
 
     try {
         $meta = [ordered]@{
-            pid           = $PID
-            owner         = $OwnerLabel
-            worktreeKey   = $worktreeKey
-            acquiredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
-            token         = $token
+            pid   = $PID
+            owner = $OwnerLabel
         }
+        if ($null -ne $ExtraMeta) {
+            foreach ($k in $ExtraMeta.Keys) {
+                $meta[$k] = $ExtraMeta[$k]
+            }
+        }
+        $meta['acquiredAtUtc'] = (Get-Date).ToUniversalTime().ToString('o')
+        $meta['token'] = $token
         $metaJson = ($meta | ConvertTo-Json -Compress) + "`n"
         [IO.File]::WriteAllText($ownerMetaPath, $metaJson, [Text.UTF8Encoding]::new($false))
     } catch {
@@ -367,35 +399,36 @@ function Enter-PalEngineSerialLock {
     }
 }
 
-function Exit-PalEngineSerialLock {
-    if ($script:PalEngineLockDepth -le 0) {
+function Exit-PalManagedFileLock {
+    param([Parameter(Mandatory)][hashtable]$LockState)
+    if ($LockState.Depth -le 0) {
         return
     }
-    $script:PalEngineLockDepth--
-    if ($script:PalEngineLockDepth -gt 0) {
+    $LockState.Depth--
+    if ($LockState.Depth -gt 0) {
         return
     }
 
-    $wasInherited = $script:PalEngineLockInherited
-    $lockPath = $script:PalEngineLockPathHeld
-    $stream = $script:PalEngineLockStream
-    $prevHeldPath = $script:PalEngineLockPrevHeldPath
-    $prevToken = $script:PalEngineLockPrevToken
+    $wasInherited = $LockState.Inherited
+    $lockPath = $LockState.PathHeld
+    $stream = $LockState.Stream
+    $prevHeldPath = $LockState.PrevHeldPath
+    $prevToken = $LockState.PrevToken
 
-    $script:PalEngineLockStream = $null
-    $script:PalEngineLockPathHeld = $null
-    $script:PalEngineLockInherited = $false
-    $script:PalEngineLockPrevHeldPath = $null
-    $script:PalEngineLockPrevToken = $null
+    $LockState.Stream = $null
+    $LockState.PathHeld = $null
+    $LockState.Inherited = $false
+    $LockState.PrevHeldPath = $null
+    $LockState.PrevToken = $null
 
     if ($wasInherited) {
         return
     }
 
-    if ($null -eq $prevHeldPath) { Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue }
-    else { $env:PAL_WORKTREE_LOCK_HELD_PATH = $prevHeldPath }
-    if ($null -eq $prevToken) { Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue }
-    else { $env:PAL_WORKTREE_LOCK_TOKEN = $prevToken }
+    if ($null -eq $prevHeldPath) { Remove-Item -LiteralPath "Env:$($LockState.HeldPathEnvVar)" -ErrorAction SilentlyContinue }
+    else { Set-Item -LiteralPath "Env:$($LockState.HeldPathEnvVar)" -Value $prevHeldPath }
+    if ($null -eq $prevToken) { Remove-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -ErrorAction SilentlyContinue }
+    else { Set-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -Value $prevToken }
 
     if ($null -ne $stream) {
         try { $stream.Dispose() } catch { }
@@ -406,6 +439,24 @@ function Exit-PalEngineSerialLock {
             try { Remove-Item -LiteralPath $ownerMetaPath -Force -ErrorAction SilentlyContinue } catch { }
         }
     }
+}
+
+function Enter-PalEngineSerialLock {
+    param(
+        [string]$OwnerLabel = 'pal',
+        [string]$RepositoryRoot = ''
+    )
+    $lockPath = Get-PalEngineLockPath -RepositoryRoot $RepositoryRoot
+    $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
+    Enter-PalManagedFileLock `
+        -LockState $script:PalFileLocks['engine'] `
+        -LockPath $lockPath `
+        -OwnerLabel $OwnerLabel `
+        -ExtraMeta ([ordered]@{ worktreeKey = $worktreeKey })
+}
+
+function Exit-PalEngineSerialLock {
+    Exit-PalManagedFileLock -LockState $script:PalFileLocks['engine']
 }
 
 function Invoke-WithPalEngineSerialLock {
@@ -431,136 +482,15 @@ function Get-PalSharedCacheWriteLockPath {
 
 function Enter-PalSharedCacheWriteLock {
     param([string]$OwnerLabel = 'pal-cache')
-
     $lockPath = Get-PalSharedCacheWriteLockPath
-    $normLockPath = Get-PalNormalizedPathForComparison -Path $lockPath
-
-    if ($script:PalCacheWriteLockDepth -gt 0 -and -not [string]::IsNullOrWhiteSpace($script:PalCacheWriteLockPathHeld)) {
-        $heldNorm = Get-PalNormalizedPathForComparison -Path $script:PalCacheWriteLockPathHeld
-        if ($heldNorm -ceq $normLockPath) {
-            $script:PalCacheWriteLockDepth++
-            return
-        }
-    }
-
-    $parent = Split-Path -Path $lockPath -Parent
-    if (-not [string]::IsNullOrWhiteSpace($parent)) {
-        [void][IO.Directory]::CreateDirectory($parent)
-    }
-    $ownerMetaPath = "$lockPath.owner.json"
-
-    $inheritedPath = $env:PAL_CACHE_WRITE_LOCK_HELD_PATH
-    $inheritedToken = $env:PAL_CACHE_WRITE_LOCK_TOKEN
-    if (-not [string]::IsNullOrWhiteSpace($inheritedPath) -and -not [string]::IsNullOrWhiteSpace($inheritedToken)) {
-        $inheritedNorm = Get-PalNormalizedPathForComparison -Path $inheritedPath
-        if ($inheritedNorm -ceq $normLockPath -and (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf)) {
-            $tokenMatched = $false
-            try {
-                $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                if ($null -ne $rawMeta -and $rawMeta.PSObject.Properties['token'] -and ([string]$rawMeta.token -ceq $inheritedToken)) {
-                    $tokenMatched = $true
-                }
-            } catch {
-                $tokenMatched = $false
-            }
-            if ($tokenMatched -and (Test-PalLockFileIsActivelyHeld -LockPath $lockPath)) {
-                $script:PalCacheWriteLockStream = $null
-                $script:PalCacheWriteLockPathHeld = $lockPath
-                $script:PalCacheWriteLockDepth = 1
-                $script:PalCacheWriteLockInherited = $true
-                return
-            }
-        }
-    }
-
-    try {
-        $stream = [IO.FileStream]::new(
-            $lockPath,
-            [IO.FileMode]::OpenOrCreate,
-            [IO.FileAccess]::ReadWrite,
-            [IO.FileShare]::None
-        )
-    } catch [IO.IOException] {
-        $holderInfo = 'another active process'
-        if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
-            try {
-                $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                if ($null -ne $rawMeta) {
-                    $holderPid = if ($rawMeta.PSObject.Properties['pid']) { [string]$rawMeta.pid } else { '?' }
-                    $holderOwner = if ($rawMeta.PSObject.Properties['owner']) { [string]$rawMeta.owner } else { 'unknown' }
-                    $holderSince = if ($rawMeta.PSObject.Properties['acquiredAtUtc']) { [string]$rawMeta.acquiredAtUtc } else { '?' }
-                    $holderInfo = "pid=$holderPid, owner=$holderOwner, since=$holderSince"
-                }
-            } catch {
-                # Ignore unreadable sidecar metadata; never probe external process command lines.
-            }
-        }
-        throw "Global shared cache write lock is already held ($holderInfo); concurrent writes to shared T3 asset cache or shared external pack output are not allowed."
-    }
-
-    $token = [guid]::NewGuid().ToString('N')
-    $script:PalCacheWriteLockStream = $stream
-    $script:PalCacheWriteLockPathHeld = $lockPath
-    $script:PalCacheWriteLockDepth = 1
-    $script:PalCacheWriteLockInherited = $false
-    $script:PalCacheWriteLockPrevHeldPath = $env:PAL_CACHE_WRITE_LOCK_HELD_PATH
-    $script:PalCacheWriteLockPrevToken = $env:PAL_CACHE_WRITE_LOCK_TOKEN
-    $env:PAL_CACHE_WRITE_LOCK_HELD_PATH = $lockPath
-    $env:PAL_CACHE_WRITE_LOCK_TOKEN = $token
-
-    try {
-        $meta = [ordered]@{
-            pid           = $PID
-            owner         = $OwnerLabel
-            acquiredAtUtc = (Get-Date).ToUniversalTime().ToString('o')
-            token         = $token
-        }
-        $metaJson = ($meta | ConvertTo-Json -Compress) + "`n"
-        [IO.File]::WriteAllText($ownerMetaPath, $metaJson, [Text.UTF8Encoding]::new($false))
-    } catch {
-        # Sidecar metadata is diagnostic-only; keep the OS file lock authoritative.
-    }
+    Enter-PalManagedFileLock `
+        -LockState $script:PalFileLocks['cacheWrite'] `
+        -LockPath $lockPath `
+        -OwnerLabel $OwnerLabel
 }
 
 function Exit-PalSharedCacheWriteLock {
-    if ($script:PalCacheWriteLockDepth -le 0) {
-        return
-    }
-    $script:PalCacheWriteLockDepth--
-    if ($script:PalCacheWriteLockDepth -gt 0) {
-        return
-    }
-
-    $wasInherited = $script:PalCacheWriteLockInherited
-    $lockPath = $script:PalCacheWriteLockPathHeld
-    $stream = $script:PalCacheWriteLockStream
-    $prevHeldPath = $script:PalCacheWriteLockPrevHeldPath
-    $prevToken = $script:PalCacheWriteLockPrevToken
-
-    $script:PalCacheWriteLockStream = $null
-    $script:PalCacheWriteLockPathHeld = $null
-    $script:PalCacheWriteLockInherited = $false
-    $script:PalCacheWriteLockPrevHeldPath = $null
-    $script:PalCacheWriteLockPrevToken = $null
-
-    if ($wasInherited) {
-        return
-    }
-
-    if ($null -eq $prevHeldPath) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue }
-    else { $env:PAL_CACHE_WRITE_LOCK_HELD_PATH = $prevHeldPath }
-    if ($null -eq $prevToken) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue }
-    else { $env:PAL_CACHE_WRITE_LOCK_TOKEN = $prevToken }
-
-    if ($null -ne $stream) {
-        try { $stream.Dispose() } catch { }
-    }
-    if (-not [string]::IsNullOrWhiteSpace($lockPath)) {
-        $ownerMetaPath = "$lockPath.owner.json"
-        if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
-            try { Remove-Item -LiteralPath $ownerMetaPath -Force -ErrorAction SilentlyContinue } catch { }
-        }
-    }
+    Exit-PalManagedFileLock -LockState $script:PalFileLocks['cacheWrite']
 }
 
 function Invoke-WithPalSharedCacheWriteLock {
@@ -590,17 +520,39 @@ function Set-PalDirectoryLink {
     if ((Get-PalNormalizedPathForComparison -Path $fullLink) -ceq (Get-PalNormalizedPathForComparison -Path $fullTarget)) {
         return
     }
-    if ([IO.Directory]::Exists($fullLink) -or [IO.File]::Exists($fullLink)) {
-        $attrs = [IO.File]::GetAttributes($fullLink)
-        if ($attrs -band [IO.FileAttributes]::ReparsePoint) {
-            if ($IsWindows) {
+
+    $dirInfo = [IO.DirectoryInfo]::new($fullLink)
+    $fileInfo = [IO.FileInfo]::new($fullLink)
+    $isLink = ($null -ne $fileInfo.LinkTarget) -or ($null -ne $dirInfo.LinkTarget)
+    $existsOnDisk = [IO.Directory]::Exists($fullLink) -or [IO.File]::Exists($fullLink)
+    if (-not $isLink -and $existsOnDisk) {
+        try {
+            $attrs = [IO.File]::GetAttributes($fullLink)
+            $isLink = [bool]($attrs -band [IO.FileAttributes]::ReparsePoint)
+        } catch {
+            $isLink = $false
+        }
+    }
+    if ($isLink) {
+        if ($IsWindows) {
+            $isDirLink = [IO.Directory]::Exists($fullLink)
+            if (-not $isDirLink) {
+                try {
+                    $isDirLink = [bool](([IO.File]::GetAttributes($fullLink)) -band [IO.FileAttributes]::Directory)
+                } catch {
+                    $isDirLink = $false
+                }
+            }
+            if ($isDirLink) {
                 [IO.Directory]::Delete($fullLink, $false)
             } else {
                 [IO.File]::Delete($fullLink)
             }
         } else {
-            return
+            [IO.File]::Delete($fullLink)
         }
+    } elseif ($existsOnDisk) {
+        return
     }
     if ($IsWindows) {
         [void](New-Item -ItemType Junction -Path $fullLink -Target $fullTarget)
@@ -804,6 +756,7 @@ Export-ModuleMember -Function @(
     'Enter-PalSharedCacheWriteLock',
     'Exit-PalSharedCacheWriteLock',
     'Invoke-WithPalSharedCacheWriteLock',
+    'Set-PalDirectoryLink',
     'Get-PalIsolatedUserEnv',
     'Set-ProcessStartInfoEnvironment',
     'Invoke-WithPalIsolatedUserEnv',
