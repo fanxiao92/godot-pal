@@ -562,6 +562,38 @@ public sealed class BattleSetupEntryTests
     }
 
     [Fact]
+    public void Hook_receipt_retains_a_dead_queued_slot_without_a_new_strike()
+    {
+        var scripts = Scripts(Command(1, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, friendDeathScript: 1,
+            enemy: new(7, 0, 1000, 1000, 1000, 100, 1));
+        var first = setup.State.Roles.Single(r => r.RoleId == 0) with
+            { Hp = 150, Attack = 1, Defense = 1000, Dexterity = 999, CoveredByRoleId = 5 };
+        var second = setup.State.Roles.Single(r => r.RoleId == 5) with
+            { Hp = 100, Attack = 1, Defense = 0, Dexterity = 1, CoveredByRoleId = 0 };
+        setup = setup with { RandomState = 1, State = setup.State with { PartyRoleIds = [0, 5], Roles = [first, second],
+            Poisons = [new(0, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray()),
+                new(5, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())] } };
+        var session = BattleSession.Start(setup, data);
+        session.SelectAttack(0, 0);
+        session.SelectAttack(1, 0);
+        Assert.Equal(new[] { (ClassicBattleSide.Player, 0), (ClassicBattleSide.Enemy, 0), (ClassicBattleSide.Player, 1) },
+            session.Current.ActionQueue.Select(entry => (entry.Side, entry.ActorIndex)).ToArray());
+        Assert.True(session.Advance());
+        Assert.True(session.Advance());
+        Assert.Equal("roleHook", session.PendingPause?.Kind);
+        Assert.Equal(0, session.Current.Players[1].Hp);
+        Assert.True(session.Acknowledge(session.PendingPause!.Sequence));
+        Assert.Null(session.PendingPause);
+        var strike = session.Events.Last(item => item.Kind == "action");
+        Assert.True(session.Advance());
+        var pass = session.Events.Last(item => item.Kind == "action");
+        Assert.True(pass.Sequence > strike.Sequence);
+        Assert.Same(strike.Combat.LastAction, pass.Combat.LastAction);
+        Assert.Equal("roundBoundary", session.PendingPause?.Kind);
+    }
+
+    [Fact]
     public void Friend_death_hook_waits_then_applies_the_same_script_and_settlement_after_delayed_receipt()
     {
         var scripts = Scripts(

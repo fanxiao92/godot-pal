@@ -19,6 +19,84 @@ namespace Pal.Game.Tests;
 public class StoryBattlePrivatePresentationTests
 {
     [TestCase(Timeout = 60000)]
+    public async Task Receipted_hook_then_dead_slot_does_not_restart_feedback_or_damage_numbers()
+    {
+        using var fixture = new AuthoredStoryFixture("Midbattle", hookThenPass: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+            "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "615934122"));
+        int previousMaxFps = Engine.MaxFps;
+        TriggerBattleRequest? request = null;
+        bool hookDisplayObserved = false, passObserved = false;
+        StoryBattlePresentation? passMode = null;
+        StoryBattlePoseSnapshot? passPose = null;
+        var priorDigits = new HashSet<(int Slot, uint BornAt)>();
+        var newPassDigits = new HashSet<(int Slot, uint BornAt)>();
+        void Sample()
+        {
+            if (request is null) return;
+            hookDisplayObserved |= request.Session.PendingPause is { Dialogue: not null }
+                && host.Main.StoryBattleMode == StoryBattlePresentation.HookDialogue;
+            var actions = request.Session.Events.Where(item => item.Kind == "action").ToArray();
+            bool deadPass = hookDisplayObserved && request.Session.Events.Any(item => item.Kind == "roleHookCompleted")
+                && actions.Length >= 3 && ReferenceEquals(actions[^1].Combat.LastAction, actions[^2].Combat.LastAction)
+                && actions[^1].Combat.Players[1].Hp == 0;
+            if (deadPass && !passObserved)
+            {
+                passObserved = true;
+                passMode = host.Main.StoryBattleMode;
+                passPose = host.Main.StoryBattlePose;
+            }
+            foreach (var digit in host.Main.StoryBattleView?.NumberDigits ?? [])
+            {
+                var identity = (digit.Slot, digit.BornAt);
+                if (!passObserved) priorDigits.Add(identity);
+                else if (!priorDigits.Contains(identity)) newPassDigits.Add(identity);
+            }
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            Engine.MaxFps = 60;
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
+            request = host.Main.Dialogue!.Session!.PendingBattle!;
+            AssertThat(request.Setup.RandomState).IsEqual(1u);
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            offline.SelectAttack(0, 0); offline.SelectAttack(1, 0);
+            AssertThat(offline.Current.ActionQueue.Select(entry => (entry.Side, entry.ActorIndex)).ToArray())
+                .IsEqual(new[] { (ClassicBattleSide.Player, 0), (ClassicBattleSide.Enemy, 0), (ClassicBattleSide.Player, 1) });
+            offline.Advance(); offline.Advance();
+            AssertThat((offline.PendingPause?.Kind, offline.Current.Players[1].Hp))
+                .OverrideFailureMessage("428_PUBLIC_HOOK_DEAD_SLOT_FIXTURE_NOT_REACHED").IsEqual(("roleHook", 0));
+            for (int member = 0; member < 2; member++)
+            {
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.TargetMenu);
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.StoryBattleMode == (member == 0
+                    ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving));
+            }
+            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.Feedback);
+            await host.Wait(() => host.Main.StoryBattleMode != StoryBattlePresentation.Feedback);
+            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.Feedback);
+            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.HookDialogue);
+            await host.Wait(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance);
+            host.Tap(Key.Enter);
+            await host.Wait(() => passObserved);
+            await host.Wait(() => host.Main.StoryBattleMode != StoryBattlePresentation.Feedback);
+            AssertThat(hookDisplayObserved && passObserved).OverrideFailureMessage(
+                "428_PUBLIC_PASS_AFTER_ACK_NOT_OBSERVED").IsTrue();
+            AssertThat((passMode, passPose is null, newPassDigits.Count)).OverrideFailureMessage(
+                "428_PASS_REPLAYED_PREVIOUS_FEEDBACK_OR_RESPAWNED_DAMAGE_NUMBER")
+                .IsEqual(((StoryBattlePresentation?)StoryBattlePresentation.RoundBoundary, true, 0));
+            host.AssertHealthy();
+        }
+        finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Checked_story_adjacent_battle_captures_the_owned_collision_projection_before_continuation()
     {
         using var fixture = new AuthoredStoryFixture("Win", battleExplorationEgress: true, adjacentBattle: true);

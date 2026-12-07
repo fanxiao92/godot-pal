@@ -23,6 +23,89 @@ namespace Pal.Game.Tests;
 [TestCategory("MultiScene")]
 public class WorldBattleCommandsTests
 {
+    [TestCase(Timeout = 60000)]
+    public async Task Presentation_waits_and_real_rng_skip_preserve_identical_owned_result()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0006","op":"setPlayingRng","rngId":1,"next":"L0007","source":{"index":6,"opcode":54,"operands":[1,0,0]}},
+              {"label":"L0007","op":"playRng","startFrame":0,"endFrame":1,"speed":1,"next":"L0008","source":{"index":7,"opcode":55,"operands":[0,1,1]}},
+              {"label":"L0008","op":"waitForAnyKey","next":"L0009","source":{"index":8,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0009","op":"changeCash","amount":7,"to":"L000A","next":"L000A","source":{"index":9,"opcode":30,"operands":[7,10,0]}},
+              {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture();
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5, startOnEnter: true);
+        int previousMaxFps = Engine.MaxFps;
+        async Task<(string Setup, string Data, BattleResult Result)> Play(int heldUpdates, bool skip)
+        {
+            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
+                "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
+                "--cutscene-manifest", cutscenes.ManifestUri, "--battle-seed", "1"));
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
+            string accepted = BattleSetupJson.Serialize(request.Session.Setup);
+            string fixedData = request.Data.ExportJson();
+            AssertThat(accepted).IsEqual(BattleSetupJson.Serialize(request.Setup));
+            host.Tap(Key.A);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+            host.Tap(Key.Enter);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
+            int pause = request.Session.PendingPause!.Sequence;
+            int parked = host.Updates;
+            await host.Wait(() => host.Updates > parked + heldUpdates);
+            AssertThat(request.Session.PendingPause?.Sequence ?? -1).IsEqual(pause);
+            AssertThat(request.Session.Result is null).IsTrue();
+            host.Tap(Key.H);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "playRng"
+                && host.Main.ActiveBattleCutscenePlayer is { IsRngPlaying: true, RngFramesPresented: 1 });
+            var player = host.Main.ActiveBattleCutscenePlayer!;
+            if (skip) host.Tap(Key.Enter);
+            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey" && !player.IsRngPlaying);
+            AssertThat(player.RngFramesPresented).OverrideFailureMessage(
+                "The skip case must take the actual input-driven RNG skip branch.").IsEqual(skip ? 1 : 2);
+            host.Tap(Key.H);
+            await host.Wait(() => !host.Main.WorldBattleActive);
+            var result = request.Session.Result!;
+            AssertThat(request.Session.OwnsResult(result)).IsTrue();
+            var offline = BattleSession.FromJson(accepted, fixedData);
+            offline.SelectAutoBattle();
+            for (int step = 0; step < 100 && offline.Result is null; step++)
+            {
+                if (offline.PendingPause is { } pending) offline.Acknowledge(pending.Sequence);
+                else offline.Advance();
+            }
+            AssertThat(System.Text.Json.JsonSerializer.Serialize(result))
+                .IsEqual(System.Text.Json.JsonSerializer.Serialize(offline.Result));
+            host.AssertHealthy();
+            return (accepted, fixedData, result);
+        }
+        try
+        {
+            Engine.MaxFps = 60;
+            var fast = await Play(0, false);
+            var slow = await Play(7, false);
+            var skipped = await Play(7, true);
+            foreach (var other in new[] { slow, skipped })
+            {
+                AssertThat(other.Setup).OverrideFailureMessage("The actual accepted setups must be identical.").IsEqual(fast.Setup);
+                AssertThat(other.Data).IsEqual(fast.Data);
+                AssertThat(other.Result.EventHash).IsEqual(fast.Result.EventHash);
+                AssertThat(other.Result.RandomState).IsEqual(fast.Result.RandomState);
+                AssertThat(System.Text.Json.JsonSerializer.Serialize(other.Result)).OverrideFailureMessage(
+                    "428_PRESENTATION_CHANGED_OWNED_RESULT").IsEqual(System.Text.Json.JsonSerializer.Serialize(fast.Result));
+            }
+        }
+        finally { Engine.MaxFps = previousMaxFps; }
+    }
+
     [TestCase]
     public void Native_world_authoring_preserves_external_resource_paths_without_cache_registration()
     {
@@ -1042,7 +1125,7 @@ public class WorldBattleCommandsTests
             bool rngDialogue = false,
             bool distinctNightPalette = false,
             Action<PalWorldRoleBaseline>? authorRole = null,
-            Action<Resource, string>? onSaved = null)
+            Action<Resource, string>? onSaved = null, bool startOnEnter = false)
         {
             this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
@@ -1143,7 +1226,7 @@ public class WorldBattleCommandsTests
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
-            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
+            manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = startOnEnter ? obj1Trigger : 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             Save(manifest, "WorldManifest.tres");
 
             var campaign = new PalCampaignData

@@ -277,9 +277,9 @@ public partial class Main
     private static bool HasBattleAction(TriggerBattleRequest request, BattlePresentationCursor cursor) =>
         request.Session.Events.Any(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
     private static bool ResolveBattleAction(TriggerBattleRequest request, BattlePresentationCursor cursor,
-        out ClassicBattleView before)
+        out ClassicBattleView before, out ClassicBattleView previousAction)
     {
-        before = request.Session.Current;
+        before = previousAction = request.Session.Current;
         if (!HasBattleAction(request, cursor))
         {
             if (request.Session.PendingPause is not null || request.Session.Result is not null) return false;
@@ -288,6 +288,11 @@ public partial class Main
         }
         var action = request.Session.Events.FirstOrDefault(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
         if (action is null) return false;
+        // ACK replaces the graph. Compare action identities only within this current graph;
+        // a passed queue slot retains the preceding strike, including across hook receipts.
+        previousAction = request.Session.Events.LastOrDefault(item =>
+            item.Kind == "action" && item.Sequence < action.Sequence)?.Combat
+            ?? request.Session.Events[0].Combat;
         before = cursor.ActionBefore ?? before;
         cursor.ActionBefore = null;
         cursor.ActionSequence = action.Sequence;
@@ -385,20 +390,6 @@ public partial class Main
             throw new InvalidOperationException("Battle round-control receipt is stale.");
         ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : dynamicSession?.World.Audio);
         cursor.PresentedCombat = null;
-        // ACK rebuilds the execution. Match the already consumed event rather than treating
-        // its new record references as a new action (including dead actors' queue passes).
-        var presented = session.Events.FirstOrDefault(item => item.Sequence == cursor.ActionSequence && item.Kind == "action");
-        if (isStory)
-        {
-            storyLastPresentedAction = presented?.Combat.LastAction;
-            storyLastFleeAttempt = presented?.Combat.LastFleeAttempt;
-            storyLastPresentedSimulatedMagic = presented?.Combat.LastSimulatedMagic;
-        }
-        else
-        {
-            worldBattleLastAction = presented?.Combat.LastAction;
-            worldBattleLastFlee = presented?.Combat.LastFleeAttempt;
-        }
     }
 
     private bool StepBattlePause(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory, uint now)

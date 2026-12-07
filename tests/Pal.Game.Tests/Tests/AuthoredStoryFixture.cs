@@ -33,7 +33,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
         IReadOnlyList<BattleMagicRecord>? battleMagics = null, RuntimeObjectUnionTable? battleObjects = null,
         int? battleScreenPaletteId = null, bool battleScreenNight = false, bool battleScreenRed = false,
         bool battleBasicWait = false, bool battleExplorationEgress = false, bool adjacentBattle = false,
-        bool battleCatalog = false)
+        bool battleCatalog = false, bool hookThenPass = false)
     {
         if (heterogeneousEnemies && scenario != "PartyWin")
             throw new ArgumentException("Heterogeneous enemy art requires the two-slot PartyWin author.", nameof(heterogeneousEnemies));
@@ -71,6 +71,8 @@ internal sealed class AuthoredStoryFixture : IDisposable
             throw new ArgumentException("The missing shop-bitmap binding derivation requires the shop author.", nameof(menuShopBitmapsMissingBinding));
         if (menuShopEmptyBag && !menuShop)
             throw new ArgumentException("The empty-bag shop derivation requires the shop author (the sell menu of an empty bag).", nameof(menuShopEmptyBag));
+        if (hookThenPass && scenario != "Midbattle")
+            throw new ArgumentException("The hook/pass derivation requires Midbattle.", nameof(hookThenPass));
         if (controlFlow && scenario != "Midbattle")
             throw new ArgumentException("The T03 control-flow derivation requires the Midbattle author.", nameof(controlFlow));
         if (battleScreenPaletteId is not null && scenario != "Win")
@@ -103,7 +105,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 : GameProjectMount.GameSamplePath("Samples/AuthoredBattle/Static/Scenes/Scene.tscn"), Path.Combine(output, "Static/Scenes/Scene.tscn"));
             if (ownedStatic) File.Copy(Path.Combine(scenarioStatic, "Exploration.tres"), Path.Combine(output, "Static/Exploration.tres"));
             string numbers = Path.Combine(source, "Numbers");
-            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null || battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress || battleCatalog)
+            if (enemyHp is { } hp || playerHp is { } || removeDualAttack || singlePlayerTwoEnemies || threePlayer || zeroHpPuppetEntry || mixedEmptySlots || attackAllMember0 || fleeEscape || menuEquip || menuItems || menuMagic || menuShop || controlFlow || cooperativeMagic is not null || battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress || battleCatalog || hookThenPass)
             {
                 // Owned sibling, not an extra directory in strict Story input. Original author bytes stay read-only.
                 numericInput = Path.Combine(Path.GetTempPath(), "pal-story-numeric-" + Guid.NewGuid().ToString("N"));
@@ -113,6 +115,32 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 var data = JsonNode.Parse(File.ReadAllText(dataPath, System.Text.Encoding.UTF8))!;
                 var team = System.Linq.Enumerable.Single(data["teams"]!.AsArray(), t => (int)t!["teamId"]! == 18)!;
                 if (battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress) team["enemies"]![0]!["battleEndScript"] = 10;
+                if (hookThenPass)
+                {
+                    // Separate synthetic contract: fast member attacks, the middle-speed enemy
+                    // kills the slow member, then the acknowledged short hook leaves a dead slot.
+                    for (int member = 0; member < 2; member++)
+                    {
+                        var role = data["roles"]![member]!;
+                        var player = data["players"]![member]!;
+                        role["hp"] = member == 0 ? 150 : 100;
+                        player["hp"] = member == 0 ? 150 : 100;
+                        player["attack"] = 1;
+                        player["defense"] = member == 0 ? 1000 : 0;
+                        player["dexterity"] = member == 0 ? 999 : 1;
+                        player["dyingScript"] = 0;
+                        player["friendDeathScript"] = member == 0 ? 36 : 0;
+                        player["coveredByRoleId"] = member == 0 ? null : 0;
+                        role["coveredByRoleId"] = 0;
+                        foreach (string section in new[] { "roles", "players" })
+                            for (int slot = 0; slot < 6; slot++) data[section]![member]!["equipment"]![slot] = 0;
+                        for (int slot = 0; slot < 6; slot++) data["roleEquipment"]![member]![slot] = 0;
+                    }
+                    team["enemies"]!.AsArray().RemoveAt(1);
+                    var enemy = team["enemies"]![0]!;
+                    enemy["hp"] = 1000; enemy["attack"] = 1000;
+                    enemy["defense"] = 1000; enemy["dexterity"] = 100;
+                }
                 if (controlFlow)
                 {
                     // #234 (T03 production chain): the dying role hook starts with the appended
@@ -335,6 +363,16 @@ internal sealed class AuthoredStoryFixture : IDisposable
             if (menuItems) AddItemUseEntries();
             if (menuMagic) AddMagicUseEntries();
             if (menuShop) AddShopEntries();
+            if (hookThenPass)
+            {
+                string arenaPath = Path.Combine(input, "events/arena.json");
+                var arena = JsonNode.Parse(File.ReadAllText(arenaPath))!;
+                var commands = arena["commands"]!.AsArray();
+                commands[36] = JsonNode.Parse("""{"label":"L0036","op":"setDialog","box":"upper","portraitId":0,"color":0,"rngWord":0,"next":"L0037","source":{"index":36,"opcode":60,"operands":[0,0,0]}}""");
+                commands[37] = JsonNode.Parse("""{"label":"L0037","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0038","source":{"index":37,"opcode":65535,"operands":[1,0,0]}}""");
+                commands[38] = JsonNode.Parse("""{"label":"L0038","op":"end","mode":"keep","next":"L0039","source":{"index":38,"opcode":0,"operands":[0,0,0]}}""");
+                File.WriteAllText(arenaPath, arena.ToJsonString());
+            }
             if (controlFlow) AddControlFlowStream();
             if (battleScreenPaletteId is not null || battleBasicWait || battleExplorationEgress)
                 AddBattleEndStream(battleScreenNight, battleScreenRed, battleBasicWait, battleExplorationEgress, adjacentBattle);
@@ -347,6 +385,13 @@ internal sealed class AuthoredStoryFixture : IDisposable
                 metadata["visual"]!["players"]![0]!["playerPosition"] = new JsonArray(240, 170);
                 metadata["sourceIdentity"] = metadata["sourceIdentity"]!.GetValue<string>()
                     + " Test-owned one-player/two-enemy derivation; both duplicate id7 enemy slots retained, not retail data.";
+            }
+            if (hookThenPass)
+            {
+                metadata["portraits"] = new JsonArray();
+                metadata["visual"]!["teams"]![0]!["enemies"]!.AsArray().RemoveAt(1);
+                metadata["sourceIdentity"] = metadata["sourceIdentity"]!.GetValue<string>()
+                    + " Synthetic #428 hook followed by dead-slot pass; not retail data.";
             }
             if (threePlayer)
             {

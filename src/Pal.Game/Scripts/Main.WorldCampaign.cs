@@ -39,8 +39,6 @@ public partial class Main
     private uint worldBattleNow;
     private StoryEnemyAttackPresentation? worldBattleEnemyPresentation;
     private IStoryPlayerStrikePresentation? worldBattlePlayerPresentation;
-    private ClassicBattleAction? worldBattleLastAction;
-    private ClassicBattleFleeAttempt? worldBattleLastFlee;
     private Vector2? worldBattleFleeOrigin;
     private int worldBattleFleePartyIndex = -1;
     private bool worldBattleFleeEscaped;
@@ -71,7 +69,6 @@ public partial class Main
     private int worldBattleItemIndex;
     private long worldBattleCustomFeedbackDuration;
     private int worldBattleEffectEnemyHeight;
-    private int[] worldBattlePlayerMaxHps = [];
 
     // 0x0026/0x0027 world shop state (reuses Main.shop / Main.shopView / Main.shopRequestId / Main.pendingShopKeys)
     private bool worldShopIsAuto;
@@ -555,7 +552,6 @@ public partial class Main
             worldBattleVisual = visual;
             worldBattleTeam = team;
             worldBattleView = view;
-            worldBattlePlayerMaxHps = maxHps;
             worldBattleEnemyIdle = team.EnemySlots.Select(slot => new StoryEnemyIdleState(slot.IdleFrames, slot.IdleAnimSpeed)).ToArray();
             AdvanceWorldBattleEnemies();
             AdvanceWorldBattleEnemies();
@@ -579,8 +575,6 @@ public partial class Main
             worldBattleSettlementLines = null;
             worldBattleTargetSlot = 0;
             worldBattleCycle = 0;
-            worldBattleLastAction = null;
-            worldBattleLastFlee = null;
             worldBattleFleeOrigin = null;
             worldBattleFleeEscaped = false;
             worldBattleEnemyPresentation = null;
@@ -814,21 +808,19 @@ public partial class Main
                 while (WorldBattleCombat.Phase == ClassicBattlePhase.Resolving || HasBattleAction(worldBattleRequest, worldBattleCursor!))
                 {
                     var before = WorldBattleCombat;
-                    if (!ResolveBattleAction(worldBattleRequest, worldBattleCursor!, out before)) break;
+                    if (!ResolveBattleAction(worldBattleRequest, worldBattleCursor!, out before, out var previousAction)) break;
                     playersBefore = before.Players.Select(m => m.Hp).ToArray();
                     enemiesBefore = before.Enemies.Select(s => s.Hp).ToArray();
                     var fleeCandidate = WorldBattleCombat.LastFleeAttempt;
-                    if (fleeCandidate is not null && !ReferenceEquals(fleeCandidate, worldBattleLastFlee))
+                    if (fleeCandidate is not null && !ReferenceEquals(fleeCandidate, previousAction.LastFleeAttempt))
                     {
                         presentedFlee = fleeCandidate;
-                        worldBattleLastFlee = fleeCandidate;
                         break;
                     }
                     var actionCandidate = WorldBattleCombat.LastAction;
-                    if (actionCandidate is not null && !ReferenceEquals(actionCandidate, worldBattleLastAction))
+                    if (actionCandidate is not null && !ReferenceEquals(actionCandidate, previousAction.LastAction))
                     {
                         presented = actionCandidate;
-                        worldBattleLastAction = actionCandidate;
                         break;
                     }
                 }
@@ -867,7 +859,7 @@ public partial class Main
                     actingEnemy.IdleFrames, actingEnemy.MagicFrames, actingEnemy.AttackFrames, actingEnemy.ActWaitFrames,
                     playerOrigins[action.TargetIndex], actingEnemy.EnemyPosition,
                     playersBefore[action.TargetIndex], combat.Players[action.TargetIndex].Hp,
-                    worldBattlePlayerMaxHps[action.TargetIndex], action, worldBattleEnemyIdle![action.ActorIndex].Frame);
+                    combat.Players[action.TargetIndex].MaxHp, action, worldBattleEnemyIdle![action.ActorIndex].Frame);
                 worldBattlePlayerPresentation = null;
                 worldBattleCustomFeedbackDuration = 0;
                 if (action.Attacker == ClassicBattleSide.Player && !action.TargetsAlly && !action.FriendlyFire)
@@ -883,7 +875,7 @@ public partial class Main
                             validTargets.Select(r => r.TargetIndex).ToArray(),
                             validTargets.Select(r => enemiesBefore[r.TargetIndex]).ToArray(),
                             validTargets.Select(r => combat.Enemies[r.TargetIndex].Hp).ToArray(),
-                            StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp, worldBattlePlayerMaxHps[action.ActorIndex]),
+                            StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp, combat.Players[action.ActorIndex].MaxHp),
                             action.DualAttack, action.SecondStrike);
                     }
                     else if (action.TargetIndex >= 0 && action.TargetIndex < worldBattleTeam!.EnemySlots.Count)
@@ -892,7 +884,7 @@ public partial class Main
                             playerOrigins[action.ActorIndex],
                             worldBattleTeam!.EnemySlots[action.TargetIndex].EnemyPosition,
                             enemiesBefore[action.TargetIndex], combat.Enemies[action.TargetIndex].Hp,
-                            StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp, worldBattlePlayerMaxHps[action.ActorIndex]));
+                            StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp, combat.Players[action.ActorIndex].MaxHp));
                     }
                 }
                 if (worldBattleEnemyPresentation is null && worldBattlePlayerPresentation is null)
@@ -1312,8 +1304,6 @@ public partial class Main
         worldBattleEnemyIdle = null;
         worldBattleEnemyPresentation = null;
         worldBattlePlayerPresentation = null;
-        worldBattleLastAction = null;
-        worldBattleLastFlee = null;
         worldBattleFleeOrigin = null;
         worldBattleFleePartyIndex = -1;
         worldBattleFleeEscaped = false;
@@ -1340,7 +1330,6 @@ public partial class Main
         worldBattleMagicIndex = 0;
         worldBattleItemIndex = 0;
         worldBattleCustomFeedbackDuration = 0;
-        worldBattlePlayerMaxHps = [];
         WorldBattleMode = null;
     }
 

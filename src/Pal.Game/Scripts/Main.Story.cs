@@ -63,9 +63,7 @@ public partial class Main
     // previous-target memory (fixed initial -1, UI update disabled).
     private int storyTargetSlot;
     private int storyCycle;
-    private ClassicBattleAction? storyLastPresentedAction;
     private int storyCustomFeedbackDuration;
-    private BattleSimulatedMagicEvent? storyLastPresentedSimulatedMagic;
     private bool storySpellWasEnemy;
     // #51 boss flee: the pending Q press and the newest presented flee attempt.
     private bool storyFlee;
@@ -80,7 +78,6 @@ public partial class Main
     // parks in MagicOnUse/MagicOnSuccess; the id resets between the on-use and on-success runs.
     private Guid magicRunId;
     private int magicRunEntryAddress;
-    private ClassicBattleFleeAttempt? storyLastFleeAttempt;
     private Vector2? fleeOrigin;
     private int fleePartyIndex = -1;
     // battle.c 1458-1528: the successful escape's all-member walk-off feedback (vs. the single
@@ -377,10 +374,10 @@ public partial class Main
                 storyWorld.Audio.EnterBattle();
                 view.AttachAudio(storyWorld.Audio);
             }
-            storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
+            storyTargetSlot = 0; storyCycle = 0;
             storyCustomFeedbackDuration = 0;
             ResetStoryBattleCommands();
-            storyLastPresentedSimulatedMagic = null; storySpellPresentation = null; storySpellWasEnemy = false;
+            storySpellPresentation = null; storySpellWasEnemy = false;
             StoryBattleMode = StoryBattlePresentation.AttackMenu;
             ClearHeldExplorationDirections();
             Display!.SetProcess(false);
@@ -415,7 +412,7 @@ public partial class Main
                 // continues; the resume returns to this saved queue position afterwards.
                 if (lifecycle.PendingPause is not null && !HasBattleAction(storyRequest, storyBattleCursor!)) { BeginStoryBattleHook(); break; }
                 // Dead actors' queue entries pass without a new LastAction; queue advancement and
-                // action feedback are distinguished by reference so a pass never re-presents it.
+                // action feedback are distinguished within the current event graph, across every ACK.
                 ClassicBattleAction? presented = null;
                 ClassicBattleFleeAttempt? presentedFlee = null;
                 BattleSimulatedMagicEvent? presentedSimulated = null;
@@ -423,23 +420,22 @@ public partial class Main
                 while (StoryBattleCombat.Phase == ClassicBattlePhase.Resolving || HasBattleAction(storyRequest, storyBattleCursor!))
                 {
                     var before = StoryBattleCombat;
-                    if (!ResolveBattleAction(storyRequest, storyBattleCursor!, out before)) break;
+                    if (!ResolveBattleAction(storyRequest, storyBattleCursor!, out before, out var previousAction)) break;
                     playersBefore = before.Players.Select(member => member.Hp).ToArray();
                     enemiesBefore = before.Enemies.Select(slot => slot.Hp).ToArray();
                     var fleeCandidate = StoryBattleCombat.LastFleeAttempt;
-                    if (fleeCandidate is not null && !ReferenceEquals(fleeCandidate, storyLastFleeAttempt))
-                    { presentedFlee = fleeCandidate; storyLastFleeAttempt = fleeCandidate; break; }
+                    if (fleeCandidate is not null && !ReferenceEquals(fleeCandidate, previousAction.LastFleeAttempt))
+                    { presentedFlee = fleeCandidate; break; }
                     var candidate = StoryBattleCombat.LastAction;
-                    if (candidate is not null && !ReferenceEquals(candidate, storyLastPresentedAction))
-                    { presented = candidate; storyLastPresentedAction = candidate; break; }
+                    if (candidate is not null && !ReferenceEquals(candidate, previousAction.LastAction))
+                    { presented = candidate; break; }
                     var simCandidate = StoryBattleCombat.LastSimulatedMagic;
-                    if (simCandidate is not null && !ReferenceEquals(simCandidate, storyLastPresentedSimulatedMagic))
-                    { presentedSimulated = simCandidate; storyLastPresentedSimulatedMagic = simCandidate; break; }
+                    if (simCandidate is not null && !ReferenceEquals(simCandidate, previousAction.LastSimulatedMagic))
+                    { presentedSimulated = simCandidate; break; }
                 }
                 if (presented is null && presentedFlee is null && presentedSimulated is null)
                 {
                     storyBattleCursor!.PresentedCombat = null;
-                    if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
                     if (lifecycle.PendingPause is not null) { BeginStoryBattleHook(); break; }
                     // The queue ended on passes; the next round selects without new feedback.
                     StoryBattleMode = StoryBattlePresentation.AttackMenu;
@@ -521,7 +517,7 @@ public partial class Main
                 enemyPresentation = actingEnemy is null ? null : new(
                     actingEnemy.IdleFrames, actingEnemy.MagicFrames, actingEnemy.AttackFrames, actingEnemy.ActWaitFrames,
                     playerOrigins[action.TargetIndex], actingEnemy.EnemyPosition, beforeHp,
-                    combat.Players[action.TargetIndex].Hp, story.BattleContent.Players[action.TargetIndex].MaxHp,
+                    combat.Players[action.TargetIndex].Hp, combat.Players[action.TargetIndex].MaxHp,
                     action, enemyIdle![action.ActorIndex].Frame);
                 playerPresentation = null;
                 storyCustomFeedbackDuration = 0;
@@ -536,13 +532,13 @@ public partial class Main
                             validTargets.Select(record => enemiesBefore[record.TargetIndex]).ToArray(),
                             validTargets.Select(record => combat.Enemies[record.TargetIndex].Hp).ToArray(),
                             StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp,
-                                story.BattleContent.Players[action.ActorIndex].MaxHp),
+                                combat.Players[action.ActorIndex].MaxHp),
                             action.DualAttack, action.SecondStrike);
                     else if (action.TargetIndex >= 0 && action.TargetIndex < storyTeam!.EnemySlots.Count)
                         playerPresentation = new StoryPlayerAttackPresentation(playerOrigins[action.ActorIndex], storyTeam.EnemySlots[action.TargetIndex].EnemyPosition,
                             beforeEnemyHp, combat.Enemies[action.TargetIndex].Hp,
                             StoryEnemyAttackPresentation.RestFrame(combat.Players[action.ActorIndex].Hp,
-                                story.BattleContent.Players[action.ActorIndex].MaxHp));
+                                combat.Players[action.ActorIndex].MaxHp));
                 }
                 if (enemyPresentation is null && playerPresentation is null) storyCustomFeedbackDuration = 4;
                 StoryBattleMode = StoryBattlePresentation.Feedback;
@@ -782,18 +778,6 @@ public partial class Main
             enemyIdle!, highlightedEnemySlot: storyTargetSlot);
     }
 
-    private void BeginStoryBattleEndScript()
-    {
-        // battle.c 1334-1337: the enemy's post-victory script runs its dialogue over the finished
-        // battle before the automatic recovery; same presentation rules as the role hook.
-        StoryBattleMode = StoryBattlePresentation.HookDialogue;
-        Display!.ZIndex = 200;
-        Display!.SetProcess(true);
-
-        storyView!.Present(StoryBattleCombat, StoryBattleMode.Value,
-            enemyIdle!, highlightedEnemySlot: storyTargetSlot);
-    }
-
     /// <summary>The victory boundary after the final action feedback: the authored settlement boxes
     /// first (exp/cash, level-up, learned magic), then the enemy post-victory scripts, then the
     /// owned completion. PAL_BattleWon order (battle.c 1003-1349).</summary>
@@ -886,7 +870,7 @@ public partial class Main
         mapScene!.Visible = true; RestoreStoryMap();
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
         storySpellPresentation = null; storyCastSegmentDriver = null;
-        storyLastPresentedSimulatedMagic = null; storySpellWasEnemy = false;
+        storySpellWasEnemy = false;
         (storyWorld ?? firstBattleWorld)?.Audio.ExitBattle(completion.State.Script.Audio);
         var commitWorld = storyWorld ?? firstBattleWorld;
         var commitInteraction = Interaction;
@@ -970,10 +954,10 @@ public partial class Main
         storyView = null; storyRequest = null; storyTeam = null; StoryBattleMode = null; battleConfirm = false; storyCancel = false; resumeStoryDisplay = false;
         enemyPresentation = null; playerPresentation = null; enemyIdle = null; outerDue = false;
         storySpellPresentation = null; storyCastSegmentDriver = null;
-        storyLastPresentedSimulatedMagic = null; storySpellWasEnemy = false;
+        storySpellWasEnemy = false;
         StoryBattleSpellCompletions = 0; StoryBattleCastSegmentCompletions = 0;
-        storyTargetSlot = 0; storyCycle = 0; storyLastPresentedAction = null;
-        storyFlee = false; storyDefend = false; storyLastFleeAttempt = null; fleeOrigin = null; fleePartyIndex = -1; fleeEscaped = false; storyRedStep = -1;
+        storyTargetSlot = 0; storyCycle = 0;
+        storyFlee = false; storyDefend = false; fleeOrigin = null; fleePartyIndex = -1; fleeEscaped = false; storyRedStep = -1;
         settlementLines = null; settlementStage = 0; settlementPresented = false;
         storyNumbers.Clear(); feedbackBorn = false;
         storyRandom?.Dispose(); storyRandom = null; story = null; storyVisual = null;
