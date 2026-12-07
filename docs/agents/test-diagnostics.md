@@ -4,7 +4,7 @@
 
 ## 处理顺序
 
-1. 运行前按[验证矩阵](../testing/verification-matrix.md)选择档位与测试层，核对当前分支/HEAD、前门命令、runsettings、工具链配置和产物输出目录。实际 Godot/GdUnit/Prepare 执行在本地全局串行；未知进程只取 PID/Name，确认归属前暂停。
+1. 运行前按[验证矩阵](../testing/verification-matrix.md)选择档位与测试层，核对当前分支/HEAD、前门命令、runsettings、工具链配置和产物输出目录。实际 Godot/GdUnit/Prepare 执行按 worktree 隔离并发、单 worktree 内严格串行，并受分级全局护栏锁（GPU 槽位配额、共享缓存写锁、金图写锁、Reference Oracle 独占互斥锁）约束（详见 [ADR-0014](../adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)）；并发通道中任一端发生崩溃、中止、超时、未知退出或锁冲突，同样严格遵循二态 `0/1` 与保全现场立即停止。未知进程只取 PID/Name，确认归属前暂停。
 2. 保留原始命令、cwd、提交/dirty 范围、数字退出、原始输出、本轮 TRX 与 `run-summary.json`。结果同时核对进程退出码与 TRX `outcome`/`failed`；报告工具或外层代理退出不能覆盖测试进程的原结果。
 3. 分类而非猜因：功能断言失败、活性问题、会话中止/崩溃、未知退出、输出不完整、资源/Prepare 失败、采证失败分别记录。部分 Passed、`aborted=0`、单条 PASS 或报告 exit0 都不能表示完整通过。
 4. 已观察到目标更新但状态错误，按功能失败处理；期限内未观察到必要更新，按未完成/活性问题处理。不得用外部墙钟、协程恢复或后续状态把两类合并。

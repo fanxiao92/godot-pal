@@ -24,7 +24,9 @@ if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options[
     [Console]::Error.WriteLine('Prepare-World argument error: -TimeoutSeconds must be 1..3600.')
     exit 2
 }
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
+Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 function Test-Inside([string]$Child, [string]$Parent) {
     return $Child.Equals($Parent, $comparison) -or $Child.StartsWith($Parent.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, $comparison)
@@ -46,10 +48,11 @@ function Assert-TreeNoLink([string]$Directory) {
         if ($attributes -band [IO.FileAttributes]::Directory) { Assert-TreeNoLink $entry }
     }
 }
-function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Marker) {
+function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Marker, [System.Collections.IDictionary]$EnvMap = $null) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $File; $info.WorkingDirectory = $project; $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    if ($null -ne $EnvMap) { Set-ProcessStartInfoEnvironment -StartInfo $info -EnvMap $EnvMap }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
     try {
@@ -95,25 +98,20 @@ try {
         if (-not [IO.Directory]::Exists($eventsRoot)) { throw 'EventsPath must be an existing modern events directory.' }
         Assert-TreeNoLink $eventsRoot
     }
-    $processes = @(Get-Process -Name 'godot*' -ErrorAction SilentlyContinue | Select-Object Id, ProcessName)
-    if ($processes.Count) {
-        $processes | Format-Table | Out-String | Write-Host
-        throw 'Godot process already exists; stop and confirm ownership.'
+    $godotOpt = if ($options.ContainsKey('-GodotPath')) { $options['-GodotPath'] } else { '' }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'prepare-world' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
+        if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+            Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
+        }
+        $common = @('--headless', '--path', $project, 'res://Editor/PrepareWorld.tscn', '--', '--world-input', $inputRoot, '--world-output', $outputRoot)
+        if ($null -ne $eventsRoot) { $common += @('--world-events', $eventsRoot) }
+        # Single batch write of all compressed native .res resources + WorldManifest.tres (zero PNG/.import/.ctex, ADR-0011).
+        Invoke-Checked $godot ($common + @('--world-phase', 'resources')) 'PAL_PREPARE_WORLD_NATIVE' $isoEnv
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
+        if ($null -ne $eventsRoot) { Assert-NoLink $eventsRoot; Assert-TreeNoLink $eventsRoot }
     }
-    $godot = $options['-GodotPath']
-    if (-not $godot) { $godot = $env:GODOT_BIN }
-    if (-not $godot) { $godot = (Get-Command godot -ErrorAction Stop).Source }
-    $godot = (Get-Command $godot -ErrorAction Stop).Source
-    Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
-        Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
-    }
-    $common = @('--headless', '--path', $project, 'res://Editor/PrepareWorld.tscn', '--', '--world-input', $inputRoot, '--world-output', $outputRoot)
-    if ($null -ne $eventsRoot) { $common += @('--world-events', $eventsRoot) }
-    # Single batch write of all compressed native .res resources + WorldManifest.tres (zero PNG/.import/.ctex, ADR-0011).
-    Invoke-Checked $godot ($common + @('--world-phase', 'resources')) 'PAL_PREPARE_WORLD_NATIVE'
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
-    if ($null -ne $eventsRoot) { Assert-NoLink $eventsRoot; Assert-TreeNoLink $eventsRoot }
     Write-Host 'Prepared native Godot world: WorldManifest.tres'
     exit 0
 } catch {

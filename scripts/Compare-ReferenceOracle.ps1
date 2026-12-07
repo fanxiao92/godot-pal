@@ -1,6 +1,6 @@
 # Local thin wrapper for out-of-repo Reference Oracle (PAL_REFERENCE_RUNNER_DIR) comparison & L4 bundle prep (ADR-0012 / M12-5 #379).
 # - Strictly enforces PAL_REFERENCE_RUNNER_DIR is outside the repository root (never reference/sdlpal/).
-# - Acquires ./pal.ps1 global cross-process engine serial lock so Reference Oracle never runs concurrently with local Godot.
+# - Acquires worktree engine serial lock + global Reference Oracle exclusive mutex (strictly mutually exclusive with all real GPU E2E slots).
 # - Writes all comparison manifests & review templates strictly under gitignored .artifacts/.
 [CmdletBinding()]
 param(
@@ -23,7 +23,7 @@ $repoRoot = if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
     [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 }
 
-Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
 
 function Test-PathInside {
     param([string]$Child, [string]$Parent)
@@ -59,7 +59,8 @@ if (-not (Test-PathInside -Child $resolvedOut -Parent $artifactsRoot)) {
     throw 'Compare-ReferenceOracle -OutDir must reside under gitignored .artifacts/.'
 }
 
-Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -ScriptBlock {
+Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -RepositoryRoot $repoRoot -ScriptBlock {
+Invoke-WithPalReferenceOracleLock -OwnerLabel "reference-oracle-$Action" -RepositoryRoot $repoRoot -ScriptBlock {
     switch ($Action) {
         'status' {
             $oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot
@@ -117,4 +118,5 @@ Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -ScriptBlo
             Write-Output "L4 review template written to .artifacts ($(@($anchors).Count) checkpoint(s))."
         }
     }
+}
 }

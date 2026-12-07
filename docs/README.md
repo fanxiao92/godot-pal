@@ -26,6 +26,7 @@
 - [ADR-0011：外部原生资产瘦身（运行期 RIX/OPL2 实时合成、剥离 Legacy 纹理与压缩 `.res`）](adr/0011-external-asset-size-optimization.md)
 - [ADR-0012：仓外本机参考运行器（Reference Oracle）与 GPLv3 / 版权隔离边界](adr/0012-local-reference-oracle-and-isolation.md)
 - [ADR-0013：分段实机 GPU E2E 可插拔驱动契约与 4 层解耦异常门禁](adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)
+- [ADR-0014：多 git worktree 并行运行本地 Godot、独立只读 `.pck` 挂载与分级护栏锁](adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)
 
 领域术语见根目录 [GLOSSARY.md](../GLOSSARY.md)。
 

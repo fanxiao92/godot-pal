@@ -17,7 +17,9 @@ $timeout = 60
 if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options['-TimeoutSeconds'], [ref]$timeout) -or $timeout -lt 1 -or $timeout -gt 600)) {
     [Console]::Error.WriteLine('Prepare-ItemBitmaps argument error: -TimeoutSeconds must be 1..600.'); exit 2
 }
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
+Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 function Test-Inside([string]$Child,[string]$Parent) { $Child.Equals($Parent,$comparison) -or $Child.StartsWith($Parent.TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar,$comparison) }
 function Assert-NoLink([string]$Path) {
@@ -25,8 +27,9 @@ function Assert-NoLink([string]$Path) {
     while ($cursor) { try {$a=[IO.File]::GetAttributes($cursor)} catch [IO.FileNotFoundException] {$a=0} catch [IO.DirectoryNotFoundException] {$a=0}; if ($a -band [IO.FileAttributes]::ReparsePoint) { throw "Link/reparse point is not allowed: $cursor" }; $cursor=[IO.Path]::GetDirectoryName($cursor) }
 }
 function Assert-TreeNoLink([string]$Directory) { foreach($entry in [IO.Directory]::EnumerateFileSystemEntries($Directory)) { $a=[IO.File]::GetAttributes($entry); if($a -band [IO.FileAttributes]::ReparsePoint){throw "Package contains a link/reparse point: $entry"}; if($a -band [IO.FileAttributes]::Directory){Assert-TreeNoLink $entry} } }
-function Invoke-Checked([string]$File,[string[]]$Arguments,[string]$Marker) {
+function Invoke-Checked([string]$File,[string[]]$Arguments,[string]$Marker,[System.Collections.IDictionary]$EnvMap=$null) {
     $info=[Diagnostics.ProcessStartInfo]::new(); $info.FileName=$File; $info.WorkingDirectory=$project; $info.UseShellExecute=$false; $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+    if ($null -ne $EnvMap) { Set-ProcessStartInfoEnvironment -StartInfo $info -EnvMap $EnvMap }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new(); $process.StartInfo=$info
     try { $null=$process.Start(); $stdout=$process.StandardOutput.ReadToEndAsync(); $stderr=$process.StandardError.ReadToEndAsync(); if(-not $process.WaitForExit($timeout*1000)){$process.Kill($true);$process.WaitForExit();throw "Preparation process timed out after $timeout seconds (process tree killed)."}; $text=$stdout.GetAwaiter().GetResult()+"`n"+$stderr.GetAwaiter().GetResult(); $plain=$text-replace '\x1B\[[0-?]*[ -/]*[@-~]',''; if($process.ExitCode-ne 0-or $plain-match '(?im)^\s*(ERROR:|SCRIPT ERROR:|Unhandled exception|.*\berror (MSB|NU|CS)\d+)'){throw "Preparation process failed (exit $($process.ExitCode)):`n$plain"}; if(-not $plain.Contains($Marker)){throw "Preparation process did not confirm $Marker`n$plain"} ; if($Marker.StartsWith('PAL_PREPARE_')){Write-Host $plain} } finally {$process.Dispose()}
@@ -43,16 +46,17 @@ try {
     Assert-TreeNoLink $inputRoot
     if([IO.File]::Exists($outputRoot)){throw 'OutputPath is an existing file.'}
     if([IO.Directory]::Exists($outputRoot)-and @([IO.Directory]::EnumerateFileSystemEntries($outputRoot)).Count-ne 0){throw 'OutputPath must be new or empty; no overwrite is supported.'}
-    $processes=@(Get-Process -Name 'godot*' -ErrorAction SilentlyContinue | Select-Object Id,ProcessName)
-    if($processes.Count){$processes | Format-Table | Out-String | Write-Host; throw 'Godot process already exists; stop and confirm ownership.'}
-    $godot=$options['-GodotPath']; if(-not $godot){$godot=$env:GODOT_BIN}; if(-not $godot){$godot=(Get-Command godot -ErrorAction Stop).Source}; $godot=(Get-Command $godot -ErrorAction Stop).Source
-    Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
-        Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+    $godotOpt = if ($options.ContainsKey('-GodotPath')) { $options['-GodotPath'] } else { '' }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'prepare-item-bitmaps' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
+        if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+            Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+        }
+        # The public Editor API repeats all checks and owns stable source reading/publication.
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
+        Invoke-Checked $godot @('--headless','--path',$project,'res://Editor/PrepareItemBitmaps.tscn','--','--ball-input',$inputRoot,'--ball-output',$outputRoot) 'PAL_PREPARE_ITEM_BITMAPS:' $isoEnv
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
     }
-    # The public Editor API repeats all checks and owns stable source reading/publication.
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
-    Invoke-Checked $godot @('--headless','--path',$project,'res://Editor/PrepareItemBitmaps.tscn','--','--ball-input',$inputRoot,'--ball-output',$outputRoot) 'PAL_PREPARE_ITEM_BITMAPS:'
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
     Write-Host 'Prepared native Godot item bitmap sprites.'; exit 0
 } catch { [Console]::Error.WriteLine("Prepare-ItemBitmaps failed: $($_.Exception.Message)`nNo existing output is overwritten; only owned published files and new empty directories are cleaned up."); exit 1 }
