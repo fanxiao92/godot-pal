@@ -288,6 +288,9 @@ phases:
               - "lostTerminal == true"
               - "lostReloadFailure == no-current-slot"
               - "lostReloadDiagnostics == 1"
+          - action: wait
+            condition: "storyRedFadeStep >= 32"
+            timeoutMs: 10000
           - action: capture
             name: "05-defeat-no-slot-terminal"
             settleFrames: 2

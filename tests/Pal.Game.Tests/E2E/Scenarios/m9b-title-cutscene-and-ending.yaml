@@ -35,9 +35,12 @@ phases:
           - "title.hasLogoOrRng6 == true"
           - "cutscene.active == true"
           - "cutscene.overlayVisible == true"
+      - action: wait
+        condition: "title.phase == IntroLogo && cutscene.rngFramesPresented >= 16"
+        timeoutMs: 10000
       - action: capture
         name: "01-title-intro-rng6"
-        settleFrames: 3
+        settleFrames: 1
         tolerancePercent: 3.0
       # Advance IntroLogo (RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
       - action: key_tap

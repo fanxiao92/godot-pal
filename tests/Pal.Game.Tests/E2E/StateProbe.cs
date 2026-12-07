@@ -48,6 +48,7 @@ public sealed class ProbeSnapshot
     public bool LostTerminal { get; init; }
     public string? LostReloadFailure { get; init; }
     public int LostReloadDiagnostics { get; init; }
+    public int StoryRedFadeStep { get; init; }
     public int StoryCashGranted { get; init; }
     public int StoryExperienceGranted { get; init; }
     public string? DynamicPhase { get; init; }
@@ -274,6 +275,7 @@ public sealed class ProbeSnapshot
             LostTerminal = main.StoryLostTerminal,
             LostReloadFailure = main.StoryLostReloadFailure,
             LostReloadDiagnostics = main.StoryLostReloadDiagnostics,
+            StoryRedFadeStep = main.StoryRedFadeStep,
             StoryCashGranted = main.StoryCashGranted,
             StoryExperienceGranted = main.StoryExperienceGranted,
             DynamicPhase = main.Dynamic?.Phase.ToString(),
@@ -454,6 +456,7 @@ public sealed class ProbeSnapshot
             "lostTerminal" => LostTerminal,
             "lostReloadFailure" => LostReloadFailure,
             "lostReloadDiagnostics" => LostReloadDiagnostics,
+            "storyRedFadeStep" => StoryRedFadeStep,
             "storyCashGranted" => StoryCashGranted,
             "storyExperienceGranted" => StoryExperienceGranted,
             "dynamic.phase" => DynamicPhase,
