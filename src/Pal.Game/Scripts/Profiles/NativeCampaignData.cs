@@ -727,7 +727,8 @@ public sealed class NativeCampaignData
         IReadOnlyList<int> partyRoleIds,
         int enemyTeamId,
         IReadOnlyList<Color> palette,
-        PalFbpImage? battleBackground = null)
+        PalFbpImage? battleBackground = null,
+        IReadOnlyList<BattleMagicVisualSpec>? spells = null)
     {
         if (partyRoleIds.Count is < 1 or > 3)
             throw new InvalidDataException($"Battle visual profile requires 1..3 party roles, got {partyRoleIds.Count}.");
@@ -832,6 +833,16 @@ public sealed class NativeCampaignData
         var dummyProfile = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = CampaignDataUri };
 
         var uiSprite = LoadUiSprite();
+        var summons = new Dictionary<int, PalSprite>();
+        foreach (var spell in spells ?? Array.Empty<BattleMagicVisualSpec>())
+            for (BattleMagicVisualSpec? part = spell; part is not null; part = part.FollowUpVisual)
+            {
+                var sprite = part.Type == BattleMagicType.Summon
+                    ? LoadBattleSummonSprite(part.SummonSpriteChunkIndex) : LoadBattleFireSprite(part.Effect);
+                if (sprite is null)
+                    throw new InvalidDataException("Battle visual binding requires the native spell or summon sprite.");
+                if (part.Type == BattleMagicType.Summon) summons[part.SummonSpriteChunkIndex] = sprite;
+            }
 
         return new CheckedBattleVisualProfile(
             dummyProfile,
@@ -842,9 +853,12 @@ public sealed class NativeCampaignData
             new Dictionary<string, string>(StringComparer.Ordinal),
             effectSprite: effectSprite,
             fireEffectSprites: fireSpriteCache,
-            summonSprites: null,
+            summonSprites: summons,
             magicVisuals: null);
     }
+
+    public PalSprite? LoadBattleFireSprite(int effectId) => LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);
+    public PalSprite? LoadBattleSummonSprite(int chunkIndex) => LoadSpriteCached(FighterSpritesDirectory, chunkIndex, fighterSpriteCache);
 
     private PalSprite? LoadUiSprite()
     {

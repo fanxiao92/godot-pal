@@ -9,11 +9,13 @@ using Pal.Core.Events;
 namespace Pal.Game;
 
 /// <summary>Validated, immutable selection shared by the process entry and embedded scenes.</summary>
-public sealed class GameSceneConfiguration
+public sealed partial class GameSceneConfiguration
 {
 #if DEBUG
     /// <summary>Explicit local diagnostic export, restricted to a repository .artifacts directory.</summary>
     public string? BattleExportDirectory { get; private set; }
+    /// <summary>Local setup-only presentation selection. Absent from Release/ExportRelease.</summary>
+    public BattlePresentationSelection? BattlePresentation { get; private init; }
 #endif
     private GameSceneConfiguration(string root, string profile, bool staticAcceptance, string? dialogueProfile,
         string? battleProfile, string language)
@@ -94,6 +96,8 @@ public sealed class GameSceneConfiguration
     public static GameSceneConfiguration FromArguments(params string[] arguments)
     {
 #if DEBUG
+        if (arguments.Any(a => a.StartsWith("--battle-presentation-", StringComparison.Ordinal)))
+            return ParseBattlePresentation(arguments);
         int exportIndex = Array.IndexOf(arguments, "--battle-export-directory");
         if (exportIndex >= 0)
         {

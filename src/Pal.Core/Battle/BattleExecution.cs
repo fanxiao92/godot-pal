@@ -126,7 +126,9 @@ internal sealed class BattleExecution
 
     public BattleResult? Result { get; private set; }
     internal ClassicBattleVictorySettlement? Settlement => lifecycle.VictorySettlement;
-    internal BattleMagicVisualSpec? ProjectMagicVisual(int objectId) => lifecycle.ProjectBoundMagicVisual(objectId);
+    // Accepted terminal actions are still presented after the lifecycle releases its active combat.
+    internal BattleMagicVisualSpec? ProjectMagicVisual(int objectId) => data.Objects is { } objects
+        ? BattleMagicVisualProjector.Project(objectId, objects, magics) : null;
     public BattlePause? PendingPause { get; private set; }
     public ClassicBattleView Current => lifecycle.Current.Combat;
     public BattleStateSnapshot State => CaptureState();

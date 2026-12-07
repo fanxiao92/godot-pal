@@ -57,6 +57,59 @@ public partial class Main
     private readonly ScriptUpdateClock worldBattleScriptUpdates = new(100);
     private int worldPresentedScreenBufferRevision;
 
+    private uint BattleUpdateTick()
+    {
+#if DEBUG
+        if (presentationRequest is not null) return presentationTicks;
+#endif
+        return unchecked((uint)Time.GetTicksMsec());
+    }
+
+    private static StoryBattleSpellPresentation CreateNativeSpellPresentation(CheckedBattleVisualProfile visual,
+        CheckedBattleVisualTeam team, BattleMagicVisualSpec spec, bool casterIsPlayer, int targetSlot,
+        ClassicBattleView combat, uint startedAtMs, int? frameCount = null, Func<int, int>? fireFrames = null)
+    {
+        var players = visual.PlayerOrigins(combat.Players.Count).Select(position => (Vector2)position).ToArray();
+        var enemies = new Vector2[combat.Enemies.Count];
+        for (int i = 0; i < enemies.Length; i++)
+            enemies[i] = i < team.EnemySlots.Count ? team.EnemySlots[i].EnemyPosition
+                : team.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
+        int Frames(int effect) => visual.FireEffectSprites.TryGetValue(effect, out var sprite) ? Math.Max(1, sprite.Frames.Count) : 1;
+        fireFrames ??= Frames;
+        int count = frameCount ?? (spec.Type == BattleMagicType.Summon
+            ? visual.SummonSprites.TryGetValue(spec.SummonSpriteChunkIndex, out var summon) ? Math.Max(1, summon.Frames.Count) : 1
+            : fireFrames(spec.Effect));
+        return new(spec, casterIsPlayer, targetSlot, count, players, enemies, startedAtMs,
+            baseScreenWave: 0, fireFrameCountResolver: fireFrames);
+    }
+
+    private StoryBattleSpellPresentation CreateWorldSpellPresentation(BattleMagicVisualSpec spec,
+        bool casterIsPlayer, int targetSlot, ClassicBattleView combat, uint now)
+    {
+        int FireFrames(int effect)
+        {
+            var sprite = worldCampaign!.LoadBattleFireSprite(effect);
+            if (sprite is not null) { worldBattleView!.RegisterFireEffectSprite(effect, sprite); return Math.Max(1, sprite.Frames.Count); }
+            if (worldCampaign.FireSpritesDirectory is not null) throw new System.IO.InvalidDataException("Native battle fire sprite is missing.");
+            return 1;
+        }
+        int? count = null;
+        for (BattleMagicVisualSpec? part = spec; part is not null; part = part.FollowUpVisual)
+        {
+            if (part.Type != BattleMagicType.Summon) { FireFrames(part.Effect); continue; }
+            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex);
+            if (sprite is not null)
+            {
+                worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
+                if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
+            }
+            else if (worldCampaign.FighterSpritesDirectory is not null)
+                throw new System.IO.InvalidDataException("Native battle summon sprite is missing.");
+        }
+        return CreateNativeSpellPresentation(worldBattleVisual!, worldBattleTeam!, spec,
+            casterIsPlayer, targetSlot, combat, now, count, FireFrames);
+    }
+
     /// <summary>The active battle's native cutscene presentation, separate from exploration playback.</summary>
     public PalCutscenePlayer? ActiveBattleCutscenePlayer => storyRequest is not null
         ? storyBattleCursor?.Cutscenes : worldBattleRequest is not null ? worldBattleCursor?.Cutscenes : null;
@@ -74,6 +127,9 @@ public partial class Main
 
     private PaletteRgb[] BattlePalette(bool isStory, int paletteId, bool nightPalette)
     {
+#if DEBUG
+        if (IsBattlePresentation) return PresentationPalette(paletteId, nightPalette);
+#endif
         if (!isStory) return LoadWorldPaletteRgbOrDefault(paletteId, nightPalette);
         if (story!.PaletteId != paletteId || story.PaletteNight is not bool night || night != nightPalette)
             throw new System.IO.InvalidDataException($"Story battle screen palette {paletteId}/{(nightPalette ? "night" : "day")} is not bound by the native story profile.");
@@ -183,7 +239,7 @@ public partial class Main
             case BattleVisualIntentKind.FadeToRed:
                 var palette = compositor.Palette.CopyActivePalette();
                 cursor.FadeToRed = ScreenTransitionSession.Start(intent.ScreenTransition!, palette, palette);
-                cursor.RedLastTick = unchecked((uint)Time.GetTicksMsec());
+                cursor.RedLastTick = isStory ? unchecked((uint)Time.GetTicksMsec()) : worldBattleNow;
                 cursor.PaletteChanged = true;
                 break;
         }
@@ -388,14 +444,14 @@ public partial class Main
         if (session.PendingPause is not { Kind: "roundBoundary" } pause || pause.Sequence != cursor.PauseSequence
             || !session.Acknowledge(pause.Sequence))
             throw new InvalidOperationException("Battle round-control receipt is stale.");
-        ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : dynamicSession?.World.Audio);
+        ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : worldBattleAudio);
         cursor.PresentedCombat = null;
     }
 
     private bool StepBattlePause(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory, uint now)
     {
         var session = request.Session;
-        var audio = isStory ? (storyWorld ?? firstBattleWorld)?.Audio : dynamicSession?.World.Audio;
+        var audio = isStory ? (storyWorld ?? firstBattleWorld)?.Audio : worldBattleAudio;
         ConsumeBattleEvents(request, cursor, audio);
         while (session.PendingPause is { } pause)
         {

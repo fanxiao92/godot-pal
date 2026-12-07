@@ -150,6 +150,34 @@ function Write-RunSummaryJson {
     return $summaryPath
 }
 
+function Merge-E2EVerificationScope {
+    param([AllowEmptyCollection()][object[]]$Phases = @(), [ValidateRange(1, 2147483647)][int]$ExpectedPhaseCount = 1)
+    $rows = [Collections.Generic.List[object]]::new()
+    foreach ($phase in $Phases) {
+        $mode = if ($phase.PSObject.Properties['VerificationMode']) { [string]$phase.VerificationMode } else { 'unknown' }
+        if ($mode -cnotin @('gameplay', 'presentation', 'mixed')) { $mode = 'unknown' }
+        $eligible = $mode -ceq 'gameplay' -and $phase.PSObject.Properties['GameplayEligible'] -and $phase.GameplayEligible -eq $true
+        $index = if ($phase.PSObject.Properties['PhaseIndex']) { [int]$phase.PhaseIndex } else { -1 }
+        $sessions = if ($phase.PSObject.Properties['VerificationSessions']) { @($phase.VerificationSessions) } else { @() }
+        $rows.Add([pscustomobject]@{ phaseIndex = $index; mode = $mode; gameplayEligible = [bool]$eligible; sessions = $sessions })
+    }
+    $modes = @($rows | Select-Object -ExpandProperty mode -Unique)
+    $mode = if ($modes.Count -eq 1) { $modes[0] } elseif ($modes.Count -eq 0) { 'unknown' } else { 'mixed' }
+    $indices = @($rows | Select-Object -ExpandProperty phaseIndex -Unique)
+    $complete = $rows.Count -eq $ExpectedPhaseCount -and $indices.Count -eq $ExpectedPhaseCount -and
+        @($indices | Where-Object { $_ -lt 0 -or $_ -ge $ExpectedPhaseCount }).Count -eq 0
+    $eligible = $complete -and $mode -ceq 'gameplay' -and @($rows | Where-Object { -not $_.gameplayEligible }).Count -eq 0
+    $hasPresentation = @($rows | Where-Object { $_.mode -ceq 'presentation' -or @($_.sessions | Where-Object {
+        $_ -and $_.PSObject.Properties['Mode'] -and $_.Mode -ceq 'presentation' }).Count -gt 0 }).Count -gt 0
+    $meaning = if ($mode -ceq 'presentation') { '表现验证，未走真实流程' }
+        elseif ($mode -ceq 'gameplay') { '玩法流程验证' }
+        elseif ($hasPresentation) { '混合验证；包含表现验证，未走真实流程；不计玩法流程通过' }
+        else { '混合或未声明范围，不计玩法流程通过' }
+    if (-not $complete) { $meaning += '（仅已取得的阶段证据，整体未完成）' }
+    return [pscustomobject]@{ verificationMode = $mode; gameplayEligible = [bool]$eligible; containsPresentation = $hasPresentation
+        scopeComplete = [bool]$complete; scopeMeaning = $meaning; expectedPhases = $ExpectedPhaseCount; executedPhases = $rows.Count; verificationScopes = @($rows) }
+}
+
 function Format-MarkdownReport {
     param(
         [Parameter(Mandatory)][object[]]$Summaries,
@@ -159,10 +187,17 @@ function Format-MarkdownReport {
     )
     $lines = [Collections.Generic.List[string]]::new()
     $allPassed = $true
+    $containsPresentation = $false
     $totalDuration = 0.0
     foreach ($s in $Summaries) {
         if ($s.status -ne 'passed') { $allPassed = $false }
         if ($s.durationSec) { $totalDuration += [double]$s.durationSec }
+        if ($s.PSObject.Properties['e2e'] -and $s.e2e) {
+            foreach ($sc in @($s.e2e.scenarios)) {
+                if (($sc.PSObject.Properties['verificationMode'] -and $sc.verificationMode -ceq 'presentation') -or
+                    ($sc.PSObject.Properties['containsPresentation'] -and $sc.containsPresentation -eq $true)) { $containsPresentation = $true }
+            }
+        }
     }
     $badge = if ($allPassed) { 'PASS' } else { 'FAIL' }
     $header = if ($Format -eq 'summary') { '### 验证摘要（pal.ps1）' } else { '### 验证证据（pal.ps1 report）' }
@@ -170,6 +205,7 @@ function Format-MarkdownReport {
     $lines.Add('')
     if ($CommitSha) { $lines.Add("- **提交**：``$CommitSha``") }
     $lines.Add("- **结论**：$badge（总耗时 ``$([Math]::Round($totalDuration, 1))s``）")
+    if ($containsPresentation) { $lines.Add('- **范围**：包含“表现验证，未走真实流程”；表现检查 PASS 不代表玩法流程通过。') }
     $lines.Add('')
     $lines.Add('| 命令 | 状态 | 通过 | 失败 | 跳过 | 耗时 | 产物目录 |')
     $lines.Add('| :--- | :---: | ---: | ---: | ---: | ---: | :--- |')
@@ -260,8 +296,24 @@ function Format-MarkdownReport {
                 $lines.Add("- **本地产物目录**：``$($sum.artifactsDir)``$cs")
             }
             $lines.Add('')
-            $lines.Add('| 场景 | 探针断言 | 金图比对 | 耗时 | 关键帧数 |')
-            $lines.Add('| :--- | :---: | :---: | ---: | ---: |')
+            $gameplayPassed = 0; $presentationPassed = 0
+            foreach ($sc in @($e2e.scenarios)) {
+                if ($sc.status -ne 'passed' -or -not $sc.PSObject.Properties['verificationMode']) { continue }
+                if ($sc.verificationMode -ceq 'presentation') { $presentationPassed++ }
+                elseif ($sc.verificationMode -ceq 'gameplay' -and $sc.PSObject.Properties['gameplayEligible'] -and $sc.gameplayEligible -eq $true) { $gameplayPassed++ }
+            }
+            $lines.Add("- 玩法流程通过：$gameplayPassed；表现检查通过：$presentationPassed（原始测试计数保持不变）")
+            foreach ($sc in @($e2e.scenarios)) {
+                if (-not $sc.PSObject.Properties['verificationScopes']) { continue }
+                foreach ($phaseScope in @($sc.verificationScopes)) {
+                    foreach ($sessionScope in @($phaseScope.sessions)) {
+                        if ($sessionScope.Mode -cne 'presentation' -or -not $sessionScope.PSObject.Properties['MaxUpdates'] -or $null -eq $sessionScope.MaxUpdates) { continue }
+                        $lines.Add("- **表现序列范围**：Setup ``$($sessionScope.SetupSource)``；指令来源声明 ``$($sessionScope.CommandSource)``；请求终点 ``$($sessionScope.EndCondition)``，实际 ``$($sessionScope.ActualEnd)``；表现时钟步长 ``$($sessionScope.StepMilliseconds)ms``，最多 ``$($sessionScope.MaxUpdates)`` 次更新，离线校验最多 ``$($sessionScope.MaxReplayTransitions)`` 次推进。以上是该表现序列的局部上限，不是玩法整战时限。")
+                    }
+                }
+            }
+            $lines.Add('| 场景 | 验证范围 | 探针断言 | 金图比对 | 耗时 | 关键帧数 |')
+            $lines.Add('| :--- | :--- | :---: | :---: | ---: | ---: |')
             foreach ($sc in @($e2e.scenarios)) {
                 $probeMark = if ($sc.probePassed) { 'PASS' } else { 'FAIL' }
                 $frames = @($sc.frames)
@@ -274,7 +326,11 @@ function Format-MarkdownReport {
                     if ($fr.status -eq 'failed') { $anyFrameFail = $true }
                 }
                 $goldMark = if ($anyFrameFail) { "FAIL (max ``$maxDiff%`` / ``≤ $tol%``)" } else { "PASS (max ``$maxDiff%`` / ``≤ $tol%``)" }
-                $lines.Add("| ``$($sc.scenario)`` | $probeMark | $goldMark | ``$($sc.durationSec)s`` | $($frames.Count) |")
+                $scope = if ($sc.PSObject.Properties['scopeMeaning']) { [string]$sc.scopeMeaning }
+                    elseif ($sc.PSObject.Properties['verificationMode'] -and $sc.verificationMode -ceq 'presentation') { '表现验证，未走真实流程' }
+                    elseif ($sc.PSObject.Properties['verificationMode'] -and $sc.verificationMode -ceq 'gameplay') { '玩法流程验证' }
+                    else { '范围未声明，不计玩法流程通过' }
+                $lines.Add("| ``$($sc.scenario)`` | $scope | $probeMark | $goldMark | ``$($sc.durationSec)s`` | $($frames.Count) |")
             }
 
             $lines.Add('')
@@ -308,5 +364,6 @@ Export-ModuleMember -Function @(
     'Convert-TrxToJunit',
     'Read-CoberturaCoverage',
     'Write-RunSummaryJson',
+    'Merge-E2EVerificationScope',
     'Format-MarkdownReport'
 )

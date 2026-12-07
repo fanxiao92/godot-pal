@@ -525,6 +525,7 @@ public sealed partial class GameplayDriver
                 var cmp = GoldenComparator.CompareOrUpdate(
                     img, scenarioName, "1", frameName, tol, artifactsDir, goldenDir, updateGolden, commitSha,
                     allowBlackFrame: action.AllowBlackFrame, requireGolden: reqGolden);
+                cmp.Verification = E2EVerificationOrigin.Capture(main, segmentName);
                 scenarioResult?.Frames.Add(cmp);
                 if (cmp.Status == "failed")
                     throw new InvalidOperationException($"GameplayDriver L3 capture failed: {cmp.Error}");
@@ -544,6 +545,7 @@ public sealed partial class GameplayDriver
                     commitSha,
                     new DiagnosticCheckpointEntry
                     {
+                        Verification = cmp.Verification,
                         CheckpointId = $"{scenarioName}/{frameName}",
                         Scenario = scenarioName,
                         SegmentName = segmentName,

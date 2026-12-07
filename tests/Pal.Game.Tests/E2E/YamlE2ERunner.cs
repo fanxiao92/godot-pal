@@ -20,6 +20,10 @@ namespace Pal.Game.Tests.E2E;
 
 public sealed class ScenarioRunResult
 {
+    public List<E2EVerificationOrigin> VerificationSessions { get; } = new();
+    public string VerificationMode => E2EVerificationOrigin.MergeModes(VerificationSessions);
+    public bool GameplayEligible => VerificationSessions.Count > 0 && VerificationSessions.All(origin => origin.GameplayEligible);
+    public string ScopeMeaning => E2EVerificationOrigin.Meaning(VerificationMode);
     public string Scenario { get; init; } = "";
     public string Version { get; init; } = "1";
     public int PhaseIndex { get; init; }
@@ -132,6 +136,8 @@ public static class YamlE2ERunner
             return activeBattleView;
         };
         main.Configure(config);
+        int verificationIndex = result.VerificationSessions.Count;
+        result.VerificationSessions.Add(E2EVerificationOrigin.Capture(main, session.Name));
         using var budgetBinding = runBudget.Bind(main, artifactsDir);
 
         var window = ((SceneTree)Engine.GetMainLoop()).Root;
@@ -139,6 +145,14 @@ public static class YamlE2ERunner
         var origSize = window.Size;
         var origFocus = window.GuiGetFocusOwner();
         var heldKeys = new HashSet<Key>();
+        bool legacyVisualDemo = false, legacyVisualDemoRecorded = false;
+        void BeginLegacyVisualDemo()
+        {
+            legacyVisualDemo = true;
+            if (legacyVisualDemoRecorded) return;
+            legacyVisualDemoRecorded = true;
+            result.VerificationSessions.Add(E2EVerificationOrigin.LegacyVisualDemo(session.Name));
+        }
 
         ISceneRunner? runner = null;
         try
@@ -146,6 +160,7 @@ public static class YamlE2ERunner
             var container = new Node();
             container.AddChild(main);
             runner = ISceneRunner.Load(container, autoFree: true);
+            result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
 
             void AssertHealthy()
             {
@@ -493,6 +508,8 @@ public static class YamlE2ERunner
                             artifactsDir, goldenDir, updateGolden, commitSha,
                             allowBlackFrame: step.AllowBlackFrame,
                             requireGolden: requireGolden);
+                        cmp.Verification = legacyVisualDemo ? E2EVerificationOrigin.LegacyVisualDemo(session.Name)
+                            : E2EVerificationOrigin.Capture(main, session.Name);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
@@ -511,6 +528,7 @@ public static class YamlE2ERunner
                             commitSha,
                             new DiagnosticCheckpointEntry
                             {
+                                Verification = cmp.Verification,
                                 CheckpointId = $"{doc.Name}/{frameName}",
                                 Scenario = doc.Name,
                                 SegmentName = string.IsNullOrWhiteSpace(step.SegmentName) ? session.Name : step.SegmentName!,
@@ -680,6 +698,7 @@ public static class YamlE2ERunner
                     }
                     case "battle_demo_spell":
                     {
+                        BeginLegacyVisualDemo();
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_spell requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_spell requires captured PalStoryBattleView.");
                         if (main.AudioHost is not null) view.AttachAudio(main.Dynamic?.World?.Audio);
@@ -747,6 +766,7 @@ public static class YamlE2ERunner
                     }
                     case "battle_demo_0x0092":
                     {
+                        BeginLegacyVisualDemo();
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_0x0092 requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_0x0092 requires captured PalStoryBattleView.");
                         var combat = battle.Current;
@@ -781,6 +801,7 @@ public static class YamlE2ERunner
                     }
                     case "battle_clear_spell":
                     {
+                        legacyVisualDemo = false;
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_clear_spell requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_clear_spell requires captured PalStoryBattleView.");
                         var combat = battle.Current;
@@ -799,6 +820,8 @@ public static class YamlE2ERunner
         }
         finally
         {
+            if (GodotObject.IsInstanceValid(main))
+                result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
             main.Failed -= OnFailed;
             main.UpdateCompleted -= OnUpdateCompleted;
             main.EndingCompleted -= OnEndingCompleted;
@@ -936,7 +959,7 @@ public static class YamlE2ERunner
         if (!string.IsNullOrWhiteSpace(audioManifest))
         {
             bool supportsAudioManifest = merged.Any(a =>
-                a is "--world-manifest" or "--story-profile" or "--dynamic-profile");
+                a is "--world-manifest" or "--story-profile" or "--dynamic-profile" or "--battle-presentation-setup");
             bool alreadyHasAudioManifest = merged.Any(a =>
                 string.Equals(a, "--audio-manifest", StringComparison.Ordinal));
             if (supportsAudioManifest && !alreadyHasAudioManifest

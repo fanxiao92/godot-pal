@@ -154,6 +154,9 @@ public partial class Main : Node2D
         try
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
+#if DEBUG
+            if (selected.BattlePresentation is not null) { InitializeBattlePresentation(selected); return; }
+#endif
             selectedProfilePath = selected.WorldManifest ?? selected.DynamicProfile ?? selected.StoryProfile;
             if (selected.WorldManifest is not null) { ValidateDefaultLaunchRequiredAssets(selected); InitializeWorld(selected); return; }
             if (selected.DynamicProfile is not null) { InitializeDynamic(selected); return; }
@@ -364,6 +367,14 @@ public partial class Main : Node2D
             }
             return;
         }
+#if DEBUG
+        if (presentationRequest is not null)
+        {
+            try { HandleBattlePresentationKey(key); }
+            catch (Exception error) { Fail("Battle presentation input failed: " + error.Message); }
+            return;
+        }
+#endif
         if (Exploration is null) return;
         try
         {
@@ -565,6 +576,25 @@ public partial class Main : Node2D
 
     public override void _Process(double delta)
     {
+#if DEBUG
+        if (presentationRequest is not null)
+        {
+            if (Failure is not null || exited) return;
+            try
+            {
+                if (!BattlePresentationCompleted && BattlePresentationPendingCheckpoint is null)
+                {
+                    ProcessBattlePresentation();
+                    PresentPrivateBattleScreenEffects(BattleUpdateTick());
+                    StepAudioHost();
+                }
+                HoldBattlePresentationCheckpoint();
+                UpdateCompleted?.Invoke();
+            }
+            catch (Exception error) { Fail("Battle presentation update failed: " + error.Message); }
+            return;
+        }
+#endif
         if (Failure is not null || exited || Exploration is null || mapScene is null) return;
         try
         {

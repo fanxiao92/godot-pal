@@ -532,6 +532,32 @@ try {
     Assert-True ($t3Md -match 'raw:sha256-0123456789abcdef \+ prepare:v1' -and $t3Md -match 'boot-and-explore/01-boot-scene4' -and $t3Md -match 'contact-sheet\.png' -and $t3Md -match '人工 5 分钟审阅清单') 'T3 report must render cacheKey, frame SHA256/diff table, contact sheet, and manual review checklist'
     Pass 'assets T3 validation and T3 PR evidence report rendering succeed'
 
+    # Presentation evidence is deliberately ineligible for a gameplay-flow PASS.
+    $presentationSum = ($t3Sum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName verificationMode -NotePropertyValue 'presentation'
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName gameplayEligible -NotePropertyValue $false
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName scopeMeaning -NotePropertyValue '表现验证，未走真实流程'
+    $presentationReport = Format-MarkdownReport -Summaries @($presentationSum)
+    Assert-True ($presentationReport.Contains('表现验证，未走真实流程') -and $presentationReport.Contains('玩法流程通过：0') -and $presentationReport.Contains('表现检查通过：1')) 'Presentation evidence must retain its exact scope and contribute zero gameplay passes'
+    Assert-Equal 5 $presentationSum.counts.passed 'Presentation scope must not rewrite raw test counters'
+    $gameplayPhase = [pscustomobject]@{ PhaseIndex = 0; VerificationMode = 'gameplay'; GameplayEligible = $true; VerificationSessions = @([pscustomobject]@{ Mode = 'gameplay' }) }
+    $presentationPhase = [pscustomobject]@{ PhaseIndex = 1; VerificationMode = 'presentation'; GameplayEligible = $false; VerificationSessions = @([pscustomobject]@{ Mode = 'presentation' }) }
+    $gameplayScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 1
+    Assert-True ($gameplayScope.gameplayEligible -and $gameplayScope.scopeComplete) 'Complete declared gameplay phase retains its own gameplay eligibility'
+    $mixedScope = Merge-E2EVerificationScope -Phases @($gameplayPhase, $presentationPhase) -ExpectedPhaseCount 2
+    Assert-True ($mixedScope.verificationMode -ceq 'mixed' -and -not $mixedScope.gameplayEligible -and $mixedScope.containsPresentation) 'Presentation phase cannot be erased by another phase or enter gameplay counts'
+    $unknownScope = Merge-E2EVerificationScope -Phases @([pscustomobject]@{ PhaseIndex = 0 }) -ExpectedPhaseCount 1
+    Assert-True ($unknownScope.verificationMode -ceq 'unknown' -and -not $unknownScope.gameplayEligible) 'Missing phase provenance must fail closed for gameplay eligibility'
+    $partialScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 2
+    Assert-True (-not $partialScope.scopeComplete -and -not $partialScope.gameplayEligible) 'A partial phase run cannot claim complete gameplay validation'
+    $mixedSum = ($presentationSum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $mixedSum.e2e.scenarios[0].verificationMode = 'mixed'
+    $mixedSum.e2e.scenarios[0].scopeMeaning = $mixedScope.scopeMeaning
+    $mixedSum.e2e.scenarios[0] | Add-Member -NotePropertyName containsPresentation -NotePropertyValue $true
+    $mixedReport = Format-MarkdownReport -Summaries @($mixedSum)
+    Assert-True ($mixedReport.Contains('表现验证，未走真实流程') -and $mixedReport.Contains('玩法流程通过：0')) 'Mixed report must preserve presentation meaning and remain ineligible for gameplay passes'
+    Pass 'presentation report preserves scope and excludes gameplay passes'
+
     # Case 22: check-ledger passes when synced and detects drift on an isolated copy (never mutates tracked repo files)
     $ledgerRes = Invoke-Pal @('test', 'check-ledger')
     Assert-Equal 0 $ledgerRes.ExitCode "check-ledger on synced repo must exit 0; stderr=$($ledgerRes.Stderr)"

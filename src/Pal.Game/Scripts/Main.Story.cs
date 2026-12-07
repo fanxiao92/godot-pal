@@ -692,40 +692,7 @@ public partial class Main
         int targetSlot,
         ClassicBattleView combat,
         uint startedAtMs)
-    {
-        var playerPositions = storyVisual!.PlayerOrigins(combat.Players.Count).Select(p => (Vector2)p).ToArray();
-        var enemyPositions = new Vector2[combat.Enemies.Count];
-        for (int i = 0; i < combat.Enemies.Count; i++)
-        {
-            enemyPositions[i] = i < storyTeam!.EnemySlots.Count
-                ? storyTeam.EnemySlots[i].EnemyPosition
-                : storyTeam.EnemySlots[0].EnemyPosition + new Vector2(i * 28, (i % 2) * 14);
-        }
-
-        int spriteFrames;
-        if (spec.Type == BattleMagicType.Summon)
-        {
-            spriteFrames = storyVisual.SummonSprites.TryGetValue(spec.SummonSpriteChunkIndex, out var summonSprite)
-                ? Math.Max(1, summonSprite.Frames.Count) : 1;
-        }
-        else
-        {
-            spriteFrames = storyVisual.FireEffectSprites.TryGetValue(spec.Effect, out var fireSprite)
-                ? Math.Max(1, fireSprite.Frames.Count) : 1;
-        }
-
-        return new StoryBattleSpellPresentation(
-            spec,
-            casterIsPlayer,
-            targetSlot,
-            spriteFrames,
-            playerPositions,
-            enemyPositions,
-            startedAtMs,
-            baseScreenWave: 0,
-            fireFrameCountResolver: effectId => storyVisual.FireEffectSprites.TryGetValue(effectId, out var sprite)
-                ? Math.Max(1, sprite.Frames.Count) : 1);
-    }
+        => CreateNativeSpellPresentation(storyVisual!, storyTeam!, spec, casterIsPlayer, targetSlot, combat, startedAtMs);
     /// <summary>True while the failed-escape feedback presents (authored: the scene freezes).</summary>
     public bool StoryFleeFeedback => fleeOrigin is not null;
     /// <summary>True while the successful-escape walk-off presents (battle.c 1458-1528): every

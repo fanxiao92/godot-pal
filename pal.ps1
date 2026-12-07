@@ -778,6 +778,7 @@ function Invoke-E2ETarget {
         $mergedProbe = $true
         $mergedStatus = 'passed'
         $mergedError = $null
+        $verificationPhases = [Collections.Generic.List[object]]::new()
 
         $phaseIndices = @()
         if (-not [string]::IsNullOrWhiteSpace($PhaseOpt)) {
@@ -844,6 +845,7 @@ function Invoke-E2ETarget {
             $resFile = Join-Path $ArtifactsDir "e2e-results/$scenarioName.phase$phaseIdx.json"
             if (Test-Path -LiteralPath $resFile -PathType Leaf) {
                 $phaseRes = [IO.File]::ReadAllText($resFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                $verificationPhases.Add($phaseRes)
                 $mergedDuration += [double]$phaseRes.DurationSec
                 if (-not $phaseRes.ProbePassed) { $mergedProbe = $false }
                 if ($phaseRes.Status -ne 'passed') {
@@ -861,6 +863,7 @@ function Invoke-E2ETarget {
                         diffPath         = $fr.DiffPath
                         diffPercent      = [double]$fr.DiffPercent
                         tolerancePercent = [double]$fr.TolerancePercent
+                        verification     = if ($fr.PSObject.Properties['Verification']) { $fr.Verification } else { $null }
                     }
                     $mergedFrames.Add($frameObj)
                     $checksumEntries.Add([ordered]@{
@@ -871,6 +874,7 @@ function Invoke-E2ETarget {
                         goldenSha256 = $fr.GoldenSha256
                         diffPercent  = [double]$fr.DiffPercent
                         status       = [string]$fr.Status
+                        verification = if ($fr.PSObject.Properties['Verification']) { $fr.Verification } else { $null }
                     })
                 }
             } elseif ($stepFailed) {
@@ -879,7 +883,14 @@ function Invoke-E2ETarget {
             if ($stepFailed) { break }
         }
 
+        $verification = Merge-E2EVerificationScope -Phases @($verificationPhases) -ExpectedPhaseCount $phaseCount
         $e2eScenarios.Add([ordered]@{
+            verificationMode = $verification.verificationMode
+            gameplayEligible = $verification.gameplayEligible
+            containsPresentation = $verification.containsPresentation
+            scopeComplete = $verification.scopeComplete
+            scopeMeaning = $verification.scopeMeaning
+            verificationScopes = $verification.verificationScopes
             scenario    = $scenarioName
             phases      = $phaseCount
             status      = $mergedStatus
@@ -908,6 +919,10 @@ function Invoke-E2ETarget {
         contactSheet = $contactSheetRel
         checksums    = 'checksums.json'
         scenarios    = @($e2eScenarios)
+        verificationCounts = [ordered]@{
+            gameplayPassed = @($e2eScenarios | Where-Object { $_.status -eq 'passed' -and $_.gameplayEligible }).Count
+            presentationPassed = @($e2eScenarios | Where-Object { $_.status -eq 'passed' -and $_.verificationMode -ceq 'presentation' }).Count
+        }
     }
     if ($firstFailure) {
         $State.Status = 'failed'
@@ -1322,9 +1337,10 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
-                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
-                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
+                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio+Dialogue (M10 heavy world/soak + dialogue fixtures),
+                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle, so no single process
+                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux
+                    # or exceeds the 600s per-host test timeout.
                     Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -ScriptBlock {
                         Ensure-GodotImportCache -GodotPathOpt $godotOpt
@@ -1336,15 +1352,15 @@ try {
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene|TestCategory=Dialogue)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                     }
                 }
                 default {

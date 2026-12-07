@@ -7,9 +7,73 @@ using System.Text.Json;
 
 namespace Pal.Game.Tests.E2E;
 
+/// <summary>Observed host provenance, separate from BattleSource and raw test success.</summary>
+public sealed class E2EVerificationOrigin
+{
+    public const string PresentationMeaning = "表现验证，未走真实流程";
+    public string Mode { get; init; } = "unknown";
+    public string Session { get; init; } = "";
+    public bool GameplayEligible => Mode == "gameplay";
+    public string ScopeMeaning => Meaning(Mode);
+    public string? SetupSource { get; init; }
+    public string? CommandSource { get; init; }
+    public string? EndCondition { get; init; }
+    public int? MaxUpdates { get; init; }
+    public int? MaxReplayTransitions { get; init; }
+    public int? StepMilliseconds { get; init; }
+    public string? Checkpoint { get; init; }
+    public int? ProgramUpdates { get; init; }
+    public uint? PresentationTicks { get; init; }
+    public int? ActionSequence { get; init; }
+    public string? EventHash { get; init; }
+    public string? DataVersion { get; init; }
+    public bool? SequenceCompleted { get; init; }
+    public bool? WholeBattleEnded { get; init; }
+    public string? ActualEnd { get; init; }
+
+    public static E2EVerificationOrigin Capture(Main main, string session)
+    {
+#if DEBUG
+        if (main.IsBattlePresentation) return new()
+        {
+            Mode = "presentation", Session = session,
+            SetupSource = main.BattlePresentationSetupSource, CommandSource = main.BattlePresentationInputSource,
+            EndCondition = main.BattlePresentationEndCondition, MaxUpdates = main.BattlePresentationMaxUpdates,
+            MaxReplayTransitions = main.BattlePresentationMaxReplayTransitions,
+            StepMilliseconds = main.BattlePresentationStepMilliseconds,
+            Checkpoint = main.BattlePresentationPendingCheckpoint, ProgramUpdates = main.BattlePresentationUpdates,
+            PresentationTicks = main.BattlePresentationTicks, ActionSequence = main.BattlePresentationActionSequence,
+            EventHash = main.BattlePresentationSession?.EventHash, DataVersion = main.BattlePresentationFixedData?.DataVersion,
+            SequenceCompleted = main.BattlePresentationCompleted, WholeBattleEnded = main.BattlePresentationResult is not null,
+            ActualEnd = !main.BattlePresentationCompleted ? "in-progress" : main.BattlePresentationResult is null ? "sequence-complete" : "battle-complete"
+        };
+#endif
+        return new() { Mode = "gameplay", Session = session };
+    }
+
+    public static string MergeModes(IEnumerable<E2EVerificationOrigin> origins)
+    {
+        var modes = origins.Select(origin => origin.Mode).Distinct(StringComparer.Ordinal).ToArray();
+        return modes.Length == 0 ? "unknown" : modes.Length == 1
+            ? modes[0] is "gameplay" or "presentation" ? modes[0] : "unknown" : "mixed";
+    }
+    public static E2EVerificationOrigin LegacyVisualDemo(string session) => new()
+    {
+        Mode = "presentation", Session = session + "/legacy-visual-demo", SetupSource = "legacy-visual-demo",
+        CommandSource = "direct-visual-spec", EndCondition = "visual-demo"
+    };
+    public static string Meaning(string mode) => mode switch
+    {
+        "presentation" => PresentationMeaning,
+        "gameplay" => "玩法流程验证",
+        _ => "混合或未声明范围，不计玩法流程通过"
+    };
+}
+
 /// <summary>Single checkpoint entry inside diagnostic-bundle/checkpoint-manifest.json (ADR-0013 / M12-2 #376).</summary>
 public sealed class DiagnosticCheckpointEntry
 {
+    public E2EVerificationOrigin Verification { get; init; } = new();
     public string CheckpointId { get; init; } = "";
     public string Scenario { get; init; } = "";
     public string SegmentName { get; init; } = "";
@@ -28,6 +92,7 @@ public sealed class DiagnosticCheckpointEntry
 /// <summary>Root schema for local read-only Diagnostic Bundle (checkpoint-manifest.json).</summary>
 public sealed class DiagnosticBundleManifest
 {
+    public string VerificationMode => E2EVerificationOrigin.MergeModes(Checkpoints.Select(point => point.Verification));
     public int SchemaVersion { get; set; } = 1;
     public string Scenario { get; set; } = "";
     public string CommitSha { get; set; } = "";
