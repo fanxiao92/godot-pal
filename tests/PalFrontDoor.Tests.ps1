@@ -1243,13 +1243,15 @@ Write-Output ($out | ConvertTo-Json -Compress)
         # Default limit = 2
         Assert-Equal 2 (Get-PalGpuConcurrencyLimit) 'default PAL_GPU_CONCURRENCY_LIMIT must be 2'
 
-        # Invalid env var values fail-closed
-        foreach ($badLim in @('0', '-1', 'abc', '1.5')) {
+        # Invalid env var values (including > 1024 upper bound) fail-closed; upper bound 1024 accepted
+        foreach ($badLim in @('0', '-1', 'abc', '1.5', '1025')) {
             $env:PAL_GPU_CONCURRENCY_LIMIT = $badLim
             $badLimErr = ''
             try { [void](Get-PalGpuConcurrencyLimit) } catch { $badLimErr = $_.Exception.Message }
             Assert-True ($badLimErr -match 'PAL_GPU_CONCURRENCY_LIMIT') "invalid PAL_GPU_CONCURRENCY_LIMIT='$badLim' must fail-closed; got: $badLimErr"
         }
+        $env:PAL_GPU_CONCURRENCY_LIMIT = '1024'
+        Assert-Equal 1024 (Get-PalGpuConcurrencyLimit) 'PAL_GPU_CONCURRENCY_LIMIT=1024 upper bound must be accepted'
         Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
 
         # Background holder helper script: acquires GPU slot, writes ready file, waits for stop file
@@ -1441,6 +1443,11 @@ Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$R
         Assert-True (-not (Test-Path -LiteralPath "$goldenLock39.owner.json")) 'golden write lock sidecar must be cleaned on release'
         $gAfter = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
         Assert-Equal 0 $gAfter.ExitCode "golden write lock must be acquirable after release; stderr=$($gAfter.StdErr)"
+
+        # Static guard: both --filter and YAML E2E paths explicitly set PAL_E2E_UPDATE_GOLDEN from $UpdateGolden (preventing inherited bypass)
+        $palText39 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+        $updGoldenAssigns = @([regex]::Matches($palText39, "\`$env:PAL_E2E_UPDATE_GOLDEN\s*=\s*if\s*\(\`$UpdateGolden\)"))
+        Assert-True ($updGoldenAssigns.Count -ge 2) "pal.ps1 must explicitly set PAL_E2E_UPDATE_GOLDEN from `$UpdateGolden in both --filter and YAML E2E branches; found $($updGoldenAssigns.Count)"
     } finally {
         if ($null -eq $prevGoldenPath39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_PATH = $prevGoldenPath39 }
         if ($null -eq $prevGoldenHeld39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevGoldenHeld39 }

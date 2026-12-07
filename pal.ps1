@@ -642,7 +642,9 @@ function Invoke-E2ETarget {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
         $filteredStatus = 'passed'
         $filteredError = $null
+        $prevFilteredUpdateGolden = $env:PAL_E2E_UPDATE_GOLDEN
         try {
+            $env:PAL_E2E_UPDATE_GOLDEN = if ($UpdateGolden) { '1' } else { '0' }
             Invoke-DotnetTestStep -Name 'e2e-filtered' `
                 -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                 -ArtifactsDir $ArtifactsDir `
@@ -653,6 +655,8 @@ function Invoke-E2ETarget {
             $filteredStatus = 'failed'
             $filteredError = $_.Exception.Message
         } finally {
+            if ($null -eq $prevFilteredUpdateGolden) { Remove-Item -Path 'Env:PAL_E2E_UPDATE_GOLDEN' -ErrorAction SilentlyContinue }
+            else { Set-Item -Path 'Env:PAL_E2E_UPDATE_GOLDEN' -Value $prevFilteredUpdateGolden }
             $filteredSw.Stop()
         }
 

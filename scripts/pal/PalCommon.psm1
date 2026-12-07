@@ -516,14 +516,14 @@ function Exit-PalManagedFileLock {
     if ($null -eq $prevToken) { Remove-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -ErrorAction SilentlyContinue }
     else { Set-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -Value $prevToken }
 
-    if ($null -ne $stream) {
-        try { $stream.Dispose() } catch { }
-    }
     if (-not [string]::IsNullOrWhiteSpace($lockPath)) {
         $ownerMetaPath = "$lockPath.owner.json"
         if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
             try { Remove-Item -LiteralPath $ownerMetaPath -Force -ErrorAction SilentlyContinue } catch { }
         }
+    }
+    if ($null -ne $stream) {
+        try { $stream.Dispose() } catch { }
     }
 }
 
@@ -599,8 +599,8 @@ function Get-PalGpuConcurrencyLimit {
     }
     $trimmed = $raw.Trim()
     $parsed = 0
-    if ($trimmed -notmatch '^\d+$' -or -not [int]::TryParse($trimmed, [ref]$parsed) -or $parsed -lt 1) {
-        throw "Invalid PAL_GPU_CONCURRENCY_LIMIT='$raw'; expected a positive integer >= 1."
+    if ($trimmed -notmatch '^\d+$' -or -not [int]::TryParse($trimmed, [ref]$parsed) -or $parsed -lt 1 -or $parsed -gt 1024) {
+        throw "Invalid PAL_GPU_CONCURRENCY_LIMIT='$raw'; expected an integer between 1 and 1024."
     }
     return $parsed
 }
@@ -731,6 +731,20 @@ function Get-PalReferenceOracleLockPath {
     return Join-Path ([IO.Path]::GetTempPath()) 'godot-pal-reference-oracle.lock'
 }
 
+function Format-PalGpuSlotHoldersSummary {
+    param([AllowEmptyCollection()][object[]]$Holders)
+    if ($null -eq $Holders -or $Holders.Count -eq 0) {
+        return 'another active process'
+    }
+    return (($Holders | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; ')
+}
+
+function Format-PalGpuBlockedByOracleMessage {
+    param([Parameter(Mandatory)][string]$OracleLockPath)
+    $oracleInfo = Format-PalLockHolderInfo -LockPath $OracleLockPath
+    return "Cannot acquire GPU concurrency slot: Reference Oracle exclusive mutex is currently held ($oracleInfo); real GPU E2E and Reference Oracle are mutually exclusive."
+}
+
 function Enter-PalGpuSlotLock {
     param(
         [string]$OwnerLabel = 'test-e2e',
@@ -754,8 +768,7 @@ function Enter-PalGpuSlotLock {
     }
 
     if ($script:PalFileLocks['referenceOracle'].Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($script:PalFileLocks['referenceOracle'].PathHeld)) {
-        $oracleInfo = Format-PalLockHolderInfo -LockPath $script:PalFileLocks['referenceOracle'].PathHeld
-        throw "Cannot acquire GPU concurrency slot: Reference Oracle exclusive mutex is currently held ($oracleInfo); real GPU E2E and Reference Oracle are mutually exclusive."
+        throw (Format-PalGpuBlockedByOracleMessage -OracleLockPath $script:PalFileLocks['referenceOracle'].PathHeld)
     }
 
     $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
@@ -766,13 +779,12 @@ function Enter-PalGpuSlotLock {
 
         $oracleLockPath = Get-PalReferenceOracleLockPath
         if ((Test-Path -LiteralPath $oracleLockPath -PathType Leaf) -and (Test-PalLockFileIsActivelyHeld -LockPath $oracleLockPath)) {
-            $oracleInfo = Format-PalLockHolderInfo -LockPath $oracleLockPath
-            throw "Cannot acquire GPU concurrency slot: Reference Oracle exclusive mutex is currently held ($oracleInfo); real GPU E2E and Reference Oracle are mutually exclusive."
+            throw (Format-PalGpuBlockedByOracleMessage -OracleLockPath $oracleLockPath)
         }
 
         $activeHolders = @(Get-PalActiveGpuSlotHolders -MinSlotCount $limit)
         if ($activeHolders.Count -ge $limit) {
-            $holdersText = ($activeHolders | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
+            $holdersText = Format-PalGpuSlotHoldersSummary -Holders $activeHolders
             throw "All GPU concurrency slots are occupied ($($activeHolders.Count)/$limit, PAL_GPU_CONCURRENCY_LIMIT=$limit). Current holders: $holdersText"
         }
 
@@ -790,26 +802,27 @@ function Enter-PalGpuSlotLock {
                 $stream = $null
             }
             if ($null -ne $stream) {
-                Complete-PalManagedFileLockAcquire `
-                    -LockState $lockState `
-                    -Stream $stream `
-                    -LockPath $slotPath `
-                    -OwnerLabel $OwnerLabel `
-                    -ExtraMeta ([ordered]@{
-                        slot        = $slotIdx
-                        worktree    = $worktreeName
-                        worktreeKey = $worktreeKey
-                    })
+                try {
+                    Complete-PalManagedFileLockAcquire `
+                        -LockState $lockState `
+                        -Stream $stream `
+                        -LockPath $slotPath `
+                        -OwnerLabel $OwnerLabel `
+                        -ExtraMeta ([ordered]@{
+                            slot        = $slotIdx
+                            worktree    = $worktreeName
+                            worktreeKey = $worktreeKey
+                        })
+                } catch {
+                    try { $stream.Dispose() } catch { }
+                    throw
+                }
                 return
             }
         }
 
         $fallbackHolders = @(Get-PalActiveGpuSlotHolders -MinSlotCount $limit)
-        $fallbackText = if ($fallbackHolders.Count -gt 0) {
-            ($fallbackHolders | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
-        } else {
-            'another active process'
-        }
+        $fallbackText = Format-PalGpuSlotHoldersSummary -Holders $fallbackHolders
         throw "All GPU concurrency slots are occupied ($($fallbackHolders.Count)/$limit, PAL_GPU_CONCURRENCY_LIMIT=$limit). Current holders: $fallbackText"
     }
 }
@@ -863,6 +876,12 @@ function Enter-PalReferenceOracleLock {
     $worktreeName = Get-PalWorktreeDisplayName -RepositoryRoot $RepositoryRoot
 
     Invoke-WithPalGpuPoolCoordLock -ScriptBlock {
+        $activeGpu = @(Get-PalActiveGpuSlotHolders)
+        if ($activeGpu.Count -gt 0) {
+            $holdersText = Format-PalGpuSlotHoldersSummary -Holders $activeGpu
+            throw "Cannot acquire Reference Oracle exclusive mutex: $($activeGpu.Count) real GPU E2E slot(s) currently active. Current holders: $holdersText. Reference Oracle and real GPU E2E are mutually exclusive."
+        }
+
         $parent = Split-Path -Path $oracleLockPath -Parent
         if (-not [string]::IsNullOrWhiteSpace($parent)) {
             [void][IO.Directory]::CreateDirectory($parent)
@@ -879,22 +898,20 @@ function Enter-PalReferenceOracleLock {
             throw ($lockState.ContentionMessageTemplate -f $holderInfo)
         }
 
-        $activeGpu = @(Get-PalActiveGpuSlotHolders)
-        if ($activeGpu.Count -gt 0) {
+        try {
+            Complete-PalManagedFileLockAcquire `
+                -LockState $lockState `
+                -Stream $oracleStream `
+                -LockPath $oracleLockPath `
+                -OwnerLabel $OwnerLabel `
+                -ExtraMeta ([ordered]@{
+                    worktree    = $worktreeName
+                    worktreeKey = $worktreeKey
+                })
+        } catch {
             try { $oracleStream.Dispose() } catch { }
-            $holdersText = ($activeGpu | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
-            throw "Cannot acquire Reference Oracle exclusive mutex: $($activeGpu.Count) real GPU E2E slot(s) currently active. Current holders: $holdersText. Reference Oracle and real GPU E2E are mutually exclusive."
+            throw
         }
-
-        Complete-PalManagedFileLockAcquire `
-            -LockState $lockState `
-            -Stream $oracleStream `
-            -LockPath $oracleLockPath `
-            -OwnerLabel $OwnerLabel `
-            -ExtraMeta ([ordered]@{
-                worktree    = $worktreeName
-                worktreeKey = $worktreeKey
-            })
     }
 }
 
