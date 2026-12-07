@@ -38,6 +38,21 @@ public sealed partial class BattleDataRepository
     }
     internal BattleFixedData Resolve(string version) => StringComparer.Ordinal.Equals(version, DataVersion) ? data
         : throw new InvalidDataException($"Unknown battle data version '{version}'.");
+
+    /// <summary>Pure-recovery consumable summaries derived strictly from fixed item flags and scripts.</summary>
+    public IReadOnlyDictionary<int, (int HpGain, int MpGain, bool IsPartyScope)> GetPureRecoveryConsumables()
+    {
+        if (data.Objects is null || data.Scripts is null)
+            return new Dictionary<int, (int, int, bool)>();
+        var result = new Dictionary<int, (int HpGain, int MpGain, bool IsPartyScope)>();
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Item is not { IsUsable: true, IsConsuming: true } item || item.ScriptOnUse <= 0) continue;
+            if (data.Scripts.TrySummarizePureRecoveryScript(item.ScriptOnUse, out int hp, out int mp, out bool party))
+                result[record.ObjectId] = (hp, mp, party || item.IsApplyToAll);
+        }
+        return result;
+    }
 }
 
 internal sealed class BattleFixedData

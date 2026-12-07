@@ -21,6 +21,7 @@ public sealed class ClassicBattleLifecycleSession
     private AudioStateMachine? attachedAudio;
     private int battleEndScriptIndex = -1;
     private ClassicBattleSession? activeCombat;
+    private int lastEnemyStrikeRawDamage;
     internal ClassicBattleSession? ActiveCombat => activeCombat;
     private int experienceGranted, cashGranted;
     public ClassicBattleLifecycleView Current { get; private set; }
@@ -126,6 +127,8 @@ public sealed class ClassicBattleLifecycleSession
 
     /// <summary>Notifies the attached audio state machine that the battle scene has exited (battle.c:1849).</summary>
     public void NotifyBattleExited() => attachedAudio?.ExitBattle();
+
+    internal int LastEnemyStrikeRawDamage => activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
 
     /// <summary>Drains all queued combat and lifecycle SFX events in FIFO order.</summary>
     public IReadOnlyList<BattleSfxEvent> DrainSfxEvents()
@@ -528,6 +531,7 @@ public sealed class ClassicBattleLifecycleSession
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
                 if (role.Statuses[i] <= 999) role.Statuses[i] = 0;
+        lastEnemyStrikeRawDamage = activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);

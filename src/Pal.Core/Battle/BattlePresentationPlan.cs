@@ -88,8 +88,12 @@ public sealed record BattlePresentationMagic(int RoleId, IReadOnlyList<int> Magi
 
 /// <summary>A diagnostic authoring template over an explicit basis. Other captured facts are preserved.</summary>
 public sealed record BattlePresentationTemplate(IReadOnlyList<int> PartyRoleIds,
-    IReadOnlyList<BattlePresentationMagic> Magics, int EnemyTeamId, int Battlefield, uint RandomState, bool Recover)
+    IReadOnlyList<BattlePresentationMagic> Magics, int EnemyTeamId, int Battlefield, uint RandomState, bool Recover,
+    bool MaxLevel = false)
 {
+    public const int PresentationMaxLevel = 99;
+    public const int PresentationMaxStat = 999;
+
     public (BattleSetup Setup, BattleDataRepository Data) Create(BattleSetup basis, BattleDataRepository data,
         IReadOnlyList<int>? nativeBattlefieldMagicEffects)
     {
@@ -108,11 +112,23 @@ public sealed record BattlePresentationTemplate(IReadOnlyList<int> PartyRoleIds,
         var roles = basis.State.Roles.Select(role =>
         {
             var selected = Magics.SingleOrDefault(row => row.RoleId == role.RoleId);
+            bool inParty = PartyRoleIds.Contains(role.RoleId);
+            bool maxOut = MaxLevel && inParty;
+            int maxHp = maxOut ? Math.Max(role.MaxHp, PresentationMaxStat) : role.MaxHp;
+            int maxMp = maxOut ? Math.Max(role.MaxMp, PresentationMaxStat) : role.MaxMp;
             return role with
             {
+                Level = maxOut ? Math.Max(role.Level, PresentationMaxLevel) : role.Level,
+                MaxHp = maxHp,
+                MaxMp = maxMp,
+                Attack = maxOut ? Math.Max(role.Attack, PresentationMaxStat) : role.Attack,
+                MagicPower = maxOut ? Math.Max(role.MagicPower, PresentationMaxStat) : role.MagicPower,
+                Defense = maxOut ? Math.Max(role.Defense, PresentationMaxStat) : role.Defense,
+                Dexterity = maxOut ? Math.Max(role.Dexterity, PresentationMaxStat) : role.Dexterity,
+                FleeRate = maxOut ? Math.Max(role.FleeRate, PresentationMaxStat) : role.FleeRate,
                 Magics = selected is null ? role.Magics : selected.MagicObjectIds.Concat(Enumerable.Repeat(0, 32 - selected.MagicObjectIds.Count)).ToArray(),
-                Hp = Recover && PartyRoleIds.Contains(role.RoleId) ? role.MaxHp : role.Hp,
-                Mp = Recover && PartyRoleIds.Contains(role.RoleId) ? role.MaxMp : role.Mp
+                Hp = (Recover || maxOut) && inParty ? maxHp : role.Hp,
+                Mp = (Recover || maxOut) && inParty ? maxMp : role.Mp
             };
         }).ToArray();
         var generated = basis with

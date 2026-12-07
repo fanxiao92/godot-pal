@@ -331,5 +331,8 @@ internal sealed class BattleExecution
         };
 
     private void Record(string kind) => events.Add(new(events.Count + 1, kind, Current, CaptureState(),
-        Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray())));
+        Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()))
+    {
+        RawActionDamage = Current.LastAction?.Attacker == ClassicBattleSide.Enemy ? lifecycle.LastEnemyStrikeRawDamage : 0
+    });
 }

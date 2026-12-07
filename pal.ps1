@@ -998,10 +998,15 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
     }
     function Write-SolveBattleStage {
         param([string]$Phase, [Nullable[int]]$NativeExitCode = $null)
+        $reportExists = $false
+        if ($options.ContainsKey('out')) {
+            $reportPath = if ($options.ContainsKey('batch')) { Join-Path $options['out'] 'summary.json' } else { $options['out'] }
+            $reportExists = [IO.File]::Exists($reportPath)
+        }
         $stage = [ordered]@{
             phase = $Phase
             elapsedMs = $solveClock.Elapsed.TotalMilliseconds
-            reportExists = $options.ContainsKey('out') -and [IO.File]::Exists($options['out'])
+            reportExists = $reportExists
         }
         if ($null -ne $NativeExitCode) { $stage['nativeExitCode'] = $NativeExitCode }
         $directory = Get-SolveBattleArtifactsDirectory

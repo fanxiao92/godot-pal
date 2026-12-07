@@ -112,7 +112,11 @@ public sealed record BattleSetup(int FormatVersion, string DataVersion, BattleCo
 }
 public sealed record BattleEvent(int Sequence, string Kind, ClassicBattleView Combat,
     BattleStateSnapshot State, IReadOnlyList<BattleSfxEvent> Sounds, BattlePause? Pause = null,
-    BattleScriptEffect? Script = null);
+    BattleScriptEffect? Script = null)
+{
+    /// <summary>Pre-clamp raw strike damage on enemy attacks when capped by remaining HP (0 when unspecified).</summary>
+    public int RawActionDamage { get; init; }
+}
 public sealed record BattleScriptOutcome(int Sequence, int ScriptAddress, int Caller,
     int? ReturnEntry, bool Success, string Context);
 public sealed record BattlePause(int Sequence, string Kind, int ScriptAddress,

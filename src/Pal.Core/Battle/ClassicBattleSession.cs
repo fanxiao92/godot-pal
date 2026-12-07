@@ -96,6 +96,7 @@ public sealed partial class ClassicBattleSession
     private int experienceGained, cashGained;
     public int ExperienceGained => experienceGained;
     public int CashGained => cashGained;
+    internal int LastEnemyStrikeRawDamage { get; private set; }
     public ClassicBattleView Current { get; private set; }
     public CompletionReceipt? Completion { get; private set; }
 
@@ -1014,6 +1015,7 @@ public sealed partial class ClassicBattleSession
         // fight.c 4975-4985: an unresponsive target (confused/asleep/paralyzed) with no coverer cannot evade.
         if (coverer is null && Unresponsive(target)) evaded = false;
         int damage = 0;
+        int rawDamage = 0;
         int itemRateRoll = 0;
         if (!evaded)
         {
@@ -1026,9 +1028,11 @@ public sealed partial class ClassicBattleSession
             hit = unchecked((short)(hit + random.NextInclusive(0, 1)));
             // fight.c 5086-5090: protect halves the enemy strike before the HP clamp.
             if (playerStatuses[target][StatusProtect] > 0) hit = (short)(hit / 2);
+            rawDamage = Math.Max(1, (int)hit);
             damage = Math.Max(1, Math.Min(playerHp[target], hit));
             itemRateRoll = random.NextInclusive(1, 10);
         }
+        LastEnemyStrikeRawDamage = rawDamage;
         EmitBattleSfx(BattleSfxKind.EnemyAttack, enemy.AttackSound, actorIndex: enemySlot, targetIndex: target);
         EmitBattleSfx(BattleSfxKind.EnemyAction, enemy.ActionSound, actorIndex: enemySlot, targetIndex: target);
         if (coverer is int coverIdx)

@@ -119,7 +119,7 @@ public sealed class BattleSolverTests
         Assert.Equal("not_found_within_scope", report.Conclusion);
         var trace = Assert.Single(report.NearMisses.Where(n => n.Rounds.SelectMany(r => r.Commands).Any(c => c.Kind == BattleCommandKind.Magic)));
         Assert.Equal(1, trace.Diagnosis.FirstDeathRound);
-        Assert.Equal(1, trace.Diagnosis.SurvivalShortfallHpLowerBound);
+        Assert.Equal(938, trace.Diagnosis.SurvivalShortfallHpLowerBound);
         Assert.Equal(1, trace.Diagnosis.ResourceExhaustionRound);
         Assert.Contains(trace.Diagnosis.ExhaustedResources, resource => resource.Kind == "mp" && resource.Id == 0 && resource.Round == 1);
         Assert.Contains(BattleStatus.Silence, Assert.Single(trace.Diagnosis.FatalStates).Statuses);
@@ -696,6 +696,46 @@ public sealed class BattleSolverTests
         Assert.Null(report.Replay);
         Assert.Empty(report.Rounds);
         Assert.DoesNotContain(privatePath, System.Text.Json.JsonSerializer.Serialize(report));
+    }
+
+    [Fact]
+    public void WinOrEscape_reserves_budget_for_escape_when_win_phase_hits_node_limit()
+    {
+        var (setup, data) = SolverBattleFixture.Create(enemyHp: 30000, enemyAttack: 1, playerAttack: 1);
+        setup = setup with
+        {
+            Configuration = setup.Configuration with { Source = BattleSource.Encounter, Goal = BattleGoal.WinOrEscape }
+        };
+        var report = new BattleSolver().Solve(new(setup, data, BattleGoal.WinOrEscape,
+            new(BeamWidth: 4, NodeLimit: 8, TimeLimitMilliseconds: 5000, RoundLimit: 5)), new FixedClock());
+        Assert.Equal("found", report.Conclusion);
+        Assert.Equal(ClassicBattlePhase.Escaped, report.Replay!.Outcome);
+        Assert.Equal(2, report.Scope.Phases.Count);
+        Assert.Equal("Win", report.Scope.Phases[0].Phase);
+        Assert.Equal("node_limit", report.Scope.Phases[0].StopCondition);
+        Assert.Equal("escape", report.Scope.Phases[1].Phase);
+        Assert.Equal("goal_found", report.Scope.Phases[1].StopCondition);
+        Assert.True(report.Scope.NodesEvaluated <= 8);
+    }
+
+    [Fact]
+    public void Pruning_rules_declare_equivalent_target_dedup_and_dominated_consumable_pruning()
+    {
+        var (setup, data) = SolverBattleFixture.Create(enemyHp: 30000, enemyAttack: 1, playerAttack: 1);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1)), new FixedClock());
+        Assert.Contains("equivalent_target_dedup", report.Scope.PruningRules);
+        Assert.Contains("dominated_consumable_pruning", report.Scope.PruningRules);
+    }
+
+    [Fact]
+    public void Survival_shortfall_measures_observed_lethal_overkill_plus_one()
+    {
+        var (setup, data) = SolverBattleFixture.Create(enemyHp: 30000, enemyAttack: 1000, playerAttack: 1);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1, CandidatesPerMember: 1)), new FixedClock());
+        Assert.Equal("not_found_within_scope", report.Conclusion);
+        var trace = Assert.Single(report.NearMisses);
+        Assert.True(trace.Diagnosis.SurvivalShortfallHpLowerBound > 1,
+            $"Expected lethal overkill shortfall > 1 HP, got {trace.Diagnosis.SurvivalShortfallHpLowerBound}.");
     }
 
     private sealed class DeadlineClock : ISolverClock

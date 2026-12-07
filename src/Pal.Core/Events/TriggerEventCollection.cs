@@ -30,6 +30,39 @@ public sealed class TriggerEventCollection
     public TriggerEventEntry GetEntry(string fileId, string id) => _entries.TryGetValue((fileId, id), out var entry)
         ? entry : throw new InvalidDataException($"{fileId}.json: missing entry '{id}'.");
 
+    /// <summary>Returns true only when the sequential script starting at <paramref name="entryAddress"/>
+    /// consists solely of positive HP/MP recovery commands followed by <c>end</c> with a uniform scope.</summary>
+    public bool TrySummarizePureRecoveryScript(int entryAddress, out int hpGain, out int mpGain, out bool isPartyScope, int maxSteps = 8)
+    {
+        hpGain = 0; mpGain = 0; isPartyScope = false;
+        if (entryAddress <= 0) return false;
+        bool? seenPartyScope = null;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end")
+            {
+                isPartyScope = seenPartyScope ?? false;
+                return hpGain > 0 || mpGain > 0;
+            }
+            if (cmd.Op is "changeHp" or "changeMp" or "changeHpMp")
+            {
+                int signedAmount = unchecked((short)cmd.Amount);
+                if (signedAmount <= 0) return false;
+                bool party = cmd.Scope != 0;
+                if (seenPartyScope.HasValue && seenPartyScope.Value != party) return false;
+                seenPartyScope = party;
+                if (cmd.Op is "changeHp" or "changeHpMp") hpGain += signedAmount;
+                if (cmd.Op is "changeMp" or "changeHpMp") mpGain += signedAmount;
+                if (cmd.NextAddress is not int next) return false;
+                cur = next;
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
+
     /// <summary>Summarizes direct HP heal / revive / protect-buff effects at a script entry (sequential commands before end).</summary>
     public (int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope) SummarizeSupportScript(int entryAddress, int maxSteps = 8)
     {

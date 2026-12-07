@@ -101,8 +101,12 @@ public sealed partial class BattleSolver
     {
         private readonly SearchBudget budget = request.Budget ?? new();
         private readonly BattleGoal goal = request.Goal ?? request.Setup.Configuration.Goal;
+        private readonly IReadOnlyDictionary<int, (int HpGain, int MpGain, bool IsPartyScope)> pureRecoveryConsumables =
+            request.Data.GetPureRecoveryConsumables();
         private readonly List<SearchPhaseStop> phases = [];
         private int nodes;
+        private int activeNodeLimit;
+        private long activeTimeLimit;
         private long elapsed;
         private string stop = "frontier_exhausted";
         private BattleSession? winner;
@@ -111,8 +115,23 @@ public sealed partial class BattleSolver
 
         internal SolveReport Run()
         {
-            SearchFor(goal == BattleGoal.WinOrEscape ? BattleGoal.Win : goal);
-            if (winner is null && goal == BattleGoal.WinOrEscape && stop is not ("node_limit" or "time_limit")) SearchFor(BattleGoal.WinOrEscape);
+            if (goal == BattleGoal.WinOrEscape)
+            {
+                // Reserve a bounded slice of the node/time budget for the escape fallback phase so
+                // an unwinnable encounter that hits the win phase cap still attempts to escape.
+                int escapeNodeReserve = budget.NodeLimit > 1 ? Math.Max(1, Math.Min(budget.BeamWidth * 2, budget.NodeLimit / 4)) : 0;
+                int winNodeLimit = Math.Max(1, budget.NodeLimit - escapeNodeReserve);
+                long winTimeLimit = budget.TimeLimitMilliseconds > 1
+                    ? Math.Max(1L, budget.TimeLimitMilliseconds * 3 / 4)
+                    : budget.TimeLimitMilliseconds;
+                SearchFor(BattleGoal.Win, winNodeLimit, winTimeLimit);
+                if (winner is null && nodes < budget.NodeLimit && ReadClock() < budget.TimeLimitMilliseconds)
+                    SearchFor(BattleGoal.WinOrEscape, budget.NodeLimit, budget.TimeLimitMilliseconds);
+            }
+            else
+            {
+                SearchFor(goal, budget.NodeLimit, budget.TimeLimitMilliseconds);
+            }
             if (winner is null) return Report("not_found_within_scope", [], null);
             // A separate fresh execution verifies the result and event stream before publishing a solution.
             long verificationStart = ReadClock();
@@ -130,8 +149,10 @@ public sealed partial class BattleSolver
                 actual.EventHash, actual.Events.Count, actual.RandomState) { ElapsedMilliseconds = verificationElapsed });
         }
 
-        private void SearchFor(BattleGoal phaseGoal)
+        private void SearchFor(BattleGoal phaseGoal, int nodeLimit, long timeLimit)
         {
+            activeNodeLimit = nodeLimit;
+            activeTimeLimit = timeLimit;
             stop = "frontier_exhausted";
             var frontier = new List<IReadOnlyList<RoundCommands>> { Array.Empty<RoundCommands>() };
             try
@@ -164,6 +185,8 @@ public sealed partial class BattleSolver
                 pruning.Add("beam_width");
                 pruning.Add("non_flee_only_in_win_or_lose_phase");
                 if (goal == BattleGoal.WinOrEscape) pruning.Add("flee_only_in_escape_phase");
+                pruning.Add("equivalent_target_dedup");
+                pruning.Add("dominated_consumable_pruning");
                 if (budget.CandidatesPerMember.HasValue) pruning.Add("candidates_per_member");
             }
             return new(conclusion, goal, new(budget, pruning.ToArray(), stop, nodes, elapsed)
@@ -177,16 +200,12 @@ public sealed partial class BattleSolver
             List<(IReadOnlyList<RoundCommands> Rounds, long Score)> next, BattleGoal phaseGoal)
         {
             CheckTime();
-            if (nodes >= budget.NodeLimit) throw new SearchStopped("node_limit");
+            if (nodes >= activeNodeLimit) throw new SearchStopped("node_limit");
             nodes++;
             var battle = Rebuild(prefix, partial);
             if (battle.Current.SelectingPlayerIndex is int selecting && battle.Result is null)
             {
-                var candidates = battle.QueryCommands(selecting).Options.Where(option =>
-                    phaseGoal == BattleGoal.WinOrEscape ? option.Command.Kind == BattleCommandKind.Flee :
-                        option.Command.Kind != BattleCommandKind.Flee);
-                if (phaseGoal == BattleGoal.ContinueGame) candidates = candidates.Take(1);
-                else if (budget.CandidatesPerMember is int cap) candidates = candidates.Take(cap);
+                var candidates = PruneCandidates(battle, battle.QueryCommands(selecting).Options, phaseGoal);
                 foreach (var option in candidates)
                 {
                     Expand(prefix, partial.Append(option.Command).ToArray(), next, phaseGoal);
@@ -272,10 +291,80 @@ public sealed partial class BattleSolver
             return value;
         }
 
+        private IEnumerable<BattleCommandOption> PruneCandidates(BattleSession battle,
+            IReadOnlyList<BattleCommandOption> options, BattleGoal phaseGoal)
+        {
+            var filtered = options.Where(option =>
+                phaseGoal == BattleGoal.WinOrEscape ? option.Command.Kind == BattleCommandKind.Flee :
+                    option.Command.Kind != BattleCommandKind.Flee).ToList();
+            if (phaseGoal == BattleGoal.ContinueGame) return filtered.Take(1);
+
+            // 1. Equivalent target deduplication: among single-target options with the same command kind and object ID,
+            // keep only the first slot for each identical live target signature.
+            var deduped = new List<BattleCommandOption>(filtered.Count);
+            var seenTargets = new HashSet<(BattleCommandKind, int, BattleCommandTarget, string)>();
+            foreach (var option in filtered)
+            {
+                if (option.Target is BattleCommandTarget.Enemy or BattleCommandTarget.Ally && option.Command.TargetSlot >= 0)
+                {
+                    string sig = TargetSignature(battle.Current, option.Target, option.Command.TargetSlot);
+                    if (!seenTargets.Add((option.Command.Kind, option.Command.ObjectId, option.Target, sig)))
+                        continue;
+                }
+                deduped.Add(option);
+            }
+
+            // 2. Dominated consumable pruning: for pure HP/MP recovery UseItem options targeting the same recipient,
+            // drop any consumable strictly dominated by another legal pure-recovery consumable in the same menu.
+            if (pureRecoveryConsumables.Count > 1)
+            {
+                var kept = new List<BattleCommandOption>(deduped.Count);
+                foreach (var option in deduped)
+                {
+                    if (option.Command.Kind == BattleCommandKind.UseItem
+                        && pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var profile))
+                    {
+                        bool dominated = deduped.Any(other =>
+                            other.Command.Kind == BattleCommandKind.UseItem
+                            && other.Command.ObjectId != option.Command.ObjectId
+                            && other.Target == option.Target
+                            && other.Command.TargetSlot == option.Command.TargetSlot
+                            && pureRecoveryConsumables.TryGetValue(other.Command.ObjectId, out var otherProfile)
+                            && otherProfile.IsPartyScope == profile.IsPartyScope
+                            && otherProfile.HpGain >= profile.HpGain
+                            && otherProfile.MpGain >= profile.MpGain
+                            && (otherProfile.HpGain > profile.HpGain || otherProfile.MpGain > profile.MpGain
+                                || other.Command.ObjectId < option.Command.ObjectId));
+                        if (dominated) continue;
+                    }
+                    kept.Add(option);
+                }
+                deduped = kept;
+            }
+
+            return budget.CandidatesPerMember is int cap ? deduped.Take(cap) : deduped;
+        }
+
+        private static string TargetSignature(ClassicBattleView combat, BattleCommandTarget target, int slot)
+        {
+            if (target == BattleCommandTarget.Enemy)
+            {
+                var enemy = combat.Enemies.FirstOrDefault(e => e.Slot == slot);
+                if (enemy is null) return $"missing-enemy:{slot}";
+                return string.Join("|", enemy.Id, enemy.ObjectId, enemy.Hp, enemy.MagicId, enemy.MagicRate,
+                    enemy.StealItem, enemy.StealItemCount, string.Join(",", enemy.Statuses), string.Join(",", enemy.PoisonIds));
+            }
+            var player = combat.Players.FirstOrDefault(p => p.PartyIndex == slot);
+            if (player is null) return $"missing-ally:{slot}";
+            return string.Join("|", player.RoleId, player.Hp, player.MaxHp, player.Mp, player.MaxMp,
+                player.Attack, player.Defense, player.Dexterity, player.IsDefending,
+                string.Join(",", player.Statuses), string.Join(",", player.PoisonIds));
+        }
+
         private void CheckTime()
         {
             elapsed = ReadClock();
-            if (elapsed >= budget.TimeLimitMilliseconds) throw new SearchStopped("time_limit");
+            if (elapsed >= activeTimeLimit) throw new SearchStopped("time_limit");
         }
     }
 }
