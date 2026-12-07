@@ -1409,7 +1409,30 @@ PrepareSignature = "$Signature"
         Assert-Equal 1 $badEnvRes38.ExitCode 'invalid PAL_ASSETS_PACK_DIR must fail-closed even when worktree-local packs exist'
         Assert-True ($badEnvRes38.StdErr -match 'PAL_ASSETS_PACK_DIR' -and $badEnvRes38.StdErr -match 'will not fall back') "bad env diagnostic incomplete: $($badEnvRes38.StdErr)"
 
-        # 38k. Backward compatibility: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> hits existing PAL_RAW_DATA_DIR shared cache path
+        # 38k. Fail-closed on explicit empty --assets-pck-dir "", whitespace PAL_ASSETS_PACK_DIR "   ", and truncated/corrupt GDPC .pck
+        $emptyCliErr = ''
+        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -ExplicitPackDir '' -EnvPackDir $null -Scope 'default') } catch { $emptyCliErr = $_.Exception.Message }
+        Assert-True ($emptyCliErr -match '--assets-pck-dir cannot be empty' -and $emptyCliErr -match 'will not fall back') "empty ExplicitPackDir must fail-closed; got: $emptyCliErr"
+
+        $emptyCliRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', '', '--out', (Join-Path $workDir 'e2e-pck-empty-cli-out'))
+        Assert-Equal 1 $emptyCliRes38.ExitCode 'CLI --assets-pck-dir "" must fail-closed with exit 1'
+        Assert-True ($emptyCliRes38.StdErr -match '--assets-pck-dir') "CLI empty --assets-pck-dir must mention --assets-pck-dir; stderr=$($emptyCliRes38.StdErr)"
+
+        $env:PAL_ASSETS_PACK_DIR = '   '
+        $wsEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', (Join-Path $workDir 'e2e-pck-ws-env-out'))
+        Assert-Equal 1 $wsEnvRes38.ExitCode 'whitespace PAL_ASSETS_PACK_DIR must fail-closed with exit 1'
+        Assert-True ($wsEnvRes38.StdErr -match 'PAL_ASSETS_PACK_DIR' -and $wsEnvRes38.StdErr -match 'will not fall back') "whitespace PAL_ASSETS_PACK_DIR diagnostic incomplete: $($wsEnvRes38.StdErr)"
+
+        $truncPckPath38 = Join-Path $pckRoot38 'truncated.pck'
+        $truncHeader38 = New-Object byte[] 40
+        [Array]::Copy([Text.Encoding]::ASCII.GetBytes('GDPC'), 0, $truncHeader38, 0, 4)
+        $truncHeader38[4] = 3 # GDPC v3 but only 40 bytes (< 108 minimum)
+        [IO.File]::WriteAllBytes($truncPckPath38, $truncHeader38)
+        $truncErr = ''
+        try { [void](Read-ExternalAssetPackManifest -PackPath $truncPckPath38 -ManifestUri 'res://Assets/T3Real/Packs/pal-assets.manifest.tres') } catch { $truncErr = $_.Exception.Message }
+        Assert-True ($truncErr -match 'truncated' -and $truncErr -match 'GDPC v3') "truncated GDPC must emit clean formatted diagnostic; got: $truncErr"
+
+        # 38l. Backward compatibility: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> hits existing PAL_RAW_DATA_DIR shared cache path
         Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
         $compatOut38 = Join-Path $workDir 'e2e-pck-compat-out'
         $compatRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtClean38, '--out', $compatOut38)

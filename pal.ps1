@@ -627,7 +627,7 @@ function Invoke-E2ETarget {
         [switch]$NoBuild,
         [string]$GodotPathOpt,
         [string]$ScopeOpt = 'default',
-        [string]$AssetsPckDirOpt = '',
+        [AllowNull()][object]$AssetsPckDirOpt = $null,
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -1077,7 +1077,7 @@ try {
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
                     $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
-                    $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { '' }
+                    $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { $null }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
                         -ScenarioOpt $scenarioOpt -PhaseOpt $phaseOpt `

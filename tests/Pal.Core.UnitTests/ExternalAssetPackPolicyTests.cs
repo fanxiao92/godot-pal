@@ -51,8 +51,9 @@ public class ExternalAssetPackPolicyTests
 
     [Theory]
     [InlineData(true, null, null, true)]
+    [InlineData(false, null, "", false)]
+    [InlineData(false, null, "   ", true)]
     [InlineData(false, null, "D:/env-packs", true)]
-    [InlineData(false, null, "   ", false)]
     [InlineData(false, "D:/cli-packs", null, true)]
     public void ShouldMountExternalPacks_SupportsExplicitEnvOptIn(
         bool isTemplateBuild,
@@ -118,9 +119,13 @@ public class ExternalAssetPackPolicyTests
         Assert.Equal(ExternalAssetPackSource.EnvironmentVariable, fromEnv.Source);
         Assert.Equal("D:/env-packs", fromEnv.LocationPath);
 
-        var fromExeWhenEnvBlank = ExternalAssetPackPolicy.ResolveLocation(null, "   ", "D:/exe-dir");
-        Assert.Equal(ExternalAssetPackSource.ExecutableDirectory, fromExeWhenEnvBlank.Source);
-        Assert.Equal("D:/exe-dir", fromExeWhenEnvBlank.LocationPath);
+        var fromExeWhenEnvEmpty = ExternalAssetPackPolicy.ResolveLocation(null, "", "D:/exe-dir");
+        Assert.Equal(ExternalAssetPackSource.ExecutableDirectory, fromExeWhenEnvEmpty.Source);
+        Assert.Equal("D:/exe-dir", fromExeWhenEnvEmpty.LocationPath);
+
+        var whitespaceEnvErr = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.ResolveLocation(null, "   ", "D:/exe-dir"));
+        Assert.Contains("PAL_ASSETS_PACK_DIR", whitespaceEnvErr.Message);
     }
 
     [Fact]

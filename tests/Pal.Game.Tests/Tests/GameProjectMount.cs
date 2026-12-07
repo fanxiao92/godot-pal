@@ -17,16 +17,16 @@ internal static class GameProjectMount
         @"res://(\.godot/imported/[^""'\r\n]+)",
         RegexOptions.Compiled);
 
-    private static bool mountedWithRealAssets;
+    private static bool mountedLooseRealAssets;
     private static string? mountedExternalPackDir;
-    private static bool usedLooseRealAssetZip;
+    private static bool lastMountUsedLooseRealAssetZip;
     private static int stagedSamplesRefCount;
     private static bool stagedSamplesOwned;
     private static readonly List<Resource> pinnedSampleResources = [];
     private static bool samplesPinned;
 
     internal static string? MountedExternalPackDir => mountedExternalPackDir;
-    internal static bool UsedLooseRealAssetZip => usedLooseRealAssetZip;
+    internal static bool LastMountUsedLooseRealAssetZip => lastMountUsedLooseRealAssetZip;
 
     internal static string TestProjectRoot => ProjectSettings.GlobalizePath("res://").TrimEnd('/', '\\');
 
@@ -37,7 +37,9 @@ internal static class GameProjectMount
         Path.GetFullPath(Path.Combine(TestProjectRoot, "..", ".."));
 
     internal static string WorktreeLocalPackDir =>
-        Path.GetFullPath(Path.Combine(RepositoryRoot, ".artifacts", "asset-packs"));
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(
+            RepositoryRoot,
+            ExternalAssetPackPolicy.WorktreeLocalRelativeDir.Replace('/', Path.DirectorySeparatorChar))));
 
     internal static string GameSamplePath(string relative) =>
         Path.Combine(GameProjectRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -50,6 +52,7 @@ internal static class GameProjectMount
 
     internal static void EnsureMounted(bool includeRealAssets = false, string? externalAssetsPackDir = null)
     {
+        lastMountUsedLooseRealAssetZip = false;
         bool wantRealAssets = includeRealAssets || externalAssetsPackDir is not null;
         ExternalAssetPackLocation? externalLocation = wantRealAssets
             ? ResolveExternalPackLocation(externalAssetsPackDir)
@@ -61,7 +64,7 @@ internal static class GameProjectMount
             if (!baseProjectAlreadyMounted)
                 MountGameProjectZip(includeLooseRealAssets: false, baseProjectAlreadyMounted: false);
 
-            string normalizedPackDir = Path.GetFullPath(externalLocation.LocationPath);
+            string normalizedPackDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(externalLocation.LocationPath));
             StringComparison pathCmp = OperatingSystem.IsWindows()
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
@@ -69,12 +72,11 @@ internal static class GameProjectMount
             {
                 ExternalAssetPackMounter.MountLocation(externalLocation);
                 mountedExternalPackDir = normalizedPackDir;
-                mountedWithRealAssets = true;
             }
             return;
         }
 
-        if (baseProjectAlreadyMounted && (!includeRealAssets || mountedWithRealAssets))
+        if (baseProjectAlreadyMounted && (!includeRealAssets || mountedLooseRealAssets))
         {
             return;
         }
@@ -82,8 +84,8 @@ internal static class GameProjectMount
         MountGameProjectZip(includeLooseRealAssets: includeRealAssets, baseProjectAlreadyMounted: baseProjectAlreadyMounted);
         if (includeRealAssets)
         {
-            usedLooseRealAssetZip = true;
-            mountedWithRealAssets = true;
+            lastMountUsedLooseRealAssetZip = true;
+            mountedLooseRealAssets = true;
         }
     }
 

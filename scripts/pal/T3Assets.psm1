@@ -1093,21 +1093,39 @@ function Read-ExternalAssetPackManifest {
         [Parameter(Mandatory)][string]$ManifestUri
     )
     $packName = [IO.Path]::GetFileName($PackPath)
+    $maxFileCount = [uint32]1000000
+    $maxManifestBytes = [uint64](16 * 1024 * 1024)
+
     $fs = [IO.File]::Open($PackPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     try {
         $br = [IO.BinaryReader]::new($fs, [Text.Encoding]::UTF8, $true)
         try {
-            if ($fs.Length -lt 32) {
+            $fileLen = $fs.Length
+            $fileLenU64 = [uint64]$fileLen
+            if ($fileLen -lt 24) {
                 throw "External asset pack '$packName' is truncated or invalid (not a valid GDPC .pck file). Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
             }
-            $magic = [Text.Encoding]::ASCII.GetString($br.ReadBytes(4))
+
+            $magicBytes = $br.ReadBytes(4)
+            if ($magicBytes.Length -ne 4) {
+                throw "External asset pack '$packName' is truncated while reading GDPC header. Re-run ``./pal.ps1 assets pack``."
+            }
+            $magic = [Text.Encoding]::ASCII.GetString($magicBytes)
             if ($magic -cne 'GDPC') {
                 throw "External asset pack '$packName' has invalid GDPC magic '$magic'. Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
             }
+
             $gdpcVersion = $br.ReadUInt32()
             if ($gdpcVersion -notin @([uint32]2, [uint32]3, [uint32]4)) {
                 throw "External asset pack '$packName' has unsupported GDPC container format version $gdpcVersion. Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
             }
+
+            # Minimum header + fileCount: v2 = 96 + 4 = 100 bytes; v3/v4 = 104 + 4 = 108 bytes.
+            $minHeaderAndCount = if ($gdpcVersion -ge 3) { [int64]108 } else { [int64]100 }
+            if ($fileLen -lt $minHeaderAndCount) {
+                throw "External asset pack '$packName' is truncated (length $fileLen < minimum GDPC v$gdpcVersion header size $minHeaderAndCount). Re-run ``./pal.ps1 assets pack``."
+            }
+
             [void]$br.ReadUInt32() # major
             [void]$br.ReadUInt32() # minor
             [void]$br.ReadUInt32() # patch
@@ -1115,39 +1133,74 @@ function Read-ExternalAssetPackManifest {
             if (($packFlags -band [uint32]1) -ne 0) {
                 throw "External asset pack '$packName' has an encrypted directory, which is unsupported. Re-run ``./pal.ps1 assets pack``."
             }
-            $fileBase = [int64]$br.ReadUInt64()
-            $dirOffset = if ($gdpcVersion -ge 3) { [int64]$br.ReadUInt64() } else { [int64]-1 }
+
+            $fileBaseU64 = $br.ReadUInt64()
+            if ($fileBaseU64 -gt $fileLenU64) {
+                throw "External asset pack '$packName' has an out-of-range file_base ($fileBaseU64 > $fileLenU64). Re-run ``./pal.ps1 assets pack``."
+            }
+            $dirOffsetU64 = if ($gdpcVersion -ge 3) { $br.ReadUInt64() } else { [uint64]0 }
             [void]$fs.Seek(16 * 4, [IO.SeekOrigin]::Current) # reserved[16]
+
             if ($gdpcVersion -ge 3) {
-                if ($dirOffset -lt 0 -or $dirOffset -ge $fs.Length) {
-                    throw "External asset pack '$packName' has an out-of-range directory offset ($dirOffset). Re-run ``./pal.ps1 assets pack``."
+                if ($dirOffsetU64 -ge $fileLenU64 -or ($fileLenU64 - $dirOffsetU64) -lt [uint64]4) {
+                    throw "External asset pack '$packName' has an out-of-range directory offset ($dirOffsetU64). Re-run ``./pal.ps1 assets pack``."
                 }
-                [void]$fs.Seek($dirOffset, [IO.SeekOrigin]::Begin)
+                [void]$fs.Seek([int64]$dirOffsetU64, [IO.SeekOrigin]::Begin)
+            } elseif (($fileLen - $fs.Position) -lt 4) {
+                throw "External asset pack '$packName' is truncated before directory file count. Re-run ``./pal.ps1 assets pack``."
             }
 
             $fileCount = $br.ReadUInt32()
+            if ($fileCount -gt $maxFileCount) {
+                throw "External asset pack '$packName' has an unreasonable directory entry count ($fileCount > $maxFileCount). Re-run ``./pal.ps1 assets pack``."
+            }
+
             for ([uint32]$i = 0; $i -lt $fileCount; $i++) {
-                $pathLen = [int]$br.ReadUInt32()
-                if ($pathLen -le 0 -or $pathLen -gt 65536) {
-                    throw "External asset pack '$packName' has corrupt directory entry path length ($pathLen)."
+                if (($fileLen - $fs.Position) -lt 4) {
+                    throw "External asset pack '$packName' is truncated in directory entry $i (path length). Re-run ``./pal.ps1 assets pack``."
                 }
-                $rawPath = [Text.Encoding]::UTF8.GetString($br.ReadBytes($pathLen)).TrimEnd([char]0)
+                $pathLenU32 = $br.ReadUInt32()
+                if ($pathLenU32 -eq 0 -or $pathLenU32 -gt [uint32]65536) {
+                    throw "External asset pack '$packName' has corrupt directory entry path length ($pathLenU32)."
+                }
+                $pathLen = [int]$pathLenU32
+                # Need pathLen + offset(8) + size(8) + md5(16) + flags(4) = pathLen + 36 bytes
+                if (($fileLen - $fs.Position) -lt ([int64]$pathLen + 36)) {
+                    throw "External asset pack '$packName' is truncated in directory entry $i. Re-run ``./pal.ps1 assets pack``."
+                }
+                $pathBytes = $br.ReadBytes($pathLen)
+                if ($pathBytes.Length -ne $pathLen) {
+                    throw "External asset pack '$packName' is truncated while reading path in directory entry $i."
+                }
+                $rawPath = [Text.Encoding]::UTF8.GetString($pathBytes).TrimEnd([char]0)
                 $normPath = if ($rawPath.StartsWith('res://', [StringComparison]::Ordinal)) { $rawPath } else { "res://$rawPath" }
-                $entryOffset = [int64]$br.ReadUInt64()
-                $entrySize = [int64]$br.ReadUInt64()
-                [void]$br.ReadBytes(16) # md5
+                $entryOffsetU64 = $br.ReadUInt64()
+                $entrySizeU64 = $br.ReadUInt64()
+                $md5Bytes = $br.ReadBytes(16)
+                if ($md5Bytes.Length -ne 16) {
+                    throw "External asset pack '$packName' is truncated while reading MD5 in directory entry $i."
+                }
                 $entryFlags = $br.ReadUInt32()
 
                 if ($normPath.Equals($ManifestUri, [StringComparison]::OrdinalIgnoreCase)) {
                     if (($entryFlags -band [uint32]1) -ne 0) {
                         throw "External asset pack '$packName' has an encrypted manifest '$ManifestUri', which is unsupported."
                     }
-                    $absOffset = $fileBase + $entryOffset
-                    if ($absOffset -lt 0 -or $entrySize -lt 0 -or ($absOffset + $entrySize) -gt $fs.Length) {
+                    if ($entryOffsetU64 -gt ($fileLenU64 - $fileBaseU64)) {
+                        throw "External asset pack '$packName' has corrupt manifest offset for '$ManifestUri'."
+                    }
+                    $absOffset = [int64]($fileBaseU64 + $entryOffsetU64)
+                    $remainingFromOffset = [uint64]($fileLen - $absOffset)
+                    if ($entrySizeU64 -gt $remainingFromOffset -or $entrySizeU64 -gt $maxManifestBytes) {
                         throw "External asset pack '$packName' has corrupt manifest bounds for '$ManifestUri'."
                     }
+                    $manifestLen = [int]$entrySizeU64
                     [void]$fs.Seek($absOffset, [IO.SeekOrigin]::Begin)
-                    $manifestText = [Text.Encoding]::UTF8.GetString($br.ReadBytes([int]$entrySize))
+                    $manifestBytes = $br.ReadBytes($manifestLen)
+                    if ($manifestBytes.Length -ne $manifestLen) {
+                        throw "External asset pack '$packName' is truncated while reading manifest '$ManifestUri'."
+                    }
+                    $manifestText = [Text.Encoding]::UTF8.GetString($manifestBytes)
                     $hasVer = $false
                     $fmtVer = $null
                     if ($manifestText -match '(?m)^\s*FormatVersion\s*=\s*(-?\d+)\s*$') {
@@ -1276,8 +1329,8 @@ function Test-ExternalAssetPackDirectory {
 function Resolve-T3ExternalAssetPackConfig {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [string]$ExplicitPackDir = '',
-        [AllowNull()][string]$EnvPackDir = $null,
+        [AllowNull()][object]$ExplicitPackDir = $null,
+        [AllowNull()][object]$EnvPackDir = $null,
         [string]$Scope = 'default'
     )
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
@@ -1288,8 +1341,8 @@ function Resolve-T3ExternalAssetPackConfig {
     $isExplicit = $false
     $sourceLabel = ''
 
-    if ($PSBoundParameters.ContainsKey('ExplicitPackDir') -and $null -ne $ExplicitPackDir -and $ExplicitPackDir.Length -gt 0) {
-        $trimmed = $ExplicitPackDir.Trim()
+    if ($null -ne $ExplicitPackDir) {
+        $trimmed = ([string]$ExplicitPackDir).Trim()
         if ($trimmed.Length -eq 0) {
             throw "External asset packs: --assets-pck-dir cannot be empty. Explicit override is fail-closed and will not fall back to shared asset cache or loose files. Generate them locally with ``./pal.ps1 assets pack``."
         }
@@ -1297,8 +1350,8 @@ function Resolve-T3ExternalAssetPackConfig {
         $sourceLabel = 'CLI --assets-pck-dir'
         $resolvedDir = Resolve-PathUnderRoot -Root $RepositoryRoot -Path $trimmed
         $isExplicit = $true
-    } elseif ($null -ne $effectiveEnv -and $effectiveEnv.Length -gt 0) {
-        $trimmed = $effectiveEnv.Trim()
+    } elseif ($null -ne $effectiveEnv -and ([string]$effectiveEnv).Length -gt 0) {
+        $trimmed = ([string]$effectiveEnv).Trim()
         if ($trimmed.Length -eq 0) {
             throw "External asset packs: PAL_ASSETS_PACK_DIR cannot be empty. Explicit override is fail-closed and will not fall back to shared asset cache or loose files. Generate them locally with ``./pal.ps1 assets pack``."
         }

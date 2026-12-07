@@ -139,11 +139,11 @@ public class ExternalAssetPackMountTests
     public void GameProjectMount_MountsSyntheticDualBasePcksAndLoadsSceneWithoutLooseAssets()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        const string sceneUri = "res://Assets/T3Real/SyntheticE2E/SyntheticScene.tscn";
-        const string audioMarkerUri = "res://Assets/T3Real/Audio/SyntheticAudioMarker.tres";
+        const string sceneUri = "res://__pal_test_synthetic_pck/SyntheticScene.tscn";
+        const string audioMarkerUri = "res://__pal_test_synthetic_pck/SyntheticAudioMarker.tres";
         string looseSceneOnDisk = Path.Combine(
             GameProjectMount.GameProjectRoot,
-            "Assets", "T3Real", "SyntheticE2E", "SyntheticScene.tscn");
+            "__pal_test_synthetic_pck", "SyntheticScene.tscn");
         AssertThat(File.Exists(looseSceneOnDisk)).IsFalse();
 
         staging.WritePackWithExtraFiles(
@@ -167,8 +167,9 @@ public class ExternalAssetPackMountTests
 
         GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: staging.DirectoryPath);
 
-        AssertThat(GameProjectMount.UsedLooseRealAssetZip).IsFalse();
-        AssertThat(GameProjectMount.MountedExternalPackDir).IsEqual(Path.GetFullPath(staging.DirectoryPath));
+        AssertThat(GameProjectMount.LastMountUsedLooseRealAssetZip).IsFalse();
+        AssertThat(GameProjectMount.MountedExternalPackDir)
+            .IsEqual(Path.TrimEndingDirectorySeparator(Path.GetFullPath(staging.DirectoryPath)));
 
         AssertThat(ResourceLoader.Exists(sceneUri)).IsTrue();
         var packedScene = ResourceLoader.Load<PackedScene>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
