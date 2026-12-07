@@ -59,7 +59,7 @@ if (-not (Test-PathInside -Child $resolvedOut -Parent $artifactsRoot)) {
     throw 'Compare-ReferenceOracle -OutDir must reside under gitignored .artifacts/.'
 }
 
-Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -ScriptBlock {
+Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -RepositoryRoot $repoRoot -ScriptBlock {
     switch ($Action) {
         'status' {
             $oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot

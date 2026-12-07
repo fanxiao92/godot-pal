@@ -684,6 +684,22 @@ function Initialize-T3Assets {
         return $info
     }
 
+    return (Invoke-WithPalSharedCacheWriteLock -OwnerLabel 't3-assets-prepare' -ScriptBlock {
+    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
+    $dirtySubdomains = [Collections.Generic.List[hashtable]]::new()
+    foreach ($sub in $subdomainPlan) {
+        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sub)) {
+            $dirtySubdomains.Add($sub)
+        }
+    }
+    if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
+        $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir
+        $info['LinkMode'] = $linkMode
+        $info['PreparedNow'] = $false
+        $info['RebuiltSubdomains'] = @()
+        return $info
+    }
+
     [void][IO.Directory]::CreateDirectory($info.AssetsDir)
     $dirtyNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($d in $dirtySubdomains) { [void]$dirtyNames.Add($d.Name) }
@@ -1064,6 +1080,7 @@ function Initialize-T3Assets {
             Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    }) # end Invoke-WithPalSharedCacheWriteLock
 }
 
 Export-ModuleMember -Function @(

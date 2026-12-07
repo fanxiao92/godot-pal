@@ -10,6 +10,7 @@ for ($i = 0; $i -lt $args.Count; $i += 2) {
     $options[$key] = [string]$args[$i + 1]
 }
 if (-not $options.ContainsKey('-InputPath') -or -not $options.ContainsKey('-OutputPath')) { [Console]::Error.WriteLine('InputPath and OutputPath are required.'); exit 2 }
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
 $inputRoot = [IO.Path]::GetFullPath($options['-InputPath'])
 $outputRoot = [IO.Path]::GetFullPath($options['-OutputPath'])
@@ -33,11 +34,18 @@ try {
     Assert-NoLink $inputRoot; Assert-NoLink $outputRoot
     if ([IO.File]::Exists($outputRoot)) { throw 'OutputPath is an existing file.' }
     if ([IO.Directory]::Exists($outputRoot) -and @([IO.Directory]::EnumerateFileSystemEntries($outputRoot)).Count -ne 0) { throw 'OutputPath must be new or empty; no overwrite is supported.' }
-    $godot = Resolve-ReadyGodotBinary -ExplicitPath $options['-GodotPath']
-    if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
-        dotnet build (Join-Path $project 'Pal.Game.csproj') --disable-build-servers --nologo --verbosity quiet
-        if ($LASTEXITCODE -ne 0) { throw 'Pal.Game build failed.' }
+    $godotOpt = if ($options.ContainsKey('-GodotPath')) { $options['-GodotPath'] } else { '' }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'prepare-dialogue' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+        if ($env:PAL_PREPARE_SKIP_BUILD -ne '1') {
+            dotnet build (Join-Path $project 'Pal.Game.csproj') --disable-build-servers --nologo --verbosity quiet
+            if ($LASTEXITCODE -ne 0) { throw 'Pal.Game build failed.' }
+        }
+        $godotRcBox = @{ ExitCode = 0 }
+        Invoke-WithPalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot -ScriptBlock {
+            & $godot --headless --path $project 'res://Editor/PrepareDialogue.tscn' -- '--prepare-input' $inputRoot '--prepare-output' $outputRoot
+            $godotRcBox.ExitCode = $LASTEXITCODE
+        }
+        if ($godotRcBox.ExitCode -ne 0) { throw "Godot dialogue preparation failed with exit $($godotRcBox.ExitCode); incomplete output is retained and not rolled back." }
     }
-    & $godot --headless --path $project 'res://Editor/PrepareDialogue.tscn' -- '--prepare-input' $inputRoot '--prepare-output' $outputRoot
-    if ($LASTEXITCODE -ne 0) { throw "Godot dialogue preparation failed with exit $LASTEXITCODE; incomplete output is retained and not rolled back." }
 } catch { [Console]::Error.WriteLine("Prepare-DialoguePackage failed: $($_.Exception.Message)"); exit 1 }

@@ -279,15 +279,10 @@ function Invoke-DotnetTestStep {
         $argsList.Add('RunConfiguration.TreatNoTestsAsError=true')
     }
 
-    $prevGodot = $env:GODOT_BIN
-    $prevPalGodot = $env:PAL_TEST_GODOT
     $consoleLogPath = Join-Path $rawDir 'console.log'
     $stepSw = [Diagnostics.Stopwatch]::StartNew()
-    try {
-        if ($GodotExe) {
-            $env:GODOT_BIN = $GodotExe
-            $env:PAL_TEST_GODOT = $GodotExe
-        }
+    $rcBox = @{ ExitCode = 0 }
+    $runDotnet = {
         Write-Host "==> dotnet $($argsList -join ' ')"
         if ($CheckL1Anomalies) {
             $capturedLines = [Collections.Generic.List[string]]::new()
@@ -296,16 +291,22 @@ function Invoke-DotnetTestStep {
                 $capturedLines.Add($lineStr)
                 Write-Host $lineStr
             }
-            $exitCode = $LASTEXITCODE
+            $rcBox.ExitCode = $LASTEXITCODE
             [IO.File]::WriteAllText($consoleLogPath, (($capturedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
         } else {
             & dotnet @argsList
-            $exitCode = $LASTEXITCODE
+            $rcBox.ExitCode = $LASTEXITCODE
         }
+    }
+    try {
+        if ($GodotExe) {
+            Invoke-WithPalIsolatedUserEnv -RepositoryRoot $script:RepoRoot -GodotExe $GodotExe -ScriptBlock $runDotnet
+        } else {
+            & $runDotnet
+        }
+        $exitCode = [int]$rcBox.ExitCode
     } finally {
         $stepSw.Stop()
-        $env:GODOT_BIN = $prevGodot
-        $env:PAL_TEST_GODOT = $prevPalGodot
     }
 
     $trxCounts = $null
@@ -441,7 +442,7 @@ function Invoke-IntegrationTarget {
             -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('prepare' -in $selected) {
-        Invoke-WithPalEngineSerialLock -OwnerLabel 'integration-prepare' -ScriptBlock {
+        Invoke-WithPalEngineSerialLock -OwnerLabel 'integration-prepare' -RepositoryRoot $script:RepoRoot -ScriptBlock {
             $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
             Invoke-DotnetTestStep -Name 'Pal.Prepare.Tests' `
                 -ProjectRelPath 'tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj' `
@@ -462,7 +463,7 @@ function Invoke-GameTarget {
         [string]$ArtifactsDir,
         [hashtable]$State
     )
-    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-game' -ScriptBlock {
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-game' -RepositoryRoot $script:RepoRoot -ScriptBlock {
         Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
 
@@ -632,7 +633,7 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
-    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -ScriptBlock {
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
     $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
@@ -852,15 +853,19 @@ function Ensure-GodotImportCache {
 
 function Invoke-GodotImportWarmup {
     param([string]$GodotPathOpt)
-    Invoke-WithPalEngineSerialLock -OwnerLabel 'godot-import' -ScriptBlock {
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'godot-import' -RepositoryRoot $script:RepoRoot -ScriptBlock {
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
         foreach ($relProj in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
             $projDir = Join-Path $script:RepoRoot $relProj
             if (-not (Test-Path -LiteralPath (Join-Path $projDir 'project.godot') -PathType Leaf)) { continue }
             Write-Host "==> Godot import warmup: $relProj"
-            & $godot --headless --path $projDir --editor --import
-            if ($LASTEXITCODE -ne 0) {
-                throw "Godot import warmup failed for $relProj (exit $LASTEXITCODE)."
+            $importRcBox = @{ ExitCode = 0 }
+            Invoke-WithPalIsolatedUserEnv -RepositoryRoot $script:RepoRoot -GodotExe $godot -ScriptBlock {
+                & $godot --headless --path $projDir --editor --import
+                $importRcBox.ExitCode = $LASTEXITCODE
+            }
+            if ($importRcBox.ExitCode -ne 0) {
+                throw "Godot import warmup failed for $relProj (exit $($importRcBox.ExitCode))."
             }
         }
     }
@@ -1121,7 +1126,7 @@ try {
                     # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
                     # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
                     # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
-                    Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -ScriptBlock {
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         Ensure-GodotImportCache -GodotPathOpt $godotOpt
                         $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
@@ -1191,7 +1196,7 @@ try {
                     $kind = if ($parsed.Flags.ContainsKey('kind')) { [string]$parsed.Flags['kind'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     if (-not $kind) {
-                        $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -ScriptBlock {
+                        $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                             Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
                         }
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
@@ -1243,7 +1248,7 @@ try {
                         }
                     }
                     if ($godotOpt) { $prepArgs += @('-GodotPath', $godotOpt) }
-                    Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -ScriptBlock {
+                    Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
                         if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
                     }
@@ -1302,7 +1307,7 @@ try {
                         '-PrepareSignature', $info.CacheKey
                     )
                     if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
-                    Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -ScriptBlock {
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
                         if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
                     }
@@ -1322,7 +1327,7 @@ try {
                     $pkgArgs = @('-OutDir', $artifactsDir)
                     if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
                     if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
-                    Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -ScriptBlock {
+                    Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
                         if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
                     }
