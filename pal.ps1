@@ -634,6 +634,8 @@ function Invoke-E2ETarget {
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
+    Invoke-WithPalGpuSlotLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
+    $e2eBody = {
     $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
@@ -838,6 +840,13 @@ function Invoke-E2ETarget {
         $State.Status = 'failed'
         throw $firstFailure
     }
+    } # end $e2eBody
+    if ($UpdateGolden) {
+        Invoke-WithPalGoldenWriteLock -OwnerLabel 'test-e2e-update-golden' -RepositoryRoot $script:RepoRoot -ScriptBlock $e2eBody
+    } else {
+        & $e2eBody
+    }
+    } # end Invoke-WithPalGpuSlotLock
     } # end Invoke-WithPalEngineSerialLock
 }
 

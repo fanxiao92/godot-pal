@@ -25,16 +25,31 @@ function New-PalFileLockState {
 }
 
 $script:PalFileLocks = @{
-    engine     = New-PalFileLockState `
+    engine          = New-PalFileLockState `
         -Name 'Worktree engine serial lock' `
         -HeldPathEnvVar 'PAL_WORKTREE_LOCK_HELD_PATH' `
         -TokenEnvVar 'PAL_WORKTREE_LOCK_TOKEN' `
         -ContentionMessageTemplate 'Worktree engine serial lock is already held ({0}); same-worktree Godot, GdUnit, asset prepare, and packaging operations must run serially.'
-    cacheWrite = New-PalFileLockState `
+    cacheWrite      = New-PalFileLockState `
         -Name 'Global shared cache write lock' `
         -HeldPathEnvVar 'PAL_CACHE_WRITE_LOCK_HELD_PATH' `
         -TokenEnvVar 'PAL_CACHE_WRITE_LOCK_TOKEN' `
         -ContentionMessageTemplate 'Global shared cache write lock is already held ({0}); concurrent writes to shared T3 asset cache or shared external pack output are not allowed.'
+    gpuSlot         = New-PalFileLockState `
+        -Name 'Global GPU concurrency slot lock' `
+        -HeldPathEnvVar 'PAL_GPU_SLOT_LOCK_HELD_PATH' `
+        -TokenEnvVar 'PAL_GPU_SLOT_LOCK_TOKEN' `
+        -ContentionMessageTemplate 'Global GPU concurrency slot lock is already held ({0}).'
+    goldenWrite     = New-PalFileLockState `
+        -Name 'Global golden frame write lock' `
+        -HeldPathEnvVar 'PAL_GOLDEN_WRITE_LOCK_HELD_PATH' `
+        -TokenEnvVar 'PAL_GOLDEN_WRITE_LOCK_TOKEN' `
+        -ContentionMessageTemplate 'Global golden frame write lock is already held ({0}); concurrent --update-golden runs across worktrees are not allowed.'
+    referenceOracle = New-PalFileLockState `
+        -Name 'Global Reference Oracle exclusive mutex' `
+        -HeldPathEnvVar 'PAL_ORACLE_LOCK_HELD_PATH' `
+        -TokenEnvVar 'PAL_ORACLE_LOCK_TOKEN' `
+        -ContentionMessageTemplate 'Global Reference Oracle exclusive mutex is already held ({0}); concurrent Reference Oracle runs are not allowed.'
 }
 $script:RequiredGodotExportTemplateFiles = @(
     'version.txt',
@@ -288,6 +303,139 @@ function Test-PalLockFileIsActivelyHeld {
     }
 }
 
+function Get-PalWorktreeDisplayName {
+    param([string]$RepositoryRoot = '')
+    $resolvedRoot = if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        Get-PalDefaultRepositoryRoot
+    } else {
+        $RepositoryRoot
+    }
+    $trimmed = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($resolvedRoot))
+    $leaf = [IO.Path]::GetFileName($trimmed)
+    if ([string]::IsNullOrWhiteSpace($leaf)) { return 'repo' }
+    return $leaf
+}
+
+function Format-PalLockHolderInfo {
+    param([Parameter(Mandatory)][string]$LockPath)
+    $ownerMetaPath = "$LockPath.owner.json"
+    $holderInfo = 'another active process'
+    if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
+        try {
+            $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+            if ($null -ne $rawMeta) {
+                $holderPid = if ($rawMeta.PSObject.Properties['pid']) { [string]$rawMeta.pid } else { '?' }
+                $holderOwner = if ($rawMeta.PSObject.Properties['owner']) { [string]$rawMeta.owner } else { 'unknown' }
+                $holderSince = if ($rawMeta.PSObject.Properties['acquiredAtUtc']) { [string]$rawMeta.acquiredAtUtc } else { '?' }
+                $parts = [Collections.Generic.List[string]]::new()
+                if ($rawMeta.PSObject.Properties['slot']) {
+                    $parts.Add("slot=$([string]$rawMeta.slot)")
+                }
+                $parts.Add("pid=$holderPid")
+                $parts.Add("owner=$holderOwner")
+                if ($rawMeta.PSObject.Properties['worktree'] -and -not [string]::IsNullOrWhiteSpace([string]$rawMeta.worktree)) {
+                    $parts.Add("worktree=$([string]$rawMeta.worktree)")
+                }
+                if ($rawMeta.PSObject.Properties['worktreeKey']) {
+                    $parts.Add("worktreeKey=$([string]$rawMeta.worktreeKey)")
+                }
+                $parts.Add("since=$holderSince")
+                $holderInfo = ($parts -join ', ')
+            }
+        } catch {
+            # Ignore unreadable sidecar metadata; never probe external process command lines.
+        }
+    }
+    return $holderInfo
+}
+
+function Try-EnterPalInheritedFileLock {
+    param(
+        [Parameter(Mandatory)][hashtable]$LockState,
+        [AllowEmptyString()][string]$ExpectedLockPath = '',
+        [AllowEmptyString()][string]$ExpectedDirectory = ''
+    )
+    $inheritedPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
+    $inheritedToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
+    if ([string]::IsNullOrWhiteSpace($inheritedPath) -or [string]::IsNullOrWhiteSpace($inheritedToken)) {
+        return $false
+    }
+    $inheritedNorm = Get-PalNormalizedPathForComparison -Path $inheritedPath
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedLockPath)) {
+        $expectedNorm = Get-PalNormalizedPathForComparison -Path $ExpectedLockPath
+        if ($inheritedNorm -cne $expectedNorm) {
+            return $false
+        }
+    } elseif (-not [string]::IsNullOrWhiteSpace($ExpectedDirectory)) {
+        $parentDir = Split-Path -Path $inheritedPath -Parent
+        if ([string]::IsNullOrWhiteSpace($parentDir)) { return $false }
+        $parentNorm = Get-PalNormalizedPathForComparison -Path $parentDir
+        $expectedDirNorm = Get-PalNormalizedPathForComparison -Path $ExpectedDirectory
+        if ($parentNorm -cne $expectedDirNorm) {
+            return $false
+        }
+    }
+    $ownerMetaPath = "$inheritedPath.owner.json"
+    if (-not (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf)) {
+        return $false
+    }
+    $tokenMatched = $false
+    try {
+        $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+        if ($null -ne $rawMeta -and $rawMeta.PSObject.Properties['token'] -and ([string]$rawMeta.token -ceq $inheritedToken)) {
+            $tokenMatched = $true
+        }
+    } catch {
+        $tokenMatched = $false
+    }
+    if ($tokenMatched -and (Test-PalLockFileIsActivelyHeld -LockPath $inheritedPath)) {
+        $LockState.Stream = $null
+        $LockState.PathHeld = $inheritedPath
+        $LockState.Depth = 1
+        $LockState.Inherited = $true
+        return $true
+    }
+    return $false
+}
+
+function Complete-PalManagedFileLockAcquire {
+    param(
+        [Parameter(Mandatory)][hashtable]$LockState,
+        [Parameter(Mandatory)][IO.FileStream]$Stream,
+        [Parameter(Mandatory)][string]$LockPath,
+        [Parameter(Mandatory)][string]$OwnerLabel,
+        [hashtable]$ExtraMeta = $null
+    )
+    $token = [guid]::NewGuid().ToString('N')
+    $LockState.Stream = $Stream
+    $LockState.PathHeld = $LockPath
+    $LockState.Depth = 1
+    $LockState.Inherited = $false
+    $LockState.PrevHeldPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
+    $LockState.PrevToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
+    Set-Item -LiteralPath "Env:$($LockState.HeldPathEnvVar)" -Value $LockPath
+    Set-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -Value $token
+
+    $ownerMetaPath = "$LockPath.owner.json"
+    try {
+        $meta = [ordered]@{
+            pid   = $PID
+            owner = $OwnerLabel
+        }
+        if ($null -ne $ExtraMeta) {
+            foreach ($k in $ExtraMeta.Keys) {
+                $meta[$k] = $ExtraMeta[$k]
+            }
+        }
+        $meta['acquiredAtUtc'] = (Get-Date).ToUniversalTime().ToString('o')
+        $meta['token'] = $token
+        $metaJson = ($meta | ConvertTo-Json -Compress) + "`n"
+        [IO.File]::WriteAllText($ownerMetaPath, $metaJson, [Text.UTF8Encoding]::new($false))
+    } catch {
+        # Sidecar metadata is diagnostic-only; keep the OS file lock authoritative.
+    }
+}
+
 function Enter-PalManagedFileLock {
     param(
         [Parameter(Mandatory)][hashtable]$LockState,
@@ -311,31 +459,10 @@ function Enter-PalManagedFileLock {
     if (-not [string]::IsNullOrWhiteSpace($parent)) {
         [void][IO.Directory]::CreateDirectory($parent)
     }
-    $ownerMetaPath = "$LockPath.owner.json"
 
     # Safe parent -> child lock re-entrancy via inherited token verified against active lock sidecar.
-    $inheritedPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
-    $inheritedToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
-    if (-not [string]::IsNullOrWhiteSpace($inheritedPath) -and -not [string]::IsNullOrWhiteSpace($inheritedToken)) {
-        $inheritedNorm = Get-PalNormalizedPathForComparison -Path $inheritedPath
-        if ($inheritedNorm -ceq $normLockPath -and (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf)) {
-            $tokenMatched = $false
-            try {
-                $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                if ($null -ne $rawMeta -and $rawMeta.PSObject.Properties['token'] -and ([string]$rawMeta.token -ceq $inheritedToken)) {
-                    $tokenMatched = $true
-                }
-            } catch {
-                $tokenMatched = $false
-            }
-            if ($tokenMatched -and (Test-PalLockFileIsActivelyHeld -LockPath $LockPath)) {
-                $LockState.Stream = $null
-                $LockState.PathHeld = $LockPath
-                $LockState.Depth = 1
-                $LockState.Inherited = $true
-                return
-            }
-        }
+    if (Try-EnterPalInheritedFileLock -LockState $LockState -ExpectedLockPath $LockPath) {
+        return
     }
 
     try {
@@ -346,57 +473,16 @@ function Enter-PalManagedFileLock {
             [IO.FileShare]::None
         )
     } catch [IO.IOException] {
-        $holderInfo = 'another active process'
-        if (Test-Path -LiteralPath $ownerMetaPath -PathType Leaf) {
-            try {
-                $rawMeta = [IO.File]::ReadAllText($ownerMetaPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-                if ($null -ne $rawMeta) {
-                    $holderPid = if ($rawMeta.PSObject.Properties['pid']) { [string]$rawMeta.pid } else { '?' }
-                    $holderOwner = if ($rawMeta.PSObject.Properties['owner']) { [string]$rawMeta.owner } else { 'unknown' }
-                    $holderSince = if ($rawMeta.PSObject.Properties['acquiredAtUtc']) { [string]$rawMeta.acquiredAtUtc } else { '?' }
-                    $parts = [Collections.Generic.List[string]]::new()
-                    $parts.Add("pid=$holderPid")
-                    $parts.Add("owner=$holderOwner")
-                    if ($rawMeta.PSObject.Properties['worktreeKey']) {
-                        $parts.Add("worktreeKey=$([string]$rawMeta.worktreeKey)")
-                    }
-                    $parts.Add("since=$holderSince")
-                    $holderInfo = ($parts -join ', ')
-                }
-            } catch {
-                # Ignore unreadable sidecar metadata; never probe external process command lines.
-            }
-        }
+        $holderInfo = Format-PalLockHolderInfo -LockPath $LockPath
         throw ($LockState.ContentionMessageTemplate -f $holderInfo)
     }
 
-    $token = [guid]::NewGuid().ToString('N')
-    $LockState.Stream = $stream
-    $LockState.PathHeld = $LockPath
-    $LockState.Depth = 1
-    $LockState.Inherited = $false
-    $LockState.PrevHeldPath = [Environment]::GetEnvironmentVariable($LockState.HeldPathEnvVar)
-    $LockState.PrevToken = [Environment]::GetEnvironmentVariable($LockState.TokenEnvVar)
-    Set-Item -LiteralPath "Env:$($LockState.HeldPathEnvVar)" -Value $LockPath
-    Set-Item -LiteralPath "Env:$($LockState.TokenEnvVar)" -Value $token
-
-    try {
-        $meta = [ordered]@{
-            pid   = $PID
-            owner = $OwnerLabel
-        }
-        if ($null -ne $ExtraMeta) {
-            foreach ($k in $ExtraMeta.Keys) {
-                $meta[$k] = $ExtraMeta[$k]
-            }
-        }
-        $meta['acquiredAtUtc'] = (Get-Date).ToUniversalTime().ToString('o')
-        $meta['token'] = $token
-        $metaJson = ($meta | ConvertTo-Json -Compress) + "`n"
-        [IO.File]::WriteAllText($ownerMetaPath, $metaJson, [Text.UTF8Encoding]::new($false))
-    } catch {
-        # Sidecar metadata is diagnostic-only; keep the OS file lock authoritative.
-    }
+    Complete-PalManagedFileLockAcquire `
+        -LockState $LockState `
+        -Stream $stream `
+        -LockPath $LockPath `
+        -OwnerLabel $OwnerLabel `
+        -ExtraMeta $ExtraMeta
 }
 
 function Exit-PalManagedFileLock {
@@ -503,6 +589,330 @@ function Invoke-WithPalSharedCacheWriteLock {
         return (& $ScriptBlock)
     } finally {
         Exit-PalSharedCacheWriteLock
+    }
+}
+
+function Get-PalGpuConcurrencyLimit {
+    $raw = [Environment]::GetEnvironmentVariable('PAL_GPU_CONCURRENCY_LIMIT')
+    if ([string]::IsNullOrWhiteSpace($raw)) {
+        return 2
+    }
+    $trimmed = $raw.Trim()
+    $parsed = 0
+    if ($trimmed -notmatch '^\d+$' -or -not [int]::TryParse($trimmed, [ref]$parsed) -or $parsed -lt 1) {
+        throw "Invalid PAL_GPU_CONCURRENCY_LIMIT='$raw'; expected a positive integer >= 1."
+    }
+    return $parsed
+}
+
+function Get-PalGpuSlotLockDirectory {
+    if (-not [string]::IsNullOrWhiteSpace($env:PAL_GPU_SLOT_LOCK_DIR)) {
+        return [IO.Path]::GetFullPath($env:PAL_GPU_SLOT_LOCK_DIR)
+    }
+    return [IO.Path]::GetTempPath()
+}
+
+function Get-PalGpuSlotLockPath {
+    param([Parameter(Mandatory)][ValidateRange(0, 1024)][int]$SlotIndex)
+    return Join-Path (Get-PalGpuSlotLockDirectory) "godot-pal-gpu-slot-$SlotIndex.lock"
+}
+
+function Get-PalGpuPoolCoordLockPath {
+    return Join-Path (Get-PalGpuSlotLockDirectory) 'godot-pal-gpu-pool.coord.lock'
+}
+
+function Invoke-WithPalGpuPoolCoordLock {
+    param([Parameter(Mandatory)][scriptblock]$ScriptBlock)
+    $coordPath = Get-PalGpuPoolCoordLockPath
+    $parent = Split-Path -Path $coordPath -Parent
+    if (-not [string]::IsNullOrWhiteSpace($parent)) {
+        [void][IO.Directory]::CreateDirectory($parent)
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    $coordStream = $null
+    while ($null -eq $coordStream) {
+        try {
+            $coordStream = [IO.FileStream]::new(
+                $coordPath,
+                [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite,
+                [IO.FileShare]::None
+            )
+        } catch [IO.IOException] {
+            if ([DateTime]::UtcNow -ge $deadline) {
+                throw "Timed out waiting for GPU/Oracle lock pool coordinator ($coordPath)."
+            }
+            Start-Sleep -Milliseconds 20
+        }
+    }
+    try {
+        return (& $ScriptBlock)
+    } finally {
+        try { $coordStream.Dispose() } catch { }
+    }
+}
+
+function Get-PalActiveGpuSlotHolders {
+    param([int]$MinSlotCount = 0)
+    $lockDir = Get-PalGpuSlotLockDirectory
+    $slotPaths = [Collections.Generic.SortedDictionary[int, string]]::new()
+    for ($i = 0; $i -lt $MinSlotCount; $i++) {
+        $slotPaths[$i] = Get-PalGpuSlotLockPath -SlotIndex $i
+    }
+    if (Test-Path -LiteralPath $lockDir -PathType Container) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $lockDir -File -Filter 'godot-pal-gpu-slot-*.lock' -ErrorAction SilentlyContinue)) {
+            if ($f.Name -match '^godot-pal-gpu-slot-(\d+)\.lock$') {
+                $idx = 0
+                if ([int]::TryParse($Matches[1], [ref]$idx)) {
+                    $slotPaths[$idx] = $f.FullName
+                }
+            }
+        }
+    }
+    $active = [Collections.Generic.List[object]]::new()
+    foreach ($kv in $slotPaths.GetEnumerator()) {
+        $p = $kv.Value
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { continue }
+        if (Test-PalLockFileIsActivelyHeld -LockPath $p) {
+            $active.Add([ordered]@{
+                SlotIndex = $kv.Key
+                LockPath  = $p
+                Info      = Format-PalLockHolderInfo -LockPath $p
+            })
+        }
+    }
+    return @($active)
+}
+
+function Get-PalGoldenWriteLockPath {
+    if (-not [string]::IsNullOrWhiteSpace($env:PAL_GOLDEN_WRITE_LOCK_PATH)) {
+        return [IO.Path]::GetFullPath($env:PAL_GOLDEN_WRITE_LOCK_PATH)
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'godot-pal-golden-write.lock'
+}
+
+function Enter-PalGoldenWriteLock {
+    param(
+        [string]$OwnerLabel = 'pal-golden-write',
+        [string]$RepositoryRoot = ''
+    )
+    $lockPath = Get-PalGoldenWriteLockPath
+    $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
+    $worktreeName = Get-PalWorktreeDisplayName -RepositoryRoot $RepositoryRoot
+    Enter-PalManagedFileLock `
+        -LockState $script:PalFileLocks['goldenWrite'] `
+        -LockPath $lockPath `
+        -OwnerLabel $OwnerLabel `
+        -ExtraMeta ([ordered]@{ worktree = $worktreeName; worktreeKey = $worktreeKey })
+}
+
+function Exit-PalGoldenWriteLock {
+    Exit-PalManagedFileLock -LockState $script:PalFileLocks['goldenWrite']
+}
+
+function Invoke-WithPalGoldenWriteLock {
+    param(
+        [string]$OwnerLabel = 'pal-golden-write',
+        [string]$RepositoryRoot = '',
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock
+    )
+    Enter-PalGoldenWriteLock -OwnerLabel $OwnerLabel -RepositoryRoot $RepositoryRoot
+    try {
+        return (& $ScriptBlock)
+    } finally {
+        Exit-PalGoldenWriteLock
+    }
+}
+
+function Get-PalReferenceOracleLockPath {
+    if (-not [string]::IsNullOrWhiteSpace($env:PAL_ORACLE_LOCK_PATH)) {
+        return [IO.Path]::GetFullPath($env:PAL_ORACLE_LOCK_PATH)
+    }
+    return Join-Path ([IO.Path]::GetTempPath()) 'godot-pal-reference-oracle.lock'
+}
+
+function Enter-PalGpuSlotLock {
+    param(
+        [string]$OwnerLabel = 'test-e2e',
+        [string]$RepositoryRoot = ''
+    )
+    $limit = Get-PalGpuConcurrencyLimit
+    $lockState = $script:PalFileLocks['gpuSlot']
+    $lockDir = Get-PalGpuSlotLockDirectory
+
+    if ($lockState.Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($lockState.PathHeld)) {
+        $heldParent = Split-Path -Path $lockState.PathHeld -Parent
+        if ((Get-PalNormalizedPathForComparison -Path $heldParent) -ceq (Get-PalNormalizedPathForComparison -Path $lockDir)) {
+            $lockState.Depth++
+            return
+        }
+        throw "$($lockState.Name) is already held in this process for '$($lockState.PathHeld)'; nested acquisition in a different lock directory '$lockDir' is not allowed."
+    }
+
+    if (Try-EnterPalInheritedFileLock -LockState $lockState -ExpectedDirectory $lockDir) {
+        return
+    }
+
+    if ($script:PalFileLocks['referenceOracle'].Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($script:PalFileLocks['referenceOracle'].PathHeld)) {
+        $oracleInfo = Format-PalLockHolderInfo -LockPath $script:PalFileLocks['referenceOracle'].PathHeld
+        throw "Cannot acquire GPU concurrency slot: Reference Oracle exclusive mutex is currently held ($oracleInfo); real GPU E2E and Reference Oracle are mutually exclusive."
+    }
+
+    $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
+    $worktreeName = Get-PalWorktreeDisplayName -RepositoryRoot $RepositoryRoot
+
+    Invoke-WithPalGpuPoolCoordLock -ScriptBlock {
+        [void][IO.Directory]::CreateDirectory($lockDir)
+
+        $oracleLockPath = Get-PalReferenceOracleLockPath
+        if ((Test-Path -LiteralPath $oracleLockPath -PathType Leaf) -and (Test-PalLockFileIsActivelyHeld -LockPath $oracleLockPath)) {
+            $oracleInfo = Format-PalLockHolderInfo -LockPath $oracleLockPath
+            throw "Cannot acquire GPU concurrency slot: Reference Oracle exclusive mutex is currently held ($oracleInfo); real GPU E2E and Reference Oracle are mutually exclusive."
+        }
+
+        $activeHolders = @(Get-PalActiveGpuSlotHolders -MinSlotCount $limit)
+        if ($activeHolders.Count -ge $limit) {
+            $holdersText = ($activeHolders | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
+            throw "All GPU concurrency slots are occupied ($($activeHolders.Count)/$limit, PAL_GPU_CONCURRENCY_LIMIT=$limit). Current holders: $holdersText"
+        }
+
+        for ($slotIdx = 0; $slotIdx -lt $limit; $slotIdx++) {
+            $slotPath = Get-PalGpuSlotLockPath -SlotIndex $slotIdx
+            $stream = $null
+            try {
+                $stream = [IO.FileStream]::new(
+                    $slotPath,
+                    [IO.FileMode]::OpenOrCreate,
+                    [IO.FileAccess]::ReadWrite,
+                    [IO.FileShare]::None
+                )
+            } catch [IO.IOException] {
+                $stream = $null
+            }
+            if ($null -ne $stream) {
+                Complete-PalManagedFileLockAcquire `
+                    -LockState $lockState `
+                    -Stream $stream `
+                    -LockPath $slotPath `
+                    -OwnerLabel $OwnerLabel `
+                    -ExtraMeta ([ordered]@{
+                        slot        = $slotIdx
+                        worktree    = $worktreeName
+                        worktreeKey = $worktreeKey
+                    })
+                return
+            }
+        }
+
+        $fallbackHolders = @(Get-PalActiveGpuSlotHolders -MinSlotCount $limit)
+        $fallbackText = if ($fallbackHolders.Count -gt 0) {
+            ($fallbackHolders | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
+        } else {
+            'another active process'
+        }
+        throw "All GPU concurrency slots are occupied ($($fallbackHolders.Count)/$limit, PAL_GPU_CONCURRENCY_LIMIT=$limit). Current holders: $fallbackText"
+    }
+}
+
+function Exit-PalGpuSlotLock {
+    Exit-PalManagedFileLock -LockState $script:PalFileLocks['gpuSlot']
+}
+
+function Invoke-WithPalGpuSlotLock {
+    param(
+        [string]$OwnerLabel = 'test-e2e',
+        [string]$RepositoryRoot = '',
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock
+    )
+    Enter-PalGpuSlotLock -OwnerLabel $OwnerLabel -RepositoryRoot $RepositoryRoot
+    try {
+        return (& $ScriptBlock)
+    } finally {
+        Exit-PalGpuSlotLock
+    }
+}
+
+function Enter-PalReferenceOracleLock {
+    param(
+        [string]$OwnerLabel = 'reference-oracle',
+        [string]$RepositoryRoot = ''
+    )
+    $lockState = $script:PalFileLocks['referenceOracle']
+    $oracleLockPath = Get-PalReferenceOracleLockPath
+    $normOraclePath = Get-PalNormalizedPathForComparison -Path $oracleLockPath
+
+    if ($lockState.Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($lockState.PathHeld)) {
+        $heldNorm = Get-PalNormalizedPathForComparison -Path $lockState.PathHeld
+        if ($heldNorm -ceq $normOraclePath) {
+            $lockState.Depth++
+            return
+        }
+        throw "$($lockState.Name) is already held in this process for '$($lockState.PathHeld)'; nested acquisition for a different lock path '$oracleLockPath' is not allowed."
+    }
+
+    if (Try-EnterPalInheritedFileLock -LockState $lockState -ExpectedLockPath $oracleLockPath) {
+        return
+    }
+
+    if ($script:PalFileLocks['gpuSlot'].Depth -gt 0 -and -not [string]::IsNullOrWhiteSpace($script:PalFileLocks['gpuSlot'].PathHeld)) {
+        $gpuInfo = Format-PalLockHolderInfo -LockPath $script:PalFileLocks['gpuSlot'].PathHeld
+        throw "Cannot acquire Reference Oracle exclusive mutex: real GPU E2E slot is currently active ($gpuInfo); Reference Oracle and real GPU E2E are mutually exclusive."
+    }
+
+    $worktreeKey = Get-PalWorktreeLockKey -RepositoryRoot $RepositoryRoot
+    $worktreeName = Get-PalWorktreeDisplayName -RepositoryRoot $RepositoryRoot
+
+    Invoke-WithPalGpuPoolCoordLock -ScriptBlock {
+        $parent = Split-Path -Path $oracleLockPath -Parent
+        if (-not [string]::IsNullOrWhiteSpace($parent)) {
+            [void][IO.Directory]::CreateDirectory($parent)
+        }
+        try {
+            $oracleStream = [IO.FileStream]::new(
+                $oracleLockPath,
+                [IO.FileMode]::OpenOrCreate,
+                [IO.FileAccess]::ReadWrite,
+                [IO.FileShare]::None
+            )
+        } catch [IO.IOException] {
+            $holderInfo = Format-PalLockHolderInfo -LockPath $oracleLockPath
+            throw ($lockState.ContentionMessageTemplate -f $holderInfo)
+        }
+
+        $activeGpu = @(Get-PalActiveGpuSlotHolders)
+        if ($activeGpu.Count -gt 0) {
+            try { $oracleStream.Dispose() } catch { }
+            $holdersText = ($activeGpu | ForEach-Object { "[slot $($_.SlotIndex): $($_.Info)]" }) -join '; '
+            throw "Cannot acquire Reference Oracle exclusive mutex: $($activeGpu.Count) real GPU E2E slot(s) currently active. Current holders: $holdersText. Reference Oracle and real GPU E2E are mutually exclusive."
+        }
+
+        Complete-PalManagedFileLockAcquire `
+            -LockState $lockState `
+            -Stream $oracleStream `
+            -LockPath $oracleLockPath `
+            -OwnerLabel $OwnerLabel `
+            -ExtraMeta ([ordered]@{
+                worktree    = $worktreeName
+                worktreeKey = $worktreeKey
+            })
+    }
+}
+
+function Exit-PalReferenceOracleLock {
+    Exit-PalManagedFileLock -LockState $script:PalFileLocks['referenceOracle']
+}
+
+function Invoke-WithPalReferenceOracleLock {
+    param(
+        [string]$OwnerLabel = 'reference-oracle',
+        [string]$RepositoryRoot = '',
+        [Parameter(Mandatory)][scriptblock]$ScriptBlock
+    )
+    Enter-PalReferenceOracleLock -OwnerLabel $OwnerLabel -RepositoryRoot $RepositoryRoot
+    try {
+        return (& $ScriptBlock)
+    } finally {
+        Exit-PalReferenceOracleLock
     }
 }
 
@@ -756,6 +1166,20 @@ Export-ModuleMember -Function @(
     'Enter-PalSharedCacheWriteLock',
     'Exit-PalSharedCacheWriteLock',
     'Invoke-WithPalSharedCacheWriteLock',
+    'Get-PalGpuConcurrencyLimit',
+    'Get-PalGpuSlotLockDirectory',
+    'Get-PalGpuSlotLockPath',
+    'Enter-PalGpuSlotLock',
+    'Exit-PalGpuSlotLock',
+    'Invoke-WithPalGpuSlotLock',
+    'Get-PalGoldenWriteLockPath',
+    'Enter-PalGoldenWriteLock',
+    'Exit-PalGoldenWriteLock',
+    'Invoke-WithPalGoldenWriteLock',
+    'Get-PalReferenceOracleLockPath',
+    'Enter-PalReferenceOracleLock',
+    'Exit-PalReferenceOracleLock',
+    'Invoke-WithPalReferenceOracleLock',
     'Set-PalDirectoryLink',
     'Get-PalIsolatedUserEnv',
     'Set-ProcessStartInfoEnvironment',

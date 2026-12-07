@@ -1218,6 +1218,364 @@ Write-Output ($out | ConvertTo-Json -Compress)
     Assert-True ($palText37 -match 'Invoke-WithPalIsolatedUserEnv') 'pal.ps1 must wrap Godot/test child launches in Invoke-WithPalIsolatedUserEnv'
     Pass 'Unified script process guard, user:// isolation wiring, and process privacy / no auto-kill guardrails'
 
+    # Case 38: Global GPU concurrency slot lock pool (default=2, env override, invalid fail-closed, holder diagnostics, headless bypass, clean release)
+    $prevGpuLimit38 = $env:PAL_GPU_CONCURRENCY_LIMIT
+    $prevGpuDir38 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevGpuHeld38 = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+    $prevGpuToken38 = $env:PAL_GPU_SLOT_LOCK_TOKEN
+    $prevOracleLock38 = $env:PAL_ORACLE_LOCK_PATH
+    $prevEngLock38 = $env:PAL_ENGINE_LOCK_PATH
+    $gpuLockDir38 = Join-Path $workDir 'gpu-slots-38'
+    $oracleLock38 = Join-Path $workDir 'oracle-38.lock'
+    $wt38A = Join-Path $workDir 'wt-38-a'
+    $wt38B = Join-Path $workDir 'wt-38-b'
+    $wt38C = Join-Path $workDir 'wt-38-c'
+    foreach ($d in @($gpuLockDir38, $wt38A, $wt38B, $wt38C)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc38 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuLockDir38
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock38
+
+        # Default limit = 2
+        Assert-Equal 2 (Get-PalGpuConcurrencyLimit) 'default PAL_GPU_CONCURRENCY_LIMIT must be 2'
+
+        # Invalid env var values fail-closed
+        foreach ($badLim in @('0', '-1', 'abc', '1.5')) {
+            $env:PAL_GPU_CONCURRENCY_LIMIT = $badLim
+            $badLimErr = ''
+            try { [void](Get-PalGpuConcurrencyLimit) } catch { $badLimErr = $_.Exception.Message }
+            Assert-True ($badLimErr -match 'PAL_GPU_CONCURRENCY_LIMIT') "invalid PAL_GPU_CONCURRENCY_LIMIT='$badLim' must fail-closed; got: $badLimErr"
+        }
+        Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+
+        # Background holder helper script: acquires GPU slot, writes ready file, waits for stop file
+        $gpuHolderScript = Join-Path $workDir 'hold-gpu-slot.ps1'
+        [IO.File]::WriteAllText($gpuHolderScript, @"
+param([string]`$Root, [string]`$Owner, [string]`$ReadyFile, [string]`$StopFile)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBlock {
+    [IO.File]::WriteAllText(`$ReadyFile, 'ready', [Text.UTF8Encoding]::new(`$false))
+    while (-not (Test-Path -LiteralPath `$StopFile -PathType Leaf)) {
+        Start-Sleep -Milliseconds 30
+    }
+}
+"@, $utf8)
+
+        $gpuTryScript = Join-Path $workDir 'try-gpu-slot.ps1'
+        [IO.File]::WriteAllText($gpuTryScript, @"
+param([string]`$Root, [string]`$Owner)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBlock {
+    Write-Output 'gpu-slot-acquired'
+}
+"@, $utf8)
+
+        $readyB = Join-Path $workDir 'gpu-b.ready'
+        $stopB = Join-Path $workDir 'gpu-b.stop'
+        $procB = $null
+        try {
+            # Holder 1 (current process, wt38A) acquires slot 0
+            Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-holder-a' -RepositoryRoot $wt38A -ScriptBlock {
+                # Holder 2 (separate OS process, wt38B) acquires slot 1 concurrently!
+                $procB = Start-Process -FilePath $hostPath -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $gpuHolderScript, '-Root', $wt38B, '-Owner', 'gpu-holder-b', '-ReadyFile', $readyB, '-StopFile', $stopB) -PassThru -NoNewWindow
+                $waitUntil = [DateTime]::UtcNow.AddSeconds(15)
+                while (-not (Test-Path -LiteralPath $readyB -PathType Leaf) -and [DateTime]::UtcNow -lt $waitUntil) {
+                    if ($procB.HasExited) { throw "gpu-holder-b exited early with code $($procB.ExitCode)" }
+                    Start-Sleep -Milliseconds 30
+                }
+                Assert-True (Test-Path -LiteralPath $readyB -PathType Leaf) 'second independent worktree must acquire GPU slot 1 concurrently under default limit=2'
+
+                # 3rd concurrent GPU request (wt38C) MUST fail closed immediately with holder diagnostics for both slots
+                $thirdRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-contender-c')
+                Assert-True ($thirdRes.ExitCode -ne 0) '3rd concurrent GPU request must fail-closed under default limit=2'
+                Assert-True ($thirdRes.StdErr -match 'All GPU concurrency slots are occupied \(2/2' -and $thirdRes.StdErr -match 'gpu-holder-a' -and $thirdRes.StdErr -match 'gpu-holder-b' -and $thirdRes.StdErr -match 'wt-38-a' -and $thirdRes.StdErr -match 'wt-38-b' -and $thirdRes.StdErr -match 'pid=' -and $thirdRes.StdErr -match 'since=') "3rd GPU request error must list both holders with pid/owner/worktree/since; got: $($thirdRes.StdErr)"
+
+                # Real pal.ps1 test e2e --gpu from an independent process (without inherited token) fails closed on GPU slot contention BEFORE scope validation
+                $e2eFullOut = Join-Path $workDir 'e2e-gpu-full-out'
+                $prevGpuHeldTmp = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+                $prevGpuTokTmp = $env:PAL_GPU_SLOT_LOCK_TOKEN
+                try {
+                    Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                    Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+                    $e2eFullRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt38C, '--out', $e2eFullOut)
+                    Assert-Equal 1 $e2eFullRes.ExitCode 'pal.ps1 test e2e --gpu must fail-closed when all GPU slots are full'
+                    Assert-True ($e2eFullRes.StdErr -match 'All GPU concurrency slots are occupied') "pal.ps1 test e2e --gpu must report GPU slot contention; got: $($e2eFullRes.StdErr)"
+                } finally {
+                    if ($null -ne $prevGpuHeldTmp) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeldTmp }
+                    if ($null -ne $prevGpuTokTmp) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuTokTmp }
+                }
+
+                # Headless / worktree engine lock / read-only commands MUST succeed even while all GPU slots are full
+                $headlessEngineScript = Join-Path $workDir 'try-headless-engine.ps1'
+                [IO.File]::WriteAllText($headlessEngineScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalEngineSerialLock -OwnerLabel 'headless-game-test' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'headless-ok' }
+"@, $utf8)
+                $hlRes = Invoke-PowerShellScript -ScriptPath $headlessEngineScript -Arguments @('-Root', $wt38C)
+                Assert-Equal 0 $hlRes.ExitCode "headless worktree engine lock must succeed when GPU slots are full; stderr=$($hlRes.StdErr)"
+                Assert-True ($hlRes.StdOut -match 'headless-ok') 'headless worktree body must execute when GPU slots are full'
+
+                $statusWhileFullOut = Join-Path $workDir 'status-while-gpu-full'
+                $statusWhileFullRes = Invoke-Pal @('assets', 'status', '--out', $statusWhileFullOut)
+                Assert-Equal 0 $statusWhileFullRes.ExitCode "assets status must succeed when GPU slots are full; stderr=$($statusWhileFullRes.StdErr)"
+
+                # Release holder B and verify slot 1 becomes available
+                [IO.File]::WriteAllText($stopB, 'stop', $utf8)
+                Assert-True ($procB.WaitForExit(10000)) 'gpu-holder-b must exit cleanly after stop signal'
+                Assert-Equal 0 $procB.ExitCode 'gpu-holder-b must exit 0'
+
+                # With PAL_GPU_CONCURRENCY_LIMIT=1 and holder A still active, 2nd request must fail closed
+                $env:PAL_GPU_CONCURRENCY_LIMIT = '1'
+                $lim1Res = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-lim1')
+                Assert-True ($lim1Res.ExitCode -ne 0) '2nd GPU request must fail-closed when PAL_GPU_CONCURRENCY_LIMIT=1'
+                Assert-True ($lim1Res.StdErr -match '1/1, PAL_GPU_CONCURRENCY_LIMIT=1' -and $lim1Res.StdErr -match 'gpu-holder-a') "limit=1 contention must report 1/1 and holder A; got: $($lim1Res.StdErr)"
+                Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+
+                # Under default limit=2, now that holder B released, wt38C succeeds cleanly
+                $afterBRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-after-b')
+                Assert-Equal 0 $afterBRes.ExitCode "GPU slot must be reusable immediately after holder B exits; stderr=$($afterBRes.StdErr)"
+            }
+        } finally {
+            if ($null -ne $procB) {
+                if (-not $procB.HasExited) {
+                    [IO.File]::WriteAllText($stopB, 'stop', $utf8)
+                    if (-not $procB.WaitForExit(5000)) { try { $procB.Kill($true) } catch {} }
+                }
+                $procB.Dispose()
+            }
+        }
+
+        # Error path releases GPU slot cleanly via try/finally
+        $errThrew38 = $false
+        try {
+            Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-fail-test' -RepositoryRoot $wt38A -ScriptBlock { throw 'boom-gpu' }
+        } catch {
+            $errThrew38 = ($_.Exception.Message -eq 'boom-gpu')
+        }
+        Assert-True $errThrew38 'error inside Invoke-WithPalGpuSlotLock must propagate'
+        $afterErrRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-after-err')
+        Assert-Equal 0 $afterErrRes.ExitCode "GPU slot must be released on exception; stderr=$($afterErrRes.StdErr)"
+        Assert-True (-not (Test-Path -LiteralPath ((Get-PalGpuSlotLockPath -SlotIndex 0) + '.owner.json'))) 'GPU slot 0 sidecar must be cleaned on release'
+    } finally {
+        if ($null -eq $prevGpuLimit38) { Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue } else { $env:PAL_GPU_CONCURRENCY_LIMIT = $prevGpuLimit38 }
+        if ($null -eq $prevGpuDir38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir38 }
+        if ($null -eq $prevGpuHeld38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeld38 }
+        if ($null -eq $prevGpuToken38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuToken38 }
+        if ($null -eq $prevOracleLock38) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock38 }
+        if ($null -eq $prevEngLock38) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ENGINE_LOCK_PATH = $prevEngLock38 }
+    }
+    Pass 'Global GPU concurrency slot pool (default=2, env override, invalid fail-closed, holder diagnostics, headless bypass, clean release)'
+
+    # Case 39: Global golden frame write lock (exclusive on --update-golden; read-only golden compare runs concurrently)
+    $prevGoldenPath39 = $env:PAL_GOLDEN_WRITE_LOCK_PATH
+    $prevGoldenHeld39 = $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH
+    $prevGoldenToken39 = $env:PAL_GOLDEN_WRITE_LOCK_TOKEN
+    $prevGpuDir39 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevOracleLock39 = $env:PAL_ORACLE_LOCK_PATH
+    $goldenLock39 = Join-Path $workDir 'golden-write-39.lock'
+    $gpuDir39 = Join-Path $workDir 'gpu-slots-39'
+    $oracleLock39 = Join-Path $workDir 'oracle-39.lock'
+    $wt39A = Join-Path $workDir 'wt-39-a'
+    $wt39B = Join-Path $workDir 'wt-39-b'
+    foreach ($d in @($gpuDir39, $wt39A, $wt39B)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc39 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Assert-True ((Get-PalGoldenWriteLockPath) -match 'godot-pal-golden-write\.lock$') 'default golden write lock path must end with godot-pal-golden-write.lock'
+
+        $env:PAL_GOLDEN_WRITE_LOCK_PATH = $goldenLock39
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuDir39
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock39
+
+        $goldenContendScript = Join-Path $workDir 'try-golden-lock.ps1'
+        [IO.File]::WriteAllText($goldenContendScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc39' -Force
+Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'golden-ok' }
+"@, $utf8)
+
+        Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-holder-a' -RepositoryRoot $wt39A -ScriptBlock {
+            # 2nd concurrent golden writer fails closed immediately with holder diagnostics
+            $gContend = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
+            Assert-True ($gContend.ExitCode -ne 0) '2nd concurrent golden frame writer must fail-closed'
+            Assert-True ($gContend.StdErr -match 'Global golden frame write lock is already held' -and $gContend.StdErr -match 'golden-holder-a' -and $gContend.StdErr -match 'wt-39-a') "golden write contention must report holder; got: $($gContend.StdErr)"
+
+            # pal.ps1 test e2e --gpu --update-golden from another worktree fails closed on golden write lock
+            $updOut = Join-Path $workDir 'e2e-upd-golden-contend'
+            $prevHeldTmp = $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH
+            $prevTokTmp = $env:PAL_GOLDEN_WRITE_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $updRes = Invoke-Pal @('test', 'e2e', '--gpu', '--update-golden', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $updOut)
+                Assert-Equal 1 $updRes.ExitCode 'concurrent pal.ps1 test e2e --gpu --update-golden must fail-closed'
+                Assert-True ($updRes.StdErr -match 'Global golden frame write lock is already held') "concurrent --update-golden must report golden write lock contention; got: $($updRes.StdErr)"
+
+                # Regular read-only pal.ps1 test e2e --gpu (WITHOUT --update-golden) does NOT acquire golden write lock -> reaches scope check!
+                $roOut = Join-Path $workDir 'e2e-readonly-golden'
+                $roRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $roOut)
+                Assert-Equal 1 $roRes.ExitCode 'read-only test e2e --gpu --scope bogus exits 1 on bogus scope'
+                Assert-True ($roRes.StdErr -match 'Unsupported T3 assets scope' -and $roRes.StdErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
+            } finally {
+                if ($null -ne $prevHeldTmp) { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevHeldTmp }
+                if ($null -ne $prevTokTmp) { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevTokTmp }
+            }
+        }
+
+        # After release, golden write lock is cleanly acquirable and sidecar removed
+        Assert-True (-not (Test-Path -LiteralPath "$goldenLock39.owner.json")) 'golden write lock sidecar must be cleaned on release'
+        $gAfter = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
+        Assert-Equal 0 $gAfter.ExitCode "golden write lock must be acquirable after release; stderr=$($gAfter.StdErr)"
+    } finally {
+        if ($null -eq $prevGoldenPath39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_PATH = $prevGoldenPath39 }
+        if ($null -eq $prevGoldenHeld39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevGoldenHeld39 }
+        if ($null -eq $prevGoldenToken39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevGoldenToken39 }
+        if ($null -eq $prevGpuDir39) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir39 }
+        if ($null -eq $prevOracleLock39) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock39 }
+    }
+    Pass 'Global golden frame write lock (--update-golden exclusive; read-only golden compare concurrent)'
+
+    # Case 40: Reference Oracle exclusive mutex <-> real GPU E2E bidirectional mutual exclusion & static wiring guardrails
+    $prevOracleLock40 = $env:PAL_ORACLE_LOCK_PATH
+    $prevOracleHeld40 = $env:PAL_ORACLE_LOCK_HELD_PATH
+    $prevOracleToken40 = $env:PAL_ORACLE_LOCK_TOKEN
+    $prevOracleDir40 = $env:PAL_REFERENCE_RUNNER_DIR
+    $prevGpuDir40 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevGpuHeld40 = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+    $prevGpuToken40 = $env:PAL_GPU_SLOT_LOCK_TOKEN
+    $prevEngLock40 = $env:PAL_ENGINE_LOCK_PATH
+    $oracleLock40 = Join-Path $workDir 'oracle-40.lock'
+    $gpuDir40 = Join-Path $workDir 'gpu-slots-40'
+    $fakeOracleDir40 = Join-Path $workDir 'fake-oracle-40'
+    $wt40A = Join-Path $workDir 'wt-40-a'
+    $wt40B = Join-Path $workDir 'wt-40-b'
+    foreach ($d in @($gpuDir40, $fakeOracleDir40, $wt40A, $wt40B)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc40 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue
+        Assert-True ((Get-PalReferenceOracleLockPath) -match 'godot-pal-reference-oracle\.lock$') 'default Reference Oracle lock path must end with godot-pal-reference-oracle.lock'
+
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock40
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuDir40
+        $env:PAL_REFERENCE_RUNNER_DIR = $fakeOracleDir40
+
+        $tryGpu40 = Join-Path $workDir 'try-gpu-40.ps1'
+        [IO.File]::WriteAllText($tryGpu40, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc40' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-vs-oracle' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'gpu-ok' }
+"@, $utf8)
+
+        $tryOracle40 = Join-Path $workDir 'try-oracle-40.ps1'
+        [IO.File]::WriteAllText($tryOracle40, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc40' -Force
+Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'oracle-ok' }
+"@, $utf8)
+
+        # Direction 1: Oracle held -> blocks real GPU E2E AND 2nd Reference Oracle
+        Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-holder-a' -RepositoryRoot $wt40A -ScriptBlock {
+            $gpuBlocked = Invoke-PowerShellScript -ScriptPath $tryGpu40 -Arguments @('-Root', $wt40B)
+            Assert-True ($gpuBlocked.ExitCode -ne 0) 'real GPU slot acquisition must fail-closed while Reference Oracle holds exclusive mutex'
+            Assert-True ($gpuBlocked.StdErr -match 'Reference Oracle exclusive mutex is currently held' -and $gpuBlocked.StdErr -match 'oracle-holder-a' -and $gpuBlocked.StdErr -match 'wt-40-a') "GPU blocked by Oracle must report Oracle holder; got: $($gpuBlocked.StdErr)"
+
+            $prevOH = $env:PAL_ORACLE_LOCK_HELD_PATH
+            $prevOT = $env:PAL_ORACLE_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $e2eBlockedOut = Join-Path $workDir 'e2e-blocked-by-oracle'
+                $e2eBlocked = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt40B, '--out', $e2eBlockedOut)
+                Assert-Equal 1 $e2eBlocked.ExitCode 'pal.ps1 test e2e --gpu must fail-closed while Reference Oracle holds exclusive mutex'
+                Assert-True ($e2eBlocked.StdErr -match 'Reference Oracle exclusive mutex') "pal.ps1 test e2e --gpu blocked by Oracle must name Reference Oracle; got: $($e2eBlocked.StdErr)"
+
+                $oracle2Res = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+                Assert-True ($oracle2Res.ExitCode -ne 0) '2nd concurrent Compare-ReferenceOracle must fail-closed'
+                Assert-True ($oracle2Res.StdErr -match 'Global Reference Oracle exclusive mutex is already held') "2nd Compare-ReferenceOracle must report mutex contention; got: $($oracle2Res.StdErr)"
+            } finally {
+                if ($null -ne $prevOH) { $env:PAL_ORACLE_LOCK_HELD_PATH = $prevOH }
+                if ($null -ne $prevOT) { $env:PAL_ORACLE_LOCK_TOKEN = $prevOT }
+            }
+        }
+        Assert-True (-not (Test-Path -LiteralPath "$oracleLock40.owner.json")) 'Reference Oracle sidecar must be cleaned on release'
+
+        # Direction 2: Real GPU E2E slot held -> blocks Reference Oracle (both helper and Compare-ReferenceOracle.ps1)
+        Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-holder-40' -RepositoryRoot $wt40A -ScriptBlock {
+            $oracleBlocked = Invoke-PowerShellScript -ScriptPath $tryOracle40 -Arguments @('-Root', $wt40B)
+            Assert-True ($oracleBlocked.ExitCode -ne 0) 'Reference Oracle acquisition must fail-closed while a real GPU E2E slot is held'
+            Assert-True ($oracleBlocked.StdErr -match 'real GPU E2E slot\(s\) currently active' -and $oracleBlocked.StdErr -match 'gpu-holder-40' -and $oracleBlocked.StdErr -match 'wt-40-a') "Oracle blocked by GPU must report active GPU slot holder; got: $($oracleBlocked.StdErr)"
+
+            $prevGH = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+            $prevGT = $env:PAL_GPU_SLOT_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $scriptOracleBlocked = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+                Assert-True ($scriptOracleBlocked.ExitCode -ne 0) 'Compare-ReferenceOracle.ps1 must fail-closed while a real GPU E2E slot is held'
+                Assert-True ($scriptOracleBlocked.StdErr -match 'real GPU E2E slot\(s\) currently active') "Compare-ReferenceOracle.ps1 must report active GPU slot; got: $($scriptOracleBlocked.StdErr)"
+            } finally {
+                if ($null -ne $prevGH) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGH }
+                if ($null -ne $prevGT) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGT }
+            }
+
+            # Failed Oracle acquisition must NOT leak the Oracle lock (2nd GPU slot still succeeds under limit=2!)
+            $secondGpuOk = Invoke-PowerShellScript -ScriptPath $tryGpu40 -Arguments @('-Root', $wt40B)
+            Assert-Equal 0 $secondGpuOk.ExitCode "failed Oracle acquisition must not leak Oracle lock and block 2nd GPU slot; stderr=$($secondGpuOk.StdErr)"
+        }
+
+        # After GPU slot release, Compare-ReferenceOracle.ps1 succeeds cleanly
+        $oracleAfterGpu = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+        Assert-Equal 0 $oracleAfterGpu.ExitCode "Compare-ReferenceOracle.ps1 must succeed after GPU slot release; stderr=$($oracleAfterGpu.StdErr)"
+        Assert-True ($oracleAfterGpu.StdOut -match 'outsideRepo=true') 'Compare-ReferenceOracle.ps1 must complete status check after GPU release'
+
+        # Static wiring guardrails: GPU slot & golden write lock wired ONLY in Invoke-E2ETarget; Oracle mutex in Compare-ReferenceOracle.ps1
+        $palText40 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+        $gpuLockCalls = @([regex]::Matches($palText40, '(?m)^[^#\r\n]*Invoke-WithPalGpuSlotLock'))
+        $goldenLockCalls = @([regex]::Matches($palText40, '(?m)^[^#\r\n]*Invoke-WithPalGoldenWriteLock'))
+        Assert-Equal 1 $gpuLockCalls.Count 'pal.ps1 must call Invoke-WithPalGpuSlotLock in exactly 1 place (Invoke-E2ETarget)'
+        Assert-Equal 1 $goldenLockCalls.Count 'pal.ps1 must call Invoke-WithPalGoldenWriteLock in exactly 1 place (Invoke-E2ETarget)'
+        Assert-True (([IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'), $utf8)) -notmatch 'GpuSlotLock|GoldenWriteLock') 'Inspect-PalWorld.ps1 must not acquire GPU slot or golden write lock'
+        Assert-True (([IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'), $utf8)) -match 'Invoke-WithPalReferenceOracleLock[^\r\n]*-RepositoryRoot') 'Compare-ReferenceOracle.ps1 must acquire Invoke-WithPalReferenceOracleLock with -RepositoryRoot'
+    } finally {
+        if ($null -eq $prevOracleLock40) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock40 }
+        if ($null -eq $prevOracleHeld40) { Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_HELD_PATH = $prevOracleHeld40 }
+        if ($null -eq $prevOracleToken40) { Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_TOKEN = $prevOracleToken40 }
+        if ($null -eq $prevOracleDir40) { Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue } else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir40 }
+        if ($null -eq $prevGpuDir40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir40 }
+        if ($null -eq $prevGpuHeld40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeld40 }
+        if ($null -eq $prevGpuToken40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuToken40 }
+        if ($null -eq $prevEngLock40) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ENGINE_LOCK_PATH = $prevEngLock40 }
+    }
+    Pass 'Reference Oracle exclusive mutex <-> real GPU E2E bidirectional mutual exclusion and static wiring guardrails'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {
