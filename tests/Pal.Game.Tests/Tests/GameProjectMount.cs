@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using Godot;
+using Pal.Core;
 
 namespace Pal.Game.Tests;
 
@@ -16,16 +17,29 @@ internal static class GameProjectMount
         @"res://(\.godot/imported/[^""'\r\n]+)",
         RegexOptions.Compiled);
 
-    private static bool mountedWithRealAssets;
+    private static bool mountedLooseRealAssets;
+    private static string? mountedExternalPackDir;
+    private static bool lastMountUsedLooseRealAssetZip;
     private static int stagedSamplesRefCount;
     private static bool stagedSamplesOwned;
     private static readonly List<Resource> pinnedSampleResources = [];
     private static bool samplesPinned;
 
+    internal static string? MountedExternalPackDir => mountedExternalPackDir;
+    internal static bool LastMountUsedLooseRealAssetZip => lastMountUsedLooseRealAssetZip;
+
     internal static string TestProjectRoot => ProjectSettings.GlobalizePath("res://").TrimEnd('/', '\\');
 
     internal static string GameProjectRoot =>
         Path.GetFullPath(Path.Combine(TestProjectRoot, "..", "..", "src", "Pal.Game"));
+
+    internal static string RepositoryRoot =>
+        Path.GetFullPath(Path.Combine(TestProjectRoot, "..", ".."));
+
+    internal static string WorktreeLocalPackDir =>
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(
+            RepositoryRoot,
+            ExternalAssetPackPolicy.WorktreeLocalRelativeDir.Replace('/', Path.DirectorySeparatorChar))));
 
     internal static string GameSamplePath(string relative) =>
         Path.Combine(GameProjectRoot, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -36,13 +50,65 @@ internal static class GameProjectMount
         else File.Delete(link);
     }
 
-    internal static void EnsureMounted(bool includeRealAssets = false)
+    internal static void EnsureMounted(bool includeRealAssets = false, string? externalAssetsPackDir = null)
     {
+        lastMountUsedLooseRealAssetZip = false;
+        bool wantRealAssets = includeRealAssets || externalAssetsPackDir is not null;
+        ExternalAssetPackLocation? externalLocation = wantRealAssets
+            ? ResolveExternalPackLocation(externalAssetsPackDir)
+            : null;
+
         bool baseProjectAlreadyMounted = ResourceLoader.Exists("res://Scenes/Main.tscn");
-        if (baseProjectAlreadyMounted && (!includeRealAssets || mountedWithRealAssets))
+        if (externalLocation is not null)
+        {
+            if (!baseProjectAlreadyMounted)
+                MountGameProjectZip(includeLooseRealAssets: false, baseProjectAlreadyMounted: false);
+
+            string normalizedPackDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(externalLocation.LocationPath));
+            StringComparison pathCmp = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (mountedExternalPackDir is null || !string.Equals(mountedExternalPackDir, normalizedPackDir, pathCmp))
+            {
+                ExternalAssetPackMounter.MountLocation(externalLocation);
+                mountedExternalPackDir = normalizedPackDir;
+            }
+            return;
+        }
+
+        if (baseProjectAlreadyMounted && (!includeRealAssets || mountedLooseRealAssets))
         {
             return;
         }
+
+        MountGameProjectZip(includeLooseRealAssets: includeRealAssets, baseProjectAlreadyMounted: baseProjectAlreadyMounted);
+        if (includeRealAssets)
+        {
+            lastMountUsedLooseRealAssetZip = true;
+            mountedLooseRealAssets = true;
+        }
+    }
+
+    internal static ExternalAssetPackLocation? ResolveExternalPackLocation(
+        string? explicitAssetsPackDir = null,
+        string? envAssetsPackDir = null,
+        string? worktreeLocalPackDir = null)
+    {
+        string? effectiveEnv = envAssetsPackDir ?? System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
+        string localDir = worktreeLocalPackDir ?? WorktreeLocalPackDir;
+        bool hasCompleteLocalBasePacks = Directory.Exists(localDir)
+            && File.Exists(Path.Combine(localDir, ExternalAssetPackPolicy.AssetsPackFileName))
+            && File.Exists(Path.Combine(localDir, ExternalAssetPackPolicy.AudioPackFileName));
+
+        return ExternalAssetPackPolicy.ResolveTestRunnerLocation(
+            explicitAssetsPackDir,
+            effectiveEnv,
+            localDir,
+            hasCompleteLocalBasePacks);
+    }
+
+    private static void MountGameProjectZip(bool includeLooseRealAssets, bool baseProjectAlreadyMounted)
+    {
         string gameRoot = GameProjectRoot;
         if (!File.Exists(Path.Combine(gameRoot, "project.godot")))
             throw new DirectoryNotFoundException("Production Pal.Game project not found at: " + gameRoot);
@@ -55,7 +121,7 @@ internal static class GameProjectMount
             {
                 var filesToPack = baseProjectAlreadyMounted
                     ? EnumerateRealAssetFiles(gameRoot)
-                    : EnumeratePackFiles(gameRoot, includeRealAssets);
+                    : EnumeratePackFiles(gameRoot, includeLooseRealAssets);
                 foreach ((string file, string relative) in filesToPack)
                 {
                     archive.CreateEntryFromFile(file, relative, CompressionLevel.NoCompression);
@@ -90,7 +156,6 @@ internal static class GameProjectMount
         {
             Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(Main).Assembly);
         }
-        if (includeRealAssets) mountedWithRealAssets = true;
         AppDomain.CurrentDomain.ProcessExit += (_, _) =>
         {
             if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))

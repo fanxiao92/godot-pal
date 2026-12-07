@@ -20,7 +20,7 @@ Import-Module (Join-Path $script:RepoRoot 'scripts/pal/ArchAndAssets.psm1') -For
 function Import-PalLocalEnv {
     param([Parameter(Mandatory)][string]$Root)
     if ($env:PAL_NO_ENV_LOCAL -eq '1') { return }
-    $allowed = @('PAL_RAW_DATA_DIR', 'PAL_REFERENCE_RUNNER_DIR', 'PAL_CACHE_DIR')
+    $allowed = @('PAL_RAW_DATA_DIR', 'PAL_REFERENCE_RUNNER_DIR', 'PAL_CACHE_DIR', 'PAL_ASSETS_PACK_DIR')
     $candidates = [Collections.Generic.List[string]]::new()
     $candidates.Add((Join-Path $Root '.env.local'))
     # Also check main repo root when invoked inside a git worktree
@@ -104,6 +104,7 @@ Common Options:
   --resume-from <frame>  test e2e: load local dev checkpoint for <frame> and resume after that capture
   --gpu                  test e2e: real GPU mode (required for T3 E2E)
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
+  --assets-pck-dir <dir> test e2e: mount external read-only .pck directory directly (overrides PAL_ASSETS_PACK_DIR; fail-closed)
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install / install-templates: target directory
@@ -137,7 +138,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'phase', 'resume-from', 'godot-path',
-        'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
+        'assets-pck-dir', 'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
         'static-resources', 'static-profile', 'battle-resources',
         'from', 'format', 'version', 'repo-root'
     )
@@ -626,6 +627,7 @@ function Invoke-E2ETarget {
         [switch]$NoBuild,
         [string]$GodotPathOpt,
         [string]$ScopeOpt = 'default',
+        [AllowNull()][object]$AssetsPckDirOpt = $null,
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [Parameter(Mandatory)][hashtable]$State
     )
@@ -636,7 +638,21 @@ function Invoke-E2ETarget {
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
     Invoke-WithPalGpuSlotLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
     $e2eBody = {
-    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
+    $packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $script:RepoRoot -ExplicitPackDir $AssetsPckDirOpt -Scope $ScopeOpt
+    $assetSourceLabel = if ($packConfig.Enabled) { "external-pck:$($packConfig.Source)" } else { 'shared-cache' }
+    if ($packConfig.Enabled) {
+        $cacheInfo = $packConfig
+        [void][IO.Directory]::CreateDirectory($cacheInfo.GoldensDir)
+        Write-Host "==> Using external read-only .pck asset packs ($($packConfig.Source); shared cache prepare & T3Real link skipped)"
+    } else {
+        $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
+    }
+
+    $prevAssetsPackDir = $env:PAL_ASSETS_PACK_DIR
+    try {
+        if ($packConfig.Enabled) {
+            $env:PAL_ASSETS_PACK_DIR = $packConfig.PackDir
+        }
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
@@ -670,6 +686,7 @@ function Invoke-E2ETarget {
         $State.E2E = [ordered]@{
             mode         = 'filtered'
             filter       = $Filter
+            assetSource  = $assetSourceLabel
             cacheKey     = $cacheInfo.CacheKey
             scope        = $cacheInfo.Scope
             updateGolden = [bool]$UpdateGolden
@@ -831,6 +848,7 @@ function Invoke-E2ETarget {
     $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
     $State.E2E = [ordered]@{
         mode         = 'yaml'
+        assetSource  = $assetSourceLabel
         cacheKey     = $cacheInfo.CacheKey
         scope        = $cacheInfo.Scope
         updateGolden = [bool]$UpdateGolden
@@ -843,6 +861,10 @@ function Invoke-E2ETarget {
     if ($firstFailure) {
         $State.Status = 'failed'
         throw $firstFailure
+    }
+    } finally {
+        if ($null -eq $prevAssetsPackDir) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevAssetsPackDir }
     }
     } # end $e2eBody
     if ($UpdateGolden) {
@@ -1068,6 +1090,7 @@ try {
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
                     $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
+                    $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { $null }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
                         -ScenarioOpt $scenarioOpt -PhaseOpt $phaseOpt `
@@ -1075,6 +1098,7 @@ try {
                         -ResumeFromOpt $resumeFromOpt `
                         -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
                         -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
+                        -AssetsPckDirOpt $assetsPckDirOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }
                 { $_ -in @('full', 'all') } {

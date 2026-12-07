@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core;
+using Pal.Game.Resources;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -134,6 +135,149 @@ public class ExternalAssetPackMountTests
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
+    [TestCase(Timeout = 25000)]
+    public void GameProjectMount_MountsSyntheticDualBasePcksAndLoadsSceneWithoutLooseAssets()
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        const string sceneUri = "res://__pal_test_synthetic_pck/SyntheticScene.tscn";
+        const string audioMarkerUri = "res://__pal_test_synthetic_pck/SyntheticAudioMarker.tres";
+        string looseSceneOnDisk = Path.Combine(
+            GameProjectMount.GameProjectRoot,
+            "__pal_test_synthetic_pck", "SyntheticScene.tscn");
+        AssertThat(File.Exists(looseSceneOnDisk)).IsFalse();
+
+        staging.WritePackWithExtraFiles(
+            ExternalAssetPackPolicy.AssetsPackFileName,
+            formatVersion: 2,
+            packKind: ExternalAssetPackPolicy.AssetsPackKind,
+            prepareSignature: "sig-synthetic-e2e",
+            extraFiles: new Dictionary<string, string>
+            {
+                [sceneUri] = "[gd_scene format=3]\n\n[node name=\"SyntheticRoot\" type=\"Node2D\"]\n",
+            });
+        staging.WritePackWithExtraFiles(
+            ExternalAssetPackPolicy.AudioPackFileName,
+            formatVersion: 2,
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-synthetic-e2e",
+            extraFiles: new Dictionary<string, string>
+            {
+                [audioMarkerUri] = "[gd_resource type=\"Resource\" format=3]\n\n[resource]\n",
+            });
+
+        GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: staging.DirectoryPath);
+
+        AssertThat(GameProjectMount.LastMountUsedLooseRealAssetZip).IsFalse();
+        AssertThat(GameProjectMount.MountedExternalPackDir)
+            .IsEqual(Path.TrimEndingDirectorySeparator(Path.GetFullPath(staging.DirectoryPath)));
+
+        AssertThat(ResourceLoader.Exists(sceneUri)).IsTrue();
+        var packedScene = ResourceLoader.Load<PackedScene>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(packedScene).IsNotNull();
+        Node instance = packedScene!.Instantiate();
+        try
+        {
+            AssertThat(instance).IsInstanceOf<Node2D>();
+            AssertThat(instance.Name.ToString()).IsEqual("SyntheticRoot");
+        }
+        finally
+        {
+            instance.Free();
+        }
+
+        AssertThat(ResourceLoader.Exists(audioMarkerUri)).IsTrue();
+        var assetsManifest = ResourceLoader.Load<PalAssetPackManifest>(
+            ExternalAssetPackPolicy.GetManifestUri(ExternalAssetPackPolicy.AssetsPackFileName),
+            cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        var audioManifest = ResourceLoader.Load<PalAssetPackManifest>(
+            ExternalAssetPackPolicy.GetManifestUri(ExternalAssetPackPolicy.AudioPackFileName),
+            cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(assetsManifest).IsNotNull();
+        AssertThat(audioManifest).IsNotNull();
+        AssertThat(assetsManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
+        AssertThat(audioManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
+        AssertThat(assetsManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AssetsPackKind);
+        AssertThat(audioManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AudioPackKind);
+
+        // Verify PAL_ASSETS_PACK_DIR env var resolution in GameProjectMount
+        string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
+        try
+        {
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, staging.DirectoryPath);
+            var envLoc = GameProjectMount.ResolveExternalPackLocation(explicitAssetsPackDir: null);
+            AssertThat(envLoc).IsNotNull();
+            AssertThat(envLoc!.Source).IsEqual(ExternalAssetPackSource.EnvironmentVariable);
+            AssertThat(envLoc.LocationPath).IsEqual(staging.DirectoryPath);
+        }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, prevEnv);
+        }
+    }
+
+    [TestCase(Timeout = 25000)]
+    public void GameProjectMount_FailsClosedOnMissingPackOrIncompatibleManifestVersion()
+    {
+        // 1. Missing explicit directory
+        string missingDir = Path.Combine(
+            ProjectSettings.GlobalizePath("res://"),
+            "missing-mount-dir-" + Guid.NewGuid().ToString("N"));
+        InvalidDataException? missingDirErr = null;
+        try
+        {
+            GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: missingDir);
+        }
+        catch (InvalidDataException ex) { missingDirErr = ex; }
+        AssertThat(missingDirErr).IsNotNull();
+        AssertThat(missingDirErr!.Message.Contains("--assets-pck-dir", StringComparison.Ordinal)).IsTrue();
+        AssertThat(missingDirErr.Message.Contains("will not fall back", StringComparison.Ordinal)).IsTrue();
+
+        // 2. Missing required pal-audio.pck
+        using var missingAudio = new SyntheticPackDirectoryFixture();
+        missingAudio.WritePack(
+            ExternalAssetPackPolicy.AssetsPackFileName,
+            formatVersion: 2,
+            packKind: ExternalAssetPackPolicy.AssetsPackKind,
+            prepareSignature: "sig-missing-audio");
+        InvalidDataException? missingAudioErr = null;
+        try
+        {
+            GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: missingAudio.DirectoryPath);
+        }
+        catch (InvalidDataException ex) { missingAudioErr = ex; }
+        AssertThat(missingAudioErr).IsNotNull();
+        AssertThat(missingAudioErr!.Message.Contains("pal-audio.pck", StringComparison.Ordinal)).IsTrue();
+
+        // 3. Incompatible FormatVersion = 1 via PAL_ASSETS_PACK_DIR env var
+        using var badVersion = new SyntheticPackDirectoryFixture();
+        badVersion.WritePack(
+            ExternalAssetPackPolicy.AssetsPackFileName,
+            formatVersion: 1,
+            packKind: ExternalAssetPackPolicy.AssetsPackKind,
+            prepareSignature: "sig-v1");
+        badVersion.WritePack(
+            ExternalAssetPackPolicy.AudioPackFileName,
+            formatVersion: 2,
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-audio");
+
+        string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
+        InvalidDataException? badVersionErr = null;
+        try
+        {
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, badVersion.DirectoryPath);
+            GameProjectMount.EnsureMounted(includeRealAssets: true);
+        }
+        catch (InvalidDataException ex) { badVersionErr = ex; }
+        finally
+        {
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, prevEnv);
+        }
+        AssertThat(badVersionErr).IsNotNull();
+        AssertThat(badVersionErr!.Message.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badVersionErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+    }
+
     private sealed class SyntheticPackDirectoryFixture : IDisposable
     {
         private readonly string rootPath;
@@ -176,6 +320,17 @@ public class ExternalAssetPackMountTests
             string prepareSignature,
             string? manifestResUri = null)
         {
+            WritePackWithExtraFiles(packFileName, formatVersion, packKind, prepareSignature, extraFiles: null, manifestResUri: manifestResUri);
+        }
+
+        public void WritePackWithExtraFiles(
+            string packFileName,
+            int formatVersion,
+            string packKind,
+            string prepareSignature,
+            IReadOnlyDictionary<string, string>? extraFiles,
+            string? manifestResUri = null)
+        {
             string targetUri = manifestResUri ?? ExternalAssetPackPolicy.GetManifestUri(packFileName);
             string tresFile = Path.Combine(scratchPath, Guid.NewGuid().ToString("N") + ".tres");
             string tresContent =
@@ -186,28 +341,44 @@ public class ExternalAssetPackMountTests
                 $"FormatVersion = {formatVersion}\n" +
                 $"PackKind = \"{packKind}\"\n" +
                 $"PrepareSignature = \"{prepareSignature}\"\n";
-            File.WriteAllText(tresFile, tresContent, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            File.WriteAllText(tresFile, tresContent, utf8NoBom);
 
-            PackSingleFile(packFileName, targetUri, tresFile);
+            var files = new List<(string ResUri, string SourceFile)> { (targetUri, tresFile) };
+            if (extraFiles is not null)
+            {
+                foreach (var kv in extraFiles)
+                {
+                    string ext = Path.GetExtension(kv.Key);
+                    string tmpFile = Path.Combine(scratchPath, Guid.NewGuid().ToString("N") + (string.IsNullOrEmpty(ext) ? ".txt" : ext));
+                    File.WriteAllText(tmpFile, kv.Value, utf8NoBom);
+                    files.Add((kv.Key, tmpFile));
+                }
+            }
+
+            PackFiles(packFileName, files);
         }
 
         public void WriteDataPackWithoutManifest(string packFileName, string targetResUri, string content)
         {
             string dataFile = Path.Combine(scratchPath, Guid.NewGuid().ToString("N") + ".txt");
             File.WriteAllText(dataFile, content, Encoding.UTF8);
-            PackSingleFile(packFileName, targetResUri, dataFile);
+            PackFiles(packFileName, [(targetResUri, dataFile)]);
         }
 
-        private void PackSingleFile(string packFileName, string targetResUri, string sourceFile)
+        private void PackFiles(string packFileName, IReadOnlyList<(string ResUri, string SourceFile)> files)
         {
             string pckPath = Path.Combine(rootPath, packFileName);
             var packer = new PckPacker();
             Error startErr = packer.PckStart(pckPath);
             if (startErr != Error.Ok)
                 throw new InvalidOperationException($"PckStart failed for {pckPath}: {startErr}");
-            Error addErr = packer.AddFile(targetResUri, sourceFile);
-            if (addErr != Error.Ok)
-                throw new InvalidOperationException($"AddFile failed for {targetResUri}: {addErr}");
+            foreach ((string targetResUri, string sourceFile) in files)
+            {
+                Error addErr = packer.AddFile(targetResUri, sourceFile);
+                if (addErr != Error.Ok)
+                    throw new InvalidOperationException($"AddFile failed for {targetResUri}: {addErr}");
+            }
             Error flushErr = packer.Flush();
             if (flushErr != Error.Ok)
                 throw new InvalidOperationException($"Flush failed for {pckPath}: {flushErr}");
