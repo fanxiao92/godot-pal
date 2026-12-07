@@ -26,6 +26,10 @@ $passedCount = 0
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "ASSERTION FAILED: $Message" }
 }
+function Normalize-Diag([string]$Text) {
+    if ($null -eq $Text) { return '' }
+    return ($Text -replace '\s+', ' ')
+}
 function Assert-Equal($Expected, $Actual, [string]$Message) {
     if ($Expected -cne $Actual) { throw "ASSERTION FAILED: $Message (expected '$Expected', got '$Actual')" }
 }
@@ -1298,7 +1302,8 @@ Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBloc
                 # 3rd concurrent GPU request (wt38C) MUST fail closed immediately with holder diagnostics for both slots
                 $thirdRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-contender-c')
                 Assert-True ($thirdRes.ExitCode -ne 0) '3rd concurrent GPU request must fail-closed under default limit=2'
-                Assert-True ($thirdRes.StdErr -match 'All GPU concurrency slots are occupied \(2/2' -and $thirdRes.StdErr -match 'gpu-holder-a' -and $thirdRes.StdErr -match 'gpu-holder-b' -and $thirdRes.StdErr -match 'wt-38-a' -and $thirdRes.StdErr -match 'wt-38-b' -and $thirdRes.StdErr -match 'pid=' -and $thirdRes.StdErr -match 'since=') "3rd GPU request error must list both holders with pid/owner/worktree/since; got: $($thirdRes.StdErr)"
+                $thirdErr = Normalize-Diag $thirdRes.StdErr
+            Assert-True ($thirdErr -match 'All GPU concurrency slots are occupied \(2/2' -and $thirdErr -match 'gpu-holder-a' -and $thirdErr -match 'gpu-holder-b' -and $thirdErr -match 'wt-38-a' -and $thirdErr -match 'wt-38-b' -and $thirdErr -match 'pid=' -and $thirdErr -match 'since=') "3rd GPU request error must list both holders with pid/owner/worktree/since; got: $($thirdRes.StdErr)"
 
                 # Real pal.ps1 test e2e --gpu from an independent process (without inherited token) fails closed on GPU slot contention BEFORE scope validation
                 $e2eFullOut = Join-Path $workDir 'e2e-gpu-full-out'
@@ -1309,7 +1314,7 @@ Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBloc
                     Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
                     $e2eFullRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt38C, '--out', $e2eFullOut)
                     Assert-Equal 1 $e2eFullRes.ExitCode 'pal.ps1 test e2e --gpu must fail-closed when all GPU slots are full'
-                    Assert-True ($e2eFullRes.StdErr -match 'All GPU concurrency slots are occupied') "pal.ps1 test e2e --gpu must report GPU slot contention; got: $($e2eFullRes.StdErr)"
+                    Assert-True ((Normalize-Diag $e2eFullRes.StdErr) -match 'All GPU concurrency slots are occupied') "pal.ps1 test e2e --gpu must report GPU slot contention; got: $($e2eFullRes.StdErr)"
                 } finally {
                     if ($null -ne $prevGpuHeldTmp) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeldTmp }
                     if ($null -ne $prevGpuTokTmp) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuTokTmp }
@@ -1341,7 +1346,8 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'headless-game-test' -RepositoryRoot 
                 $env:PAL_GPU_CONCURRENCY_LIMIT = '1'
                 $lim1Res = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-lim1')
                 Assert-True ($lim1Res.ExitCode -ne 0) '2nd GPU request must fail-closed when PAL_GPU_CONCURRENCY_LIMIT=1'
-                Assert-True ($lim1Res.StdErr -match '1/1, PAL_GPU_CONCURRENCY_LIMIT=1' -and $lim1Res.StdErr -match 'gpu-holder-a') "limit=1 contention must report 1/1 and holder A; got: $($lim1Res.StdErr)"
+                $lim1Err = Normalize-Diag $lim1Res.StdErr
+            Assert-True ($lim1Err -match '1/1, PAL_GPU_CONCURRENCY_LIMIT=1' -and $lim1Err -match 'gpu-holder-a') "limit=1 contention must report 1/1 and holder A; got: $($lim1Res.StdErr)"
                 Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
 
                 # Under default limit=2, now that holder B released, wt38C succeeds cleanly
@@ -1415,7 +1421,8 @@ Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$R
             # 2nd concurrent golden writer fails closed immediately with holder diagnostics
             $gContend = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
             Assert-True ($gContend.ExitCode -ne 0) '2nd concurrent golden frame writer must fail-closed'
-            Assert-True ($gContend.StdErr -match 'Global golden frame write lock is already held' -and $gContend.StdErr -match 'golden-holder-a' -and $gContend.StdErr -match 'wt-39-a') "golden write contention must report holder; got: $($gContend.StdErr)"
+            $gContendErr = Normalize-Diag $gContend.StdErr
+            Assert-True ($gContendErr -match 'Global golden frame write lock is already held' -and $gContendErr -match 'golden-holder-a' -and $gContendErr -match 'wt-39-a') "golden write contention must report holder; got: $($gContend.StdErr)"
 
             # pal.ps1 test e2e --gpu --update-golden from another worktree fails closed on golden write lock
             $updOut = Join-Path $workDir 'e2e-upd-golden-contend'
@@ -1426,13 +1433,14 @@ Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$R
                 Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
                 $updRes = Invoke-Pal @('test', 'e2e', '--gpu', '--update-golden', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $updOut)
                 Assert-Equal 1 $updRes.ExitCode 'concurrent pal.ps1 test e2e --gpu --update-golden must fail-closed'
-                Assert-True ($updRes.StdErr -match 'Global golden frame write lock is already held') "concurrent --update-golden must report golden write lock contention; got: $($updRes.StdErr)"
+                Assert-True ((Normalize-Diag $updRes.StdErr) -match 'Global golden frame write lock is already held') "concurrent --update-golden must report golden write lock contention; got: $($updRes.StdErr)"
 
                 # Regular read-only pal.ps1 test e2e --gpu (WITHOUT --update-golden) does NOT acquire golden write lock -> reaches scope check!
                 $roOut = Join-Path $workDir 'e2e-readonly-golden'
                 $roRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $roOut)
                 Assert-Equal 1 $roRes.ExitCode 'read-only test e2e --gpu --scope bogus exits 1 on bogus scope'
-                Assert-True ($roRes.StdErr -match 'Unsupported T3 assets scope' -and $roRes.StdErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
+                $roErr = Normalize-Diag $roRes.StdErr
+                Assert-True ($roErr -match 'Unsupported T3 assets scope' -and $roErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
             } finally {
                 if ($null -ne $prevHeldTmp) { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevHeldTmp }
                 if ($null -ne $prevTokTmp) { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevTokTmp }
@@ -1512,7 +1520,8 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
         Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-holder-a' -RepositoryRoot $wt40A -ScriptBlock {
             $gpuBlocked = Invoke-PowerShellScript -ScriptPath $tryGpu40 -Arguments @('-Root', $wt40B)
             Assert-True ($gpuBlocked.ExitCode -ne 0) 'real GPU slot acquisition must fail-closed while Reference Oracle holds exclusive mutex'
-            Assert-True ($gpuBlocked.StdErr -match 'Reference Oracle exclusive mutex is currently held' -and $gpuBlocked.StdErr -match 'oracle-holder-a' -and $gpuBlocked.StdErr -match 'wt-40-a') "GPU blocked by Oracle must report Oracle holder; got: $($gpuBlocked.StdErr)"
+            $gpuBlockedErr = Normalize-Diag $gpuBlocked.StdErr
+            Assert-True ($gpuBlockedErr -match 'Reference Oracle exclusive mutex is currently held' -and $gpuBlockedErr -match 'oracle-holder-a' -and $gpuBlockedErr -match 'wt-40-a') "GPU blocked by Oracle must report Oracle holder; got: $($gpuBlocked.StdErr)"
 
             $prevOH = $env:PAL_ORACLE_LOCK_HELD_PATH
             $prevOT = $env:PAL_ORACLE_LOCK_TOKEN
@@ -1522,11 +1531,11 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
                 $e2eBlockedOut = Join-Path $workDir 'e2e-blocked-by-oracle'
                 $e2eBlocked = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt40B, '--out', $e2eBlockedOut)
                 Assert-Equal 1 $e2eBlocked.ExitCode 'pal.ps1 test e2e --gpu must fail-closed while Reference Oracle holds exclusive mutex'
-                Assert-True ($e2eBlocked.StdErr -match 'Reference Oracle exclusive mutex') "pal.ps1 test e2e --gpu blocked by Oracle must name Reference Oracle; got: $($e2eBlocked.StdErr)"
+                Assert-True ((Normalize-Diag $e2eBlocked.StdErr) -match 'Reference Oracle exclusive mutex') "pal.ps1 test e2e --gpu blocked by Oracle must name Reference Oracle; got: $($e2eBlocked.StdErr)"
 
                 $oracle2Res = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
                 Assert-True ($oracle2Res.ExitCode -ne 0) '2nd concurrent Compare-ReferenceOracle must fail-closed'
-                Assert-True ($oracle2Res.StdErr -match 'Global Reference Oracle exclusive mutex is already held') "2nd Compare-ReferenceOracle must report mutex contention; got: $($oracle2Res.StdErr)"
+                Assert-True ((Normalize-Diag $oracle2Res.StdErr) -match 'Global Reference Oracle exclusive mutex is already held') "2nd Compare-ReferenceOracle must report mutex contention; got: $($oracle2Res.StdErr)"
             } finally {
                 if ($null -ne $prevOH) { $env:PAL_ORACLE_LOCK_HELD_PATH = $prevOH }
                 if ($null -ne $prevOT) { $env:PAL_ORACLE_LOCK_TOKEN = $prevOT }
@@ -1538,7 +1547,8 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
         Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-holder-40' -RepositoryRoot $wt40A -ScriptBlock {
             $oracleBlocked = Invoke-PowerShellScript -ScriptPath $tryOracle40 -Arguments @('-Root', $wt40B)
             Assert-True ($oracleBlocked.ExitCode -ne 0) 'Reference Oracle acquisition must fail-closed while a real GPU E2E slot is held'
-            Assert-True ($oracleBlocked.StdErr -match 'real GPU E2E slot\(s\) currently active' -and $oracleBlocked.StdErr -match 'gpu-holder-40' -and $oracleBlocked.StdErr -match 'wt-40-a') "Oracle blocked by GPU must report active GPU slot holder; got: $($oracleBlocked.StdErr)"
+            $oracleBlockedErr = Normalize-Diag $oracleBlocked.StdErr
+            Assert-True ($oracleBlockedErr -match 'real GPU E2E slot\(s\) currently active' -and $oracleBlockedErr -match 'gpu-holder-40' -and $oracleBlockedErr -match 'wt-40-a') "Oracle blocked by GPU must report active GPU slot holder; got: $($oracleBlocked.StdErr)"
 
             $prevGH = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
             $prevGT = $env:PAL_GPU_SLOT_LOCK_TOKEN
@@ -1547,7 +1557,7 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
                 Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
                 $scriptOracleBlocked = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
                 Assert-True ($scriptOracleBlocked.ExitCode -ne 0) 'Compare-ReferenceOracle.ps1 must fail-closed while a real GPU E2E slot is held'
-                Assert-True ($scriptOracleBlocked.StdErr -match 'real GPU E2E slot\(s\) currently active') "Compare-ReferenceOracle.ps1 must report active GPU slot; got: $($scriptOracleBlocked.StdErr)"
+                Assert-True ((Normalize-Diag $scriptOracleBlocked.StdErr) -match 'real GPU E2E slot\(s\) currently active') "Compare-ReferenceOracle.ps1 must report active GPU slot; got: $($scriptOracleBlocked.StdErr)"
             } finally {
                 if ($null -ne $prevGH) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGH }
                 if ($null -ne $prevGT) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGT }
@@ -1744,7 +1754,7 @@ PrepareSignature = "$Signature"
         $skipCacheRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $validPckDir38, '--godot-path', $fakeGodotMissing38, '--out', $skipCacheOut38)
         Assert-Equal 1 $skipCacheRes38.ExitCode 'expected exit 1 only from sentinel missing godot binary'
         Assert-True ($skipCacheRes38.StdOut -match 'Using external read-only \.pck asset packs \(cli; shared cache prepare & T3Real link skipped\)') "expected external pck banner; stdout=$($skipCacheRes38.StdOut)"
-        Assert-True ($skipCacheRes38.StdErr -match 'Configured Godot executable not found') "expected failure at Godot resolution after skipping shared cache; stderr=$($skipCacheRes38.StdErr)"
+        Assert-True ((Normalize-Diag $skipCacheRes38.StdErr) -match 'Configured Godot executable not found') "expected failure at Godot resolution after skipping shared cache; stderr=$($skipCacheRes38.StdErr)"
         Assert-True ($skipCacheRes38.StdErr -notmatch 'PAL_RAW_DATA_DIR') 'external pck mode must not require PAL_RAW_DATA_DIR'
         Assert-Equal 'keep-untouched' ([IO.File]::ReadAllText($sentinelPath38, $utf8)) 'external pck mode must not overwrite src/Pal.Game/Assets/T3Real'
 
@@ -1753,26 +1763,30 @@ PrepareSignature = "$Signature"
         $missDirOut38 = Join-Path $workDir 'e2e-pck-missing-dir-out'
         $missDirRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingDir38, '--out', $missDirOut38)
         Assert-Equal 1 $missDirRes38.ExitCode 'missing explicit --assets-pck-dir must fail-closed with exit 1'
-        Assert-True ($missDirRes38.StdErr -match '--assets-pck-dir' -and $missDirRes38.StdErr -match 'will not fall back' -and $missDirRes38.StdErr -match '\./pal\.ps1 assets pack') "missing dir diagnostic incomplete: $($missDirRes38.StdErr)"
+        $missDirErr38 = Normalize-Diag $missDirRes38.StdErr
+        Assert-True ($missDirErr38 -match '--assets-pck-dir' -and $missDirErr38 -match 'will not fall back' -and $missDirErr38 -match '\./pal\.ps1 assets pack') "missing dir diagnostic incomplete: $($missDirRes38.StdErr)"
 
         # 38h. Front-door fail-closed: missing required pal-audio.pck
         $missAudioOut38 = Join-Path $workDir 'e2e-pck-missing-audio-out'
         $missAudioRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingAudioDir38, '--out', $missAudioOut38)
         Assert-Equal 1 $missAudioRes38.ExitCode 'missing pal-audio.pck must fail-closed with exit 1'
-        Assert-True ($missAudioRes38.StdErr -match 'pal-audio\.pck' -and $missAudioRes38.StdErr -match 'will not fall back') "missing audio diagnostic incomplete: $($missAudioRes38.StdErr)"
+        $missAudioErr38 = Normalize-Diag $missAudioRes38.StdErr
+        Assert-True ($missAudioErr38 -match 'pal-audio\.pck' -and $missAudioErr38 -match 'will not fall back') "missing audio diagnostic incomplete: $($missAudioRes38.StdErr)"
 
         # 38i. Front-door fail-closed: incompatible manifest FormatVersion = 1 (expected 2)
         $badVerOut38 = Join-Path $workDir 'e2e-pck-bad-ver-out'
         $badVerRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $badVerDir38, '--out', $badVerOut38)
         Assert-Equal 1 $badVerRes38.ExitCode 'incompatible manifest FormatVersion must fail-closed with exit 1'
-        Assert-True ($badVerRes38.StdErr -match 'FormatVersion 1' -and $badVerRes38.StdErr -match 'expected 2' -and $badVerRes38.StdErr -match '\./pal\.ps1 assets pack') "bad version diagnostic incomplete: $($badVerRes38.StdErr)"
+        $badVerErr38 = Normalize-Diag $badVerRes38.StdErr
+        Assert-True ($badVerErr38 -match 'FormatVersion 1' -and $badVerErr38 -match 'expected 2' -and $badVerErr38 -match '\./pal\.ps1 assets pack') "bad version diagnostic incomplete: $($badVerRes38.StdErr)"
 
         # 38j. Front-door fail-closed: invalid PAL_ASSETS_PACK_DIR never falls back to worktree-local packs
         $env:PAL_ASSETS_PACK_DIR = $missingDir38
         $badEnvOut38 = Join-Path $workDir 'e2e-pck-bad-env-out'
         $badEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', $badEnvOut38)
         Assert-Equal 1 $badEnvRes38.ExitCode 'invalid PAL_ASSETS_PACK_DIR must fail-closed even when worktree-local packs exist'
-        Assert-True ($badEnvRes38.StdErr -match 'PAL_ASSETS_PACK_DIR' -and $badEnvRes38.StdErr -match 'will not fall back') "bad env diagnostic incomplete: $($badEnvRes38.StdErr)"
+        $badEnvErr38 = Normalize-Diag $badEnvRes38.StdErr
+        Assert-True ($badEnvErr38 -match 'PAL_ASSETS_PACK_DIR' -and $badEnvErr38 -match 'will not fall back') "bad env diagnostic incomplete: $($badEnvRes38.StdErr)"
 
         # 38k. Fail-closed on explicit empty --assets-pck-dir "", whitespace PAL_ASSETS_PACK_DIR "   ", and truncated/corrupt GDPC .pck
         $emptyCliErr = ''
@@ -1781,12 +1795,13 @@ PrepareSignature = "$Signature"
 
         $emptyCliRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', '', '--out', (Join-Path $workDir 'e2e-pck-empty-cli-out'))
         Assert-Equal 1 $emptyCliRes38.ExitCode 'CLI --assets-pck-dir "" must fail-closed with exit 1'
-        Assert-True ($emptyCliRes38.StdErr -match '--assets-pck-dir') "CLI empty --assets-pck-dir must mention --assets-pck-dir; stderr=$($emptyCliRes38.StdErr)"
+        Assert-True ((Normalize-Diag $emptyCliRes38.StdErr) -match '--assets-pck-dir') "CLI empty --assets-pck-dir must mention --assets-pck-dir; stderr=$($emptyCliRes38.StdErr)"
 
         $env:PAL_ASSETS_PACK_DIR = '   '
         $wsEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', (Join-Path $workDir 'e2e-pck-ws-env-out'))
         Assert-Equal 1 $wsEnvRes38.ExitCode 'whitespace PAL_ASSETS_PACK_DIR must fail-closed with exit 1'
-        Assert-True ($wsEnvRes38.StdErr -match 'PAL_ASSETS_PACK_DIR' -and $wsEnvRes38.StdErr -match 'will not fall back') "whitespace PAL_ASSETS_PACK_DIR diagnostic incomplete: $($wsEnvRes38.StdErr)"
+        $wsEnvErr38 = Normalize-Diag $wsEnvRes38.StdErr
+        Assert-True ($wsEnvErr38 -match 'PAL_ASSETS_PACK_DIR' -and $wsEnvErr38 -match 'will not fall back') "whitespace PAL_ASSETS_PACK_DIR diagnostic incomplete: $($wsEnvRes38.StdErr)"
 
         $truncPckPath38 = Join-Path $pckRoot38 'truncated.pck'
         $truncHeader38 = New-Object byte[] 40
@@ -1802,7 +1817,7 @@ PrepareSignature = "$Signature"
         $compatOut38 = Join-Path $workDir 'e2e-pck-compat-out'
         $compatRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtClean38, '--out', $compatOut38)
         Assert-Equal 1 $compatRes38.ExitCode 'shared-cache fallback without PAL_RAW_DATA_DIR must exit 1'
-        Assert-True ($compatRes38.StdErr -match 'PAL_RAW_DATA_DIR is not set') "backward-compatible path must require PAL_RAW_DATA_DIR; stderr=$($compatRes38.StdErr)"
+        Assert-True ((Normalize-Diag $compatRes38.StdErr) -match 'PAL_RAW_DATA_DIR is not set') "backward-compatible path must require PAL_RAW_DATA_DIR; stderr=$($compatRes38.StdErr)"
     } finally {
         if ($null -eq $prevEnvPck38) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_ASSETS_PACK_DIR = $prevEnvPck38 }
