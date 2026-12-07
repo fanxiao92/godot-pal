@@ -20,7 +20,7 @@
 ### 1. 以 git worktree 为并行隔离单位 + 进程级 `user://` 与着色器缓存隔离
 
 - **Worktree 级引擎锁（`engine`）**：将全局单把引擎锁拆分为按规范化仓库根路径 SHA256 摘要命名的 worktree 级排他文件锁（跨平台 `[IO.FileShare]::None`）。同一 worktree 内保持严格串行（支持同进程及受信任父子进程 token 重入，同进程跨路径 fail-closed），不同 worktree 互不阻塞。
-- **进程级 `user://` 与着色器缓存重定向**：统一前门在拉起 Godot / GdUnit / 资源准备 / 只读巡检子进程前，将用户数据与缓存环境变量（Windows：`APPDATA`、`LOCALAPPDATA`；Linux：`XDG_DATA_HOME`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME`）重定向至 `<worktree>/.artifacts/pal/user-home/`。重定向前显式固化 `PAL_CACHE_DIR`、`PAL_RAW_DATA_DIR`、`PAL_REFERENCE_RUNNER_DIR` 等原路径，并将固定版导出模板链接至隔离目录，避免寻址退化。
+- **进程级 `user://` 与着色器缓存重定向**：统一前门在拉起 Godot / GdUnit / 资源准备 / 只读巡检子进程前，将用户数据与缓存环境变量（Windows：`APPDATA`、`LOCALAPPDATA`；Linux：`XDG_DATA_HOME`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME`）重定向至 `<worktree>/.artifacts/pal/user-home/`。重定向前显式固化 `PAL_CACHE_DIR`、`PAL_RAW_DATA_DIR`、`GODOT_BIN` 与 `PAL_TEST_GODOT` 等原路径，并将固定版导出模板链接至隔离目录，避免寻址退化。
 - **便携自包含模式 fail-closed**：检测到 Godot 可执行文件同级存在 `_sc_` 或 `._sc_` 时立刻 fail-closed 报错并退出 `1`，防止自包含模式绕过环境变量隔离导致跨 worktree 写串扰。
 - **解除脚本内联全局进程硬阻断，守住进程隐私底线**：11 个 `scripts/Prepare-*.ps1` 与 `scripts/Inspect-PalWorld.ps1` 统一接入当前 worktree 级引擎锁与 `user://` 隔离，不再因其他 worktree 自有 Godot 进程而无条件中止。保留仅查 `PID/Name` 的进程隐私边界，永不擅自结束未知 Godot 进程。
 
@@ -36,7 +36,7 @@
 
 | 层级 | 锁名称 | 作用范围 | 适用入口 | 行为契约 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Layer 1** | `engine`（worktree 引擎锁） | 单 worktree 排他，跨 worktree 并行 | 全部 Godot / GdUnit / Prepare / Inspect 入口 | 同 worktree 重入 fail-closed（带持锁元数据） |
+| **Layer 1** | `engine`（worktree 引擎锁） | 单 worktree 排他，跨 worktree 并行 | 全部 Godot / GdUnit / Prepare / Inspect 入口 | 同 worktree 并发冲突 fail-closed（带持锁元数据） |
 | **Layer 2** | `gpuSlot`（GPU 并发槽位锁池） | 全局默认上限 `2`（`PAL_GPU_CONCURRENCY_LIMIT`，范围 `1..1024`） | **仅** `./pal.ps1 test e2e --gpu` | 满额立即 fail-closed 并列出当前占用者；headless / prepare / inspect 不占槽位 |
 | **Layer 2** | `referenceOracle`（参考基准独占锁） | 全局独占，与全部 `gpuSlot` 双向严格互斥 | `scripts/Compare-ReferenceOracle.ps1` | 经短生命周期协调锁序列化检查：任一方持锁期间另一方进入立即 fail-closed |
 | **Layer 3** | `goldenWrite`（视觉基线金图写锁） | 全局独占 | **仅** `./pal.ps1 test e2e --gpu --update-golden` | 常规只读金图比对不持锁、允许并发 |

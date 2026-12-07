@@ -26,6 +26,11 @@ function Resolve-RealPath {
     $hops = 0
 
     while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $parent = Split-Path -Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) {
+            break
+        }
+
         $resolved = $null
         if ([IO.Directory]::Exists($cur)) {
             $resolved = ([IO.DirectoryInfo]::new($cur)).ResolveLinkTarget($true)
@@ -43,10 +48,6 @@ function Resolve-RealPath {
             continue
         }
 
-        $parent = Split-Path -Path $cur -Parent
-        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) {
-            break
-        }
         $leaf = Split-Path -Path $cur -Leaf
         if (-not [string]::IsNullOrWhiteSpace($leaf)) {
             $suffix.Push($leaf)
