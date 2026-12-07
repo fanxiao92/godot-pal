@@ -1218,6 +1218,211 @@ Write-Output ($out | ConvertTo-Json -Compress)
     Assert-True ($palText37 -match 'Invoke-WithPalIsolatedUserEnv') 'pal.ps1 must wrap Godot/test child launches in Invoke-WithPalIsolatedUserEnv'
     Pass 'Unified script process guard, user:// isolation wiring, and process privacy / no auto-kill guardrails'
 
+    # Case 38: External read-only .pck resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility (#437)
+    Assert-True ($helpRes.StdOut -match '--assets-pck-dir') 'help output must document --assets-pck-dir'
+
+    function Write-SyntheticGdpcPack {
+        param(
+            [Parameter(Mandatory)][string]$OutPath,
+            [Parameter(Mandatory)][hashtable]$Entries
+        )
+        $ms = [IO.MemoryStream]::new()
+        $bw = [IO.BinaryWriter]::new($ms, $utf8, $true)
+        try {
+            $keys = @($Entries.Keys | Sort-Object)
+            $entryRecords = [Collections.Generic.List[hashtable]]::new()
+            foreach ($resPath in $keys) {
+                $pathBytes = $utf8.GetBytes($resPath)
+                $padLen = ($pathBytes.Length + 3) -band (-bnot 3)
+                $paddedPath = New-Object byte[] $padLen
+                [Array]::Copy($pathBytes, $paddedPath, $pathBytes.Length)
+                $dataBytes = if ($Entries[$resPath] -is [byte[]]) { [byte[]]$Entries[$resPath] } else { $utf8.GetBytes([string]$Entries[$resPath]) }
+                $md5 = [Security.Cryptography.MD5]::HashData($dataBytes)
+                $entryRecords.Add(@{
+                    PaddedPath = $paddedPath
+                    Data       = $dataBytes
+                    Md5        = $md5
+                })
+            }
+
+            # Header (GDPC v3): magic(4) + ver(4) + major/minor/patch(12) + flags(4) + fileBase(8) + dirOffset(8) + reserved(64) = 104 bytes
+            $fileBase = [uint64]104
+            $payloadOffset = [uint64]0
+            foreach ($rec in $entryRecords) {
+                $rec.Offset = $payloadOffset
+                $payloadOffset += [uint64]$rec.Data.Length
+            }
+            $dirOffset = $fileBase + $payloadOffset
+
+            $magicBytes = [Text.Encoding]::ASCII.GetBytes('GDPC')
+            $bw.Write($magicBytes, 0, $magicBytes.Length)
+            $bw.Write([uint32]3)
+            $bw.Write([uint32]4)
+            $bw.Write([uint32]7)
+            $bw.Write([uint32]2)
+            $bw.Write([uint32]0) # packFlags
+            $bw.Write($fileBase)
+            $bw.Write($dirOffset)
+            $reserved = New-Object byte[] 64
+            $bw.Write($reserved, 0, $reserved.Length)
+
+            foreach ($rec in $entryRecords) {
+                [byte[]]$dataBuf = $rec.Data
+                $bw.Write($dataBuf, 0, $dataBuf.Length)
+            }
+
+            $bw.Write([uint32]$entryRecords.Count)
+            foreach ($rec in $entryRecords) {
+                [byte[]]$pathBuf = $rec.PaddedPath
+                [byte[]]$md5Buf = $rec.Md5
+                $bw.Write([uint32]$pathBuf.Length)
+                $bw.Write($pathBuf, 0, $pathBuf.Length)
+                $bw.Write([uint64]$rec.Offset)
+                $bw.Write([uint64]$rec.Data.Length)
+                $bw.Write($md5Buf, 0, $md5Buf.Length)
+                $bw.Write([uint32]0) # entryFlags
+            }
+            $bw.Flush()
+            [IO.File]::WriteAllBytes($OutPath, $ms.ToArray())
+        } finally {
+            $bw.Dispose()
+            $ms.Dispose()
+        }
+    }
+
+    function New-SyntheticManifestTres {
+        param([int]$FormatVersion, [string]$PackKind, [string]$Signature = 'raw:sha256-0123456789abcdef + prepare:v4-full')
+        return @"
+[gd_resource type="Resource" script_class="PalAssetPackManifest" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Resources/PalAssetPackManifest.cs" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+FormatVersion = $FormatVersion
+PackKind = "$PackKind"
+PrepareSignature = "$Signature"
+"@
+    }
+
+    $pckRoot38 = Join-Path $workDir 'pck-38'
+    $validPckDir38 = Join-Path $pckRoot38 'valid-packs'
+    $missingAudioDir38 = Join-Path $pckRoot38 'missing-audio'
+    $badVerDir38 = Join-Path $pckRoot38 'bad-version'
+    $wtLocal38 = Join-Path $pckRoot38 'wt-local'
+    $wtClean38 = Join-Path $pckRoot38 'wt-clean'
+    foreach ($d in @($validPckDir38, $missingAudioDir38, $badVerDir38, (Join-Path $wtLocal38 '.artifacts/asset-packs'), (Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real'), $wtClean38)) {
+        [void][IO.Directory]::CreateDirectory($d)
+    }
+
+    # Build valid dual base packs (FormatVersion=2)
+    Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-assets.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'assets')
+    }
+    Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-audio.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-audio.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'audio')
+    }
+
+    # Build missing-audio dir
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $missingAudioDir38 'pal-assets.pck')
+
+    # Build incompatible FormatVersion=1 dir
+    Write-SyntheticGdpcPack -OutPath (Join-Path $badVerDir38 'pal-assets.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 1 -PackKind 'assets')
+    }
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $badVerDir38 'pal-audio.pck')
+
+    # Populate worktree-local conventional .artifacts/asset-packs
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-assets.pck')
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-audio.pck')
+    $sentinelPath38 = Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real/sentinel.txt'
+    [IO.File]::WriteAllText($sentinelPath38, 'keep-untouched', $utf8)
+
+    $prevEnvPck38 = $env:PAL_ASSETS_PACK_DIR
+    $prevRaw38 = $env:PAL_RAW_DATA_DIR
+    try {
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+
+        # 38a. Explicit CLI dir resolves cleanly, extracts PrepareSignature, and maps GoldensDir from raw:sha256-...
+        $cfgCli = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -ExplicitPackDir $validPckDir38 -EnvPackDir $null -Scope 'full'
+        Assert-Equal $true $cfgCli.Enabled 'valid explicit --assets-pck-dir must enable external pck mode'
+        Assert-Equal 'cli' $cfgCli.Source 'explicit dir source must be cli'
+        Assert-Equal ([IO.Path]::GetFullPath($validPckDir38)) $cfgCli.PackDir 'resolved PackDir must match explicit dir'
+        Assert-True ($cfgCli.GoldensDir -match 'goldens[\\/]+0123456789abcdef$') "GoldensDir must derive from PrepareSignature raw hash; got: $($cfgCli.GoldensDir)"
+
+        # 38b. PAL_ASSETS_PACK_DIR env var resolves cleanly
+        $cfgEnv = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $validPckDir38 -Scope 'default'
+        Assert-Equal $true $cfgEnv.Enabled 'valid PAL_ASSETS_PACK_DIR must enable external pck mode'
+        Assert-Equal 'env' $cfgEnv.Source 'env dir source must be env'
+
+        # 38c. Worktree-local .artifacts/asset-packs auto-detection when complete dual base pack exists
+        $cfgLocal = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $true $cfgLocal.Enabled 'complete worktree-local .artifacts/asset-packs must auto-enable external pck mode'
+        Assert-Equal 'worktree-local' $cfgLocal.Source 'worktree-local source must be worktree-local'
+
+        # 38d. Clean worktree without explicit dir/env or local packs falls back to shared cache (backward compatible)
+        $cfgClean = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $false $cfgClean.Enabled 'clean worktree without packs must keep shared-cache path'
+        Assert-Equal 'shared-cache' $cfgClean.Source 'clean worktree source must be shared-cache'
+
+        # 38e. Incomplete worktree-local dir (only pal-assets.pck) does NOT auto-enable external pck mode
+        $wtPartial38 = Join-Path $pckRoot38 'wt-partial'
+        [void][IO.Directory]::CreateDirectory((Join-Path $wtPartial38 '.artifacts/asset-packs'))
+        Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtPartial38 '.artifacts/asset-packs/pal-assets.pck')
+        $cfgPartial = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtPartial38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $false $cfgPartial.Enabled 'incomplete worktree-local packs must not auto-enable external pck mode'
+
+        # 38f. Front-door test e2e --gpu --assets-pck-dir <valid> skips Initialize-T3Assets (no PAL_RAW_DATA_DIR needed) and preserves src/Pal.Game/Assets/T3Real
+        $fakeGodotMissing38 = Join-Path $pckRoot38 'missing-godot-sentinel.exe'
+        $skipCacheOut38 = Join-Path $workDir 'e2e-pck-skip-cache-out'
+        $skipCacheRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $validPckDir38, '--godot-path', $fakeGodotMissing38, '--out', $skipCacheOut38)
+        Assert-Equal 1 $skipCacheRes38.ExitCode 'expected exit 1 only from sentinel missing godot binary'
+        Assert-True ($skipCacheRes38.StdOut -match 'Using external read-only \.pck asset packs \(cli; shared cache prepare & T3Real link skipped\)') "expected external pck banner; stdout=$($skipCacheRes38.StdOut)"
+        Assert-True ($skipCacheRes38.StdErr -match 'Configured Godot executable not found') "expected failure at Godot resolution after skipping shared cache; stderr=$($skipCacheRes38.StdErr)"
+        Assert-True ($skipCacheRes38.StdErr -notmatch 'PAL_RAW_DATA_DIR') 'external pck mode must not require PAL_RAW_DATA_DIR'
+        Assert-Equal 'keep-untouched' ([IO.File]::ReadAllText($sentinelPath38, $utf8)) 'external pck mode must not overwrite src/Pal.Game/Assets/T3Real'
+
+        # 38g. Front-door fail-closed: missing explicit --assets-pck-dir
+        $missingDir38 = Join-Path $pckRoot38 'does-not-exist'
+        $missDirOut38 = Join-Path $workDir 'e2e-pck-missing-dir-out'
+        $missDirRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingDir38, '--out', $missDirOut38)
+        Assert-Equal 1 $missDirRes38.ExitCode 'missing explicit --assets-pck-dir must fail-closed with exit 1'
+        Assert-True ($missDirRes38.StdErr -match '--assets-pck-dir' -and $missDirRes38.StdErr -match 'will not fall back' -and $missDirRes38.StdErr -match '\./pal\.ps1 assets pack') "missing dir diagnostic incomplete: $($missDirRes38.StdErr)"
+
+        # 38h. Front-door fail-closed: missing required pal-audio.pck
+        $missAudioOut38 = Join-Path $workDir 'e2e-pck-missing-audio-out'
+        $missAudioRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingAudioDir38, '--out', $missAudioOut38)
+        Assert-Equal 1 $missAudioRes38.ExitCode 'missing pal-audio.pck must fail-closed with exit 1'
+        Assert-True ($missAudioRes38.StdErr -match 'pal-audio\.pck' -and $missAudioRes38.StdErr -match 'will not fall back') "missing audio diagnostic incomplete: $($missAudioRes38.StdErr)"
+
+        # 38i. Front-door fail-closed: incompatible manifest FormatVersion = 1 (expected 2)
+        $badVerOut38 = Join-Path $workDir 'e2e-pck-bad-ver-out'
+        $badVerRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $badVerDir38, '--out', $badVerOut38)
+        Assert-Equal 1 $badVerRes38.ExitCode 'incompatible manifest FormatVersion must fail-closed with exit 1'
+        Assert-True ($badVerRes38.StdErr -match 'FormatVersion 1' -and $badVerRes38.StdErr -match 'expected 2' -and $badVerRes38.StdErr -match '\./pal\.ps1 assets pack') "bad version diagnostic incomplete: $($badVerRes38.StdErr)"
+
+        # 38j. Front-door fail-closed: invalid PAL_ASSETS_PACK_DIR never falls back to worktree-local packs
+        $env:PAL_ASSETS_PACK_DIR = $missingDir38
+        $badEnvOut38 = Join-Path $workDir 'e2e-pck-bad-env-out'
+        $badEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', $badEnvOut38)
+        Assert-Equal 1 $badEnvRes38.ExitCode 'invalid PAL_ASSETS_PACK_DIR must fail-closed even when worktree-local packs exist'
+        Assert-True ($badEnvRes38.StdErr -match 'PAL_ASSETS_PACK_DIR' -and $badEnvRes38.StdErr -match 'will not fall back') "bad env diagnostic incomplete: $($badEnvRes38.StdErr)"
+
+        # 38k. Backward compatibility: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> hits existing PAL_RAW_DATA_DIR shared cache path
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
+        $compatOut38 = Join-Path $workDir 'e2e-pck-compat-out'
+        $compatRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtClean38, '--out', $compatOut38)
+        Assert-Equal 1 $compatRes38.ExitCode 'shared-cache fallback without PAL_RAW_DATA_DIR must exit 1'
+        Assert-True ($compatRes38.StdErr -match 'PAL_RAW_DATA_DIR is not set') "backward-compatible path must require PAL_RAW_DATA_DIR; stderr=$($compatRes38.StdErr)"
+    } finally {
+        if ($null -eq $prevEnvPck38) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevEnvPck38 }
+        if ($null -eq $prevRaw38) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRaw38 }
+    }
+    Pass 'External read-only .pck front-door resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

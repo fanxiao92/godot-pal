@@ -50,6 +50,51 @@ public class ExternalAssetPackPolicyTests
     }
 
     [Theory]
+    [InlineData(true, null, null, true)]
+    [InlineData(false, null, "D:/env-packs", true)]
+    [InlineData(false, null, "   ", false)]
+    [InlineData(false, "D:/cli-packs", null, true)]
+    public void ShouldMountExternalPacks_SupportsExplicitEnvOptIn(
+        bool isTemplateBuild,
+        string? cliDir,
+        string? envDir,
+        bool expected)
+    {
+        Assert.Equal(expected, ExternalAssetPackPolicy.ShouldMountExternalPacks(isTemplateBuild, cliDir, envDir));
+    }
+
+    [Fact]
+    public void ResolveTestRunnerLocation_FollowsExplicitThenEnvThenWorktreeLocalThenNull()
+    {
+        var fromCli = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
+            "D:/cli-packs", "D:/env-packs", "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
+        Assert.NotNull(fromCli);
+        Assert.Equal(ExternalAssetPackSource.CliArgument, fromCli!.Source);
+        Assert.Equal("D:/cli-packs", fromCli.LocationPath);
+
+        var fromEnv = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
+            null, "D:/env-packs", "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
+        Assert.NotNull(fromEnv);
+        Assert.Equal(ExternalAssetPackSource.EnvironmentVariable, fromEnv!.Source);
+        Assert.Equal("D:/env-packs", fromEnv.LocationPath);
+
+        var fromLocal = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
+            null, null, "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
+        Assert.NotNull(fromLocal);
+        Assert.Equal(ExternalAssetPackSource.WorktreeLocalDirectory, fromLocal!.Source);
+        Assert.Equal("D:/wt/.artifacts/asset-packs", fromLocal.LocationPath);
+
+        var fallbackNull = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
+            null, null, "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: false);
+        Assert.Null(fallbackNull);
+
+        Assert.Throws<InvalidDataException>(() =>
+            ExternalAssetPackPolicy.ResolveTestRunnerLocation("   ", null, "D:/wt/.artifacts/asset-packs", true));
+        Assert.Throws<InvalidDataException>(() =>
+            ExternalAssetPackPolicy.ResolveTestRunnerLocation(null, "   ", "D:/wt/.artifacts/asset-packs", true));
+    }
+
+    [Theory]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
     [InlineData(false, false, false)]
