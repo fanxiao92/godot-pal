@@ -91,17 +91,24 @@ public static class CapabilityLedgerExporter
             "`battle.c` / `fight.c`",
             "回合战斗、公式、AI、法术特效、结算",
             "`BattleDataProjector`, `BattleContextAuthor`, `BattleImageExporter`, `BattleEffectSpriteDecoder`",
-            "`Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `State/PartyPoisonState`",
-            "`Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation`",
-            "✅ M4/M6/M8/M9 经典战斗、战斗内脚本、合体技/敌方法术与法术特效闭环",
+            "`Battle/ClassicBattleSession`, `Battle/ClassicBattleLifecycleSession`, `Battle/ClassicBattleModels`, `Battle/BattleEquipmentState`, `Battle/BattleSession`, `Battle/BattleSetup`, `Battle/BattlePresentationPlan`, `State/PartyPoisonState`",
+            "`Battle/PalStoryBattleView`, `Battle/StoryBattleNumbers`, `Battle/StoryBattlePoseClock`, `Battle/Story*AttackPresentation`, `Main.BattlePresentation`, `Main.BattlePresentationMode`",
+            "✅ M4/M6/M8/M9 经典战斗闭环 + #422 逻辑/表现分离、离线求解器 (`Pal.BattleSolver`) 与 DEBUG/E2E 战斗表现模式",
             [
                 "tools/Pal.Extract/BattleDataProjector.cs",
                 "tools/Pal.Extract/BattleEffectSpriteDecoder.cs",
                 "src/Pal.Core/Battle/ClassicBattleSession.cs",
                 "src/Pal.Core/Battle/ClassicBattleLifecycleSession.cs",
+                "src/Pal.Core/Battle/BattleSession.cs",
+                "src/Pal.Core/Battle/BattleSetup.cs",
+                "src/Pal.Core/Battle/BattlePresentationPlan.cs",
                 "src/Pal.Core/State/PartyPoisonState.cs",
+                "src/Pal.BattleSolver/BattleSolver.cs",
+                "tools/Pal.SolveBattle/Program.cs",
                 "src/Pal.Game/Scripts/Battle/PalStoryBattleView.cs",
-                "src/Pal.Game/Scripts/Battle/StoryBattleNumbers.cs"
+                "src/Pal.Game/Scripts/Battle/StoryBattleNumbers.cs",
+                "src/Pal.Game/Scripts/Main.BattlePresentation.cs",
+                "src/Pal.Game/Scripts/Main.BattlePresentationMode.cs"
             ]),
         new(
             "`scene.c` / `map.c`",

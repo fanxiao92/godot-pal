@@ -1,0 +1,44 @@
+# 文档与验证导航
+
+本页承接当前仓库的精简工程导航：验证矩阵、M13 范围与后续计划，以及活跃 Skill 与代码真源入口。实时接口、命令白名单与能力覆盖以代码和 `./pal.ps1 --help` 为准。
+
+## 1. 验证矩阵
+
+所有本地验证、CI 门禁、资源准备与报告均经仓库根目录 `./pal.ps1`（PowerShell 7）执行。
+
+| 档位 / 层 | 入口命令 | 依赖 | 证明范围 |
+|---|---|---|---|
+| **架构与护栏** | `./pal.ps1 test check-arch` | 纯 .NET + pwsh | 语法、Unit 边界、仓库卫生（含断链与 `.cs.uid` 配对）、`affected-map` 自检、实时能力账本零漂移、编译器护栏（`Pal.Analyzers`） |
+| **T0 增量选测** | `./pal.ps1 test affected`（可加 `--explain`） | 按命中层 | 依据 `tests/affected-map.psd1` 与 `.csproj` 反向依赖闭包选测；注：`game:*` 仍走单 host，全量 Game 请改走 `ci game` |
+| **T1 / T2 `dotnet`** | `./pal.ps1 ci dotnet` | 纯 .NET + pwsh | 语法/边界/卫生/映射/账本 + `PalFrontDoor.Tests.ps1` + Core/Analyzers/Extract/BattleSolver Unit 与 Extract/BattleSolver CLI Integration |
+| **T1 / T2 `prepare`** | `./pal.ps1 ci prepare` | 固定版 Godot headless | `tests/Pal.Prepare.Tests` 离线资源准备与 Godot 原生导入 |
+| **T1 / T2 `game`** | `./pal.ps1 ci game` | 固定版 Godot headless + GdUnit4 | 4 个互斥串行分区（`ProfilesPrepare`、`WorldAndCutscene` 含 `Dialogue`、`Process`、`Runtime`），覆盖全量 `Pal.Game.Tests` 且每宿主保持 `600s` / `blame-hang 2m` 上限 |
+| **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 真实原版数据共享缓存 | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 9 场景，以 `pal.ps1` 为准）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
+
+**改动 → 必跑层速查**：
+- 纯文档 / Skill：`./pal.ps1 test check-arch`（若改动前门/导出器，补跑 `./pal.ps1 ci dotnet`）。
+- `src/Pal.Core/**`、`src/Pal.BattleSolver/**`、`tools/**`、`pal.ps1`、`scripts/**`：`./pal.ps1 ci dotnet` + 受影响下游（涉及运行时/准备时补跑 `ci prepare` / `ci game`）。
+- `src/Pal.Game/**` 或 `tests/Pal.Game.Tests/**`：`./pal.ps1 ci prepare` + `./pal.ps1 ci game`；影响渲染、演出、对话、存读档或 E2E 驱动时按 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) 跑 T3 GPU。
+
+**硬底线**：
+- 本地 Godot / GdUnit / Prepare 全局串行；发现未知 Godot 进程仅采集 PID/Name 并暂停确认。
+- 测试结果同时核对进程退出码、`run-summary.json` 与 TRX `outcome`/`failed`/`RunInfo`；崩溃、中止、超时或缺失结果立即保全停止，门内不自动重试、不设 quarantine。
+- Unit、headless `ci game`、GPU 像素比对与人工 `L4` 观感互不替代；真实原始/派生资源、导出战斗数据与版权截图永不提交或上传。
+
+## 2. M13 范围与后续计划
+
+- **已集成范围**：M12 / C1 真实主链场景（如余杭镇至离港阶段 `S0–S2` / `S3–S5`、跨 process `menu_save`/`menu_load`、真实商店与换装）及 `#422` 战斗逻辑与表现分离、离线求解器（`Pal.BattleSolver` / `./pal.ps1 solve-battle`）与 DEBUG/E2E 战斗表现模式（`#431`）已纳入当前主线。
+- **待推进范围**：
+  - C2–C8 后续真实剧情章节的完整端到端流程仍待后续推进，需经真实玩家操作（探索、对白、购买、换装、合法练级与求解器真实菜单战斗）逐章验证。
+  - `#431` 战斗表现模式仅用于独立验证后期法术、合体技、Boss 与战场画面，报告标注“表现验证，未走真实流程”（`GameplayEligible=false`），**不可替代真实流程通关或人工 `L4` 观感确认**。
+  - 暂停中的本地 M13 未提交工作树保持隔离，不在常规验收任务中读用或修改。
+
+## 3. 活跃文档、Skill 与代码真源导航
+
+- [AGENTS.md](../AGENTS.md) — 仓库核心工程硬约束。
+- [`.agents/skills/e2e-verify/SKILL.md`](../.agents/skills/e2e-verify/SKILL.md) — T3 GPU E2E 收敛循环与战斗表现模式入口：
+  - [战斗与表现参考](../.agents/skills/e2e-verify/references/battle.md)
+  - [场景探索参考](../.agents/skills/e2e-verify/references/exploration.md)
+- [`.agents/skills/change-verify/SKILL.md`](../.agents/skills/change-verify/SKILL.md) — T0/T1/T2 选层与 T3 委托入口。
+- [tools/Pal.SolveBattle/README.md](../tools/Pal.SolveBattle/README.md) — 离线战斗求解器 CLI、近失报告、显式换装计划与批量清单契约。
+- **实时能力账本**：静态 `docs/generated/capabilities-ledger.md` 保持缺席，由 `tools/Pal.Extract/CapabilityLedgerExporter.cs` 从代码真源实时导出；运行 `./pal.ps1 test check-ledger` 校验零漂移（`--update` 仅在显式需要落盘时使用）。

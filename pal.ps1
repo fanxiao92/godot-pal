@@ -75,7 +75,7 @@ Commands:
 
   ci   dotnet            [T1/T2 Job 1] Syntax + boundary + map self-check + Unit (coverlet) + CLI integration
        prepare           [T1/T2 Job 2] Prepare integration tests (requires Godot)
-       game              [T1/T2 Job 3] Pal.Game.Tests headless single pass (requires Godot)
+       game              [T1/T2 Job 3] Pal.Game.Tests 4 disjoint serial headless partitions (requires Godot)
 
   godot install          Download pinned official Godot 4.7.2-stable mono (win64/linux)
         install-templates Download & install pinned Godot 4.7.2-stable mono export templates
@@ -91,10 +91,14 @@ Commands:
 
   report                 Render Markdown summary / PR evidence comment from run-summary.json & TRX
 
-  solve-battle           Solve one exported setup; emit the path-free solve report as JSON
-                         --input <battle-setup.json> [--data <fixed-data.json>] [--out <report.json>]
+  solve-battle           Solve one exported setup (or --batch manifest); emit path-free JSON report(s)
+                         --input <battle-setup.json> [--data <fixed-data.json>] [--equipment-plan <plan.json>]
                          [--goal win|lose|win-or-escape|continue-game] [--beam-width N]
-                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N]
+                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>]
+                         --batch <manifest.json> --out <fresh-directory>
+
+Docs & Skills:
+  See docs/README.md for verification matrix, M13 scope, live capability ledger, and e2e-verify / change-verify skills.
 
 Common Options:
   --project <name>       test unit: core|extract|solver; test integration: extract|solver|prepare
