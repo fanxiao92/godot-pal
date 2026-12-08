@@ -33,6 +33,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string PresentationRandomAndQuitId = "PAL0009";
     public const string SilentCatchAndPlatformAttrId = "PAL0010";
     public const string CrossProjectSampleStagingId = "PAL0011";
+    public const string ExitTreeDisposeForbiddenId = "PAL0012";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
@@ -150,6 +151,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor ExitTreeDisposeForbiddenRule = new(
+        id: ExitTreeDisposeForbiddenId,
+        title: "Do not call Dispose() inside Godot Node._ExitTree()",
+        messageFormat: "违规事实：Godot 节点 '{0}' 在 _ExitTree() 中直接调用了 Dispose()。架构理由：节点 reparent（RemoveChild/AddChild）或临时移出场景树时都会触发 _ExitTree()，在此 Dispose 会导致后续访问抛出 ObjectDisposedException。自修复指引：将成员资源释放迁至 protected override void Dispose(bool disposing)。",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -162,7 +171,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             RuntimeOfflineJsonForbiddenRule,
             PresentationRandomAndQuitRule,
             SilentCatchAndPlatformAttrRule,
-            CrossProjectSampleStagingRule);
+            CrossProjectSampleStagingRule,
+            ExitTreeDisposeForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -175,6 +185,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeUsingStatementForRefCounted, SyntaxKind.UsingStatement);
         context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
         context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeExitTreeDisposeInvocation, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeRuntimeResourceLoaderCacheMode, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeProductionAndPresentationInvocations, SyntaxKind.InvocationExpression);
         context.RegisterOperationAction(AnalyzeResourceLoaderMethodReference, OperationKind.MethodReference);
@@ -182,6 +193,45 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeCatchClause, SyntaxKind.CatchClause);
         context.RegisterSyntaxNodeAction(AnalyzeBitwiseOrFileAttributes, SyntaxKind.BitwiseOrExpression);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
+    }
+
+    private static void AnalyzeExitTreeDisposeInvocation(SyntaxNodeAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName != "Pal.Game") return;
+        if (context.Node is not InvocationExpressionSyntax invocation) return;
+        if (invocation.ArgumentList.Arguments.Count != 0) return;
+
+        string? invokedName = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
+            MemberBindingExpressionSyntax mb => mb.Name.Identifier.ValueText,
+            _ => null,
+        };
+        if (invokedName != "Dispose") return;
+
+        var enclosingMethod = invocation.Ancestors().OfType<MethodDeclarationSyntax>().FirstOrDefault();
+        if (enclosingMethod is null || enclosingMethod.Identifier.ValueText != "_ExitTree") return;
+
+        if (context.SemanticModel.GetDeclaredSymbol(enclosingMethod, context.CancellationToken) is not IMethodSymbol methodSymbol)
+            return;
+        if (methodSymbol.ContainingType is null) return;
+
+        // Walk base types to verify this is a Godot.Node subclass
+        bool isNode = false;
+        for (var cur = methodSymbol.ContainingType.BaseType; cur is not null; cur = cur.BaseType)
+        {
+            if (cur.ToDisplayString() == "Godot.Node")
+            {
+                isNode = true;
+                break;
+            }
+        }
+        if (!isNode) return;
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            ExitTreeDisposeForbiddenRule,
+            invocation.GetLocation(),
+            methodSymbol.ContainingType.Name));
     }
 
     private static void AnalyzeCompilationAttributes(CompilationAnalysisContext context)

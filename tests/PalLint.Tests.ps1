@@ -2,13 +2,18 @@
 [CmdletBinding()]
 param(
     [ValidateSet('lint', 'gate', 'solver', 'e2e-budget', 'all')][string]$Case = 'all',
-    [Parameter(Mandatory)][string]$EvidenceDirectory
+    [string]$EvidenceDirectory = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$evidence = [IO.Path]::GetFullPath($EvidenceDirectory)
+$autoEvidence = [string]::IsNullOrWhiteSpace($EvidenceDirectory)
+$evidence = if ($autoEvidence) {
+    Join-Path ([IO.Path]::GetTempPath()) ("pal-lint-test-" + [guid]::NewGuid().ToString('N'))
+} else {
+    [IO.Path]::GetFullPath($EvidenceDirectory)
+}
 if (Test-Path -LiteralPath $evidence) { throw "EvidenceDirectory must be new: $evidence" }
 [void][IO.Directory]::CreateDirectory($evidence)
 $fakeRoot = Join-Path $evidence 'repo'
@@ -81,9 +86,12 @@ exit 0
 '@
 Set-Content -LiteralPath (Join-Path $bin 'fake-godot.ps1') -Value $fakeGodot
 $saved = @{}
-foreach ($name in @('PATH', 'PAL_NO_ENV_LOCAL', 'PAL_ARTIFACTS_DIR', 'PAL_LINT_TEST_CALLS', 'PAL_LINT_TEST_EXIT', 'PAL_LINT_TEST_TRX', 'PAL_LINT_TEST_CHANGED', 'PAL_LINT_TEST_YAML_DLL', 'PAL_LINT_TEST_E2E', 'PAL_E2E_SCENARIO_PATH', 'RunAnalyzers', 'RunAnalyzersDuringBuild', 'PAL_RAW_DATA_DIR', 'PAL_CACHE_DIR')) {
+foreach ($name in @('PATH', 'PAL_NO_ENV_LOCAL', 'PAL_ARTIFACTS_DIR', 'PAL_LINT_TEST_CALLS', 'PAL_LINT_TEST_EXIT', 'PAL_LINT_TEST_TRX', 'PAL_LINT_TEST_CHANGED', 'PAL_LINT_TEST_YAML_DLL', 'PAL_LINT_TEST_E2E', 'PAL_E2E_SCENARIO_PATH', 'RunAnalyzers', 'RunAnalyzersDuringBuild', 'PAL_RAW_DATA_DIR', 'PAL_CACHE_DIR', 'PAL_ASSETS_PACK_DIR', 'GODOT_BIN', 'PAL_TEST_GODOT')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
+[Environment]::SetEnvironmentVariable('PAL_ASSETS_PACK_DIR', $null, 'Process')
+[Environment]::SetEnvironmentVariable('GODOT_BIN', $null, 'Process')
+[Environment]::SetEnvironmentVariable('PAL_TEST_GODOT', $null, 'Process')
 $hostExe = (Get-Process -Id $PID).Path
 $number = 0
 function Assert-True([bool]$Condition, [string]$Message) {
@@ -139,6 +147,15 @@ function Initialize-TestSyntheticT3Cache {
             $marker = Join-Path $info.AssetsDir $sub.MarkerRelPath
             [void][IO.Directory]::CreateDirectory((Split-Path $marker -Parent))
             Set-Content -LiteralPath $marker -Value 'synthetic metadata only'
+        }
+        if ($sub.Contains('RequiredMarkerRelPaths') -and $null -ne $sub.RequiredMarkerRelPaths) {
+            foreach ($rel in @($sub.RequiredMarkerRelPaths)) {
+                if (-not [string]::IsNullOrWhiteSpace($rel)) {
+                    $extraMarker = Join-Path $info.AssetsDir $rel
+                    [void][IO.Directory]::CreateDirectory((Split-Path $extraMarker -Parent))
+                    Set-Content -LiteralPath $extraMarker -Value 'synthetic metadata only'
+                }
+            }
         }
         Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $sub
     }
@@ -381,4 +398,7 @@ phases:
     }
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process') }
+    if ($autoEvidence -and (Test-Path -LiteralPath $evidence)) {
+        Remove-Item -LiteralPath $evidence -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

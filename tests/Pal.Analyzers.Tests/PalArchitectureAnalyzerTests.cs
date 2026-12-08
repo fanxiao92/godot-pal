@@ -650,4 +650,46 @@ public sealed class PalArchitectureAnalyzerTests
         Assert.Equal(expected, policy.Length);
         Assert.All(policy, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
     }
+
+    [Fact]
+    public async Task PAL0012_forbids_calling_Dispose_inside_Godot_Node_ExitTree_but_allows_Dispose_override()
+    {
+        const string api = """
+            using System;
+            namespace Godot {
+                public class Node {
+                    public virtual void _ExitTree() {}
+                    protected virtual void Dispose(bool disposing) {}
+                }
+            }
+            """;
+        const string bad = """
+            using System;
+            using Godot;
+            namespace Pal.Game.UI;
+            public sealed class Buf : IDisposable { public void Dispose() {} }
+            public sealed class BadView : Node {
+                private readonly Buf buf = new();
+                public override void _ExitTree() { buf.Dispose(); }
+            }
+            """;
+        const string good = """
+            using System;
+            using Godot;
+            namespace Pal.Game.UI;
+            public sealed class Buf : IDisposable { public void Dispose() {} }
+            public sealed class GoodView : Node {
+                private readonly Buf buf = new();
+                protected override void Dispose(bool disposing) {
+                    if (disposing) buf.Dispose();
+                    base.Dispose(disposing);
+                }
+            }
+            """;
+        var badDiags = await AnalyzeAsync("Pal.Game", api, bad);
+        Assert.Contains(badDiags, d => d.Id == PalArchitectureAnalyzer.ExitTreeDisposeForbiddenId);
+
+        var goodDiags = await AnalyzeAsync("Pal.Game", api, good);
+        Assert.DoesNotContain(goodDiags, d => d.Id == PalArchitectureAnalyzer.ExitTreeDisposeForbiddenId);
+    }
 }
