@@ -14,7 +14,7 @@ namespace Pal.Game.Battle;
 
 public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary }
 
-public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect }
+public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect, ConfusedHitEffect }
 
 /// <summary>One Y-sorted battle sprite entry emitted in DrawSnapshot (battle.c:434-501).</summary>
 public readonly record struct StoryBattleSpriteDrawEntry(
@@ -55,7 +55,8 @@ public partial class PalStoryBattleView : Node2D
     public int LegacyRgbaTextureCount => (background is not null ? 1 : 0) + frames.Count + effects.Count;
     public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
         + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
-        + indexedPreMagicEffects.Count + indexedFireEffects.Count + indexedSummonFrames.Count;
+        + indexedPreMagicEffects.Count + indexedFireEffects.Count + indexedSummonFrames.Count
+        + indexedConfusedHitEffects.Count;
     private readonly Dictionary<(bool Player, int Slot, int Frame, int Shift), ImageTexture> frames = new();
     private ImageTexture? background;
 
@@ -74,6 +75,7 @@ public partial class PalStoryBattleView : Node2D
     private readonly Dictionary<(int EffectId, int Frame), ImageTexture> indexedFireEffects = new();
     private readonly Dictionary<int, PalSprite> runtimeFireSprites = new();
     private readonly Dictionary<(int ChunkIndex, int Frame), ImageTexture> indexedSummonFrames = new();
+    private readonly Dictionary<int, ImageTexture> indexedConfusedHitEffects = new();
     private readonly List<int> dispatchedSfxIds = new();
 
     private ClassicBattleView combat = null!;
@@ -86,6 +88,7 @@ public partial class PalStoryBattleView : Node2D
     private IReadOnlyList<StoryPlayerFleeSnapshot>? escapePresentation;
     private StoryBattleSpellSnapshot? spellPresentation;
     private StoryBattleCastSegmentSnapshot? castSegmentPresentation;
+    private StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation;
     private int activeBaseScreenWave;
     private int activeWavePhase;
     private int[] idleFrames = [];
@@ -307,6 +310,15 @@ public partial class PalStoryBattleView : Node2D
             foreach (var frame in kv.Value.Frames)
                 indexedSummonFrames[(kv.Key, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
 
+        if (visual.EffectSprite is { Frames: { Count: > 0 } effectFrames })
+        {
+            foreach (var frame in effectFrames)
+            {
+                if (frame.Index is >= StoryEnemyFriendlyFirePresentation.FirstEffectFrame and <= StoryEnemyFriendlyFirePresentation.LastEffectFrame)
+                    indexedConfusedHitEffects[frame.Index] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            }
+        }
+
         if (compositor is null)
         {
             compositor = new PalOffscreenCompositor
@@ -347,7 +359,8 @@ public partial class PalStoryBattleView : Node2D
         int wavePhase = 0,
         string? commandMenuLabel = null,
         int highlightedAllySlot = 0,
-        BattleHudCommand? activeCommand = null)
+        BattleHudCommand? activeCommand = null,
+        StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null)
     {
         this.combat = combat; this.mode = mode;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
@@ -361,6 +374,7 @@ public partial class PalStoryBattleView : Node2D
         this.escapePresentation = escapePresentation;
         this.spellPresentation = spellPresentation;
         this.castSegmentPresentation = castSegmentPresentation;
+        this.enemyFriendlyFirePresentation = enemyFriendlyFirePresentation;
         activeBaseScreenWave = baseScreenWave;
         activeWavePhase = wavePhase;
         NumberDigits = numberDigits ?? Array.Empty<StoryNumberDigit>();
@@ -518,6 +532,7 @@ public partial class PalStoryBattleView : Node2D
             SortedSprites = sortedSprites,
             ActiveSpell = spellPresentation,
             ActiveCastSegment = castSegmentPresentation,
+            EnemyFriendlyFire = enemyFriendlyFirePresentation,
         };
         HudLayout = BuildHudLayout(DrawSnapshot);
     }
@@ -768,6 +783,14 @@ public partial class PalStoryBattleView : Node2D
             }
         }
 
+        // 6. Confused enemy friendly-fire hit FX (fight.c:4615-4628: DATA.MKF #10 frames 9..11)
+        if (enemyFriendlyFirePresentation is { } friendlyFire)
+        {
+            ordered.Add(new StoryBattleSpriteDrawEntry(
+                StoryBattleSpriteKind.ConfusedHitEffect, friendlyFire.TargetSlot, friendlyFire.EffectFrame,
+                friendlyFire.EffectPosition, 0, (int)MathF.Round(friendlyFire.EffectPosition.Y), 0));
+        }
+
         return ordered.ToArray();
     }
 
@@ -830,6 +853,9 @@ public partial class PalStoryBattleView : Node2D
             case StoryBattleSpriteKind.AttackEffect:
                 indexedAttackEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var fxTex);
                 return fxTex;
+            case StoryBattleSpriteKind.ConfusedHitEffect:
+                indexedConfusedHitEffects.TryGetValue(entry.Frame, out var cfTex);
+                return cfTex;
             default:
                 return null;
         }
@@ -1011,6 +1037,7 @@ public partial class PalStoryBattleView : Node2D
         indexedFireEffects.Clear();
         runtimeFireSprites.Clear();
         indexedSummonFrames.Clear();
+        indexedConfusedHitEffects.Clear();
         battleBackgroundIndices = [];
         battleBackgroundAlpha = [];
         dispatchedSfxIds.Clear();
@@ -1023,6 +1050,7 @@ public partial class PalStoryBattleView : Node2D
         escapePresentation = null;
         spellPresentation = null;
         castSegmentPresentation = null;
+        enemyFriendlyFirePresentation = null;
         if (compositor is not null && GodotObject.IsInstanceValid(compositor))
         {
             if (ownsCompositor)
@@ -1046,6 +1074,37 @@ public partial class PalStoryBattleView : Node2D
 
 /// <summary>fight.c 4153-4171: the failed escaper's stepped frame/offset for one pose.</summary>
 public readonly record struct StoryPlayerFleeSnapshot(int PartyIndex, int Frame, Vector2 Offset);
+
+/// <summary>fight.c 4615-4628: confused enemy friendly-fire hit effect (DATA.MKF #10 frames 9..11).</summary>
+public readonly record struct StoryEnemyFriendlyFireSnapshot(int ActorSlot, int TargetSlot, int EffectFrame, Vector2 EffectPosition);
+
+/// <summary>Steps DATA.MKF #10 frames 9..11 at the exact fight.c:4615-4616 midpoint/height offset when a confused enemy strikes another enemy.</summary>
+public sealed class StoryEnemyFriendlyFirePresentation
+{
+    public const int FirstEffectFrame = 9;
+    public const int LastEffectFrame = 11;
+    public const int EffectFrameCount = LastEffectFrame - FirstEffectFrame + 1;
+    public int Duration => EffectFrameCount + 1;
+
+    private readonly int actorSlot;
+    private readonly int targetSlot;
+    private readonly Vector2 effectPosition;
+
+    public StoryEnemyFriendlyFirePresentation(int actorSlot, int targetSlot, Vector2 actorPosition, Vector2 targetPosition, int targetFrame0Height)
+    {
+        this.actorSlot = actorSlot;
+        this.targetSlot = targetSlot;
+        float x = MathF.Floor((actorPosition.X + targetPosition.X) / 2f);
+        float y = targetPosition.Y - (targetFrame0Height / 3) + 10f;
+        effectPosition = new Vector2(x, y);
+    }
+
+    public StoryEnemyFriendlyFireSnapshot? At(int pose)
+    {
+        if (pose < 0 || pose >= EffectFrameCount) return null;
+        return new StoryEnemyFriendlyFireSnapshot(actorSlot, targetSlot, FirstEffectFrame + pose, effectPosition);
+    }
+}
 
 public readonly record struct StoryBattleDrawSnapshot(int PlayerFrame, int EnemyFrame, Vector2 PlayerPosition, Vector2 EnemyPosition, int PlayerColorShift,
     int EnemyColorShift, int? EffectFrame, Vector2 EffectPosition, int DisplayedPlayerHp, int DisplayedEnemyHp,
@@ -1079,6 +1138,7 @@ public readonly record struct StoryBattleDrawSnapshot(int PlayerFrame, int Enemy
     public IReadOnlyList<StoryBattleSpriteDrawEntry> SortedSprites { get; init; } = Array.Empty<StoryBattleSpriteDrawEntry>();
     public StoryBattleSpellSnapshot? ActiveSpell { get; init; }
     public StoryBattleCastSegmentSnapshot? ActiveCastSegment { get; init; }
+    public StoryEnemyFriendlyFireSnapshot? EnemyFriendlyFire { get; init; }
 }
 
 /// <summary>One drawn battle actor: frame, bottom-center position, palette shift and displayed HP.</summary>

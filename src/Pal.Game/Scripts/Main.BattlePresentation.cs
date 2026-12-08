@@ -67,7 +67,7 @@ public partial class Main
 
     private static StoryBattleSpellPresentation CreateNativeSpellPresentation(CheckedBattleVisualProfile visual,
         CheckedBattleVisualTeam team, BattleMagicVisualSpec spec, bool casterIsPlayer, int targetSlot,
-        ClassicBattleView combat, uint startedAtMs, int? frameCount = null, Func<int, int>? fireFrames = null)
+        ClassicBattleView combat, uint startedAtMs, int? frameCount = null, Func<int, int>? fireFrames = null, int baseScreenWave = 0)
     {
         var players = visual.PlayerOrigins(combat.Players.Count).Select(position => (Vector2)position).ToArray();
         var enemies = new Vector2[combat.Enemies.Count];
@@ -80,7 +80,7 @@ public partial class Main
             ? visual.SummonSprites.TryGetValue(spec.SummonSpriteChunkIndex, out var summon) ? Math.Max(1, summon.Frames.Count) : 1
             : fireFrames(spec.Effect));
         return new(spec, casterIsPlayer, targetSlot, count, players, enemies, startedAtMs,
-            baseScreenWave: 0, fireFrameCountResolver: fireFrames);
+            baseScreenWave: baseScreenWave, fireFrameCountResolver: fireFrames);
     }
 
     private StoryBattleSpellPresentation CreateWorldSpellPresentation(BattleMagicVisualSpec spec,
@@ -107,7 +107,7 @@ public partial class Main
                 throw new System.IO.InvalidDataException("Native battle summon sprite is missing.");
         }
         return CreateNativeSpellPresentation(worldBattleVisual!, worldBattleTeam!, spec,
-            casterIsPlayer, targetSlot, combat, now, count, FireFrames);
+            casterIsPlayer, targetSlot, combat, now, count, FireFrames, baseScreenWave: worldBattleBaseScreenWave);
     }
 
     /// <summary>The active battle's native cutscene presentation, separate from exploration playback.</summary>
