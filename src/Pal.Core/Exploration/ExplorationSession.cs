@@ -40,9 +40,10 @@ public sealed class ExplorationSession
     // optionally the leader; the retained plan is rebuilt from the current leader position.
     internal void ReplaceRules(StaticSceneRules replaced, StaticLeader? leader = null)
     {
-        rules = replaced;
         var next = leader ?? Current.Leader;
-        Current = new(next, false, rules.BuildPlan(next));
+        var plan = replaced.BuildPlan(next);
+        rules = replaced;
+        Current = new(next, false, plan);
     }
 
     public bool Update(uint ticksMilliseconds, int? direction)

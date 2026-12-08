@@ -221,7 +221,7 @@ public class PrepareItemBitmapsTests
         var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(new Color(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f));
         var texture = ImageTexture.CreateFromImage(image);
-        texture.TakeOverPath(uri);
+        texture.SetPathCache(uri);
         return texture;
     }
 

@@ -127,12 +127,12 @@ public sealed class ExternalPolicyBridge : IPlaytestPolicy, IDisposable
             {
                 if (!process.HasExited)
                 {
-                    try { process.StandardInput.Close(); } catch { }
+                    try { process.StandardInput.Close(); } catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException) { }
                     if (!process.WaitForExit(1000))
                         process.Kill(entireProcessTree: true);
                 }
             }
-            catch { }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or ObjectDisposedException) { }
             finally
             {
                 process.Dispose();

@@ -28,7 +28,7 @@ public partial class ExplorationObserver : Node
         {
             GameProjectMount.EnsureMounted();
             GD.Print($"OWNED_OBSERVER:pid={OS.GetProcessId()}:executable={OS.GetExecutablePath()}:created={System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime():O}");
-            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn").Instantiate<Main>();
+            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn", cacheMode: ResourceLoader.CacheMode.IgnoreDeep).Instantiate<Main>();
             AddChild(main);
             Check(main.Exploration != null, "Main exposes initialized exploration");
             Focus(true); // Public Window signal injection, not an assertion about OS focus.
@@ -175,7 +175,7 @@ public partial class ExplorationObserver : Node
         string evidence = OS.GetEnvironment("PAL_EXPLORATION_GPU_EVIDENCE");
         Check(!string.IsNullOrEmpty(evidence), "scene2 input evidence directory required");
         Directory.CreateDirectory(evidence);
-        var data = ResourceLoader.Load<PalSceneData>("res://Assets/Scenes/Scene.tres");
+        var data = ResourceLoader.Load<PalSceneData>("res://Assets/Scenes/Scene.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         Check(data.SceneId == 2 && data.Objects.Count == 32, "real scene2 native objects");
         for (int i = 0; i < 4; i++) Bindings(new[] { "south", "west", "north", "east" }[i], i);
         Scene2InputLiteral(736, 688, 0, 0, 0, 576, 576, false);
@@ -542,7 +542,7 @@ public partial class ExplorationObserver : Node
         string evidence = OS.GetEnvironment("PAL_EXPLORATION_GPU_EVIDENCE");
         Check(!string.IsNullOrEmpty(evidence), "integration evidence directory required");
         Directory.CreateDirectory(evidence);
-        var data = ResourceLoader.Load<PalSceneData>("res://Assets/Scenes/Scene.tres");
+        var data = ResourceLoader.Load<PalSceneData>("res://Assets/Scenes/Scene.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         string[] args = OS.GetCmdlineUserArgs();
         int profileArgument = Array.IndexOf(args, "--m2-profile");
         string profileUri = profileArgument < 0 ? NativeExplorationProfile.DefaultUri : args[profileArgument + 1];

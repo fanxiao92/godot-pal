@@ -141,14 +141,16 @@ $tmpScript = Join-Path ([IO.Path]::GetTempPath()) ("pal-inspect-" + [guid]::NewG
 [IO.File]::WriteAllText($tmpScript, (($gdLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
 
 try {
-    Invoke-WithPalEngineSerialLock -OwnerLabel 'inspect-pal-world' -ScriptBlock {
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'inspect-pal-world' -RepositoryRoot $repoRoot -ScriptBlock {
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
         $psi = [Diagnostics.ProcessStartInfo]::new()
         $psi.FileName = $godot
         $psi.WorkingDirectory = $repoRoot
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
+        Set-ProcessStartInfoEnvironment -StartInfo $psi -EnvMap $isoEnv
         foreach ($arg in @('--headless', '--quit', '--path', (Join-Path $repoRoot 'src/Pal.Game'), '--script', $tmpScript)) {
             [void]$psi.ArgumentList.Add($arg)
         }

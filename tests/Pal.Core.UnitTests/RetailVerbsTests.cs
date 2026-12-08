@@ -287,16 +287,129 @@ public sealed class RetailVerbsTests
         var fixture = Fixture(false);
         CopyCommand(fixture, 1, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""");
         CopyCommand(fixture, 2, 0, """{"op":"end","mode":"keep"}""");
+        var random = OriginalBattleRandom.FromState(0x12345678);
+        uint sharedState = random.CurrentState;
+        string ownerBefore = System.Text.Json.JsonSerializer.Serialize(owner.Roles);
         var script = TriggerScriptSession.ForSharedRoles(fixture.Load(), Language(), content,
-            new CopyBattleRandom(), owner, source);
+            random, owner, source);
         script.Start("story", "owner28", 28);
         var battle = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Completion!.Outcome);
+        Assert.Equal(sharedState, random.CurrentState);
+        for (int step = 0; step < 100 && battle.Session.Result is null; step++)
+        {
+            Assert.Null(battle.Session.PendingPause);
+            if (battle.Session.Current.Phase == ClassicBattlePhase.Selecting)
+            {
+                battle.Session.SelectAttack(0, 0);
+                battle.Session.SelectAttack(1, 0);
+            }
+            else
+                Assert.True(battle.Session.Advance());
+        }
+        var result = Assert.IsType<BattleResult>(battle.Session.Result);
+        Assert.Equal(ClassicBattlePhase.Won, result.Outcome);
         Assert.Equal((2, 60, 4), (owner.Roles[4].Level, owner.Roles[4].Hp, owner.Roles[4].Mp));
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.Equal(ownerBefore, System.Text.Json.JsonSerializer.Serialize(owner.Roles));
+        Assert.Equal(sharedState, random.CurrentState);
+        Assert.False(script.AcknowledgeBattle(Guid.NewGuid(), result));
+        Assert.Equal(ownerBefore, System.Text.Json.JsonSerializer.Serialize(owner.Roles));
+        Assert.Equal(sharedState, random.CurrentState);
+        Assert.True(script.AcknowledgeBattle(battle.Id, result));
+        Assert.False(script.AcknowledgeBattle(battle.Id, result));
+        Assert.Equal(result.RandomState, random.CurrentState);
+        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.Equal((28, 1), (script.Caller, script.ReturnEntry));
+        var copy = source.CreateIsolatedCopy();
+        var copiedOwner = Assert.IsType<RoleLiveState>(copy.RoleLiveState);
+        var grown = copiedOwner.Roles[4];
+        // Exact numerical growth is retained in the rule companion. This formal proof
+        // checks every transported field and the one actual owned merge without fake entropy.
+        var settled = result.State.Roles.Single(role => role.RoleId == 4);
+        foreach (var row in result.State.Roles)
+        {
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(row),
+                System.Text.Json.JsonSerializer.Serialize(owner.Roles[row.RoleId]));
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(row),
+                System.Text.Json.JsonSerializer.Serialize(copiedOwner.Roles[row.RoleId]));
+        }
+        Assert.Equal((4, 3, 0), (grown.RoleId, grown.Level, grown.CoveredByRoleId));
+        Assert.Equal(new BattleExperienceSnapshot(25, 3, 17), grown.PrimaryExperience);
+        Assert.Equal(new int[6], grown.Equipment);
+        Assert.Equal(new[] { 9, 10 }.Concat(new int[30]), grown.Magics);
+        Assert.Equal(new int[9], grown.Statuses);
+        Assert.Equal((settled.Hp, settled.Mp, settled.MaxHp, settled.MaxMp),
+            (copy.PartyVitals[4].Hp, copy.PartyVitals[4].Mp,
+             copy.PartyVitals[4].MaxHp, copy.PartyVitals[4].MaxMp));
+        Assert.Equal((2, 60, 4, 40), (beforeBattle.RoleLiveState!.Roles[4].Level,
+            beforeBattle.PartyVitals[4].Hp, beforeBattle.PartyVitals[4].Mp, beforeBattle.RoleLiveState.Roles[4].Attack));
+        Assert.Equal((2, 100, 20), (copiedOwner.Roles[5].Level, copy.PartyVitals[5].Hp, copy.PartyVitals[5].Mp));
+        foreach (int id in new[] { 1, 4, 5 })
+        {
+            Assert.NotSame(owner.Roles[id], copiedOwner.Roles[id]);
+            Assert.NotSame(owner.Roles[id].Equipment, copiedOwner.Roles[id].Equipment);
+            Assert.NotSame(owner.Roles[id].Magics, copiedOwner.Roles[id].Magics);
+            Assert.NotSame(owner.Roles[id].Statuses, copiedOwner.Roles[id].Statuses);
+            Assert.NotSame(owner.Roles[id].HiddenExperience, copiedOwner.Roles[id].HiddenExperience);
+        }
+        Assert.Throws<NotSupportedException>(() => ((IList<int>)grown.Magics)[0] = 99);
+        Assert.Throws<NotSupportedException>(() => ((IList<int>)grown.Statuses)[0] = 99);
+        VitalScript(source, 0, -10).Start("story", "owner28", 4);
+        VitalScript(copy, 0, -7).Start("story", "owner28", 4);
+        Assert.Equal((settled.Hp - 10, settled.Mp - 10), (source.PartyVitals[4].Hp, source.PartyVitals[4].Mp));
+        Assert.Equal((settled.Hp - 7, settled.Mp - 7), (copy.PartyVitals[4].Hp, copy.PartyVitals[4].Mp));
+        Assert.Equal((settled.Hp - 7, settled.Mp - 7), (copiedOwner.Roles[4].Hp, copiedOwner.Roles[4].Mp));
+        Assert.Equal(settled.Attack, copiedOwner.Roles[4].Attack);
+    }
+
+    [Fact]
+    public void CreateIsolatedCopy_preserves_exact_growth_rule_snapshot_and_independent_vitals()
+    {
+        var panel = Role(1) with
+        {
+            Attack = 40, MagicPower = 12, Defense = 20, Dexterity = 100, FleeRate = 6,
+            HiddenExperience = new Dictionary<string, BattleExperienceSnapshot>
+            {
+                ["health"] = new(7, 3, 55), ["magic"] = new(7, 3, 55), ["attack"] = new(7, 3, 55),
+                ["magicPower"] = new(7, 3, 55), ["defense"] = new(7, 3, 55),
+                ["dexterity"] = new(7, 3, 55), ["flee"] = new(7, 3, 55)
+            },
+            Magics = new[] { 9 }.Concat(new int[31]).ToArray()
+        };
+        var owner = new RoleLiveState([panel with { Hp = 80, Mp = 8 },
+            panel with { RoleId = 4, Hp = 60, Mp = 4, Dexterity = 120 }, Role(5)]);
+        var source = DynamicEventWorld.ForHost(Rules(), Leader(), 2, 0, 0, owner, new[] { 4, 1 });
+        var beforeBattle = source.CreateIsolatedCopy();
+        var growth = new ClassicBattleGrowthData(Enumerable.Repeat(100, 100).ToArray(), [new(2, 9), new(3, 10)]);
+        var content = new TriggerBattleContent([panel, panel with { RoleId = 4, Dexterity = 120 }],
+            [new(4, 100, 150, 40, 20, 120), new(1, 100, 150, 40, 20, 100)],
+            new Dictionary<int, ClassicBattleGrowthData> { [1] = growth, [4] = growth },
+            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>>
+            { [18] = new[] { new ClassicBattleEnemy(7, 0, 43, 0, 0, 0, 1) { Experience = 120 } } },
+            panelDeclaredRoles: [1, 4]);
+        // Exact public rule proof retains the original entropy sequence. Reconstructing a
+        // world below is a copy fixture; it does not impersonate an owned BattleResult merge.
+        var combatRoles = new[] { 4, 1 }.Select(id => owner.Roles[id]).ToArray();
+        var players = content.Players.Select(player =>
+        {
+            var current = owner.Roles[player.RoleId];
+            return player with
+            {
+                Hp = current.Hp, MaxHp = current.MaxHp, Mp = current.Mp, MaxMp = current.MaxMp,
+                Magics = current.Magics, Attack = current.Attack, Defense = current.Defense,
+                Dexterity = current.Dexterity, MagicPower = current.MagicPower, FleeRate = current.FleeRate,
+                PoisonResistance = current.PoisonResistance, ElementalResistance = current.ElementalResistance
+            };
+        }).ToArray();
+        var lifecycle = new ClassicBattleLifecycleSession(combatRoles, players, content.EnemyTeams[18],
+            content.GrowthByRole, new CopyBattleRandom(), BattleEquipmentState.Initialize(content));
+        lifecycle.SelectAttack(0, 0);
+        lifecycle.SelectAttack(1, 0);
+        Assert.True(lifecycle.ResolveNextAction());
+        Assert.Equal(ClassicBattlePhase.Won, lifecycle.Completion!.Outcome);
+        Assert.Equal((2, 60, 4), (owner.Roles[4].Level, owner.Roles[4].Hp, owner.Roles[4].Mp));
+        owner = new RoleLiveState(lifecycle.Current.Roles.Values.Concat(
+            owner.Roles.Values.Where(role => role.RoleId == 5)).ToArray());
+        source = DynamicEventWorld.ForHost(Rules(), Leader(), 2, 0, 0, owner, new[] { 4, 1 });
         var copy = source.CreateIsolatedCopy();
         var copiedOwner = Assert.IsType<RoleLiveState>(copy.RoleLiveState);
         var grown = copiedOwner.Roles[4];

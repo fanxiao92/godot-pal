@@ -17,7 +17,9 @@ $timeout = 60
 if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options['-TimeoutSeconds'], [ref]$timeout) -or $timeout -lt 1 -or $timeout -gt 600)) {
     [Console]::Error.WriteLine('Prepare-BattleContext argument error: -TimeoutSeconds must be 1..600.'); exit 2
 }
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
+Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 function Test-Inside([string]$Child,[string]$Parent) { $Child.Equals($Parent,$comparison) -or $Child.StartsWith($Parent.TrimEnd([IO.Path]::DirectorySeparatorChar)+[IO.Path]::DirectorySeparatorChar,$comparison) }
 function Assert-NoLink([string]$Path) {
@@ -36,8 +38,9 @@ function Resolve-StaticAssetUri([string]$Uri,[string]$Name,[bool]$Directory) {
     elseif(-not [IO.File]::Exists($path)){throw "$Name must select an existing file."}
     return $path
 }
-function Invoke-Checked([string]$File,[string[]]$Arguments,[string]$Marker) {
+function Invoke-Checked([string]$File,[string[]]$Arguments,[string]$Marker,[System.Collections.IDictionary]$EnvMap=$null) {
     $info=[Diagnostics.ProcessStartInfo]::new(); $info.FileName=$File; $info.WorkingDirectory=$project; $info.UseShellExecute=$false; $info.RedirectStandardOutput=$true; $info.RedirectStandardError=$true
+    if ($null -ne $EnvMap) { Set-ProcessStartInfoEnvironment -StartInfo $info -EnvMap $EnvMap }
     foreach($argument in $Arguments){$info.ArgumentList.Add($argument)}
     $process=[Diagnostics.Process]::new(); $process.StartInfo=$info
     try { $null=$process.Start(); $stdout=$process.StandardOutput.ReadToEndAsync(); $stderr=$process.StandardError.ReadToEndAsync(); if(-not $process.WaitForExit($timeout*1000)){$process.Kill($true);$process.WaitForExit();throw "Preparation process timed out after $timeout seconds (process tree killed)."}; $text=$stdout.GetAwaiter().GetResult()+"`n"+$stderr.GetAwaiter().GetResult(); $plain=$text-replace '\x1B\[[0-?]*[ -/]*[@-~]',''; if($process.ExitCode-ne 0-or $plain-match '(?im)^\s*(ERROR:|SCRIPT ERROR:|Unhandled exception|.*\berror (MSB|NU|CS)\d+)'){throw "Preparation process failed (exit $($process.ExitCode)):`n$plain"}; if(-not $plain.Contains($Marker)){throw "Preparation process did not confirm $Marker`n$plain"} } finally {$process.Dispose()}
@@ -60,22 +63,25 @@ try {
     if(($files|Sort-Object)-join ',' -cne 'battle-context.json,index.json'){throw 'InputPath must contain exactly index.json and battle-context.json.'}
     if([IO.File]::Exists($outputRoot)){throw 'OutputPath is an existing file.'}
     if([IO.Directory]::Exists($outputRoot)-and @([IO.Directory]::EnumerateFileSystemEntries($outputRoot)).Count-ne 0){throw 'OutputPath must be new or empty; no overwrite is supported.'}
-    $godot=$options['-GodotPath']; if(-not $godot){$godot=$env:GODOT_BIN}; if(-not $godot){$godot=(Get-Command godot -ErrorAction Stop).Source}; $godot=(Get-Command $godot -ErrorAction Stop).Source
-    Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
-    $null=Resolve-StaticAssetUri $options['-StaticResources'] 'StaticResources' $true; $null=Resolve-StaticAssetUri $options['-StaticProfile'] 'StaticProfile' $false; Assert-NoLink $staticScene; Assert-TreeNoLink $staticRoot
-    $resourceArgs=@()
-    if($options.ContainsKey('-BattleResources')){
-        $bindingPath=[IO.Path]::GetFullPath($options['-BattleResources']); Assert-NoLink $bindingPath
-        if(-not [IO.File]::Exists($bindingPath)){throw 'BattleResources must select an existing binding file.'}
-        if((Test-Inside $bindingPath $project)){throw 'BattleResources must be outside src/Pal.Game.'}
-        if(Test-Inside $bindingPath $inputRoot){throw 'BattleResources must not be inside the authored input directory.'}
-        $resourceArgs=@('--battle-resources',$bindingPath)
+    $godotOpt = if ($options.ContainsKey('-GodotPath')) { $options['-GodotPath'] } else { '' }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'prepare-battle-context' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
+        Invoke-Checked 'dotnet' @('build',(Join-Path $project 'Pal.Game.csproj'),'--disable-build-servers','--nologo','--verbosity','quiet') ''
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot
+        $null=Resolve-StaticAssetUri $options['-StaticResources'] 'StaticResources' $true; $null=Resolve-StaticAssetUri $options['-StaticProfile'] 'StaticProfile' $false; Assert-NoLink $staticScene; Assert-TreeNoLink $staticRoot
+        $resourceArgs=@()
+        if($options.ContainsKey('-BattleResources')){
+            $bindingPath=[IO.Path]::GetFullPath($options['-BattleResources']); Assert-NoLink $bindingPath
+            if(-not [IO.File]::Exists($bindingPath)){throw 'BattleResources must select an existing binding file.'}
+            if((Test-Inside $bindingPath $project)){throw 'BattleResources must be outside src/Pal.Game.'}
+            if(Test-Inside $bindingPath $inputRoot){throw 'BattleResources must not be inside the authored input directory.'}
+            $resourceArgs=@('--battle-resources',$bindingPath)
+        }
+        $editorArgs = @('--headless','--path',$project,'res://Editor/PrepareBattleContext.tscn','--','--battle-input',$inputRoot,'--battle-output',$outputRoot,'--static-resources',$options['-StaticResources'],'--static-profile',$options['-StaticProfile']) + $resourceArgs
+        Invoke-Checked $godot $editorArgs 'PAL_PREPARE_BATTLE_CONTEXT:first-mandatory-battle-pre-trigger-v1' $isoEnv
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
+        $null=Resolve-StaticAssetUri $options['-StaticResources'] 'StaticResources' $true; $null=Resolve-StaticAssetUri $options['-StaticProfile'] 'StaticProfile' $false; Assert-NoLink $staticScene; Assert-TreeNoLink $staticRoot
     }
-    $editorArgs = @('--headless','--path',$project,'res://Editor/PrepareBattleContext.tscn','--','--battle-input',$inputRoot,'--battle-output',$outputRoot,'--static-resources',$options['-StaticResources'],'--static-profile',$options['-StaticProfile']) + $resourceArgs
-    Invoke-Checked $godot $editorArgs 'PAL_PREPARE_BATTLE_CONTEXT:first-mandatory-battle-pre-trigger-v1'
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
-    $null=Resolve-StaticAssetUri $options['-StaticResources'] 'StaticResources' $true; $null=Resolve-StaticAssetUri $options['-StaticProfile'] 'StaticProfile' $false; Assert-NoLink $staticScene; Assert-TreeNoLink $staticRoot
     Write-Host 'Prepared native Godot battle context: Battle/Profile.tres'; exit 0
 } catch { [Console]::Error.WriteLine("Prepare-BattleContext failed: $($_.Exception.Message)`nNo existing output is overwritten; temporary partial resources are not retained."); exit 1 }

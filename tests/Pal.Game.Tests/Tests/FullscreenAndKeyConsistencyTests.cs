@@ -656,6 +656,15 @@ public class FullscreenAndKeyConsistencyTests
                 BinarySha256 = FakeSha,
             };
             Save(rng1, "Cutscenes/Rng-1.res");
+            var fbp0 = new PalFbpImage
+            {
+                FbpId = 0,
+                Width = 320,
+                Height = 200,
+                Indices = new byte[PalFbpImage.ExpectedByteLength],
+            };
+            Save(fbp0, "Cutscenes/Fbp-0.res");
+
             var fbp2 = new PalFbpImage
             {
                 FbpId = 2,
@@ -672,6 +681,7 @@ public class FullscreenAndKeyConsistencyTests
             };
             cutsceneManifest.RngMovieUris[1] = RootUri + "/Cutscenes/Rng-1.res";
             cutsceneManifest.RngFrameCounts[1] = rngFrames;
+            cutsceneManifest.FbpImageUris[0] = RootUri + "/Cutscenes/Fbp-0.res";
             cutsceneManifest.FbpImageUris[2] = RootUri + "/Cutscenes/Fbp-2.res";
             Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
         }
@@ -717,7 +727,7 @@ public class FullscreenAndKeyConsistencyTests
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             var err = ResourceSaver.Save(resource, uri);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
-            resource.TakeOverPath(uri);
+            resource.SetPathCache(uri);
             return resource;
         }
 

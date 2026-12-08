@@ -29,6 +29,41 @@ namespace Pal.Game.Tests;
 public class MultiSceneWorldHostTests
 {
     [TestCase]
+    public void Native_world_authoring_preserves_external_resource_paths_without_cache_registration()
+    {
+        var saved = new List<(Resource Resource, string Uri)>();
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 1, scene1OnTeleport: 0,
+            scene2OnEnter: 9, scene2OnTeleport: 0,
+            scene3OnEnter: 12, scene3OnTeleport: 14,
+            obj1Trigger: 4, obj4Trigger: 16,
+            commandsJson: BuildFullLoopCommandsJson(),
+            onSaved: (resource, uri) => saved.Add((resource, uri)));
+        AssertThat(saved.Count).IsGreater(0);
+        foreach (var (resource, uri) in saved)
+        {
+            AssertThat(resource.ResourcePath).IsEqual(uri);
+            AssertThat(ResourceLoader.HasCached(uri)).OverrideFailureMessage(
+                "Native world authoring must preserve external paths without registering ResourceCache entries.").IsFalse();
+        }
+        string sceneUri = fixture.RootUri + "/Scenes/Scene-1.tres";
+        string sceneText = Godot.FileAccess.GetFileAsString(sceneUri);
+        foreach (string relative in new[] { "Maps/Map-1.tres", "Palettes/Palette-0.tres", "Sprites/Sprite-10.tres", "Sprites/Sprite-11.tres" })
+            AssertThat(sceneText).Contains("path=\"" + fixture.RootUri + "/" + relative + "\"");
+        AssertThat(Godot.FileAccess.GetFileAsString(fixture.RootUri + "/Maps/Map-1.tres"))
+            .Contains("path=\"" + fixture.RootUri + "/Tiles/Tiles-1.tres\"");
+        var scene = ResourceLoader.Load<PalSceneData>(sceneUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+        AssertThat((scene.SceneId, scene.MapId, scene.WEventObjectIndex, scene.NextEventObjectIndex)).IsEqual((1, 1, 0, 2));
+        AssertThat((scene.Map.MapId, scene.Map.Width, scene.Map.Height, scene.Map.RawCells.Length)).IsEqual((1, 64, 128, 16384));
+        AssertThat(scene.Map.Tiles.ResourcePath).IsEqual(fixture.RootUri + "/Tiles/Tiles-1.tres");
+        AssertThat(scene.Map.Tiles.Frames.Count).IsEqual(2);
+        AssertThat(scene.Sprites.Select(sprite => sprite.SpriteId).ToArray()).ContainsExactly(10, 11);
+        AssertThat((scene.Sprites[0].Frames[0].Width, scene.Sprites[0].Frames[0].Height)).IsEqual((16, 24));
+        AssertThat((scene.Palette.Rgb[1], scene.Palette.Rgb[2])).IsEqual(((byte)40, (byte)80));
+        AssertThat(saved.All(item => !ResourceLoader.HasCached(item.Uri))).IsTrue();
+    }
+
+    [TestCase]
     public void World_manifest_cli_arguments_validate_and_reject_invalid_combinations()
     {
         var valid = GameSceneConfiguration.FromArguments(
@@ -666,6 +701,7 @@ public class MultiSceneWorldHostTests
         private const string FakeSha = "1111111111111111111111111111111111111111111111111111111111111111";
         public string RootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");
         public string ManifestUri => RootUri + "/WorldManifest.tres";
+        private readonly Action<Resource, string>? onSaved;
 
         public SyntheticNativeWorldFixture(
             int scene1OnEnter, int scene1OnTeleport,
@@ -673,8 +709,10 @@ public class MultiSceneWorldHostTests
             int scene3OnEnter, int scene3OnTeleport,
             int obj1Trigger, int obj4Trigger,
             string commandsJson,
-            int[]? role0StartingEquipment = null)
+            int[]? role0StartingEquipment = null,
+            Action<Resource, string>? onSaved = null)
         {
+            this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
             // 1. Palettes (day + night)
@@ -871,7 +909,8 @@ public class MultiSceneWorldHostTests
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             var err = ResourceSaver.Save(resource, uri);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
-            resource.TakeOverPath(uri);
+            resource.SetPathCache(uri);
+            onSaved?.Invoke(resource, uri);
             return resource;
         }
 

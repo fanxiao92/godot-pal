@@ -19,12 +19,64 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $projectDir = Join-Path $repoRoot 'src/Pal.Game'
 Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
 
+function Resolve-RealPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $cur = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path))
+    $suffix = [Collections.Generic.Stack[string]]::new()
+    $hops = 0
+
+    while (-not [string]::IsNullOrWhiteSpace($cur)) {
+        $parent = Split-Path -Path $cur -Parent
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $cur) {
+            break
+        }
+
+        $resolved = $null
+        if ([IO.Directory]::Exists($cur)) {
+            $resolved = ([IO.DirectoryInfo]::new($cur)).ResolveLinkTarget($true)
+        } elseif ([IO.File]::Exists($cur)) {
+            $resolved = ([IO.FileInfo]::new($cur)).ResolveLinkTarget($true)
+        }
+
+        if ($null -ne $resolved -and $hops -lt 32) {
+            $targetFull = $resolved.FullName
+            if ($IsWindows -and $targetFull -match '^\\\\\?\\([A-Za-z]:.*)$') {
+                $targetFull = $Matches[1]
+            }
+            $cur = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($targetFull))
+            $hops++
+            continue
+        }
+
+        $leaf = Split-Path -Path $cur -Leaf
+        if (-not [string]::IsNullOrWhiteSpace($leaf)) {
+            $suffix.Push($leaf)
+        }
+        $cur = [IO.Path]::TrimEndingDirectorySeparator($parent)
+    }
+
+    $result = $cur
+    while ($suffix.Count -gt 0) {
+        $result = Join-Path $result $suffix.Pop()
+    }
+    return [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($result))
+}
+
+function Test-PathInside {
+    param([string]$Child, [string]$Parent)
+    $cmp = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $c = Resolve-RealPath -Path $Child
+    $p = Resolve-RealPath -Path $Parent
+    return $c.Equals($p, $cmp) -or $c.StartsWith($p + [IO.Path]::DirectorySeparatorChar, $cmp)
+}
+
 function Invoke-CheckedProcess {
     param(
         [Parameter(Mandatory)][string]$File,
         [Parameter(Mandatory)][string[]]$Arguments,
         [Parameter(Mandatory)][int]$TimeoutSec,
-        [string]$RequiredMarker = ''
+        [string]$RequiredMarker = '',
+        [System.Collections.IDictionary]$EnvMap = $null
     )
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $File
@@ -32,6 +84,9 @@ function Invoke-CheckedProcess {
     $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    if ($null -ne $EnvMap) {
+        Set-ProcessStartInfoEnvironment -StartInfo $info -EnvMap $EnvMap
+    }
     foreach ($arg in $Arguments) {
         $info.ArgumentList.Add($arg)
     }
@@ -87,25 +142,37 @@ try {
     }
     [void][IO.Directory]::CreateDirectory($outRoot)
 
-    $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
+    $isSharedOutDir = -not (Test-PathInside -Child $outRoot -Parent $repoRoot)
 
-    if ($env:PAL_PACK_SKIP_BUILD -ne '1') {
-        $gameProj = Join-Path $projectDir 'Pal.Game.csproj'
-        Invoke-CheckedProcess -File 'dotnet' `
-            -Arguments @('build', $gameProj, '--disable-build-servers', '--nologo', '--verbosity', 'quiet') `
-            -TimeoutSec ([Math]::Min($TimeoutSeconds, 300))
-    }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'pack-external-assets' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
 
-    $godotArgs = [Collections.Generic.List[string]]::new()
-    foreach ($a in @('--headless', '--audio-driver', 'Dummy', '--path', $projectDir, 'res://Editor/PackExternalAssets.tscn', '--', '--source-dir', $sourceRoot, '--out-dir', $outRoot, '--only', $onlyNorm, '--prepare-signature', $PrepareSignature)) {
-        $godotArgs.Add($a)
-    }
-    if (-not [string]::IsNullOrWhiteSpace($ImportedDir)) {
-        $godotArgs.Add('--imported-dir')
-        $godotArgs.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($ImportedDir)))
-    }
+        if ($env:PAL_PACK_SKIP_BUILD -ne '1') {
+            $gameProj = Join-Path $projectDir 'Pal.Game.csproj'
+            Invoke-CheckedProcess -File 'dotnet' `
+                -Arguments @('build', $gameProj, '--disable-build-servers', '--nologo', '--verbosity', 'quiet') `
+                -TimeoutSec ([Math]::Min($TimeoutSeconds, 300))
+        }
 
-    Invoke-CheckedProcess -File $godot -Arguments $godotArgs.ToArray() -TimeoutSec $TimeoutSeconds -RequiredMarker 'PAL_PACK_EXTERNAL_ASSETS:'
+        $godotArgs = [Collections.Generic.List[string]]::new()
+        foreach ($a in @('--headless', '--audio-driver', 'Dummy', '--path', $projectDir, 'res://Editor/PackExternalAssets.tscn', '--', '--source-dir', $sourceRoot, '--out-dir', $outRoot, '--only', $onlyNorm, '--prepare-signature', $PrepareSignature)) {
+            $godotArgs.Add($a)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($ImportedDir)) {
+            $godotArgs.Add('--imported-dir')
+            $godotArgs.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($ImportedDir)))
+        }
+
+        $runPack = {
+            Invoke-CheckedProcess -File $godot -Arguments $godotArgs.ToArray() -TimeoutSec $TimeoutSeconds -RequiredMarker 'PAL_PACK_EXTERNAL_ASSETS:' -EnvMap $isoEnv
+        }
+        if ($isSharedOutDir) {
+            Invoke-WithPalSharedCacheWriteLock -OwnerLabel 'pack-external-assets' -ScriptBlock $runPack
+        } else {
+            & $runPack
+        }
+    }
     Write-Host "Packed external native asset pack(s) ($onlyNorm) to $outRoot."
     exit 0
 } catch {

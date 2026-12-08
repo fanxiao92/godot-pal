@@ -1,4 +1,4 @@
-﻿# Windows x64 pure-engine shell exporter, zero-copyright GDPC/Zip auditor, and headless smoke runner (M11-4 #360, ADR-0010).
+# Windows x64 pure-engine shell exporter, zero-copyright GDPC/Zip auditor, and headless smoke runner (M11-4 #360, ADR-0010).
 # Intentionally named Package-Win64.ps1 (not Prepare-*.ps1) to stay distinct from assets prepare wrappers.
 [CmdletBinding(PositionalBinding = $false)]
 param(
@@ -189,17 +189,22 @@ try {
         throw "Output path is an existing file: $resolvedOutDir"
     }
 
-    # Step 1: Verify pinned Godot 4.7.2 .NET and 4.7.2.stable.mono export templates
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -RepositoryRoot $repoRoot -ScriptBlock {
+    # Step 1: Verify pinned Godot 4.7.2 .NET and 4.7.2.stable.mono export templates BEFORE redirecting user:// env vars
     Write-Host '==> [1/7] Verifying Godot 4.7.2 .NET and export templates (4.7.2.stable.mono)'
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPath
     $tplDir = Assert-ExportTemplatesReady -ExplicitDir $TemplatesDir -GodotExe $godot
+    $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot -LinkExportTemplates -ExplicitExportTemplatesDir $tplDir
+    $isoEnvTable = @{}
+    foreach ($k in $isoEnv.Keys) { $isoEnvTable[[string]$k] = [string]$isoEnv[$k] }
     Write-Host "Godot ready: $script:PinnedGodotVersion; templates ready: $script:TemplateVersionDirName"
 
     # Step 2: Godot headless import warmup
     Write-Host '==> [2/7] Running Godot headless import for src/Pal.Game'
     $importRes = Invoke-ProcessWithTimeout -File $godot `
         -Arguments @('--headless', '--path', $gameProjectDir, '--editor', '--import') `
-        -WorkingDirectory $repoRoot -TimeoutSec $TimeoutSeconds
+        -WorkingDirectory $repoRoot -TimeoutSec $TimeoutSeconds `
+        -SetEnvVars $isoEnvTable
     if ($importRes.ExitCode -ne 0) {
         throw "Godot import failed (exit $($importRes.ExitCode)):`n$($importRes.StdOut)`n$($importRes.StdErr)"
     }
@@ -264,14 +269,16 @@ EndGlobal
         [IO.File]::WriteAllText($ephemeralSlnPath, $ephemeralSlnContent, $utf8NoBom)
         $createdEphemeralSln = $true
     }
+    $exportEnvVars = @{
+        DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
+        MSBUILDDISABLENODEREUSE              = '1'
+        UseSharedCompilation                 = 'false'
+    }
+    foreach ($k in $isoEnvTable.Keys) { $exportEnvVars[$k] = $isoEnvTable[$k] }
     $exportRes = Invoke-ProcessWithTimeout -File $godot `
         -Arguments @('--headless', '--path', $gameProjectDir, '--export-release', 'Windows Desktop', $exportExePath) `
         -WorkingDirectory $repoRoot -TimeoutSec $TimeoutSeconds `
-        -SetEnvVars @{
-            DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
-            MSBUILDDISABLENODEREUSE              = '1'
-            UseSharedCompilation                 = 'false'
-        }
+        -SetEnvVars $exportEnvVars
     $exportCombined = ($exportRes.StdOut + "`n" + $exportRes.StdErr) -replace '\x1B\[[0-?]*[ -/]*[@-~]', ''
     if ($exportRes.ExitCode -ne 0 -or $exportCombined -match '(?im)^\s*(ERROR:|Unhandled exception)') {
         throw "Godot headless export failed (exit $($exportRes.ExitCode)):`n$exportCombined"
@@ -333,7 +340,8 @@ EndGlobal
     $smoke1 = Invoke-ProcessWithTimeout -File $consoleExe `
         -Arguments @('--headless') `
         -WorkingDirectory $smokeTopDir -TimeoutSec 60 `
-        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR')
+        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR') `
+        -SetEnvVars $isoEnvTable
     if ($smoke1.ExitCode -ne 1) {
         throw "Smoke 1 failed: expected exit code 1, got $($smoke1.ExitCode).`nstdout:`n$($smoke1.StdOut)`nstderr:`n$($smoke1.StdErr)"
     }
@@ -347,7 +355,8 @@ EndGlobal
     $smoke2 = Invoke-ProcessWithTimeout -File $consoleExe `
         -Arguments @('--headless', '--', '--unknown-smoke-flag') `
         -WorkingDirectory $smokeTopDir -TimeoutSec 60 `
-        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR')
+        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR') `
+        -SetEnvVars $isoEnvTable
     if ($smoke2.ExitCode -ne 1) {
         throw "Smoke 2 failed: expected exit code 1, got $($smoke2.ExitCode).`nstdout:`n$($smoke2.StdOut)`nstderr:`n$($smoke2.StdErr)"
     }
@@ -361,7 +370,8 @@ EndGlobal
     $smoke3 = Invoke-ProcessWithTimeout -File $consoleExe `
         -Arguments @('--version') `
         -WorkingDirectory $smokeTopDir -TimeoutSec 30 `
-        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR')
+        -RemoveEnvVars @('PAL_ASSETS_PACK_DIR') `
+        -SetEnvVars $isoEnvTable
     $smoke3Version = ($smoke3.StdOut + "`n" + $smoke3.StdErr).Trim()
     if ($smoke3.ExitCode -ne 0 -or $smoke3Version -cne $script:PinnedGodotVersion) {
         throw "Smoke 3 failed: expected exit 0 and version '$script:PinnedGodotVersion', got exit $($smoke3.ExitCode) and output '$smoke3Version'."
@@ -369,6 +379,7 @@ EndGlobal
     Write-Host "  PASS smoke 3/3 (version=$smoke3Version)"
 
     Write-Host "PASS package win64: $zipFileName (all 7 steps passed)"
+    } # end Invoke-WithPalEngineSerialLock
     exit 0
 } catch {
     [Console]::Error.WriteLine("Package-Win64 failed: $($_.Exception.Message)")

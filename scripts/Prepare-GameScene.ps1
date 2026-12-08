@@ -21,7 +21,9 @@ if ($options.ContainsKey('-TimeoutSeconds') -and (-not [int]::TryParse($options[
     [Console]::Error.WriteLine('Prepare-GameScene argument error: -TimeoutSeconds must be 1..600.')
     exit 2
 }
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
+Import-Module (Join-Path $PSScriptRoot 'pal/PalCommon.psm1') -Force
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 function Test-Inside([string]$Child, [string]$Parent) {
     return $Child.Equals($Parent, $comparison) -or $Child.StartsWith($Parent.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, $comparison)
@@ -44,10 +46,11 @@ function Assert-TreeNoLink([string]$Directory) {
         if ($attributes -band [IO.FileAttributes]::Directory) { Assert-TreeNoLink $entry }
     }
 }
-function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Marker) {
+function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Marker, [System.Collections.IDictionary]$EnvMap = $null) {
     $info = [Diagnostics.ProcessStartInfo]::new()
     $info.FileName = $File; $info.WorkingDirectory = $project; $info.UseShellExecute = $false
     $info.RedirectStandardOutput = $true; $info.RedirectStandardError = $true
+    if ($null -ne $EnvMap) { Set-ProcessStartInfoEnvironment -StartInfo $info -EnvMap $EnvMap }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::new(); $process.StartInfo = $info
     try {
@@ -76,18 +79,25 @@ try {
     Assert-TreeNoLink $inputRoot
     if ([IO.File]::Exists($outputRoot)) { throw 'OutputPath is an existing file.' }
     if ([IO.Directory]::Exists($outputRoot) -and @([IO.Directory]::EnumerateFileSystemEntries($outputRoot)).Count -ne 0) { throw 'OutputPath must be new or empty; no overwrite is supported.' }
-    $godot = $options['-GodotPath']
-    if (-not $godot) { $godot = $env:GODOT_BIN }
-    if (-not $godot) { $godot = (Get-Command godot -ErrorAction Stop).Source }
-    $godot = (Get-Command $godot -ErrorAction Stop).Source
-    Invoke-Checked $godot @('--version') '4.7.2.stable.mono.official.ed1daf0bf'
-    Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
-    $common = @('--headless', '--path', $project, 'res://Editor/PrepareScene.tscn', '--', '--prepare-input', $inputRoot, '--prepare-output', $outputRoot, '--prepare-phase')
-    Invoke-Checked $godot ($common + 'textures') 'PAL_PREPARE_TEXTURES'
-    # Import PNGs through the official Godot importer before saving native references to them.
-    Invoke-Checked $godot @('--headless', '--path', $project, '--editor', '--import') ''
-    Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
-    Invoke-Checked $godot ($common + 'resources') 'PAL_PREPARE_NATIVE'
+    $godotOpt = if ($options.ContainsKey('-GodotPath')) { $options['-GodotPath'] } else { '' }
+    Invoke-WithPalEngineSerialLock -OwnerLabel 'prepare-game-scene' -RepositoryRoot $repoRoot -ScriptBlock {
+        $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
+        $isoEnv = Get-PalIsolatedUserEnv -RepositoryRoot $repoRoot -GodotExe $godot
+        Invoke-Checked 'dotnet' @('build', (Join-Path $project 'Pal.Game.csproj'), '--disable-build-servers', '--nologo', '--verbosity', 'quiet') ''
+        $common = @('--headless', '--path', $project, 'res://Editor/PrepareScene.tscn', '--', '--prepare-input', $inputRoot, '--prepare-output', $outputRoot, '--prepare-phase')
+        Invoke-Checked $godot ($common + 'textures') 'PAL_PREPARE_TEXTURES' $isoEnv
+        # Import PNGs through the official Godot importer before saving native references to them.
+        Invoke-Checked $godot @('--headless', '--path', $project, '--editor', '--import') '' $isoEnv
+        Assert-NoLink $inputRoot; Assert-NoLink $outputRoot; Assert-TreeNoLink $inputRoot; Assert-TreeNoLink $outputRoot
+        Invoke-Checked $godot ($common + 'resources') 'PAL_PREPARE_NATIVE' $isoEnv
+        foreach ($relative in @(Get-PalDeclaredImportPaths -NativeOutputRoot $outputRoot)) {
+            $source = [IO.Path]::GetFullPath($relative, $project)
+            $target = [IO.Path]::GetFullPath($relative, $outputRoot)
+            if (-not [IO.File]::Exists($source)) { throw "Declared native import dependency is missing: res://$relative" }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            [IO.File]::Copy($source, $target, $false)
+        }
+    }
     Write-Host 'Prepared native Godot scene: Scenes/Scene.tscn'
     exit 0
 } catch {

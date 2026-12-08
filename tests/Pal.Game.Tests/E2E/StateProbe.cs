@@ -11,6 +11,16 @@ public sealed class ProbeSnapshot
 {
     public int SchemaVersion { get; init; } = 1;
     public int Updates { get; init; }
+    public bool PresentationActive { get; init; }
+    public bool PresentationCompleted { get; init; }
+    public string? PresentationCheckpoint { get; init; }
+    public int PresentationUpdates { get; init; }
+    public uint PresentationTicks { get; init; }
+    public int PresentationActionSequence { get; init; }
+    public string? PresentationEventHash { get; init; }
+    public string? PresentationInputSource { get; init; }
+    public string? PresentationSetupSource { get; init; }
+    public string? PresentationEndCondition { get; init; }
     public string? Failure { get; init; }
     public string? Language { get; init; }
     public int? LeaderX { get; init; }
@@ -38,6 +48,7 @@ public sealed class ProbeSnapshot
     public bool LostTerminal { get; init; }
     public string? LostReloadFailure { get; init; }
     public int LostReloadDiagnostics { get; init; }
+    public int StoryRedFadeStep { get; init; }
     public int StoryCashGranted { get; init; }
     public int StoryExperienceGranted { get; init; }
     public string? DynamicPhase { get; init; }
@@ -171,9 +182,9 @@ public sealed class ProbeSnapshot
             ?? main.Display?.Current?.VisibleText.Length ?? 0;
         bool dialogueActive = pendingDisplay is not null;
         var battle = main.StoryBattle;
-        var battleDraw = main.StoryDrawSnapshot;
+        var battleDraw = main.WorldBattleView?.DrawSnapshot ?? main.StoryDrawSnapshot;
         var storage = main.SaveStorage;
-        var comp = main.WorldCompositor;
+        var comp = main.WorldCompositor ?? main.WorldBattleView?.Compositor ?? main.StoryBattleView?.Compositor;
         var audioSnap = main.AudioSnapshot;
         var lastSfx = audioSnap is { RecentSfxEvents.Count: > 0 } ? audioSnap.RecentSfxEvents[^1] : null;
         var titleSnap = main.TitleMenuSnapshot;
@@ -225,6 +236,18 @@ public sealed class ProbeSnapshot
         return new ProbeSnapshot
         {
             Updates = updates,
+#if DEBUG
+            PresentationActive = main.IsBattlePresentation,
+            PresentationCompleted = main.BattlePresentationCompleted,
+            PresentationCheckpoint = main.BattlePresentationPendingCheckpoint,
+            PresentationUpdates = main.BattlePresentationUpdates,
+            PresentationTicks = main.BattlePresentationTicks,
+            PresentationActionSequence = main.BattlePresentationActionSequence,
+            PresentationEventHash = main.BattlePresentationSession?.EventHash,
+            PresentationInputSource = main.BattlePresentationInputSource,
+            PresentationSetupSource = main.BattlePresentationSetupSource,
+            PresentationEndCondition = main.BattlePresentationEndCondition,
+#endif
             Failure = main.Failure,
             Language = main.SelectedLanguage,
             LeaderX = exp?.Leader.X,
@@ -246,12 +269,13 @@ public sealed class ProbeSnapshot
             Slot5Exists = storage?.SlotExists(5) ?? false,
             BattleActive = battle is not null,
             BattleMode = main.StoryBattleMode?.ToString(),
-            BattleEnemyCount = battle?.Current.Combat.Enemies.Count ?? 0,
-            BattleEnemyHpTotal = battle?.Current.Combat.Enemies.Sum(e => e.Hp) ?? 0,
-            BattlePlayerHpTotal = battle?.Current.Combat.Players.Sum(p => p.Hp) ?? 0,
+            BattleEnemyCount = battle?.Current.Enemies.Count ?? 0,
+            BattleEnemyHpTotal = battle?.Current.Enemies.Sum(e => e.Hp) ?? 0,
+            BattlePlayerHpTotal = battle?.Current.Players.Sum(p => p.Hp) ?? 0,
             LostTerminal = main.StoryLostTerminal,
             LostReloadFailure = main.StoryLostReloadFailure,
             LostReloadDiagnostics = main.StoryLostReloadDiagnostics,
+            StoryRedFadeStep = main.StoryRedFadeStep,
             StoryCashGranted = main.StoryCashGranted,
             StoryExperienceGranted = main.StoryExperienceGranted,
             DynamicPhase = main.Dynamic?.Phase.ToString(),
@@ -340,9 +364,9 @@ public sealed class ProbeSnapshot
             PerfGcHeapBytes = GC.GetTotalMemory(false),
             WorldBattleActive = main.WorldBattleActive,
             WorldBattleMode = main.WorldBattleMode?.ToString(),
-            WorldBattleEnemyCount = worldBattle?.Current.Combat.Enemies.Count ?? 0,
-            WorldBattleEnemyHpTotal = worldBattle?.Current.Combat.Enemies.Sum(e => e.Hp) ?? 0,
-            WorldBattlePlayerHpTotal = worldBattle?.Current.Combat.Players.Sum(p => p.Hp) ?? 0,
+            WorldBattleEnemyCount = worldBattle?.Current.Enemies.Count ?? 0,
+            WorldBattleEnemyHpTotal = worldBattle?.Current.Enemies.Sum(e => e.Hp) ?? 0,
+            WorldBattlePlayerHpTotal = worldBattle?.Current.Players.Sum(p => p.Hp) ?? 0,
             WorldBattleAutoBattle = main.WorldBattleAutoBattle,
             WorldBattleCompletedCount = main.WorldBattlesCompleted,
             WorldBattleLastOutcome = main.LastWorldBattleOutcome?.ToString(),
@@ -395,6 +419,16 @@ public sealed class ProbeSnapshot
         return field switch
         {
             "updates" => Updates,
+            "presentation.active" => PresentationActive,
+            "presentation.completed" => PresentationCompleted,
+            "presentation.checkpoint" => PresentationCheckpoint,
+            "presentation.updates" => PresentationUpdates,
+            "presentation.ticks" => PresentationTicks,
+            "presentation.actionSequence" => PresentationActionSequence,
+            "presentation.eventHash" => PresentationEventHash,
+            "presentation.inputSource" => PresentationInputSource,
+            "presentation.setupSource" => PresentationSetupSource,
+            "presentation.endCondition" => PresentationEndCondition,
             "failure" => Failure,
             "language" => Language,
             "leader.x" => LeaderX,
@@ -422,6 +456,7 @@ public sealed class ProbeSnapshot
             "lostTerminal" => LostTerminal,
             "lostReloadFailure" => LostReloadFailure,
             "lostReloadDiagnostics" => LostReloadDiagnostics,
+            "storyRedFadeStep" => StoryRedFadeStep,
             "storyCashGranted" => StoryCashGranted,
             "storyExperienceGranted" => StoryExperienceGranted,
             "dynamic.phase" => DynamicPhase,

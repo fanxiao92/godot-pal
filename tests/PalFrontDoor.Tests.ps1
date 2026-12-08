@@ -26,6 +26,10 @@ $passedCount = 0
 function Assert-True([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw "ASSERTION FAILED: $Message" }
 }
+function Normalize-Diag([string]$Text) {
+    if ($null -eq $Text) { return '' }
+    return ($Text -replace '\s+', ' ')
+}
 function Assert-Equal($Expected, $Actual, [string]$Message) {
     if ($Expected -cne $Actual) { throw "ASSERTION FAILED: $Message (expected '$Expected', got '$Actual')" }
 }
@@ -72,8 +76,8 @@ try {
     # 1. Help & CLI routing
     $helpRes = Invoke-Pal @('--help')
     Assert-Equal 0 $helpRes.ExitCode 'pal --help should exit 0'
-    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report') 'help output must list all 5 top-level commands'
-    Pass 'help lists all 5 top-level commands'
+    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report' -and $helpRes.StdOut -match 'solve-battle') 'help output must include the public solve-battle command'
+    Pass 'help lists the public commands including solve-battle'
 
     # 2. Unknown command -> exit 1 + run-summary.json with status=error and errorMsg
     $badOut = Join-Path $workDir 'bad-cmd-out'
@@ -110,8 +114,21 @@ try {
 
     $selCore = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('src/Pal.Core/Battle/BattleEngine.cs')
     Assert-Equal 'targeted' $selCore.Mode 'Pal.Core only -> targeted'
-    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Prepare + game:Smoke'
-    Pass 'affected selection: Pal.Core only -> Core/Extract/Prepare + game:Smoke'
+    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Solver/Prepare + game:Smoke'
+    Pass 'affected selection: Pal.Core includes Solver reverse dependencies'
+
+    foreach ($case in @(
+        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration', 'prepare', 'game:*') },
+        @{ Path = 'tools/Pal.SolveBattle/Program.cs'; Targets = @('solver-integration') },
+        @{ Path = 'tests/Fixtures/SolverBattleFixture.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs'; Targets = @('solver-unit') },
+        @{ Path = 'tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs'; Targets = @('solver-integration') }
+    )) {
+        $selection = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @($case.Path)
+        Assert-Equal 'targeted' $selection.Mode "$($case.Path) must be targeted"
+        Assert-SetEqual $case.Targets $selection.Targets "$($case.Path) exact consumers"
+    }
+    Pass 'affected selection: Solver library, CLI, tests and shared fixture select their exact consumers'
 
     $selExtract = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/Pal.Extract/Program.cs')
     Assert-Equal 'targeted' $selExtract.Mode 'Pal.Extract -> targeted'
@@ -150,11 +167,14 @@ try {
 
     $selUnknown = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('unmapped/random.txt')
     Assert-Equal 'full' $selUnknown.Mode 'unmatched path must safely fallback to full'
+    $fullTargets = @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:*')
+    Assert-SetEqual $fullTargets $selUnknown.Targets 'safe full fallback declares Solver targets'
     Assert-SetEqual @('unmapped/random.txt') $selUnknown.UnmatchedFiles 'unmatched path must be reported'
     Pass 'affected selection: unknown path safely falls back to full'
 
     $selForceAll = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('docs/README.md') -ForceAll
     Assert-Equal 'full' $selForceAll.Mode '--all must override pure docs to full'
+    Assert-SetEqual $fullTargets $selForceAll.Targets 'explicit full declares Solver targets'
     Pass 'affected selection: --all forces full'
 
     # 5. End-to-end git repo test for `./pal.ps1 test affected` (pure docs no-op + rename/delete)
@@ -333,7 +353,7 @@ try {
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
     Assert-Equal 'v4' $defScope.VersionTag 'default T3 prepare scope must use v4'
-    Assert-Equal 'v4-r1' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r1 for ADR-0011 compressed cache'
+    Assert-Equal 'v4-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r2 for lossless native role metadata'
     Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
     Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
@@ -345,7 +365,7 @@ try {
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
-    Assert-Equal 'v4-full-r1' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r1'
+    Assert-Equal 'v4-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r2'
     Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
     Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
@@ -376,6 +396,40 @@ try {
     Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
+    # Frozen r2 synthetic identities (aligned with M14-2 Win95AssetBaseline default scope and fighter-sprites unification):
+    # only the authored equipment serialization contract migrates.
+    $expectedDefaultIdentities = @(
+        'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
+        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=22a296c30450b4bd',
+        'cutscenes=4aa561cac72f0ca0', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
+        'ui-sprite=f0244e9954b8ba47', 'fighter-sprites=28d900c657d77116'
+    )
+    $expectedFullIdentities = @(
+        'dialogue=7122f1c1a5bd1312', 'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
+        'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
+        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c',
+        'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
+        'campaign-data=6134a7c1c78a3da4'
+    )
+    Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
+    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every full r2 domain identity'
+    Write-Host 'CHECK story-packages producer serialization contract'
+    $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal 'd14fae9945da576e' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
+    $storyCache = Join-Path $workDir 't3-story-serialization-cache'
+    [void][IO.Directory]::CreateDirectory((Join-Path $storyCache 'DynamicStory/Story'))
+    [IO.File]::WriteAllText((Join-Path $storyCache $storySub.MarkerRelPath), "synthetic native story marker`n", $utf8)
+    $legacyStorySub = $storySub.Clone()
+    $legacyStorySub.Hash = '7a55a165fd85dc73'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $legacyStorySub) 'the old authored contract stamp must remain independently readable'
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the old authored contract stamp must be dirty for equipment WORD serialization'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $storySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the current authored contract must hit after its producer stamp is written'
+    $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
+    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
@@ -391,6 +445,33 @@ try {
     $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
     Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
+
+    $scene4Sub = @($defPlan | Where-Object { $_.Name -eq 'scene4' })[0]
+    $scene4Layout = Join-Path $workDir 't3-native-scene4-layout'
+    [void][IO.Directory]::CreateDirectory((Join-Path $scene4Layout 'Scene4/Scenes'))
+    $nativeScene = Join-Path $scene4Layout 'Scene4/Scenes/Scene.tscn'
+    [IO.File]::WriteAllText($nativeScene, "[gd_scene format=3]`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Exploration.tres'), "native profile`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
+    Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
+    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
+    [void][IO.Directory]::CreateDirectory($spriteDir)
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
+    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
+    [void][IO.Directory]::CreateDirectory($importDir)
+    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
+    [IO.File]::Delete($nativeScene)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'
 
     # Verify test e2e forwards --scope to T3 scope validation
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
@@ -461,12 +542,41 @@ try {
     Assert-True ($t3Md -match 'raw:sha256-0123456789abcdef \+ prepare:v1' -and $t3Md -match 'boot-and-explore/01-boot-scene4' -and $t3Md -match 'contact-sheet\.png' -and $t3Md -match '人工 5 分钟审阅清单') 'T3 report must render cacheKey, frame SHA256/diff table, contact sheet, and manual review checklist'
     Pass 'assets T3 validation and T3 PR evidence report rendering succeed'
 
+    # Presentation evidence is deliberately ineligible for a gameplay-flow PASS.
+    $presentationSum = ($t3Sum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName verificationMode -NotePropertyValue 'presentation'
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName gameplayEligible -NotePropertyValue $false
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName scopeMeaning -NotePropertyValue '表现验证，未走真实流程'
+    $presentationReport = Format-MarkdownReport -Summaries @($presentationSum)
+    Assert-True ($presentationReport.Contains('表现验证，未走真实流程') -and $presentationReport.Contains('玩法流程通过：0') -and $presentationReport.Contains('表现检查通过：1')) 'Presentation evidence must retain its exact scope and contribute zero gameplay passes'
+    Assert-Equal 5 $presentationSum.counts.passed 'Presentation scope must not rewrite raw test counters'
+    $gameplayPhase = [pscustomobject]@{ PhaseIndex = 0; VerificationMode = 'gameplay'; GameplayEligible = $true; VerificationSessions = @([pscustomobject]@{ Mode = 'gameplay' }) }
+    $presentationPhase = [pscustomobject]@{ PhaseIndex = 1; VerificationMode = 'presentation'; GameplayEligible = $false; VerificationSessions = @([pscustomobject]@{ Mode = 'presentation' }) }
+    $gameplayScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 1
+    Assert-True ($gameplayScope.gameplayEligible -and $gameplayScope.scopeComplete) 'Complete declared gameplay phase retains its own gameplay eligibility'
+    $mixedScope = Merge-E2EVerificationScope -Phases @($gameplayPhase, $presentationPhase) -ExpectedPhaseCount 2
+    Assert-True ($mixedScope.verificationMode -ceq 'mixed' -and -not $mixedScope.gameplayEligible -and $mixedScope.containsPresentation) 'Presentation phase cannot be erased by another phase or enter gameplay counts'
+    $unknownScope = Merge-E2EVerificationScope -Phases @([pscustomobject]@{ PhaseIndex = 0 }) -ExpectedPhaseCount 1
+    Assert-True ($unknownScope.verificationMode -ceq 'unknown' -and -not $unknownScope.gameplayEligible) 'Missing phase provenance must fail closed for gameplay eligibility'
+    $partialScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 2
+    Assert-True (-not $partialScope.scopeComplete -and -not $partialScope.gameplayEligible) 'A partial phase run cannot claim complete gameplay validation'
+    $mixedSum = ($presentationSum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $mixedSum.e2e.scenarios[0].verificationMode = 'mixed'
+    $mixedSum.e2e.scenarios[0].scopeMeaning = $mixedScope.scopeMeaning
+    $mixedSum.e2e.scenarios[0] | Add-Member -NotePropertyName containsPresentation -NotePropertyValue $true
+    $mixedReport = Format-MarkdownReport -Summaries @($mixedSum)
+    Assert-True ($mixedReport.Contains('表现验证，未走真实流程') -and $mixedReport.Contains('玩法流程通过：0')) 'Mixed report must preserve presentation meaning and remain ineligible for gameplay passes'
+    Pass 'presentation report preserves scope and excludes gameplay passes'
+
     # Case 22: check-ledger passes when synced and detects drift on an isolated copy (never mutates tracked repo files)
     $ledgerRes = Invoke-Pal @('test', 'check-ledger')
     Assert-Equal 0 $ledgerRes.ExitCode "check-ledger on synced repo must exit 0; stderr=$($ledgerRes.Stderr)"
     Import-Module (Join-Path $repoRoot 'scripts/pal/CapabilityLedger.psm1') -Force
+    $freshLedger = Join-Path $workDir 'fresh-capabilities-ledger.md'
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger -Update
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger
     $tamperedLedger = Join-Path $workDir 'tampered-capabilities-ledger.md'
-    $origLedgerText = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs/generated/capabilities-ledger.md'), $utf8)
+    $origLedgerText = [IO.File]::ReadAllText($freshLedger, $utf8)
     [IO.File]::WriteAllText($tamperedLedger, ($origLedgerText + "`n<!-- tampered -->`n"), $utf8)
     $driftThrew = $false
     $driftMsg = ''
@@ -478,6 +588,7 @@ try {
     }
     Assert-True $driftThrew 'tampered isolated ledger copy must throw drift error'
     Assert-True ($driftMsg -match 'check-ledger --update') "drift error must include regeneration command; got: $driftMsg"
+    Assert-True ($helpRes.StdOut -match 'prepare:v4') 'pal.ps1 --help must reflect current T3PrepareVersion (prepare:v4)'
     Pass 'test check-ledger passes when synced and detects drift on isolated copy'
 
     # Case 23: assets inspect fails cleanly when PAL_RAW_DATA_DIR is unset, and outputs pure redacted JSON on synthetic MKF fixture
@@ -515,12 +626,12 @@ try {
 
     # Case 24: scripts/Sync-AgentSkills.ps1 is idempotent in a temp repo
     $syncRepo = Join-Path $workDir 'sync-skills-repo'
-    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/verify'))
-    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/verify/SKILL.md'), "# verify`n", $utf8)
+    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/sample-skill'))
+    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/sample-skill/SKILL.md'), "# sample-skill`n", $utf8)
     $syncScript = Join-Path $repoRoot 'scripts/Sync-AgentSkills.ps1'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'first Sync-AgentSkills.ps1 run must exit 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/verify/SKILL.md') -PathType Leaf) 'bridged .claude/skills/verify/SKILL.md must be readable'
+    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/sample-skill/SKILL.md') -PathType Leaf) 'bridged .claude/skills/sample-skill/SKILL.md must be readable'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'second Sync-AgentSkills.ps1 run must be idempotent and exit 0'
     Pass 'scripts/Sync-AgentSkills.ps1 bridges .claude/skills idempotently'
@@ -762,30 +873,93 @@ try {
     Assert-Equal 'full' $selPkgWorkflow.Mode '.github/workflows/package.yml must trigger full fallback in affected-map.psd1'
     Pass 'package.yml workflow SHA pinning, path filters, least-privilege release job, and front-door invocation'
 
-    # Case 32: M12-1 cross-process global engine serial lock & L1 engine anomaly scanner
+    # Case 32: Worktree-level engine serial lock (dual worktree concurrent, same-worktree fail-closed, parent->child token re-entrancy) & L1 anomaly scanner
     $prevLockEnv = $env:PAL_ENGINE_LOCK_PATH
-    $testLockPath = Join-Path $workDir 'm12-serial-test.lock'
+    $prevLockHeldEnv = $env:PAL_WORKTREE_LOCK_HELD_PATH
+    $prevLockTokenEnv = $env:PAL_WORKTREE_LOCK_TOKEN
+    $wtA = Join-Path $workDir 'wt-alpha'
+    $wtB = Join-Path $workDir 'wt-beta'
+    [void][IO.Directory]::CreateDirectory($wtA)
+    [void][IO.Directory]::CreateDirectory($wtB)
     try {
-        $env:PAL_ENGINE_LOCK_PATH = $testLockPath
-        # Same-process re-entrancy succeeds and releases cleanly
-        $reentrantVal = Invoke-WithPalEngineSerialLock -OwnerLabel 'outer-test' -ScriptBlock {
-            Invoke-WithPalEngineSerialLock -OwnerLabel 'inner-test' -ScriptBlock { 'ok-reentrant' }
-        }
-        Assert-Equal 'ok-reentrant' $reentrantVal 'same-process re-entrant engine lock must succeed'
-        Assert-True (-not (Test-Path -LiteralPath "$testLockPath.owner.json")) 'owner metadata sidecar must be removed after lock release'
+        Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue
 
-        # Cross-process contention must fail-closed with sanitized diagnostic
-        $contendScript = Join-Path $workDir 'try-lock.ps1'
-        $commonPathEsc = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
-        [IO.File]::WriteAllText($contendScript, "Import-Module '$commonPathEsc' -Force; Enter-PalEngineSerialLock -OwnerLabel 'contender'; Exit-PalEngineSerialLock`n", $utf8)
-        Invoke-WithPalEngineSerialLock -OwnerLabel 'holder-test' -ScriptBlock {
-            $contendRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
-            Assert-True ($contendRes.ExitCode -ne 0) 'contending process must fail-closed when global engine lock is held'
-            Assert-True ($contendRes.StdErr -match 'Global engine serial lock is already held' -and $contendRes.StdErr -match 'holder-test') "lock contention error must report sanitized owner; got: $($contendRes.StdErr)"
+        $keyA1 = Get-PalWorktreeLockKey -RepositoryRoot $wtA
+        $keyA2 = Get-PalWorktreeLockKey -RepositoryRoot ($wtA + [IO.Path]::DirectorySeparatorChar)
+        $keyB = Get-PalWorktreeLockKey -RepositoryRoot $wtB
+        Assert-True ($keyA1 -match '^[0-9a-f]{16}$') "worktree lock key must be 16 lowercase hex chars; got: $keyA1"
+        Assert-Equal $keyA1 $keyA2 'trailing separator must normalize to identical worktree lock key'
+        if ($IsWindows) {
+            $keyAUpper = Get-PalWorktreeLockKey -RepositoryRoot ($wtA.ToUpperInvariant().Replace('\', '/'))
+            Assert-Equal $keyA1 $keyAUpper 'Windows case and slash differences must normalize to identical worktree lock key'
         }
-        # After release, child process can acquire cleanly
-        $afterRelRes = Invoke-PowerShellScript -ScriptPath $contendScript -Arguments @()
-        Assert-Equal 0 $afterRelRes.ExitCode "child process must acquire lock after release; stderr=$($afterRelRes.StdErr)"
+        Assert-True ($keyA1 -ne $keyB) 'distinct worktree roots must produce distinct worktree lock keys'
+
+        $lockPathA = Get-PalEngineLockPath -RepositoryRoot $wtA
+        $lockPathB = Get-PalEngineLockPath -RepositoryRoot $wtB
+        Assert-True ($lockPathA -ne $lockPathB) 'distinct worktree roots must map to distinct lock file paths'
+
+        # Same-process re-entrancy succeeds and releases cleanly
+        $reentrantVal = Invoke-WithPalEngineSerialLock -OwnerLabel 'outer-test' -RepositoryRoot $wtA -ScriptBlock {
+            Invoke-WithPalEngineSerialLock -OwnerLabel 'inner-test' -RepositoryRoot $wtA -ScriptBlock { 'ok-reentrant' }
+        }
+        Assert-Equal 'ok-reentrant' $reentrantVal 'same-process re-entrant worktree lock must succeed'
+        Assert-True (-not (Test-Path -LiteralPath "$lockPathA.owner.json")) 'owner metadata sidecar must be removed after lock release'
+
+        $commonPathEsc = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+        $independentScript = Join-Path $workDir 'try-lock-independent.ps1'
+        [IO.File]::WriteAllText($independentScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc' -Force
+Enter-PalEngineSerialLock -OwnerLabel 'contender' -RepositoryRoot `$Root
+Exit-PalEngineSerialLock
+"@, $utf8)
+
+        $inheritedScript = Join-Path $workDir 'try-lock-inherited.ps1'
+        [IO.File]::WriteAllText($inheritedScript, @"
+param([string]`$Root)
+Import-Module '$commonPathEsc' -Force
+Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'child-ok' }
+"@, $utf8)
+
+        Invoke-WithPalEngineSerialLock -OwnerLabel 'holder-test' -RepositoryRoot $wtA -ScriptBlock {
+            # Different worktree acquires concurrently without blocking
+            $otherWtRes = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtB)
+            Assert-Equal 0 $otherWtRes.ExitCode "second worktree must acquire its own lock concurrently; stderr=$($otherWtRes.StdErr)"
+
+            # Independent process on SAME worktree fails closed with owner diagnostic metadata
+            $contendRes = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtA)
+            Assert-True ($contendRes.ExitCode -ne 0) 'independent contending process on same worktree must fail-closed'
+            Assert-True ($contendRes.StdErr -match 'Worktree engine serial lock is already held' -and $contendRes.StdErr -match 'holder-test') "lock contention error must report sanitized owner; got: $($contendRes.StdErr)"
+
+            # Child process inheriting parent token on SAME worktree succeeds without self-deadlock and preserves parent sidecar
+            $childRes = Invoke-PowerShellScript -ScriptPath $inheritedScript -Arguments @('-Root', $wtA)
+            Assert-Equal 0 $childRes.ExitCode "child process inheriting parent worktree lock token must succeed; stderr=$($childRes.StdErr)"
+            Assert-True ($childRes.StdOut -match 'child-ok') 'child re-entrant lock must execute body'
+            Assert-True (Test-Path -LiteralPath "$lockPathA.owner.json" -PathType Leaf) 'child exit must not delete parent owner sidecar'
+
+            # Same-process nested acquisition on a DIFFERENT worktree fails closed without leaking or corrupting the held lock
+            $nestedDiffErr = ''
+            try {
+                Invoke-WithPalEngineSerialLock -OwnerLabel 'nested-diff-wt' -RepositoryRoot $wtB -ScriptBlock { 'unreachable' } | Out-Null
+            } catch {
+                $nestedDiffErr = $_.Exception.Message
+            }
+            Assert-True ($nestedDiffErr -match 'already held in this process' -and $nestedDiffErr -match 'different lock path') "nested lock for different worktree must fail-closed; got: $nestedDiffErr"
+            Assert-True (Test-Path -LiteralPath "$lockPathA.owner.json" -PathType Leaf) 'failed nested different-path lock must preserve outer owner sidecar'
+            $contendAfterNested = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtA)
+            Assert-True ($contendAfterNested.ExitCode -ne 0) 'outer lock must remain actively held after failed nested different-path acquisition'
+            $otherWtAfterNested = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtB)
+            Assert-Equal 0 $otherWtAfterNested.ExitCode "failed nested different-path acquisition must not leak lock on second worktree; stderr=$($otherWtAfterNested.StdErr)"
+        }
+
+        # After release, independent process on wtA can acquire cleanly
+        $afterRelRes = Invoke-PowerShellScript -ScriptPath $independentScript -Arguments @('-Root', $wtA)
+        Assert-Equal 0 $afterRelRes.ExitCode "independent process must acquire worktree lock after release; stderr=$($afterRelRes.StdErr)"
 
         # L1 engine/script anomaly scanner
         Assert-Equal 0 (@(Find-L1EngineLogAnomalies -LogText "PAL_GAME_READY:Core ready`nPassed! 10/10")).Count 'clean log must yield 0 L1 anomalies'
@@ -795,8 +969,12 @@ try {
     } finally {
         if ($null -eq $prevLockEnv) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
         else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv }
+        if ($null -eq $prevLockHeldEnv) { Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_WORKTREE_LOCK_HELD_PATH = $prevLockHeldEnv }
+        if ($null -eq $prevLockTokenEnv) { Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue }
+        else { $env:PAL_WORKTREE_LOCK_TOKEN = $prevLockTokenEnv }
     }
-    Pass 'M12-1 cross-process global engine serial lock and L1 engine anomaly scanner'
+    Pass 'Worktree-level engine serial lock (concurrent dual worktree, same-worktree fail-closed, child token re-entrancy) and L1 anomaly scanner'
 
     # Case 33: M12-5 Reference Oracle out-of-repo boundary, serial lock, and L4ReviewContract schema/sanitization
     Import-Module (Join-Path $repoRoot 'scripts/pal/L4ReviewContract.psm1') -Force
@@ -863,7 +1041,7 @@ try {
     }
     Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 
-    # Case 34: M14-8 Layer A assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook
+    # Case 34-M14-8: M14-8 Layer A assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook
     Assert-True ($helpRes.StdOut -match 'audit\s+Layer A local real-asset closure audit') 'help output must document assets audit'
     Assert-True ($palText -match 'if \(\$info\.Scope -eq ''full''\)\s*\{[\s\S]*?Invoke-AssetsAudit') 'assets prepare --scope full must automatically invoke Invoke-AssetsAudit'
 
@@ -1037,6 +1215,903 @@ try {
         else { $env:PAL_CACHE_DIR = $prevCacheAudit }
     }
     Pass 'M14-8 assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook'
+
+    # Case 34: Global shared cache write lock (exclusive on write contention; T3 cache-hit read-only path does NOT acquire write lock)
+    $prevCacheLockEnv = $env:PAL_CACHE_WRITE_LOCK_PATH
+    $prevCacheLockHeldEnv = $env:PAL_CACHE_WRITE_LOCK_HELD_PATH
+    $prevCacheLockTokenEnv = $env:PAL_CACHE_WRITE_LOCK_TOKEN
+    $prevRaw34 = $env:PAL_RAW_DATA_DIR
+    $prevCache34 = $env:PAL_CACHE_DIR
+    $testCacheLockPath = Join-Path $workDir 'shared-cache-write-test.lock'
+    try {
+        Remove-Item Env:PAL_CACHE_WRITE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+        $defaultCacheLockPath = Get-PalSharedCacheWriteLockPath
+        Assert-True ($defaultCacheLockPath -match 'godot-pal-shared-cache-write\.lock$') "default shared cache write lock path unexpected: $defaultCacheLockPath"
+
+        $env:PAL_CACHE_WRITE_LOCK_PATH = $testCacheLockPath
+        Assert-Equal ([IO.Path]::GetFullPath($testCacheLockPath)) (Get-PalSharedCacheWriteLockPath) 'PAL_CACHE_WRITE_LOCK_PATH override must take effect'
+
+        $reentrantCacheVal = Invoke-WithPalSharedCacheWriteLock -OwnerLabel 'cache-outer' -ScriptBlock {
+            Invoke-WithPalSharedCacheWriteLock -OwnerLabel 'cache-inner' -ScriptBlock { 'cache-ok' }
+        }
+        Assert-Equal 'cache-ok' $reentrantCacheVal 'same-process re-entrant shared cache write lock must succeed'
+        Assert-True (-not (Test-Path -LiteralPath "$testCacheLockPath.owner.json")) 'shared cache write lock sidecar must be cleaned on release'
+
+        $commonPathEsc34 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+        $t3PathEsc34 = (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1').Replace("'", "''")
+        $cacheContendScript = Join-Path $workDir 'try-cache-lock.ps1'
+        [IO.File]::WriteAllText($cacheContendScript, @"
+Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc34' -Force
+Enter-PalSharedCacheWriteLock -OwnerLabel 'cache-contender'
+Exit-PalSharedCacheWriteLock
+"@, $utf8)
+
+        # Build a synthetic T3 raw + pre-populated cache + fake worktree to verify cache-hit skips write lock & cache-miss enforces it
+        $fakeRaw34 = Join-Path $workDir 'fake-raw-34'
+        $fakeCache34 = Join-Path $workDir 'fake-cache-34'
+        $fakeWt34 = Join-Path $workDir 'fake-wt-34'
+        [void][IO.Directory]::CreateDirectory($fakeRaw34)
+        [void][IO.Directory]::CreateDirectory($fakeCache34)
+        [void][IO.Directory]::CreateDirectory((Join-Path $fakeWt34 'src/Pal.Game/Assets'))
+        foreach ($arch in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
+            [IO.File]::WriteAllText((Join-Path $fakeRaw34 $arch), "dummy-$arch", $utf8)
+        }
+        $env:PAL_RAW_DATA_DIR = $fakeRaw34
+        $env:PAL_CACHE_DIR = $fakeCache34
+
+        $scopeInfo34 = Resolve-T3PrepareScope -Scope 'default'
+        $rawMap34 = Get-T3RawArchiveMap -RawDataDir $fakeRaw34
+        $cacheInfo34 = Get-T3CacheInfo -RepositoryRoot $fakeWt34 -Scope 'default' -RequireRawData
+        $plan34 = Get-T3SubdomainPlan -ScopeInfo $scopeInfo34 -RawFileHashes $rawMap34
+        [void][IO.Directory]::CreateDirectory((Join-Path $cacheInfo34.AssetsDir '.stamps'))
+        [IO.File]::WriteAllText((Join-Path $cacheInfo34.AssetsDir 'cache-manifest.json'), '{"formatVersion":4}', $utf8)
+        foreach ($sd in $plan34) {
+            if (-not [string]::IsNullOrWhiteSpace($sd.MarkerRelPath)) {
+                $mFull = Join-Path $cacheInfo34.AssetsDir $sd.MarkerRelPath
+                if ($sd.MarkerRelPath -match '\.[A-Za-z0-9]+$') {
+                    [void][IO.Directory]::CreateDirectory((Split-Path -Path $mFull -Parent))
+                    [IO.File]::WriteAllText($mFull, 'marker', $utf8)
+                } else {
+                    [void][IO.Directory]::CreateDirectory($mFull)
+                }
+            }
+            $stampJson = (@{ name = $sd.Name; subdir = $sd.Subdir; hash = $sd.Hash; updatedAtUtc = '2026-12-07T00:00:00Z' } | ConvertTo-Json -Compress) + "`n"
+            [IO.File]::WriteAllText((Join-Path (Join-Path $cacheInfo34.AssetsDir '.stamps') "$($sd.Name).json"), $stampJson, $utf8)
+        }
+
+        $t3InitScript = Join-Path $workDir 'try-t3-init.ps1'
+        [IO.File]::WriteAllText($t3InitScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc34' -Force
+Import-Module '$t3PathEsc34' -Force
+`$res = Initialize-T3Assets -RepositoryRoot `$Root -Scope 'default'
+Write-Output ("preparedNow=" + `$res.PreparedNow)
+"@, $utf8)
+
+        Invoke-WithPalSharedCacheWriteLock -OwnerLabel 'cache-writer-test' -ScriptBlock {
+            # Independent cache writer contends and fails closed
+            $cRes = Invoke-PowerShellScript -ScriptPath $cacheContendScript -Arguments @()
+            Assert-True ($cRes.ExitCode -ne 0) 'contending cache writer must fail-closed when shared cache write lock is held'
+            Assert-True ($cRes.StdErr -match 'Global shared cache write lock is already held' -and $cRes.StdErr -match 'cache-writer-test') "cache write lock error must report owner; got: $($cRes.StdErr)"
+
+            # Cache-HIT read-only Initialize-T3Assets MUST succeed without acquiring the write lock!
+            $hitRes = Invoke-PowerShellScript -ScriptPath $t3InitScript -Arguments @('-Root', $fakeWt34)
+            Assert-Equal 0 $hitRes.ExitCode "cache-hit Initialize-T3Assets must not acquire shared cache write lock; stderr=$($hitRes.StdErr)"
+            Assert-True ($hitRes.StdOut -match 'preparedNow=False') "cache-hit Initialize-T3Assets must report preparedNow=False; got: $($hitRes.StdOut)"
+
+            # Remove one stamp to force a cache-MISS -> MUST fail closed on shared cache write lock before building/launching Godot!
+            Remove-Item -LiteralPath (Join-Path (Join-Path $cacheInfo34.AssetsDir '.stamps') 'world.json') -Force
+            $missRes = Invoke-PowerShellScript -ScriptPath $t3InitScript -Arguments @('-Root', $fakeWt34)
+            Assert-True ($missRes.ExitCode -ne 0) 'cache-miss Initialize-T3Assets must fail-closed when shared cache write lock is held'
+            Assert-True ($missRes.StdErr -match 'Global shared cache write lock is already held' -and $missRes.StdErr -match 'cache-writer-test') "cache-miss must report shared cache write lock contention; got: $($missRes.StdErr)"
+        }
+    } finally {
+        if ($null -eq $prevCacheLockEnv) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_WRITE_LOCK_PATH = $prevCacheLockEnv }
+        if ($null -eq $prevCacheLockHeldEnv) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_WRITE_LOCK_HELD_PATH = $prevCacheLockHeldEnv }
+        if ($null -eq $prevCacheLockTokenEnv) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_WRITE_LOCK_TOKEN = $prevCacheLockTokenEnv }
+        if ($null -eq $prevRaw34) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRaw34 }
+        if ($null -eq $prevCache34) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_DIR = $prevCache34 }
+    }
+    Pass 'Global shared cache write lock (exclusive on miss/write, skipped on T3 cache-hit read-only path)'
+
+    # Case 35: Process-level user:// & shader cache env isolation with pre-redirection pinning & export template linking
+    $wtIso = Join-Path $workDir 'wt-iso-35'
+    $fakeGodotDir35 = Join-Path $workDir 'fake-godot-35'
+    $fakeGodotExe35 = Join-Path $fakeGodotDir35 'godot-mono.console.exe'
+    $fakeRawDir35 = Join-Path $workDir 'fake-raw-35'
+    $fakeHostTpl35 = Join-Path $workDir 'fake-host-templates-35/4.7.2.stable.mono'
+    [void][IO.Directory]::CreateDirectory($wtIso)
+    [void][IO.Directory]::CreateDirectory($fakeGodotDir35)
+    [void][IO.Directory]::CreateDirectory($fakeRawDir35)
+    [void][IO.Directory]::CreateDirectory($fakeHostTpl35)
+    [IO.File]::WriteAllText($fakeGodotExe35, 'fake-godot', $utf8)
+    [IO.File]::WriteAllText((Join-Path $fakeHostTpl35 'version.txt'), "4.7.2.stable.mono`n", $utf8)
+
+    $prevEnv35 = @{}
+    foreach ($k in @('PAL_RAW_DATA_DIR', 'PAL_CACHE_DIR', 'GODOT_BIN', 'PAL_TEST_GODOT', 'APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
+        $prevEnv35[$k] = [Environment]::GetEnvironmentVariable($k)
+    }
+    try {
+        $env:PAL_RAW_DATA_DIR = $fakeRawDir35
+        Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue
+        $expectedPinnedCache = Get-T3CacheRoot
+        $isoBase = [IO.Path]::GetFullPath((Join-Path $wtIso '.artifacts/pal/user-home'))
+
+        $isoMap = Get-PalIsolatedUserEnv -RepositoryRoot $wtIso -GodotExe $fakeGodotExe35 -LinkExportTemplates -ExplicitExportTemplatesDir $fakeHostTpl35
+        Assert-Equal ([IO.Path]::GetFullPath($fakeRawDir35)) $isoMap['PAL_RAW_DATA_DIR'] 'PAL_RAW_DATA_DIR must be pinned before user:// redirection'
+        Assert-Equal $expectedPinnedCache $isoMap['PAL_CACHE_DIR'] 'PAL_CACHE_DIR must be pinned to pre-redirection shared cache root'
+        Assert-Equal ([IO.Path]::GetFullPath($fakeGodotExe35)) $isoMap['GODOT_BIN'] 'GODOT_BIN must be pinned'
+        Assert-Equal ([IO.Path]::GetFullPath($fakeGodotExe35)) $isoMap['PAL_TEST_GODOT'] 'PAL_TEST_GODOT must be pinned'
+        foreach ($envKey in @('APPDATA', 'LOCALAPPDATA', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME')) {
+            Assert-True ($isoMap.Contains($envKey)) "isolated env map must define $envKey"
+            Assert-True ($isoMap[$envKey].StartsWith($isoBase, [StringComparison]::OrdinalIgnoreCase)) "$envKey must reside under worktree .artifacts/pal/user-home; got: $($isoMap[$envKey])"
+            Assert-True (Test-Path -LiteralPath $isoMap[$envKey] -PathType Container) "$envKey target directory must be created"
+        }
+        $linkedTplCheck = if ($IsWindows) {
+            Join-Path $isoMap['APPDATA'] 'Godot/export_templates/4.7.2.stable.mono/version.txt'
+        } else {
+            Join-Path $isoMap['XDG_DATA_HOME'] 'godot/export_templates/4.7.2.stable.mono/version.txt'
+        }
+        Assert-True (Test-Path -LiteralPath $linkedTplCheck -PathType Leaf) "isolated user dir must expose linked export templates at $linkedTplCheck"
+
+        # Child process spawned inside Invoke-WithPalIsolatedUserEnv observes isolated user:// vars and pinned cache/raw/godot vars
+        $probeEnvScript = Join-Path $workDir 'probe-iso-env.ps1'
+        [IO.File]::WriteAllText($probeEnvScript, @'
+$out = [ordered]@{
+    APPDATA         = $env:APPDATA
+    LOCALAPPDATA    = $env:LOCALAPPDATA
+    XDG_DATA_HOME   = $env:XDG_DATA_HOME
+    XDG_CONFIG_HOME = $env:XDG_CONFIG_HOME
+    XDG_CACHE_HOME  = $env:XDG_CACHE_HOME
+    PAL_CACHE_DIR   = $env:PAL_CACHE_DIR
+    PAL_RAW_DATA_DIR = $env:PAL_RAW_DATA_DIR
+    GODOT_BIN       = $env:GODOT_BIN
+}
+Write-Output ($out | ConvertTo-Json -Compress)
+'@, $utf8)
+        $childOut = Invoke-WithPalIsolatedUserEnv -RepositoryRoot $wtIso -GodotExe $fakeGodotExe35 -ScriptBlock {
+            $r = Invoke-PowerShellScript -ScriptPath $probeEnvScript -Arguments @()
+            Assert-Equal 0 $r.ExitCode "child env probe must exit 0; stderr=$($r.StdErr)"
+            return ($r.StdOut.Trim() | ConvertFrom-Json)
+        }
+        Assert-Equal $expectedPinnedCache ([string]$childOut.PAL_CACHE_DIR) 'child process must inherit pinned PAL_CACHE_DIR'
+        Assert-Equal ([IO.Path]::GetFullPath($fakeRawDir35)) ([string]$childOut.PAL_RAW_DATA_DIR) 'child process must inherit pinned PAL_RAW_DATA_DIR'
+        Assert-Equal ([IO.Path]::GetFullPath($fakeGodotExe35)) ([string]$childOut.GODOT_BIN) 'child process must inherit pinned GODOT_BIN'
+        Assert-True (([string]$childOut.APPDATA).StartsWith($isoBase, [StringComparison]::OrdinalIgnoreCase)) 'child APPDATA must be isolated inside worktree'
+        Assert-True (([string]$childOut.XDG_CACHE_HOME).StartsWith($isoBase, [StringComparison]::OrdinalIgnoreCase)) 'child XDG_CACHE_HOME must be isolated inside worktree'
+
+        # Parent env must be restored cleanly after Invoke-WithPalIsolatedUserEnv exits
+        Assert-Equal $null ([Environment]::GetEnvironmentVariable('PAL_CACHE_DIR')) 'parent PAL_CACHE_DIR must be restored to unset after scoped isolation'
+        Assert-Equal $prevEnv35['APPDATA'] ([Environment]::GetEnvironmentVariable('APPDATA')) 'parent APPDATA must be restored after scoped isolation'
+
+        # Set-PalDirectoryLink cleanly updates link targets and replaces dangling links without throwing
+        $linkTgt1 = Join-Path $workDir 'dirlink-tgt-1'
+        $linkTgt2 = Join-Path $workDir 'dirlink-tgt-2'
+        $linkPath35 = Join-Path $workDir 'dirlink-node'
+        [void][IO.Directory]::CreateDirectory($linkTgt1)
+        [void][IO.Directory]::CreateDirectory($linkTgt2)
+        [IO.File]::WriteAllText((Join-Path $linkTgt1 'marker.txt'), 'v1', $utf8)
+        [IO.File]::WriteAllText((Join-Path $linkTgt2 'marker.txt'), 'v2', $utf8)
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt1
+        Assert-Equal 'v1' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must link to initial target'
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt2
+        Assert-Equal 'v2' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must retarget existing link'
+        Remove-Item -LiteralPath $linkTgt2 -Recurse -Force
+        Set-PalDirectoryLink -LinkPath $linkPath35 -TargetPath $linkTgt1
+        Assert-Equal 'v1' ([IO.File]::ReadAllText((Join-Path $linkPath35 'marker.txt'), $utf8)) 'Set-PalDirectoryLink must cleanly replace a dangling link'
+    } finally {
+        foreach ($k in $prevEnv35.Keys) {
+            if ($null -eq $prevEnv35[$k]) { Remove-Item -LiteralPath "Env:$k" -ErrorAction SilentlyContinue }
+            else { Set-Item -LiteralPath "Env:$k" -Value $prevEnv35[$k] }
+        }
+    }
+    Pass 'Process-level user:// and shader cache env isolation with pre-redirection pinning and export template linking'
+
+    # Case 36: Godot self-contained portable mode (_sc_ / ._sc_) fail-closed diagnostic
+    $scDir1 = Join-Path $workDir 'godot-sc-1'
+    $scDir2 = Join-Path $workDir 'godot-sc-2'
+    $scDirClean = Join-Path $workDir 'godot-clean'
+    foreach ($d in @($scDir1, $scDir2, $scDirClean)) {
+        [void][IO.Directory]::CreateDirectory($d)
+    }
+    $scExe1 = Join-Path $scDir1 'godot-mono.console.exe'
+    $scExe2 = Join-Path $scDir2 'godot-mono.console.exe'
+    $cleanExe = Join-Path $scDirClean 'godot-mono.console.exe'
+    [IO.File]::WriteAllText($scExe1, 'fake', $utf8)
+    [IO.File]::WriteAllText($scExe2, 'fake', $utf8)
+    [IO.File]::WriteAllText($cleanExe, 'fake', $utf8)
+    [IO.File]::WriteAllText((Join-Path $scDir1 '_sc_'), '', $utf8)
+    [IO.File]::WriteAllText((Join-Path $scDir2 '._sc_'), '', $utf8)
+
+    # Clean install passes self-contained check
+    Assert-NotGodotSelfContainedMode -GodotExe $cleanExe
+
+    # _sc_ fails closed
+    $sc1Err = ''
+    try { Assert-NotGodotSelfContainedMode -GodotExe $scExe1 } catch { $sc1Err = $_.Exception.Message }
+    Assert-True ($sc1Err -match 'self-contained' -and $sc1Err -match 'user://') "_sc_ must fail-closed explaining user:// isolation bypass; got: $sc1Err"
+
+    # ._sc_ fails closed
+    $sc2Err = ''
+    try { Assert-NotGodotSelfContainedMode -GodotExe $scExe2 } catch { $sc2Err = $_.Exception.Message }
+    Assert-True ($sc2Err -match 'self-contained' -and $sc2Err -match 'user://') "._sc_ must fail-closed explaining user:// isolation bypass; got: $sc2Err"
+
+    # Resolve-ReadyGodotBinary fails closed on _sc_ before invoking --version
+    $readyScErr = ''
+    try { [void](Resolve-ReadyGodotBinary -ExplicitPath $scExe1) } catch { $readyScErr = $_.Exception.Message }
+    Assert-True ($readyScErr -match 'self-contained' -and $readyScErr -match 'user://') "Resolve-ReadyGodotBinary must fail-closed on self-contained Godot; got: $readyScErr"
+    Pass 'Godot self-contained portable mode (_sc_ / ._sc_) fail-closed diagnostic'
+
+    # Case 37: Static guardrails for unified script process guard, user:// isolation wiring, and process privacy / no auto-kill
+    $prepareScripts37 = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -File -Filter 'Prepare-*.ps1' |
+        Where-Object { $_.Name -ne 'Prepare-CutsceneVideos.ps1' })
+    Assert-True ($prepareScripts37.Count -ge 11) "expected at least 11 Godot-invoking Prepare-*.ps1 scripts; found $($prepareScripts37.Count)"
+    foreach ($psFile in $prepareScripts37) {
+        $text = [IO.File]::ReadAllText($psFile.FullName, $utf8)
+        Assert-True ($text -notmatch '\bGet-Process\b') "$($psFile.Name) must not contain an inline global Get-Process Godot hard block"
+        Assert-True ($text -match 'PalCommon\.psm1') "$($psFile.Name) must import PalCommon.psm1"
+        Assert-True ($text -match 'Invoke-WithPalEngineSerialLock') "$($psFile.Name) must guard execution with Invoke-WithPalEngineSerialLock"
+        Assert-True ($text -match 'Resolve-ReadyGodotBinary') "$($psFile.Name) must resolve Godot via Resolve-ReadyGodotBinary"
+        Assert-True ($text -match 'Get-PalIsolatedUserEnv|Invoke-WithPalIsolatedUserEnv') "$($psFile.Name) must apply worktree user:// isolation to Godot"
+    }
+
+    $palCommonText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/pal/PalCommon.psm1'), $utf8)
+    $readyFnMatch = [regex]::Match($palCommonText37, '(?s)function\s+Resolve-ReadyGodotBinary\s*\{.*?\n\}')
+    Assert-True $readyFnMatch.Success 'Resolve-ReadyGodotBinary function must exist in PalCommon.psm1'
+    Assert-True ($readyFnMatch.Value -notmatch 'Assert-NoRunningGodotProcess') 'Resolve-ReadyGodotBinary must not invoke global Assert-NoRunningGodotProcess hard block'
+    Assert-True ($readyFnMatch.Value -match 'Assert-NotGodotSelfContainedMode') 'Resolve-ReadyGodotBinary must enforce Assert-NotGodotSelfContainedMode'
+
+    # Process privacy & no auto-kill red line
+    $noProcFnMatch = [regex]::Match($palCommonText37, '(?s)function\s+Assert-NoRunningGodotProcess\s*\{.*?\n\}')
+    Assert-True $noProcFnMatch.Success 'Assert-NoRunningGodotProcess helper must remain defined'
+    Assert-True ($noProcFnMatch.Value -match 'Select-Object\s+Id,\s*ProcessName') 'Assert-NoRunningGodotProcess must strictly project Id, ProcessName only'
+    Assert-True ($noProcFnMatch.Value -notmatch 'CommandLine|MainModule|Stop-Process|taskkill|\.Kill\(') 'Assert-NoRunningGodotProcess must never read command lines or kill processes'
+
+    $lraProcPath = Join-Path $repoRoot 'tools/long-running-agent/engine-processes.ps1'
+    $lraProcText = [IO.File]::ReadAllText($lraProcPath, $utf8)
+    Assert-True ($lraProcText -match 'Select-Object\s+Id,\s*ProcessName') 'tools/long-running-agent/engine-processes.ps1 must preserve PID+ProcessName privacy boundary'
+    Assert-True ($lraProcText -notmatch 'CommandLine|MainModule|Stop-Process|taskkill|\.Kill\(') 'tools/long-running-agent/engine-processes.ps1 must never read command lines or kill processes'
+
+    # Companion scripts & pal.ps1 wiring checks
+    $inspectText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'), $utf8)
+    Assert-True ($inspectText37 -match 'Invoke-WithPalEngineSerialLock[^\r\n]*-RepositoryRoot') 'Inspect-PalWorld.ps1 must pass -RepositoryRoot to worktree lock'
+    Assert-True ($inspectText37 -match 'Get-PalIsolatedUserEnv|Invoke-WithPalIsolatedUserEnv') 'Inspect-PalWorld.ps1 must apply isolated user:// env'
+
+    $packText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Pack-ExternalAssets.ps1'), $utf8)
+    Assert-True ($packText37 -match 'Invoke-WithPalEngineSerialLock[^\r\n]*-RepositoryRoot') 'Pack-ExternalAssets.ps1 must pass -RepositoryRoot to worktree lock'
+    Assert-True ($packText37 -match 'Invoke-WithPalSharedCacheWriteLock') 'Pack-ExternalAssets.ps1 must guard shared output writes with Invoke-WithPalSharedCacheWriteLock'
+    Assert-True ($packText37 -match 'Get-PalIsolatedUserEnv|Invoke-WithPalIsolatedUserEnv') 'Pack-ExternalAssets.ps1 must apply isolated user:// env'
+
+    $pkgWin64Text37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Package-Win64.ps1'), $utf8)
+    Assert-True ($pkgWin64Text37 -match 'Invoke-WithPalEngineSerialLock[^\r\n]*-RepositoryRoot') 'Package-Win64.ps1 must pass -RepositoryRoot to worktree lock'
+    Assert-True ($pkgWin64Text37 -match 'LinkExportTemplates') 'Package-Win64.ps1 must preserve host export templates under isolated user:// env'
+
+    $oracleText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'), $utf8)
+    Assert-True ($oracleText37 -match 'Invoke-WithPalEngineSerialLock[^\r\n]*-RepositoryRoot') 'Compare-ReferenceOracle.ps1 must pass -RepositoryRoot to worktree lock'
+
+    $palText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+    $palLockLines = @([regex]::Matches($palText37, '(?m)^[^#\r\n]*Invoke-WithPalEngineSerialLock[^\r\n]*') | ForEach-Object { $_.Value.Trim() })
+    Assert-True ($palLockLines.Count -ge 9) "expected at least 9 Invoke-WithPalEngineSerialLock call sites in pal.ps1; got $($palLockLines.Count)"
+    foreach ($lockLine in $palLockLines) {
+        Assert-True ($lockLine -match '-RepositoryRoot') "pal.ps1 lock call must pass -RepositoryRoot: $lockLine"
+    }
+    Assert-True ($palText37 -match 'Invoke-WithPalIsolatedUserEnv') 'pal.ps1 must wrap Godot/test child launches in Invoke-WithPalIsolatedUserEnv'
+    Pass 'Unified script process guard, user:// isolation wiring, and process privacy / no auto-kill guardrails'
+
+    # Case 38: Global GPU concurrency slot lock pool (default=2, env override, invalid fail-closed, holder diagnostics, headless bypass, clean release)
+    $prevGpuLimit38 = $env:PAL_GPU_CONCURRENCY_LIMIT
+    $prevGpuDir38 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevGpuHeld38 = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+    $prevGpuToken38 = $env:PAL_GPU_SLOT_LOCK_TOKEN
+    $prevOracleLock38 = $env:PAL_ORACLE_LOCK_PATH
+    $prevEngLock38 = $env:PAL_ENGINE_LOCK_PATH
+    $gpuLockDir38 = Join-Path $workDir 'gpu-slots-38'
+    $oracleLock38 = Join-Path $workDir 'oracle-38.lock'
+    $wt38A = Join-Path $workDir 'wt-38-a'
+    $wt38B = Join-Path $workDir 'wt-38-b'
+    $wt38C = Join-Path $workDir 'wt-38-c'
+    foreach ($d in @($gpuLockDir38, $wt38A, $wt38B, $wt38C)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc38 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuLockDir38
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock38
+
+        # Default limit = 2
+        Assert-Equal 2 (Get-PalGpuConcurrencyLimit) 'default PAL_GPU_CONCURRENCY_LIMIT must be 2'
+
+        # Invalid env var values (including > 1024 upper bound) fail-closed; upper bound 1024 accepted
+        foreach ($badLim in @('0', '-1', 'abc', '1.5', '1025')) {
+            $env:PAL_GPU_CONCURRENCY_LIMIT = $badLim
+            $badLimErr = ''
+            try { [void](Get-PalGpuConcurrencyLimit) } catch { $badLimErr = $_.Exception.Message }
+            Assert-True ($badLimErr -match 'PAL_GPU_CONCURRENCY_LIMIT') "invalid PAL_GPU_CONCURRENCY_LIMIT='$badLim' must fail-closed; got: $badLimErr"
+        }
+        $env:PAL_GPU_CONCURRENCY_LIMIT = '1024'
+        Assert-Equal 1024 (Get-PalGpuConcurrencyLimit) 'PAL_GPU_CONCURRENCY_LIMIT=1024 upper bound must be accepted'
+        Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+
+        # Background holder helper script: acquires GPU slot, writes ready file, waits for stop file
+        $gpuHolderScript = Join-Path $workDir 'hold-gpu-slot.ps1'
+        [IO.File]::WriteAllText($gpuHolderScript, @"
+param([string]`$Root, [string]`$Owner, [string]`$ReadyFile, [string]`$StopFile)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBlock {
+    [IO.File]::WriteAllText(`$ReadyFile, 'ready', [Text.UTF8Encoding]::new(`$false))
+    while (-not (Test-Path -LiteralPath `$StopFile -PathType Leaf)) {
+        Start-Sleep -Milliseconds 30
+    }
+}
+"@, $utf8)
+
+        $gpuTryScript = Join-Path $workDir 'try-gpu-slot.ps1'
+        [IO.File]::WriteAllText($gpuTryScript, @"
+param([string]`$Root, [string]`$Owner)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBlock {
+    Write-Output 'gpu-slot-acquired'
+}
+"@, $utf8)
+
+        $readyB = Join-Path $workDir 'gpu-b.ready'
+        $stopB = Join-Path $workDir 'gpu-b.stop'
+        $procB = $null
+        try {
+            # Holder 1 (current process, wt38A) acquires slot 0
+            Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-holder-a' -RepositoryRoot $wt38A -ScriptBlock {
+                # Holder 2 (separate OS process, wt38B) acquires slot 1 concurrently!
+                $procB = Start-Process -FilePath $hostPath -ArgumentList @('-NoProfile', '-NonInteractive', '-File', $gpuHolderScript, '-Root', $wt38B, '-Owner', 'gpu-holder-b', '-ReadyFile', $readyB, '-StopFile', $stopB) -PassThru -NoNewWindow
+                $waitUntil = [DateTime]::UtcNow.AddSeconds(15)
+                while (-not (Test-Path -LiteralPath $readyB -PathType Leaf) -and [DateTime]::UtcNow -lt $waitUntil) {
+                    if ($procB.HasExited) { throw "gpu-holder-b exited early with code $($procB.ExitCode)" }
+                    Start-Sleep -Milliseconds 30
+                }
+                Assert-True (Test-Path -LiteralPath $readyB -PathType Leaf) 'second independent worktree must acquire GPU slot 1 concurrently under default limit=2'
+
+                # 3rd concurrent GPU request (wt38C) MUST fail closed immediately with holder diagnostics for both slots
+                $thirdRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-contender-c')
+                Assert-True ($thirdRes.ExitCode -ne 0) '3rd concurrent GPU request must fail-closed under default limit=2'
+                $thirdErr = Normalize-Diag $thirdRes.StdErr
+            Assert-True ($thirdErr -match 'All GPU concurrency slots are occupied \(2/2' -and $thirdErr -match 'gpu-holder-a' -and $thirdErr -match 'gpu-holder-b' -and $thirdErr -match 'wt-38-a' -and $thirdErr -match 'wt-38-b' -and $thirdErr -match 'pid=' -and $thirdErr -match 'since=') "3rd GPU request error must list both holders with pid/owner/worktree/since; got: $($thirdRes.StdErr)"
+
+                # Real pal.ps1 test e2e --gpu from an independent process (without inherited token) fails closed on GPU slot contention BEFORE scope validation
+                $e2eFullOut = Join-Path $workDir 'e2e-gpu-full-out'
+                $prevGpuHeldTmp = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+                $prevGpuTokTmp = $env:PAL_GPU_SLOT_LOCK_TOKEN
+                try {
+                    Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                    Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+                    $e2eFullRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt38C, '--out', $e2eFullOut)
+                    Assert-Equal 1 $e2eFullRes.ExitCode 'pal.ps1 test e2e --gpu must fail-closed when all GPU slots are full'
+                    Assert-True ((Normalize-Diag $e2eFullRes.StdErr) -match 'All GPU concurrency slots are occupied') "pal.ps1 test e2e --gpu must report GPU slot contention; got: $($e2eFullRes.StdErr)"
+                } finally {
+                    if ($null -ne $prevGpuHeldTmp) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeldTmp }
+                    if ($null -ne $prevGpuTokTmp) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuTokTmp }
+                }
+
+                # Headless / worktree engine lock / read-only commands MUST succeed even while all GPU slots are full
+                $headlessEngineScript = Join-Path $workDir 'try-headless-engine.ps1'
+                [IO.File]::WriteAllText($headlessEngineScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_WORKTREE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_WORKTREE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc38' -Force
+Invoke-WithPalEngineSerialLock -OwnerLabel 'headless-game-test' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'headless-ok' }
+"@, $utf8)
+                $hlRes = Invoke-PowerShellScript -ScriptPath $headlessEngineScript -Arguments @('-Root', $wt38C)
+                Assert-Equal 0 $hlRes.ExitCode "headless worktree engine lock must succeed when GPU slots are full; stderr=$($hlRes.StdErr)"
+                Assert-True ($hlRes.StdOut -match 'headless-ok') 'headless worktree body must execute when GPU slots are full'
+
+                $statusWhileFullOut = Join-Path $workDir 'status-while-gpu-full'
+                $statusWhileFullRes = Invoke-Pal @('assets', 'status', '--out', $statusWhileFullOut)
+                Assert-Equal 0 $statusWhileFullRes.ExitCode "assets status must succeed when GPU slots are full; stderr=$($statusWhileFullRes.StdErr)"
+
+                # Release holder B and verify slot 1 becomes available
+                [IO.File]::WriteAllText($stopB, 'stop', $utf8)
+                Assert-True ($procB.WaitForExit(10000)) 'gpu-holder-b must exit cleanly after stop signal'
+                Assert-Equal 0 $procB.ExitCode 'gpu-holder-b must exit 0'
+
+                # With PAL_GPU_CONCURRENCY_LIMIT=1 and holder A still active, 2nd request must fail closed
+                $env:PAL_GPU_CONCURRENCY_LIMIT = '1'
+                $lim1Res = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-lim1')
+                Assert-True ($lim1Res.ExitCode -ne 0) '2nd GPU request must fail-closed when PAL_GPU_CONCURRENCY_LIMIT=1'
+                $lim1Err = Normalize-Diag $lim1Res.StdErr
+            Assert-True ($lim1Err -match '1/1, PAL_GPU_CONCURRENCY_LIMIT=1' -and $lim1Err -match 'gpu-holder-a') "limit=1 contention must report 1/1 and holder A; got: $($lim1Res.StdErr)"
+                Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue
+
+                # Under default limit=2, now that holder B released, wt38C succeeds cleanly
+                $afterBRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-after-b')
+                Assert-Equal 0 $afterBRes.ExitCode "GPU slot must be reusable immediately after holder B exits; stderr=$($afterBRes.StdErr)"
+            }
+        } finally {
+            if ($null -ne $procB) {
+                if (-not $procB.HasExited) {
+                    [IO.File]::WriteAllText($stopB, 'stop', $utf8)
+                    if (-not $procB.WaitForExit(5000)) { try { $procB.Kill($true) } catch {} }
+                }
+                $procB.Dispose()
+            }
+        }
+
+        # Error path releases GPU slot cleanly via try/finally
+        $errThrew38 = $false
+        try {
+            Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-fail-test' -RepositoryRoot $wt38A -ScriptBlock { throw 'boom-gpu' }
+        } catch {
+            $errThrew38 = ($_.Exception.Message -eq 'boom-gpu')
+        }
+        Assert-True $errThrew38 'error inside Invoke-WithPalGpuSlotLock must propagate'
+        $afterErrRes = Invoke-PowerShellScript -ScriptPath $gpuTryScript -Arguments @('-Root', $wt38C, '-Owner', 'gpu-after-err')
+        Assert-Equal 0 $afterErrRes.ExitCode "GPU slot must be released on exception; stderr=$($afterErrRes.StdErr)"
+        Assert-True (-not (Test-Path -LiteralPath ((Get-PalGpuSlotLockPath -SlotIndex 0) + '.owner.json'))) 'GPU slot 0 sidecar must be cleaned on release'
+    } finally {
+        if ($null -eq $prevGpuLimit38) { Remove-Item Env:PAL_GPU_CONCURRENCY_LIMIT -ErrorAction SilentlyContinue } else { $env:PAL_GPU_CONCURRENCY_LIMIT = $prevGpuLimit38 }
+        if ($null -eq $prevGpuDir38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir38 }
+        if ($null -eq $prevGpuHeld38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeld38 }
+        if ($null -eq $prevGpuToken38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuToken38 }
+        if ($null -eq $prevOracleLock38) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock38 }
+        if ($null -eq $prevEngLock38) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ENGINE_LOCK_PATH = $prevEngLock38 }
+    }
+    Pass 'Global GPU concurrency slot pool (default=2, env override, invalid fail-closed, holder diagnostics, headless bypass, clean release)'
+
+    # Case 39: Global golden frame write lock (exclusive on --update-golden; read-only golden compare runs concurrently)
+    $prevGoldenPath39 = $env:PAL_GOLDEN_WRITE_LOCK_PATH
+    $prevGoldenHeld39 = $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH
+    $prevGoldenToken39 = $env:PAL_GOLDEN_WRITE_LOCK_TOKEN
+    $prevGpuDir39 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevOracleLock39 = $env:PAL_ORACLE_LOCK_PATH
+    $goldenLock39 = Join-Path $workDir 'golden-write-39.lock'
+    $gpuDir39 = Join-Path $workDir 'gpu-slots-39'
+    $oracleLock39 = Join-Path $workDir 'oracle-39.lock'
+    $wt39A = Join-Path $workDir 'wt-39-a'
+    $wt39B = Join-Path $workDir 'wt-39-b'
+    foreach ($d in @($gpuDir39, $wt39A, $wt39B)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc39 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Assert-True ((Get-PalGoldenWriteLockPath) -match 'godot-pal-golden-write\.lock$') 'default golden write lock path must end with godot-pal-golden-write.lock'
+
+        $env:PAL_GOLDEN_WRITE_LOCK_PATH = $goldenLock39
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuDir39
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock39
+
+        $goldenContendScript = Join-Path $workDir 'try-golden-lock.ps1'
+        [IO.File]::WriteAllText($goldenContendScript, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc39' -Force
+Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'golden-ok' }
+"@, $utf8)
+
+        Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-holder-a' -RepositoryRoot $wt39A -ScriptBlock {
+            # 2nd concurrent golden writer fails closed immediately with holder diagnostics
+            $gContend = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
+            Assert-True ($gContend.ExitCode -ne 0) '2nd concurrent golden frame writer must fail-closed'
+            $gContendErr = Normalize-Diag $gContend.StdErr
+            Assert-True ($gContendErr -match 'Global golden frame write lock is already held' -and $gContendErr -match 'golden-holder-a' -and $gContendErr -match 'wt-39-a') "golden write contention must report holder; got: $($gContend.StdErr)"
+
+            # pal.ps1 test e2e --gpu --update-golden from another worktree fails closed on golden write lock
+            $updOut = Join-Path $workDir 'e2e-upd-golden-contend'
+            $prevHeldTmp = $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH
+            $prevTokTmp = $env:PAL_GOLDEN_WRITE_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $updRes = Invoke-Pal @('test', 'e2e', '--gpu', '--update-golden', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $updOut)
+                Assert-Equal 1 $updRes.ExitCode 'concurrent pal.ps1 test e2e --gpu --update-golden must fail-closed'
+                Assert-True ((Normalize-Diag $updRes.StdErr) -match 'Global golden frame write lock is already held') "concurrent --update-golden must report golden write lock contention; got: $($updRes.StdErr)"
+
+                # Regular read-only pal.ps1 test e2e --gpu (WITHOUT --update-golden) does NOT acquire golden write lock -> reaches scope check!
+                $roOut = Join-Path $workDir 'e2e-readonly-golden'
+                $roRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $roOut)
+                Assert-Equal 1 $roRes.ExitCode 'read-only test e2e --gpu --scope bogus exits 1 on bogus scope'
+                $roErr = Normalize-Diag $roRes.StdErr
+                Assert-True ($roErr -match 'Unsupported T3 assets scope' -and $roErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
+            } finally {
+                if ($null -ne $prevHeldTmp) { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevHeldTmp }
+                if ($null -ne $prevTokTmp) { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevTokTmp }
+            }
+        }
+
+        # After release, golden write lock is cleanly acquirable and sidecar removed
+        Assert-True (-not (Test-Path -LiteralPath "$goldenLock39.owner.json")) 'golden write lock sidecar must be cleaned on release'
+        $gAfter = Invoke-PowerShellScript -ScriptPath $goldenContendScript -Arguments @('-Root', $wt39B)
+        Assert-Equal 0 $gAfter.ExitCode "golden write lock must be acquirable after release; stderr=$($gAfter.StdErr)"
+
+        # Static guard: both --filter and YAML E2E paths explicitly set PAL_E2E_UPDATE_GOLDEN from $UpdateGolden (preventing inherited bypass)
+        $palText39 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+        $updGoldenAssigns = @([regex]::Matches($palText39, "\`$env:PAL_E2E_UPDATE_GOLDEN\s*=\s*if\s*\(\`$UpdateGolden\)"))
+        Assert-True ($updGoldenAssigns.Count -ge 2) "pal.ps1 must explicitly set PAL_E2E_UPDATE_GOLDEN from `$UpdateGolden in both --filter and YAML E2E branches; found $($updGoldenAssigns.Count)"
+    } finally {
+        if ($null -eq $prevGoldenPath39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_PATH = $prevGoldenPath39 }
+        if ($null -eq $prevGoldenHeld39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevGoldenHeld39 }
+        if ($null -eq $prevGoldenToken39) { Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevGoldenToken39 }
+        if ($null -eq $prevGpuDir39) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir39 }
+        if ($null -eq $prevOracleLock39) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock39 }
+    }
+    Pass 'Global golden frame write lock (--update-golden exclusive; read-only golden compare concurrent)'
+
+    # Case 40: Reference Oracle exclusive mutex <-> real GPU E2E bidirectional mutual exclusion & static wiring guardrails
+    $prevOracleLock40 = $env:PAL_ORACLE_LOCK_PATH
+    $prevOracleHeld40 = $env:PAL_ORACLE_LOCK_HELD_PATH
+    $prevOracleToken40 = $env:PAL_ORACLE_LOCK_TOKEN
+    $prevOracleDir40 = $env:PAL_REFERENCE_RUNNER_DIR
+    $prevGpuDir40 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevGpuHeld40 = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+    $prevGpuToken40 = $env:PAL_GPU_SLOT_LOCK_TOKEN
+    $prevEngLock40 = $env:PAL_ENGINE_LOCK_PATH
+    $oracleLock40 = Join-Path $workDir 'oracle-40.lock'
+    $gpuDir40 = Join-Path $workDir 'gpu-slots-40'
+    $fakeOracleDir40 = Join-Path $workDir 'fake-oracle-40'
+    $wt40A = Join-Path $workDir 'wt-40-a'
+    $wt40B = Join-Path $workDir 'wt-40-b'
+    foreach ($d in @($gpuDir40, $fakeOracleDir40, $wt40A, $wt40B)) { [void][IO.Directory]::CreateDirectory($d) }
+    $commonPathEsc40 = (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1').Replace("'", "''")
+    try {
+        Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue
+        Assert-True ((Get-PalReferenceOracleLockPath) -match 'godot-pal-reference-oracle\.lock$') 'default Reference Oracle lock path must end with godot-pal-reference-oracle.lock'
+
+        $env:PAL_ORACLE_LOCK_PATH = $oracleLock40
+        $env:PAL_GPU_SLOT_LOCK_DIR = $gpuDir40
+        $env:PAL_REFERENCE_RUNNER_DIR = $fakeOracleDir40
+
+        $tryGpu40 = Join-Path $workDir 'try-gpu-40.ps1'
+        [IO.File]::WriteAllText($tryGpu40, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc40' -Force
+Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-vs-oracle' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'gpu-ok' }
+"@, $utf8)
+
+        $tryOracle40 = Join-Path $workDir 'try-oracle-40.ps1'
+        [IO.File]::WriteAllText($tryOracle40, @"
+param([string]`$Root)
+Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+Import-Module '$commonPathEsc40' -Force
+Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot `$Root -ScriptBlock { Write-Output 'oracle-ok' }
+"@, $utf8)
+
+        # Direction 1: Oracle held -> blocks real GPU E2E AND 2nd Reference Oracle
+        Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-holder-a' -RepositoryRoot $wt40A -ScriptBlock {
+            $gpuBlocked = Invoke-PowerShellScript -ScriptPath $tryGpu40 -Arguments @('-Root', $wt40B)
+            Assert-True ($gpuBlocked.ExitCode -ne 0) 'real GPU slot acquisition must fail-closed while Reference Oracle holds exclusive mutex'
+            $gpuBlockedErr = Normalize-Diag $gpuBlocked.StdErr
+            Assert-True ($gpuBlockedErr -match 'Reference Oracle exclusive mutex is currently held' -and $gpuBlockedErr -match 'oracle-holder-a' -and $gpuBlockedErr -match 'wt-40-a') "GPU blocked by Oracle must report Oracle holder; got: $($gpuBlocked.StdErr)"
+
+            $prevOH = $env:PAL_ORACLE_LOCK_HELD_PATH
+            $prevOT = $env:PAL_ORACLE_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $e2eBlockedOut = Join-Path $workDir 'e2e-blocked-by-oracle'
+                $e2eBlocked = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt40B, '--out', $e2eBlockedOut)
+                Assert-Equal 1 $e2eBlocked.ExitCode 'pal.ps1 test e2e --gpu must fail-closed while Reference Oracle holds exclusive mutex'
+                Assert-True ((Normalize-Diag $e2eBlocked.StdErr) -match 'Reference Oracle exclusive mutex') "pal.ps1 test e2e --gpu blocked by Oracle must name Reference Oracle; got: $($e2eBlocked.StdErr)"
+
+                $oracle2Res = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+                Assert-True ($oracle2Res.ExitCode -ne 0) '2nd concurrent Compare-ReferenceOracle must fail-closed'
+                Assert-True ((Normalize-Diag $oracle2Res.StdErr) -match 'Global Reference Oracle exclusive mutex is already held') "2nd Compare-ReferenceOracle must report mutex contention; got: $($oracle2Res.StdErr)"
+            } finally {
+                if ($null -ne $prevOH) { $env:PAL_ORACLE_LOCK_HELD_PATH = $prevOH }
+                if ($null -ne $prevOT) { $env:PAL_ORACLE_LOCK_TOKEN = $prevOT }
+            }
+        }
+        Assert-True (-not (Test-Path -LiteralPath "$oracleLock40.owner.json")) 'Reference Oracle sidecar must be cleaned on release'
+
+        # Direction 2: Real GPU E2E slot held -> blocks Reference Oracle (both helper and Compare-ReferenceOracle.ps1)
+        Invoke-WithPalGpuSlotLock -OwnerLabel 'gpu-holder-40' -RepositoryRoot $wt40A -ScriptBlock {
+            $oracleBlocked = Invoke-PowerShellScript -ScriptPath $tryOracle40 -Arguments @('-Root', $wt40B)
+            Assert-True ($oracleBlocked.ExitCode -ne 0) 'Reference Oracle acquisition must fail-closed while a real GPU E2E slot is held'
+            $oracleBlockedErr = Normalize-Diag $oracleBlocked.StdErr
+            Assert-True ($oracleBlockedErr -match 'real GPU E2E slot\(s\) currently active' -and $oracleBlockedErr -match 'gpu-holder-40' -and $oracleBlockedErr -match 'wt-40-a') "Oracle blocked by GPU must report active GPU slot holder; got: $($oracleBlocked.StdErr)"
+
+            $prevGH = $env:PAL_GPU_SLOT_LOCK_HELD_PATH
+            $prevGT = $env:PAL_GPU_SLOT_LOCK_TOKEN
+            try {
+                Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
+                Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
+                $scriptOracleBlocked = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+                Assert-True ($scriptOracleBlocked.ExitCode -ne 0) 'Compare-ReferenceOracle.ps1 must fail-closed while a real GPU E2E slot is held'
+                Assert-True ((Normalize-Diag $scriptOracleBlocked.StdErr) -match 'real GPU E2E slot\(s\) currently active') "Compare-ReferenceOracle.ps1 must report active GPU slot; got: $($scriptOracleBlocked.StdErr)"
+            } finally {
+                if ($null -ne $prevGH) { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGH }
+                if ($null -ne $prevGT) { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGT }
+            }
+
+            # Failed Oracle acquisition must NOT leak the Oracle lock (2nd GPU slot still succeeds under limit=2!)
+            $secondGpuOk = Invoke-PowerShellScript -ScriptPath $tryGpu40 -Arguments @('-Root', $wt40B)
+            Assert-Equal 0 $secondGpuOk.ExitCode "failed Oracle acquisition must not leak Oracle lock and block 2nd GPU slot; stderr=$($secondGpuOk.StdErr)"
+        }
+
+        # After GPU slot release, Compare-ReferenceOracle.ps1 succeeds cleanly
+        $oracleAfterGpu = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1') -Arguments @('-Action', 'status', '-RepositoryRoot', $wt40B)
+        Assert-Equal 0 $oracleAfterGpu.ExitCode "Compare-ReferenceOracle.ps1 must succeed after GPU slot release; stderr=$($oracleAfterGpu.StdErr)"
+        Assert-True ($oracleAfterGpu.StdOut -match 'outsideRepo=true') 'Compare-ReferenceOracle.ps1 must complete status check after GPU release'
+
+        # Static wiring guardrails: GPU slot & golden write lock wired ONLY in Invoke-E2ETarget; Oracle mutex in Compare-ReferenceOracle.ps1
+        $palText40 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
+        $gpuLockCalls = @([regex]::Matches($palText40, '(?m)^[^#\r\n]*Invoke-WithPalGpuSlotLock'))
+        $goldenLockCalls = @([regex]::Matches($palText40, '(?m)^[^#\r\n]*Invoke-WithPalGoldenWriteLock'))
+        Assert-Equal 1 $gpuLockCalls.Count 'pal.ps1 must call Invoke-WithPalGpuSlotLock in exactly 1 place (Invoke-E2ETarget)'
+        Assert-Equal 1 $goldenLockCalls.Count 'pal.ps1 must call Invoke-WithPalGoldenWriteLock in exactly 1 place (Invoke-E2ETarget)'
+        Assert-True (([IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'), $utf8)) -notmatch 'GpuSlotLock|GoldenWriteLock') 'Inspect-PalWorld.ps1 must not acquire GPU slot or golden write lock'
+        Assert-True (([IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'), $utf8)) -match 'Invoke-WithPalReferenceOracleLock[^\r\n]*-RepositoryRoot') 'Compare-ReferenceOracle.ps1 must acquire Invoke-WithPalReferenceOracleLock with -RepositoryRoot'
+    } finally {
+        if ($null -eq $prevOracleLock40) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock40 }
+        if ($null -eq $prevOracleHeld40) { Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_HELD_PATH = $prevOracleHeld40 }
+        if ($null -eq $prevOracleToken40) { Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_ORACLE_LOCK_TOKEN = $prevOracleToken40 }
+        if ($null -eq $prevOracleDir40) { Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue } else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir40 }
+        if ($null -eq $prevGpuDir40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuDir40 }
+        if ($null -eq $prevGpuHeld40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_HELD_PATH = $prevGpuHeld40 }
+        if ($null -eq $prevGpuToken40) { Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_TOKEN = $prevGpuToken40 }
+        if ($null -eq $prevEngLock40) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue } else { $env:PAL_ENGINE_LOCK_PATH = $prevEngLock40 }
+    }
+    Pass 'Reference Oracle exclusive mutex <-> real GPU E2E bidirectional mutual exclusion and static wiring guardrails'
+
+    # Case 41: External read-only .pck resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility (#437)
+    Assert-True ($helpRes.StdOut -match '--assets-pck-dir') 'help output must document --assets-pck-dir'
+
+    function Write-SyntheticGdpcPack {
+        param(
+            [Parameter(Mandatory)][string]$OutPath,
+            [Parameter(Mandatory)][hashtable]$Entries
+        )
+        $ms = [IO.MemoryStream]::new()
+        $bw = [IO.BinaryWriter]::new($ms, $utf8, $true)
+        try {
+            $keys = @($Entries.Keys | Sort-Object)
+            $entryRecords = [Collections.Generic.List[hashtable]]::new()
+            foreach ($resPath in $keys) {
+                $pathBytes = $utf8.GetBytes($resPath)
+                $padLen = ($pathBytes.Length + 3) -band (-bnot 3)
+                $paddedPath = New-Object byte[] $padLen
+                [Array]::Copy($pathBytes, $paddedPath, $pathBytes.Length)
+                $dataBytes = if ($Entries[$resPath] -is [byte[]]) { [byte[]]$Entries[$resPath] } else { $utf8.GetBytes([string]$Entries[$resPath]) }
+                $md5 = [Security.Cryptography.MD5]::HashData($dataBytes)
+                $entryRecords.Add(@{
+                    PaddedPath = $paddedPath
+                    Data       = $dataBytes
+                    Md5        = $md5
+                })
+            }
+
+            # Header (GDPC v3): magic(4) + ver(4) + major/minor/patch(12) + flags(4) + fileBase(8) + dirOffset(8) + reserved(64) = 104 bytes
+            $fileBase = [uint64]104
+            $payloadOffset = [uint64]0
+            foreach ($rec in $entryRecords) {
+                $rec.Offset = $payloadOffset
+                $payloadOffset += [uint64]$rec.Data.Length
+            }
+            $dirOffset = $fileBase + $payloadOffset
+
+            $magicBytes = [Text.Encoding]::ASCII.GetBytes('GDPC')
+            $bw.Write($magicBytes, 0, $magicBytes.Length)
+            $bw.Write([uint32]3)
+            $bw.Write([uint32]4)
+            $bw.Write([uint32]7)
+            $bw.Write([uint32]2)
+            $bw.Write([uint32]0) # packFlags
+            $bw.Write($fileBase)
+            $bw.Write($dirOffset)
+            $reserved = New-Object byte[] 64
+            $bw.Write($reserved, 0, $reserved.Length)
+
+            foreach ($rec in $entryRecords) {
+                [byte[]]$dataBuf = $rec.Data
+                $bw.Write($dataBuf, 0, $dataBuf.Length)
+            }
+
+            $bw.Write([uint32]$entryRecords.Count)
+            foreach ($rec in $entryRecords) {
+                [byte[]]$pathBuf = $rec.PaddedPath
+                [byte[]]$md5Buf = $rec.Md5
+                $bw.Write([uint32]$pathBuf.Length)
+                $bw.Write($pathBuf, 0, $pathBuf.Length)
+                $bw.Write([uint64]$rec.Offset)
+                $bw.Write([uint64]$rec.Data.Length)
+                $bw.Write($md5Buf, 0, $md5Buf.Length)
+                $bw.Write([uint32]0) # entryFlags
+            }
+            $bw.Flush()
+            [IO.File]::WriteAllBytes($OutPath, $ms.ToArray())
+        } finally {
+            $bw.Dispose()
+            $ms.Dispose()
+        }
+    }
+
+    function New-SyntheticManifestTres {
+        param([int]$FormatVersion, [string]$PackKind, [string]$Signature = 'raw:sha256-0123456789abcdef + prepare:v4-full')
+        return @"
+[gd_resource type="Resource" script_class="PalAssetPackManifest" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Resources/PalAssetPackManifest.cs" id="1_script"]
+
+[resource]
+script = ExtResource("1_script")
+FormatVersion = $FormatVersion
+PackKind = "$PackKind"
+PrepareSignature = "$Signature"
+"@
+    }
+
+    $pckRoot38 = Join-Path $workDir 'pck-38'
+    $validPckDir38 = Join-Path $pckRoot38 'valid-packs'
+    $missingAudioDir38 = Join-Path $pckRoot38 'missing-audio'
+    $badVerDir38 = Join-Path $pckRoot38 'bad-version'
+    $wtLocal38 = Join-Path $pckRoot38 'wt-local'
+    $wtClean38 = Join-Path $pckRoot38 'wt-clean'
+    foreach ($d in @($validPckDir38, $missingAudioDir38, $badVerDir38, (Join-Path $wtLocal38 '.artifacts/asset-packs'), (Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real'), $wtClean38)) {
+        [void][IO.Directory]::CreateDirectory($d)
+    }
+
+    # Build valid dual base packs (FormatVersion=2)
+    Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-assets.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'assets')
+    }
+    Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-audio.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-audio.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'audio')
+    }
+
+    # Build missing-audio dir
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $missingAudioDir38 'pal-assets.pck')
+
+    # Build incompatible FormatVersion=1 dir
+    Write-SyntheticGdpcPack -OutPath (Join-Path $badVerDir38 'pal-assets.pck') -Entries @{
+        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 1 -PackKind 'assets')
+    }
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $badVerDir38 'pal-audio.pck')
+
+    # Populate worktree-local conventional .artifacts/asset-packs
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-assets.pck')
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-audio.pck')
+    $sentinelPath38 = Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real/sentinel.txt'
+    [IO.File]::WriteAllText($sentinelPath38, 'keep-untouched', $utf8)
+
+    $prevEnvPck38 = $env:PAL_ASSETS_PACK_DIR
+    $prevRaw38 = $env:PAL_RAW_DATA_DIR
+    try {
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+
+        # 38a. Explicit CLI dir resolves cleanly, extracts PrepareSignature, and maps GoldensDir from raw:sha256-...
+        $cfgCli = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -ExplicitPackDir $validPckDir38 -EnvPackDir $null -Scope 'full'
+        Assert-Equal $true $cfgCli.Enabled 'valid explicit --assets-pck-dir must enable external pck mode'
+        Assert-Equal 'cli' $cfgCli.Source 'explicit dir source must be cli'
+        Assert-Equal ([IO.Path]::GetFullPath($validPckDir38)) $cfgCli.PackDir 'resolved PackDir must match explicit dir'
+        Assert-True ($cfgCli.GoldensDir -match 'goldens[\\/]+0123456789abcdef$') "GoldensDir must derive from PrepareSignature raw hash; got: $($cfgCli.GoldensDir)"
+
+        # 38b. PAL_ASSETS_PACK_DIR env var resolves cleanly
+        $cfgEnv = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $validPckDir38 -Scope 'default'
+        Assert-Equal $true $cfgEnv.Enabled 'valid PAL_ASSETS_PACK_DIR must enable external pck mode'
+        Assert-Equal 'env' $cfgEnv.Source 'env dir source must be env'
+
+        # 38c. Worktree-local .artifacts/asset-packs auto-detection when complete dual base pack exists
+        $cfgLocal = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $true $cfgLocal.Enabled 'complete worktree-local .artifacts/asset-packs must auto-enable external pck mode'
+        Assert-Equal 'worktree-local' $cfgLocal.Source 'worktree-local source must be worktree-local'
+
+        # 38d. Clean worktree without explicit dir/env or local packs falls back to shared cache (backward compatible)
+        $cfgClean = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $false $cfgClean.Enabled 'clean worktree without packs must keep shared-cache path'
+        Assert-Equal 'shared-cache' $cfgClean.Source 'clean worktree source must be shared-cache'
+
+        # 38e. Incomplete worktree-local dir (only pal-assets.pck) does NOT auto-enable external pck mode
+        $wtPartial38 = Join-Path $pckRoot38 'wt-partial'
+        [void][IO.Directory]::CreateDirectory((Join-Path $wtPartial38 '.artifacts/asset-packs'))
+        Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtPartial38 '.artifacts/asset-packs/pal-assets.pck')
+        $cfgPartial = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtPartial38 -EnvPackDir $null -Scope 'default'
+        Assert-Equal $false $cfgPartial.Enabled 'incomplete worktree-local packs must not auto-enable external pck mode'
+
+        # 38f. Front-door test e2e --gpu --assets-pck-dir <valid> skips Initialize-T3Assets (no PAL_RAW_DATA_DIR needed) and preserves src/Pal.Game/Assets/T3Real
+        $fakeGodotMissing38 = Join-Path $pckRoot38 'missing-godot-sentinel.exe'
+        $skipCacheOut38 = Join-Path $workDir 'e2e-pck-skip-cache-out'
+        $skipCacheRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $validPckDir38, '--godot-path', $fakeGodotMissing38, '--out', $skipCacheOut38)
+        Assert-Equal 1 $skipCacheRes38.ExitCode 'expected exit 1 only from sentinel missing godot binary'
+        Assert-True ($skipCacheRes38.StdOut -match 'Using external read-only \.pck asset packs \(cli; shared cache prepare & T3Real link skipped\)') "expected external pck banner; stdout=$($skipCacheRes38.StdOut)"
+        Assert-True ((Normalize-Diag $skipCacheRes38.StdErr) -match 'Configured Godot executable not found') "expected failure at Godot resolution after skipping shared cache; stderr=$($skipCacheRes38.StdErr)"
+        Assert-True ($skipCacheRes38.StdErr -notmatch 'PAL_RAW_DATA_DIR') 'external pck mode must not require PAL_RAW_DATA_DIR'
+        Assert-Equal 'keep-untouched' ([IO.File]::ReadAllText($sentinelPath38, $utf8)) 'external pck mode must not overwrite src/Pal.Game/Assets/T3Real'
+
+        # 38g. Front-door fail-closed: missing explicit --assets-pck-dir
+        $missingDir38 = Join-Path $pckRoot38 'does-not-exist'
+        $missDirOut38 = Join-Path $workDir 'e2e-pck-missing-dir-out'
+        $missDirRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingDir38, '--out', $missDirOut38)
+        Assert-Equal 1 $missDirRes38.ExitCode 'missing explicit --assets-pck-dir must fail-closed with exit 1'
+        $missDirErr38 = Normalize-Diag $missDirRes38.StdErr
+        Assert-True ($missDirErr38 -match '--assets-pck-dir' -and $missDirErr38 -match 'will not fall back' -and $missDirErr38 -match '\./pal\.ps1 assets pack') "missing dir diagnostic incomplete: $($missDirRes38.StdErr)"
+
+        # 38h. Front-door fail-closed: missing required pal-audio.pck
+        $missAudioOut38 = Join-Path $workDir 'e2e-pck-missing-audio-out'
+        $missAudioRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $missingAudioDir38, '--out', $missAudioOut38)
+        Assert-Equal 1 $missAudioRes38.ExitCode 'missing pal-audio.pck must fail-closed with exit 1'
+        $missAudioErr38 = Normalize-Diag $missAudioRes38.StdErr
+        Assert-True ($missAudioErr38 -match 'pal-audio\.pck' -and $missAudioErr38 -match 'will not fall back') "missing audio diagnostic incomplete: $($missAudioRes38.StdErr)"
+
+        # 38i. Front-door fail-closed: incompatible manifest FormatVersion = 1 (expected 2)
+        $badVerOut38 = Join-Path $workDir 'e2e-pck-bad-ver-out'
+        $badVerRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $badVerDir38, '--out', $badVerOut38)
+        Assert-Equal 1 $badVerRes38.ExitCode 'incompatible manifest FormatVersion must fail-closed with exit 1'
+        $badVerErr38 = Normalize-Diag $badVerRes38.StdErr
+        Assert-True ($badVerErr38 -match 'FormatVersion 1' -and $badVerErr38 -match 'expected 2' -and $badVerErr38 -match '\./pal\.ps1 assets pack') "bad version diagnostic incomplete: $($badVerRes38.StdErr)"
+
+        # 38j. Front-door fail-closed: invalid PAL_ASSETS_PACK_DIR never falls back to worktree-local packs
+        $env:PAL_ASSETS_PACK_DIR = $missingDir38
+        $badEnvOut38 = Join-Path $workDir 'e2e-pck-bad-env-out'
+        $badEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', $badEnvOut38)
+        Assert-Equal 1 $badEnvRes38.ExitCode 'invalid PAL_ASSETS_PACK_DIR must fail-closed even when worktree-local packs exist'
+        $badEnvErr38 = Normalize-Diag $badEnvRes38.StdErr
+        Assert-True ($badEnvErr38 -match 'PAL_ASSETS_PACK_DIR' -and $badEnvErr38 -match 'will not fall back') "bad env diagnostic incomplete: $($badEnvRes38.StdErr)"
+
+        # 38k. Fail-closed on explicit empty --assets-pck-dir "", whitespace PAL_ASSETS_PACK_DIR "   ", and truncated/corrupt GDPC .pck
+        $emptyCliErr = ''
+        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -ExplicitPackDir '' -EnvPackDir $null -Scope 'default') } catch { $emptyCliErr = $_.Exception.Message }
+        Assert-True ($emptyCliErr -match '--assets-pck-dir cannot be empty' -and $emptyCliErr -match 'will not fall back') "empty ExplicitPackDir must fail-closed; got: $emptyCliErr"
+
+        $emptyCliRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', '', '--out', (Join-Path $workDir 'e2e-pck-empty-cli-out'))
+        Assert-Equal 1 $emptyCliRes38.ExitCode 'CLI --assets-pck-dir "" must fail-closed with exit 1'
+        Assert-True ((Normalize-Diag $emptyCliRes38.StdErr) -match '--assets-pck-dir') "CLI empty --assets-pck-dir must mention --assets-pck-dir; stderr=$($emptyCliRes38.StdErr)"
+
+        $env:PAL_ASSETS_PACK_DIR = '   '
+        $wsEnvRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--out', (Join-Path $workDir 'e2e-pck-ws-env-out'))
+        Assert-Equal 1 $wsEnvRes38.ExitCode 'whitespace PAL_ASSETS_PACK_DIR must fail-closed with exit 1'
+        $wsEnvErr38 = Normalize-Diag $wsEnvRes38.StdErr
+        Assert-True ($wsEnvErr38 -match 'PAL_ASSETS_PACK_DIR' -and $wsEnvErr38 -match 'will not fall back') "whitespace PAL_ASSETS_PACK_DIR diagnostic incomplete: $($wsEnvRes38.StdErr)"
+
+        $truncPckPath38 = Join-Path $pckRoot38 'truncated.pck'
+        $truncHeader38 = New-Object byte[] 40
+        [Array]::Copy([Text.Encoding]::ASCII.GetBytes('GDPC'), 0, $truncHeader38, 0, 4)
+        $truncHeader38[4] = 3 # GDPC v3 but only 40 bytes (< 108 minimum)
+        [IO.File]::WriteAllBytes($truncPckPath38, $truncHeader38)
+        $truncErr = ''
+        try { [void](Read-ExternalAssetPackManifest -PackPath $truncPckPath38 -ManifestUri 'res://Assets/T3Real/Packs/pal-assets.manifest.tres') } catch { $truncErr = $_.Exception.Message }
+        Assert-True ($truncErr -match 'truncated' -and $truncErr -match 'GDPC v3') "truncated GDPC must emit clean formatted diagnostic; got: $truncErr"
+
+        # 38l. Backward compatibility: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> hits existing PAL_RAW_DATA_DIR shared cache path
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
+        $compatOut38 = Join-Path $workDir 'e2e-pck-compat-out'
+        $compatRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtClean38, '--out', $compatOut38)
+        Assert-Equal 1 $compatRes38.ExitCode 'shared-cache fallback without PAL_RAW_DATA_DIR must exit 1'
+        Assert-True ((Normalize-Diag $compatRes38.StdErr) -match 'PAL_RAW_DATA_DIR is not set') "backward-compatible path must require PAL_RAW_DATA_DIR; stderr=$($compatRes38.StdErr)"
+    } finally {
+        if ($null -eq $prevEnvPck38) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevEnvPck38 }
+        if ($null -eq $prevRaw38) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRaw38 }
+    }
+    Pass 'External read-only .pck front-door resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility'
 
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."

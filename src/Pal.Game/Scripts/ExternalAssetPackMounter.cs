@@ -22,6 +22,13 @@ public static class ExternalAssetPackMounter
             envAssetsPackDir,
             executableDir);
 
+        return MountLocation(location);
+    }
+
+    public static ExternalAssetPackPlan MountLocation(ExternalAssetPackLocation location)
+    {
+        ArgumentNullException.ThrowIfNull(location);
+
         bool locationExists = Directory.Exists(location.LocationPath);
         string[] topLevelFiles = locationExists
             ? Directory.EnumerateFiles(location.LocationPath, "*", SearchOption.TopDirectoryOnly)

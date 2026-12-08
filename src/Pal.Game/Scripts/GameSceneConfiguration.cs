@@ -9,8 +9,14 @@ using Pal.Core.Events;
 namespace Pal.Game;
 
 /// <summary>Validated, immutable selection shared by the process entry and embedded scenes.</summary>
-public sealed class GameSceneConfiguration
+public sealed partial class GameSceneConfiguration
 {
+#if DEBUG
+    /// <summary>Explicit local diagnostic export, restricted to a repository .artifacts directory.</summary>
+    public string? BattleExportDirectory { get; private set; }
+    /// <summary>Local setup-only presentation selection. Absent from Release/ExportRelease.</summary>
+    public BattlePresentationSelection? BattlePresentation { get; private init; }
+#endif
     private GameSceneConfiguration(string root, string profile, bool staticAcceptance, string? dialogueProfile,
         string? battleProfile, string language)
     {
@@ -89,6 +95,24 @@ public sealed class GameSceneConfiguration
 
     public static GameSceneConfiguration FromArguments(params string[] arguments)
     {
+#if DEBUG
+        if (arguments.Any(a => a.StartsWith("--battle-presentation-", StringComparison.Ordinal)))
+            return ParseBattlePresentation(arguments);
+        int exportIndex = Array.IndexOf(arguments, "--battle-export-directory");
+        if (exportIndex >= 0)
+        {
+            if (arguments.Count(a => a == "--battle-export-directory") != 1 || exportIndex + 1 >= arguments.Length
+                || arguments[exportIndex + 1].StartsWith("--", StringComparison.Ordinal))
+                throw new InvalidDataException("Battle export requires exactly one directory value.");
+            string directory = Battle.BattleSetupExporter.ValidateDirectory(arguments[exportIndex + 1]);
+            var exportSelection = FromArguments(arguments.Where((_, i) => i != exportIndex && i != exportIndex + 1).ToArray());
+            bool nativeWorldBattle = exportSelection.WorldManifest is not null && exportSelection.CampaignData is not null;
+            if (!nativeWorldBattle && exportSelection.StoryProfile is null && exportSelection.BattleProfile is null)
+                throw new InvalidDataException("Battle export requires native world campaign, story, or first-mandatory battle selection.");
+            exportSelection.BattleExportDirectory = directory;
+            return exportSelection;
+        }
+#endif
         if (arguments.Length == 0)
             return CreateDefault98TitleLaunch();
 

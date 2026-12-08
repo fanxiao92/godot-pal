@@ -6,6 +6,8 @@ public sealed class DialogueLanguagePackage
     private readonly Dictionary<(int StartMessageId, int Span), DialogueMessageBlock> _blocks;
 
     public string Language { get; }
+    internal IReadOnlyList<DialogueMessageBlock> CaptureBlocks() => Array.AsReadOnly(_blocks.Values
+        .OrderBy(block => block.StartMessageId).ThenBy(block => block.EndMessageId).ToArray());
 
     public DialogueLanguagePackage(string language, IEnumerable<DialogueMessageBlock> blocks)
     {
@@ -30,6 +32,20 @@ public sealed class DialogueLanguagePackage
         return _blocks.TryGetValue((startMessageId, span), out DialogueMessageBlock? block)
             ? block
             : throw new InvalidDataException($"Language '{Language}' is missing message range {startMessageId}+{span}.");
+    }
+
+    /// <summary>Attempts to resolve a single-message block (<c>span == 0</c>) as plain text for read-only
+    /// item/magic <c>ScriptDesc</c> display (#418 / M14-7).</summary>
+    public bool TryResolvePlainText(int messageId, out string text)
+    {
+        if (messageId >= 0 && messageId <= ushort.MaxValue
+            && _blocks.TryGetValue((messageId, 0), out DialogueMessageBlock? block))
+        {
+            text = string.Concat(block.Parts.Where(static p => !p.IsClear).Select(static p => p.Text));
+            return !string.IsNullOrEmpty(text);
+        }
+        text = "";
+        return false;
     }
 }
 

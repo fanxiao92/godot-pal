@@ -97,13 +97,14 @@ public class DynamicEventSessionCampaignTests
             """{"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":7,"byteLength":56,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["world"]}""",
             new Dictionary<string, string> { ["world"] = $$"""{"formatVersion":1,"profile":"faithful","fileId":"world","entries":[],"commands":{{commandsJson}}}""" });
         var language = new DialogueLanguagePackage("zh-Hans", []);
-        var random = new FixedRandom(1);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
 
         var session = new DynamicEventSession(
             world, rules, events, language, random,
             newGame.CashLiveState, newGame.InventoryLiveState, equipment, poisons,
             objectTable: null, storeZeroItems: [201, 202], battleContent: battleContent);
 
+        Assert.Equal(0u, newGame.CashLiveState.Cash);
         // Clear initial EnteringScene tick
         session.Update(100);
         // Trigger search on Obj 1
@@ -116,21 +117,23 @@ public class DynamicEventSessionCampaignTests
         Assert.Equal([0, 3], world.PartyRoles.ToArray());
 
         var req = trigger.PendingBattle!;
-        Assert.Equal(2, req.Lifecycle.Current.Combat.Players.Count);
-        Assert.Equal(0, req.Lifecycle.Current.Combat.Players[0].RoleId);
-        Assert.Equal(3, req.Lifecycle.Current.Combat.Players[1].RoleId);
+        Assert.Equal(2, req.Session.Current.Players.Count);
+        Assert.Equal(0, req.Session.Current.Players[0].RoleId);
+        Assert.Equal(3, req.Session.Current.Players[1].RoleId);
 
         // Both players attack slot 0 -> enemy dies -> Won
-        req.Lifecycle.SelectAttack(0, 0);
-        req.Lifecycle.SelectAttack(1, 0);
-        while (req.Lifecycle.Current.Combat.Phase == ClassicBattlePhase.Resolving)
-            req.Lifecycle.ResolveNextAction();
+        req.Session.SelectAttack(0, 0);
+        req.Session.SelectAttack(1, 0);
+        while (req.Session.Current.Phase == ClassicBattlePhase.Resolving)
+            req.Session.Advance();
 
-        Assert.NotNull(req.Lifecycle.Completion);
-        Assert.Equal(ClassicBattlePhase.Won, req.Lifecycle.Completion!.Outcome);
+        Assert.NotNull(req.Session.Result);
+        Assert.Equal(ClassicBattlePhase.Won, req.Session.Result!.Outcome);
+        Assert.Equal(0u, newGame.CashLiveState.Cash);
+        Assert.Equal(120u, req.Session.Result.State.Cash);
+
+        Assert.True(trigger.AcknowledgeBattle(req.Id, req.Session.Result));
         Assert.Equal(120u, newGame.CashLiveState.Cash);
-
-        Assert.True(trigger.AcknowledgeBattle(req.Id, req.Lifecycle.Completion));
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(0, world.AllObjects.Single(o => o.Id == 2).State);
     }

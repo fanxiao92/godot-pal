@@ -24,6 +24,103 @@ namespace Pal.Game.Tests;
 [TestCategory("Profiles")]
 public class NativeBattleContentTests
 {
+    [TestCase(0, false)]
+    [TestCase(4, false)]
+    [TestCase(6, false)]
+    [TestCase(0, true)]
+    [TestCase(4, true)]
+    [TestCase(6, true)]
+    public void Native_role_metadata_rejects_non_five_element_arrays_before_snapshot_normalization(int length, bool envelope)
+    {
+        bool rejected = false;
+        try
+        {
+            if (envelope)
+            {
+                using var fixture = new NativeBattleProfileFixture();
+                fixture.Native.Roles[0].ElementalResistance = Enumerable.Range(1, length).ToArray();
+                _ = NativeBattleEnvelopeAdapter.Read(fixture.Native, fixture.Uri);
+            }
+            else
+            {
+                var native = NativeBattleContent.Write(Data());
+                native.Roles[0].ElementalResistance = Enumerable.Range(1, length).ToArray();
+                _ = NativeBattleContent.CreateCore(native);
+            }
+        }
+        catch (InvalidDataException error)
+        {
+            AssertThat(error.Message).Contains("Role.ElementalResistance requires exactly five WORDs.");
+            rejected = true;
+        }
+        AssertThat(rejected).OverrideFailureMessage("Malformed native elemental-resistance shape must reject before snapshot normalization.").IsTrue();
+    }
+
+    [TestCase(0, false)]
+    [TestCase(65535, false)]
+    [TestCase(37, false)]
+    [TestCase(0, true)]
+    [TestCase(65535, true)]
+    [TestCase(37, true)]
+    public void Native_role_metadata_survives_both_resource_chains(int nameWord, bool firstBattleEnvelope)
+    {
+        BattleRoleSnapshot Author(BattleRoleSnapshot role) => role with { Avatar = 11, BattleSprite = 12,
+            SpriteNum = 13, NameWord = nameWord, AttackAll = 65535, PoisonResistance = 17,
+            ElementalResistance = new[] { 1, 2, 3, 4, 5 }, WalkFrames = 3, CooperativeMagic = 40 };
+        void Check(BattleRoleSnapshot role)
+        {
+            AssertThat(new[] { role.Avatar, role.BattleSprite, role.SpriteNum, role.NameWord, role.AttackAll,
+                role.PoisonResistance, role.WalkFrames, role.CooperativeMagic })
+                .OverrideFailureMessage("Native battle role metadata must survive the declared resource roundtrip.")
+                .ContainsExactly(11, 12, 13, nameWord, 65535, 17, 3, 40);
+            AssertThat(role.ElementalResistance.ToArray()).ContainsExactly(1, 2, 3, 4, 5);
+            AssertThat(((IList<int>)role.ElementalResistance).IsReadOnly).IsTrue();
+        }
+        if (firstBattleEnvelope)
+        {
+            using var fixture = new NativeBattleProfileFixture();
+            var original = fixture.Core.ToTypedEnvelope();
+            var roles = original.Roles.ToArray(); roles[0] = Author(roles[0]);
+            var envelope = new Pal.Core.Legacy.FirstMandatoryBattleEnvelope(original.ContextSha256, original.Identity,
+                original.Provenance, original.Layout, original.PartyRoleIds, roles, original.World, original.Closure, original.Resources);
+            NativeBattleEnvelopeAdapter.Write(fixture.Native, envelope);
+            fixture.Save();
+            var native = ResourceLoader.Load<PalFirstMandatoryBattleProfile>(fixture.Uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+            var decoded = NativeBattleEnvelopeAdapter.Read(native, fixture.Uri);
+            Check(decoded.Roles[0]);
+            native.Roles[0].NameWord = 99;
+            native.Roles[0].ElementalResistance[0] = 99;
+            Check(decoded.Roles[0]);
+            Check(envelope.Roles[0]);
+            Check(NativeFirstMandatoryBattleProfile.Load(fixture.Uri).Profile.Roles[0]);
+            Check(NativeFirstMandatoryBattleProfile.Load(fixture.Uri).Profile.Roles[0]);
+            return;
+        }
+        var data = Data();
+        var content = new TriggerBattleContent([Author(data.InitialRole)], [data.Player with { NameObjectId = 37 }],
+            data.GrowthByRole, data.EnemyTeams);
+        string root = "res://Tests/RuntimeBattleContent/" + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+        try
+        {
+            var native = NativeBattleContent.Write(content);
+            string uri = root + "/Metadata.tres";
+            AssertThat(ResourceSaver.Save(native, uri)).IsEqual(Error.Ok);
+            var loaded = NativeBattleContent.Load(uri);
+            var decoded = NativeBattleContent.CreateCore(native);
+            Check(loaded.InitialRole);
+            Check(decoded.InitialRole);
+            native.Roles[0].NameWord = 99;
+            native.Roles[0].ElementalResistance[0] = 99;
+            Check(loaded.InitialRole);
+            Check(decoded.InitialRole);
+            Check(content.InitialRole);
+            Check(NativeBattleContent.Load(uri).InitialRole);
+            AssertThat(content.Player.NameObjectId).IsEqual(37); // valid role Name0 is never replaced by the player's distinct declaration
+        }
+        finally { Directory.Delete(ProjectSettings.GlobalizePath(root), true); }
+    }
+
     [TestCase]
     public void ReceiptParserBindsOriginalBytesAndFreezesOneNumericSelection()
     {
@@ -1035,14 +1132,42 @@ public class NativeBattleContentTests
             var loaded = NativeBattleContent.Load(uri);
             AssertThat(loaded.Player.MagicPower).IsEqual(magicPower);
             AssertThat(loaded.Player.FleeRate).IsEqual(fleeRate);
-            var script = Script(loaded, new BattleRandom());
-            script.Start("shared", "npc", 28);
-            var battle = script.PendingBattle!.Lifecycle;
+            // Same native reload -> caller-owned Classic/ForBattleScript exact rule.
+            // Keep the original fake's zero draw and all original boss-flee fields.
+            var ruleRandom = new BattleRandom();
+            var rule = NativeConsumerRule(loaded, ruleRandom);
+            rule.Battle.SelectFlee(0);
+            AssertThat(rule.Battle.ResolveNextAction()).IsTrue();
+            AssertThat(rule.Battle.Current.Combat.LastFleeAttempt)
+                .IsEqual(new ClassicBattleFleeAttempt(1, 0, 1, fleeRate, 24, 0, false));
+            AssertThat(rule.Battle.Completion is null).IsTrue();
+
+            // Actual formal boss input; arithmetic candidate state: two queue draws,
+            // third LCG state80000000 -> raw0. Not a fake Original or a claimed test run.
+            const uint originalState = 0xEF6DC5FB;
+            using var random = OriginalBattleRandom.FromState(originalState);
+            var formal = NativeConsumerFormal(loaded, random);
+            Guid source = Guid.NewGuid();
+            formal.Script.Start("shared", "npc", 28, source);
+            var request = formal.Script.PendingBattle!;
+            var battle = request.Session;
+            string parked = AssertNativeConsumerEntry(loaded, formal.Script, formal.Owner, random, originalState, source, request);
+            var originals = formal.Owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+            string fixedInput = request.Data.ExportJson();
+            AssertNativeConsumerRejected(formal.Script, request,
+                () => AssertThat(formal.Script.AcknowledgeBattle(request.Id, null)).IsFalse());
             battle.SelectFlee(0);
-            AssertThat(battle.ResolveNextAction()).IsTrue();
-            // fight.c: living enemy dex0 + (level0+6)*4; draw0 still fails for a boss.
-            AssertThat(battle.Current.Combat.LastFleeAttempt).IsEqual(new ClassicBattleFleeAttempt(1, 0, 1, fleeRate, 24, 0, false));
-            AssertThat(battle.Completion is null).IsTrue();
+            AssertThat(battle.PendingPause is null).IsTrue();
+            AssertThat(battle.Advance()).IsTrue();
+            // draw0 still fails for a boss, including the fleeRate0 cases.
+            AssertThat(battle.Current.LastFleeAttempt)
+                .IsEqual(new ClassicBattleFleeAttempt(1, 0, 1, fleeRate, 24, 0, false));
+            AssertThat(battle.Result is null && battle.PendingPause is null).IsTrue();
+            AssertThat(battle.Current.Phase).IsEqual(ClassicBattlePhase.Resolving);
+            AssertNativeConsumerParked(formal.Script, formal.Owner, request, parked, originals);
+            AssertThat(request.Data.ExportJson()).IsEqual(fixedInput);
+            AssertThat(NativeBattleContent.Load(uri).Player.MagicPower).IsEqual(magicPower);
+            AssertThat(NativeBattleContent.Load(uri).Player.FleeRate).IsEqual(fleeRate);
         }
         finally { Directory.Delete(ProjectSettings.GlobalizePath(root), true); }
     }
@@ -1065,21 +1190,51 @@ public class NativeBattleContentTests
             AssertThat(loaded.Players.Select(x => x.RoleId).ToArray()).IsEqual(new[] { 4, initial.Player.RoleId });
             AssertThat(loaded.EnemyTeams[18].Select(x => x.Id).ToArray()).IsEqual(new[] { 7, 7 });
             AssertThat(loaded.InitialRoles[4].Hp).IsEqual(80);
-            var script = Script(loaded, new BattleRandom());
-            script.Start("shared", "npc", 28);
-            var request = script.PendingBattle!;
-            var battle = request.Lifecycle;
-            for (int i = 0; i < 100 && battle.Completion is null; i++)
-                if (battle.Current.Combat.SelectingPlayerIndex is int party)
-                    battle.SelectAttack(party, battle.Current.Combat.Enemies.First(x => x.Hp > 0).Slot);
-                else AssertThat(battle.ResolveNextAction()).IsTrue();
-            AssertThat(battle.Completion is not null).IsTrue();
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-            AssertThat(battle.Current.Roles[4].Hp).IsEqual(115);
-            AssertThat(battle.Current.Roles[initial.Player.RoleId].Hp).IsEqual(125);
-            AssertThat(script.AcknowledgeBattle(request.Id, battle.Completion)).IsTrue();
-            AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
-            AssertThat(script.AcknowledgeBattle(request.Id, battle.Completion)).IsFalse();
+            var ruleRandom = new BattleRandom();
+            var rule = NativeConsumerRule(loaded, ruleRandom);
+            for (int i = 0; i < 100 && rule.Battle.Completion is null; i++)
+                if (rule.Battle.Current.Combat.SelectingPlayerIndex is int party)
+                    rule.Battle.SelectAttack(party, rule.Battle.Current.Combat.Enemies.First(enemy => enemy.Hp > 0).Slot);
+                else
+                {
+                    AssertThat(rule.Script.PendingBattleHook is null && rule.Battle.PendingBattleEndScript is null).IsTrue();
+                    AssertThat(rule.Battle.ResolveNextAction()).IsTrue();
+                }
+            AssertThat(rule.Battle.Completion is not null).IsTrue();
+            AssertThat(rule.Battle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(rule.Battle.Current.Roles[4].Hp).IsEqual(115);
+            AssertThat(rule.Battle.Current.Roles[initial.Player.RoleId].Hp).IsEqual(125);
+            AssertThat(rule.Battle.OwnsCompletion(rule.Battle.Completion)).IsTrue();
+            AssertThat(rule.Owner.Roles[4].Hp).IsEqual(80);
+            AssertThat(rule.Owner.Roles[initial.Player.RoleId].Hp).IsEqual(100);
+
+            const uint originalState = 0x12345678;
+            using var random = OriginalBattleRandom.FromState(originalState);
+            var formal = NativeConsumerFormal(loaded, random);
+            Guid source = Guid.NewGuid();
+            formal.Script.Start("shared", "npc", 28, source);
+            var request = formal.Script.PendingBattle!;
+            var battle = request.Session;
+            string parked = AssertNativeConsumerEntry(loaded, formal.Script, formal.Owner, random, originalState, source, request);
+            var originals = formal.Owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+            AssertThat(battle.Current.Players.Select(player => player.RoleId).ToArray()).IsEqual(new[] { 4, initial.Player.RoleId });
+            AssertThat(battle.Current.Enemies.Select(enemy => enemy.Slot).ToArray()).IsEqual(new[] { 0, 1 });
+            AssertThat(battle.Current.Enemies.Select(enemy => enemy.Id).ToArray()).IsEqual(new[] { 7, 7 });
+            for (int i = 0; i < 100 && battle.Result is null; i++)
+            {
+                AssertNativeConsumerParked(formal.Script, formal.Owner, request, parked, originals);
+                AssertThat(battle.PendingPause is null).IsTrue();
+                if (battle.Current.SelectingPlayerIndex is int party)
+                    battle.SelectAttack(party, battle.Current.Enemies.First(enemy => enemy.Hp > 0).Slot);
+                else AssertThat(battle.Advance()).IsTrue();
+            }
+            AssertThat(battle.Result is not null).IsTrue();
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.State.Roles.Single(role => role.RoleId == 4).Hp).IsEqual(115);
+            AssertThat(battle.State.Roles.Single(role => role.RoleId == initial.Player.RoleId).Hp).IsEqual(125);
+            AssertNativeConsumerOwnedOnce(formal.Script, formal.Owner, random, request, parked, originals, source);
+            AssertThat(formal.Owner.Roles[4].Hp).IsEqual(115);
+            AssertThat(formal.Owner.Roles[initial.Player.RoleId].Hp).IsEqual(125);
             AssertThat(((IList<ClassicBattleEnemy>)loaded.EnemyTeams[18]).IsReadOnly).IsTrue();
             AssertThat(NativeBattleContent.Load(uri).InitialRoles[4].Hp).IsEqual(80);
         }
@@ -1241,24 +1396,54 @@ public class NativeBattleContentTests
             string uri = root + "/Battle.tres";
             AssertThat(ResourceSaver.Save(NativeBattleContent.Write(content), uri)).IsEqual(Error.Ok);
             var loaded = NativeBattleContent.Load(uri);
-            var script = Script(loaded, new BattleRandom());
-            script.Start("shared", "npc", 28);
-            var request = script.PendingBattle!;
-            var battle = request.Lifecycle;
-            AssertThat(script.AcknowledgeBattle(request.Id, null)).IsFalse();
-            battle.SelectAttack(7);
-            AssertThat(battle.ResolveNextAction()).IsTrue();
-            if (hp == 20) AssertThat(battle.ResolveNextAction()).IsTrue();
-            AssertThat(battle.Completion!.Outcome).IsEqual(hp == 20 ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won);
-            AssertThat(battle.Current.Role.Hp).IsEqual(hp == 20 ? 0 : 125);
-            AssertThat(battle.Current.Role.Mp).IsEqual(hp == 20 ? 20 : 35);
-            AssertThat(battle.OwnsCompletion(battle.Completion)).IsTrue();
-            AssertThat(battle.ResolveNextAction()).IsFalse();
-            AssertThat(battle.Current.Role.HiddenExperience["attack"].Count).IsEqual(1);
-            AssertThat(battle.Current.Role.HiddenExperience["health"].Count).IsEqual(2);
-            AssertThat(script.AcknowledgeBattle(request.Id, battle.Completion)).IsTrue();
-            AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
-            AssertThat(script.AcknowledgeBattle(request.Id, battle.Completion)).IsFalse();
+            var ruleRandom = new BattleRandom();
+            var rule = NativeConsumerRule(loaded, ruleRandom);
+            rule.Battle.SelectAttack(0, 0);
+            AssertThat(rule.Battle.ResolveNextAction()).IsTrue();
+            if (hp == 20) AssertThat(rule.Battle.ResolveNextAction()).IsTrue();
+            AssertThat(rule.Battle.Current.Combat.Phase).IsEqual(hp == 20 ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won);
+            var role = rule.Battle.Current.Roles[loaded.Player.RoleId];
+            AssertThat(role.Hp).IsEqual(hp == 20 ? 0 : 125);
+            AssertThat(role.Mp).IsEqual(hp == 20 ? 20 : 35);
+            AssertThat(rule.Battle.OwnsCompletion(rule.Battle.Completion)).IsTrue();
+            AssertThat(rule.Battle.ResolveNextAction()).IsFalse();
+            AssertThat(role.HiddenExperience["attack"].Count).IsEqual(1);
+            AssertThat(role.HiddenExperience["health"].Count).IsEqual(2);
+            AssertThat(rule.Owner.Roles[loaded.Player.RoleId].Hp).IsEqual(hp);
+            AssertThat(rule.Owner.Roles[loaded.Player.RoleId].Mp).IsEqual(20);
+
+            const uint originalState = 0x12345678;
+            using var random = OriginalBattleRandom.FromState(originalState);
+            var formal = NativeConsumerFormal(loaded, random);
+            Guid source = Guid.NewGuid();
+            formal.Script.Start("shared", "npc", 28, source);
+            var request = formal.Script.PendingBattle!;
+            var battle = request.Session;
+            string parked = AssertNativeConsumerEntry(loaded, formal.Script, formal.Owner, random, originalState, source, request);
+            var originals = formal.Owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+            AssertNativeConsumerRejected(formal.Script, request,
+                () => AssertThat(formal.Script.AcknowledgeBattle(request.Id, null)).IsFalse());
+            battle.SelectAttack(0, 0);
+            AssertThat(battle.PendingPause is null).IsTrue();
+            AssertThat(battle.Advance()).IsTrue();
+            if (hp == 20)
+            {
+                AssertThat(battle.Result is null).IsTrue();
+                AssertNativeConsumerParked(formal.Script, formal.Owner, request, parked, originals);
+                AssertThat(battle.PendingPause is null).IsTrue();
+                AssertThat(battle.Advance()).IsTrue();
+            }
+            AssertThat(battle.Result is not null && battle.PendingPause is null).IsTrue();
+            AssertThat(battle.Result!.Outcome).IsEqual(hp == 20 ? ClassicBattlePhase.Lost : ClassicBattlePhase.Won);
+            var privateRole = battle.State.Roles.Single(value => value.RoleId == loaded.Player.RoleId);
+            AssertThat(privateRole.Hp).IsEqual(hp == 20 ? 0 : 125);
+            AssertThat(privateRole.Mp).IsEqual(hp == 20 ? 20 : 35);
+            AssertThat(privateRole.HiddenExperience["attack"].Count).IsEqual(1);
+            AssertThat(privateRole.HiddenExperience["health"].Count).IsEqual(2);
+            AssertNativeConsumerOwnedOnce(formal.Script, formal.Owner, random, request, parked, originals, source);
+            AssertThat(formal.Owner.Roles[loaded.Player.RoleId].Hp).IsEqual(hp == 20 ? 0 : 125);
+            AssertThat(formal.Owner.Roles[loaded.Player.RoleId].Mp).IsEqual(hp == 20 ? 20 : 35);
+            AssertThat(NativeBattleContent.Load(uri).InitialRole.Hp).IsEqual(hp);
         }
         finally { Directory.Delete(ProjectSettings.GlobalizePath(root), true); }
     }
@@ -1382,10 +1567,24 @@ public class NativeBattleContentTests
             // Pure data slice: the selected entry still refuses non-zero equipment before any draw.
             var random = new BattleRandom();
             InvalidDataException? rejection = null;
-            try { Script(loaded, random).Start("shared", "npc", 28); }
+            try { _ = NativeConsumerRule(loaded, random); }
             catch (InvalidDataException caught) { rejection = caught; }
             AssertThat(rejection is not null).IsTrue();
+            AssertThat(rejection!.Message).Contains("Classic combat does not yet support statuses, poisons or an equipment battle-sprite override");
             AssertThat(random.Draws).IsEqual(0);
+            using var original = OriginalBattleRandom.FromState(0x12345678);
+            var formal = NativeConsumerFormal(loaded, original);
+            string ownerBefore = NativeConsumerOwnerWords(formal.Script);
+            InvalidDataException? formalRejection = null;
+            try { formal.Script.Start("shared", "npc", 28); }
+            catch (InvalidDataException caught) { formalRejection = caught; }
+            AssertThat(formalRejection is not null).IsTrue();
+            AssertThat(formalRejection!.Message).Contains("shared.json#L0001 @0001: Classic combat does not yet support statuses, poisons or an equipment battle-sprite override");
+            AssertThat(formal.Script.Phase).IsEqual(TriggerScriptPhase.Ready);
+            AssertThat(formal.Script.CallId).IsEqual(Guid.Empty);
+            AssertThat(formal.Script.PendingBattle is null && formal.Script.PendingDisplay is null).IsTrue();
+            AssertThat(NativeConsumerOwnerWords(formal.Script)).IsEqual(ownerBefore);
+            AssertThat(original.CurrentState).IsEqual(0x12345678u);
         }
         finally { Directory.Delete(ProjectSettings.GlobalizePath(root), true); }
     }
@@ -1564,23 +1763,68 @@ public class NativeBattleContentTests
         var native = NativeBattleContent.Write(Data());
         var extra = new PalBattleTeam { TeamId = 19, Enemies = [new() { Id = 7, Hp = 43, Statuses = new int[9], BattleEndScript = 1 }] };
         native.Teams = [native.Teams[0], extra];
-        var random = new BattleRandom();
         var content = NativeBattleContent.CreateCore(native);
         AssertThat(content.Teams[19].BattleEndScript).IsEqual(1);
-        var script = Script(content, random);
-        script.Start("shared", "npc", 28);
-        AssertThat(script.PendingBattle is not null).IsTrue();
-        AssertThat(random.Draws).IsEqual(0);
+
+        // Preserve the old exact zero-call claim on the same selected native input via
+        // caller-owned Classic + public ForBattleScript. No fake formal startBattle.
+        var ruleRandom = new BattleRandom();
+        var rule = NativeConsumerRule(content, ruleRandom);
+        AssertThat(rule.Script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
+        AssertThat(ruleRandom.Draws).IsEqual(0);
+        AssertThat(rule.Battle.Completion is null).IsTrue();
+
+        const uint originalState = 0x12345678;
+        using var random = OriginalBattleRandom.FromState(originalState);
+        var formal = NativeConsumerFormal(content, random);
+        Guid source = Guid.NewGuid();
+        formal.Script.Start("shared", "npc", 28, source);
+        var request = formal.Script.PendingBattle!;
+        string parked = AssertNativeConsumerEntry(content, formal.Script, formal.Owner, random, originalState, source, request);
+        var originals = formal.Owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+        AssertThat(formal.Script.PendingBattle is not null).IsTrue();
+        AssertThat(random.CurrentState).IsEqual(originalState);
+        string fixedInput = request.Data.ExportJson();
+        string privateInput = NativeConsumerStateWords(request);
+
         native.Teams[0].Enemies[0].BattleEndScript = 1;
-        script = Script(NativeBattleContent.CreateCore(native), random);
-        bool rejected = false;
-        try { script.Start("shared", "npc", 28); }
-        catch (InvalidDataException) { rejected = true; }
-        AssertThat(rejected).IsTrue();
-        AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Ready);
-        AssertThat(script.PendingBattle is null).IsTrue();
-        AssertThat(script.Caller).IsEqual(0);
-        AssertThat(random.Draws).IsEqual(0);
+        var selectedBad = NativeBattleContent.CreateCore(native);
+        AssertThat(selectedBad.Teams[18].BattleEndScript).IsEqual(1);
+        var rejected = NativeConsumerFormal(selectedBad, random);
+        string beforeOwners = NativeConsumerOwnerWords(rejected.Script);
+        var beforeCall = NativeConsumerCallState(rejected.Script);
+        var beforeRoles = rejected.Owner.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+        int starting = 0, started = 0;
+        void Starting(TriggerScriptSession _, BattleConfiguration __) => starting++;
+        void Started(TriggerBattleRequest _) => started++;
+        rejected.Script.BattleStarting += Starting; rejected.Script.BattleStarted += Started;
+        InvalidDataException? error = null;
+        try
+        {
+            try { rejected.Script.Start("shared", "npc", 28, Guid.NewGuid()); }
+            catch (InvalidDataException problem) { error = problem; }
+        }
+        finally { rejected.Script.BattleStarting -= Starting; rejected.Script.BattleStarted -= Started; }
+        AssertThat(error is not null).IsTrue();
+        AssertThat(error!.Message).IsEqual("shared.json#L0001 @0001: unsupported trigger command/context 'startBattle'.");
+        AssertThat(rejected.Script.Phase).IsEqual(TriggerScriptPhase.Ready);
+        AssertThat(rejected.Script.PendingBattle is null).IsTrue();
+        AssertThat(rejected.Script.Caller).IsEqual(0);
+        AssertThat(rejected.Script.CallId).IsEqual(Guid.Empty);
+        AssertThat(rejected.Script.SourceRequestId is null && rejected.Script.StartedEntry is null).IsTrue();
+        AssertThat(rejected.Script.PendingDisplay is null && rejected.Script.PendingBattleHook is null
+            && rejected.Script.RunningBattleHook is null && rejected.Script.RunningBattleEndScript is null).IsTrue();
+        AssertThat((starting, started)).IsEqual((0, 0));
+        AssertThat(NativeConsumerCallState(rejected.Script).Equals(beforeCall)).IsTrue();
+        AssertThat(NativeConsumerOwnerWords(rejected.Script)).IsEqual(beforeOwners);
+        foreach (var role in beforeRoles) AssertThat(ReferenceEquals(rejected.Owner.Roles[role.Key], role.Value)).IsTrue();
+        AssertThat(random.CurrentState).IsEqual(originalState);
+        AssertThat(ruleRandom.Draws).IsEqual(0);
+        // Mutating the source Resource cannot rewrite the already accepted native package.
+        AssertThat(content.Teams[18].BattleEndScript).IsEqual(0);
+        AssertThat(request.Data.ExportJson()).IsEqual(fixedInput);
+        AssertThat(NativeConsumerStateWords(request)).IsEqual(privateInput);
+        AssertNativeConsumerParked(formal.Script, formal.Owner, request, parked, originals);
     }
 
     private static void AssertNameNativeRoundtrip(TriggerBattleContent content, int first, int second)
@@ -1633,20 +1877,8 @@ public class NativeBattleContentTests
         foreach (string cause in causes) AssertThat(error.Message.Contains(cause, StringComparison.Ordinal)).IsTrue();
     }
 
-    private static TriggerScriptSession Script(TriggerBattleContent content, BattleRandom random)
-    {
-        const string index = """
-            {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":3,"byteLength":24,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["shared"]}
-            """;
-        const string events = """
-            {"formatVersion":1,"profile":"faithful","fileId":"shared","entries":[{"id":"npc","owner":{"type":"eventObject","id":28},"slot":"wTriggerScript","kind":"trigger","target":"L0001","sourceAddress":1}],"commands":[
-            {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
-            {"label":"L0001","op":"startBattle","enemyTeamId":18,"lossTarget":"L0002","isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[18,2,0]}},
-            {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}]}
-            """;
-        var collection = TriggerEventCollection.Parse(index, new System.Collections.Generic.Dictionary<string, string> { ["shared"] = events });
-        return new(collection, new DialogueLanguagePackage("en", []), content, random);
-    }
+    private static TriggerScriptSession Script(TriggerBattleContent content, BattleRandom random) =>
+        new(NativeConsumerScripts(), new DialogueLanguagePackage("en", []), content, random);
 
     private static TriggerBattleContent Data() => ModernBattleContent.Parse(DataJson().ToJsonString());
 
@@ -1728,4 +1960,182 @@ public class NativeBattleContentTests
         public int NextInclusive(int from, int to) { Draws++; return from == 0 && to == 5 ? 1 : from; }
         public float NextInclusive(float from, float to) { Draws++; return 1; }
     }
+
+    private static TriggerEventCollection NativeConsumerScripts()
+    {
+        const string index = """
+            {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":3,"byteLength":24,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["shared"]}
+            """;
+        const string events = """
+            {"formatVersion":1,"profile":"faithful","fileId":"shared","entries":[{"id":"npc","owner":{"type":"eventObject","id":28},"slot":"wTriggerScript","kind":"trigger","target":"L0001","sourceAddress":1}],"commands":[
+            {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+            {"label":"L0001","op":"startBattle","enemyTeamId":18,"lossTarget":"L0002","isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[18,2,0]}},
+            {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}]}
+            """;
+        var collection = TriggerEventCollection.Parse(index, new System.Collections.Generic.Dictionary<string, string> { ["shared"] = events });
+        return collection;
+    }
+    // Formal entry is statically restricted to the actual Original stream. The explicit
+    // shared role owner remains parked until this request's own terminal result is consumed.
+    private static (TriggerScriptSession Script, RoleLiveState Owner) NativeConsumerFormal(
+        TriggerBattleContent content, OriginalBattleRandom random)
+    {
+        var roles = new RoleLiveState(content.InitialRoles.Values.ToArray());
+        var script = TriggerScriptSession.ForSharedRoles(NativeConsumerScripts(),
+            new DialogueLanguagePackage("en", []), content, random, roles);
+        return (script, roles);
+    }
+
+    // Pure rule/native transport companion; no world and no fake-RNG Trigger startBattle.
+    // The same three-instruction event collection feeds formal and public ForBattleScript.
+    private static (TriggerScriptSession Script, ClassicBattleLifecycleSession Battle, RoleLiveState Owner)
+        NativeConsumerRule(TriggerBattleContent content, BattleRandom random)
+    {
+        var owner = new RoleLiveState(content.InitialRoles.Values.ToArray());
+        var equipment = BattleEquipmentState.Initialize(content);
+        var party = content.Players.Select(player => player.RoleId).ToArray();
+        var context = new BattleScriptContext(new(party, party[0], owner.Roles.Values.ToArray(), equipment.Capture(),
+            party.Select(role => new BattlePoisonRow(role,
+                Enumerable.Repeat(new PoisonSlot(0, 0), PartyPoisonState.Capacity).ToArray())).ToArray(),
+            null, null, [], [], new(0, 0, false, 28, 28, [], [])));
+        var battle = new ClassicBattleLifecycleSession(content.InitialRoles.Values.ToArray(), content.Players,
+            content.EnemyTeams[18], content.GrowthByRole, random, equipment,
+            runEnemyBattleEndScripts: true, isBossBattle: true);
+        var script = TriggerScriptSession.ForBattleScript(NativeConsumerScripts(), new DialogueLanguagePackage("en", []),
+            content, random, owner, context, 28, 28, battle, equipment: equipment);
+        AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
+        AssertThat(script.Caller).IsEqual(28);
+        AssertThat(ReferenceEquals(script.ActiveBattle!.Current, battle.Current.Combat)).IsTrue();
+        AssertThat(random.Draws).IsEqual(0);
+        return (script, battle, owner);
+    }
+
+    private static BattleConfiguration NativeConsumerConfiguration() =>
+        new(18, true, 0, 2, 2, null, BattleSource.Story, BattleGoal.ContinueGame);
+
+    private static string NativeConsumerOwnerWords(TriggerScriptSession script) =>
+        BattleSetupJson.Serialize(script.CaptureBattleSetup("native-consumer-owner-guard", NativeConsumerConfiguration()));
+
+    private static string NativeConsumerStateWords(TriggerBattleRequest request) =>
+        BattleSetupJson.Serialize(request.Setup with { State = request.Session.State });
+
+    private static object NativeConsumerCallState(TriggerScriptSession script) =>
+        (script.Phase, script.BlocksSceneUpdates, script.CallId, script.SourceRequestId, script.StartedEntry,
+            script.Caller, script.ReturnEntry, script.CurrentPosition, script.Context, script.ScriptSuccess,
+            script.Music, script.FadedToRed, script.ScreenRestoreCount, script.PendingBattle, script.PendingDisplay,
+            script.PendingLostReload, script.PendingSceneWait, script.PendingMovement, script.PendingTransition,
+            script.PendingBattleHook, script.RunningBattleHook, script.RunningBattleEndScript, script.BattleRoles);
+
+    private static string AssertNativeConsumerEntry(TriggerBattleContent content, TriggerScriptSession script,
+        RoleLiveState owner, OriginalBattleRandom random, uint initialState, Guid source, TriggerBattleRequest request)
+    {
+        AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
+        AssertThat(script.CallId == Guid.Empty || source == Guid.Empty || request.Id == Guid.Empty).IsFalse();
+        AssertThat(script.SourceRequestId).IsEqual((Guid?)source);
+        AssertThat(script.Caller).IsEqual(28); AssertThat(script.ReturnEntry).IsEqual(1);
+        AssertThat(script.CurrentPosition).IsEqual(new TriggerPosition("shared", "L0001", 1));
+        AssertThat(script.StartedEntry!.FileId).IsEqual("shared");
+        AssertThat(script.StartedEntry.Id).IsEqual("npc");
+        AssertThat(request.Caller).IsEqual(28);
+        AssertThat(ReferenceEquals(script.PendingBattle, request)).IsTrue();
+        AssertThat(request.Setup.Configuration).IsEqual(NativeConsumerConfiguration());
+        var version = new BattleDataRepository(content, NativeConsumerScripts(), new DialogueLanguagePackage("en", [])).DataVersion;
+        AssertThat(request.Setup.DataVersion).IsEqual(version);
+        AssertThat(request.Data.DataVersion).IsEqual(version);
+        AssertThat(request.Setup.RandomState).IsEqual(initialState);
+        AssertThat(random.CurrentState).IsEqual(initialState);
+        AssertThat(request.Setup.State.PartyRoleIds.SequenceEqual(content.Players.Select(player => player.RoleId))).IsTrue();
+        AssertThat(request.Setup.CombatRoleIds.SequenceEqual(content.Players.Select(player => player.RoleId))).IsTrue();
+        AssertThat(owner.Roles.Keys.Order().SequenceEqual(content.InitialRoles.Keys.Order())).IsTrue();
+        AssertThat(request.Session.Result is null && request.Session.PendingPause is null).IsTrue();
+        AssertThat(script.PendingDisplay is null && script.PendingBattleHook is null && script.RunningBattleHook is null).IsTrue();
+        foreach (var role in owner.Roles)
+        {
+            AssertThat(ReferenceEquals(script.BattleRoles![role.Key], role.Value)).IsTrue();
+            AssertThat(ReferenceEquals(request.Setup.State.Roles.Single(value => value.RoleId == role.Key), role.Value)).IsFalse();
+        }
+        return NativeConsumerOwnerWords(script);
+    }
+
+    private static void AssertNativeConsumerParked(TriggerScriptSession script, RoleLiveState owner,
+        TriggerBattleRequest request, string parked, IReadOnlyDictionary<int, BattleRoleSnapshot> originals)
+    {
+        AssertThat(NativeConsumerOwnerWords(script)).IsEqual(parked);
+        AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
+        AssertThat(ReferenceEquals(script.PendingBattle, request)).IsTrue();
+        foreach (var role in originals)
+            AssertThat(ReferenceEquals(owner.Roles[role.Key], role.Value)).IsTrue();
+    }
+
+    private static void AssertNativeConsumerRejected(TriggerScriptSession script, TriggerBattleRequest request, Action operation)
+    {
+        var call = NativeConsumerCallState(script);
+        var current = request.Session.Current;
+        string state = NativeConsumerStateWords(request), owners = NativeConsumerOwnerWords(script);
+        operation();
+        AssertThat(NativeConsumerCallState(script).Equals(call)).IsTrue();
+        AssertThat(ReferenceEquals(request.Session.Current, current)).IsTrue();
+        AssertThat(NativeConsumerStateWords(request)).IsEqual(state);
+        AssertThat(NativeConsumerOwnerWords(script)).IsEqual(owners);
+    }
+
+    private static void ResolveNativeConsumer(BattleSession battle)
+    {
+        // These exact three-command inputs declare no private script work. Unexpected
+        // pauses are a contract failure; do not ACK away an unknown hook or changed graph.
+        for (int step = 0; step < 100 && battle.Result is null; step++)
+        {
+            AssertThat(battle.PendingPause is null).IsTrue();
+            if (battle.Current.SelectingPlayerIndex is int party)
+                battle.SelectAttack(party, battle.Current.Enemies.First(enemy => enemy.Hp > 0).Slot);
+            else AssertThat(battle.Advance()).IsTrue();
+        }
+        AssertThat(battle.Result is not null).IsTrue();
+        AssertThat(battle.PendingPause is null).IsTrue();
+    }
+
+    private static void AssertNativeConsumerOwnedOnce(TriggerScriptSession script, RoleLiveState owner,
+        OriginalBattleRandom random, TriggerBattleRequest request, string parked,
+        IReadOnlyDictionary<int, BattleRoleSnapshot> originals, Guid source)
+    {
+        var battle = request.Session;
+        var result = battle.Result ?? throw new InvalidOperationException("The actual native-content battle has no completion.");
+        Guid callId = script.CallId;
+        AssertThat(battle.OwnsResult(result)).IsTrue();
+        AssertThat(battle.PendingPause is null).IsTrue();
+        AssertThat(result.ScriptOutcomes.Count).IsEqual(0);
+        AssertThat(battle.Advance()).IsFalse();
+        AssertNativeConsumerParked(script, owner, request, parked, originals);
+        AssertNativeConsumerRejected(script, request, () => AssertThat(script.AcknowledgeBattle(request.Id, null)).IsFalse());
+        AssertNativeConsumerRejected(script, request, () => AssertThat(script.AcknowledgeBattle(callId, result)).IsFalse());
+
+        // Same frozen native version and value input, independently executed real Session.
+        // Matching results are still not interchangeable ownership receipts.
+        var foreign = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        ResolveNativeConsumer(foreign);
+        AssertThat(foreign.Result!.EventHash).IsEqual(result.EventHash);
+        AssertThat(battle.OwnsResult(foreign.Result)).IsFalse();
+        AssertNativeConsumerRejected(script, request, () => AssertThat(script.AcknowledgeBattle(request.Id, foreign.Result)).IsFalse());
+        AssertNativeConsumerParked(script, owner, request, parked, originals);
+
+        AssertThat(script.AcknowledgeBattle(request.Id, result)).IsTrue();
+        AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
+        AssertThat(script.PendingBattle is null && script.PendingDisplay is null).IsTrue();
+        AssertThat((script.Caller, script.ReturnEntry, script.CallId, script.SourceRequestId)
+            .Equals((28, 1, callId, (Guid?)source))).IsTrue();
+        AssertThat(script.CurrentPosition).IsEqual(new TriggerPosition("shared", "L0002", 2));
+        AssertThat(random.CurrentState).IsEqual(result.RandomState);
+        var expected = result.State with { Roles = result.State.Roles.OrderBy(role => role.RoleId).ToArray() };
+        var actual = result.State with { Roles = owner.Roles.Values.OrderBy(role => role.RoleId).ToArray() };
+        AssertThat(BattleSetupJson.Serialize(request.Setup with { State = actual }))
+            .IsEqual(BattleSetupJson.Serialize(request.Setup with { State = expected }));
+        foreach (var role in originals)
+        {
+            AssertThat(ReferenceEquals(owner.Roles[role.Key], role.Value)).IsFalse();
+            AssertThat(ReferenceEquals(script.BattleRoles![role.Key], owner.Roles[role.Key])).IsTrue();
+        }
+        AssertNativeConsumerRejected(script, request, () => AssertThat(script.AcknowledgeBattle(request.Id, result)).IsFalse());
+        AssertNativeConsumerRejected(script, request, () => AssertThat(script.AcknowledgeBattle(request.Id, foreign.Result)).IsFalse());
+    }
+
 }

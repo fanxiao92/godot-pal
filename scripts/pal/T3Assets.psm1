@@ -5,7 +5,13 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
 }
 
 $script:T3PrepareVersion = 'v4'
-$script:T3PrepareRevision = 1
+$script:T3PrepareRevision = 2
+$script:ExternalPackFormatVersion = 2
+$script:ExternalAssetsPackFileName = 'pal-assets.pck'
+$script:ExternalAudioPackFileName = 'pal-audio.pck'
+$script:ExternalPatchPackPrefix = 'pal-patch-'
+$script:ExternalPackManifestUriPrefix = 'res://Assets/T3Real/Packs'
+$script:ExternalWorktreeLocalPackRelDir = '.artifacts/asset-packs'
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
 # Default scope covers all 8 WIN95 engine-hardcoded BGMs (Win95AssetBaseline.HardcodedBgmIds: 2,3,4,5,9,17,25,26) plus scenes 1..6 BGMs (6,7,18).
 $script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26'
@@ -162,7 +168,7 @@ function Get-T3SubdomainPlan {
         $plan.Add([ordered]@{
             Name          = 'scene4'
             Subdir        = 'Scene4'
-            MarkerRelPath = 'Scene4/Scene.tscn'
+            MarkerRelPath = 'Scene4/Scenes/Scene.tscn'
             Hash          = New-SubdomainHash -Name 'scene4' -ArchiveNames @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf') -ParamsText 'scene=4;palette=0;lighting=day'
         })
         $plan.Add([ordered]@{
@@ -269,7 +275,7 @@ function Get-T3SubdomainPlan {
             Name          = 'story-packages'
             Subdir        = 'BattleStory'
             MarkerRelPath = 'DynamicStory/Story/Story.tres'
-            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v1'
+            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v2'
         })
     }
 
@@ -311,6 +317,10 @@ function Test-T3SubdomainCacheHit {
     if (-not [string]::IsNullOrWhiteSpace($Subdomain.MarkerRelPath)) {
         $markerFull = Join-Path $AssetsDir $Subdomain.MarkerRelPath
         if (-not (Test-Path -LiteralPath $markerFull)) { return $false }
+    }
+    if ($Subdomain.Name -ceq 'scene4' -and
+        -not (Test-PalNativeImportClosure -NativeOutputRoot (Join-Path $AssetsDir 'Scene4'))) {
+        return $false
     }
     return $true
 }
@@ -659,29 +669,52 @@ function Initialize-T3Assets {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [string]$GodotPath = '',
-        [string]$Scope = 'default'
+        [string]$Scope = 'default',
+        [scriptblock]$BeforeResourceLoad = $null
     )
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
     $rawFileHashes = Get-T3RawArchiveMap -RawDataDir $rawDir
-    $info = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
-    [void][IO.Directory]::CreateDirectory($info.GoldensDir)
-
     $subdomainPlan = Get-T3SubdomainPlan -ScopeInfo $scopeInfo -RawFileHashes $rawFileHashes
-    $dirtySubdomains = [Collections.Generic.List[hashtable]]::new()
-    foreach ($sub in $subdomainPlan) {
-        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sub)) {
-            $dirtySubdomains.Add($sub)
+
+    function Resolve-T3CacheHitState {
+        $currentInfo = Get-T3CacheInfo -RepositoryRoot $RepositoryRoot -Scope $scopeInfo.Scope -RequireRawData
+        $dirty = [Collections.Generic.List[hashtable]]::new()
+        foreach ($sub in $subdomainPlan) {
+            if (-not (Test-T3SubdomainCacheHit -AssetsDir $currentInfo.AssetsDir -Subdomain $sub)) {
+                $dirty.Add($sub)
+            }
         }
+        if (@($dirty | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
+            @($dirty | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
+            foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirty.Add($sub) }
+        }
+        if ($currentInfo.AssetsHit -and $dirty.Count -eq 0) {
+            $currentInfo['LinkMode'] = Set-T3WorktreeLink -WorktreeLinkDir $currentInfo.WorktreeLinkDir -CacheAssetsDir $currentInfo.AssetsDir
+            $currentInfo['PreparedNow'] = $false
+            $currentInfo['RebuiltSubdomains'] = @()
+            return @{ IsHit = $true; Info = $currentInfo; DirtySubdomains = $dirty }
+        }
+        return @{ IsHit = $false; Info = $currentInfo; DirtySubdomains = $dirty }
     }
 
-    if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
-        $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir
-        $info['LinkMode'] = $linkMode
-        $info['PreparedNow'] = $false
-        $info['RebuiltSubdomains'] = @()
-        return $info
+    # The front door supplies its mandatory lint after existing read-only validation,
+    # before either a cache link or the first Godot/version/resource operation.
+    if ($null -ne $BeforeResourceLoad) { & $BeforeResourceLoad | Out-Host }
+
+    $initialState = Resolve-T3CacheHitState
+    [void][IO.Directory]::CreateDirectory($initialState.Info.GoldensDir)
+    if ($initialState.IsHit) {
+        return $initialState.Info
     }
+
+    return (Invoke-WithPalSharedCacheWriteLock -OwnerLabel 't3-assets-prepare' -ScriptBlock {
+    $lockedState = Resolve-T3CacheHitState
+    if ($lockedState.IsHit) {
+        return $lockedState.Info
+    }
+    $info = $lockedState.Info
+    $dirtySubdomains = $lockedState.DirtySubdomains
 
     [void][IO.Directory]::CreateDirectory($info.AssetsDir)
     $dirtyNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -1050,6 +1083,339 @@ function Initialize-T3Assets {
             Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+    }) # end Invoke-WithPalSharedCacheWriteLock
+}
+
+function Read-ExternalAssetPackManifest {
+    param(
+        [Parameter(Mandatory)][string]$PackPath,
+        [Parameter(Mandatory)][string]$ManifestUri
+    )
+    $packName = [IO.Path]::GetFileName($PackPath)
+    $maxFileCount = [uint32]1000000
+    $maxManifestBytes = [uint64](16 * 1024 * 1024)
+
+    $fs = [IO.File]::Open($PackPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $br = [IO.BinaryReader]::new($fs, [Text.Encoding]::UTF8, $true)
+        try {
+            $fileLen = $fs.Length
+            $fileLenU64 = [uint64]$fileLen
+            if ($fileLen -lt 24) {
+                throw "External asset pack '$packName' is truncated or invalid (not a valid GDPC .pck file). Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+            }
+
+            $magicBytes = $br.ReadBytes(4)
+            if ($magicBytes.Length -ne 4) {
+                throw "External asset pack '$packName' is truncated while reading GDPC header. Re-run ``./pal.ps1 assets pack``."
+            }
+            $magic = [Text.Encoding]::ASCII.GetString($magicBytes)
+            if ($magic -cne 'GDPC') {
+                throw "External asset pack '$packName' has invalid GDPC magic '$magic'. Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+            }
+
+            $gdpcVersion = $br.ReadUInt32()
+            if ($gdpcVersion -notin @([uint32]2, [uint32]3, [uint32]4)) {
+                throw "External asset pack '$packName' has unsupported GDPC container format version $gdpcVersion. Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+            }
+
+            # Minimum header + fileCount: v2 = 96 + 4 = 100 bytes; v3/v4 = 104 + 4 = 108 bytes.
+            $minHeaderAndCount = if ($gdpcVersion -ge 3) { [int64]108 } else { [int64]100 }
+            if ($fileLen -lt $minHeaderAndCount) {
+                throw "External asset pack '$packName' is truncated (length $fileLen < minimum GDPC v$gdpcVersion header size $minHeaderAndCount). Re-run ``./pal.ps1 assets pack``."
+            }
+
+            [void]$br.ReadUInt32() # major
+            [void]$br.ReadUInt32() # minor
+            [void]$br.ReadUInt32() # patch
+            $packFlags = $br.ReadUInt32()
+            if (($packFlags -band [uint32]1) -ne 0) {
+                throw "External asset pack '$packName' has an encrypted directory, which is unsupported. Re-run ``./pal.ps1 assets pack``."
+            }
+
+            $fileBaseU64 = $br.ReadUInt64()
+            if ($fileBaseU64 -gt $fileLenU64) {
+                throw "External asset pack '$packName' has an out-of-range file_base ($fileBaseU64 > $fileLenU64). Re-run ``./pal.ps1 assets pack``."
+            }
+            $dirOffsetU64 = if ($gdpcVersion -ge 3) { $br.ReadUInt64() } else { [uint64]0 }
+            [void]$fs.Seek(16 * 4, [IO.SeekOrigin]::Current) # reserved[16]
+
+            if ($gdpcVersion -ge 3) {
+                if ($dirOffsetU64 -ge $fileLenU64 -or ($fileLenU64 - $dirOffsetU64) -lt [uint64]4) {
+                    throw "External asset pack '$packName' has an out-of-range directory offset ($dirOffsetU64). Re-run ``./pal.ps1 assets pack``."
+                }
+                [void]$fs.Seek([int64]$dirOffsetU64, [IO.SeekOrigin]::Begin)
+            } elseif (($fileLen - $fs.Position) -lt 4) {
+                throw "External asset pack '$packName' is truncated before directory file count. Re-run ``./pal.ps1 assets pack``."
+            }
+
+            $fileCount = $br.ReadUInt32()
+            if ($fileCount -gt $maxFileCount) {
+                throw "External asset pack '$packName' has an unreasonable directory entry count ($fileCount > $maxFileCount). Re-run ``./pal.ps1 assets pack``."
+            }
+
+            for ([uint32]$i = 0; $i -lt $fileCount; $i++) {
+                if (($fileLen - $fs.Position) -lt 4) {
+                    throw "External asset pack '$packName' is truncated in directory entry $i (path length). Re-run ``./pal.ps1 assets pack``."
+                }
+                $pathLenU32 = $br.ReadUInt32()
+                if ($pathLenU32 -eq 0 -or $pathLenU32 -gt [uint32]65536) {
+                    throw "External asset pack '$packName' has corrupt directory entry path length ($pathLenU32)."
+                }
+                $pathLen = [int]$pathLenU32
+                # Need pathLen + offset(8) + size(8) + md5(16) + flags(4) = pathLen + 36 bytes
+                if (($fileLen - $fs.Position) -lt ([int64]$pathLen + 36)) {
+                    throw "External asset pack '$packName' is truncated in directory entry $i. Re-run ``./pal.ps1 assets pack``."
+                }
+                $pathBytes = $br.ReadBytes($pathLen)
+                if ($pathBytes.Length -ne $pathLen) {
+                    throw "External asset pack '$packName' is truncated while reading path in directory entry $i."
+                }
+                $rawPath = [Text.Encoding]::UTF8.GetString($pathBytes).TrimEnd([char]0)
+                $normPath = if ($rawPath.StartsWith('res://', [StringComparison]::Ordinal)) { $rawPath } else { "res://$rawPath" }
+                $entryOffsetU64 = $br.ReadUInt64()
+                $entrySizeU64 = $br.ReadUInt64()
+                $md5Bytes = $br.ReadBytes(16)
+                if ($md5Bytes.Length -ne 16) {
+                    throw "External asset pack '$packName' is truncated while reading MD5 in directory entry $i."
+                }
+                $entryFlags = $br.ReadUInt32()
+
+                if ($normPath.Equals($ManifestUri, [StringComparison]::OrdinalIgnoreCase)) {
+                    if (($entryFlags -band [uint32]1) -ne 0) {
+                        throw "External asset pack '$packName' has an encrypted manifest '$ManifestUri', which is unsupported."
+                    }
+                    if ($entryOffsetU64 -gt ($fileLenU64 - $fileBaseU64)) {
+                        throw "External asset pack '$packName' has corrupt manifest offset for '$ManifestUri'."
+                    }
+                    $absOffset = [int64]($fileBaseU64 + $entryOffsetU64)
+                    $remainingFromOffset = [uint64]($fileLen - $absOffset)
+                    if ($entrySizeU64 -gt $remainingFromOffset -or $entrySizeU64 -gt $maxManifestBytes) {
+                        throw "External asset pack '$packName' has corrupt manifest bounds for '$ManifestUri'."
+                    }
+                    $manifestLen = [int]$entrySizeU64
+                    [void]$fs.Seek($absOffset, [IO.SeekOrigin]::Begin)
+                    $manifestBytes = $br.ReadBytes($manifestLen)
+                    if ($manifestBytes.Length -ne $manifestLen) {
+                        throw "External asset pack '$packName' is truncated while reading manifest '$ManifestUri'."
+                    }
+                    $manifestText = [Text.Encoding]::UTF8.GetString($manifestBytes)
+                    $hasVer = $false
+                    $fmtVer = $null
+                    if ($manifestText -match '(?m)^\s*FormatVersion\s*=\s*(-?\d+)\s*$') {
+                        $hasVer = $true
+                        $fmtVer = [int]$Matches[1]
+                    }
+                    $packKind = ''
+                    if ($manifestText -match '(?m)^\s*PackKind\s*=\s*"([^"]*)"\s*$') {
+                        $packKind = [string]$Matches[1]
+                    }
+                    $prepSig = ''
+                    if ($manifestText -match '(?m)^\s*PrepareSignature\s*=\s*"([^"]*)"\s*$') {
+                        $prepSig = [string]$Matches[1]
+                    }
+                    return [ordered]@{
+                        Found            = $true
+                        HasFormatVersion = $hasVer
+                        FormatVersion    = $fmtVer
+                        PackKind         = $packKind
+                        PrepareSignature = $prepSig
+                    }
+                }
+            }
+
+            return [ordered]@{
+                Found            = $false
+                HasFormatVersion = $false
+                FormatVersion    = $null
+                PackKind         = ''
+                PrepareSignature = ''
+            }
+        } finally {
+            $br.Dispose()
+        }
+    } finally {
+        $fs.Dispose()
+    }
+}
+
+function Test-ExternalAssetPackDirectory {
+    param(
+        [Parameter(Mandatory)][string]$PackDir,
+        [Parameter(Mandatory)][string]$SourceLabel,
+        [switch]$IsExplicit
+    )
+    $noFallback = if ($IsExplicit) { ' Explicit override is fail-closed and will not fall back to shared asset cache or loose files.' } else { '' }
+    $hint = "Place $($script:ExternalAssetsPackFileName) and $($script:ExternalAudioPackFileName) in '$PackDir', or specify PAL_ASSETS_PACK_DIR / --assets-pck-dir <dir>. Generate them locally with ``./pal.ps1 assets pack``."
+
+    if (-not [IO.Directory]::Exists($PackDir)) {
+        throw "External asset pack directory from $SourceLabel does not exist: '$PackDir'.$noFallback $hint"
+    }
+
+    $topFiles = @(Get-ChildItem -LiteralPath $PackDir -File -ErrorAction SilentlyContinue)
+    $assetsFile = $topFiles | Where-Object { $_.Name -ieq $script:ExternalAssetsPackFileName } | Select-Object -First 1
+    $audioFile = $topFiles | Where-Object { $_.Name -ieq $script:ExternalAudioPackFileName } | Select-Object -First 1
+
+    $missing = [Collections.Generic.List[string]]::new()
+    if ($null -eq $assetsFile) { $missing.Add($script:ExternalAssetsPackFileName) }
+    if ($null -eq $audioFile) { $missing.Add($script:ExternalAudioPackFileName) }
+    if ($missing.Count -gt 0) {
+        throw "Missing required external asset pack(s) in $SourceLabel ('$PackDir'): $($missing -join ', ').$noFallback $hint"
+    }
+
+    $packsToCheck = [Collections.Generic.List[hashtable]]::new()
+    $packsToCheck.Add(@{
+        File         = $assetsFile
+        ManifestUri  = "$($script:ExternalPackManifestUriPrefix)/pal-assets.manifest.tres"
+        Required     = $true
+        ExpectedKind = 'assets'
+    })
+    $packsToCheck.Add(@{
+        File         = $audioFile
+        ManifestUri  = "$($script:ExternalPackManifestUriPrefix)/pal-audio.manifest.tres"
+        Required     = $true
+        ExpectedKind = 'audio'
+    })
+
+    $patchFiles = @($topFiles | Where-Object {
+        $_.Name.Length -gt ($script:ExternalPatchPackPrefix.Length + 4) `
+            -and $_.Name.StartsWith($script:ExternalPatchPackPrefix, [StringComparison]::OrdinalIgnoreCase) `
+            -and $_.Name.EndsWith('.pck', [StringComparison]::OrdinalIgnoreCase)
+    } | Sort-Object -Property @{ Expression = { $_.Name.ToLowerInvariant() } }, @{ Expression = { $_.Name } })
+
+    foreach ($pf in $patchFiles) {
+        $stem = [IO.Path]::GetFileNameWithoutExtension($pf.Name)
+        $packsToCheck.Add(@{
+            File         = $pf
+            ManifestUri  = "$($script:ExternalPackManifestUriPrefix)/$stem.manifest.tres"
+            Required     = $false
+            ExpectedKind = $null
+        })
+    }
+
+    $prepareSignature = ''
+    $validatedNames = [Collections.Generic.List[string]]::new()
+    foreach ($entry in $packsToCheck) {
+        $packFile = $entry.File
+        $manifest = Read-ExternalAssetPackManifest -PackPath $packFile.FullName -ManifestUri $entry.ManifestUri
+        if (-not $manifest.Found) {
+            if ($entry.Required) {
+                throw "Required external asset pack '$($packFile.Name)' is missing native manifest '$($entry.ManifestUri)'.$noFallback Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+            }
+            $validatedNames.Add($packFile.Name)
+            continue
+        }
+        if (-not $manifest.HasFormatVersion -or [int]$manifest.FormatVersion -ne $script:ExternalPackFormatVersion) {
+            $gotVer = if ($manifest.HasFormatVersion) { [string]$manifest.FormatVersion } else { '<missing>' }
+            throw "External asset pack '$($packFile.Name)' has unsupported manifest FormatVersion $gotVer (expected $($script:ExternalPackFormatVersion)).$noFallback Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+        }
+        if ($null -ne $entry.ExpectedKind -and ($manifest.PackKind -ine [string]$entry.ExpectedKind)) {
+            throw "External asset pack '$($packFile.Name)' has mismatched PackKind '$($manifest.PackKind)' (expected '$($entry.ExpectedKind)').$noFallback Re-run ``./pal.ps1 assets pack`` to regenerate compatible asset packs."
+        }
+        if ($entry.ExpectedKind -eq 'assets' -and -not [string]::IsNullOrWhiteSpace($manifest.PrepareSignature)) {
+            $prepareSignature = $manifest.PrepareSignature
+        }
+        $validatedNames.Add($packFile.Name)
+    }
+
+    return [ordered]@{
+        PackDir          = $PackDir
+        Packs            = @($validatedNames)
+        PrepareSignature = $prepareSignature
+    }
+}
+
+function Resolve-T3ExternalAssetPackConfig {
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [AllowNull()][object]$ExplicitPackDir = $null,
+        [AllowNull()][object]$EnvPackDir = $null,
+        [string]$Scope = 'default'
+    )
+    $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
+    $effectiveEnv = if ($PSBoundParameters.ContainsKey('EnvPackDir')) { $EnvPackDir } else { $env:PAL_ASSETS_PACK_DIR }
+
+    $source = $null
+    $resolvedDir = $null
+    $isExplicit = $false
+    $sourceLabel = ''
+
+    if ($null -ne $ExplicitPackDir) {
+        $trimmed = ([string]$ExplicitPackDir).Trim()
+        if ($trimmed.Length -eq 0) {
+            throw "External asset packs: --assets-pck-dir cannot be empty. Explicit override is fail-closed and will not fall back to shared asset cache or loose files. Generate them locally with ``./pal.ps1 assets pack``."
+        }
+        $source = 'cli'
+        $sourceLabel = 'CLI --assets-pck-dir'
+        $resolvedDir = Resolve-PathUnderRoot -Root $RepositoryRoot -Path $trimmed
+        $isExplicit = $true
+    } elseif ($null -ne $effectiveEnv -and ([string]$effectiveEnv).Length -gt 0) {
+        $trimmed = ([string]$effectiveEnv).Trim()
+        if ($trimmed.Length -eq 0) {
+            throw "External asset packs: PAL_ASSETS_PACK_DIR cannot be empty. Explicit override is fail-closed and will not fall back to shared asset cache or loose files. Generate them locally with ``./pal.ps1 assets pack``."
+        }
+        $source = 'env'
+        $sourceLabel = 'environment variable PAL_ASSETS_PACK_DIR'
+        $resolvedDir = Resolve-PathUnderRoot -Root $RepositoryRoot -Path $trimmed
+        $isExplicit = $true
+    } else {
+        $localDir = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot $script:ExternalWorktreeLocalPackRelDir))
+        $hasAssets = [IO.File]::Exists((Join-Path $localDir $script:ExternalAssetsPackFileName))
+        $hasAudio = [IO.File]::Exists((Join-Path $localDir $script:ExternalAudioPackFileName))
+        if ([IO.Directory]::Exists($localDir) -and $hasAssets -and $hasAudio) {
+            $source = 'worktree-local'
+            $sourceLabel = "worktree-local directory ($($script:ExternalWorktreeLocalPackRelDir))"
+            $resolvedDir = $localDir
+            $isExplicit = $false
+        }
+    }
+
+    if ($null -eq $source) {
+        return [ordered]@{
+            Enabled = $false
+            Source  = 'shared-cache'
+            PackDir = $null
+            Scope   = $scopeInfo.Scope
+        }
+    }
+
+    $validated = Test-ExternalAssetPackDirectory -PackDir $resolvedDir -SourceLabel $sourceLabel -IsExplicit:$isExplicit
+
+    $cacheRoot = Get-T3CacheRoot
+    $goldensDir = $null
+    if (-not [string]::IsNullOrWhiteSpace($validated.PrepareSignature) -and $validated.PrepareSignature -match 'raw:sha256-([0-9a-fA-F]+)') {
+        $goldensDir = [IO.Path]::GetFullPath((Join-Path $cacheRoot "goldens/$($Matches[1].ToLowerInvariant())"))
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:PAL_RAW_DATA_DIR) -and (Test-Path -LiteralPath $env:PAL_RAW_DATA_DIR -PathType Container)) {
+        try {
+            $rawHash = Get-T3RawDataHash -RawDataDir ([IO.Path]::GetFullPath($env:PAL_RAW_DATA_DIR))
+            $goldensDir = [IO.Path]::GetFullPath((Join-Path $cacheRoot "goldens/$rawHash"))
+        } catch {
+            $goldensDir = $null
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($goldensDir)) {
+        $goldensDir = [IO.Path]::GetFullPath((Join-Path $cacheRoot 'goldens/external-pck'))
+    }
+
+    $cacheKey = if (-not [string]::IsNullOrWhiteSpace($validated.PrepareSignature)) {
+        "pck:$($validated.PrepareSignature)"
+    } else {
+        "pck:external ($($scopeInfo.VersionTag))"
+    }
+
+    return [ordered]@{
+        Enabled             = $true
+        Source              = $source
+        PackDir             = $validated.PackDir
+        Packs               = $validated.Packs
+        PrepareSignature    = $validated.PrepareSignature
+        Scope               = $scopeInfo.Scope
+        CacheKey            = $cacheKey
+        GoldensDir          = $goldensDir
+        AudioManifestUri    = 'res://Assets/T3Real/Audio/PalAudioManifest.tres'
+        CutsceneManifestUri = 'res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres'
+        CampaignDataUri     = 'res://Assets/T3Real/CampaignData/PalCampaignData.tres'
+    }
 }
 
 Export-ModuleMember -Function @(
@@ -1063,5 +1429,8 @@ Export-ModuleMember -Function @(
     'Write-T3SubdomainStamp',
     'Publish-T3SubdomainDirectory',
     'Get-T3CacheInfo',
-    'Initialize-T3Assets'
+    'Initialize-T3Assets',
+    'Read-ExternalAssetPackManifest',
+    'Test-ExternalAssetPackDirectory',
+    'Resolve-T3ExternalAssetPackConfig'
 )

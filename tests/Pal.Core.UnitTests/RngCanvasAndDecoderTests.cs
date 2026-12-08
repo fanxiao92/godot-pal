@@ -6,6 +6,33 @@ namespace Pal.Core.UnitTests;
 public sealed class RngCanvasAndDecoderTests
 {
     [Fact]
+    public void Isolated_presentation_returns_pixels_backup_and_revision_to_the_existing_canvas_without_aliasing()
+    {
+        var owner = new IndexedCanvas64K();
+        var isolated = owner.Clone();
+        isolated.ApplyRngFrame([0x06, 42, 43, 0]);
+        isolated.Backup();
+        isolated.ApplyRngFrame([0x02, 0x06, 44, 45, 0x13]);
+        Assert.Equal(0, owner.Revision);
+        Assert.False(owner.HasBackup);
+        owner.CopyFrom(isolated);
+        Assert.Equal(2, owner.Revision);
+        Assert.True(owner.HasBackup);
+        Assert.Equal(new byte[] { 42, 43, 44, 45 }, owner.Pixels[..4].ToArray());
+        Assert.Equal(new byte[] { 42, 43, 0, 0 }, owner.BackupPixels[..4].ToArray());
+        isolated.Clear(9);
+        isolated.Backup();
+        Assert.True(owner.Restore());
+        Assert.Equal(3, owner.Revision);
+        Assert.Equal(new byte[] { 42, 43, 0, 0 }, owner.Pixels[..4].ToArray());
+        var empty = new IndexedCanvas64K();
+        owner.CopyFrom(empty);
+        Assert.False(owner.HasBackup);
+        Assert.Equal(0, owner.Revision);
+        Assert.False(owner.Restore());
+    }
+
+    [Fact]
     public void Decoder_handles_all_skip_literal_rle_and_end_bytecodes()
     {
         var canvas = new IndexedCanvas64K();

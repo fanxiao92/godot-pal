@@ -39,7 +39,7 @@ public sealed record DynamicEventTriggerRequest(Guid Id, string FileId, string E
 
 /// <summary>The mutable world a dynamic-scene trigger script mutates (script.c/scene.c/play.c
 /// subset). It owns the exploration session; the host never mutates objects directly.</summary>
-public sealed class DynamicEventWorld
+public sealed partial class DynamicEventWorld
 {
     private const int MaxScenes = 300;
     private static readonly string[] HiddenExperienceKeys =
@@ -127,6 +127,8 @@ public sealed class DynamicEventWorld
     public int ShakeTime { get; internal set; }
     /// <summary>video.c g_wShakeLevel (transient; never persisted).</summary>
     public int ShakeLevel { get; internal set; }
+    /// <summary>Changes only when a script sets shake/wave words, not as playback advances.</summary>
+    public int ScreenAnimationRevision { get; private set; }
     /// <summary>Incremented when 0x0035(times=0) or 0x008E requests an immediate VIDEO_UpdateScreen(NULL).</summary>
     public int ScreenRefreshRevision { get; internal set; }
     /// <summary>True after 0x00A6 backupScreen records a screen backup into gpScreenBak (transient).</summary>
@@ -160,6 +162,7 @@ public sealed class DynamicEventWorld
     public PendingMapReloadRequest? PendingMapReload { get; internal set; }
     /// <summary>Active scene rules for obstacle queries (0x0084 / 0x004C).</summary>
     public StaticSceneRules? ActiveRules { get; internal set; }
+    internal bool CollisionObjectsFollowWorld { get; set; }
     /// <summary>Observable stub requests emitted by 0x0047 playSound.</summary>
     public IReadOnlyList<TriggerSoundRequest> SoundRequests => soundRequests.AsReadOnly();
     /// <summary>Last observable stub request emitted by 0x0077 stopMusic.</summary>
@@ -180,7 +183,14 @@ public sealed class DynamicEventWorld
     public IReadOnlyDictionary<int, System.Tuple<int, int>> SceneScripts => sceneScripts;
     public IReadOnlyDictionary<(int ObjectId, int SlotIndex), int> ObjectScripts => objectScripts;
 
-    internal event Action? WorldChanged;
+    /// <summary>Published when a world mutation is complete. An owned battle result publishes
+    /// once after all live owners contain its final values.</summary>
+    public event Action? WorldChanged;
+    private bool applyingBattleResult;
+    private void PublishWorldChanged()
+    {
+        if (!applyingBattleResult) WorldChanged?.Invoke();
+    }
 
     /// <summary>Copies the current world and all live roles into independently owned mutable
     /// storage. Call under the world's normal single-update ownership; no events execute and
@@ -233,6 +243,7 @@ public sealed class DynamicEventWorld
         screenBufferRevision = source.screenBufferRevision;
         screenBufferOperations.AddRange(source.screenBufferOperations);
         LastFadeToRedSpec = source.LastFadeToRedSpec;
+        ScreenAnimationRevision = source.ScreenAnimationRevision;
         ChaseRange = source.ChaseRange;
         ChaseSpeedChangeCycles = source.ChaseSpeedChangeCycles;
         FrameNumber = source.FrameNumber;
@@ -415,7 +426,7 @@ public sealed class DynamicEventWorld
         PendingSceneChange = new PendingSceneChangeRequest(targetSceneId, mapId, onEnter, onTeleport);
         EnteringScene = true;
         Leader = Leader with { Layer = 0 };
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
         return true;
     }
 
@@ -443,59 +454,49 @@ public sealed class DynamicEventWorld
         ScreenWavePhase = 0;
         Audio.OnSceneTransition();
         EnteringScene = true;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
         return true;
     }
 
     /// <summary>script.c 0x0035: VIDEO_ShakeScreen(times, level == 0 ? 4 : level); times == 0 refreshes screen.</summary>
     public void SetScreenShake(int times, int level)
     {
-        ShakeTime = Math.Max(0, times);
-        ShakeLevel = level == 0 ? 4 : level;
+        ScreenAnimationRevision++;
+        RestoreScreenAnimation(ScreenAnimationRules.Shake(CaptureScreenAnimation(), times, level));
         if (ShakeTime == 0)
             ScreenRefreshRevision++;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>Advances one screen-refresh shake step (video.c parity: odd -> -level, even -> +level, decrement).</summary>
     public ScreenShakeStep StepScreenShake()
     {
-        if (ShakeTime <= 0)
-            return new ScreenShakeStep(0, 0, false);
-        int offsetY = (ShakeTime & 1) != 0 ? -ShakeLevel : ShakeLevel;
-        ShakeTime--;
-        return new ScreenShakeStep(offsetY, ShakeTime, true);
+        var next = ScreenAnimationRules.StepShake(CaptureScreenAnimation());
+        RestoreScreenAnimation(next.State);
+        return next.Step;
     }
 
     /// <summary>script.c 0x0071: sets wScreenWave (WORD) and sWaveProgression (SHORT).</summary>
     public void SetScreenWave(int level, int progression)
     {
-        ScreenWave = level & 0xFFFF;
-        ScreenWaveProgression = (short)progression;
-        WorldChanged?.Invoke();
+        ScreenAnimationRevision++;
+        RestoreScreenAnimation(ScreenAnimationRules.Wave(CaptureScreenAnimation(), level, progression));
+        PublishWorldChanged();
     }
 
     /// <summary>Advances one frame of scene.c PAL_ApplyWave: applies progression, resets at 0 or &gt;=256, advances phase.</summary>
     public ScreenWaveFrame StepScreenWave()
     {
-        int next = (ScreenWave + ScreenWaveProgression) & 0xFFFF;
-        if (next == 0 || next >= 256)
-        {
-            ScreenWave = 0;
-            ScreenWaveProgression = 0;
-            return new ScreenWaveFrame(0, ScreenWavePhase, false);
-        }
-        ScreenWave = next;
-        int phase = ScreenWavePhase;
-        ScreenWavePhase = (ScreenWavePhase + 1) & 31;
-        return new ScreenWaveFrame(ScreenWave, phase, true);
+        var next = ScreenAnimationRules.StepWave(CaptureScreenAnimation());
+        RestoreScreenAnimation(next.State);
+        return next.Step;
     }
 
     /// <summary>script.c 0x0053/0x0054/0x0080: updates fNightPalette without flushing screen.</summary>
     public void SetNightPalette(bool nightPalette)
     {
         NightPalette = nightPalette;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x008B: sets transient wNumPalette; if !NeedToFadeIn, queues immediate day-half apply.</summary>
@@ -504,7 +505,7 @@ public sealed class DynamicEventWorld
         PaletteId = paletteId & 0xFFFF;
         if (!NeedToFadeIn)
             PendingPaletteApply = new ScreenPaletteApplyRequest(++paletteApplyRevision, PaletteId, NightPalette: false);
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>Host receipt for PendingPaletteApply armed by 0x008B.</summary>
@@ -529,7 +530,7 @@ public sealed class DynamicEventWorld
         HasScreenBackup = true;
         ScreenBackupRevision++;
         screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Backup));
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x008E: records a screen restore + refresh intent from gpScreenBak.</summary>
@@ -538,7 +539,7 @@ public sealed class DynamicEventWorld
         ScreenRestoreRevision++;
         ScreenRefreshRevision++;
         screenBufferOperations.Add(new ScreenBufferOperation(++screenBufferRevision, ScreenBufferOperationKind.Restore));
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0076 (WIN95): clears the 64 KB cutscene canvas to black and refreshes screen.</summary>
@@ -547,7 +548,7 @@ public sealed class DynamicEventWorld
         CutsceneCanvas.Clear(0);
         ScreenClearRevision++;
         ScreenRefreshRevision++;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>Drains queued 0x00A6/0x008E screen-buffer operations in exact execution order.</summary>
@@ -584,12 +585,12 @@ public sealed class DynamicEventWorld
             int target = EffectiveSceneId;
             if (scenes.TryGetValue(target, out var current)) current.MapId = mapNum;
             PendingMapReload = new PendingMapReloadRequest(target, mapNum);
-            WorldChanged?.Invoke();
+            PublishWorldChanged();
         }
         else if (sceneId > 0 && scenes.TryGetValue(sceneId, out var remote))
         {
             remote.MapId = mapNum;
-            WorldChanged?.Invoke();
+            PublishWorldChanged();
         }
     }
 
@@ -600,7 +601,7 @@ public sealed class DynamicEventWorld
         if (PendingMapReload is null) return false;
         PendingMapReload = null;
         ActiveRules = newMapRules;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
         return true;
     }
 
@@ -673,7 +674,7 @@ public sealed class DynamicEventWorld
             default:
             {
                 bool arrived;
-                if (!movement.UseFrameParity || (((movement.ObjectId & 1) ^ ((int)FrameNumber & 1)) != 0))
+                if (!movement.UseFrameParity || NpcMovementRules.CanStep(movement.ObjectId, FrameNumber))
                     arrived = WalkTowards(movement.ObjectId, movement.TargetX, movement.TargetY, movement.Speed);
                 else
                     arrived = false;
@@ -683,7 +684,20 @@ public sealed class DynamicEventWorld
         }
     }
 
-    internal bool CanStepWithFrameParity(int objectId) => ((objectId & 1) ^ ((int)FrameNumber & 1)) != 0;
+    internal bool CanStepWithFrameParity(int objectId) => NpcMovementRules.CanStep(objectId, FrameNumber);
+
+    private PartyMovementValues CapturePartyMovement() => new(Leader.X, Leader.Y, Leader.Direction,
+        Leader.Layer, Leader.StepPhase, partyTrail, PartyRoles, Followers, partyMemberPoses, IsPartyWalking);
+
+    private void RestorePartyMovement(PartyMovementValues value)
+    {
+        Leader = Leader with { X = unchecked((short)value.X), Y = unchecked((short)value.Y),
+            Direction = value.Direction, Layer = unchecked((ushort)value.Layer), StepPhase = value.StepPhase };
+        for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = value.Trail[i];
+        partyMemberPoses.Clear();
+        partyMemberPoses.AddRange(value.Members);
+        IsPartyWalking = value.Walking;
+    }
 
     internal void ShiftPartyTrail(int x, int y, int direction)
     {
@@ -696,115 +710,12 @@ public sealed class DynamicEventWorld
     /// positions with formation offset + obstacle fallback and leader/follower step cadence.</summary>
     internal void UpdatePartyGestures(bool walking, StaticSceneRules? rules = null)
     {
-        IsPartyWalking = walking;
-        var effectiveRules = rules ?? ActiveRules;
-        int stepPhase = Leader.StepPhase;
-        int iStepFrameLeader = (stepPhase & 1) != 0 ? (stepPhase + 1) / 2 : 0;
-        int iStepFrameFollower = (stepPhase & 1) != 0 ? 3 - iStepFrameLeader : 0;
-
-        var previous = partyMemberPoses.ToArray();
-        partyMemberPoses.Clear();
-
-        if (walking)
-        {
-            var trail1 = partyTrail[1];
-            var trail2 = partyTrail[2];
-            for (int i = 1; i < PartyRoles.Count; i++)
-            {
-                int x = trail1.X;
-                int y = trail1.Y;
-                if (i == 2)
-                {
-                    x += trail1.Direction is 1 or 3 ? -16 : 16;
-                    y += 8;
-                }
-                else
-                {
-                    x += trail1.Direction is 0 or 1 ? 16 : -16;
-                    y += trail1.Direction is 1 or 2 ? 8 : -8;
-                }
-
-                if (effectiveRules is not null && effectiveRules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0))
-                {
-                    x = trail1.X;
-                    y = trail1.Y;
-                }
-
-                partyMemberPoses.Add(new PartyMemberPose(
-                    i, IsFollower: false, PartyRoles[i], x, y, trail2.Direction, iStepFrameLeader, stepPhase));
-            }
-
-            for (int fi = 0; fi < Followers.Count; fi++)
-            {
-                int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
-                var trail = partyTrail[trailSlot];
-                partyMemberPoses.Add(new PartyMemberPose(
-                    PartyRoles.Count + fi, IsFollower: true, Followers[fi], trail.X, trail.Y, trail.Direction,
-                    iStepFrameFollower, stepPhase));
-            }
-        }
-        else
-        {
-            for (int i = 1; i < PartyRoles.Count; i++)
-            {
-                var prev = Array.FindIndex(previous, p => !p.IsFollower && p.PartyIndex == i);
-                int x = prev >= 0 ? previous[prev].X : partyTrail[1].X;
-                int y = prev >= 0 ? previous[prev].Y : partyTrail[1].Y;
-                partyMemberPoses.Add(new PartyMemberPose(
-                    i, IsFollower: false, PartyRoles[i], x, y, partyTrail[2].Direction, StepFrame3: 0, StepFrame4: 0));
-            }
-
-            for (int fi = 0; fi < Followers.Count; fi++)
-            {
-                int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
-                var trail = partyTrail[trailSlot];
-                var prev = Array.FindIndex(previous, p => p.IsFollower && p.PartyIndex == PartyRoles.Count + fi);
-                int x = prev >= 0 ? previous[prev].X : trail.X;
-                int y = prev >= 0 ? previous[prev].Y : trail.Y;
-                partyMemberPoses.Add(new PartyMemberPose(
-                    PartyRoles.Count + fi, IsFollower: true, Followers[fi], x, y, trail.Direction,
-                    StepFrame3: 0, StepFrame4: 0));
-            }
-        }
+        RestorePartyMovement(PartyMovementRules.Gestures(CapturePartyMovement(), walking, rules ?? ActiveRules));
     }
 
     private void SyncPartyMemberPosesFromTrail(bool preserveExistingPositions, bool gathered = false)
     {
-        var previous = preserveExistingPositions ? partyMemberPoses.ToArray() : [];
-        partyMemberPoses.Clear();
-        IsPartyWalking = false;
-
-        for (int i = 1; i < PartyRoles.Count; i++)
-        {
-            int x, y, dir;
-            if (gathered)
-            {
-                x = Leader.X;
-                y = Leader.Y - 1;
-                dir = Leader.Direction;
-            }
-            else
-            {
-                var prev = Array.FindIndex(previous, p => !p.IsFollower && p.PartyIndex == i);
-                int slotIdx = Math.Min(i, partyTrail.Length - 1);
-                x = prev >= 0 ? previous[prev].X : partyTrail[slotIdx].X;
-                y = prev >= 0 ? previous[prev].Y : partyTrail[slotIdx].Y;
-                dir = partyTrail[2].Direction;
-            }
-            partyMemberPoses.Add(new PartyMemberPose(
-                i, IsFollower: false, PartyRoles[i], x, y, dir, StepFrame3: 0, StepFrame4: 0));
-        }
-
-        for (int fi = 0; fi < Followers.Count; fi++)
-        {
-            int trailSlot = Math.Min(3 + fi, partyTrail.Length - 1);
-            var trail = partyTrail[trailSlot];
-            int x = gathered ? Leader.X : trail.X;
-            int y = gathered ? Leader.Y : trail.Y;
-            int dir = gathered ? Leader.Direction : trail.Direction;
-            partyMemberPoses.Add(new PartyMemberPose(
-                PartyRoles.Count + fi, IsFollower: true, Followers[fi], x, y, dir, StepFrame3: 0, StepFrame4: 0));
-        }
+        RestorePartyMovement(PartyMovementRules.SyncMembers(CapturePartyMovement(), preserveExistingPositions, gathered));
     }
 
     /// <summary>play.c:197-232: when a blocking event object overlaps the player, try pushing the
@@ -823,7 +734,7 @@ public sealed class DynamicEventWorld
             if (effectiveRules is null || !effectiveRules.IsBlocked(x, y, checkRange: true, checkObjects: true, selfObjectId: 0))
             {
                 Leader = Leader with { X = unchecked((short)x), Y = unchecked((short)y) };
-                WorldChanged?.Invoke();
+                PublishWorldChanged();
                 return true;
             }
             dir = (dir + 1) % 4;
@@ -834,54 +745,23 @@ public sealed class DynamicEventWorld
     /// <summary>script.c PAL_PartyWalkTo one tick (0x0070/0x007A/0x007B).</summary>
     internal bool StepPartyWalkTowards(int targetX, int targetY, int speed)
     {
-        int xOffset = targetX - Leader.X;
-        int yOffset = targetY - Leader.Y;
-        if (xOffset == 0 && yOffset == 0)
-        {
-            Leader = Leader with { StepPhase = 0 };
-            UpdatePartyGestures(walking: false);
-            WorldChanged?.Invoke();
-            return true;
-        }
-        ShiftPartyTrail(Leader.X, Leader.Y, Leader.Direction);
-        int dir = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
-        int dx = Math.Abs(xOffset) <= speed * 2 ? xOffset : speed * (xOffset < 0 ? -2 : 2);
-        int dy = Math.Abs(yOffset) <= speed ? yOffset : speed * (yOffset < 0 ? -1 : 1);
-        int nextX = unchecked((short)(Leader.X + dx));
-        int nextY = unchecked((short)(Leader.Y + dy));
-        bool arrived = nextX == targetX && nextY == targetY;
-        Leader = Leader with
-        {
-            X = (short)nextX,
-            Y = (short)nextY,
-            Direction = dir,
-            StepPhase = arrived ? 0 : (Leader.StepPhase + 1) % 4
-        };
-        UpdatePartyGestures(walking: true);
-        if (arrived) UpdatePartyGestures(walking: false);
-        WorldChanged?.Invoke();
-        return arrived;
+        var step = PartyMovementRules.Towards(CapturePartyMovement(), targetX, targetY, speed, ActiveRules);
+        RestorePartyMovement(step.Party);
+        PublishWorldChanged();
+        return step.Arrived;
     }
 
     /// <summary>script.c PAL_PartyRideEventObject one tick (0x003F/0x0044/0x0097).</summary>
     internal bool StepPartyRideTowards(int objectId, int targetX, int targetY, int speed)
     {
         var obj = Require(objectId, null);
-        int xOffset = targetX - Leader.X;
-        int yOffset = targetY - Leader.Y;
-        if (xOffset == 0 && yOffset == 0) return true;
-        int dir = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
-        int dx = Math.Abs(xOffset) > speed * 2 ? speed * (xOffset < 0 ? -2 : 2) : xOffset;
-        int dy = Math.Abs(yOffset) > speed ? speed * (yOffset < 0 ? -1 : 1) : yOffset;
-        int nextX = unchecked((short)(Leader.X + dx));
-        int nextY = unchecked((short)(Leader.Y + dy));
-        ShiftPartyTrail(nextX, nextY, dir);
-        Leader = Leader with { X = (short)nextX, Y = (short)nextY, Direction = dir };
-        obj.X = unchecked((ushort)(obj.X + dx));
-        obj.Y = unchecked((ushort)(obj.Y + dy));
-        UpdatePartyGestures(walking: true);
-        WorldChanged?.Invoke();
-        return nextX == targetX && nextY == targetY;
+        var step = PartyMovementRules.RideTowards(CapturePartyMovement(),
+            new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), targetX, targetY, speed, ActiveRules);
+        if (!step.Changed) return step.Arrived;
+        RestorePartyMovement(step.Party);
+        obj.X = step.Mount.X; obj.Y = step.Mount.Y;
+        if (step.Changed) PublishWorldChanged();
+        return step.Arrived;
     }
 
     /// <summary>script.c 0x0012: pCurrent x/y = offset + party position (unsigned WORD wrap).</summary>
@@ -890,7 +770,7 @@ public sealed class DynamicEventWorld
         var obj = Require(objectId, position);
         obj.X = unchecked((ushort)(xOffset + Leader.X));
         obj.Y = unchecked((ushort)(yOffset + Leader.Y));
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0016: set pCurrent direction &amp; absolute frame.</summary>
@@ -899,16 +779,20 @@ public sealed class DynamicEventWorld
         var obj = Require(objectId, position);
         obj.Direction = direction;
         obj.CurrentFrame = frame;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x006C: move pCurrent by signed pixel offsets, then animate one step at speed 0.</summary>
     internal void WalkNpcStep(int objectId, int xOffset, int yOffset, TriggerPosition position)
     {
         var obj = Require(objectId, position);
-        obj.X = unchecked((ushort)(obj.X + xOffset));
-        obj.Y = unchecked((ushort)(obj.Y + yOffset));
-        WalkOneStep(objectId, obj.Direction, 0);
+        var pose = NpcMovementRules.OffsetStep(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
+            xOffset, yOffset, obj.Initial.SpriteFrames);
+        obj.X = pose.X;
+        obj.Y = pose.Y;
+        obj.Direction = pose.Direction;
+        obj.CurrentFrame = pose.Frame;
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x007D: move pCurrent by signed pixel offsets without animation.</summary>
@@ -917,14 +801,14 @@ public sealed class DynamicEventWorld
         var obj = Require(objectId, position);
         obj.X = unchecked((ushort)(obj.X + xOffset));
         obj.Y = unchecked((ushort)(obj.Y + yOffset));
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x007E: set pCurrent signed layer.</summary>
     internal void SetObjectLayer(int objectId, int layer, TriggerPosition position)
     {
         Require(objectId, position).Layer = layer;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0087: animate pCurrent by one step at speed 0.</summary>
@@ -941,7 +825,7 @@ public sealed class DynamicEventWorld
         if (target.State == state)
         {
             Require(callerId, position).State = state;
-            WorldChanged?.Invoke();
+            PublishWorldChanged();
         }
     }
 
@@ -949,39 +833,27 @@ public sealed class DynamicEventWorld
     internal void NullifyObject(int callerId, TriggerPosition position)
     {
         Require(callerId, position).VanishTime = -15;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0084: place used item object 1 step in front of party unless out of scene or blocked.</summary>
     internal bool TryPlaceUsedItem(int eventObjectId, int state, TriggerPosition position)
     {
-        if (!IsObjectInCurrentScene(eventObjectId)) return false;
-        int x = Leader.X + (Leader.Direction is 0 or 1 ? -16 : 16);
-        int y = Leader.Y + (Leader.Direction is 1 or 2 ? -8 : 8);
-        if (ActiveRules is not null && ActiveRules.IsBlocked(x, y, checkRange: false, checkObjects: false))
-            return false;
+        if (NpcMovementRules.PlaceInFront(IsObjectInCurrentScene(eventObjectId), Leader.X, Leader.Y,
+            Leader.Direction, ActiveRules) is not { } placed) return false;
         var obj = Require(eventObjectId, position);
-        obj.X = unchecked((ushort)x);
-        obj.Y = unchecked((ushort)y);
+        obj.X = placed.X;
+        obj.Y = placed.Y;
         obj.State = state;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
         return true;
     }
 
     /// <summary>script.c 0x006E: shift trail, move viewport/leader by signed offsets, set layer = layerUnits*8.</summary>
     internal void MoveParty(int xOffset, int yOffset, int layerUnits)
     {
-        ShiftPartyTrail(Leader.X, Leader.Y, Leader.Direction);
-        bool moved = xOffset != 0 || yOffset != 0;
-        Leader = Leader with
-        {
-            X = unchecked((short)(Leader.X + xOffset)),
-            Y = unchecked((short)(Leader.Y + yOffset)),
-            Layer = unchecked((ushort)(layerUnits * 8)),
-            StepPhase = moved ? (Leader.StepPhase + 1) % 4 : Leader.StepPhase
-        };
-        UpdatePartyGestures(walking: moved);
-        WorldChanged?.Invoke();
+        RestorePartyMovement(PartyMovementRules.MoveBy(CapturePartyMovement(), xOffset, yOffset, layerUnits, ActiveRules));
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x00A1: gather party &amp; all 5 trail slots onto leader position.</summary>
@@ -991,7 +863,7 @@ public sealed class DynamicEventWorld
         for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = slot;
         Leader = Leader with { StepPhase = 0 };
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: false, gathered: true);
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x007F: move viewport (reset on 0/0, snap on frames==0xFFFF, else scroll).</summary>
@@ -1001,7 +873,7 @@ public sealed class DynamicEventWorld
         {
             PartyOffsetX = 160;
             PartyOffsetY = 112;
-            WorldChanged?.Invoke();
+            PublishWorldChanged();
             return frames == 0xFFFF ? null : 0;
         }
         if (frames == 0xFFFF)
@@ -1010,35 +882,24 @@ public sealed class DynamicEventWorld
             int newVpY = unchecked((ushort)yOffset) * 16 - 112;
             PartyOffsetX = Leader.X - newVpX;
             PartyOffsetY = Leader.Y - newVpY;
-            WorldChanged?.Invoke();
+            PublishWorldChanged();
             return null;
         }
         int steps = Math.Max(1, (int)(short)frames);
         PartyOffsetX -= xOffset * steps;
         PartyOffsetY -= yOffset * steps;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
         return steps;
     }
 
     /// <summary>script.c 0x0098: set 0..2 party follower MGO sprite IDs.</summary>
     internal void SetFollowers(int spriteNum0, int spriteNum1)
     {
-        if (spriteNum0 == 0 && spriteNum1 == 0)
-        {
-            Followers = [];
-        }
-        else if (spriteNum1 > 0)
-        {
-            Followers = Array.AsReadOnly([spriteNum0, spriteNum1]);
-            PendingPlayerSpriteReload = true;
-        }
-        else
-        {
-            Followers = Array.AsReadOnly([spriteNum0]);
-            PendingPlayerSpriteReload = true;
-        }
-        SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
-        WorldChanged?.Invoke();
+        var next = PartyMovementRules.SetFollowers(CapturePartyMovement(), spriteNum0, spriteNum1);
+        Followers = next.Followers;
+        RestorePartyMovement(next);
+        if (Followers.Count > 0) PendingPlayerSpriteReload = true;
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0062/0x0063: set wChasespeedChangeCycles and wChaseRange (0 or 3).</summary>
@@ -1046,7 +907,7 @@ public sealed class DynamicEventWorld
     {
         ChaseSpeedChangeCycles = cycles;
         ChaseRange = chaseRange;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0065: set player role MGO sprite number and optional reload flag.</summary>
@@ -1056,7 +917,7 @@ public sealed class DynamicEventWorld
         if (RoleLiveState is not null && RoleLiveState.Roles.ContainsKey(playerRole))
             RoleLiveState.SetField(playerRole, 2, spriteNum);
         if (reload) PendingPlayerSpriteReload = true;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>M10-A9 save-restore write for a role's persisted 0x0065 sprite override.</summary>
@@ -1074,75 +935,11 @@ public sealed class DynamicEventWorld
     internal void ChasePlayer(int callerId, int chaseRangeWord, int speedWord, bool floating, IBattleRandom? random)
     {
         var obj = Require(callerId, null);
-        int range = chaseRangeWord == 0 ? 8 : chaseRangeWord;
-        int speed = speedWord == 0 ? 4 : speedWord;
-        int monsterSpeed = 0;
-
-        if (ChaseRange != 0)
-        {
-            int dx = Leader.X - obj.X;
-            int dy = Leader.Y - obj.Y;
-            if (dx == 0) dx = (random?.NextInclusive(0, 1) ?? 0) != 0 ? -1 : 1;
-            if (dy == 0) dy = (random?.NextInclusive(0, 1) ?? 0) != 0 ? -1 : 1;
-
-            // Snap center computation (script.c:356-388)
-            int prevX = obj.X, prevY = obj.Y;
-            int remX = prevX % 32, remY = prevY % 16;
-            int tx = prevX / 32, ty = prevY / 16, tl = 0;
-            if (remX + remY * 2 >= 16)
-            {
-                if (remX + remY * 2 >= 48) { tx++; ty++; }
-                else if (32 - remX + remY * 2 < 16) tx++;
-                else if (32 - remX + remY * 2 < 48) tl = 1;
-                else ty++;
-            }
-            int snappedX = tx * 32 + tl * 16;
-            int snappedY = ty * 16 + tl * 8;
-
-            if (Math.Abs(dx) + Math.Abs(dy) * 2 < range * 32 * ChaseRange)
-            {
-                obj.Direction = dx < 0 ? (dy < 0 ? 1 : 0) : (dy < 0 ? 2 : 3);
-                int probeX = obj.X + (dx != 0 ? Math.Sign(dx) * 16 : 0);
-                int probeY = obj.Y + (dy != 0 ? Math.Sign(dy) * 8 : 0);
-
-                if (floating)
-                {
-                    monsterSpeed = speed;
-                }
-                else
-                {
-                    bool blocked = ActiveRules is not null && ActiveRules.IsBlocked(probeX, probeY, checkRange: false, checkObjects: true, (ushort)callerId);
-                    if (!blocked)
-                    {
-                        monsterSpeed = speed;
-                    }
-                    else
-                    {
-                        obj.X = snappedX;
-                        obj.Y = snappedY;
-                    }
-                    int[] nudgeX = [-4, -4, 4, 4];
-                    int[] nudgeY = [2, -2, -2, 2];
-                    for (int l = 0; l < 4; l++)
-                    {
-                        obj.X = unchecked((ushort)(obj.X + nudgeX[l]));
-                        obj.Y = unchecked((ushort)(obj.Y + nudgeY[l]));
-                        if (ActiveRules is not null && ActiveRules.IsBlocked(obj.X, obj.Y, checkRange: false, checkObjects: false))
-                        {
-                            obj.X = snappedX;
-                            obj.Y = snappedY;
-                        }
-                    }
-                }
-            }
-        }
-        else
-        {
-            if ((FrameNumber & 1) != 0)
-                obj.Direction = (obj.Direction + 1) % 4;
-        }
-
-        WalkOneStep(callerId, obj.Direction, monsterSpeed);
+        var next = NpcMovementRules.Chase(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
+            callerId, obj.Initial.SpriteFrames, Leader.X, Leader.Y, ChaseRange, FrameNumber,
+            chaseRangeWord, speedWord, floating, ActiveRules, random);
+        obj.X = next.X; obj.Y = next.Y; obj.Direction = next.Direction; obj.CurrentFrame = next.Frame;
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0081: true when party is facing active eventObjectId within zoneUnits;
@@ -1158,7 +955,7 @@ public sealed class DynamicEventWorld
             if (zoneUnits > 0)
             {
                 obj.TriggerMode = 5 + zoneUnits;
-                WorldChanged?.Invoke();
+                PublishWorldChanged();
             }
             return true;
         }
@@ -1246,10 +1043,11 @@ public sealed class DynamicEventWorld
     /// <summary>Shared path with the host's ordered initial party, independent of owner record
     /// count and battle capacity. The party is copied once, not rebound during the session.</summary>
     public static DynamicEventWorld ForHost(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
-        RoleLiveState roleLiveState, IReadOnlyList<int> initialPartyRoleIds)
+        RoleLiveState roleLiveState, IReadOnlyList<int> initialPartyRoleIds, int paletteId = 0, bool nightPalette = false)
     {
         ArgumentNullException.ThrowIfNull(roleLiveState);
         ArgumentNullException.ThrowIfNull(initialPartyRoleIds);
+        if (paletteId is < 0 or > 65535) throw new InvalidDataException("Initial palette ID must be a WORD.");
         var partyRoles = initialPartyRoleIds.ToArray();
         // script.c 0x0075 has three party slots; six owner records do not enlarge the party.
         if (partyRoles.Length is < 1 or > 3 || partyRoles.Distinct().Count() != partyRoles.Length
@@ -1257,7 +1055,7 @@ public sealed class DynamicEventWorld
             throw new InvalidDataException("Initial party requires one to three unique RoleId 0..5 records from the shared owner.");
         return new(rules, leader, sceneId, onEnter, onTeleport, roleLiveState)
         {
-            PartyRoles = Array.AsReadOnly(partyRoles)
+            PartyRoles = Array.AsReadOnly(partyRoles), PaletteId = paletteId, NightPalette = nightPalette
         };
     }
 
@@ -1303,12 +1101,9 @@ public sealed class DynamicEventWorld
     internal void WalkOneStep(int objectId, int direction, int speed)
     {
         var obj = Require(objectId, null);
-        obj.Direction = direction;
-        obj.X = unchecked((short)(obj.X + (direction is 0 or 1 ? -2 : 2) * speed));
-        obj.Y = unchecked((short)(obj.Y + (direction is 1 or 2 ? -1 : 1) * speed));
-        if (obj.Initial.SpriteFrames > 0)
-            obj.CurrentFrame = (obj.CurrentFrame + 1) % (obj.Initial.SpriteFrames == 3 ? 4 : obj.Initial.SpriteFrames);
-        WorldChanged?.Invoke();
+        var next = NpcMovementRules.Step(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), direction, speed, obj.Initial.SpriteFrames);
+        obj.Direction = next.Direction; obj.X = next.X; obj.Y = next.Y; obj.CurrentFrame = next.Frame;
+        PublishWorldChanged();
     }
 
     /// <summary>script.c PAL_NPCWalkTo: face from the offsets, snap near the target, else one
@@ -1316,36 +1111,30 @@ public sealed class DynamicEventWorld
     internal bool WalkTowards(int objectId, int targetX, int targetY, int speed)
     {
         var obj = Require(objectId, null);
-        int xOffset = targetX - obj.X, yOffset = targetY - obj.Y;
-        obj.Direction = yOffset < 0 ? (xOffset < 0 ? 1 : 2) : (xOffset < 0 ? 0 : 3);
-        if (Math.Abs(xOffset) < speed * 2 || Math.Abs(yOffset) < speed * 2)
-        {
-            obj.X = targetX;
-            obj.Y = targetY;
-        }
-        else WalkOneStep(objectId, obj.Direction, speed);
-        if (obj.X == targetX && obj.Y == targetY)
-        {
-            obj.CurrentFrame = 0;
-            return true;
-        }
-        return false;
+        var next = NpcMovementRules.Towards(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
+            targetX, targetY, speed, obj.Initial.SpriteFrames);
+        obj.X = next.Pose.X; obj.Y = next.Pose.Y; obj.Direction = next.Pose.Direction;
+        obj.CurrentFrame = next.AnimatedFrame;
+        if (next.Stepped) PublishWorldChanged();
+        obj.CurrentFrame = next.Pose.Frame;
+        return next.Arrived;
     }
 
     /// <summary>script.c 0x000F: caller object direction/gesture; 0xFFFF keeps the current word.</summary>
     internal void SetFacing(int objectId, int direction, int frame)
     {
         var obj = Require(objectId, null);
-        if (direction != 0xffff) obj.Direction = direction;
-        if (frame != 0xffff) obj.CurrentFrame = frame;
-        WorldChanged?.Invoke();
+        var pose = NpcMovementRules.Face(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), direction, frame);
+        obj.Direction = pose.Direction;
+        obj.CurrentFrame = pose.Frame;
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0049: pCurrent state write (signed SHORT).</summary>
     internal void SetObjectState(int objectId, int state, TriggerPosition position)
     {
         Require(objectId, position).State = state;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0052: state *= -1 and vanish time = frames (positive counts down).</summary>
@@ -1354,14 +1143,14 @@ public sealed class DynamicEventWorld
         var obj = Require(objectId, null);
         obj.State = -obj.State;
         obj.VanishTime = frames;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0040: pCurrent trigger-mode write.</summary>
     internal void SetTriggerMode(int objectId, int mode, TriggerPosition position)
     {
         Require(objectId, position).TriggerMode = mode;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x006D: per-field scene enter/teleport writes; both zero clears both.</summary>
@@ -1405,7 +1194,7 @@ public sealed class DynamicEventWorld
             ty += yOff;
         }
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: false);
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0015: party direction plus the member gesture word.</summary>
@@ -1413,7 +1202,7 @@ public sealed class DynamicEventWorld
     {
         Leader = Leader with { Direction = direction };
         if (memberIndex == 0) Leader = Leader with { StepPhase = 0 };
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0075: replace the party with operand+1 roles (0 = empty); the empty
@@ -1426,7 +1215,7 @@ public sealed class DynamicEventWorld
         PendingPlayerSpriteReload = true;
         PartyCompositionVersion++;
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0013: pCurrent x/y words.</summary>
@@ -1434,7 +1223,7 @@ public sealed class DynamicEventWorld
     {
         var obj = Require(objectId, position);
         obj.X = x; obj.Y = y;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0014: the caller's current-frame word, direction = south.</summary>
@@ -1443,7 +1232,7 @@ public sealed class DynamicEventWorld
         var obj = Require(objectId, null);
         obj.CurrentFrame = frame;
         obj.Direction = 0;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x0024/0x0025: pCurrent auto/trigger entry words.</summary>
@@ -1451,7 +1240,7 @@ public sealed class DynamicEventWorld
     {
         var obj = Require(objectId, position);
         if (trigger) obj.TriggerEntry = entry; else obj.AutoEntry = entry;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x009A: one signed state word for a contiguous object-ID range.</summary>
@@ -1460,7 +1249,7 @@ public sealed class DynamicEventWorld
         if (fromEventObjectId == 0 || toEventObjectId < fromEventObjectId)
             throw new InvalidDataException($"{position}: setStateRange requires a nonempty object-ID range.");
         for (int id = fromEventObjectId; id <= toEventObjectId; id++) Require(id, position).State = state;
-        WorldChanged?.Invoke();
+        PublishWorldChanged();
     }
 
     /// <summary>script.c 0x004A: the current battlefield word.</summary>
@@ -1572,8 +1361,7 @@ public sealed class DynamicEventWorld
     internal void CountVanishTimes()
     {
         foreach (var obj in activeObjects)
-            if (obj.VanishTime != 0)
-                obj.VanishTime += obj.VanishTime < 0 ? 1 : -1;
+            obj.VanishTime = ScriptWorldUpdateRules.CountVanishTime(obj.VanishTime);
     }
 
     /// <summary>play.c PAL_GameUpdate: a negative state (hidden by 0x0052) restores when the
@@ -1582,11 +1370,8 @@ public sealed class DynamicEventWorld
     {
         int viewportX = ViewportX, viewportY = ViewportY;
         foreach (var obj in activeObjects)
-            if (obj.State < 0 && (obj.X < viewportX || obj.X > viewportX + 320 || obj.Y < viewportY || obj.Y > viewportY + 320))
-            {
-                obj.State = Math.Abs(obj.State);
-                obj.CurrentFrame = 0;
-            }
+            (obj.State, obj.CurrentFrame) = ScriptWorldUpdateRules.RestoreNegativeState(
+                obj.State, obj.CurrentFrame, obj.X, obj.Y, viewportX, viewportY);
     }
 }
 
@@ -1637,8 +1422,7 @@ public sealed class DynamicEventSession
     private readonly BattleEnemyTemplateTable? enemyTemplates;
     private readonly Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver;
     private bool searchPressed;
-    private uint nextDeadline;
-    private bool hasUpdated;
+    private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
     private Guid boundCall;
     private bool triggerWritesBackEntry = true;
@@ -1705,6 +1489,7 @@ public sealed class DynamicEventSession
         exploration = new(rules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
+        world.CollisionObjectsFollowWorld = true;
         ValidateActiveSceneAutos();
     }
 
@@ -1751,6 +1536,7 @@ public sealed class DynamicEventSession
         exploration = new(rules, leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
+        world.CollisionObjectsFollowWorld = true;
         ValidateActiveSceneAutos();
     }
 
@@ -1884,6 +1670,9 @@ public sealed class DynamicEventSession
     /// for host-initiated exploration menu scripts (item on-use, magic on-use/on-success).</summary>
     public TriggerScriptSession CreateScriptSession() => CreateTriggerSession();
 
+    /// <summary>Configures optional host observations after all current script inputs are bound, before execution.</summary>
+    public event Action<TriggerScriptSession>? ScriptSessionCreated;
+
     private TriggerScriptSession CreateTriggerSession()
     {
         TriggerScriptSession trigger = battleContent is not null && random is not null && roleLiveState is not null
@@ -1897,7 +1686,11 @@ public sealed class DynamicEventSession
                 objectTable: objectTable, storeZeroItems: storeZeroItems);
         trigger.MagicTable = magicTable;
         trigger.EnemyTemplates = enemyTemplates;
+        // The battle host advances its private scripts with Basic; this does not alter this
+        // dynamic session's ordinary full-scene/auto update owner.
+        trigger.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         trigger.BattlefieldMagicEffects = battlefieldMagicEffectsResolver?.Invoke(world.Battlefield);
+        ScriptSessionCreated?.Invoke(trigger);
         return trigger;
     }
 
@@ -1922,9 +1715,7 @@ public sealed class DynamicEventSession
     public bool Update(uint ticksMilliseconds)
     {
         // SDL_TICKS_PASSED contract shared with exploration; a late tick advances once, never twice.
-        if (hasUpdated && unchecked((int)(nextDeadline - ticksMilliseconds)) > 0) return false;
-        nextDeadline = unchecked(ticksMilliseconds + 100);
-        hasUpdated = true;
+        if (!updateClock.TakeDue(ticksMilliseconds)) return false;
         if (PendingAutoTransition is not null || PendingAutoLostReload is not null
             || PendingAutoEnding is not null || PendingAutoShopRequest is not null) return false;
         switch (Phase)

@@ -6,10 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { hash, type Check } from './contract.ts';
 import { acquire, atomicJson, inside, json, native, NativeCheckFailure, noLinks, QuiescenceUnknownError, runCheck } from './io.ts';
 
-export const unitProjects = ['tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj', 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'] as const;
-const unitProjectArgs: Record<typeof unitProjects[number], 'core' | 'extract'> = {
+export const unitProjects = [
+  'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj',
+  'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj',
+  'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj',
+] as const;
+const unitProjectArgs: Record<typeof unitProjects[number], 'core' | 'extract' | 'solver'> = {
   'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj': 'core',
   'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj': 'extract',
+  'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj': 'solver',
 };
 // Committable GdUnit [TestCategory] allowlist in tests/Pal.Game.Tests (excludes RealAssets).
 export const gameCategories = ['Smoke', 'Process', 'Dialogue', 'Exploration', 'Map', 'Profiles', 'Battle', 'Menu', 'Shop', 'SaveLoad', 'Prepare'] as const;
@@ -29,7 +34,6 @@ export interface PalRunSummary {
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const engineLock = path.join(os.tmpdir(), 'godot-pal-long-running-engine.lock');
 export function assertEngineIdle(): void {
-  if (process.platform !== 'win32') throw new Error('Engine PID/Name guard is currently supported on Windows only');
   const rows = JSON.parse(native(here, 'pwsh', ['-NoProfile', '-NonInteractive', '-File', path.join(here, 'engine-processes.ps1')])) as { Id: number; ProcessName: string }[];
   if (!Array.isArray(rows) || rows.some(row => !Number.isSafeInteger(row.Id) || typeof row.ProcessName !== 'string')) throw new Error('Engine process ownership is unknown');
   if (rows.length) throw new Error(`Existing Godot processes; confirm ownership before running: ${JSON.stringify(rows)}`);

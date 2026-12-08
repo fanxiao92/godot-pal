@@ -5,15 +5,20 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Pal.Analyzers;
 
-/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305, M10 retro).
-/// Enforces PAL0001 (4 directional layer invariants), PAL0002 (InternalsVisibleTo allowlist),
-/// PAL0003 (no test-only switches/hooks in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
+/// <summary>Compile-time architecture and taste guardrails for godot-pal (#274, #305, M10 retro, context-audit).
+/// Enforces PAL0001 (complement layer invariants + frozen M3/M4 slice isolation), PAL0002 (InternalsVisibleTo allowlist),
+/// PAL0003 (no test-only switches/hooks or PAL_E2E_* env reads in production src/), PAL0004 (no C# using/Dispose on Godot.RefCounted),
 /// PAL0005 (no System.Diagnostics.Process in Pal.Game runtime),
-/// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource), and
-/// PAL0007 (require CacheMode.IgnoreDeep on ResourceLoader.Load in Pal.Game runtime).</summary>
+/// PAL0006 (no non-zero positive / non-empty / true [Export] defaults on Godot.Resource),
+/// PAL0007 (require CacheMode.IgnoreDeep and forbid manual ResourceCache registration in Pal.Game, Editor and Game.Tests),
+/// PAL0008 (no new System.Text.Json offline parsing in Pal.Game runtime),
+/// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
+/// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly), and
+/// PAL0011 (PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -24,6 +29,20 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string RuntimeProcessForbiddenId = "PAL0005";
     public const string GodotResourceExportDefaultId = "PAL0006";
     public const string RuntimeResourceLoaderCacheModeId = "PAL0007";
+    public const string RuntimeOfflineJsonForbiddenId = "PAL0008";
+    public const string PresentationRandomAndQuitId = "PAL0009";
+    public const string SilentCatchAndPlatformAttrId = "PAL0010";
+    public const string CrossProjectSampleStagingId = "PAL0011";
+
+    private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
+        ImmutableHashSet.Create(
+            StringComparer.Ordinal,
+            "DesktopSettingsStorage",
+            "NativeNpcInteractionProfile",
+            "CheckedNpcInteractionProfile",
+            "NativeStoryProfile",
+            "CheckedStoryProfile",
+            "TriggerEventLoader");
 
     private static readonly ImmutableHashSet<string> LegacyResourceExportDefaultAllowlist =
         ImmutableHashSet.Create(
@@ -93,8 +112,40 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
     public static readonly DiagnosticDescriptor RuntimeResourceLoaderCacheModeRule = new(
         id: RuntimeResourceLoaderCacheModeId,
-        title: "Require ResourceLoader.CacheMode.IgnoreDeep in Pal.Game runtime",
-        messageFormat: "违规事实：运行时调用 {0} 未显式传入 ResourceLoader.CacheMode.IgnoreDeep。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 会在后台 GC.RunFinalizers() 时触发 mono_object_disposed_baseref / gchandle.is_released() 致命崩溃（signal 4）。自修复指引：请在 ResourceLoader.Load 调用中显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep。",
+        title: "Keep resource loading and authoring out of ResourceCache in Pal.Game and Game.Tests",
+        messageFormat: "违规事实：资源入口 {0} {1}。架构理由：Godot 4.7.2 .NET 下 C# Resource 子类进入引擎 ResourceCache 存在已知生命周期崩溃风险；Editor 与同进程测试也必须遵循同一隔离约束。自修复指引：{2} 仅刻意验证缓存语义的测试可用附明确理由的局部诊断豁免。",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor RuntimeOfflineJsonForbiddenRule = new(
+        id: RuntimeOfflineJsonForbiddenId,
+        title: "Offline JSON parsing is forbidden in Pal.Game runtime",
+        messageFormat: "违规事实：运行时代码 {0} 引用了离线 JSON 解析命名空间或类型 {1}。架构理由：三段单向管道要求运行时仅消费离线准备好的 Godot 原生 Resource/PackedScene，禁止新增离线 JSON 解析入口。自修复指引：请在 tools/Pal.Extract 与 src/Pal.Game/Editor/Prepare*.cs 阶段完成 JSON 解析并保存为原生 .tres/.res。",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor PresentationRandomAndQuitRule = new(
+        id: PresentationRandomAndQuitId,
+        title: "Presentation RNG isolation and host-owned SceneTree.Quit invariant",
+        messageFormat: "违规事实：{0} 调用了受限 API '{1}'。架构理由：{2} 自修复指引：{3}",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor SilentCatchAndPlatformAttrRule = new(
+        id: SilentCatchAndPlatformAttrId,
+        title: "Do not use untyped empty catch {} or Windows-only FileAttributes combinations",
+        messageFormat: "违规事实：{0}。架构理由：{1} 自修复指引：{2}",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor CrossProjectSampleStagingRule = new(
+        id: CrossProjectSampleStagingId,
+        title: "PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging",
+        messageFormat: "违规事实：测试类型 '{0}' 直接调用 PrepareStoryPackage.Prepare 但未声明跨工程样本暂存。架构理由：tests/Pal.Game.Tests 为独立工程，直接准备默认样本时须挂载 res://Samples/AuthoredBattle，否则在干净 Linux/CI 节点上无法解析样本 URI。自修复指引：使用 using (GameProjectMount.StageSamplesInTestProject()) 包裹调用，或使用独立合成夹具 NativeBattleVisualProfileFixture。",
         category: "Reliability",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
@@ -107,7 +158,11 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             GodotRefCountedDisposeRule,
             RuntimeProcessForbiddenRule,
             GodotResourceExportDefaultRule,
-            RuntimeResourceLoaderCacheModeRule);
+            RuntimeResourceLoaderCacheModeRule,
+            RuntimeOfflineJsonForbiddenRule,
+            PresentationRandomAndQuitRule,
+            SilentCatchAndPlatformAttrRule,
+            CrossProjectSampleStagingRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -121,7 +176,11 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeLocalUsingForRefCounted, SyntaxKind.LocalDeclarationStatement);
         context.RegisterSyntaxNodeAction(AnalyzeDisposeInvocationForRefCounted, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeRuntimeResourceLoaderCacheMode, SyntaxKind.InvocationExpression);
+        context.RegisterSyntaxNodeAction(AnalyzeProductionAndPresentationInvocations, SyntaxKind.InvocationExpression);
+        context.RegisterOperationAction(AnalyzeResourceLoaderMethodReference, OperationKind.MethodReference);
         context.RegisterSyntaxNodeAction(AnalyzeResourceExportPropertyDefault, SyntaxKind.PropertyDeclaration);
+        context.RegisterSyntaxNodeAction(AnalyzeCatchClause, SyntaxKind.CatchClause);
+        context.RegisterSyntaxNodeAction(AnalyzeBitwiseOrFileAttributes, SyntaxKind.BitwiseOrExpression);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
     }
 
@@ -138,8 +197,17 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             string friend = attr.ConstructorArguments.Length > 0
                 ? attr.ConstructorArguments[0].Value as string ?? string.Empty
                 : string.Empty;
-            Location location = attr.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation()
-                ?? Location.None;
+            Location location = Location.None;
+            if (attr.ApplicationSyntaxReference is { } syntaxRef)
+            {
+                string filePath = syntaxRef.SyntaxTree.FilePath ?? string.Empty;
+                string head = syntaxRef.SyntaxTree.GetText(context.CancellationToken).ToString();
+                bool isGenerated = head.Contains("<auto-generated", StringComparison.OrdinalIgnoreCase)
+                    || filePath.Contains(".AssemblyInfo.", StringComparison.OrdinalIgnoreCase)
+                    || filePath.EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase);
+                if (!isGenerated)
+                    location = syntaxRef.GetSyntax(context.CancellationToken).GetLocation();
+            }
 
             if (assemblyName == "Pal.Game")
             {
@@ -149,7 +217,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                     assemblyName,
                     friend,
                     "Pal.Game 使用 InternalsVisibleTo 会导致 Godot 源码生成器 CS0436 冲突并破坏测试边界。",
-                    "请移除 InternalsVisibleTo，改为显式 public 接缝（见 CODING_STANDARDS.md）。"));
+                    "请移除 InternalsVisibleTo，改为显式 public 接缝。"));
             }
             else if (assemblyName == "Pal.Core" && !string.Equals(friend, "Pal.Extract", StringComparison.Ordinal))
             {
@@ -181,6 +249,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         };
 
         if (string.IsNullOrEmpty(targetNs)) return;
+        CheckRuntimeJsonRule(context, usingDirective.GetLocation(), usingDirective, callerNs, targetNs!);
         CheckLayerRule(context, usingDirective.GetLocation(), callerNs, targetNs!);
     }
 
@@ -199,6 +268,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
         SymbolInfo info = context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken);
         CheckRuntimeProcessForbidden(context, context.Node.GetLocation(), callerNs, info.Symbol);
+        CheckFrozenM3SliceReference(context, context.Node.GetLocation(), callerNs, info.Symbol);
 
         string? targetNs = info.Symbol switch
         {
@@ -210,6 +280,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         };
 
         if (string.IsNullOrEmpty(targetNs) || string.Equals(callerNs, targetNs, StringComparison.Ordinal)) return;
+        CheckRuntimeJsonRule(context, context.Node.GetLocation(), context.Node, callerNs, targetNs!);
         CheckLayerRule(context, context.Node.GetLocation(), callerNs, targetNs!);
     }
 
@@ -416,44 +487,64 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeRuntimeResourceLoaderCacheMode(SyntaxNodeAnalysisContext context)
     {
-        if (context.Compilation.AssemblyName != "Pal.Game") return;
+        if (context.Compilation.AssemblyName is not ("Pal.Game" or "Pal.Game.Tests")) return;
 
         var invocation = (InvocationExpressionSyntax)context.Node;
-        string callerNs = GetEnclosingNamespace(invocation);
-        if (IsInNamespace(callerNs, "Pal.Game.Editor")) return;
 
-        IMethodSymbol? method = context.SemanticModel.GetSymbolInfo(invocation, context.CancellationToken).Symbol as IMethodSymbol;
-        if (method is null || method.Name != "Load") return;
-        if (method.ContainingType?.ToDisplayString() != "Godot.ResourceLoader") return;
+        if (context.SemanticModel.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation operation) return;
+        IMethodSymbol method = operation.TargetMethod;
+        string? owner = method.ContainingType?.ToDisplayString();
+        bool resourceLoader = owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest";
+        bool shortcut = owner == "Godot.GD" && method.Name == "Load";
+        bool manualRegistration = IsManualResourceCacheRegistration(context.Compilation, method);
+        if (!resourceLoader && !shortcut && !manualRegistration) return;
 
-        ExpressionSyntax? cacheModeExpr = null;
-        SeparatedSyntaxList<ArgumentSyntax> args = invocation.ArgumentList.Arguments;
-        foreach (ArgumentSyntax arg in args)
-        {
-            if (arg.NameColon is not null && arg.NameColon.Name.Identifier.ValueText == "cacheMode")
-            {
-                cacheModeExpr = arg.Expression;
-                break;
-            }
-        }
-        if (cacheModeExpr is null && args.Count >= 3 && args[2].NameColon is null)
-            cacheModeExpr = args[2].Expression;
+        // Bind by the API parameter symbol, not positional syntax: aliases, generic overloads,
+        // using static and reordered named arguments must all have identical semantics.
+        IArgumentOperation? cacheMode = operation.Arguments.FirstOrDefault(a =>
+            a.Parameter?.Name == "cacheMode" && a.ArgumentKind == ArgumentKind.Explicit);
+        INamedTypeSymbol? enumType = context.Compilation.GetTypeByMetadataName("Godot.ResourceLoader+CacheMode");
+        IFieldSymbol? ignoreDeep = enumType?.GetMembers("IgnoreDeep").OfType<IFieldSymbol>().SingleOrDefault();
+        if (resourceLoader && cacheMode is not null && ignoreDeep is { HasConstantValue: true }
+            && cacheMode.Value.ConstantValue.HasValue
+            && SymbolEqualityComparer.Default.Equals(cacheMode.Value.Type, enumType)
+            && Equals(cacheMode.Value.ConstantValue.Value, ignoreDeep.ConstantValue)) return;
 
-        if (cacheModeExpr is not null)
-        {
-            ISymbol? argSymbol = context.SemanticModel.GetSymbolInfo(cacheModeExpr, context.CancellationToken).Symbol;
-            if (argSymbol is IFieldSymbol field
-                && field.Name == "IgnoreDeep"
-                && field.ContainingType?.ToDisplayString() == "Godot.ResourceLoader.CacheMode")
-            {
-                return;
-            }
-        }
+        context.ReportDiagnostic(CreateResourceCacheDiagnostic(
+            invocation.GetLocation(), invocation.Expression.ToString(), manualRegistration, methodReference: false));
+    }
 
-        context.ReportDiagnostic(Diagnostic.Create(
-            RuntimeResourceLoaderCacheModeRule,
-            invocation.GetLocation(),
-            invocation.Expression.ToString()));
+    private static void AnalyzeResourceLoaderMethodReference(OperationAnalysisContext context)
+    {
+        if (context.Compilation.AssemblyName is not ("Pal.Game" or "Pal.Game.Tests")) return;
+        var reference = (IMethodReferenceOperation)context.Operation;
+        IMethodSymbol method = reference.Method;
+        string? owner = method.ContainingType?.ToDisplayString();
+        bool manualRegistration = IsManualResourceCacheRegistration(context.Compilation, method);
+        if (!(owner == "Godot.ResourceLoader" && method.Name is "Load" or "LoadThreadedRequest")
+            && !(owner == "Godot.GD" && method.Name == "Load") && !manualRegistration) return;
+
+        // A delegate hides the eventual cache argument from this compilation boundary.
+        // Callers can use a lambda with an explicit IgnoreDeep argument instead.
+        context.ReportDiagnostic(CreateResourceCacheDiagnostic(
+            reference.Syntax.GetLocation(), method.ToDisplayString(), manualRegistration, methodReference: true));
+    }
+
+    private static bool IsManualResourceCacheRegistration(Compilation compilation, IMethodSymbol method) =>
+        method.Name == "TakeOverPath" && SymbolEqualityComparer.Default.Equals(
+            method.ContainingType, compilation.GetTypeByMetadataName("Godot.Resource"));
+
+    private static Diagnostic CreateResourceCacheDiagnostic(
+        Location location, string expression, bool manualRegistration, bool methodReference)
+    {
+        string fact = manualRegistration
+            ? "使用了显式注册或覆盖全局 ResourceCache 的 Resource.TakeOverPath"
+            : methodReference ? "作为资源加载方法组逃逸，无法验证缓存参数"
+            : "未显式传入 ResourceLoader.CacheMode.IgnoreDeep 常量";
+        string repair = manualRegistration
+            ? "保留作者化资源路径时使用 Resource.SetPathCache，不将资源注册到全局缓存。"
+            : "使用 ResourceLoader.Load / LoadThreadedRequest 并显式传入 cacheMode: ResourceLoader.CacheMode.IgnoreDeep；方法组改为带该常量的 lambda，GD.Load 不提供此参数。";
+        return Diagnostic.Create(RuntimeResourceLoaderCacheModeRule, location, expression, fact, repair);
     }
 
     private static void AnalyzeResourceExportPropertyDefault(SyntaxNodeAnalysisContext context)
@@ -577,46 +668,220 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         || name.IndexOf("Mock", StringComparison.OrdinalIgnoreCase) >= 0
         || name.IndexOf("Stub", StringComparison.OrdinalIgnoreCase) >= 0;
 
+    private static void CheckRuntimeJsonRule(
+        SyntaxNodeAnalysisContext context,
+        Location location,
+        SyntaxNode node,
+        string callerNs,
+        string targetNs)
+    {
+        if (!string.Equals(context.Compilation.AssemblyName, "Pal.Game", StringComparison.Ordinal)) return;
+        if (IsInNamespace(callerNs, "Pal.Game.Editor")) return;
+        if (!IsInNamespace(targetNs, "System.Text.Json") && !IsInNamespace(targetNs, "Pal.Extract")) return;
+
+        if (node.FirstAncestorOrSelf<ClassDeclarationSyntax>() is { } enclosingClass)
+        {
+            if (RuntimeJsonAllowlist.Contains(enclosingClass.Identifier.ValueText)) return;
+        }
+        else
+        {
+            var classes = node.SyntaxTree.GetRoot(context.CancellationToken).DescendantNodes().OfType<ClassDeclarationSyntax>().ToArray();
+            if (classes.Length > 0 && classes.Any(c => RuntimeJsonAllowlist.Contains(c.Identifier.ValueText))) return;
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            RuntimeOfflineJsonForbiddenRule,
+            location,
+            callerNs,
+            targetNs));
+    }
+
+    private static void CheckFrozenM3SliceReference(
+        SyntaxNodeAnalysisContext context,
+        Location location,
+        string callerNs,
+        ISymbol? symbol)
+    {
+        if (!string.Equals(context.Compilation.AssemblyName, "Pal.Game", StringComparison.Ordinal)) return;
+        if (callerNs == "Pal.Game" || IsInNamespace(callerNs, "Pal.Game.Editor") || IsInNamespace(callerNs, "Pal.Game.Profiles") || IsInNamespace(callerNs, "Pal.Game.Resources"))
+            return;
+
+        INamedTypeSymbol? type = symbol switch
+        {
+            INamedTypeSymbol t => t,
+            IMethodSymbol m => m.ContainingType,
+            IPropertySymbol p => p.ContainingType,
+            IFieldSymbol f => f.ContainingType,
+            _ => null
+        };
+        if (type is null) return;
+
+        string fullName = type.ToDisplayString();
+        if (fullName is "Pal.Game.Resources.PalNpcInteractionProfile" or "Pal.Game.Profiles.NativeNpcInteractionProfile")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                LayerViolationRule,
+                location,
+                callerNs,
+                fullName,
+                "M3 独立对话切片（PalNpcInteractionProfile / NativeNpcInteractionProfile）已冻结，禁止正式视图/运行时子域反向依赖。",
+                "请通过正式世界/剧情契约或 Pal.Core 共享模型通信，不要引用冻结的 M3 切片类型。"));
+        }
+    }
+
+    private static void AnalyzeProductionAndPresentationInvocations(SyntaxNodeAnalysisContext context)
+    {
+        string assemblyName = context.Compilation.AssemblyName ?? string.Empty;
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        if (context.SemanticModel.GetOperation(invocation, context.CancellationToken) is not IInvocationOperation op)
+            return;
+
+        IMethodSymbol method = op.TargetMethod;
+        string? owner = method.ContainingType?.ToDisplayString();
+
+        // 1. PAL0003: Forbid Environment.GetEnvironmentVariable("PAL_E2E_*") in production assemblies
+        if (assemblyName is "Pal.Core" or "Pal.Game"
+            && owner == "System.Environment"
+            && method.Name == "GetEnvironmentVariable"
+            && op.Arguments.Length > 0
+            && op.Arguments[0].Value.ConstantValue is { HasValue: true, Value: string envName }
+            && envName.StartsWith("PAL_E2E_", StringComparison.OrdinalIgnoreCase))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                ProductionTestHookRule,
+                invocation.GetLocation(),
+                envName));
+            return;
+        }
+
+        // 2. PAL0009: Presentation RNG & SceneTree.Quit invariants in Pal.Game
+        if (assemblyName == "Pal.Game")
+        {
+            string callerNs = GetEnclosingNamespace(invocation);
+            if ((IsGameViewNamespace(callerNs, out _) || IsInNamespace(callerNs, "Pal.Game.Rendering"))
+                && method.Name == "NextInclusive"
+                && owner is "Pal.Core.Battle.IBattleRandom" or "Pal.Core.Battle.OriginalBattleRandom")
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    PresentationRandomAndQuitRule,
+                    invocation.GetLocation(),
+                    callerNs,
+                    $"{owner}.{method.Name}",
+                    "表现层/视图层不得直接消费战斗确定性随机流，否则动画或预览步进会污染正式战斗 LCG 状态。",
+                    "战斗随机抽样必须留在 Pal.Core.Battle 内完成；对话预览仅允许调用 IForkableBattleRandom.Fork() 创建隔离分支。"));
+            }
+
+            if (!IsInNamespace(callerNs, "Pal.Game.Editor")
+                && method.Name == "Quit"
+                && owner == "Godot.SceneTree")
+            {
+                var enclosingClass = invocation.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+                if (enclosingClass?.Identifier.ValueText != "GameStartup")
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        PresentationRandomAndQuitRule,
+                        invocation.GetLocation(),
+                        callerNs,
+                        "SceneTree.Quit",
+                        "业务与过场/结局脚本不得直接调用 GetTree().Quit()，否则会强杀同进程自动化测试宿主。",
+                        "请发出完成/退出信号交由顶层宿主或 GameStartup 决定是否退出进程。"));
+                }
+            }
+        }
+
+        // 3. PAL0011: PrepareStoryPackage.Prepare in Pal.Game.Tests requires sample staging
+        if (assemblyName == "Pal.Game.Tests"
+            && method.Name == "Prepare"
+            && owner == "Pal.Game.Editor.PrepareStoryPackage")
+        {
+            var outerType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().LastOrDefault();
+            if (outerType is not null)
+            {
+                bool hasStaging = outerType.DescendantNodes()
+                    .OfType<IdentifierNameSyntax>()
+                    .Any(id => id.Identifier.ValueText is "StageSamplesInTestProject" or "NativeBattleVisualProfileFixture");
+                if (!hasStaging)
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        CrossProjectSampleStagingRule,
+                        invocation.GetLocation(),
+                        outerType.Identifier.ValueText));
+                }
+            }
+        }
+    }
+
+    private static void AnalyzeCatchClause(SyntaxNodeAnalysisContext context)
+    {
+        var catchClause = (CatchClauseSyntax)context.Node;
+        if (catchClause.Declaration is not null || catchClause.Filter is not null) return;
+        if (catchClause.Block.Statements.Count != 0) return;
+
+        string callerNs = GetEnclosingNamespace(catchClause);
+        if (string.Equals(context.Compilation.AssemblyName, "Pal.Game", StringComparison.Ordinal)
+            && IsInNamespace(callerNs, "Pal.Game.Editor"))
+            return;
+
+        context.ReportDiagnostic(Diagnostic.Create(
+            SilentCatchAndPlatformAttrRule,
+            catchClause.CatchKeyword.GetLocation(),
+            "使用了无类型的空 catch { } 静默吞没全部异常",
+            "无类型空 catch 会掩盖测试断言异常、资源损坏与跨平台清理失败。",
+            "请捕获具体异常类型（如 IOException），或在 IDisposable 清理中收集并抛出 AggregateException。"));
+    }
+
+    private static void AnalyzeBitwiseOrFileAttributes(SyntaxNodeAnalysisContext context)
+    {
+        var binary = (BinaryExpressionSyntax)context.Node;
+        ITypeSymbol? exprType = context.SemanticModel.GetTypeInfo(binary, context.CancellationToken).Type;
+        if (exprType?.ToDisplayString() != "System.IO.FileAttributes") return;
+
+        bool hasNormal = false;
+        bool hasReadOnly = false;
+        foreach (IdentifierNameSyntax id in binary.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (context.SemanticModel.GetSymbolInfo(id, context.CancellationToken).Symbol is IFieldSymbol field
+                && field.ContainingType?.ToDisplayString() == "System.IO.FileAttributes")
+            {
+                if (field.Name == "Normal") hasNormal = true;
+                else if (field.Name == "ReadOnly") hasReadOnly = true;
+            }
+        }
+
+        if (hasNormal && hasReadOnly)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                SilentCatchAndPlatformAttrRule,
+                binary.GetLocation(),
+                "组合使用了 FileAttributes.Normal | FileAttributes.ReadOnly",
+                "FileAttributes.Normal 仅在单独出现时有效，Linux/POSIX 文件系统会将其正规化为纯 ReadOnly，导致跨平台精确位断言失败。",
+                "请单独使用 FileAttributes.ReadOnly，并用 HasFlag(FileAttributes.ReadOnly) 断言只读位。"));
+        }
+    }
+
     private static bool IsFormalDomainForbiddenFromLegacy(string ns) =>
         ns == "Pal.Core"
-        || IsInNamespace(ns, "Pal.Core.Shared")
-        || IsInNamespace(ns, "Pal.Core.State")
-        || IsInNamespace(ns, "Pal.Core.Exploration")
-        || IsInNamespace(ns, "Pal.Core.Dialogue")
-        || IsInNamespace(ns, "Pal.Core.Battle")
-        || IsInNamespace(ns, "Pal.Core.Events")
-        || IsInNamespace(ns, "Pal.Core.Menu")
-        || IsInNamespace(ns, "Pal.Core.Save")
-        || IsInNamespace(ns, "Pal.Game.Resources")
-        || IsInNamespace(ns, "Pal.Game.Map")
-        || IsInNamespace(ns, "Pal.Game.Dialogue")
-        || IsInNamespace(ns, "Pal.Game.Battle")
-        || IsInNamespace(ns, "Pal.Game.UI");
+        || (IsInNamespace(ns, "Pal.Core") && !IsInNamespace(ns, "Pal.Core.Legacy"))
+        || (IsInNamespace(ns, "Pal.Game")
+            && ns != "Pal.Game"
+            && !IsInNamespace(ns, "Pal.Game.Editor")
+            && !IsInNamespace(ns, "Pal.Game.Profiles"));
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
-        (!allowState && IsInNamespace(ns, "Pal.Core.State"))
-        || IsInNamespace(ns, "Pal.Core.Exploration")
-        || IsInNamespace(ns, "Pal.Core.Dialogue")
-        || IsInNamespace(ns, "Pal.Core.Battle")
-        || IsInNamespace(ns, "Pal.Core.Events")
-        || IsInNamespace(ns, "Pal.Core.Menu")
-        || IsInNamespace(ns, "Pal.Core.Save")
-        || IsInNamespace(ns, "Pal.Core.Legacy");
+        (ns == "Pal.Core" || IsInNamespace(ns, "Pal.Core"))
+        && !IsInNamespace(ns, "Pal.Core.Shared")
+        && !(allowState && IsInNamespace(ns, "Pal.Core.State"));
 
     private static bool IsUpperGameNamespace(string ns) =>
-        ns == "Pal.Game"
-        || IsInNamespace(ns, "Pal.Game.Map")
-        || IsInNamespace(ns, "Pal.Game.Profiles")
-        || IsInNamespace(ns, "Pal.Game.Dialogue")
-        || IsInNamespace(ns, "Pal.Game.Battle")
-        || IsInNamespace(ns, "Pal.Game.UI")
-        || IsInNamespace(ns, "Pal.Game.Editor");
+        IsInNamespace(ns, "Pal.Game") && !IsInNamespace(ns, "Pal.Game.Resources");
 
     private static bool IsGameViewNamespace(string ns, out string viewRoot)
     {
         if (IsInNamespace(ns, "Pal.Game.Dialogue")) { viewRoot = "Pal.Game.Dialogue"; return true; }
         if (IsInNamespace(ns, "Pal.Game.Battle")) { viewRoot = "Pal.Game.Battle"; return true; }
         if (IsInNamespace(ns, "Pal.Game.UI")) { viewRoot = "Pal.Game.UI"; return true; }
+        if (IsInNamespace(ns, "Pal.Game.Cutscene")) { viewRoot = "Pal.Game.Cutscene"; return true; }
+        if (IsInNamespace(ns, "Pal.Game.Audio")) { viewRoot = "Pal.Game.Audio"; return true; }
         viewRoot = string.Empty;
         return false;
     }

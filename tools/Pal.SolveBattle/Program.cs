@@ -1,0 +1,147 @@
+using Pal.BattleSolver;
+using Pal.Core.Battle;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+return SolverCommand.Run(args);
+
+internal static class SolverCommand
+{
+    private const string Usage = "Use --input <battle-setup.json> [--data <data-hash.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>], or --batch <manifest.json> --out <report-directory>.";
+    private static readonly string[] Allowed = ["input", "data", "equipment-plan", "batch", "goal", "beam-width", "node-limit", "time-limit-ms", "round-limit", "candidate-limit", "out"];
+    private static readonly JsonSerializerOptions InputOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        RespectRequiredConstructorParameters = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    internal static int Run(string[] arguments)
+    {
+        Dictionary<string, string> options = new(StringComparer.Ordinal);
+        SolveReport report;
+        try
+        {
+            for (int i = 0; i < arguments.Length; i += 2)
+            {
+                string key = arguments[i].StartsWith("--", StringComparison.Ordinal) ? arguments[i][2..] : "";
+                if (!Allowed.Contains(key) || i + 1 >= arguments.Length || string.IsNullOrWhiteSpace(arguments[i + 1]) ||
+                    arguments[i + 1].StartsWith("--", StringComparison.Ordinal) || !options.TryAdd(key, arguments[i + 1]))
+                    throw new ArgumentException();
+            }
+            if (options.ContainsKey("input") == options.ContainsKey("batch")) throw new ArgumentException();
+            if (options.ContainsKey("batch")) return RunBatch(options);
+            BattleGoal? goal = options.TryGetValue("goal", out string? value) ? value switch
+            {
+                "win" => BattleGoal.Win, "lose" => BattleGoal.Lose,
+                "win-or-escape" => BattleGoal.WinOrEscape, "continue-game" => BattleGoal.ContinueGame,
+                _ => throw new ArgumentException()
+            } : null;
+            long Number(string key, long fallback, long minimum, long maximum) => !options.TryGetValue(key, out string? text) ? fallback :
+                long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long number) && number >= minimum && number <= maximum
+                    ? number : throw new ArgumentException();
+            var budget = new SearchBudget((int)Number("beam-width", 16, 1, int.MaxValue),
+                (int)Number("node-limit", 1000, 1, int.MaxValue), Number("time-limit-ms", 5000, 0, long.MaxValue),
+                (int)Number("round-limit", 30, 0, int.MaxValue), options.ContainsKey("candidate-limit") ?
+                    (int)Number("candidate-limit", 1, 1, int.MaxValue) : null);
+            var plan = options.TryGetValue("equipment-plan", out var planFile) ?
+                JsonSerializer.Deserialize<BattleEquipmentReplacement[]>(File.ReadAllText(Path.GetFullPath(planFile)), InputOptions)
+                    ?? throw new InvalidDataException() : null;
+            report = new BattleSolver().Solve(ReadRequest(Path.GetFullPath(options["input"]), options.GetValueOrDefault("data"), goal, budget, plan), new HostClock());
+            if (report.Conclusion == "invalid_input") Console.Error.WriteLine("Input or fixed data is invalid. " + Usage);
+        }
+        catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
+            NotSupportedException or System.Text.Json.JsonException or InvalidOperationException or OverflowException)
+        {
+            report = BattleSolver.InvalidInput();
+            Console.Error.WriteLine("Check input, fixed data and option values. " + Usage);
+        }
+        string json = SolveReportJson.Serialize(report);
+        if (!options.ContainsKey("batch") && options.TryGetValue("out", out string? output))
+        {
+            try
+            {
+                string full = Path.GetFullPath(output);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                File.WriteAllText(full, json + Environment.NewLine);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                report = BattleSolver.InvalidInput();
+                json = SolveReportJson.Serialize(report);
+                Console.Error.WriteLine("Report could not be written. Choose a writable --out <report.json>.");
+            }
+        }
+        Console.WriteLine(json);
+        return report.Conclusion == "invalid_input" ? 1 : 0;
+    }
+
+    private static SolveRequest ReadRequest(string input, string? dataFile, BattleGoal? goal,
+        SearchBudget? budget, IReadOnlyList<BattleEquipmentReplacement>? plan)
+    {
+        var setup = BattleSetupJson.Deserialize(File.ReadAllText(input));
+        if (dataFile is null)
+        {
+            string version = setup.DataVersion;
+            if (!version.StartsWith("sha256:", StringComparison.Ordinal) || version.Length != 71 || !version[7..].All(Uri.IsHexDigit))
+                throw new InvalidDataException();
+            dataFile = Path.Combine(Path.GetDirectoryName(input)!, "data-" + version[7..] + ".json");
+        }
+        var data = BattleDataRepository.ImportJson(File.ReadAllText(Path.GetFullPath(dataFile)));
+        return new(setup, data, goal, budget, plan);
+    }
+
+    private static int RunBatch(Dictionary<string, string> options)
+    {
+        if (!options.TryGetValue("out", out var output) || options.Keys.Any(key => key is not ("batch" or "out")))
+            throw new ArgumentException();
+        string manifestPath = Path.GetFullPath(options["batch"]);
+        var manifest = JsonSerializer.Deserialize<BatchManifest>(File.ReadAllText(manifestPath), InputOptions);
+        if (manifest is not { FormatVersion: 1, Items.Count: > 0 }) throw new InvalidDataException();
+        string root = Path.GetDirectoryName(manifestPath)!;
+        string directory = Path.GetFullPath(output);
+        string SummaryPath() => Path.Combine(directory, "summary.json");
+        string ItemPath(int index) => Path.Combine(directory, $"battle-{index:D4}.json");
+        // Fixed numeric filenames avoid exposing input names and never overwrite an earlier batch.
+        if (File.Exists(SummaryPath()) || Enumerable.Range(1, manifest.Items.Count).Any(index => File.Exists(ItemPath(index))))
+            throw new InvalidDataException();
+        var requests = new List<SolveRequest?>();
+        foreach (var element in manifest.Items)
+        {
+            try
+            {
+                var item = element.Deserialize<BatchManifestItem>(InputOptions);
+                if (item is null || string.IsNullOrWhiteSpace(item.Input)) throw new InvalidDataException();
+                requests.Add(ReadRequest(Path.GetFullPath(item.Input, root), item.Data is null ? null : Path.GetFullPath(item.Data, root),
+                    item.Goal, item.Budget, item.EquipmentPlan));
+            }
+            catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
+                NotSupportedException or JsonException or InvalidOperationException or OverflowException)
+            {
+                requests.Add(null);
+                Console.Error.WriteLine($"Batch item {requests.Count} input or fixed data is invalid.");
+            }
+        }
+        var report = new BattleSolver().SolveBatch(requests, () => new HostClock());
+        Directory.CreateDirectory(directory);
+        foreach (var item in report.Items)
+            File.WriteAllText(ItemPath(item.Index), SolveReportJson.Serialize(item.Report) + Environment.NewLine);
+        string json = SolveReportJson.Serialize(report);
+        File.WriteAllText(SummaryPath(), json + Environment.NewLine);
+        Console.WriteLine(json);
+        return report.Summary.InvalidInput == 0 ? 0 : 1;
+    }
+
+    private sealed record BatchManifest(int FormatVersion, IReadOnlyList<JsonElement>? Items);
+    private sealed record BatchManifestItem(string Input, string? Data = null, BattleGoal? Goal = null,
+        SearchBudget? Budget = null, IReadOnlyList<BattleEquipmentReplacement>? EquipmentPlan = null);
+
+    private sealed class HostClock : ISolverClock
+    {
+        private readonly Stopwatch stopwatch = Stopwatch.StartNew();
+        public long ElapsedMilliseconds => stopwatch.ElapsedMilliseconds;
+    }
+}

@@ -374,6 +374,7 @@ public class MainProcessTests
         var info = new ProcessStartInfo(OS.GetExecutablePath())
         { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
+        info.Environment.Remove(Pal.Core.ExternalAssetPackPolicy.EnvDirVariable);
         if (environment is not null)
             foreach (var pair in environment)
                 if (pair.Value is null) info.Environment.Remove(pair.Key);

@@ -25,7 +25,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
         bool seedDyingGlyph = false, bool liveZeroDying = false, bool futureDyingWrite = false,
         bool secondOrderDyingWrite = false, bool randomDyingBranch = false, bool titleDyingGlyph = false,
         int currentHookPortrait = 0, bool currentHookPortraitOnly = false, bool forceCurrentFriendDeath = false,
-        bool zeroDisplay = false)
+        bool zeroDisplay = false, int? initialFirstName = null)
     {
         if (titleDyingGlyph && (!futureDyingWrite || randomDyingBranch || secondOrderDyingWrite))
             throw new ArgumentException("The title variant requires only the future-write graph.", nameof(titleDyingGlyph));
@@ -44,6 +44,8 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
             throw new ArgumentException("The seed-glyph variant requires the controlled Dying graph; live zero requires that seed variant.");
         if (futureDyingWrite && (!forceCurrentDying || seedDyingGlyph || liveZeroDying))
             throw new ArgumentException("The future-write variant requires the clean controlled Dying graph without the seed or live-zero variants.");
+        if (initialFirstName is int declaredName && (declaredName is < 0 or > ushort.MaxValue || !currentHookPositive || lost))
+            throw new ArgumentException("Initial Name input requires a WORD and the clean current-hook graph.", nameof(initialFirstName));
         bool currentHookGraph = hiddenCurrentGlyph || currentHookPositive;
         if (currentHookPortrait is < 0 or > ushort.MaxValue || currentHookPortrait != 0 && !currentHookGraph)
             throw new ArgumentException("A current-hook portrait requires a WORD ID and the current-hook graph.", nameof(currentHookPortrait));
@@ -88,6 +90,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
             {
                 string path = Path.Combine(root, $"Leaves/Dialogue/Language.{languageId}.tres");
                 var language = (PalDialogueLanguage)ResourceLoader.Load(path, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
+                if (initialFirstName is int nameWord) language.Words[nameWord] = "A";
                 foreach (var message in language.Messages)
                     foreach (var entry in message.Entries)
                         if (entry.Kind == PalDialogueMessageEntry.EntryKind.Text)
@@ -147,7 +150,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
             //    continuation with dynamic verbs, Lost reload boundary, dynamic autos).
             string eventsUri = WriteEvents(lost, currentHookGraph, seedDyingGlyph, liveZeroDying, futureDyingWrite, secondOrderDyingWrite, randomDyingBranch, currentHookPortrait, currentHookPortraitOnly, zeroDisplay);
             // 2. Synthetic battle data (fast enemies) through the production numeric prepare.
-            string numbers = WriteNumbers(lost, currentHookGraph, forceCurrentDying, forceCurrentFriendDeath);
+            string numbers = WriteNumbers(lost, currentHookGraph, forceCurrentDying, forceCurrentFriendDeath, initialFirstName);
             // 3. Synthetic visual binding team18's two enemy slots over the authored leaves.
             string visualUri = WriteVisual(staticFixture);
             // 4. Synthetic global event-object table (one record the events address).
@@ -350,7 +353,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
         put(start + 9, "end", 0, 0, 0, 0, ("mode", "keep"));
     }
 
-    private string WriteNumbers(bool lost, bool hiddenCurrentGlyph, bool forceCurrentDying, bool forceCurrentFriendDeath)
+    private string WriteNumbers(bool lost, bool hiddenCurrentGlyph, bool forceCurrentDying, bool forceCurrentFriendDeath, int? initialFirstName)
     {
         string repository = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "../.."));
         string source = Path.Combine(repository, "samples/authored-battle/Win/Numbers");
@@ -378,6 +381,12 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
         roleOne["dyingScript"] = 0xA96E; roleOne["friendDeathScript"] = 0;
         roleOne["equipment"] = new JsonArray(0, 0, 0, 0, 0, 0); roleOne["coveredByRoleId"] = 0;
         players.Add(roleOne);
+        if (initialFirstName is int nameWord)
+        {
+            // The strict author format declares names on players, never on role rows.
+            players[0]!["nameObjectId"] = nameWord;
+            players[1]!["nameObjectId"] = nameWord == 0 ? 37 : 0;
+        }
         var roles = data["roles"]!.AsArray();
         var roleSnapshot = (JsonNode)roles[0]!.DeepClone();
         roleSnapshot["roleId"] = 1; roleSnapshot["hp"] = lost ? 1 : 100; roleSnapshot["maxHp"] = lost ? 1 : 100;

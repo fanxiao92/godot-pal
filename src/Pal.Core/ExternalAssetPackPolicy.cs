@@ -10,6 +10,7 @@ public enum ExternalAssetPackSource
     CliArgument,
     EnvironmentVariable,
     ExecutableDirectory,
+    WorktreeLocalDirectory,
 }
 
 public sealed record ExternalAssetPackCliResult(string? AssetsPackDir, string[] RemainingArguments);
@@ -47,6 +48,7 @@ public static class ExternalAssetPackPolicy
     public const string AudioPackKind = "audio";
     public const string PatchPackKind = "patch";
     public const string ManifestDirectoryUri = "res://Assets/T3Real/Packs";
+    public const string WorktreeLocalRelativeDir = ".artifacts/asset-packs";
     public const string PrepareCommandHint = "./pal.ps1 assets pack";
 
     /// <summary>Extracts optional <c>--assets-pck-dir &lt;dir&gt;</c> from user CLI arguments
@@ -81,9 +83,15 @@ public static class ExternalAssetPackPolicy
 
     /// <summary>External .pck mounting is enabled by default only in exported template builds
     /// (<c>OS.HasFeature("template")</c>); editor and GdUnit runs keep reading workspace
-    /// <c>res://Assets/T3Real</c> unless explicitly opted in via <c>--assets-pck-dir</c>.</summary>
-    public static bool ShouldMountExternalPacks(bool isTemplateBuild, string? cliAssetsPackDir) =>
-        isTemplateBuild || !string.IsNullOrWhiteSpace(cliAssetsPackDir);
+    /// <c>res://Assets/T3Real</c> unless explicitly opted in via <c>--assets-pck-dir</c>
+    /// or <c>PAL_ASSETS_PACK_DIR</c> (including whitespace-only env values, which fail closed).</summary>
+    public static bool ShouldMountExternalPacks(
+        bool isTemplateBuild,
+        string? cliAssetsPackDir,
+        string? envAssetsPackDir = null) =>
+        isTemplateBuild
+        || !string.IsNullOrWhiteSpace(cliAssetsPackDir)
+        || !string.IsNullOrEmpty(envAssetsPackDir);
 
     /// <summary>Failure alert dialog is shown only in exported desktop builds when not running headless.</summary>
     public static bool ShouldShowFailureAlert(bool isTemplateBuild, bool isHeadless) =>
@@ -104,13 +112,54 @@ public static class ExternalAssetPackPolicy
             return new ExternalAssetPackLocation(ExternalAssetPackSource.CliArgument, trimmed);
         }
 
-        if (!string.IsNullOrWhiteSpace(envAssetsPackDir))
-            return new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, envAssetsPackDir.Trim());
+        if (!string.IsNullOrEmpty(envAssetsPackDir))
+        {
+            string trimmed = envAssetsPackDir.Trim();
+            if (trimmed.Length == 0)
+                throw new InvalidDataException($"External asset packs: {EnvDirVariable} cannot be empty. {FormatRemediationHint(trimmed)}");
+            return new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, trimmed);
+        }
 
         if (string.IsNullOrWhiteSpace(executableDir))
             throw new InvalidDataException($"External asset packs: cannot determine executable directory. {FormatRemediationHint(null)}");
 
         return new ExternalAssetPackLocation(ExternalAssetPackSource.ExecutableDirectory, executableDir.Trim());
+    }
+
+    /// <summary>Resolves an external .pck directory for test/E2E runners in strict priority order:
+    /// 1) explicit override (fail-closed), 2) <c>PAL_ASSETS_PACK_DIR</c> env var (fail-closed),
+    /// 3) worktree-local <c>.artifacts/asset-packs</c> ONLY when both required base packs exist.
+    /// Returns <c>null</c> when none apply so callers preserve loose shared-cache backward compatibility.</summary>
+    public static ExternalAssetPackLocation? ResolveTestRunnerLocation(
+        string? explicitAssetsPackDir,
+        string? envAssetsPackDir,
+        string? worktreeLocalPackDir,
+        bool worktreeLocalHasCompleteBasePacks)
+    {
+        if (explicitAssetsPackDir is not null)
+        {
+            string trimmed = explicitAssetsPackDir.Trim();
+            if (trimmed.Length == 0)
+                throw new InvalidDataException($"External asset packs: {CliDirFlag} cannot be empty. {FormatRemediationHint(trimmed)}");
+            return new ExternalAssetPackLocation(ExternalAssetPackSource.CliArgument, trimmed);
+        }
+
+        if (envAssetsPackDir is not null && envAssetsPackDir.Length > 0)
+        {
+            string trimmed = envAssetsPackDir.Trim();
+            if (trimmed.Length == 0)
+                throw new InvalidDataException($"External asset packs: {EnvDirVariable} cannot be empty. {FormatRemediationHint(trimmed)}");
+            return new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, trimmed);
+        }
+
+        if (!string.IsNullOrWhiteSpace(worktreeLocalPackDir) && worktreeLocalHasCompleteBasePacks)
+        {
+            return new ExternalAssetPackLocation(
+                ExternalAssetPackSource.WorktreeLocalDirectory,
+                worktreeLocalPackDir.Trim());
+        }
+
+        return null;
     }
 
     /// <summary>Returns the canonical Godot <c>res://</c> manifest URI for a given pack filename.</summary>
@@ -148,9 +197,10 @@ public static class ExternalAssetPackPolicy
         ArgumentNullException.ThrowIfNull(topLevelFileNames);
 
         string sourceLabel = DescribeSource(location.Source);
-        string noFallbackNote = location.Source == ExternalAssetPackSource.ExecutableDirectory
+        string noFallbackNote = location.Source is ExternalAssetPackSource.ExecutableDirectory
+            or ExternalAssetPackSource.WorktreeLocalDirectory
             ? string.Empty
-            : " Explicit override is fail-closed and will not fall back to the executable directory.";
+            : " Explicit override is fail-closed and will not fall back.";
 
         if (!locationExists)
         {
@@ -261,6 +311,7 @@ public static class ExternalAssetPackPolicy
         ExternalAssetPackSource.CliArgument => $"CLI {CliDirFlag}",
         ExternalAssetPackSource.EnvironmentVariable => $"environment variable {EnvDirVariable}",
         ExternalAssetPackSource.ExecutableDirectory => "executable directory",
+        ExternalAssetPackSource.WorktreeLocalDirectory => $"worktree-local directory ({WorktreeLocalRelativeDir})",
         _ => source.ToString(),
     };
 

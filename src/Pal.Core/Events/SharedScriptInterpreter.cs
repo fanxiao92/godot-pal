@@ -23,6 +23,8 @@ internal readonly struct SharedExecutionContext
     public required bool IsTrigger { get; init; }
     public required int Caller { get; init; }
     public required DynamicEventWorld? World { get; init; }
+    public BattleScriptState? BattleScriptState { get; init; }
+    public bool PlayingRng { get; init; }
     public required CashLiveState? CashLiveState { get; init; }
     public required InventoryLiveState? InventoryLiveState { get; init; }
     public required IBattleRandom? Random { get; init; }
@@ -82,7 +84,7 @@ internal static class SharedScriptInterpreter
         new(0x001A, "setPlayerStat", OpcodeSupportLevel.Full, "Role/Equip"),
         new(0x001B, "changeHp", OpcodeSupportLevel.Full, "Role/World"),
         new(0x001C, "changeMp", OpcodeSupportLevel.Full, "Role/World"),
-        new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "World"),
+        new(0x001D, "changeHpMp", OpcodeSupportLevel.Full, "Role/World"),
         new(0x001E, "changeCash", OpcodeSupportLevel.Full, "Cash"),
         new(0x001F, "addItem", OpcodeSupportLevel.Full, "Inv"),
         new(0x0020, "removeItem", OpcodeSupportLevel.Full, "Inv/Equip/Role/Poison"),
@@ -507,6 +509,8 @@ internal static class SharedScriptInterpreter
         in SharedExecutionContext ctx,
         out SharedExecutionOutcome outcome)
     {
+        if (ctx.BattleScriptState is { } battleValues && battleValues.TryExecute(command, in ctx, out outcome))
+            return true;
         var world = ctx.World;
         int caller = ctx.Caller;
         var roles = ctx.RoleLiveState ?? world?.RoleLiveState;
@@ -684,7 +688,7 @@ internal static class SharedScriptInterpreter
                         if (!ctx.PartyPoisons.IsPoisonedByKind(roleId, poisonId))
                         {
                             int playerScript = ctx.ObjectTable is not null
-                                ? ctx.ObjectTable.GetScriptSlot(poisonId, 0, world?.ObjectScripts) : 0;
+                                ? ctx.ObjectTable.GetScriptSlot(poisonId, 0, world?.ObjectScripts ?? ctx.BattleScriptState?.ObjectScripts) : 0;
                             int returnedEntry = playerScript != 0 && ctx.RunPoisonPlayerScript is not null
                                 ? ctx.RunPoisonPlayerScript(playerScript, roleId) : playerScript;
                             ctx.PartyPoisons.TryAddPoison(roleId, poisonId, returnedEntry, poisonLevel);
@@ -772,15 +776,18 @@ internal static class SharedScriptInterpreter
                 outcome = new(equippedCount < required ? command.TargetAddress!.Value : Next(command));
                 return true;
             }
-            case "transformCollectedEnemies" when world is not null && ctx.InventoryLiveState is not null && ctx.Random is not null && ctx.StoreZeroItems is { Count: > 0 }:
+            case "transformCollectedEnemies" when (world is not null || ctx.BattleScriptState is not null)
+                && ctx.InventoryLiveState is not null && ctx.Random is not null && ctx.StoreZeroItems is { Count: > 0 }:
             {
                 // script.c 0x0034 (PAL_CLASSIC): if wCollectValue > 0, i = min(9, RandomLong(1, wCollectValue)),
                 // wCollectValue -= i, grant lprgStore[0].rgwItems[i - 1]; else jump to operand[0].
-                if (world.CollectValue > 0)
+                int collected = world?.CollectValue ?? ctx.BattleScriptState!.CollectValue;
+                if (collected > 0)
                 {
-                    int draw = ctx.Random.NextInclusive(1, world.CollectValue);
+                    int draw = ctx.Random.NextInclusive(1, collected);
                     if (draw > 9) draw = 9;
-                    world.CollectValue -= draw;
+                    if (world is not null) world.CollectValue -= draw;
+                    else ctx.BattleScriptState!.CollectValue -= draw;
                     int idx = draw - 1;
                     int itemId = idx < ctx.StoreZeroItems.Count ? ctx.StoreZeroItems[idx] : ctx.StoreZeroItems[^1];
                     ctx.InventoryLiveState.AddItem(itemId, 1);
@@ -1036,9 +1043,14 @@ internal static class SharedScriptInterpreter
                 world.SetStateRange(command.EventObjectId, command.ToEventObjectId, command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
-            case "changeHpMp" when world is not null:
+            case "changeHpMp" when world is not null || roles is not null:
             {
-                bool changed = world.ChangeHpMp(command.Scope, caller, command.Amount, command.Position);
+                bool changed = false;
+                if (world is not null)
+                    changed = world.ChangeHpMp(command.Scope, caller, command.Amount, command.Position);
+                else
+                    foreach (int roleId in ResolvePartyTargets(command.Scope, caller, null, ctx.PartyPoisons, roles))
+                        changed |= roles!.IncreaseHpMp(roleId, command.Amount, command.Amount);
                 if (command.Scope == 0 && !changed) ctx.MarkFailed();
                 outcome = new(Next(command));
                 return true;
@@ -1316,6 +1328,7 @@ internal static class SharedScriptInterpreter
                 return true;
             case "enableAutoBattle":
                 if (world is not null) world.AutoBattle = true;
+                if (ctx.BattleScriptState is not null) ctx.BattleScriptState.AutoBattle = true;
                 ctx.Battle?.EnableAutoBattle();
                 outcome = new(Next(command));
                 return true;
@@ -1347,15 +1360,21 @@ internal static class SharedScriptInterpreter
                     ? command.TargetAddress!.Value : Next(command));
                 return true;
             case "collectEnemyForItems":
-                outcome = new(ctx.Battle is not null && ctx.Battle.TryCollectEnemy(caller, world)
-                    ? Next(command) : command.TargetAddress!.Value);
+            {
+                int before = ctx.Battle?.CollectValueDelta ?? 0;
+                bool collected = ctx.Battle is not null && ctx.Battle.TryCollectEnemy(caller, world);
+                if (collected && ctx.BattleScriptState is not null)
+                    ctx.BattleScriptState.CollectValue += ctx.Battle!.CollectValueDelta - before;
+                outcome = new(collected ? Next(command) : command.TargetAddress!.Value);
                 return true;
+            }
             case "stealFromEnemy":
                 ctx.Battle?.StealFromEnemy(caller, command.Amount, ctx.CashLiveState, ctx.InventoryLiveState);
                 outcome = new(Next(command));
                 return true;
             case "applyPoisonToEnemy":
-                ctx.Battle?.ApplyPoisonToEnemy(command.Scope, caller, command.ObjectId, ctx.ObjectTable, world, ctx.RunPoisonEnemyScript);
+                ctx.Battle?.ApplyPoisonToEnemy(command.Scope, caller, command.ObjectId, ctx.ObjectTable, world,
+                    ctx.RunPoisonEnemyScript, ctx.BattleScriptState?.ObjectScripts);
                 outcome = new(Next(command));
                 return true;
             case "curePoisonByObjectIdForEnemy":

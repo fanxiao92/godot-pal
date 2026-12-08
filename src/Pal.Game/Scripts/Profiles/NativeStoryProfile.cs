@@ -245,7 +245,7 @@ public static class NativeStoryProfile
                 // Detect byte changes during validation, not future edits/import-cache or GPU changes.
                 foreach (string path in hashes.Keys) CheckFile(path, hashes);
                 return new(native.StaticResources, native.StaticProfile, native.BundleSha256, native.SourceIdentity,
-                    entry, events, packages[language], content, requirements[language], exploration, font, prompts, portraits, palette, hashes, packedScene, selectedWords!, itemUseEntries, magicEntries, itemBitmaps);
+                    entry, events, packages[language], content, requirements[language], exploration, font, prompts, portraits, palette, scene.Palette, hashes, packedScene, selectedWords!, itemUseEntries, magicEntries, itemBitmaps, checkedBattle.Objects);
             }
             finally { node?.Free(); }
         }
@@ -317,31 +317,43 @@ public sealed class CheckedStoryProfile
     public TriggerEventCollection Events { get; }
     public DialogueLanguagePackage Language { get; }
     public TriggerBattleContent BattleContent { get; }
+    public RuntimeObjectUnionTable? BattleObjects { get; }
     public TriggerEntryRequirements Requirements { get; }
     public CheckedExplorationProfile Exploration { get; }
     public PalDialogueFont Font { get; }
     public IReadOnlyList<PalDialogueIndexedImage> Prompts { get; }
     public IReadOnlyDictionary<int, PalDialogueIndexedImage> Portraits { get; }
     public IReadOnlyList<Color> Palette { get; }
+    public int PaletteId { get; }
+    public string PaletteLighting { get; }
+    public bool? PaletteNight => PaletteLighting switch { "day" => false, "night" => true, _ => null };
+    public IReadOnlyList<PaletteRgb> ScreenPalette { get; }
     public IReadOnlyDictionary<string, string> ResourceSha256 { get; }
 
     internal CheckedStoryProfile(string staticResources, string staticProfile, string bundleSha256, string sourceIdentity,
         TriggerEventEntry entry, TriggerEventCollection events, DialogueLanguagePackage language, TriggerBattleContent battleContent,
         TriggerEntryRequirements requirements, CheckedExplorationProfile exploration, PalDialogueFont font,
-        PalDialogueIndexedImage[] prompts, Dictionary<int, PalDialogueIndexedImage> portraits, Color[] palette, Dictionary<string, string> hashes, PackedScene scene, IReadOnlyDictionary<int, string> selectedWords,
+        PalDialogueIndexedImage[] prompts, Dictionary<int, PalDialogueIndexedImage> portraits, Color[] palette, PalPalette paletteResource,
+        Dictionary<string, string> hashes, PackedScene scene, IReadOnlyDictionary<int, string> selectedWords,
         Dictionary<int, TriggerEventEntry>? itemUseEntries = null,
         Dictionary<int, StoryMagicEntries>? magicEntries = null,
-        Dictionary<int, PalSprite>? itemBitmaps = null)
+        Dictionary<int, PalSprite>? itemBitmaps = null, RuntimeObjectUnionTable? battleObjects = null)
     {
         Scene = scene; SelectedWords = selectedWords;
         StaticResources = staticResources; StaticProfile = staticProfile; BundleSha256 = bundleSha256; SourceIdentity = sourceIdentity;
         Entry = entry; Events = events; Language = language; BattleContent = battleContent; Requirements = requirements;
+        BattleObjects = battleObjects;
         ItemUseEntries = new ReadOnlyDictionary<int, TriggerEventEntry>(itemUseEntries ?? new Dictionary<int, TriggerEventEntry>());
         MagicUseEntries = new ReadOnlyDictionary<int, StoryMagicEntries>(magicEntries ?? new Dictionary<int, StoryMagicEntries>());
         ItemBitmaps = new ReadOnlyDictionary<int, PalSprite>(itemBitmaps ?? new Dictionary<int, PalSprite>());
         Exploration = exploration; Font = font; Prompts = Array.AsReadOnly(prompts.ToArray());
         Portraits = new ReadOnlyDictionary<int, PalDialogueIndexedImage>(new Dictionary<int, PalDialogueIndexedImage>(portraits));
         Palette = Array.AsReadOnly(palette.ToArray());
+        PaletteId = paletteResource.PaletteId;
+        PaletteLighting = (string.IsNullOrWhiteSpace(paletteResource.SelectedLighting)
+            ? paletteResource.Lighting : paletteResource.SelectedLighting).ToLowerInvariant();
+        ScreenPalette = Array.AsReadOnly(Enumerable.Range(0, 256).Select(i => new PaletteRgb(
+            paletteResource.Rgb[i * 3], paletteResource.Rgb[i * 3 + 1], paletteResource.Rgb[i * 3 + 2])).ToArray());
         ResourceSha256 = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(hashes, StringComparer.Ordinal));
     }
 }
