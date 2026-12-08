@@ -7,3 +7,6 @@ M:Godot.GD.Randf;禁止使用 Godot.GD.Randf() 非确定性随机源；请使用
 M:Godot.GD.RandRange(System.Int32,System.Int32);禁止使用 Godot.GD.RandRange 非确定性随机源；请使用 OriginalBattleRandom 或 Fork()。
 M:Godot.GD.RandRange(System.Double,System.Double);禁止使用 Godot.GD.RandRange 非确定性随机源；请使用 OriginalBattleRandom 或 Fork()。
 M:Godot.ViewportTexture.GetImage;禁止在 Pal.Game 直接对 SubViewport 纹理调用 GetImage()（--headless dummy 渲染器会触发原生崩溃）；请使用 BackupIndexViewport UpdateMode.Once 纯 GPU 备份。
+P:Godot.ThemeDB.FallbackFont;禁止在 Pal.Game 使用 ThemeDB.FallbackFont 系统默认回退字体（#420 / ADR-0015）；所有文本须经 PalDialogueFont 点阵字库严格查表并 fail-closed。
+M:Godot.Control.GetThemeDefaultFont;禁止在 Pal.Game 使用 Control.GetThemeDefaultFont 系统默认回退字体（#420 / ADR-0015）；请使用 PalDialogueFont 点阵字库。
+T:Godot.SystemFont;禁止在 Pal.Game 创建 SystemFont 替代点阵字库（#420 / ADR-0015）；请使用 PalDialogueFont 点阵字库。
