@@ -11,6 +11,14 @@ public enum ExplorationMenuMode { Closed, MainMenu, Status, EquipItems, EquipRol
 /// uigame.c PAL_SystemMenu's SAVE row runs PAL_SaveGame and its LOAD row runs PAL_ReloadInNextTick).</summary>
 public enum ExplorationSystemIntent { Save, Load }
 
+/// <summary>Distinguishes authentic PAL95 WORD-table system menu items (WORD 11..15)
+/// from desktop extension rows (audio sliders, return-to-title) (#418 / M14-7).</summary>
+public enum ExplorationSystemItemOrigin
+{
+    AuthenticWordTable,
+    DesktopExtension,
+}
+
 /// <summary>System-menu row kinds (M10-A11 #339). Index 0 = Save and Index 1 = Load are invariant.</summary>
 public enum ExplorationSystemItemKind
 {
@@ -459,6 +467,33 @@ public sealed class ExplorationMenuSession
         if (index < 0 || index >= SystemItemCount) throw new ArgumentOutOfRangeException(nameof(index));
         return (ExplorationSystemItemKind)index;
     }
+
+    /// <summary>Explicitly classifies each system-menu row as either an authentic PAL95 WORD 11..15 entry
+    /// (Save / Load / Music / Sound / Quit) or a desktop-only extension (Master/BGM/SFX volume sliders,
+    /// Return to Title) (#418 / M14-7).</summary>
+    public ExplorationSystemItemOrigin SystemItemOrigin(int index) =>
+        SystemItemKind(index) switch
+        {
+            ExplorationSystemItemKind.Save => ExplorationSystemItemOrigin.AuthenticWordTable,
+            ExplorationSystemItemKind.Load => ExplorationSystemItemOrigin.AuthenticWordTable,
+            ExplorationSystemItemKind.MusicToggle => ExplorationSystemItemOrigin.AuthenticWordTable,
+            ExplorationSystemItemKind.SoundToggle => ExplorationSystemItemOrigin.AuthenticWordTable,
+            ExplorationSystemItemKind.QuitGame => ExplorationSystemItemOrigin.AuthenticWordTable,
+            _ => ExplorationSystemItemOrigin.DesktopExtension,
+        };
+
+    /// <summary>Returns the authentic PAL95 system menu WORD index (11..15) for authentic rows,
+    /// or null for desktop-only extension rows (#418 / M14-7).</summary>
+    public int? AuthenticSystemWordIndex(int index) =>
+        SystemItemKind(index) switch
+        {
+            ExplorationSystemItemKind.Save => 11,
+            ExplorationSystemItemKind.Load => 12,
+            ExplorationSystemItemKind.MusicToggle => 13,
+            ExplorationSystemItemKind.SoundToggle => 14,
+            ExplorationSystemItemKind.QuitGame => 15,
+            _ => null,
+        };
 
     /// <summary>One system-item row's label text: index 0 is SAVE, 1 is LOAD, 2..8 are desktop controls when enabled.</summary>
     public string SystemItemLabel(int index)

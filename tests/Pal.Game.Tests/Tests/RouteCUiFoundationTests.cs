@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
@@ -490,6 +491,254 @@ public class RouteCUiFoundationTests
 
         var fullSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
         PalBattleHudLayer.ValidateRequiredBattleUiSlices(fullSheet);
+    }
+
+    [TestCase]
+    public void Batch_u3_menu_view_renders_native_boxes_fbp0_fbp1_cursors_digits_desc_and_fails_closed_on_missing_glyph()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateWideSyntheticFont("0123456789:/ *X%ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+        var fbp0 = new PalFbpImage { FbpId = 0, Width = 320, Height = 200, Indices = Enumerable.Repeat((byte)3, 64000).ToArray() };
+        var fbp1 = new PalFbpImage { FbpId = 1, Width = 320, Height = 200, Indices = Enumerable.Repeat((byte)4, 64000).ToArray() };
+        var portraits = new Dictionary<int, PalDialogueIndexedImage>
+        {
+            [0] = new PalDialogueIndexedImage
+            {
+                SourceIdentity = "rgm0", Width = 48, Height = 48,
+                PaletteIndices = Enumerable.Repeat((byte)7, 48 * 48).ToArray(),
+                Alpha = Enumerable.Repeat((byte)255, 48 * 48).ToArray(),
+            },
+        };
+        var ballSprite = new PalSprite { SpriteId = 10 };
+        ballSprite.Frames.Add(new PalFrame
+        {
+            Index = 0, Width = 16, Height = 16,
+            Indices = Enumerable.Repeat((byte)9, 256).ToArray(),
+            Alpha = Enumerable.Repeat((byte)255, 256).ToArray(),
+        });
+        var itemBitmaps = new Dictionary<int, PalSprite> { [150] = ballSprite, [160] = ballSprite };
+
+        var words = new Dictionary<int, string>
+        {
+            [60011] = "ST", [60019] = "EQ", [60026] = "IT", [60027] = "MG", [60032] = "SY",
+            [60033] = "SV", [60034] = "LD",
+            [60004] = "HP", [60006] = "EX", [60012] = "LV", [60013] = "MP",
+            [60014] = "AT", [60015] = "MA", [60016] = "DF", [60017] = "DX", [60018] = "FL",
+            [60023] = "HD", [60100] = "XY",
+            [150] = "HB", [160] = "SW",
+        };
+        var roleSnap = new BattleRoleSnapshot(
+            0, 1, 80, 100, 30, 50,
+            new BattleExperienceSnapshot(0, 1, 0),
+            new Dictionary<string, BattleExperienceSnapshot>
+            {
+                ["health"] = new(0, 1, 0), ["magic"] = new(0, 1, 0), ["attack"] = new(0, 1, 0),
+                ["magicPower"] = new(0, 1, 0), ["defense"] = new(0, 1, 0), ["dexterity"] = new(0, 1, 0),
+                ["flee"] = new(0, 1, 0),
+            },
+            [0, 0, 0, 160, 0, 0], new int[32], new int[9], 0, 50, 20, 20, 20, 20);
+        var roles = new RoleLiveState([roleSnap]);
+        var inv = new InventoryLiveState([new InventorySlot(150, 2, 0), new InventorySlot(160, 1, 0)]);
+        var equipObjects = new Dictionary<int, BattleEquipmentObject>
+        {
+            [160] = new BattleEquipmentObject(160, Enumerable.Range(0, 6).Select(_ => new BattleEquipmentEffect(10, 0, 0, 0, new int[9])).ToArray()),
+        };
+        var equip = BattleEquipmentState.Initialize(
+            [[0, 0, 0, 160, 0, 0], new int[6], new int[6], new int[6], new int[6], new int[6]],
+            equipObjects);
+        var growth = new Dictionary<int, ClassicBattleGrowthData> { [0] = new([0, 100, 200], []) };
+        var equipMenu = new[] { new BattleEquipMenuBinding(160, 3, 1) };
+        var useMenu = new[] { new BattleUseMenuBinding(150, true, false, 10) };
+        var menu = new ExplorationMenuSession(
+            [
+                new ExplorationMenuEntry(ExplorationMenuPage.Status, 60011),
+                new ExplorationMenuEntry(ExplorationMenuPage.Equipment, 60019),
+                new ExplorationMenuEntry(ExplorationMenuPage.Items, 60026),
+                new ExplorationMenuEntry(ExplorationMenuPage.System, 60032),
+            ],
+            [new ExplorationMenuMember(0, 60100, true, 50, 20, 20, 20, 20)],
+            roles,
+            equip,
+            growth,
+            words,
+            poisons: new PartyPoisonState([0], [Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray()], new Dictionary<int, int>()),
+            equipMenu: equipMenu,
+            equipmentObjects: equipObjects,
+            inventory: inv,
+            useMenu: useMenu,
+            systemSettings: new ExplorationSystemAudioSettings(),
+            systemLabels: ExplorationSystemMenuLabels.English);
+
+        var palette = externalPalette.CopyActiveColors();
+        var view = new PalMenuView(sharedLut);
+        try
+        {
+            view.BindResources(uiSheet, fbp0, fbp1, portraits);
+            AssertThat(ReferenceEquals(view.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+
+            // 1. MainMenu -> 0..8 nine-slice + cursor 69
+            menu.Open();
+            view.Present(menu, font, palette, itemBitmaps, nowMs: 250);
+            AssertThat(view.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle0Start);
+            AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
+
+            // 2. Status -> FBP 0 + RGM portrait + BALL gear + digits
+            menu.Press(ExplorationMenuKey.Confirm);
+            view.Present(menu, font, palette, itemBitmaps, nowMs: 250, statusPortraitId: 0);
+            AssertThat(view.ActiveFullscreenFbpId).IsEqual(0);
+            AssertThat(view.RenderedPortraitCount).IsEqual(1);
+            AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
+            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+            menu.Press(ExplorationMenuKey.Cancel);
+
+            // 3. Items -> 9..17 list + cursor 69 + preview 70 + ScriptDesc description line
+            menu.Open();
+            menu.Press(ExplorationMenuKey.Down);
+            menu.Press(ExplorationMenuKey.Down);
+            menu.Press(ExplorationMenuKey.Confirm);
+            view.Present(menu, font, palette, itemBitmaps, descriptionLines: ["HEAL HP"], nowMs: 250);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle1Start);
+            AssertThat(view.HasItemPreviewBox70).IsTrue();
+            AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
+            AssertThat(view.RenderedDescriptionLines.Count).IsEqual(1);
+            menu.Press(ExplorationMenuKey.Cancel);
+
+            // 4. EquipRoles -> FBP 1 + 0..8 boxes + cyan digits
+            if (menu.Mode == ExplorationMenuMode.Closed) menu.Open();
+            while (menu.SelectedEntry != 1) menu.Press(ExplorationMenuKey.Down);
+            menu.Press(ExplorationMenuKey.Confirm); // EquipItems
+            menu.Press(ExplorationMenuKey.Confirm); // EquipRoles
+            AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.EquipRoles);
+            view.Present(menu, font, palette, itemBitmaps, nowMs: 250);
+            AssertThat(view.ActiveFullscreenFbpId).IsEqual(1);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle0Start);
+            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+            menu.Press(ExplorationMenuKey.Cancel);
+            menu.Press(ExplorationMenuKey.Cancel);
+
+            // 5. SystemItems -> strict fail-closed when missing glyph (no ThemeDB.FallbackFont fallback)
+            if (menu.Mode == ExplorationMenuMode.Closed) menu.Open();
+            while (menu.SelectedEntry != 3) menu.Press(ExplorationMenuKey.Down);
+            menu.Press(ExplorationMenuKey.Confirm); // SystemItems
+            AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.SystemItems);
+            var tinyFont = CreateSyntheticFont(); // only A and B -> missing MUSIC/SAVE glyphs
+            bool threw = false;
+            try
+            {
+                view.Present(menu, tinyFont, palette, itemBitmaps, nowMs: 250);
+            }
+            catch (InvalidDataException)
+            {
+                threw = true;
+            }
+            AssertThat(threw).IsTrue();
+
+            // Valid font passes & SystemMenu renders 5 x 44..46 single-line slots + yellow digits
+            view.Present(menu, font, palette, itemBitmaps, nowMs: 250);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle0Start);
+            menu.Press(ExplorationMenuKey.Confirm); // SystemMenu (5 save slots)
+            view.Present(menu, font, palette, itemBitmaps, nowMs: 250, saveSlotTimes: [1, 2, 0, 0, 0]);
+            AssertThat(view.ActiveBoxPlans.Count).IsEqual(5);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+        }
+        finally
+        {
+            view.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    [TestCase]
+    public void Batch_u3_shop_view_renders_9_17_list_69_cursor_44_46_status_70_preview_and_side_by_side_confirm()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateWideSyntheticFont("0123456789:/ *XABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+        var ballSprite = new PalSprite { SpriteId = 10 };
+        ballSprite.Frames.Add(new PalFrame
+        {
+            Index = 0, Width = 16, Height = 16,
+            Indices = Enumerable.Repeat((byte)9, 256).ToArray(),
+            Alpha = Enumerable.Repeat((byte)255, 256).ToArray(),
+        });
+        var itemBitmaps = new Dictionary<int, PalSprite> { [150] = ballSprite };
+        var words = new Dictionary<int, string>
+        {
+            [150] = "HB",
+            [ExplorationShopSession.CashWord] = "CASH",
+            [ExplorationShopSession.ShopOwnedWord] = "OWN",
+            [ExplorationShopSession.ShopPriceWord] = "SELL",
+            [ExplorationShopSession.ConfirmNoWord] = "NO",
+            [ExplorationShopSession.ConfirmYesWord] = "YES",
+        };
+        var cash = new CashLiveState(500);
+        var inv = new InventoryLiveState([]);
+        var roleSnap = new BattleRoleSnapshot(
+            0, 1, 80, 100, 30, 50,
+            new BattleExperienceSnapshot(0, 1, 0),
+            new Dictionary<string, BattleExperienceSnapshot>
+            {
+                ["health"] = new(0, 1, 0), ["magic"] = new(0, 1, 0), ["attack"] = new(0, 1, 0),
+                ["magicPower"] = new(0, 1, 0), ["defense"] = new(0, 1, 0), ["dexterity"] = new(0, 1, 0),
+                ["flee"] = new(0, 1, 0),
+            },
+            new int[6], new int[32], new int[9], 0, 50, 20, 20, 20, 20);
+        var roles = new RoleLiveState([roleSnap]);
+        var shop = new ExplorationShopSession(
+            stores: new Dictionary<int, BattleShopStoreBinding> { [0] = new(0, [150]) },
+            shopObjects: new Dictionary<int, BattleShopObjectBinding> { [150] = new(150, 100, true, 10) },
+            cash: cash,
+            inventory: inv,
+            roles: roles,
+            partyRoleIds: [0],
+            words: words);
+
+        var palette = externalPalette.CopyActiveColors();
+        var view = new PalShopView(sharedLut);
+        try
+        {
+            view.BindResources(uiSheet);
+            AssertThat(ReferenceEquals(view.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+
+            shop.OpenBuy(0);
+            view.Present(shop, font, palette, itemBitmaps, nowMs: 250);
+            AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle1Start);
+            AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
+            AssertThat(view.HasItemPreviewBox70).IsTrue();
+            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+            AssertThat(view.ConfirmBoxCount).IsEqual(0);
+
+            shop.Press(ExplorationMenuKey.Confirm); // BuyConfirm -> side-by-side 44..46
+            view.Present(shop, font, palette, itemBitmaps, nowMs: 350);
+            AssertThat(view.ConfirmBoxCount).IsEqual(2);
+            AssertThat(view.SelectedBlinkSlot).IsEqual(SelectedBlinkClock.ComputeSlot(350));
+        }
+        finally
+        {
+            view.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    private static PalDialogueFont CreateWideSyntheticFont(string chars)
+    {
+        var font = new PalDialogueFont { FormatVersion = 1, LineHeight = 16, SourceIdentity = "synthetic-wide" };
+        byte[] bitmap = new byte[15];
+        bitmap[0] = 0x80;
+        var seen = new HashSet<int>();
+        foreach (Rune rune in chars.EnumerateRunes())
+        {
+            if (seen.Add(rune.Value))
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = (byte[])bitmap.Clone() });
+        }
+        return font;
     }
 
     private static bool HasDescendantOfType<T>(Node root) where T : Node
