@@ -193,7 +193,8 @@ public class CutsceneTitleAndEndingTests
             AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleBgmMusicId);
             AssertThat(player.IsOverlayVisible).IsTrue();
             AssertThat(overlay.Visible).IsTrue();
-            AssertThat(overlay.MainMenuBox.Visible).IsTrue();
+            AssertThat(overlay.IsMainMenuVisible).IsTrue();
+            AssertThat(overlay.IsLoadSlotMenuVisible).IsFalse();
 
             // Select "新的故事" -> enters NewGameIntro (3.avi playing), hides menu overlay, stops title BGM, clears FBP 2
             controller.PressConfirm();
@@ -207,7 +208,7 @@ public class CutsceneTitleAndEndingTests
             AssertThat(audio.IsPlaying).IsFalse();
             AssertThat(player.IsOverlayVisible).IsFalse();
             AssertThat(overlay.Visible).IsFalse();
-            AssertThat(overlay.MainMenuBox.Visible).IsFalse();
+            AssertThat(overlay.IsMainMenuVisible).IsFalse();
 
             // Defensive check: even if a snapshot reports Phase == MainMenu while IsPlayingVideo == true, overlay stays hidden
             overlay.UpdateFromSnapshot(snap with { Phase = TitleMenuPhase.MainMenu, IsPlayingVideo = true }, palette);
@@ -363,10 +364,12 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(mainMenuProbe.GetField("title.overlayVisible")).IsEqual(true);
                 AssertThat(mainMenuProbe.GetField("title.videoPlaying")).IsEqual(false);
                 AssertThat(mainMenuProbe.GetField("cutscene.videoPlaying")).IsEqual(false);
-                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsTrue();
-                AssertThat(host.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsFalse();
-                AssertThat(host.Main.WorldTitleMenuOverlay.NewGameLabel.Text).Contains("▶").Contains("新的故事");
-                AssertThat(host.Main.WorldTitleMenuOverlay.LoadGameLabel.Text).NotContains("▶").Contains("旧的回忆");
+                AssertThat(host.Main.WorldTitleMenuOverlay.IsMainMenuVisible).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay.IsLoadSlotMenuVisible).IsFalse();
+                AssertThat(host.Main.WorldTitleMenuOverlay.SelectedMainOption).IsEqual(TitleMenuOption.NewGame);
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts.Count).IsEqual(2);
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts[0]).Contains("新的故事");
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts[1]).Contains("旧的回忆");
 
                 // Confirm "新的故事" (New Game) -> 3.avi fallback -> enters Scene 1 & hides menu overlay
                 host.Tap(Key.Enter);
@@ -406,27 +409,28 @@ public class CutsceneTitleAndEndingTests
                 // Move down to "旧的回忆" (LoadGame) and verify visible cursor moved, then open 5-slot selector
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
-                AssertThat(host2.Main.WorldTitleMenuOverlay!.LoadGameLabel.Text).Contains("▶").Contains("旧的回忆");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.NewGameLabel.Text).NotContains("▶");
+                AssertThat(host2.Main.WorldTitleMenuOverlay!.SelectedMainOption).IsEqual(TitleMenuOption.LoadGame);
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.LoadSlotSelect);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsFalse();
-                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsTrue();
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels.Length).IsEqual(5);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).Contains("▶").Contains("[空]");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).NotContains("▶").Contains("[有存档]");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.IsMainMenuVisible).IsFalse();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.IsLoadSlotMenuVisible).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotItemTexts.Count).IsEqual(5);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SelectedLoadSlot).IsEqual(1);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[0]).IsFalse();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[1]).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotSavedTimes[1]).IsGreaterEqual(1);
 
                 // Confirm empty Slot 1 -> reports slot-missing without crashing
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.LastLoadError == "slot-missing");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadErrorLabel.Visible).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.HasLoadError).IsTrue();
                 host2.AssertHealthy();
 
                 // Move down to occupied Slot 2 -> verify cursor updated -> Confirm -> loads directly into Scene 2 and hides overlay!
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedLoadSlot == 2);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).Contains("▶").Contains("[有存档]");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).NotContains("▶");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SelectedLoadSlot).IsEqual(2);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[1]).IsTrue();
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
                     && host2.Main.Dynamic!.World.SceneId == 2);

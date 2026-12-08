@@ -1,49 +1,114 @@
 using System;
-using System.Text;
+using System.Collections.Generic;
 using Godot;
 using Pal.Core.Menu;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.UI;
 
-/// <summary>M10-A5 (#333) visible 98-style 0x000A confirm dialog (uigame.c PAL_ConfirmMenu).
-/// Renders the two-row No/Yes box with selection highlight over the active scene and dialogue;
-/// input and state remain owned by Main / TriggerScriptSession.</summary>
+/// <summary>Route C authentic WIN95 0x000A confirm dialog (uigame.c PAL_ConfirmMenu, #416 / M14-5 Batch U1).
+/// Renders two side-by-side single-line boxes (<c>gpSpriteUI 44..46</c>) with 6px drop shadow for
+/// No (left) and Yes (right), with 0xF9..0xFE 6-color blinking selected text via shared LUT.</summary>
 public sealed partial class PalConfirmDialogView : Node2D
 {
+    public const byte NormalTextPaletteIndex = 0x4F;
+    public const int NoBoxX = 112;
+    public const int YesBoxX = 184;
+    public const int BoxY = 100;
+    public const int BoxMidTiles = 2;
+    private const int TextOffsetX = 12;
+    private const int TextOffsetY = 9;
+
+    private readonly PalUiLutContext lutContext;
+    private readonly bool ownsLutContext;
+    private readonly PalUiBoxLayer boxLayer;
+    private readonly PalIndexedTextBuffer textBuffer;
+    private readonly TextureRect textRect;
+    private readonly List<PalUiBoxDrawPlan> boxPlans = new(2);
+
     private bool isActive;
     private PalDialogueFont? font;
-    private Color[]? palette;
+    private PalUiSpriteSheet? uiSheet;
 
     /// <summary>True while the confirm box is actively presented and visible.</summary>
     public bool IsShown => Visible && isActive;
     /// <summary>Currently highlighted choice (true = Yes, false = No).</summary>
     public bool SelectionIsYes { get; private set; } = true;
-    /// <summary>Localized label rendered on the No row (index 0).</summary>
+    /// <summary>Localized label rendered on the left No box.</summary>
     public string NoLabel { get; private set; } = "";
-    /// <summary>Localized label rendered on the Yes row (index 1).</summary>
+    /// <summary>Localized label rendered on the right Yes box.</summary>
     public string YesLabel { get; private set; } = "";
+    /// <summary>Computed side-by-side 44..46 single-line box plans (empty when no UI sprite sheet is bound).</summary>
+    public IReadOnlyList<PalUiBoxDrawPlan> BoxPlans => boxPlans;
+    public PalUiLutContext LutContext => lutContext;
+    public PalIndexedTextBuffer TextBuffer => textBuffer;
+    public int SelectedBlinkSlot => lutContext.SelectedBlinkSlot;
 
-    public PalConfirmDialogView()
+    public PalConfirmDialogView() : this(null) { }
+
+    public PalConfirmDialogView(PalUiLutContext? sharedLutContext)
     {
+        Name = "PalConfirmDialogView";
         ZIndex = 210;
+        TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
+
+        ownsLutContext = sharedLutContext is null;
+        lutContext = sharedLutContext ?? new PalUiLutContext();
+
+        boxLayer = new PalUiBoxLayer { Name = "ConfirmBoxLayer" };
+        boxLayer.BindLutContext(lutContext);
+        AddChild(boxLayer);
+
+        textBuffer = new PalIndexedTextBuffer(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+        textRect = new TextureRect
+        {
+            Name = "ConfirmIndexedTextLayer",
+            Position = Vector2.Zero,
+            Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
+            StretchMode = TextureRect.StretchModeEnum.Keep,
+            TextureFilter = TextureFilterEnum.Nearest,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Texture = textBuffer.Texture,
+            Material = lutContext.SharedTextMaterial,
+        };
+        AddChild(textRect);
     }
 
-    /// <summary>Presents or updates the 98-style confirm box. Validates glyphs when a prepared
-    /// dialogue font and 256-color palette are supplied.</summary>
+    public void BindResources(PalUiSpriteSheet? uiSpriteSheet, PalLutPaletteController? externalPalette = null)
+    {
+        uiSheet = uiSpriteSheet;
+        if (externalPalette is not null)
+            lutContext.BindExternalPalette(externalPalette);
+    }
+
+    public void UpdateBlinkClock(uint nowMs)
+    {
+        lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
+    }
+
+    /// <summary>Presents or updates the side-by-side 44..46 confirm boxes. Validates glyphs when a prepared
+    /// dialogue font is supplied and routes all drawing through RG8 + shared 256x1 LUT.</summary>
     public void Present(
         bool selectionIsYes,
         string noLabel,
         string yesLabel,
         PalDialogueFont? font,
-        Color[]? palette)
+        Color[]? palette,
+        PalUiSpriteSheet? uiSpriteSheet = null,
+        uint nowMs = 0)
     {
         ArgumentNullException.ThrowIfNull(noLabel);
         ArgumentNullException.ThrowIfNull(yesLabel);
 
         this.font = font;
-        this.palette = palette is { Length: 256 } ? (Color[])palette.Clone() : null;
+        if (uiSpriteSheet is not null)
+            uiSheet = uiSpriteSheet;
+        if (lutContext.UsesLocalFallbackLut && palette is { Length: 256 })
+            lutContext.SetFallbackPalette(palette);
+        lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
+
         SelectionIsYes = selectionIsYes;
         NoLabel = noLabel;
         YesLabel = yesLabel;
@@ -51,9 +116,36 @@ public sealed partial class PalConfirmDialogView : Node2D
         if (this.font is not null)
             PalMenuView.ValidateTexts(this.font, [noLabel, yesLabel]);
 
+        boxPlans.Clear();
+        if (uiSheet is not null)
+        {
+            boxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSheet, new Vector2I(NoBoxX, BoxY), BoxMidTiles, PalUiBoxDrawer.DefaultShadowOffset));
+            boxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSheet, new Vector2I(YesBoxX, BoxY), BoxMidTiles, PalUiBoxDrawer.DefaultShadowOffset));
+            boxLayer.SetPlans(boxPlans);
+        }
+        else
+        {
+            boxLayer.Clear();
+        }
+
+        textBuffer.Clear();
+        if (this.font is not null)
+        {
+            if (SelectionIsYes)
+            {
+                textBuffer.DrawText(this.font, NoLabel, NoBoxX + TextOffsetX, BoxY + TextOffsetY, NormalTextPaletteIndex);
+                textBuffer.DrawSelectedText(this.font, YesLabel, YesBoxX + TextOffsetX, BoxY + TextOffsetY);
+            }
+            else
+            {
+                textBuffer.DrawSelectedText(this.font, NoLabel, NoBoxX + TextOffsetX, BoxY + TextOffsetY);
+                textBuffer.DrawText(this.font, YesLabel, YesBoxX + TextOffsetX, BoxY + TextOffsetY, NormalTextPaletteIndex);
+            }
+        }
+        textBuffer.Commit();
+
         isActive = true;
         Visible = true;
-        QueueRedraw();
     }
 
     /// <summary>Hides the confirm box immediately when the 0x000A prompt is confirmed or cancelled.</summary>
@@ -61,34 +153,10 @@ public sealed partial class PalConfirmDialogView : Node2D
     {
         isActive = false;
         Visible = false;
-        QueueRedraw();
-    }
-
-    public override void _Draw()
-    {
-        if (!isActive || !Visible) return;
-
-        MenuWindowColors colors = ResolveWindowColors(palette);
-        UiRect confirm = MenuWindowTheme.ConfirmPanel;
-        var box = new Rect2(confirm.X, confirm.Y, confirm.Width, confirm.Height);
-
-        // uigame.c PAL_ConfirmMenu: centered two-row No/Yes box in 320x200 virtual space
-        DrawRect(box, ToColor(colors.PanelBackground), filled: true);
-        DrawRect(box, ToColor(colors.Border), filled: false, width: 1);
-
-        int selectedRow = SelectionIsYes ? 1 : 0;
-        int selectedRowY = confirm.Y + 5 + selectedRow * MenuWindowTheme.RowHeight;
-        DrawRect(new Rect2(confirm.X + 3, selectedRowY - 1, confirm.Width - 6, 16), ToColor(colors.SelectedRowFill), filled: true);
-        DrawRect(new Rect2(confirm.X + 5, selectedRowY + 5, 6, 6), ToColor(colors.SelectedCursor), filled: true);
-
-        if (font is not null)
-        {
-            Color normalText = ToColor(colors.NormalText);
-            Color selectedText = ToColor(colors.SelectedText);
-            Color shadow = ToColor(colors.TextShadow);
-            DrawBitmapText(NoLabel, confirm.X + 14, confirm.Y + 5, SelectionIsYes ? normalText : selectedText, shadow);
-            DrawBitmapText(YesLabel, confirm.X + 14, confirm.Y + 23, SelectionIsYes ? selectedText : normalText, shadow);
-        }
+        boxPlans.Clear();
+        boxLayer.Clear();
+        textBuffer.Clear();
+        textBuffer.Commit();
     }
 
     internal static MenuWindowColors ResolveWindowColors(Color[]? palette)
@@ -103,21 +171,11 @@ public sealed partial class PalConfirmDialogView : Node2D
 
     internal static Color ToColor(UiRgba rgba) => new(rgba.R, rgba.G, rgba.B, rgba.A);
 
-    private void DrawBitmapText(string text, int x, int y, Color textColor, Color shadowColor)
+    public override void _ExitTree()
     {
-        foreach (Rune rune in text.EnumerateRunes())
-        {
-            PalDialogueGlyph glyph = font!.GetGlyph(rune.Value);
-            for (int row = 0; row < glyph.Height; row++)
-            for (int column = 0; column < glyph.Width; column++)
-            {
-                if (!glyph.IsSet(column, row)) continue;
-                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column, y + row, 1, 1), textColor);
-            }
-            x += glyph.Width;
-        }
+        base._ExitTree();
+        textBuffer.Dispose();
+        if (ownsLutContext)
+            lutContext.Dispose();
     }
 }

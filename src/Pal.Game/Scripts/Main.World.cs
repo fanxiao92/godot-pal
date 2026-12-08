@@ -42,6 +42,8 @@ public partial class Main
     private ExplorationSaveGate? worldSaveGate;
     private DialogueLanguagePackage? worldDialogueLanguage;
     private PalDialogueDisplay? worldDialogueDisplay;
+    private PalUiLutContext? worldUiLutContext;
+    private PalUiSpriteSheet? worldUiSpriteSheet;
     private Color[]? worldPalette;
     private int worldAppliedPaletteId;
     private bool worldAppliedNightPalette;
@@ -186,11 +188,17 @@ public partial class Main
             compositor.SubmitScenePlan(initialPlan, scope.IndexedTextureFor);
 
             var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
-            var confirmView = new PalConfirmDialogView();
+            var uiLut = new PalUiLutContext(compositor.Palette);
+            var uiSheet = worldCampaign?.LoadUiSpriteSheet();
+            display?.BindResources(uiSheet, compositor.Palette);
+            var confirmView = new PalConfirmDialogView(uiLut);
+            confirmView.BindResources(uiSheet);
 
             worldManifest = manifest;
             worldActiveScene = scope;
             worldCompositor = compositor;
+            worldUiLutContext = uiLut;
+            worldUiSpriteSheet = uiSheet;
             worldRandom = random;
             roleLiveState = roles;
             worldEquipment = equipment;
@@ -671,7 +679,14 @@ public partial class Main
             return;
         }
         (string noLabel, string yesLabel) = ResolveWorldConfirmLabels();
-        worldConfirmDialogView.Present(WorldConfirmSelectionIsYes, noLabel, yesLabel, dynamicFont, worldPalette);
+        worldConfirmDialogView.Present(
+            WorldConfirmSelectionIsYes,
+            noLabel,
+            yesLabel,
+            dynamicFont,
+            worldPalette,
+            uiSpriteSheet: worldUiSpriteSheet,
+            nowMs: unchecked((uint)Time.GetTicksMsec()));
     }
 
     private (string NoLabel, string YesLabel) ResolveWorldConfirmLabels()
@@ -1334,6 +1349,9 @@ public partial class Main
             worldConfirmDialogView.Free();
         }
         worldConfirmDialogView = null;
+        worldUiLutContext?.Dispose();
+        worldUiLutContext = null;
+        worldUiSpriteSheet = null;
     }
 
     private int ResolveWorldItemOnUseScript(int objectId)

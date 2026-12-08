@@ -1,21 +1,41 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
 using Godot;
 using Pal.Core;
-using Pal.Game.Resources;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
+using Pal.Core.Menu;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Dialogue;
 
+/// <summary>Route C indexed dialogue display (#416 / M14-5 Batch U1).
+/// Renders portraits, prompt animations, centered <c>44..46</c> single-line boxes, and bitmap text
+/// via RG8 indexed textures and a shared 256x1 LUT (<see cref="PalUiLutContext"/>), eliminating
+/// per-pixel CPU RGBA8 rebuilds and staying pixel-synchronized with 0x004F/0x0050/0x0051 fades.</summary>
 public partial class PalDialogueDisplay : Control
 {
+    private const byte TitleColorIndex = 0x8C;
+
+    private readonly PalUiLutContext lutContext;
+    private readonly bool ownsLutContext;
+    private readonly PalUiBoxLayer boxLayer;
+    private readonly PalIndexedDrawLayer portraitLayer;
+    private readonly PalIndexedDrawLayer promptLayer;
+    private readonly PalIndexedTextBuffer textBuffer;
+    private readonly TextureRect textRect;
+    private readonly Dictionary<PalDialogueIndexedImage, ImageTexture> rg8ImageCache = new();
+    private readonly List<PalUiBoxDrawPlan> activeBoxPlans = new(1);
+
     private DialogueDisplaySession? _session;
     private PalDialogueFont? _font;
     private PalDialogueIndexedImage? _portrait;
     private PalDialogueIndexedImage[] _prompts = [];
+    private PalUiSpriteSheet? _uiSheet;
     private Color[] _palette = [];
     private Color[] _activePalette = [];
     private int _portraitId;
@@ -23,17 +43,74 @@ public partial class PalDialogueDisplay : Control
     private bool _acceleratePressed;
     private int _lastPaletteRotation;
     private string _box = "upper";
-    /// <summary>The dialogue box the current request selected (kDialogCenterWindow etc.).</summary>
+    private bool failed;
+
+    /// <summary>The dialogue box the current request selected (upper, lower, centerWindow, center).</summary>
     public string DisplayBox => _box;
+    public PalUiLutContext LutContext => lutContext;
+    public PalIndexedTextBuffer TextBuffer => textBuffer;
+    public IReadOnlyList<PalUiBoxDrawPlan> ActiveBoxPlans => activeBoxPlans;
+    public Vector2I LastPortraitPosition { get; private set; }
+    public Vector2I LastTextOrigin { get; private set; }
+    public bool PortraitOnRight => _box is "lower";
 
     public event Action<Color[]>? ActivePaletteChanged;
     public event Action? BackgroundRestoreRequested;
     // Emitted at the end of the actual update, after palette restoration and redraw scheduling.
     public event Action? UpdateCompleted;
     public event Action<Exception>? Failed;
-    private bool failed;
     public DialogueDisplaySession? Session => _session;
     public DialogueDisplaySnapshot? Current => _session?.Current;
+
+    public PalDialogueDisplay() : this(null) { }
+
+    public PalDialogueDisplay(PalUiLutContext? sharedLutContext)
+    {
+        TextureFilter = TextureFilterEnum.Nearest;
+        ownsLutContext = sharedLutContext is null;
+        lutContext = sharedLutContext ?? new PalUiLutContext();
+
+        boxLayer = new PalUiBoxLayer { Name = "DialogueBoxLayer" };
+        boxLayer.BindLutContext(lutContext);
+        AddChild(boxLayer);
+
+        portraitLayer = new PalIndexedDrawLayer
+        {
+            Name = "DialoguePortraitLayer",
+            TextureFilter = TextureFilterEnum.Nearest,
+            Material = lutContext.SharedDefaultMaterial,
+        };
+        AddChild(portraitLayer);
+
+        textBuffer = new PalIndexedTextBuffer(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+        textRect = new TextureRect
+        {
+            Name = "DialogueIndexedTextLayer",
+            Position = Vector2.Zero,
+            Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
+            StretchMode = TextureRect.StretchModeEnum.Keep,
+            TextureFilter = TextureFilterEnum.Nearest,
+            MouseFilter = MouseFilterEnum.Ignore,
+            Texture = textBuffer.Texture,
+            Material = lutContext.SharedTextMaterial,
+        };
+        AddChild(textRect);
+
+        promptLayer = new PalIndexedDrawLayer
+        {
+            Name = "DialoguePromptLayer",
+            TextureFilter = TextureFilterEnum.Nearest,
+            Material = lutContext.SharedDefaultMaterial,
+        };
+        AddChild(promptLayer);
+    }
+
+    public void BindResources(PalUiSpriteSheet? uiSpriteSheet, PalLutPaletteController? externalPalette = null)
+    {
+        _uiSheet = uiSpriteSheet;
+        if (externalPalette is not null)
+            lutContext.BindExternalPalette(externalPalette);
+    }
 
     /// <summary>Clears any active dialogue session and queued input, scheduling a blank redraw.</summary>
     public void Clear()
@@ -45,6 +122,12 @@ public partial class PalDialogueDisplay : Control
         _acceleratePressed = false;
         _lastPaletteRotation = 0;
         _box = "upper";
+        activeBoxPlans.Clear();
+        boxLayer.Clear();
+        portraitLayer.Clear();
+        promptLayer.Clear();
+        textBuffer.Clear();
+        textBuffer.Commit();
         QueueRedraw();
     }
 
@@ -87,7 +170,7 @@ public partial class PalDialogueDisplay : Control
         // Reuse the Core display rules for preflight instead of interpreting title punctuation
         // as body controls. No input/time is applied to the actual playback session here.
         var preview = new DialogueDisplaySession(block, color, 0);
-        var checkedGlyphs = new System.Collections.Generic.HashSet<int>();
+        var checkedGlyphs = new HashSet<int>();
         while (preview.Current.Phase != DialogueDisplayPhase.Completed)
         {
             string text = preview.Current.TitleText + string.Concat(preview.Current.VisibleLines
@@ -121,9 +204,13 @@ public partial class PalDialogueDisplay : Control
         _portraitId = portraitId;
         _session = session;
         _lastPaletteRotation = 0;
+        if (lutContext.UsesLocalFallbackLut)
+            lutContext.SetFallbackPalette(_activePalette);
+        lutContext.SetSelectedBlinkSlot(0);
         ActivePaletteChanged?.Invoke(_activePalette.ToArray());
         FocusMode = FocusModeEnum.All;
-        GrabFocus();
+        if (IsInsideTree())
+            GrabFocus();
         ApplySnapshot();
     }
 
@@ -157,12 +244,18 @@ public partial class PalDialogueDisplay : Control
             {
                 _lastPaletteRotation = _session.Current.PaletteRotation;
                 _activePalette = CreateActivePalette();
+                if (lutContext.UsesLocalFallbackLut)
+                    lutContext.SetFallbackPalette(_activePalette);
+                lutContext.SetSelectedBlinkSlot(_lastPaletteRotation % SelectedBlinkClock.SlotCount);
                 ActivePaletteChanged?.Invoke(_activePalette.ToArray());
             }
             if (_session.Current.Phase == DialogueDisplayPhase.Completed && _lastPaletteRotation != 0)
             {
                 _lastPaletteRotation = 0;
                 _activePalette = _palette.ToArray();
+                if (lutContext.UsesLocalFallbackLut)
+                    lutContext.SetFallbackPalette(_activePalette);
+                lutContext.SetSelectedBlinkSlot(0);
                 ActivePaletteChanged?.Invoke(_activePalette.ToArray());
             }
             ApplySnapshot();
@@ -181,27 +274,104 @@ public partial class PalDialogueDisplay : Control
     private void ApplySnapshot()
     {
         if (_session!.Current.ClearDisplay) BackgroundRestoreRequested?.Invoke();
+        RebuildRouteCLayers();
         QueueRedraw();
     }
 
-    public override void _Draw()
+    private void RebuildRouteCLayers()
     {
-        if (_session is null || _font is null || _prompts.Length != 3 || _activePalette.Length != 256) return;
-        DialogueDisplaySnapshot snapshot = _session.Current;
-        if (snapshot.Phase == DialogueDisplayPhase.Completed) return;
-        if (_portraitId > 0 && _portrait is not null)
+        activeBoxPlans.Clear();
+        boxLayer.Clear();
+        portraitLayer.Clear();
+        promptLayer.Clear();
+        textBuffer.Clear();
+
+        if (_session is null || _font is null || _prompts.Length != 3 || _activePalette.Length != 256)
         {
-            int x = Math.Max(0, 48 - _portrait.Width / 2);
-            int y = Math.Max(0, 55 - _portrait.Height / 2);
-            DrawIndexed(_portrait, x, y);
+            textBuffer.Commit();
+            return;
         }
 
+        DialogueDisplaySnapshot snapshot = _session.Current;
+        if (snapshot.Phase == DialogueDisplayPhase.Completed)
+        {
+            textBuffer.Commit();
+            return;
+        }
+
+        bool isCenterWindow = _box is "centerWindow";
+        bool isCenter = _box is "center" or "centerWindow";
+        bool isLower = _box is "lower";
+        bool hasPortrait = !isCenter && _portraitId > 0 && _portrait is not null;
+
+        // 1. Portrait placement (text.c: upper = left (48, 55), lower = right (272, 155))
+        if (hasPortrait)
+        {
+            int px = isLower
+                ? Math.Clamp(272 - _portrait!.Width / 2, 0, PalOffscreenCompositor.LogicalWidth - _portrait.Width)
+                : Math.Max(0, 48 - _portrait!.Width / 2);
+            int py = isLower
+                ? Math.Clamp(155 - _portrait.Height / 2, 0, PalOffscreenCompositor.LogicalHeight - _portrait.Height)
+                : Math.Max(0, 55 - _portrait.Height / 2);
+            LastPortraitPosition = new Vector2I(px, py);
+            portraitLayer.SetCommands([(GetOrCreateRg8Texture(_portrait), new Vector2(px, py))]);
+        }
+        else
+        {
+            LastPortraitPosition = Vector2I.Zero;
+        }
+
+        // 2. Centered single-line box 44..46 for centerWindow (text.c kDialogCenterWindow)
+        int maxLineWidth = MeasureMaxLineWidth(snapshot);
+        int textX;
+        int firstLineY;
+        if (isCenter)
+        {
+            if (isCenterWindow && _uiSheet is not null)
+            {
+                int midTileWidth = Math.Max(1, _uiSheet.GetSlice(PalUiSpriteSheet.SingleLineMid).Width);
+                int midTiles = Math.Max(2, (maxLineWidth + midTileWidth - 1) / midTileWidth);
+                var tempPlan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, Vector2I.Zero, midTiles, PalUiBoxDrawer.DefaultShadowOffset);
+                int boxX = Math.Max(0, (PalOffscreenCompositor.LogicalWidth - tempPlan.BodyRect.Size.X) / 2);
+                int boxY = 80;
+                var plan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, new Vector2I(boxX, boxY), midTiles, PalUiBoxDrawer.DefaultShadowOffset);
+                activeBoxPlans.Add(plan);
+                boxLayer.SetPlans(activeBoxPlans);
+                textX = boxX + Math.Max(8, (plan.BodyRect.Size.X - maxLineWidth) / 2);
+                firstLineY = boxY + 9;
+            }
+            else
+            {
+                textX = maxLineWidth > 0
+                    ? Math.Max(12, (PalOffscreenCompositor.LogicalWidth - maxLineWidth) / 2)
+                    : 44;
+                firstLineY = 84;
+            }
+        }
+        else if (isLower)
+        {
+            // text.c PAL_StartDialog kDialogLower: lower text band; avoid overlapping right-aligned portrait
+            textX = hasPortrait ? 12 : 44;
+            firstLineY = 122;
+        }
+        else
+        {
+            // upper (default)
+            textX = hasPortrait ? 96 : 44;
+            firstLineY = 26;
+        }
+
+        LastTextOrigin = new Vector2I(textX, firstLineY);
+
+        // 3. Speaker title
         if (snapshot.TitleText.Length > 0)
-            DrawBitmapText(snapshot.TitleText, _portraitId > 0 ? 80 : 12, 8, 0x8C);
-        // script.c 0x003E/0x003B: a centered box draws its block mid-screen (authored layout:
-        // vertically centered around y=100 of the 320x200 field, no portrait).
-        int textX = _box is "centerWindow" or "center" || _portraitId > 0 ? _portraitId > 0 ? 96 : 44 : 44;
-        int firstLineY = _box is "centerWindow" or "center" ? 84 : 26;
+        {
+            int titleX = isLower ? 12 : (hasPortrait ? 80 : 12);
+            int titleY = isLower ? 104 : 8;
+            textBuffer.DrawText(_font, snapshot.TitleText, titleX, titleY, TitleColorIndex);
+        }
+
+        // 4. Body lines into batched RG8 text buffer
         int promptX = textX;
         int promptY = firstLineY;
         foreach (DialogueVisibleLine line in snapshot.VisibleLines)
@@ -209,46 +379,43 @@ public partial class PalDialogueDisplay : Control
             promptX = textX;
             promptY = firstLineY + line.LineIndex * 18;
             foreach (DialogueVisibleRun run in line.Runs)
-                promptX = DrawBitmapText(run.Text, promptX, promptY, run.Color);
+                promptX += textBuffer.DrawText(_font, run.Text, promptX, promptY, (byte)Math.Clamp(run.Color, 0, 255));
         }
+
+        textBuffer.Commit();
+
+        // 5. Waiting-for-advance prompt animation frame (RG8 indexed texture)
         if (snapshot.Phase == DialogueDisplayPhase.WaitingForAdvance)
-            DrawIndexed(_prompts[snapshot.PromptFrame], promptX, promptY);
-    }
-
-    private int DrawBitmapText(string text, int x, int y, int colorIndex)
-    {
-        foreach (Rune rune in text.EnumerateRunes())
         {
-            PalDialogueGlyph glyph = _font!.GetGlyph(rune.Value);
-            for (int row = 0; row < glyph.Height; row++)
-            for (int column = 0; column < glyph.Width; column++)
-            {
-                if (!glyph.IsSet(column, row)) continue;
-                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), _palette[0]);
-                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), _palette[0]);
-                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), _palette[0]);
-                DrawRect(new Rect2(x + column, y + row, 1, 1), PaletteColor(colorIndex));
-            }
-            x += glyph.Width;
-        }
-        return x;
-    }
-
-    private void DrawIndexed(PalDialogueIndexedImage image, int left, int top)
-    {
-        for (int y = 0; y < image.Height; y++)
-        for (int x = 0; x < image.Width; x++)
-        {
-            int index = y * image.Width + x;
-            if (image.Alpha[index] == 0) continue;
-            byte paletteIndex = image.PaletteIndices[index];
-            Color color = _palette[paletteIndex];
-            color.A *= image.Alpha[index] / 255.0f;
-            DrawRect(new Rect2(left + x, top + y, 1, 1), PaletteColor(paletteIndex) with { A = color.A });
+            var promptImg = _prompts[snapshot.PromptFrame];
+            promptLayer.SetCommands([(GetOrCreateRg8Texture(promptImg), new Vector2(promptX, promptY))]);
         }
     }
 
-    private Color PaletteColor(int index) => _activePalette[index];
+    private int MeasureMaxLineWidth(DialogueDisplaySnapshot snapshot)
+    {
+        if (_font is null)
+            return 0;
+        int maxW = 0;
+        foreach (DialogueVisibleLine line in snapshot.VisibleLines)
+        {
+            int w = 0;
+            foreach (DialogueVisibleRun run in line.Runs)
+                foreach (Rune rune in run.Text.EnumerateRunes())
+                    w += _font.GetGlyph(rune.Value).Width;
+            if (w > maxW) maxW = w;
+        }
+        return maxW;
+    }
+
+    private ImageTexture GetOrCreateRg8Texture(PalDialogueIndexedImage image)
+    {
+        if (rg8ImageCache.TryGetValue(image, out var cached))
+            return cached;
+        var tex = PalIndexedTextureFactory.CreateRg8FromIndices(image.Width, image.Height, image.PaletteIndices, image.Alpha);
+        rg8ImageCache[image] = tex;
+        return tex;
+    }
 
     private Color[] CreateActivePalette()
     {
@@ -266,4 +433,13 @@ public partial class PalDialogueDisplay : Control
         Key.Up or Key.Kp8 or Key.Down or Key.Kp2 or Key.Left or Key.Kp4 or Key.Right or Key.Kp6
         or Key.Pageup or Key.Kp9 or Key.Pagedown or Key.Kp3 or Key.Home or Key.Kp7 or Key.End or Key.Kp1
         or Key.R or Key.A or Key.D or Key.E or Key.W or Key.Q or Key.F or Key.S;
+
+    public override void _ExitTree()
+    {
+        base._ExitTree();
+        rg8ImageCache.Clear();
+        textBuffer.Dispose();
+        if (ownsLutContext)
+            lutContext.Dispose();
+    }
 }

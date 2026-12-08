@@ -4,10 +4,15 @@ using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Dialogue;
+using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.State;
+using Pal.Game.Cutscene;
+using Pal.Game.Dialogue;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
+using Pal.Game.UI;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -273,5 +278,145 @@ public class RouteCUiFoundationTests
         font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = (byte[])bitmap.Clone() });
         font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'B', Width = 8, Height = 15, RowBytes = 1, Bitmap = (byte[])bitmap.Clone() });
         return font;
+    }
+
+    [TestCase]
+    public void Batch_u1_title_overlay_has_zero_legacy_nodes_and_renders_44_46_boxes_and_yellow_digits()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont();
+        var overlay = new PalTitleMenuOverlay(sharedLut);
+        try
+        {
+            overlay.BindResources(font, uiSheet, newGameLabel: "A", loadGameLabel: "B", slotLabels: ["A", "B", "A", "B", "A"]);
+
+            // Zero legacy ColorRect or Label descendants anywhere in the overlay tree
+            AssertThat(HasDescendantOfType<ColorRect>(overlay)).IsFalse();
+            AssertThat(HasDescendantOfType<Label>(overlay)).IsFalse();
+            AssertThat(ReferenceEquals(overlay.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+
+            var palette = externalPalette.CopyActivePalette();
+            var mainSnap = new TitleMenuSnapshot(
+                TitleMenuPhase.MainMenu, TitleMenuOption.NewGame, 1,
+                [false, true, false, false, false], null, true, true, true, [], false, 0, [0, 12, 0, 0, 0]);
+            overlay.UpdateFromSnapshot(mainSnap, palette, nowMs: 250);
+            AssertThat(overlay.IsMainMenuVisible).IsTrue();
+            AssertThat(overlay.ActiveBoxPlans.Count).IsEqual(0); // Direct over FBP 2, no box
+            AssertThat(overlay.SelectedBlinkSlot).IsEqual(SelectedBlinkClock.ComputeSlot(250));
+            AssertThat(overlay.TextBuffer.DrawnGlyphCount).IsGreaterEqual(2);
+
+            var loadSnap = mainSnap with { Phase = TitleMenuPhase.LoadSlotSelect, SelectedLoadSlot = 2 };
+            overlay.UpdateFromSnapshot(loadSnap, palette, nowMs: 350);
+            AssertThat(overlay.IsLoadSlotMenuVisible).IsTrue();
+            AssertThat(overlay.ActiveBoxPlans.Count).IsEqual(5);
+            AssertThat(overlay.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(overlay.ActiveBoxPlans[0].ShadowOffset).IsEqual(PalUiBoxDrawer.DefaultShadowOffset);
+            AssertThat(overlay.DigitSliceCount).IsEqual(2); // "12" -> 2 yellow digit slices (19..28)
+            AssertThat(overlay.SelectedBlinkSlot).IsEqual(SelectedBlinkClock.ComputeSlot(350));
+        }
+        finally
+        {
+            overlay.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    [TestCase]
+    public void Batch_u1_confirm_dialog_renders_side_by_side_44_46_boxes_with_blink_and_shared_lut()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont();
+        var confirm = new PalConfirmDialogView(sharedLut);
+        try
+        {
+            confirm.BindResources(uiSheet);
+            confirm.Present(selectionIsYes: true, noLabel: "A", yesLabel: "B", font: font, palette: null, nowMs: 450);
+
+            AssertThat(confirm.IsShown).IsTrue();
+            AssertThat(confirm.BoxPlans.Count).IsEqual(2);
+            AssertThat(confirm.BoxPlans[0].BodyRect.Position.X).IsLess(confirm.BoxPlans[1].BodyRect.Position.X);
+            AssertThat(confirm.BoxPlans[0].BodyRect.Position.Y).IsEqual(confirm.BoxPlans[1].BodyRect.Position.Y);
+            AssertThat(confirm.BoxPlans[0].ShadowOffset).IsEqual(PalUiBoxDrawer.DefaultShadowOffset);
+            AssertThat(confirm.BoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(confirm.SelectedBlinkSlot).IsEqual(SelectedBlinkClock.ComputeSlot(450));
+            AssertThat(ReferenceEquals(confirm.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+        }
+        finally
+        {
+            confirm.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    [TestCase]
+    public void Batch_u1_dialogue_display_supports_center_window_44_46_and_lower_right_portrait_with_shared_lut()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont();
+        var display = new PalDialogueDisplay(sharedLut);
+        try
+        {
+            display.BindResources(uiSheet);
+            var portrait = new PalDialogueIndexedImage
+            {
+                SourceIdentity = "p1", Width = 48, Height = 48,
+                PaletteIndices = Enumerable.Repeat((byte)5, 48 * 48).ToArray(),
+                Alpha = Enumerable.Repeat((byte)255, 48 * 48).ToArray(),
+            };
+            var prompts = Enumerable.Range(0, 3).Select(i => new PalDialogueIndexedImage
+            {
+                SourceIdentity = $"pr{i}", Width = 8, Height = 8,
+                PaletteIndices = Enumerable.Repeat((byte)7, 64).ToArray(),
+                Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
+            }).ToArray();
+            var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+            var content = new DialogueMessageBlock(1, 1, [DialogueMessagePart.FromText("A")]);
+
+            // 1. centerWindow -> single-line 44..46 box, no portrait
+            var centerReq = new TriggerDialogueRequest(
+                Guid.NewGuid(),
+                new TriggerDialogueContext("centerWindow", PortraitId: 0, Color: 0x4F, PlayingRng: false, DelayMilliseconds: 0),
+                [], content, new DialogueDisplaySession(content, 0x4F, 0));
+            display.Start(centerReq, font, null, prompts, palette);
+            AssertThat(display.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(display.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(ReferenceEquals(display.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+
+            // 2. lower -> right-aligned portrait and lowered text origin
+            var lowerReq = new TriggerDialogueRequest(
+                Guid.NewGuid(),
+                new TriggerDialogueContext("lower", PortraitId: 1, Color: 0x4F, PlayingRng: false, DelayMilliseconds: 0),
+                [], content, new DialogueDisplaySession(content, 0x4F, 0));
+            display.Start(lowerReq, font, portrait, prompts, palette);
+            AssertThat(display.PortraitOnRight).IsTrue();
+            AssertThat(display.LastPortraitPosition.X).IsGreater(200);
+            AssertThat(display.LastPortraitPosition.Y).IsGreater(100);
+            AssertThat(display.LastTextOrigin.Y).IsGreater(100);
+            AssertThat(display.ActiveBoxPlans.Count).IsEqual(0);
+        }
+        finally
+        {
+            display.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    private static bool HasDescendantOfType<T>(Node root) where T : Node
+    {
+        foreach (Node child in root.GetChildren())
+        {
+            if (child is T || HasDescendantOfType<T>(child))
+                return true;
+        }
+        return false;
     }
 }
