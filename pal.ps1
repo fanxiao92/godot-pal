@@ -741,7 +741,6 @@ function Invoke-E2ETarget {
     if ($packConfig.Enabled) {
         $cacheInfo = $packConfig
         [void][IO.Directory]::CreateDirectory($cacheInfo.GoldensDir)
-        Invoke-PalLintOnce
         Write-Host "==> Using external read-only .pck asset packs ($($packConfig.Source); shared cache prepare & T3Real link skipped)"
     } else {
         $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
@@ -753,6 +752,7 @@ function Invoke-E2ETarget {
             $env:PAL_ASSETS_PACK_DIR = $packConfig.PackDir
         }
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
+    if ($packConfig.Enabled) { Invoke-PalLintOnce }
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
         $filteredStatus = 'passed'

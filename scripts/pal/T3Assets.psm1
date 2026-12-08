@@ -685,6 +685,10 @@ function Initialize-T3Assets {
                 $dirty.Add($sub)
             }
         }
+        if (@($dirty | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
+            @($dirty | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
+            foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirty.Add($sub) }
+        }
         if ($currentInfo.AssetsHit -and $dirty.Count -eq 0) {
             $currentInfo['LinkMode'] = Set-T3WorktreeLink -WorktreeLinkDir $currentInfo.WorktreeLinkDir -CacheAssetsDir $currentInfo.AssetsDir
             $currentInfo['PreparedNow'] = $false
@@ -692,10 +696,6 @@ function Initialize-T3Assets {
             return @{ IsHit = $true; Info = $currentInfo; DirtySubdomains = $dirty }
         }
         return @{ IsHit = $false; Info = $currentInfo; DirtySubdomains = $dirty }
-    }
-    if (@($dirtySubdomains | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
-        @($dirtySubdomains | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
-        foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirtySubdomains.Add($sub) }
     }
 
     # The front door supplies its mandatory lint after existing read-only validation,

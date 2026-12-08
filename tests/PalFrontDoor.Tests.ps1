@@ -396,17 +396,18 @@ try {
     Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
-    # Frozen r2 synthetic identities: only the authored equipment serialization contract migrates.
+    # Frozen r2 synthetic identities (aligned with M14-2 Win95AssetBaseline default scope and fighter-sprites unification):
+    # only the authored equipment serialization contract migrates.
     $expectedDefaultIdentities = @(
         'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
-        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=f39e63dbd6b427a7',
-        'cutscenes=228060db0d9678ce', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
-        'ui-sprite=f0244e9954b8ba47', 'summon-sprites=bbc1297cfbbb0cab'
+        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=22a296c30450b4bd',
+        'cutscenes=4aa561cac72f0ca0', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
+        'ui-sprite=f0244e9954b8ba47', 'fighter-sprites=28d900c657d77116'
     )
     $expectedFullIdentities = @(
         'dialogue=7122f1c1a5bd1312', 'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
         'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
-        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c', 'summon-sprites=dd20432ae7c634a4',
+        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c',
         'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
         'campaign-data=6134a7c1c78a3da4'
     )
