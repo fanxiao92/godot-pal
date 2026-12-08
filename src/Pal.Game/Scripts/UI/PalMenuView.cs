@@ -253,6 +253,7 @@ public sealed partial class PalMenuView : Node2D
                     fullscreenFbpRect.Texture = statusFbp0Texture;
                     fullscreenFbpRect.Visible = true;
                     ActiveFullscreenFbpId = 0;
+                    PalAssetConsumptionProbe.RecordFullscreenFbp(0);
                 }
                 else
                 {
@@ -349,6 +350,7 @@ public sealed partial class PalMenuView : Node2D
                     fullscreenFbpRect.Texture = equipFbp1Texture;
                     fullscreenFbpRect.Visible = true;
                     ActiveFullscreenFbpId = 1;
+                    PalAssetConsumptionProbe.RecordFullscreenFbp(1);
                 }
 
                 // 0..8 role-select box and gear/stat box

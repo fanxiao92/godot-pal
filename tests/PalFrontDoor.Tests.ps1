@@ -2119,6 +2119,48 @@ PrepareSignature = "$Signature"
     }
     Pass 'External read-only .pck front-door resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility'
 
+    # Case 39: M14-10 Layer C consumed-assets gate (pass on full contract + red-light fail-closed on 0 hits)
+    $layerCGate = Join-Path $repoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
+    Assert-True (Test-Path -LiteralPath $layerCGate -PathType Leaf) 'Test-ConsumedAssetsGate.ps1 must exist'
+    $layerCDir = Join-Path $workDir 'layer-c-gate'
+    [void][IO.Directory]::CreateDirectory($layerCDir)
+    $goodConsumed = Join-Path $layerCDir 'good-consumed.json'
+    [IO.File]::WriteAllText($goodConsumed, (@{
+        formatVersion = 1
+        categories = @{
+            fbp = @{ '2' = 1 }
+            uiSlice = @{ '0' = 2; '18' = 3; '40' = 1; '44' = 2; '66' = 4; '69' = 2 }
+        }
+        uiSpriteSummary = @{
+            totalTrackedFrames = 71
+            litCount = 6
+            litFrames = @(0, 18, 40, 44, 66, 69)
+            unlitFrames = @(1, 2)
+        }
+    } | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    $goodGateOut = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $goodConsumed -Profile all 2>&1
+    Assert-Equal 0 $LASTEXITCODE "Layer C gate must pass when all required contracts have >=1 hit; output: $($goodGateOut -join ' ')"
+    Assert-True (($goodGateOut -join "`n") -match 'gpSpriteUI 6/71 lit') 'Layer C gate must print gpSpriteUI coverage summary'
+
+    $badConsumed = Join-Path $layerCDir 'bad-consumed-zero-hit.json'
+    [IO.File]::WriteAllText($badConsumed, (@{
+        formatVersion = 1
+        categories = @{
+            fbp = @{ '2' = 1 }
+            uiSlice = @{ '0' = 1; '44' = 1 }
+        }
+        uiSpriteSummary = @{
+            totalTrackedFrames = 71
+            litCount = 2
+            litFrames = @(0, 44)
+            unlitFrames = @(18, 40, 66, 69)
+        }
+    } | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+    $badGateOut = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $badConsumed -Profile all 2>&1
+    Assert-Equal 1 $LASTEXITCODE 'Layer C gate must fail closed (exit 1) when any required asset has 0 hits'
+    Assert-True (($badGateOut -join "`n") -match 'uiSlice#18') 'Layer C gate failure must name missing asset uiSlice#18'
+    Pass 'M14-10 Layer C consumed-assets gate positive pass, gpSpriteUI coverage summary, and 0-hit red-light fail-closed'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

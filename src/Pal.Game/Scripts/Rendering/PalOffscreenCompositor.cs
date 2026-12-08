@@ -311,6 +311,8 @@ public partial class PalOffscreenCompositor : Node2D
                 $"Fullscreen FBP {fbp.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
         }
 
+        PalAssetConsumptionProbe.RecordFullscreenFbp(fbp.FbpId);
+
         if (fullScreenFbpTexture is null)
         {
             fullScreenFbpTexture = PalIndexedTextureFactory.CreateRg8FromIndices(
