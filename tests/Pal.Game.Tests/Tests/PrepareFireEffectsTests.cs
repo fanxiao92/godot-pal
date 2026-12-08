@@ -44,7 +44,7 @@ public class PrepareFireEffectsTests
             RetargetPackage(fire, "fire", 7, 1);
             RetargetPackage(summon, "f", 3, 10);
             var fireMapping = PrepareFireEffects.Prepare(fire, Path.Combine(output, "FireEffects"));
-            var summonMapping = PrepareFireEffects.PrepareSummonSprites(summon, Path.Combine(output, "SummonSprites"));
+            var summonMapping = PrepareFireEffects.PrepareSummonSprites(summon, Path.Combine(output, "FighterSprites"));
             AssertThat(fireMapping.Keys.Order().SequenceEqual(new[] { 1, 3 })).IsTrue();
             AssertThat(summonMapping.Keys.SequenceEqual(new[] { 10 })).IsTrue();
 

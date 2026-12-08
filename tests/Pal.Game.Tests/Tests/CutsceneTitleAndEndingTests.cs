@@ -647,7 +647,7 @@ public class CutsceneTitleAndEndingTests
         public byte[] Rng1Frame0 { get; } = [0x06, 42, 43, 0x00];
         public byte[] Rng1Frame1 { get; } = [0x02, 0x06, 44, 45, 0x13];
 
-        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false)
+        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
@@ -681,6 +681,17 @@ public class CutsceneTitleAndEndingTests
                     sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
                 }
             };
+
+            if (includeBattlefield0Fbp)
+            {
+                byte[] fbp0 = new byte[64000]; Array.Fill(fbp0, (byte)11);
+                File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0000.bin"), fbp0);
+                fbpEntries.Add(new
+                {
+                    id = 0, indicesPath = "fbp/fbp_0000.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('0', 64), indicesSha256 = Sha256Hex(fbp0)
+                });
+            }
 
             if (includeEndingWaveFbp)
             {

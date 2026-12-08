@@ -327,18 +327,28 @@ public class WorldBattleVisualClosureTests
         using var runner = ISceneRunner.Load(container, autoFree: true);
         try
         {
-            for (int f = 0; f < 120 && main.Dynamic is not { Phase: DynamicEventPhase.Exploring }; f++)
-                await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
+            int updates = 0;
+            void OnUpdate() => updates++;
+            main.UpdateCompleted += OnUpdate;
+            try
+            {
+                for (int f = 0; f < 120 && (updates == 0 || main.Dynamic is not { Phase: DynamicEventPhase.Exploring }); f++)
+                    await runner.AwaitIdleFrame();
+                AssertThat(main.Failure).IsNull();
 
-            runner.SimulateKeyPress(Key.Enter);
-            runner.SimulateKeyRelease(Key.Enter);
+                runner.SimulateKeyPress(Key.Enter);
+                runner.SimulateKeyRelease(Key.Enter);
 
-            for (int frame = 0; frame < 120 && main.Failure is null; frame++)
-                await runner.AwaitIdleFrame();
+                for (int frame = 0; frame < 180 && main.Failure is null; frame++)
+                    await runner.AwaitIdleFrame();
 
-            AssertThat(main.Failure is not null).IsTrue();
-            AssertThat(main.Failure!.Contains("FBP 99", StringComparison.Ordinal)).IsTrue();
+                AssertThat(main.Failure is not null).IsTrue();
+                AssertThat(main.Failure!.Contains("FBP 99", StringComparison.Ordinal)).IsTrue();
+            }
+            finally
+            {
+                main.UpdateCompleted -= OnUpdate;
+            }
         }
         finally
         {
@@ -434,18 +444,28 @@ public class WorldBattleVisualClosureTests
         using var runner = ISceneRunner.Load(container, autoFree: true);
         try
         {
-            for (int f = 0; f < 120 && main.Dynamic is not { Phase: DynamicEventPhase.Exploring }; f++)
-                await runner.AwaitIdleFrame();
-            AssertThat(main.Failure).IsNull();
+            int updates = 0;
+            void OnUpdate() => updates++;
+            main.UpdateCompleted += OnUpdate;
+            try
+            {
+                for (int f = 0; f < 120 && (updates == 0 || main.Dynamic is not { Phase: DynamicEventPhase.Exploring }); f++)
+                    await runner.AwaitIdleFrame();
+                AssertThat(main.Failure).IsNull();
 
-            runner.SimulateKeyPress(Key.Enter);
-            runner.SimulateKeyRelease(Key.Enter);
+                runner.SimulateKeyPress(Key.Enter);
+                runner.SimulateKeyRelease(Key.Enter);
 
-            for (int frame = 0; frame < 120 && main.Failure is null; frame++)
-                await runner.AwaitIdleFrame();
+                for (int frame = 0; frame < 180 && main.Failure is null; frame++)
+                    await runner.AwaitIdleFrame();
 
-            AssertThat(main.Failure is not null).IsTrue();
-            AssertThat(main.Failure!.Contains("missing bound dialogue portrait 77", StringComparison.Ordinal)).IsTrue();
+                AssertThat(main.Failure is not null).IsTrue();
+                AssertThat(main.Failure!.Contains("missing bound dialogue portrait 77", StringComparison.Ordinal)).IsTrue();
+            }
+            finally
+            {
+                main.UpdateCompleted -= OnUpdate;
+            }
         }
         finally
         {

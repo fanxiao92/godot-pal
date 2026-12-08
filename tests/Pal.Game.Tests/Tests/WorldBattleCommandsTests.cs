@@ -41,7 +41,7 @@ public class WorldBattleCommandsTests
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
-        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture();
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true);
         using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5, startOnEnter: true);
         int previousMaxFps = Engine.MaxFps;
         async Task<(string Setup, string Data, BattleResult Result)> Play(int heldUpdates, bool skip)
@@ -395,7 +395,7 @@ public class WorldBattleCommandsTests
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
-        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture();
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true);
         string selectedCommands = commands;
         if (fadeBeforeRng)
         {
