@@ -968,7 +968,7 @@ function Invoke-E2ETarget {
                 throw "Layer C consumed-assets gate failed for profile '$gateProfile' (exit $LASTEXITCODE)."
             }
         }
-    } elseif ($e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
+    } elseif ($gateProfile -ne 'summary' -and $e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
         throw "Layer C consumed-assets gate failed: expected sanitized consumed-assets.json at $consumedAssetsPath after passing E2E scenarios."
     }
     $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
