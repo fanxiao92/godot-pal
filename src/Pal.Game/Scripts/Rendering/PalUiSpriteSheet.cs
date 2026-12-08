@@ -63,7 +63,10 @@ public sealed class PalUiSpriteSheet
     public bool TryGetSlice(int frameIndex, out PalUiSlice slice)
     {
         if (cache.TryGetValue(frameIndex, out slice))
+        {
+            PalAssetConsumptionProbe.RecordUiSlice(frameIndex);
             return true;
+        }
 
         if (!HasFrame(frameIndex))
         {
@@ -75,6 +78,7 @@ public sealed class PalUiSpriteSheet
         ImageTexture rg8 = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
         slice = new PalUiSlice(frameIndex, rg8, frame.Width, frame.Height);
         cache[frameIndex] = slice;
+        PalAssetConsumptionProbe.RecordUiSlice(frameIndex);
         return true;
     }
 }

@@ -727,6 +727,48 @@ public class RouteCUiFoundationTests
         }
     }
 
+    [TestCase]
+    public void Layer_c_asset_consumption_probe_is_disabled_by_default_and_writes_sanitized_json_when_enabled()
+    {
+        PalAssetConsumptionProbe.Disable();
+        PalAssetConsumptionProbe.Reset();
+        var sheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+
+        // Disabled by default -> zero recorded hits
+        AssertThat(sheet.TryGetSlice(0, out _)).IsTrue();
+        AssertThat(PalAssetConsumptionProbe.Snapshot().UiSpriteSummary.LitCount).IsEqual(0);
+
+        string tmpPath = Path.Combine(Path.GetTempPath(), $"pal-layer-c-{Guid.NewGuid():N}", "consumed-assets.json");
+        try
+        {
+            PalAssetConsumptionProbe.EnableAndReset();
+            AssertThat(sheet.TryGetSlice(0, out _)).IsTrue();
+            AssertThat(sheet.TryGetSlice(44, out _)).IsTrue();
+            AssertThat(sheet.TryGetSlice(69, out _)).IsTrue();
+            PalAssetConsumptionProbe.RecordFullscreenFbp(2);
+            PalAssetConsumptionProbe.RecordBattleEffect(9);
+
+            var snap = Pal.Game.Tests.E2E.E2EScenarioSuite.WriteSanitizedConsumedAssetsJson(tmpPath, mergeExisting: false);
+            AssertThat(snap.UiSpriteSummary.LitCount).IsEqual(3);
+            AssertThat(snap.UiSpriteSummary.LitFrames).ContainsExactly(0, 44, 69);
+            AssertThat(snap.UiSpriteSummary.UnlitFrames.Length).IsEqual(68);
+            AssertThat(snap.Categories["fbp"][2]).IsEqual(1);
+            AssertThat(snap.Categories["battleEffect"][9]).IsEqual(1);
+
+            string rawJson = File.ReadAllText(tmpPath);
+            AssertThat(rawJson.Contains(":\\", StringComparison.Ordinal)).IsFalse();
+            AssertThat(rawJson.Contains("uiSpriteSummary", StringComparison.Ordinal)).IsTrue();
+        }
+        finally
+        {
+            PalAssetConsumptionProbe.Disable();
+            PalAssetConsumptionProbe.Reset();
+            string? dir = Path.GetDirectoryName(tmpPath);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private static PalDialogueFont CreateWideSyntheticFont(string chars)
     {
         var font = new PalDialogueFont { FormatVersion = 1, LineHeight = 16, SourceIdentity = "synthetic-wide" };
