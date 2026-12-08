@@ -17,7 +17,7 @@ public sealed record ExplorationSaveRequest(Guid Id, long Boundary);
 /// host currently has no such session; every non-null session is checked through its own public
 /// read-only state only (never reflection, never private fields — #148 Testing Decision 2).</summary>
 public sealed record ExplorationSaveActivity(
-    ClassicBattleLifecycleSession? Battle,
+    BattleSession? Battle,
     TriggerScriptSession? Trigger,
     DialogueDisplaySession? Dialogue,
     NpcInteractionSession? NpcInteraction,

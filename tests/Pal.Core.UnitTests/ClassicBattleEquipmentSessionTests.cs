@@ -268,16 +268,17 @@ public sealed class ClassicBattleEquipmentSessionTests
     [Fact]
     public void StartBattle_builds_the_lifecycle_from_the_declared_closure()
     {
-        var random = new ScriptedRandom([]);
+        var random = OriginalBattleRandom.FromState(0x12345678);
+        uint originalState = random.CurrentState;
         var script = new TriggerScriptSession(EquipmentEntryRedTests.Events(), TriggerScriptSessionTests.Language(),
             Content(), random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        Assert.Equal((45, 22, 120), (battle.Lifecycle.Current.Combat.Players[1].Attack,
-            battle.Lifecycle.Current.Combat.Players[1].Defense, battle.Lifecycle.Current.Combat.Players[1].Dexterity));
-        Assert.Equal(60000, battle.Lifecycle.Current.Roles[1].Statuses[8]);
-        Assert.Equal(0, battle.Lifecycle.Current.Roles[0].Statuses[8]);
-        random.AssertExhausted();
+        Assert.Equal((45, 22, 120), (battle.Session.Current.Players[1].Attack,
+            battle.Session.Current.Players[1].Defense, battle.Session.Current.Players[1].Dexterity));
+        Assert.Equal(60000, battle.Session.Roles()[1].Statuses[8]);
+        Assert.Equal(0, battle.Session.Roles()[0].Statuses[8]);
+        Assert.Equal(originalState, random.CurrentState);
     }
 
     [Fact]
@@ -335,21 +336,24 @@ public sealed class ClassicBattleEquipmentSessionTests
             var world = DynamicEventWorld.ForHost(
                 new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 15)]), []),
                 new StaticLeader(320, 320, 0, 0, 0, 3,
-                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner);
-            var script = TriggerScriptSession.ForSharedRoles(events, language, content, random, owner, world);
+                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner, new[] { 0, 1 });
+            var formalRandom = OriginalBattleRandom.FromState(0x12345678);
+            uint formalState = formalRandom.CurrentState;
+            var script = TriggerScriptSession.ForSharedRoles(events, language, content, formalRandom, owner, world);
             Assert.Equal(new[] { 18 }, script.GetCurrentEntryRequirements("shared", "npc", 1).BattleTeamIds);
             Assert.Null(script.PendingBattle);
             Assert.Null(script.Music);
             script.Start("shared", "npc", 1);
+            Assert.Equal(formalState, formalRandom.CurrentState);
             Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
             Assert.Equal(new TriggerMusicState(5, 3), script.Music);
             Assert.Equal((90, 15), (world.PartyVitals[1].Hp, world.PartyVitals[1].Mp));
             var battle = Assert.IsType<TriggerBattleRequest>(script.PendingBattle);
             Assert.Equal(18, battle.EnemyTeamId);
-            Assert.Equal((45, 22, 120), (battle.Lifecycle.Current.Combat.Players[1].Attack,
-                battle.Lifecycle.Current.Combat.Players[1].Defense, battle.Lifecycle.Current.Combat.Players[1].Dexterity));
-            Assert.Equal((90, 15), (battle.Lifecycle.Current.Roles[1].Hp, battle.Lifecycle.Current.Roles[1].Mp));
-            Assert.Equal([0, 0, 0, 0, 0, 0, 0, 0, 60000], battle.Lifecycle.Current.Roles[1].Statuses);
+            Assert.Equal((45, 22, 120), (battle.Session.Current.Players[1].Attack,
+                battle.Session.Current.Players[1].Defense, battle.Session.Current.Players[1].Dexterity));
+            Assert.Equal((90, 15), (battle.Session.Roles()[1].Hp, battle.Session.Roles()[1].Mp));
+            Assert.Equal([0, 0, 0, 0, 0, 0, 0, 0, 60000], battle.Session.Roles()[1].Statuses);
             Assert.Equal((35, 18, 100), (content.Players[1].Attack, content.Players[1].Defense, content.Players[1].Dexterity));
             Assert.Equal((95, 20), (content.InitialRoles[1].Hp, content.InitialRoles[1].Mp));
             random.AssertExhausted();
@@ -389,11 +393,14 @@ public sealed class ClassicBattleEquipmentSessionTests
             var world = DynamicEventWorld.ForHost(
                 new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 15)]), []),
                 new StaticLeader(320, 320, 0, 0, 0, 3,
-                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner);
-            var script = TriggerScriptSession.ForSharedRoles(events, language, content, new ScriptedRandom(QueueDraws()), owner, world);
+                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner, new[] { 0, 1 });
+            var formalRandom = OriginalBattleRandom.FromState(0x12345678);
+            uint formalState = formalRandom.CurrentState;
+            var script = TriggerScriptSession.ForSharedRoles(events, language, content, formalRandom, owner, world);
             script.GetCurrentEntryRequirements("shared", "npc", 1);
             script.Start("shared", "npc", 1);
-            Assert.True(script.PendingBattle!.Lifecycle.Current.Combat.Players[1].CanAttackAll);
+            Assert.Equal(formalState, formalRandom.CurrentState);
+            Assert.True(script.PendingBattle!.Session.Current.Players[1].CanAttackAll);
         }
 
         // M9-8 (#313): equipment rgwCooperativeMagic is now unblocked through every entry.
@@ -418,11 +425,14 @@ public sealed class ClassicBattleEquipmentSessionTests
             var world = DynamicEventWorld.ForHost(
                 new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 15)]), []),
                 new StaticLeader(320, 320, 0, 0, 0, 3,
-                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner);
-            var script = TriggerScriptSession.ForSharedRoles(events, language, content, random, owner, world);
+                    new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))), 2, 0, 0, owner, new[] { 0, 1 });
+            var formalRandom = OriginalBattleRandom.FromState(0x12345678);
+            uint formalState = formalRandom.CurrentState;
+            var script = TriggerScriptSession.ForSharedRoles(events, language, content, formalRandom, owner, world);
             script.GetCurrentEntryRequirements("shared", "npc", 1);
             script.Start("shared", "npc", 1);
-            Assert.Equal(coopMagic, script.PendingBattle!.Lifecycle.Current.Combat.Players[1].CooperativeMagic);
+            Assert.Equal(formalState, formalRandom.CurrentState);
+            Assert.Equal(coopMagic, script.PendingBattle!.Session.Current.Players[1].CooperativeMagic);
             random.AssertExhausted();
         }
     }

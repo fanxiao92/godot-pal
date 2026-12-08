@@ -635,7 +635,7 @@ public class CutsceneTitleAndEndingTests
     }
 
     /// <summary>100% synthetic cutscene package prepared through production PrepareCutscenes.Prepare.</summary>
-    private sealed class SyntheticCutsceneFixture : IDisposable
+    internal sealed class SyntheticCutsceneFixture : IDisposable
     {
         private readonly string inputDir;
         private readonly string outputDir;

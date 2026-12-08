@@ -59,13 +59,13 @@ public class RealFirstBattleFlowTests
             // Phase 2 — @09FE engagement: the verified facade hands the real team18 request
             // to the production battle host with both enemy slots alive.
             AssertThat(main.StoryBattle is not null).IsTrue();
-            AssertThat(main.StoryBattle!.Current.Combat.Enemies.Count).IsEqual(2);
-            AssertThat(main.StoryBattle.Current.Combat.Enemies.All(enemy => enemy.Hp > 0)).IsTrue();
+            AssertThat(main.StoryBattle!.Current.Enemies.Count).IsEqual(2);
+            AssertThat(main.StoryBattle.Current.Enemies.All(enemy => enemy.Hp > 0)).IsTrue();
 
             // Phase 3 — bounded real progression: fight a fixed number of presentation-paced
             // rounds and assert the real damage trajectory (strictly more total damage than at
             // engagement; enemies never heal above their engagement HP).
-            int engagementTotal = main.StoryBattle.Current.Combat.Enemies.Sum(enemy => enemy.Hp);
+            int engagementTotal = main.StoryBattle.Current.Enemies.Sum(enemy => enemy.Hp);
             int rounds = 0;
             int lastTotal = engagementTotal;
             while (main.StoryBattle is not null && rounds < 600)
@@ -75,12 +75,12 @@ public class RealFirstBattleFlowTests
                 rounds++;
                 if ((rounds & 63) == 0 && main.StoryBattle is not null)
                 {
-                    int total = main.StoryBattle.Current.Combat.Enemies.Sum(enemy => enemy.Hp);
+                    int total = main.StoryBattle.Current.Enemies.Sum(enemy => enemy.Hp);
                     AssertThat(total).IsLessEqual(lastTotal); // no healing
                     lastTotal = total;
                 }
             }
-            int finalTotal = main.StoryBattle is null ? 0 : main.StoryBattle.Current.Combat.Enemies.Sum(enemy => enemy.Hp);
+            int finalTotal = main.StoryBattle is null ? 0 : main.StoryBattle.Current.Enemies.Sum(enemy => enemy.Hp);
             AssertThat(finalTotal).IsLess(engagementTotal); // real damage landed
             System.Console.WriteLine($"REAL_PHASES:pages={pages} rounds={rounds} engagementTotal={engagementTotal} finalTotal={finalTotal} lost={main.StoryLostTerminal}");
             scene.AssertHealthy();

@@ -12,7 +12,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
-public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu }
+public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary }
 
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect }
 
@@ -123,6 +123,7 @@ public partial class PalStoryBattleView : Node2D
     {
         ArgumentNullException.ThrowIfNull(sprite);
         runtimeFireSprites[effectId] = sprite;
+        if (indexedFireEffects.Keys.Any(key => key.EffectId == effectId)) return;
         foreach (var frame in sprite.Frames)
             indexedFireEffects[(effectId, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
@@ -131,6 +132,7 @@ public partial class PalStoryBattleView : Node2D
     public void RegisterSummonSprite(int chunkIndex, PalSprite sprite)
     {
         ArgumentNullException.ThrowIfNull(sprite);
+        if (indexedSummonFrames.Keys.Any(key => key.ChunkIndex == chunkIndex)) return;
         foreach (var frame in sprite.Frames)
             indexedSummonFrames[(chunkIndex, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }

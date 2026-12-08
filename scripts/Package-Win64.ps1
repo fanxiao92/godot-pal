@@ -1,4 +1,4 @@
-﻿# Windows x64 pure-engine shell exporter, zero-copyright GDPC/Zip auditor, and headless smoke runner (M11-4 #360, ADR-0010).
+# Windows x64 pure-engine shell exporter, zero-copyright GDPC/Zip auditor, and headless smoke runner (M11-4 #360, ADR-0010).
 # Intentionally named Package-Win64.ps1 (not Prepare-*.ps1) to stay distinct from assets prepare wrappers.
 [CmdletBinding(PositionalBinding = $false)]
 param(

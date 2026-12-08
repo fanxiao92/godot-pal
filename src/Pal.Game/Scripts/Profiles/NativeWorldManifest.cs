@@ -422,6 +422,12 @@ public sealed class NativeWorldManifest
     private static BattleRoleSnapshot BuildRoleSnapshot(PalWorldRoleBaseline r)
     {
         Require(r != null && r.RoleId is >= 0 and <= 5, "Invalid PalWorldRoleBaseline");
+        static int Word(int value, string field) => value is >= 0 and <= 65535 ? value
+            : throw new InvalidDataException($"World baseline Role.{field} must be a WORD.");
+        Require(r.ElementalResistance is { Length: 0 or 5 },
+            "World baseline Role.ElementalResistance requires zero or five WORDs.");
+        Require(r.ElementalResistance.All(value => value is >= 0 and <= 65535),
+            "World baseline Role.ElementalResistance must contain WORDs.");
         var exp = new BattleExperienceSnapshot(0, r.Level, 0);
         var hidden = new Dictionary<string, BattleExperienceSnapshot>(StringComparer.Ordinal)
         {
@@ -445,7 +451,16 @@ public sealed class NativeWorldManifest
             exp, hidden, equipment, magics, new int[PlayerSaveContract.RoleStatusCount],
             r.CoveredBy, r.AttackStrength, r.MagicStrength, r.Defense, r.Dexterity, r.FleeRate)
         {
-            SpriteNum = r.SpriteNum,
+            Avatar = Word(r.Avatar, nameof(r.Avatar)),
+            BattleSprite = Word(r.BattleSprite, nameof(r.BattleSprite)),
+            SpriteNum = Word(r.SpriteNum, nameof(r.SpriteNum)),
+            NameWord = Word(r.NameWord, nameof(r.NameWord)),
+            AttackAll = Word(r.AttackAll, nameof(r.AttackAll)),
+            PoisonResistance = Word(r.PoisonResistance, nameof(r.PoisonResistance)),
+            ElementalResistance = Array.AsReadOnly(r.ElementalResistance.Length == 0
+                ? new int[5] : r.ElementalResistance.ToArray()),
+            WalkFrames = Word(r.WalkFrames, nameof(r.WalkFrames)),
+            CooperativeMagic = Word(r.CooperativeMagic, nameof(r.CooperativeMagic)),
         };
     }
 

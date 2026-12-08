@@ -63,7 +63,7 @@ internal sealed class NativeStoryProfileFixture : IDisposable
         Static.Scene.Palette = new PalPalette { Rgb = new byte[768] };
         Save(Static.Scene.Palette, "Palette.tres");
         Static.Scene.Palette = ResourceLoader.Load<PalPalette>(Root + "/Palette.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-        Static.Scene.Sprites[0].Frames[0].Texture = ResourceLoader.Load<Texture2D>(TextureSource);
+        Static.Scene.Sprites[0].Frames[0].Texture = ResourceLoader.Load<Texture2D>(TextureSource, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         Static.SavePacked();
         Write("index.json", currentHookGraph ? Index.Replace("\"instructionCount\":13,\"byteLength\":104", "\"instructionCount\":64,\"byteLength\":512") : useMenu ? Index.Replace("\"instructionCount\":13,\"byteLength\":104", "\"instructionCount\":16,\"byteLength\":128") : useMagic ? Index.Replace("\"instructionCount\":13,\"byteLength\":104", "\"instructionCount\":17,\"byteLength\":136") : Index);
         Write("shared.json", currentHookGraph ? HiddenCurrentGlyphShared(seedDyingGlyph, futureDyingWrite, secondOrderDyingWrite, randomDyingBranch) : useMenu ? UseMenuShared() : useMagic ? UseMagicShared() : Shared);

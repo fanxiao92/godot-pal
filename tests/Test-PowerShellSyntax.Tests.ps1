@@ -1,4 +1,4 @@
-﻿# Public CLI regression; intentionally invalid scripts are UTF-8 fixture data, never project source.
+# Public CLI regression; intentionally invalid scripts are UTF-8 fixture data, never project source.
 [CmdletBinding()]
 param([string]$EvidenceDirectory)
 $ErrorActionPreference = 'Stop'

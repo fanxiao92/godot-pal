@@ -7,7 +7,7 @@ public interface IBattleRandom
     float NextInclusive(float from, float to);
 }
 
-/// <summary>Optional fork seam for owned native RNG adapters used in isolated preview sessions.</summary>
+/// <summary>Optional owned random stream copy for isolated preview sessions.</summary>
 public interface IForkableBattleRandom : IBattleRandom, IDisposable
 {
     IForkableBattleRandom Fork();
@@ -144,6 +144,8 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {
+    /// <summary>Maximum HP for this party member during battle (0 when unspecified in legacy test doubles).</summary>
+    public int MaxHp { get; init; }
     /// <summary>Current and maximum MP for this party member during battle.</summary>
     public int Mp { get; init; }
     public int MaxMp { get; init; }

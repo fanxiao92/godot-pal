@@ -14,12 +14,14 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
-    private readonly ClassicBattleEndScript[] battleEndScripts;
+    private ClassicBattleEndScript[] battleEndScripts;
+    private bool useCurrentEnemyEndScripts;
     private readonly bool isBossBattle;
     private readonly List<BattleSfxEvent> lifecycleSfxEvents = new();
     private AudioStateMachine? attachedAudio;
     private int battleEndScriptIndex = -1;
     private ClassicBattleSession? activeCombat;
+    private int lastEnemyStrikeRawDamage;
     internal ClassicBattleSession? ActiveCombat => activeCombat;
     private int experienceGranted, cashGranted;
     public ClassicBattleLifecycleView Current { get; private set; }
@@ -30,6 +32,11 @@ public sealed class ClassicBattleLifecycleSession
         battleEndScriptIndex >= 0 && battleEndScriptIndex < battleEndScripts.Length ? battleEndScripts[battleEndScriptIndex] : null;
     /// <summary>The victory settlement facts once growth has settled; null before a Won settlement.</summary>
     public ClassicBattleVictorySettlement? VictorySettlement { get; private set; }
+    internal void UseSetupObjectScriptEntries()
+    {
+        useCurrentEnemyEndScripts = true;
+        activeCombat?.UseSetupObjectScriptEntries();
+    }
 
     public ClassicBattleLifecycleSession(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleEnemy enemy,
         ClassicBattleGrowthData growth, IBattleRandom random, BattleEquipmentState? equipment = null)
@@ -121,6 +128,8 @@ public sealed class ClassicBattleLifecycleSession
     /// <summary>Notifies the attached audio state machine that the battle scene has exited (battle.c:1849).</summary>
     public void NotifyBattleExited() => attachedAudio?.ExitBattle();
 
+    internal int LastEnemyStrikeRawDamage => activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
+
     /// <summary>Drains all queued combat and lifecycle SFX events in FIFO order.</summary>
     public IReadOnlyList<BattleSfxEvent> DrainSfxEvents()
     {
@@ -139,6 +148,16 @@ public sealed class ClassicBattleLifecycleSession
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
         activeCombat.SelectAttack(partyIndex, enemySlot);
+        Current = View(activeCombat.Current);
+    }
+
+    public BattleCommandCatalog QueryCommands(int partyIndex) =>
+        activeCombat?.QueryCommands(partyIndex) ?? BattleCommandCatalog.Empty;
+
+    public void SelectPlayerCommand(BattleCommand command)
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.SelectPlayerCommand(command);
         Current = View(activeCombat.Current);
     }
 
@@ -280,12 +299,30 @@ public sealed class ClassicBattleLifecycleSession
         return true;
     }
 
+    internal bool HasPendingNextRound => activeCombat?.HasPendingNextRound == true;
+    internal void EnableRoundBoundaryCheckpoints() => activeCombat!.EnableRoundBoundaryCheckpoints();
+    internal void ContinueNextRound()
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.ContinueNextRound();
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+    }
+
     /// <summary>Resumes the battle after its role hook completed (the script executor acknowledges the
     /// paused battle). Outcome settlement follows the same rules as a regular action resolution.</summary>
     public void AcknowledgeRoleHook()
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
         activeCombat.AcknowledgeRoleHook();
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+    }
+
+    internal void AcknowledgeSetupRoleHook()
+    {
+        if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
+        activeCombat.AcknowledgeSetupRoleHook();
         SyncPartyFromCombat();
         SettleCombatCompletion();
     }
@@ -308,6 +345,40 @@ public sealed class ClassicBattleLifecycleSession
         }
     }
 
+    // Script writes and combat/growth have distinct timing. Import only the words changed by
+    // the private script owner, retaining this lifecycle's newer action counts and settled growth.
+    internal void ApplySetupScriptRoleChange(BattleRoleSnapshot previous, BattleRoleSnapshot next)
+    {
+        if (!roles.TryGetValue(next.RoleId, out var current)) return;
+        var merged = Snapshot(current);
+        for (int field = 0; field < 75; field++)
+        {
+            int value = RoleLiveState.ReadField(next, field);
+            if (value != RoleLiveState.ReadField(previous, field))
+                merged = RoleLiveState.ApplyField(merged, field, value);
+        }
+        int[] statuses = merged.Statuses.ToArray();
+        for (int slot = 0; slot < statuses.Length; slot++)
+            if (next.Statuses[slot] != previous.Statuses[slot]) statuses[slot] = next.Statuses[slot];
+        var hidden = merged.HiddenExperience.ToDictionary(pair => pair.Key, pair =>
+            ApplyExperienceChange(previous.HiddenExperience[pair.Key], next.HiddenExperience[pair.Key], pair.Value),
+            StringComparer.Ordinal);
+        roles[next.RoleId] = new(merged with
+        {
+            Statuses = statuses,
+            PrimaryExperience = ApplyExperienceChange(previous.PrimaryExperience, next.PrimaryExperience, merged.PrimaryExperience),
+            HiddenExperience = hidden
+        });
+        activeCombat!.ApplySetupScriptMagics(previous, next);
+        Current = View(activeCombat!.Current);
+    }
+
+    private static BattleExperienceSnapshot ApplyExperienceChange(BattleExperienceSnapshot previous,
+        BattleExperienceSnapshot next, BattleExperienceSnapshot current) => new(
+        next.Value != previous.Value ? next.Value : current.Value,
+        next.Level != previous.Level ? next.Level : current.Level,
+        next.Count != previous.Count ? next.Count : current.Count);
+
     private void SettleCombatCompletion()
     {
         ClassicBattleView combat = activeCombat!.Current;
@@ -315,6 +386,7 @@ public sealed class ClassicBattleLifecycleSession
         {
             if (combat.Phase == ClassicBattlePhase.Won)
             {
+                if (useCurrentEnemyEndScripts) battleEndScripts = activeCombat.CaptureEnemyEndScripts();
                 attachedAudio?.EnterBattleVictory(isBossBattle, activeCombat.ExperienceGained > 0);
                 SettleGrowth(combat);
                 // battle.c 1334-1337: every enemy's post-victory script runs between the growth
@@ -459,6 +531,7 @@ public sealed class ClassicBattleLifecycleSession
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
                 if (role.Statuses[i] <= 999) role.Statuses[i] = 0;
+        lastEnemyStrikeRawDamage = activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);

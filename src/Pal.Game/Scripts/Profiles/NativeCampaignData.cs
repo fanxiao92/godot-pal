@@ -482,24 +482,7 @@ public sealed class NativeCampaignData
             {
                 if (m is null || m.MagicId is < 0 or > 65535) continue;
                 magicCostByNumber[m.MagicId] = Math.Clamp(m.CostMp, 0, 65535);
-                magics.Add(new BattleMagicRecord(
-                    m.MagicId,
-                    m.BaseDamage,
-                    m.Elemental,
-                    m.CostMp,
-                    ToSignedWord(m.Sound),
-                    m.Effect,
-                    m.Type,
-                    ToSignedWord(m.XOffset),
-                    ToSignedWord(m.YOffset),
-                    m.Type == (int)BattleMagicType.Summon ? m.LayerOffset : ToSignedWord(m.LayerOffset),
-                    m.SummonEffect,
-                    ToSignedWord(m.Speed),
-                    m.KeepEffect,
-                    m.FireDelay,
-                    ToSignedWord(m.EffectTimes),
-                    m.Shake,
-                    m.Wave));
+                magics.Add(ReadBattleMagic(m));
             }
         }
 
@@ -616,7 +599,23 @@ public sealed class NativeCampaignData
         return resolved;
     }
 
-    private static RuntimeObjectUnionTable? BuildObjectTable(
+    internal static BattleMagicRecord ReadBattleMagic(PalCampaignMagic magic) => new(
+        magic.MagicId, magic.BaseDamage, magic.Elemental, magic.CostMp, ToSignedWord(magic.Sound),
+        magic.Effect, magic.Type, ToSignedWord(magic.XOffset), ToSignedWord(magic.YOffset),
+        magic.Type == (int)BattleMagicType.Summon ? magic.LayerOffset : ToSignedWord(magic.LayerOffset),
+        magic.SummonEffect, ToSignedWord(magic.Speed), magic.KeepEffect, magic.FireDelay,
+        ToSignedWord(magic.EffectTimes), magic.Shake, magic.Wave);
+
+    internal static PalCampaignMagic WriteBattleMagic(BattleMagicRecord magic) => new()
+    {
+        MagicId = magic.MagicNumber, BaseDamage = magic.BaseDamage, Elemental = magic.Elemental,
+        CostMp = magic.CostMp, Sound = magic.SoundId, Effect = magic.Effect, Type = magic.Type,
+        XOffset = magic.XOffset, YOffset = magic.YOffset, LayerOffset = magic.LayerOffset,
+        SummonEffect = magic.SummonEffect, Speed = magic.Speed, KeepEffect = magic.KeepEffect,
+        FireDelay = magic.FireDelay, EffectTimes = magic.EffectTimes, Shake = magic.Shake, Wave = magic.Wave
+    };
+
+    internal static RuntimeObjectUnionTable? BuildObjectTable(
         Dictionary<int, PalCampaignObject> objectsById,
         IReadOnlyDictionary<int, string> effectiveViews)
     {
@@ -768,6 +767,7 @@ public sealed class NativeCampaignData
         int enemyTeamId,
         IReadOnlyList<Color> palette,
         PalFbpImage? battleBackground = null,
+        IReadOnlyList<BattleMagicVisualSpec>? spells = null,
         BattleEquipmentState? equipment = null,
         RoleLiveState? liveRoles = null)
     {
@@ -931,6 +931,16 @@ public sealed class NativeCampaignData
         var dummyProfile = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = CampaignDataUri };
 
         var uiSprite = LoadUiSprite();
+        var summons = new Dictionary<int, PalSprite>();
+        foreach (var spell in spells ?? Array.Empty<BattleMagicVisualSpec>())
+            for (BattleMagicVisualSpec? part = spell; part is not null; part = part.FollowUpVisual)
+            {
+                var sprite = part.Type == BattleMagicType.Summon
+                    ? LoadBattleSummonSprite(part.SummonSpriteChunkIndex) : LoadBattleFireSprite(part.Effect);
+                if (sprite is null)
+                    throw new InvalidDataException("Battle visual binding requires the native spell or summon sprite.");
+                if (part.Type == BattleMagicType.Summon) summons[part.SummonSpriteChunkIndex] = sprite;
+            }
 
         return new CheckedBattleVisualProfile(
             dummyProfile,
@@ -941,9 +951,12 @@ public sealed class NativeCampaignData
             new Dictionary<string, string>(StringComparer.Ordinal),
             effectSprite: effectSprite,
             fireEffectSprites: fireSpriteCache,
-            summonSprites: null,
+            summonSprites: summons.Count > 0 ? summons : null,
             magicVisuals: projectedMagicVisuals);
     }
+
+    public PalSprite? LoadBattleFireSprite(int effectId) => LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);
+    public PalSprite? LoadBattleSummonSprite(int chunkIndex) => LoadSpriteCached(FighterSpritesDirectory, chunkIndex, fighterSpriteCache);
 
     private PalSprite? LoadUiSprite()
     {

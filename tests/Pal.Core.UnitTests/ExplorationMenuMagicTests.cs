@@ -275,7 +275,7 @@ public sealed class ExplorationMenuMagicTests
             new Dictionary<int, ClassicBattleGrowthData> { [0] = Growth(), [1] = Growth() },
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new ClassicBattleEnemy(7, 0, 43, 0, 0, 0, 1)] });
         var script = TriggerScriptSession.ForSharedRoles(fixture.Load(), TriggerScriptSessionTests.Language(),
-            content, new BindingRandom(), owner, SharedWorld(owner));
+            content, OriginalBattleRandom.FromState(0x12345678), owner, SharedWorld(owner));
         menu.Open();
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm); // caster select
@@ -303,8 +303,8 @@ public sealed class ExplorationMenuMagicTests
         // menu-deducted MP are the battle's opening state (Story 75's cross-menu consumption).
         script.Start("shared", "battle", 0);
         var request = script.PendingBattle!;
-        Assert.Equal((100, 15), (request.Lifecycle.Current.Roles[0].Hp, request.Lifecycle.Current.Roles[0].Mp));
-        Assert.Equal((100, 40), (request.Lifecycle.Current.Roles[1].Hp, request.Lifecycle.Current.Roles[1].Mp));
+        Assert.Equal((100, 15), (request.Session.Roles()[0].Hp, request.Session.Roles()[0].Mp));
+        Assert.Equal((100, 40), (request.Session.Roles()[1].Hp, request.Session.Roles()[1].Mp));
     }
 
     [Fact]
@@ -331,7 +331,7 @@ public sealed class ExplorationMenuMagicTests
             new Dictionary<int, ClassicBattleGrowthData> { [0] = Growth(), [1] = Growth() },
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new ClassicBattleEnemy(7, 0, 43, 0, 0, 0, 1)] });
         var script = TriggerScriptSession.ForSharedRoles(fixture.Load(), TriggerScriptSessionTests.Language(),
-            content, new BindingRandom(), owner, SharedWorld(owner));
+            content, OriginalBattleRandom.FromState(0x12345678), owner, SharedWorld(owner));
         menu.Open();
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm); // caster select

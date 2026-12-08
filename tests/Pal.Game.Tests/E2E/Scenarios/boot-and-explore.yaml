@@ -2,6 +2,7 @@ name: boot-and-explore
 version: "1"
 description: "Real Scene 4 / Map 10 startup, collision boundary check, exploration walking, and clean exit."
 timeoutSeconds: 90
+battleCapacity: 0
 tolerancePercent: 1.0
 args:
   - --m3-static-resources

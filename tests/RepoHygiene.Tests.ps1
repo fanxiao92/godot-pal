@@ -58,6 +58,32 @@ try {
     Reset-Fixture
     Put 'docs/design/guide.md' "# Guide`n`n## Section One`n`n``````markdown`n[fake](missing.md#bad)`n```````n"
     Check 'links inside fenced code blocks ignored' 0 'PASS repo-hygiene'
+
+    Reset-Fixture
+    Put 'data/raw/README.md' "# Raw`n`nSee [Broken](../../README.md#nonexistent-heading).`n"
+    Check 'non-docs markdown broken anchor rejected' 1 '\[hygiene:broken-anchor\]'
+
+    Reset-Fixture
+    Put 'samples/README.md' "# Sample`n`nPath: C:/Users/alice/scoop/godot.exe`n"
+    Check 'machine-specific personal path in markdown rejected' 1 '\[hygiene:private-path\]'
+
+    Reset-Fixture
+    Put 'scripts/Test-M0.ps1' "# retired`n"
+    Check 'retired legacy script rejected' 1 '\[hygiene:retired-script\]'
+
+    Reset-Fixture
+    Put 'scripts/CheckProc.ps1' "Get-CimInstance Win32_Process`n"
+    Check 'external process CommandLine/Win32_Process scraping rejected' 1 '\[hygiene:process-privacy\]'
+
+    Reset-Fixture
+    Put 'tests/unit.runsettings' "<RunSettings><RunConfiguration><TreatNoTestsAsError>false</TreatNoTestsAsError></RunConfiguration></RunSettings>`n"
+    Check 'weakened unit.runsettings rejected' 1 '\[hygiene:runsettings-strict\]'
+
+    Reset-Fixture
+    Put 'tests/Pal.Game.Tests/Tests/BadObserver.tscn' "[gd_scene load_steps=2 format=3]`n[ext_resource type=`"Script`" path=`"res://Tests/BadObserver.cs`" id=`"1`"]`n[node name=`"Bad`" type=`"Node`"]`nscript = ExtResource(`"1`")`n"
+    Put 'tests/Pal.Game.Tests/Tests/BadObserver.cs' "namespace Pal.Game.Tests; public class BadObserver {}"
+    Put 'tests/Pal.Game.Tests/Tests/BadObserver.cs.uid' "uid://1234"
+    Check 'standalone observer missing EnsureMounted rejected' 1 '\[hygiene:observer-mount\]'
 } finally {
     if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 }

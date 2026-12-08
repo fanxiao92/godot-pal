@@ -49,7 +49,7 @@ public sealed class OpcodeRegistryCompletenessTests
              directory = Path.GetDirectoryName(directory))
         {
             if (File.Exists(Path.Combine(directory, "reference", "sdlpal", "script.c")) &&
-                File.Exists(Path.Combine(directory, "AGENTS.md")))
+                File.Exists(Path.Combine(directory, "GodotPal.sln")))
                 return directory;
         }
         throw new InvalidOperationException(

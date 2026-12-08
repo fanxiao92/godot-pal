@@ -34,7 +34,7 @@ public partial class Main
     private NativeWorldManifest? worldManifest;
     private ActiveSceneScope? worldActiveScene;
     private PalOffscreenCompositor? worldCompositor;
-    private GodotBattleRandom? worldRandom;
+    private OriginalBattleRandom? worldRandom;
     private BattleEquipmentState? worldEquipment;
     private PartyPoisonState? worldPoisons;
     private InventoryLiveState? worldInventory;
@@ -66,7 +66,7 @@ public partial class Main
     private TriggerScriptSession? worldMenuScript;
     private Guid worldMenuScriptRequestId;
     private int worldMenuScriptEntryAddress;
-    private uint worldMenuScriptLastTickMs;
+    private readonly ScriptUpdateClock worldMenuScriptUpdates = new();
     private uint worldMenuTransitionDeadline;
     private WorldTransitionDriver? worldMenuTransition;
     private IReadOnlyList<BattleEquipMenuBinding>? worldEquipMenu;
@@ -93,7 +93,9 @@ public partial class Main
     public InventoryLiveState? WorldInventory => worldInventory;
     /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
     public ScreenTransitionSession? ActiveWorldTransition =>
-        worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
+        worldBattleRequest is not null && worldBattleCursor?.Driver is { } battleDriver ? battleDriver.Session
+            : worldBattleRequest is not null && worldBattleCursor?.FadeToRed is { } battleRed ? battleRed
+            : worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
     /// <summary>Palette ID last applied to the Route C LUT.</summary>
     public int WorldAppliedPaletteId => worldAppliedPaletteId;
     /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
@@ -146,7 +148,7 @@ public partial class Main
             world.PartyRoles,
             world.PartyRoles.Select(_ => (IReadOnlyList<PoisonSlot>)zeroPoisons).ToArray(),
             restoreContent.PoisonLevels);
-        var random = new GodotBattleRandom(selected.BattleSeed);
+        var random = CreateBattleRandom(selected.BattleSeed);
         var saveStorage = new PlayerSaveStorage(selected.SaveDirectory);
         var settingsStorage = new DesktopSettingsStorage(selected.SettingsPath);
         desktopSettingsStorage = settingsStorage;
@@ -371,6 +373,7 @@ public partial class Main
     {
         if (Failure is not null || exited) return;
         WorldDialogueBackgroundRestoreCount++;
+        if (RestorePrivateBattleBackground(isStory: false)) return;
         if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
             worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
         else
@@ -907,6 +910,8 @@ public partial class Main
         bool restored = false;
         foreach (var op in ops)
         {
+            if (op.Revision <= worldPresentedScreenBufferRevision) continue;
+            worldPresentedScreenBufferRevision = op.Revision;
             switch (op.Kind)
             {
                 case ScreenBufferOperationKind.Backup:
@@ -1360,7 +1365,7 @@ public partial class Main
             worldMenuScript = dynamicSession.CreateScriptSession();
             worldMenuScriptRequestId = request.Id;
             worldMenuScriptEntryAddress = scriptAddress;
-            worldMenuScriptLastTickMs = unchecked((uint)Time.GetTicksMsec());
+            worldMenuScriptUpdates.Reset(unchecked((uint)Time.GetTicksMsec() + 100));
             worldMenuTransitionDeadline = 0;
             worldMenuTransition = null;
             if (Display is not null) Display.ZIndex = 200;
@@ -1394,7 +1399,7 @@ public partial class Main
                 worldMenuScript = dynamicSession.CreateScriptSession();
                 worldMenuScriptRequestId = cast.Id;
                 worldMenuScriptEntryAddress = scriptAddress;
-                worldMenuScriptLastTickMs = unchecked((uint)Time.GetTicksMsec());
+                worldMenuScriptUpdates.Reset(unchecked((uint)Time.GetTicksMsec() + 100));
                 worldMenuTransitionDeadline = 0;
                 worldMenuTransition = null;
                 if (Display is not null) Display.ZIndex = 200;
@@ -1423,7 +1428,7 @@ public partial class Main
                 worldMenuScript = dynamicSession.CreateScriptSession();
                 worldMenuScriptRequestId = after.Id;
                 worldMenuScriptEntryAddress = scriptAddress;
-                worldMenuScriptLastTickMs = unchecked((uint)Time.GetTicksMsec());
+                worldMenuScriptUpdates.Reset(unchecked((uint)Time.GetTicksMsec() + 100));
                 worldMenuTransitionDeadline = 0;
                 worldMenuTransition = null;
                 if (Display is not null) Display.ZIndex = 200;
@@ -1459,9 +1464,8 @@ public partial class Main
         if (script.Phase is TriggerScriptPhase.WaitingForSceneWait or TriggerScriptPhase.WaitingForMovement)
         {
             uint now = unchecked((uint)Time.GetTicksMsec());
-            if (unchecked((int)(now - worldMenuScriptLastTickMs)) >= 100)
+            if (worldMenuScriptUpdates.TakeDue(now))
             {
-                worldMenuScriptLastTickMs = now;
                 dynamicSession!.World.AdvanceTriggerTick(script);
                 if (Display is not null) BindDynamicDisplay();
                 SyncWorldConfirmState();

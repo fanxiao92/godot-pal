@@ -44,6 +44,9 @@ jobs:
             ${{ runner.temp }}/pal-ci-dotnet/trx/**
             ${{ runner.temp }}/pal-ci-dotnet/junit/**
             ${{ runner.temp }}/pal-ci-dotnet/coverage/**
+            ${{ runner.temp }}/pal-ci-dotnet/solver-cli-processes/**
+            ${{ runner.temp }}/pal-ci-dotnet/raw/Pal.BattleSolver.IntegrationTests/console.log
+            ${{ runner.temp }}/pal-ci-dotnet/solve-battle-host/**/stages.jsonl
 
   prepare:
     runs-on: ubuntu-24.04

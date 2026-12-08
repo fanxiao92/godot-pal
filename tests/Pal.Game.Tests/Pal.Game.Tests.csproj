@@ -12,8 +12,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="Tests/Fixtures/BattleContextTestFixture.cs" />
+    <Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="Tests/Fixtures/BattleSessionTestDriver.cs" />
     <Compile Include="../Fixtures/SyntheticWorldBundle.cs" Link="Tests/Fixtures/SyntheticWorldBundle.cs" />
     <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" />
+    <ProjectReference Include="../../src/Pal.BattleSolver/Pal.BattleSolver.csproj" />
     <ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="gdUnit4.api" Version="5.1.0-rc7" />
     <PackageReference Include="gdUnit4.test.adapter" Version="3.2.0" />

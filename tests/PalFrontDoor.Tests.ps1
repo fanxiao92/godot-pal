@@ -1,4 +1,4 @@
-﻿# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
+# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
 [CmdletBinding()]
 param([string]$EvidenceDirectory)
 
@@ -76,8 +76,8 @@ try {
     # 1. Help & CLI routing
     $helpRes = Invoke-Pal @('--help')
     Assert-Equal 0 $helpRes.ExitCode 'pal --help should exit 0'
-    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report') 'help output must list all 5 top-level commands'
-    Pass 'help lists all 5 top-level commands'
+    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report' -and $helpRes.StdOut -match 'solve-battle') 'help output must include the public solve-battle command'
+    Pass 'help lists the public commands including solve-battle'
 
     # 2. Unknown command -> exit 1 + run-summary.json with status=error and errorMsg
     $badOut = Join-Path $workDir 'bad-cmd-out'
@@ -114,8 +114,21 @@ try {
 
     $selCore = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('src/Pal.Core/Battle/BattleEngine.cs')
     Assert-Equal 'targeted' $selCore.Mode 'Pal.Core only -> targeted'
-    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Prepare + game:Smoke'
-    Pass 'affected selection: Pal.Core only -> Core/Extract/Prepare + game:Smoke'
+    Assert-SetEqual @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:Smoke') $selCore.Targets 'Pal.Core only -> Core/Extract/Solver/Prepare + game:Smoke'
+    Pass 'affected selection: Pal.Core includes Solver reverse dependencies'
+
+    foreach ($case in @(
+        @{ Path = 'src/Pal.BattleSolver/BattleSolver.cs'; Targets = @('solver-unit', 'solver-integration', 'prepare', 'game:*') },
+        @{ Path = 'tools/Pal.SolveBattle/Program.cs'; Targets = @('solver-integration') },
+        @{ Path = 'tests/Fixtures/SolverBattleFixture.cs'; Targets = @('solver-unit', 'solver-integration') },
+        @{ Path = 'tests/Pal.BattleSolver.UnitTests/BattleSolverTests.cs'; Targets = @('solver-unit') },
+        @{ Path = 'tests/Pal.BattleSolver.IntegrationTests/SolverCliTests.cs'; Targets = @('solver-integration') }
+    )) {
+        $selection = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @($case.Path)
+        Assert-Equal 'targeted' $selection.Mode "$($case.Path) must be targeted"
+        Assert-SetEqual $case.Targets $selection.Targets "$($case.Path) exact consumers"
+    }
+    Pass 'affected selection: Solver library, CLI, tests and shared fixture select their exact consumers'
 
     $selExtract = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/Pal.Extract/Program.cs')
     Assert-Equal 'targeted' $selExtract.Mode 'Pal.Extract -> targeted'
@@ -154,11 +167,14 @@ try {
 
     $selUnknown = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('unmapped/random.txt')
     Assert-Equal 'full' $selUnknown.Mode 'unmatched path must safely fallback to full'
+    $fullTargets = @('core-unit', 'extract-unit', 'extract-integration', 'solver-unit', 'solver-integration', 'prepare', 'game:*')
+    Assert-SetEqual $fullTargets $selUnknown.Targets 'safe full fallback declares Solver targets'
     Assert-SetEqual @('unmapped/random.txt') $selUnknown.UnmatchedFiles 'unmatched path must be reported'
     Pass 'affected selection: unknown path safely falls back to full'
 
     $selForceAll = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('docs/README.md') -ForceAll
     Assert-Equal 'full' $selForceAll.Mode '--all must override pure docs to full'
+    Assert-SetEqual $fullTargets $selForceAll.Targets 'explicit full declares Solver targets'
     Pass 'affected selection: --all forces full'
 
     # 5. End-to-end git repo test for `./pal.ps1 test affected` (pure docs no-op + rename/delete)
@@ -337,7 +353,7 @@ try {
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
     $defScope = Resolve-T3PrepareScope -Scope 'default'
     Assert-Equal 'v4' $defScope.VersionTag 'default T3 prepare scope must use v4'
-    Assert-Equal 'v4-r1' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r1 for ADR-0011 compressed cache'
+    Assert-Equal 'v4-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r2 for lossless native role metadata'
     Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
     Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
     Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
@@ -349,7 +365,7 @@ try {
     Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
-    Assert-Equal 'v4-full-r1' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r1'
+    Assert-Equal 'v4-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r2'
     Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
     Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
@@ -380,6 +396,39 @@ try {
     Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
+    # Frozen r2 synthetic identities: only the authored equipment serialization contract migrates.
+    $expectedDefaultIdentities = @(
+        'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
+        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=f39e63dbd6b427a7',
+        'cutscenes=228060db0d9678ce', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
+        'ui-sprite=f0244e9954b8ba47', 'summon-sprites=bbc1297cfbbb0cab'
+    )
+    $expectedFullIdentities = @(
+        'dialogue=7122f1c1a5bd1312', 'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
+        'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
+        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c', 'summon-sprites=dd20432ae7c634a4',
+        'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
+        'campaign-data=6134a7c1c78a3da4'
+    )
+    Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
+    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every full r2 domain identity'
+    Write-Host 'CHECK story-packages producer serialization contract'
+    $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal 'd14fae9945da576e' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
+    $storyCache = Join-Path $workDir 't3-story-serialization-cache'
+    [void][IO.Directory]::CreateDirectory((Join-Path $storyCache 'DynamicStory/Story'))
+    [IO.File]::WriteAllText((Join-Path $storyCache $storySub.MarkerRelPath), "synthetic native story marker`n", $utf8)
+    $legacyStorySub = $storySub.Clone()
+    $legacyStorySub.Hash = '7a55a165fd85dc73'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $legacyStorySub) 'the old authored contract stamp must remain independently readable'
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the old authored contract stamp must be dirty for equipment WORD serialization'
+    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $storySub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the current authored contract must hit after its producer stamp is written'
+    $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
+    Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
+    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
@@ -395,6 +444,33 @@ try {
     $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
     Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
+
+    $scene4Sub = @($defPlan | Where-Object { $_.Name -eq 'scene4' })[0]
+    $scene4Layout = Join-Path $workDir 't3-native-scene4-layout'
+    [void][IO.Directory]::CreateDirectory((Join-Path $scene4Layout 'Scene4/Scenes'))
+    $nativeScene = Join-Path $scene4Layout 'Scene4/Scenes/Scene.tscn'
+    [IO.File]::WriteAllText($nativeScene, "[gd_scene format=3]`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Exploration.tres'), "native profile`n", $utf8)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
+    Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
+    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
+    [void][IO.Directory]::CreateDirectory($spriteDir)
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
+    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
+    [void][IO.Directory]::CreateDirectory($importDir)
+    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
+    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
+    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
+    [IO.File]::Delete($nativeScene)
+    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'
 
     # Verify test e2e forwards --scope to T3 scope validation
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
@@ -465,12 +541,41 @@ try {
     Assert-True ($t3Md -match 'raw:sha256-0123456789abcdef \+ prepare:v1' -and $t3Md -match 'boot-and-explore/01-boot-scene4' -and $t3Md -match 'contact-sheet\.png' -and $t3Md -match '人工 5 分钟审阅清单') 'T3 report must render cacheKey, frame SHA256/diff table, contact sheet, and manual review checklist'
     Pass 'assets T3 validation and T3 PR evidence report rendering succeed'
 
+    # Presentation evidence is deliberately ineligible for a gameplay-flow PASS.
+    $presentationSum = ($t3Sum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName verificationMode -NotePropertyValue 'presentation'
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName gameplayEligible -NotePropertyValue $false
+    $presentationSum.e2e.scenarios[0] | Add-Member -NotePropertyName scopeMeaning -NotePropertyValue '表现验证，未走真实流程'
+    $presentationReport = Format-MarkdownReport -Summaries @($presentationSum)
+    Assert-True ($presentationReport.Contains('表现验证，未走真实流程') -and $presentationReport.Contains('玩法流程通过：0') -and $presentationReport.Contains('表现检查通过：1')) 'Presentation evidence must retain its exact scope and contribute zero gameplay passes'
+    Assert-Equal 5 $presentationSum.counts.passed 'Presentation scope must not rewrite raw test counters'
+    $gameplayPhase = [pscustomobject]@{ PhaseIndex = 0; VerificationMode = 'gameplay'; GameplayEligible = $true; VerificationSessions = @([pscustomobject]@{ Mode = 'gameplay' }) }
+    $presentationPhase = [pscustomobject]@{ PhaseIndex = 1; VerificationMode = 'presentation'; GameplayEligible = $false; VerificationSessions = @([pscustomobject]@{ Mode = 'presentation' }) }
+    $gameplayScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 1
+    Assert-True ($gameplayScope.gameplayEligible -and $gameplayScope.scopeComplete) 'Complete declared gameplay phase retains its own gameplay eligibility'
+    $mixedScope = Merge-E2EVerificationScope -Phases @($gameplayPhase, $presentationPhase) -ExpectedPhaseCount 2
+    Assert-True ($mixedScope.verificationMode -ceq 'mixed' -and -not $mixedScope.gameplayEligible -and $mixedScope.containsPresentation) 'Presentation phase cannot be erased by another phase or enter gameplay counts'
+    $unknownScope = Merge-E2EVerificationScope -Phases @([pscustomobject]@{ PhaseIndex = 0 }) -ExpectedPhaseCount 1
+    Assert-True ($unknownScope.verificationMode -ceq 'unknown' -and -not $unknownScope.gameplayEligible) 'Missing phase provenance must fail closed for gameplay eligibility'
+    $partialScope = Merge-E2EVerificationScope -Phases @($gameplayPhase) -ExpectedPhaseCount 2
+    Assert-True (-not $partialScope.scopeComplete -and -not $partialScope.gameplayEligible) 'A partial phase run cannot claim complete gameplay validation'
+    $mixedSum = ($presentationSum | ConvertTo-Json -Depth 12) | ConvertFrom-Json
+    $mixedSum.e2e.scenarios[0].verificationMode = 'mixed'
+    $mixedSum.e2e.scenarios[0].scopeMeaning = $mixedScope.scopeMeaning
+    $mixedSum.e2e.scenarios[0] | Add-Member -NotePropertyName containsPresentation -NotePropertyValue $true
+    $mixedReport = Format-MarkdownReport -Summaries @($mixedSum)
+    Assert-True ($mixedReport.Contains('表现验证，未走真实流程') -and $mixedReport.Contains('玩法流程通过：0')) 'Mixed report must preserve presentation meaning and remain ineligible for gameplay passes'
+    Pass 'presentation report preserves scope and excludes gameplay passes'
+
     # Case 22: check-ledger passes when synced and detects drift on an isolated copy (never mutates tracked repo files)
     $ledgerRes = Invoke-Pal @('test', 'check-ledger')
     Assert-Equal 0 $ledgerRes.ExitCode "check-ledger on synced repo must exit 0; stderr=$($ledgerRes.Stderr)"
     Import-Module (Join-Path $repoRoot 'scripts/pal/CapabilityLedger.psm1') -Force
+    $freshLedger = Join-Path $workDir 'fresh-capabilities-ledger.md'
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger -Update
+    Invoke-CapabilityLedgerCheck -RepositoryRoot $repoRoot -LedgerPath $freshLedger
     $tamperedLedger = Join-Path $workDir 'tampered-capabilities-ledger.md'
-    $origLedgerText = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs/generated/capabilities-ledger.md'), $utf8)
+    $origLedgerText = [IO.File]::ReadAllText($freshLedger, $utf8)
     [IO.File]::WriteAllText($tamperedLedger, ($origLedgerText + "`n<!-- tampered -->`n"), $utf8)
     $driftThrew = $false
     $driftMsg = ''
@@ -482,6 +587,7 @@ try {
     }
     Assert-True $driftThrew 'tampered isolated ledger copy must throw drift error'
     Assert-True ($driftMsg -match 'check-ledger --update') "drift error must include regeneration command; got: $driftMsg"
+    Assert-True ($helpRes.StdOut -match 'prepare:v4') 'pal.ps1 --help must reflect current T3PrepareVersion (prepare:v4)'
     Pass 'test check-ledger passes when synced and detects drift on isolated copy'
 
     # Case 23: assets inspect fails cleanly when PAL_RAW_DATA_DIR is unset, and outputs pure redacted JSON on synthetic MKF fixture
@@ -519,12 +625,12 @@ try {
 
     # Case 24: scripts/Sync-AgentSkills.ps1 is idempotent in a temp repo
     $syncRepo = Join-Path $workDir 'sync-skills-repo'
-    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/verify'))
-    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/verify/SKILL.md'), "# verify`n", $utf8)
+    [void][IO.Directory]::CreateDirectory((Join-Path $syncRepo '.agents/skills/sample-skill'))
+    [IO.File]::WriteAllText((Join-Path $syncRepo '.agents/skills/sample-skill/SKILL.md'), "# sample-skill`n", $utf8)
     $syncScript = Join-Path $repoRoot 'scripts/Sync-AgentSkills.ps1'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'first Sync-AgentSkills.ps1 run must exit 0'
-    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/verify/SKILL.md') -PathType Leaf) 'bridged .claude/skills/verify/SKILL.md must be readable'
+    Assert-True (Test-Path -LiteralPath (Join-Path $syncRepo '.claude/skills/sample-skill/SKILL.md') -PathType Leaf) 'bridged .claude/skills/sample-skill/SKILL.md must be readable'
     & pwsh -NoProfile -NonInteractive -File $syncScript -RepositoryRoot $syncRepo | Out-Null
     Assert-Equal 0 $LASTEXITCODE 'second Sync-AgentSkills.ps1 run must be idempotent and exit 0'
     Pass 'scripts/Sync-AgentSkills.ps1 bridges .claude/skills idempotently'

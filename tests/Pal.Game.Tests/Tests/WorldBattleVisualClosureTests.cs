@@ -77,7 +77,7 @@ public class WorldBattleVisualClosureTests
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
                 host.Tap(Key.Enter);
-                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round >= 1, maxFrames: 600);
+                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round >= 1, maxFrames: 600);
                 AssertThat(observedDamageDigits).IsTrue();
 
                 // 2. Healing item (101: +30 HP) -> observe Yellow healing floating digits
@@ -86,7 +86,7 @@ public class WorldBattleVisualClosureTests
                 host.Tap(Key.Enter);
                 await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AllyTargetMenu);
                 host.Tap(Key.Enter);
-                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round >= 2, maxFrames: 600);
+                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round >= 2, maxFrames: 600);
                 AssertThat(observedHealingDigits).IsTrue();
             }
             finally
@@ -166,7 +166,7 @@ public class WorldBattleVisualClosureTests
                 await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
                 host.Tap(Key.Enter);
 
-                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Combat.Round >= 1, maxFrames: 800);
+                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round >= 1, maxFrames: 800);
 
                 AssertThat(observedPlayerFireEffect).IsTrue();
                 AssertThat(observedSpellWave).IsTrue();
@@ -813,7 +813,7 @@ public class WorldBattleVisualClosureTests
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             var err = ResourceSaver.Save(resource, uri);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
-            resource.TakeOverPath(uri);
+            resource.SetPathCache(uri);
             return resource;
         }
 

@@ -37,7 +37,7 @@ public class StoryRoundtripSceneTests
             {
                 if (main.StoryBattle is null) return;
                 var draw = main.StoryDrawSnapshot!.Value;
-                if (main.StoryBattle.Current.Combat.Enemies[0].Hp == 0 && !observedDisappearance)
+                if (main.StoryBattle.Current.Enemies[0].Hp == 0 && !observedDisappearance)
                 {
                     AssertThat(draw.PartyEnemies.Select(enemy => enemy.Hp).SequenceEqual(new[]
                         { main.StoryBattleMode == StoryBattlePresentation.Feedback && !draw.ResultVisible ? 43 : 0, 43 })).IsTrue();
@@ -69,7 +69,7 @@ public class StoryRoundtripSceneTests
                 AssertThat(draw.PartyEnemies[1].Position == new Vector2(128, 104)).IsTrue();
                 AssertThat(draw.PartyEnemies.Select(enemy => enemy.Hp).SequenceEqual(new[] { 43, 43 })).IsTrue();
                 AssertThat(draw.PartyEnemies.All(enemy => enemy.Visible)).IsTrue();
-                AssertThat(main.StoryBattle.Current.Combat.Enemies.Select(enemy => enemy.Id)
+                AssertThat(main.StoryBattle.Current.Enemies.Select(enemy => enemy.Id)
                     .SequenceEqual(new[] { 7, 7 })).IsTrue();
             }
             using var host = new StoryHost(selection, [new(100, 120), new(128, 104)], [new(240, 170)], Observe);
@@ -118,7 +118,7 @@ public class StoryRoundtripSceneTests
             void Observe(Main main)
             {
                 if (main.StoryBattle is not { } battle) return;
-                var combat = battle.Current.Combat;
+                var combat = battle.Current;
                 var draw = main.StoryDrawSnapshot!.Value;
                 if (!first)
                 {
@@ -219,7 +219,7 @@ public class StoryRoundtripSceneTests
                 AssertThat(wrappedZero && removed).IsTrue();
                 AssertThat(hitTargets.SetEquals(new[] { 0, 1 })).IsTrue();
                 AssertThat(enemyPoses.SetEquals(Enumerable.Range(0, 21))).IsTrue();
-                AssertThat(old.StoryBattle!.Current.Combat.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 43 - host.Actions[0].Damage })).IsTrue();
+                AssertThat(old.StoryBattle!.Current.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 43 - host.Actions[0].Damage })).IsTrue();
             }
             AssertThat(GodotObject.IsInstanceValid(old)).IsFalse();
             AssertThat(Input.IsKeyPressed(Key.Enter) || Input.IsKeyPressed(Key.Right)).IsFalse();
@@ -313,7 +313,7 @@ public class StoryRoundtripSceneTests
                 if (!first)
                 {
                     first = true; // First actual completion, not the first matching draw.
-                    AssertThat(main.StoryBattle!.Current.Combat.Enemies.Select(enemy => (enemy.Id, enemy.IsEmpty)).ToArray())
+                    AssertThat(main.StoryBattle!.Current.Enemies.Select(enemy => (enemy.Id, enemy.IsEmpty)).ToArray())
                         .IsEqual(new[] { (0, true), (7, false), (0, true), (7, false), (0, true) });
                     AssertThat(draw.PartyEnemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 43, 0, 43, 0 });
                     AssertThat(draw.PartyEnemies.Select(enemy => enemy.Visible).ToArray())
@@ -343,18 +343,18 @@ public class StoryRoundtripSceneTests
                 // Member 0 confirms attack; the target menu starts at the first alive slot 1.
                 await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
                 await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-                AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(1);
+                AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(1);
                 // Member 1 cycles right across empty slot 2 to the last loaded slot 3.
                 await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
                 host.Tap(Key.Right);
                 await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-                AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsEqual(3);
+                AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsEqual(3);
                 // Member 2 keeps the default first-alive target; its confirm builds the queue.
                 await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
                 await host.ConfirmMenu(StoryBattlePresentation.Resolving);
-                AssertThat(battle.Current.Combat.Players.Select(player => player.SelectedEnemySlot).ToArray())
+                AssertThat(battle.Current.Players.Select(player => player.SelectedEnemySlot).ToArray())
                     .IsEqual(new int?[] { 1, 3, 1 });
-                AssertThat(battle.Current.Combat.ActionQueue.Count).IsEqual(5);
+                AssertThat(battle.Current.ActionQueue.Count).IsEqual(5);
                 while (script.PendingBattle is not null && old.StoryBattleMode != StoryBattlePresentation.Settlement)
                 {
                     await host.Wait(() => old.StoryBattleMode is StoryBattlePresentation.Feedback or StoryBattlePresentation.Settlement
@@ -366,9 +366,9 @@ public class StoryRoundtripSceneTests
                 // Every presented action targets a loaded slot; empty slots never act or answer.
                 AssertThat(host.Actions.All(action => action.Attacker == ClassicBattleSide.Player)).IsTrue();
                 AssertThat(host.Actions.All(action => action.TargetIndex is 1 or 3)).IsTrue();
-                AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-                AssertThat(battle.Current.Combat.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
-                AssertThat(battle.Current.Combat.Enemies.Select(enemy => enemy.IsEmpty).ToArray())
+                AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+                AssertThat(battle.Current.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
+                AssertThat(battle.Current.Enemies.Select(enemy => enemy.IsEmpty).ToArray())
                     .IsEqual(new[] { true, false, true, false, true });
                 // Both loaded slots' rewards settle exactly once; the empty slots contribute nothing.
                 await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Settlement);
@@ -532,48 +532,48 @@ public class StoryRoundtripSceneTests
             // The first member's cancel is the boundary no-op: same menu, no commit, no queue.
             host.Tap(Key.Escape);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(0);
-            AssertThat(battle.Current.Combat.Players.All(player => player.SelectedEnemySlot is null)).IsTrue();
-            AssertThat(battle.Current.Combat.ActionQueue.Count).IsEqual(0);
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(0);
+            AssertThat(battle.Current.Players.All(player => player.SelectedEnemySlot is null)).IsTrue();
+            AssertThat(battle.Current.ActionQueue.Count).IsEqual(0);
             // Cancelling the target returns to the action menu without committing member 0.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Escape);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsNull();
             // Member 0 commits slot 3 (cycling across the empty slot 2).
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Right);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(3);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(3);
             // Member 1's action-menu cancel reopens member 0's still-editable selection.
             host.Tap(Key.Escape);
-            await host.Wait(() => battle.Current.Combat.SelectingPlayerIndex == 0);
+            await host.Wait(() => battle.Current.SelectingPlayerIndex == 0);
             AssertThat(old.StoryBattleMode).IsEqual(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsNull();
             // Re-entering the target menu restarts from the first alive slot; member 0 re-edits to 1.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(1);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(1);
             // Member 1: a target cancel then re-confirm keeps the default first-alive target.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Escape);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsEqual(1);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsEqual(1);
             // Member 2's cancel reopens member 1; member 1 re-edits onto slot 3.
             host.Tap(Key.Escape);
-            await host.Wait(() => battle.Current.Combat.SelectingPlayerIndex == 1);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(1);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsNull();
+            await host.Wait(() => battle.Current.SelectingPlayerIndex == 1);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(1);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsNull();
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Right);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsEqual(3);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsEqual(3);
             // The final member's commit closes editing and builds the queue.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
-            AssertThat(battle.Current.Combat.Players.Select(player => player.SelectedEnemySlot).ToArray())
+            AssertThat(battle.Current.Players.Select(player => player.SelectedEnemySlot).ToArray())
                 .IsEqual(new int?[] { 1, 3, 1 });
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
             while (script.PendingBattle is not null && old.StoryBattleMode != StoryBattlePresentation.Settlement)
@@ -587,8 +587,8 @@ public class StoryRoundtripSceneTests
             // Every presented action targets a loaded slot; the party wins and settles exactly once.
             AssertThat(host.Actions.All(action => action.Attacker == ClassicBattleSide.Player)).IsTrue();
             AssertThat(host.Actions.All(action => action.TargetIndex is 1 or 3)).IsTrue();
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-            AssertThat(battle.Current.Combat.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Current.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Settlement);
             AssertThat(old.StorySettlementLine!.Contains(":6", StringComparison.Ordinal)
                 && old.StorySettlementLine.Contains("10", StringComparison.Ordinal)).IsTrue();
@@ -627,7 +627,7 @@ public class StoryRoundtripSceneTests
         void Observe(Main observed)
         {
             if (observed.StoryBattle is not { } battle) return;
-            var combat = battle.Current.Combat;
+            var combat = battle.Current;
             if (!sawDefendPose && observed.StoryBattleMode == StoryBattlePresentation.Feedback
                 && combat.LastAction is { Attacker: ClassicBattleSide.Player, ActorIndex: 2 }
                 && observed.StoryDrawSnapshot is { } pose)
@@ -659,24 +659,24 @@ public class StoryRoundtripSceneTests
             // Member 0's D commit has no target menu: member 1 already selects, nothing consumed.
             host.Tap(Key.D);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu
-                && battle.Current.Combat.SelectingPlayerIndex == 1);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsNull();
-            AssertThat(battle.Current.Combat.ActionQueue.Count).IsEqual(0);
+                && battle.Current.SelectingPlayerIndex == 1);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.ActionQueue.Count).IsEqual(0);
             // The classic cancel reopens member 0's committed defend like any newest selection.
             host.Tap(Key.Escape);
-            await host.Wait(() => battle.Current.Combat.SelectingPlayerIndex == 0
+            await host.Wait(() => battle.Current.SelectingPlayerIndex == 0
                 && old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             // Re-commit members 0 and 1 as defenders.
             host.Tap(Key.D);
-            await host.Wait(() => battle.Current.Combat.SelectingPlayerIndex == 1);
+            await host.Wait(() => battle.Current.SelectingPlayerIndex == 1);
             host.Tap(Key.D);
-            await host.Wait(() => battle.Current.Combat.SelectingPlayerIndex == 2);
+            await host.Wait(() => battle.Current.SelectingPlayerIndex == 2);
             // 'd' in the target menu is not a defend input (input.c gates it to the move menu).
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.D);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.TargetMenu);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(2);
-            AssertThat(battle.Current.Combat.Players[2].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(2);
+            AssertThat(battle.Current.Players[2].SelectedEnemySlot).IsNull();
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
             while (script.PendingBattle is not null && old.StoryBattleMode != StoryBattlePresentation.Settlement)
@@ -687,16 +687,24 @@ public class StoryRoundtripSceneTests
                     await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
                     await host.ConfirmMemberTarget(battle);
                 }
-                await host.Wait(() => old.StoryBattleMode is StoryBattlePresentation.Feedback or StoryBattlePresentation.Settlement
+                await host.Wait(() => old.StoryBattleMode is StoryBattlePresentation.AttackMenu
+                    or StoryBattlePresentation.Feedback or StoryBattlePresentation.Settlement
                     || script.PendingBattle is null);
                 if (script.PendingBattle is null || old.StoryBattleMode == StoryBattlePresentation.Settlement) break;
+                // A completed round may already be selecting again at the observed update.
+                // Feed that legal menu boundary instead of waiting for feedback without input.
+                if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
+                {
+                    AssertThat(battle.Current.Phase).IsEqual(ClassicBattlePhase.Selecting);
+                    continue;
+                }
                 await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback
                     || script.PendingBattle is null);
             }
             AssertThat(sawDefendPose).IsTrue();
             AssertThat(sawClearedCounts).IsTrue();
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-            AssertThat(battle.Current.Combat.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0 });
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Current.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0 });
             // Plain PartyWin authors zero rewards, so the victory completes without settlement
             // lines (the PartyThreePlayers precedent's tail).
             await host.Wait(() => old.StoryBattleMode is null);
@@ -732,7 +740,7 @@ public class StoryRoundtripSceneTests
         IReadOnlyList<ClassicBattleAction>? capturedStrike = null;
         void Observe(Main observed)
         {
-            var combat = observed.StoryBattle?.Current.Combat;
+            var combat = observed.StoryBattle?.Current;
             if (observed.StoryBattleMode == StoryBattlePresentation.TargetMenu && combat?.SelectingPlayerIndex == 0)
                 capableMemberSawTargetMenu = true;
             if (combat?.LastAction is { Attacker: ClassicBattleSide.Player, AttackAll: true }
@@ -767,15 +775,15 @@ public class StoryRoundtripSceneTests
             var script = old.Dialogue!.Session!;
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
-            AssertThat(battle.Current.Combat.Players[0].CanAttackAll).IsTrue();
-            AssertThat(battle.Current.Combat.Players[1].CanAttackAll).IsFalse();
+            AssertThat(battle.Current.Players[0].CanAttackAll).IsTrue();
+            AssertThat(battle.Current.Players[1].CanAttackAll).IsFalse();
             // Member 0's Attack confirm commits the all-target selection directly: member 1 is
             // already selecting and the classic target menu never opened for the capable member.
             host.Tap(Key.Enter);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu
-                && battle.Current.Combat.SelectingPlayerIndex == 1);
-            AssertThat(battle.Current.Combat.Players[0].SelectedAttackAll).IsTrue();
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsNull();
+                && battle.Current.SelectingPlayerIndex == 1);
+            AssertThat(battle.Current.Players[0].SelectedAttackAll).IsTrue();
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsNull();
             // Member 1 keeps the classic single-target menu; the final commit builds the queue.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
@@ -791,8 +799,8 @@ public class StoryRoundtripSceneTests
             AssertThat(strikeTargets.Count > 0).IsTrue();
             AssertThat(strikeTargets.All(targets => targets.SequenceEqual(new[] { 1, 3 }))).IsTrue();
             AssertThat(strikeSingleCritical.All(single => single)).IsTrue(); // one roll covers the whole strike
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-            AssertThat(battle.Current.Combat.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Current.Enemies.Select(enemy => enemy.Hp).ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0 });
             // Both struck enemies displayed their own damage number at once (fight.c 2198-2212).
             AssertThat(numberSlots.Count >= 2).IsTrue();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Settlement);
@@ -914,7 +922,7 @@ public class StoryRoundtripSceneTests
         AssertThat(host.Actions[0].Attacker).IsEqual(ClassicBattleSide.Player);
         AssertThat(host.Main.StoryDrawSnapshot!.Value.PlayerFrame).IsEqual(7);
         AssertThat(host.Main.StoryDisplayedEnemyHp == 43).IsTrue();
-        AssertThat(host.Main.StoryBattle!.Current.Combat.EnemyHp < 43).IsTrue();
+        AssertThat(host.Main.StoryBattle!.Current.EnemyHp < 43).IsTrue();
         AssertThat(host.Main.StoryResultVisible).IsFalse();
         await host.Wait(() => host.Main.StoryBattlePose is { Pose: 8 });
         var numbers = host.Main.GetChildren().OfType<PalStoryBattleView>().Single().NumberDigits;
@@ -945,12 +953,12 @@ public class StoryRoundtripSceneTests
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var pending = script.PendingBattle!;
             var battle = old.StoryBattle!;
-            AssertThat(ReferenceEquals(pending.Lifecycle, battle)).IsTrue();
+            AssertThat(ReferenceEquals(pending.Session, battle)).IsTrue();
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
             await host.Wait(() => host.Actions.Count == 1);
-            AssertThat(battle.Current.Combat.PlayerHp > 0 && battle.Current.Combat.EnemyHp > 0).IsTrue();
-            AssertThat(battle.Completion).IsNull();
+            AssertThat(battle.Current.PlayerHp > 0 && battle.Current.EnemyHp > 0).IsTrue();
+            AssertThat(battle.Result).IsNull();
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
             await host.Wait(() => host.PendingOuterCallbacks.Count >= 2);
             AssertThat(host.NonterminalReturns.Count).IsEqual(2);
@@ -974,7 +982,7 @@ public class StoryRoundtripSceneTests
             }
             AssertThat(host.NonterminalReturns[0].Mode == StoryBattlePresentation.Resolving).IsTrue();
             AssertThat(host.PendingOuterCallbacks[0].Mode == StoryBattlePresentation.Feedback).IsTrue();
-            AssertThat(host.NonterminalReturns[1].Mode == StoryBattlePresentation.AttackMenu).IsTrue();
+            AssertThat(host.NonterminalReturns[1].Mode == StoryBattlePresentation.RoundBoundary).IsTrue();
             AssertThat(host.PendingOuterCallbacks[1].Mode == StoryBattlePresentation.AttackMenu).IsTrue();
             AssertThat(host.NonterminalReturns[0].Counter != host.NonterminalReturns[1].Counter).IsTrue();
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
@@ -991,8 +999,8 @@ public class StoryRoundtripSceneTests
             AssertThat(host.Actions[1].Round).IsEqual(1);
             AssertThat(host.Actions[2].Round).IsEqual(2);
             AssertThat(ReferenceEquals(host.Actions[0], host.Actions[1]) || ReferenceEquals(host.Actions[1], host.Actions[2])).IsFalse();
-            AssertThat(battle.Current.Combat.PlayerHp > 0 && battle.Current.Combat.EnemyHp > 0).IsTrue();
-            AssertThat(battle.Completion).IsNull();
+            AssertThat(battle.Current.PlayerHp > 0 && battle.Current.EnemyHp > 0).IsTrue();
+            AssertThat(battle.Result).IsNull();
             AssertThat(script.CallId).IsEqual(call);
             AssertThat(script.SourceRequestId == origin).IsTrue();
             AssertThat(ReferenceEquals(script.PendingBattle, pending) && ReferenceEquals(old.StoryBattle, battle)).IsTrue();
@@ -1009,7 +1017,7 @@ public class StoryRoundtripSceneTests
             AssertThat(old.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(0);
             AssertThat(ReferenceEquals(script.PendingBattle, pending)).IsTrue();
             AssertThat(script.PendingDisplay).IsNull();
-            AssertThat(battle.Completion).IsNull();
+            AssertThat(battle.Result).IsNull();
             AssertThat(old.Failure).IsNull();
         }
         AssertThat(GodotObject.IsInstanceValid(old)).IsFalse();
@@ -1050,7 +1058,7 @@ public class StoryRoundtripSceneTests
         TriggerScriptSession? observedSession = null;
         IReadOnlyDictionary<int, BattleRoleSnapshot>? liveProjection = null;
         BattleRoleSnapshot[] initialRoles = [], prefixRoles = [], settledRoles = [];
-        ClassicBattleLifecycleSession? observedBattle = null;
+        BattleSession? observedBattle = null;
         ClassicBattleAction? enemyResponse = null;
         Guid observedCall = Guid.Empty, observedOrigin = Guid.Empty;
         bool searchDelivered = false, observedPrefix = false;
@@ -1119,15 +1127,15 @@ public class StoryRoundtripSceneTests
             {
                 observedEntry = true;
                 observedBattle = entering;
-                AssertThat(entering.Current.Combat.Players.Select(p => p.Hp).SequenceEqual(new[] { 97, 92 }))
+                AssertThat(entering.Current.Players.Select(p => p.Hp).SequenceEqual(new[] { 97, 92 }))
                     .OverrideFailureMessage("Story battle must consume prefix-current HP [97,92], not startup [100,95].").IsTrue();
-                AssertPrefixRole(entering.Current.Roles[0], 0); AssertPrefixRole(entering.Current.Roles[1], 1);
+                AssertPrefixRole(entering.Roles()[0], 0); AssertPrefixRole(entering.Roles()[1], 1);
                 AssertThat(observedPrefix).IsTrue();
-                AssertThat(ReferenceEquals(session.PendingBattle!.Lifecycle, entering)).IsTrue();
-                AssertThat(entering.Current.Combat.Players.Select(p => p.RoleId).SequenceEqual(new[] { 0, 1 })).IsTrue();
-                AssertThat(entering.Current.Combat.Players.Select(p => p.Attack).SequenceEqual(new[] { 40, 35 })).IsTrue();
-                AssertThat(entering.Current.Combat.Players.Select(p => p.Defense).SequenceEqual(new[] { 20, 18 })).IsTrue();
-                AssertThat(entering.Current.Combat.Players.All(p => p.Dexterity == 100)).IsTrue();
+                AssertThat(ReferenceEquals(session.PendingBattle!.Session, entering)).IsTrue();
+                AssertThat(entering.Current.Players.Select(p => p.RoleId).SequenceEqual(new[] { 0, 1 })).IsTrue();
+                AssertThat(entering.Current.Players.Select(p => p.Attack).SequenceEqual(new[] { 40, 35 })).IsTrue();
+                AssertThat(entering.Current.Players.Select(p => p.Defense).SequenceEqual(new[] { 20, 18 })).IsTrue();
+                AssertThat(entering.Current.Players.All(p => p.Dexterity == 100)).IsTrue();
             }
             AssertThat(ReferenceEquals(world, observedWorld) && ReferenceEquals(owner, observedOwner)
                 && ReferenceEquals(session, observedSession)).IsTrue();
@@ -1160,14 +1168,14 @@ public class StoryRoundtripSceneTests
                     AssertPrefixRole(owner.Roles[roleId], roleId);
                     AssertThat(ReferenceEquals(owner.Roles[roleId], prefixRoles[roleId])).IsTrue();
                 }
-                if (lifecycle.Current.Combat.LastAction is { Attacker: ClassicBattleSide.Enemy } response)
+                if (lifecycle.Current.LastAction is { Attacker: ClassicBattleSide.Enemy } response)
                     enemyResponse ??= response;
             }
             else if (observedEntry && !observedCommit)
             {
                 observedCommit = true; // First publication after the owned final ACK, regardless of values.
-                var receipt = observedBattle!.Completion!;
-                AssertThat(observedBattle.OwnsCompletion(receipt)).IsTrue();
+                var receipt = observedBattle!.Result!;
+                AssertThat(observedBattle.OwnsResult(receipt)).IsTrue();
                 AssertThat(receipt.Outcome).IsEqual(ClassicBattlePhase.Won);
                 AssertThat(receipt.ExperienceGranted).IsEqual(0); AssertThat(receipt.CashGranted).IsEqual(0);
                 AssertThat(session.PendingBattle).IsNull();
@@ -1194,7 +1202,7 @@ public class StoryRoundtripSceneTests
                     AssertThat(role.MaxHp).IsEqual(150); AssertThat(role.MaxMp).IsEqual(50);
                     AssertThat(role.Level).IsEqual(2); AssertThat(role.PrimaryExperience.Value).IsEqual(0);
                     AssertThat(ReferenceEquals(role, initialRoles[roleId])).IsFalse();
-                    var settled = observedBattle.Current.Roles[roleId];
+                    var settled = observedBattle.Roles()[roleId];
                     AssertThat(ReferenceEquals(role, settled)).IsFalse();
                     AssertThat(role.Hp).IsEqual(settled.Hp); AssertThat(role.Mp).IsEqual(settled.Mp);
                     AssertThat(role.RoleId).IsEqual(settled.RoleId);
@@ -1248,26 +1256,26 @@ public class StoryRoundtripSceneTests
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
             var request = script.PendingBattle!;
-            AssertThat(ReferenceEquals(old.StoryBattle, request.Lifecycle)).IsTrue();
+            AssertThat(ReferenceEquals(old.StoryBattle, request.Session)).IsTrue();
             short leaderX = old.Exploration!.Leader.X, leaderY = old.Exploration!.Leader.Y;
-            AssertThat(battle.Current.Combat.Players.Count).IsEqual(2);
-            AssertThat(battle.Current.Combat.Enemies.Count).IsEqual(2);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex is 0).IsTrue();
+            AssertThat(battle.Current.Players.Count).IsEqual(2);
+            AssertThat(battle.Current.Enemies.Count).IsEqual(2);
+            AssertThat(battle.Current.SelectingPlayerIndex is 0).IsTrue();
             // Member 0 confirms attack, then target slot 0; one physical Enter each.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
             // The member-switch Enter selected member 0's target only; member 1 starts unselected.
-            AssertThat(battle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Selecting);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(0);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsNull();
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(1);
+            AssertThat(battle.Current.Phase).IsEqual(ClassicBattlePhase.Selecting);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(0);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(1);
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             // Cycle the highlighted target to slot 1, then confirm member 1's attack with one Enter.
             host.Tap(Key.Right);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsEqual(1);
-            AssertThat(battle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Resolving);
-            AssertThat(battle.Current.Combat.ActionQueue.Count).IsEqual(4);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsEqual(1);
+            AssertThat(battle.Current.Phase).IsEqual(ClassicBattlePhase.Resolving);
+            AssertThat(battle.Current.ActionQueue.Count).IsEqual(4);
             while (script.PendingBattle is not null)
             {
                 if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
@@ -1285,12 +1293,12 @@ public class StoryRoundtripSceneTests
                         await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
                 }
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             AssertThat(script.CallId).IsEqual(call);
             // Distinct presented actions only; dead-enemy queue entries passed without
-            // re-presenting the previous action. Seed-1 dice: member 1 acts first (33..38 on slot 1,
-            // survives), member 0's 43+ hit kills slot 0, slot 1's enemy answers, and member 1
-            // finishes slot 1 in round 2 (slot 0's dead enemy passed without any presentation).
+            // re-presenting the previous action. LCG seed-1 dice: member 1 acts first (33..38 on slot 1,
+            // survives), member 0's 43+ hit kills slot 0, slot 1's enemy answers, and member 0
+            // finishes slot 1 for exactly 45 in round 2 (the dead slot never re-presents).
             AssertThat(host.Actions.Count).IsEqual(4);
             AssertThat(host.Actions.Select(a => a.Attacker).SequenceEqual(new[]
                 { ClassicBattleSide.Player, ClassicBattleSide.Player, ClassicBattleSide.Enemy, ClassicBattleSide.Player })).IsTrue();
@@ -1299,7 +1307,7 @@ public class StoryRoundtripSceneTests
                     AssertThat(ReferenceEquals(host.Actions[i], host.Actions[j])).IsFalse();
             GD.Print("PAL_PARTY_WIN_ACTIONS:" + string.Join(';', host.Actions.Select(a =>
                 $"{a.Attacker}{a.ActorIndex}->{a.TargetIndex}={a.Damage}{(a.Evaded ? "E" : "")}"))
-                + ";hp=" + string.Join('/', battle.Current.Combat.Players.Select(p => p.Hp)));
+                + ";hp=" + string.Join('/', battle.Current.Players.Select(p => p.Hp)));
             foreach (var presented in host.Actions)
             {
                 if (presented.Attacker == ClassicBattleSide.Player)
@@ -1322,16 +1330,16 @@ public class StoryRoundtripSceneTests
                 && host.Actions[1].TargetIndex == 0 && host.Actions[1].Damage > 42).IsTrue();
             AssertThat(host.Actions[2].Attacker == ClassicBattleSide.Enemy && host.Actions[2].ActorIndex == 1
                 && host.Actions[2].TargetIndex is 0 or 1).IsTrue();
-            AssertThat(host.Actions[3].Attacker == ClassicBattleSide.Player && host.Actions[3].ActorIndex == 1
-                && host.Actions[3].TargetIndex == 1 && host.Actions[3].Damage is >= 33 and <= 38).IsTrue();
+            AssertThat(host.Actions[3].Attacker == ClassicBattleSide.Player && host.Actions[3].ActorIndex == 0
+                && host.Actions[3].TargetIndex == 1 && host.Actions[3].Damage == 45).IsTrue();
             // Members only lost HP to that one enemy action (0 or 20..24).
             int[] startHp = [97, 92];
             for (int i = 0; i < 2; i++)
             {
-                int hp = battle.Current.Combat.Players[i].Hp;
+                int hp = battle.Current.Players[i].Hp;
                 AssertThat(hp == startHp[i] || hp >= startHp[i] - 24 && hp < startHp[i]).IsTrue();
             }
-            AssertThat(battle.Current.Combat.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 0 })).IsTrue();
+            AssertThat(battle.Current.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 0 })).IsTrue();
             AssertThat(old.StoryBattleMode).IsNull();
             AssertThat(old.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(0);
             AssertThat(old.GetChildren().OfType<Pal.Game.Resources.PalMapScene>().Single().Visible).IsTrue();
@@ -1396,7 +1404,7 @@ public class StoryRoundtripSceneTests
         using var fixture = new AuthoredStoryFixture("PartyWin", threePlayer: true);
         var selection = GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
             "--battle-visual-profile", fixture.VisualUri, "--story-language", "zh-Hans", "--battle-seed", "1");
-        ClassicBattleLifecycleSession? observedBattle = null;
+        BattleSession? observedBattle = null;
         bool observedParty = false;
         void ObserveThreePlayerOwner(Main main)
         {
@@ -1428,33 +1436,33 @@ public class StoryRoundtripSceneTests
             Guid call = script.CallId;
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
-            AssertThat(ReferenceEquals(old.StoryBattle, script.PendingBattle!.Lifecycle)).IsTrue();
-            AssertThat(battle.Current.Combat.Players.Count).IsEqual(3);
-            AssertThat(battle.Current.Combat.Players.Select(p => p.RoleId).ToArray()).IsEqual(new[] { 0, 1, 2 });
-            AssertThat(battle.Current.Combat.Players.Select(p => p.Hp).ToArray()).IsEqual(new[] { 100, 95, 95 });
-            AssertThat(battle.Current.Combat.Enemies.Count).IsEqual(2);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(0);
+            AssertThat(ReferenceEquals(old.StoryBattle, script.PendingBattle!.Session)).IsTrue();
+            AssertThat(battle.Current.Players.Count).IsEqual(3);
+            AssertThat(battle.Current.Players.Select(p => p.RoleId).ToArray()).IsEqual(new[] { 0, 1, 2 });
+            AssertThat(battle.Current.Players.Select(p => p.Hp).ToArray()).IsEqual(new[] { 100, 95, 95 });
+            AssertThat(battle.Current.Enemies.Count).IsEqual(2);
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(0);
             // Member 0 confirms attack, then the default target slot 0; one physical Enter each.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(1);
-            AssertThat(battle.Current.Combat.Players[0].SelectedEnemySlot).IsEqual(0);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(1);
+            AssertThat(battle.Current.Players[0].SelectedEnemySlot).IsEqual(0);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsNull();
             // Member 1 confirms attack, cycles the target highlight to slot 1, then confirms.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Right);
             await host.ConfirmMenu(StoryBattlePresentation.AttackMenu);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsEqual(2);
-            AssertThat(battle.Current.Combat.Players[1].SelectedEnemySlot).IsEqual(1);
-            AssertThat(battle.Current.Combat.Players[2].SelectedEnemySlot).IsNull();
+            AssertThat(battle.Current.SelectingPlayerIndex).IsEqual(2);
+            AssertThat(battle.Current.Players[1].SelectedEnemySlot).IsEqual(1);
+            AssertThat(battle.Current.Players[2].SelectedEnemySlot).IsNull();
             // Member 2 confirms attack, cycles to slot 1 too; its confirm builds the queue.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Right);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
-            AssertThat(battle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Resolving);
-            AssertThat(battle.Current.Combat.SelectingPlayerIndex).IsNull();
-            AssertThat(battle.Current.Combat.Players.Select(p => p.SelectedEnemySlot).ToArray()).IsEqual(new int?[] { 0, 1, 1 });
-            AssertThat(battle.Current.Combat.ActionQueue.Count).IsEqual(5);
+            AssertThat(battle.Current.Phase).IsEqual(ClassicBattlePhase.Resolving);
+            AssertThat(battle.Current.SelectingPlayerIndex).IsNull();
+            AssertThat(battle.Current.Players.Select(p => p.SelectedEnemySlot).ToArray()).IsEqual(new int?[] { 0, 1, 1 });
+            AssertThat(battle.Current.ActionQueue.Count).IsEqual(5);
             while (script.PendingBattle is not null)
             {
                 await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback
@@ -1463,7 +1471,7 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback
                     || script.PendingBattle is null);
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             AssertThat(script.CallId).IsEqual(call);
             // Distinct presented player actions only; a possible atk35 critical ends the battle
             // before the last member's queue entry runs, so the count is 2 or 3.
@@ -1473,35 +1481,35 @@ public class StoryRoundtripSceneTests
                 for (int j = i + 1; j < host.Actions.Count; j++)
                     AssertThat(ReferenceEquals(host.Actions[i], host.Actions[j])).IsFalse();
             // Actions resolve by party index; the actors are distinct and map to RoleId 0,1,2.
-            int[] actingRoles = host.Actions.Select(a => battle.Current.Combat.Players[a.ActorIndex].RoleId).ToArray();
+            int[] actingRoles = host.Actions.Select(a => battle.Current.Players[a.ActorIndex].RoleId).ToArray();
             AssertThat(actingRoles.Distinct().Count() == actingRoles.Length && actingRoles.All(r => r is 0 or 1 or 2)).IsTrue();
             if (host.Actions.Count == 2) AssertThat(actingRoles.Order().SequenceEqual(new[] { 0, 1 })).IsTrue();
             foreach (var presented in host.Actions)
             {
-                int role = battle.Current.Combat.Players[presented.ActorIndex].RoleId;
+                int role = battle.Current.Players[presented.ActorIndex].RoleId;
                 // fight.c157-170: atk40 vs defense24 gives >=43 (a 43hp slot dies to it); atk35
                 // gives 33..38 with critical*3 and float*1..1.125 keeping every hit in 33..297.
                 AssertThat(presented.Damage >= 33 && presented.Damage <= 297).IsTrue();
                 if (role == 0) AssertThat(presented.Damage >= 43 && presented.TargetIndex == 0).IsTrue();
                 else AssertThat(presented.TargetIndex is 0 or 1).IsTrue();
-                AssertThat(battle.Current.Combat.Players[presented.ActorIndex].Counts.Attack).IsEqual(1);
+                AssertThat(battle.Current.Players[presented.ActorIndex].Counts.Attack).IsEqual(1);
             }
             foreach (int actor in new[] { 0, 1, 2 })
             {
                 // A member either presented exactly one action or never reached its queue entry.
                 int expected = host.Actions.Any(a => a.ActorIndex == actor) ? 1 : 0;
-                AssertThat(battle.Current.Combat.Players[actor].Counts.Attack).IsEqual(expected);
+                AssertThat(battle.Current.Players[actor].Counts.Attack).IsEqual(expected);
             }
             // No enemy answered: the members keep their authored HP words.
-            AssertThat(battle.Current.Combat.Players.Select(p => p.Hp).ToArray()).IsEqual(new[] { 100, 95, 95 });
-            AssertThat(battle.Current.Combat.Enemies.Select(e => e.Hp).ToArray()).IsEqual(new[] { 0, 0 });
+            AssertThat(battle.Current.Players.Select(p => p.Hp).ToArray()).IsEqual(new[] { 100, 95, 95 });
+            AssertThat(battle.Current.Enemies.Select(e => e.Hp).ToArray()).IsEqual(new[] { 0, 0 });
             // Victory half-recovery settles per RoleId, not per party position.
-            AssertThat(battle.Current.Roles[0].Hp).IsEqual(125);
-            AssertThat(battle.Current.Roles[1].Hp).IsEqual(122);
-            AssertThat(battle.Current.Roles[2].Hp).IsEqual(122);
-            AssertThat(battle.Current.Roles[0].Mp).IsEqual(35);
-            AssertThat(battle.Current.Roles[1].Mp).IsEqual(35);
-            AssertThat(battle.Current.Roles[2].Mp).IsEqual(35);
+            AssertThat(battle.Roles()[0].Hp).IsEqual(125);
+            AssertThat(battle.Roles()[1].Hp).IsEqual(122);
+            AssertThat(battle.Roles()[2].Hp).IsEqual(122);
+            AssertThat(battle.Roles()[0].Mp).IsEqual(35);
+            AssertThat(battle.Roles()[1].Mp).IsEqual(35);
+            AssertThat(battle.Roles()[2].Mp).IsEqual(35);
             AssertThat(observedParty).IsTrue();
             AssertThat(ReferenceEquals(observedBattle, battle)).IsTrue();
             await host.FinishDisplay();
@@ -1540,11 +1548,11 @@ public class StoryRoundtripSceneTests
             await host.FinishDisplay();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
-            AssertThat(battle.Completion).IsNull();
+            AssertThat(battle.Result).IsNull();
             // input.c kKeyFlee: the boss flee attempt from the action menu. The enemy slot
             // (dex500) resolves first, so the escape-fail feedback follows the enemy strike.
             host.Tap(Key.Q);
-            await host.Wait(() => battle.Current.Combat.LastFleeAttempt is not null);
+            await host.Wait(() => battle.Current.LastFleeAttempt is not null);
             bool escapeFailLabel = false;
             await host.Wait(() =>
             {
@@ -1553,15 +1561,15 @@ public class StoryRoundtripSceneTests
             });
             await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback);
             AssertThat(escapeFailLabel).IsTrue();
-            var flee = battle.Current.Combat.LastFleeAttempt;
+            var flee = battle.Current.LastFleeAttempt;
             AssertThat(flee).IsNotNull();
             AssertThat(flee!.Escaped).IsFalse();
             AssertThat(flee.EnemyFleeDefense).IsEqual(524); // dex500 + (level0+6)*4, fight.c 4128-4137
-            AssertThat(battle.Current.Combat.Players[0].Counts.Flee).IsEqual(2);
+            AssertThat(battle.Current.Players[0].Counts.Flee).IsEqual(2);
             // The failed escape spent the member's action; the round ended and selection returned.
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu
-                || battle.Completion is not null);
-            AssertThat(battle.Completion).IsNull();
+                || battle.Result is not null);
+            AssertThat(battle.Result).IsNull();
             AssertThat(old.StoryBattleMode).IsEqual(StoryBattlePresentation.AttackMenu);
             AssertThat(old.StoryCashGranted == 0 && old.StoryExperienceGranted == 0).IsTrue();
             while (script.PendingBattle is not null)
@@ -1574,10 +1582,10 @@ public class StoryRoundtripSceneTests
                 else await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback
                     || script.PendingBattle is null);
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Lost);
-            AssertThat(battle.Current.Combat.Players.All(p => p.Hp == 0)).IsTrue();
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Lost);
+            AssertThat(battle.Current.Players.All(p => p.Hp == 0)).IsTrue();
             // fight.c 4171: the failed flee's hidden flee count survives into the settled roles.
-            AssertThat(battle.Current.Roles[0].HiddenExperience["flee"].Count).IsEqual(2);
+            AssertThat(battle.Roles()[0].HiddenExperience["flee"].Count).IsEqual(2);
             // The failure branch reconnects through the loss target as a centered dialogue.
             await host.Wait(() => script.PendingDisplay is not null);
             AssertThat(script.PendingDisplay!.Context.Box).IsEqual("centerWindow");
@@ -1655,12 +1663,12 @@ public class StoryRoundtripSceneTests
             await host.FinishDisplay();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
-            AssertThat(battle.Completion).IsNull();
+            AssertThat(battle.Result).IsNull();
             // input.c kKeyFlee: two rapid Q presses commit one flee (the second cannot queue a
             // second attempt behind the committed round).
             host.Tap(Key.Q);
             host.Tap(Key.Q);
-            await host.Wait(() => battle.Current.Combat.LastFleeAttempt is not null);
+            await host.Wait(() => battle.Current.LastFleeAttempt is not null);
             bool sawEscapeFailLabel = false, walkedOff = false, removed = false;
             await host.Wait(() =>
             {
@@ -1678,13 +1686,13 @@ public class StoryRoundtripSceneTests
             AssertThat(walkedOff).IsTrue();
             AssertThat(removed).IsTrue();
             await host.Wait(() => script.PendingBattle is null);
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Escaped);
-            var flee = battle.Current.Combat.LastFleeAttempt!;
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Escaped);
+            var flee = battle.Current.LastFleeAttempt!;
             AssertThat(flee.Escaped).IsTrue();
             AssertThat(flee.FleeRate).IsEqual(999);
             AssertThat(flee.EnemyFleeDefense).IsEqual(524); // dex500 + (level0+6)*4, fight.c 4128-4137
-            AssertThat(battle.Current.Combat.Players[0].Counts.Flee).IsEqual(0);
-            AssertThat(battle.Current.Roles[0].HiddenExperience["flee"].Count).IsEqual(0);
+            AssertThat(battle.Current.Players[0].Counts.Flee).IsEqual(0);
+            AssertThat(battle.Roles()[0].HiddenExperience["flee"].Count).IsEqual(0);
             AssertThat(old.StoryCashGranted == 0 && old.StoryExperienceGranted == 0).IsTrue();
             // The owned Escaped receipt resumes the authored flee branch (message 3), not the
             // victory dialog (message 2) and not the loss branch (message 24).
@@ -1758,13 +1766,13 @@ public class StoryRoundtripSceneTests
             {
                 if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
                 {
-                    var selecting = battle.Current.Combat.SelectingPlayerIndex;
+                    var selecting = battle.Current.SelectingPlayerIndex;
                     AssertThat(selecting.HasValue).IsTrue();
                     // Once a member died, only the living member selects and no dead member acts again.
                     if (deadMember >= 0)
                     {
                         AssertThat(selecting!.Value != deadMember).IsTrue();
-                        AssertThat(battle.Current.Combat.Players[deadMember].Hp).IsEqual(0);
+                        AssertThat(battle.Current.Players[deadMember].Hp).IsEqual(0);
                     }
                     while (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
                     {
@@ -1777,13 +1785,13 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback
                     || old.StoryBattleMode == StoryBattlePresentation.AttackMenu || script.PendingBattle is null);
                 for (int i = 0; i < 2; i++)
-                    if (battle.Current.Combat.Players[i].Hp == 0 && deadMember < 0) deadMember = i;
+                    if (battle.Current.Players[i].Hp == 0 && deadMember < 0) deadMember = i;
                 if (script.PendingBattle is null) break;
                 await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Lost);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Lost);
             AssertThat(deadMember >= 0).IsTrue();
-            AssertThat(battle.Current.Combat.Players.All(p => p.Hp == 0)).IsTrue();
+            AssertThat(battle.Current.Players.All(p => p.Hp == 0)).IsTrue();
             // Enemy actions really targeted members, and the dead member never presented
             // an action after the killing enemy action (round-1 deaths may precede any member action).
             AssertThat(host.Actions.Any(a => a.Attacker == ClassicBattleSide.Enemy && a.TargetIndex is 0 or 1 && !a.Evaded)).IsTrue();
@@ -1843,10 +1851,10 @@ public class StoryRoundtripSceneTests
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
             // Entry normalization: authored 0 HP + puppet becomes exactly 1 HP with the puppet cleared.
-            AssertThat(battle.Current.Combat.Players[0].Hp).IsEqual(1);
-            AssertThat(battle.Current.Roles[0].Hp).IsEqual(1);
-            AssertThat(battle.Current.Roles[0].Statuses.All(value => value == 0)).IsTrue();
-            AssertThat(battle.Current.Roles[1].Hp).IsEqual(20);
+            AssertThat(battle.Current.Players[0].Hp).IsEqual(1);
+            AssertThat(battle.Roles()[0].Hp).IsEqual(1);
+            AssertThat(battle.Roles()[0].Statuses.All(value => value == 0)).IsTrue();
+            AssertThat(battle.Roles()[1].Hp).IsEqual(20);
             var world = old.Dialogue!.FirstBattleWorld!;
             AssertThat(world.RoleLiveState!.Roles[0].Hp).IsEqual(0);
             AssertThat(world.RoleLiveState.Roles[0].Statuses[4]).IsEqual(1);
@@ -1855,12 +1863,12 @@ public class StoryRoundtripSceneTests
             {
                 if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
                 {
-                    var selecting = battle.Current.Combat.SelectingPlayerIndex;
+                    var selecting = battle.Current.SelectingPlayerIndex;
                     AssertThat(selecting.HasValue).IsTrue();
                     if (member0Dead)
                     {
                         AssertThat(selecting!.Value != 0).IsTrue();
-                        AssertThat(battle.Current.Combat.Players[0].Hp).IsEqual(0);
+                        AssertThat(battle.Current.Players[0].Hp).IsEqual(0);
                     }
                     while (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
                     {
@@ -1870,19 +1878,19 @@ public class StoryRoundtripSceneTests
                 }
                 await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback
                     || old.StoryBattleMode == StoryBattlePresentation.AttackMenu || script.PendingBattle is null);
-                if (battle.Current.Combat.Players[0].Hp == 0) member0Dead = true;
+                if (battle.Current.Players[0].Hp == 0) member0Dead = true;
                 if (script.PendingBattle is null) break;
                 await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Lost);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Lost);
             AssertThat(member0Dead).IsTrue();
-            AssertThat(battle.Current.Combat.Players.All(p => p.Hp == 0)).IsTrue();
+            AssertThat(battle.Current.Players.All(p => p.Hp == 0)).IsTrue();
             // In-battle death identity: the settled entry member keeps 0 HP (no revive-to-1), zero
             // statuses and its own RoleId; the Lost settlement performs no recovery.
-            AssertThat(battle.Current.Roles[0].Hp).IsEqual(0);
-            AssertThat(battle.Current.Roles[0].Statuses.All(value => value == 0)).IsTrue();
-            AssertThat(battle.Current.Roles[0].RoleId).IsEqual(0);
-            AssertThat(battle.Current.Roles[1].Hp).IsEqual(0);
+            AssertThat(battle.Roles()[0].Hp).IsEqual(0);
+            AssertThat(battle.Roles()[0].Statuses.All(value => value == 0)).IsTrue();
+            AssertThat(battle.Roles()[0].RoleId).IsEqual(0);
+            AssertThat(battle.Roles()[1].Hp).IsEqual(0);
             AssertThat(script.CallId).IsEqual(call);
             AssertThat(script.PendingDisplay!.Content.Parts[0].Text!).IsEqual("败");
             await host.FinishDisplay();
@@ -1920,7 +1928,7 @@ public class StoryRoundtripSceneTests
             await host.FinishDisplay();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
-            AssertThat(battle.Current.Combat.Players.Count).IsEqual(2);
+            AssertThat(battle.Current.Players.Count).IsEqual(2);
             while (script.PendingBattle is not null)
             {
                 if (old.StoryBattleMode == StoryBattlePresentation.AttackMenu)
@@ -1937,9 +1945,9 @@ public class StoryRoundtripSceneTests
                         await host.Wait(() => old.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
                 }
             }
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             AssertThat(script.CallId).IsEqual(call);
-            AssertThat(battle.Current.Combat.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 0 })).IsTrue();
+            AssertThat(battle.Current.Enemies.Select(e => e.Hp).SequenceEqual(new[] { 0, 0 })).IsTrue();
             var memberActions = host.Actions.Where(a => a.Attacker == Pal.Core.Battle.ClassicBattleSide.Player).ToArray();
             // Role1's dual attack presents as two distinct action records in one queue action:
             // same target, first/second strike flags, each with its own feedback presentation.
@@ -1972,9 +1980,9 @@ public class StoryRoundtripSceneTests
                 else AssertThat(enemy.TargetIndex == 0 ? enemy.Damage is >= 20 and <= 23 : enemy.Damage is >= 2 and <= 4).IsTrue();
             }
             // One dual action counts once; the health weight is the only remaining random 2..3.
-            AssertThat(battle.Current.Combat.Players[1].Counts.Attack).IsEqual(1);
-            AssertThat(battle.Current.Combat.Players[1].Counts.Health is 2 or 3).IsTrue();
-            AssertThat(battle.Current.Combat.Players[0].Counts.Attack).IsEqual(1);
+            AssertThat(battle.Current.Players[1].Counts.Attack).IsEqual(1);
+            AssertThat(battle.Current.Players[1].Counts.Health is 2 or 3).IsTrue();
+            AssertThat(battle.Current.Players[0].Counts.Attack).IsEqual(1);
             // Both strikes were presented as their own feedback cycles at distinct updates.
             var strikeStarts = host.ActionStarts.Where(c => c.Action is { Attacker: Pal.Core.Battle.ClassicBattleSide.Player, ActorIndex: 1 }).ToArray();
             AssertThat(strikeStarts.Length).IsEqual(2);
@@ -1998,8 +2006,8 @@ public class StoryRoundtripSceneTests
             await fresh.FinishDisplay();
             await fresh.Wait(() => fresh.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var again = fresh.Main.StoryBattle!;
-            AssertThat(again.Current.Roles[1].Statuses[8]).IsEqual(60000);
-            AssertThat(again.Current.Combat.Players[1].Dexterity).IsEqual(119);
+            AssertThat(again.Roles()[1].Statuses[8]).IsEqual(60000);
+            AssertThat(again.Current.Players[1].Dexterity).IsEqual(119);
         }
     }
 
@@ -2036,12 +2044,12 @@ public class StoryRoundtripSceneTests
                     await host.Wait(() => host.Main.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
             }
         }
-        AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+        AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
         AssertThat(host.Actions.Any(a => a.SecondStrike)).IsFalse();
         AssertThat(host.Actions.Count(a => a.Attacker == Pal.Core.Battle.ClassicBattleSide.Player && a.ActorIndex == 1)).IsEqual(1);
         // The panel projection still consumes the remaining worn objects (dex 100+14=114).
-        AssertThat(battle.Current.Combat.Players[1].Dexterity).IsEqual(114);
-        AssertThat(battle.Current.Roles[1].Statuses[8]).IsEqual(0);
+        AssertThat(battle.Current.Players[1].Dexterity).IsEqual(114);
+        AssertThat(battle.Roles()[1].Statuses[8]).IsEqual(0);
     }
 
     [TestCase]
@@ -2142,13 +2150,13 @@ public class StoryRoundtripSceneTests
             await host.FinishDisplay();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var request = script.PendingBattle!;
-            AssertThat(ReferenceEquals(old.StoryBattle, request.Lifecycle)).IsTrue();
+            AssertThat(ReferenceEquals(old.StoryBattle, request.Session)).IsTrue();
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
-            AssertThat(request.Lifecycle.Current.Combat.Phase).IsEqual(ClassicBattlePhase.Selecting);
-            AssertThat(request.Lifecycle.Current.Combat.LastAction).IsNull();
+            AssertThat(request.Session.Current.Phase).IsEqual(ClassicBattlePhase.Selecting);
+            AssertThat(request.Session.Current.LastAction).IsNull();
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback);
-            AssertThat(request.Lifecycle.Current.Combat.LastAction).IsNotNull();
+            AssertThat(request.Session.Current.LastAction).IsNotNull();
             // Only menu input selects attacks. No per-frame automatic attack policy exists.
             while (script.PendingBattle is not null)
             {
@@ -2159,7 +2167,7 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback);
             }
             AssertThat(script.CallId).IsEqual(call);
-            AssertThat(request.Lifecycle.Completion!.Outcome).IsEqual(scenario == "Win" ? ClassicBattlePhase.Won : ClassicBattlePhase.Lost);
+            AssertThat(request.Session.Result!.Outcome).IsEqual(scenario == "Win" ? ClassicBattlePhase.Won : ClassicBattlePhase.Lost);
             AssertThat(old.StoryBattleMode).IsNull();
             AssertThat(old.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(0);
             AssertThat(old.GetChildren().OfType<Pal.Game.Resources.PalMapScene>().Single().Visible).IsTrue();
@@ -2169,7 +2177,7 @@ public class StoryRoundtripSceneTests
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
             AssertThat(script.CurrentPosition!.SourceAddress).IsEqual(scenario == "Win" ? 6 : 9);
             AssertThat(script.ReturnEntry).IsEqual(1);
-            AssertThat(script.AcknowledgeBattle(request.Id, request.Lifecycle.Completion)).IsFalse();
+            AssertThat(script.AcknowledgeBattle(request.Id, request.Session.Result)).IsFalse();
             AssertThat(host.Actions.Count > 0).IsTrue();
             AssertThat(host.PoseChanges > 0).IsTrue();
             host.Tap(Key.Enter);
@@ -2313,7 +2321,7 @@ public class StoryRoundtripSceneTests
                     .SequenceEqual(new[] { new Vector2(100, 120), new Vector2(128, 104) })).IsTrue();
                 AssertThat(draw.PartyEnemies.Select(e => e.Hp).SequenceEqual(new[] { 43, 43 })).IsTrue();
                 AssertThat(draw.PartyEnemies.All(e => e.Visible)).IsTrue();
-                AssertThat(main.StoryBattle.Current.Combat.Enemies.Select(e => e.Id)
+                AssertThat(main.StoryBattle.Current.Enemies.Select(e => e.Id)
                     .SequenceEqual(new[] { 7, 7 })).IsTrue();
                 AssertThat(healthyTextures.All(t => GodotObject.IsInstanceValid(t.Texture))).IsTrue();
                 AssertThat(healthyTextures.All(t => captured.All(old => old.Id != t.Id))).IsTrue();
@@ -2351,9 +2359,9 @@ public class StoryRoundtripSceneTests
     private static readonly System.Collections.Generic.HashSet<string> DyingHookFirstDisplaysEn =
         new(["I CAN FIGHT", "LET ME GO", "I LOST", "THANKS"]);
     private static readonly System.Collections.Generic.HashSet<string> FriendDeathHookFirstDisplays =
-        new(["兄弟", "我会胜", "悲为力", "回家"]);
+        new(["兄弟", "我会胜", "别倒", "回家"]);
     private static readonly System.Collections.Generic.HashSet<string> FriendDeathHookFirstDisplaysEn =
-        new(["BROTHER", "I WILL WIN", "GRIEF TO POWER", "HOME"]);
+        new(["BROTHER", "I WILL WIN", "DON'T FALL", "HOME"]);
 
     // Menus, action feedback and (once connected) the paused role-hook dialogue are all driven
     // from the real Main callback; no direct session advancing.
@@ -2365,14 +2373,14 @@ public class StoryRoundtripSceneTests
         {
             if (main.StoryBattleMode == StoryBattlePresentation.AttackMenu)
             {
-                if (script.PendingBattleHook is not null)
+                if (battle.PendingPause is not null)
                 {
                     // A paused hook must show its dialogue before any further menu input.
-                    await host.Wait(() => script.PendingDisplay is not null);
-                    while (main.Dialogue!.Session!.PendingDisplay is { } parked)
+                    await host.Wait(() => battle.PendingPause?.Dialogue is not null && main.Display?.Session is not null);
+                    while (battle.PendingPause is { Dialogue: not null } parked)
                     {
                         await host.FinishDisplay();
-                        if (main.Dialogue.Session.PendingDisplay?.Id == parked.Id) break;
+                        if (battle.PendingPause?.Sequence == parked.Sequence) break;
                     }
                     await host.Wait(() => main.StoryBattleMode != StoryBattlePresentation.HookDialogue || script.PendingBattle is null);
                     continue;
@@ -2384,10 +2392,11 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => main.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
             else if (main.StoryBattleMode == StoryBattlePresentation.HookDialogue)
             {
-                while (main.Dialogue!.Session!.PendingDisplay is { } current)
+                await host.Wait(() => battle.PendingPause?.Dialogue is not null || script.PendingBattle is null);
+                while (battle.PendingPause is { Dialogue: not null } current)
                 {
                     await host.FinishDisplay();
-                    if (main.Dialogue.Session.PendingDisplay?.Id == current.Id) break;
+                    if (battle.PendingPause?.Sequence == current.Sequence) break;
                 }
                 await host.Wait(() => main.StoryBattleMode != StoryBattlePresentation.HookDialogue || script.PendingBattle is null);
             }
@@ -2402,7 +2411,7 @@ public class StoryRoundtripSceneTests
     private static async Task AwaitFirstHookDisplay(StoryHost host, Main main)
     {
         var script = main.Dialogue!.Session!;
-        while (script.PendingBattleHook is null && script.PendingBattle is not null)
+        while (main.StoryBattle!.PendingPause?.Dialogue is null && script.PendingBattle is not null)
         {
             if (main.StoryBattleMode == StoryBattlePresentation.AttackMenu)
             {
@@ -2413,9 +2422,11 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => main.StoryBattleMode != StoryBattlePresentation.Feedback);
             else
                 await host.Wait(() => main.StoryBattleMode is StoryBattlePresentation.AttackMenu
-                    or StoryBattlePresentation.Feedback || script.PendingBattle is null);
+                    or StoryBattlePresentation.Feedback || main.StoryBattle?.PendingPause?.Dialogue is not null
+                    || script.PendingBattle is null);
         }
-        await host.Wait(() => script.PendingDisplay is not null);
+        await host.Wait(() => main.StoryBattle?.PendingPause?.Dialogue is not null && main.Display?.Session is not null);
+        AssertThat(script.PendingBattleHook is null && script.RunningBattleHook is null && script.PendingDisplay is null).IsTrue();
     }
 
     [TestCase("zh-Hans", Timeout = 120000)]
@@ -2427,7 +2438,7 @@ public class StoryRoundtripSceneTests
         // script dialogue over the real battle and the queue resumes from its saved position.
         using var fixture = new AuthoredStoryFixture("Midbattle");
         var selection = GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
-            "--battle-visual-profile", fixture.VisualUri, "--story-language", language, "--battle-seed", "1");
+            "--battle-visual-profile", fixture.VisualUri, "--story-language", language, "--battle-seed", "2");
         bool zh = language == "zh-Hans";
         var firstDisplays = zh ? DyingHookFirstDisplays : DyingHookFirstDisplaysEn;
         Main old;
@@ -2448,17 +2459,19 @@ public class StoryRoundtripSceneTests
             Pal.Core.Battle.ClassicBattleHookKind? recordedKind = null;
             void CaptureHook()
             {
-                if (script.PendingBattleHook is not { } hook) { recordedKind = null; return; }
+                if (battle.Current.PendingRoleHook is not { } hook) { recordedKind = null; return; }
                 if (recordedKind != hook.Kind)
                 {
                     recordedKind = hook.Kind;
                     hookEvents.Add((hook.Kind, hook.RoleId, null));
                 }
-                if (hookEvents.Count > 0 && hookEvents[^1].First is null && script.PendingDisplay is { } display)
+                if (hookEvents.Count > 0 && hookEvents[^1].First is null
+                    && battle.PendingPause?.Dialogue is { } display && old.Display?.Session is not null)
                 {
                     // The paused battle shows its script dialogue while the battle stays visible.
                     AssertThat(old.StoryBattleMode).IsEqual(StoryBattlePresentation.HookDialogue);
                     AssertThat(old.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(1);
+                    AssertThat(script.PendingBattleHook is null && script.RunningBattleHook is null && script.PendingDisplay is null).IsTrue();
                     var text = display.Content.Parts[0].Text!;
                     AssertThat(hook.Kind == Pal.Core.Battle.ClassicBattleHookKind.Dying
                         ? firstDisplays.Contains(text) : FriendDeathHookFirstDisplaysSet(zh).Contains(text)).IsTrue();
@@ -2471,7 +2484,7 @@ public class StoryRoundtripSceneTests
             old.UpdateCompleted -= CaptureHook;
             AssertThat(hookEvents.Any(h => h.Kind == Pal.Core.Battle.ClassicBattleHookKind.Dying)).IsTrue();
             AssertThat(hookEvents.All(h => h.First is not null)).IsTrue();
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             // The dying member really acted after the pause (its dual strikes are real queue actions).
             AssertThat(host.Actions.Any(a => a.Attacker == Pal.Core.Battle.ClassicBattleSide.Player && a.ActorIndex == 1)).IsTrue();
             AssertThat(host.Actions.Any(a => a.SecondStrike)).IsTrue(); // the dual second strike ran in the resumed queue
@@ -2482,8 +2495,8 @@ public class StoryRoundtripSceneTests
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.Completed);
             AssertThat(old.Failure).IsNull();
             GD.Print("PAL_MIDBATTLE_WIN:hooks=" + string.Join(",", hookEvents.Select(h => $"{h.Kind}/{h.RoleId}/{h.First}"))
-                + ";hp=" + string.Join('/', battle.Current.Combat.Players.Select(p => p.Hp)) + ";enemies=" + string.Join('/',
-                    battle.Current.Combat.Enemies.Select(e => e.Hp)) + ";actions=" + host.Actions.Count);
+                + ";hp=" + string.Join('/', battle.Current.Players.Select(p => p.Hp)) + ";enemies=" + string.Join('/',
+                    battle.Current.Enemies.Select(e => e.Hp)) + ";actions=" + host.Actions.Count);
         }
         AssertThat(GodotObject.IsInstanceValid(old)).IsFalse();
         // Same-URI fresh Main: prepared resources are reused read-only; no session state leaks.
@@ -2517,10 +2530,13 @@ public class StoryRoundtripSceneTests
             enemySlots: [new(100, 120), new(128, 104)], players: [new(200, 176), new(256, 152)],
             updateObserver: main =>
             {
-                if (main.Dialogue?.Session is { } running
-                    && running.RunningBattleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.Dying }
+                if (main.StoryBattle is { Current.PendingRoleHook.Kind: Pal.Core.Battle.ClassicBattleHookKind.Dying,
+                        PendingPause.Dialogue: not null } running
                     && main.Dialogue.FirstBattleWorld is { } world)
-                    hookCounters.Add(world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+                {
+                    AssertThat(world.Objects.Single(o => o.Id == 1).TriggerIdleCount).IsEqual(0);
+                    hookCounters.Add(running.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+                }
             }))
         {
             old = host.Main;
@@ -2548,7 +2564,7 @@ public class StoryRoundtripSceneTests
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var battle = old.StoryBattle!;
             while (script.PendingBattle is not null) await DriveMidbattleMenus(host, old);
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             // The hook's own counted root goto incremented its participant owner before the display.
             AssertThat(hookCounters.Count > 0).IsTrue();
             AssertThat(hookCounters[0]).IsEqual(1);
@@ -2604,21 +2620,23 @@ public class StoryRoundtripSceneTests
             var observedBoosts = new System.Collections.Generic.List<IReadOnlyList<int>>();
             void CaptureFriendDeath()
             {
-                if (script.PendingBattleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath } hook && !friendDeathSeen)
+                if (battle.Current.PendingRoleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath } hook && !friendDeathSeen)
                 {
                     friendDeathSeen = true;
-                    var player = battle.Current.Combat.Players[hook.PartyIndex];
-                    hpBeforeHook = player.Hp; mpBeforeHook = battle.Current.Roles[hook.RoleId].Mp;
+                    var player = battle.Current.Players[hook.PartyIndex];
+                    hpBeforeHook = player.Hp; mpBeforeHook = battle.Roles()[hook.RoleId].Mp;
                     attackBeforeHook = player.Attack;
                     AssertThat(hook.RoleId).IsEqual(0); // the coverer is the friend-death caller
-                    AssertThat(battle.Current.Combat.Players[1].Hp).IsEqual(0); // the covered member died
+                    AssertThat(battle.Current.Players[1].Hp).IsEqual(0); // the covered member died
                     GD.Print($"PAL_FRIEND_DEATH:before hp={hpBeforeHook} mp={mpBeforeHook} atk={attackBeforeHook}");
                 }
-                if (friendDeathSeen && script.PendingBattleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath }
-                    && script.PendingDisplay is { } friendDisplay)
+                if (friendDeathSeen && friendFirstText is null
+                    && battle.Current.PendingRoleHook is { Kind: Pal.Core.Battle.ClassicBattleHookKind.FriendDeath }
+                    && battle.PendingPause?.Dialogue is { } friendDisplay && old.Display?.Session is not null)
                 {
                     // The paused battle shows the coverer's script over the visible battle.
                     AssertThat(old.StoryBattleMode).IsEqual(StoryBattlePresentation.HookDialogue);
+                    AssertThat(script.PendingBattleHook is null && script.RunningBattleHook is null && script.PendingDisplay is null).IsTrue();
                     AssertThat(FriendDeathHookFirstDisplays.Contains(friendDisplay.Content.Parts[0].Text!)).IsTrue();
                     friendFirstText ??= friendDisplay.Content.Parts[0].Text!;
                 }
@@ -2630,9 +2648,8 @@ public class StoryRoundtripSceneTests
             while (script.PendingBattle is not null) await DriveMidbattleMenus(host, old);
             old.UpdateCompleted -= CaptureFriendDeath;
             AssertThat(friendDeathSeen).IsTrue();
-            var healed = battle.Current.Roles[0];
-            // The hook's changeHp +9999 healed the coverer full (capped at maxHp 150) before the
-            // Won half recovery, and the boost panel exposed the applied boost registers.
+            var healed = battle.Roles()[0];
+            // The boost panel exposed the hook's applied boost registers before Won recovery.
             AssertThat(observedBoosts.Count > 0).IsTrue();
             // Midbattle declares attack=40, magicPower=20, dexterity=100 and fleeRate=10.
             // script.c 0x0030 scales each base word; the visible panel sums all five registers.
@@ -2641,7 +2658,7 @@ public class StoryRoundtripSceneTests
             {
                 "兄弟" => 2,    // L0044: 40 * 5 / 100
                 "我会胜" => 2,  // L0051: 20 * 10 / 100
-                "悲为力" => 15, // L0057-L0058: 40 * 25 / 100 + 20 * 25 / 100
+                "别倒" => 15,   // message20 opens L0053's block; L0057-L0058: 40 * 25 / 100 + 20 * 25 / 100
                 "回家" => 99,   // L0062-L0063: 100 * 90 / 100 + 10 * 90 / 100
                 _ => throw new InvalidOperationException($"Unexpected friend-death dialogue block: {friendFirstText}.")
             };
@@ -2655,10 +2672,11 @@ public class StoryRoundtripSceneTests
                     + $"; block={friendFirstText}; expected={expectedBoost}").IsEqual(expectedBoost);
             }
             GD.Print("PAL_BOOST_PANELS:" + string.Join("|", observedBoosts.Select(p => string.Join('/', p))));
-            AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+            AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             // The hook's per-block effects are visible in the settled roles: the 兄弟 block healed
             // the coverer full before the Won half recovery, the 我会胜 block restored the mana, and
-            // 悲为力/回家 leave both to the half recovery (hp 149+0/2, mp 20+(50-20)/2=35).
+            // 别倒/回家 leave both to the half recovery. Combat retains the battle-end HP after
+            // later enemy strikes; the settled roles include the Won recovery (mp 20+(50-20)/2=35).
             GD.Print($"PAL_FRIEND_DEATH_AFTER:block={friendFirstText};hp={healed.Hp};mp={healed.Mp}");
             if (friendFirstText == "兄弟")
             {
@@ -2672,7 +2690,9 @@ public class StoryRoundtripSceneTests
             }
             else
             {
-                AssertThat(healed.Hp).IsEqual(hpBeforeHook + (150 - hpBeforeHook) / 2);
+                int hpBeforeRecovery = battle.Current.Players[0].Hp;
+                AssertThat(hpBeforeRecovery).IsEqual(148); // two later strikes each dealt 1 after the hook's HP150
+                AssertThat(healed.Hp).IsEqual(hpBeforeRecovery + (150 - hpBeforeRecovery) / 2);
                 AssertThat(healed.Mp).IsEqual(mpBeforeHook + (50 - mpBeforeHook) / 2);
             }
             AssertThat(script.PendingDisplay!.Content.Parts[0].Text!).IsEqual("胜");
@@ -2691,7 +2711,8 @@ public class StoryRoundtripSceneTests
         // The three retail random bands select different dialogue blocks; two fixed seeds must
         // produce at least two distinct first-display paths for the first hook in each battle.
         var firstTexts = new System.Collections.Generic.List<string>();
-        foreach (uint seed in new[] { 1u, 7u })
+        // LCG seeds 1/2 select message5/message12; the old PCG pair 1/7 shares message5 now.
+        foreach (uint seed in new[] { 1u, 2u })
         {
             using var fixture = new AuthoredStoryFixture("Midbattle");
             var selection = GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
@@ -2705,8 +2726,9 @@ public class StoryRoundtripSceneTests
             await host.FinishDisplay();
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             await AwaitFirstHookDisplay(host, host.Main);
-            firstTexts.Add(script.PendingDisplay!.Content.Parts[0].Text!);
-            GD.Print($"PAL_BAND_SEED{seed}:first={script.PendingDisplay!.Content.Parts[0].Text}");
+            var firstDisplay = host.Main.StoryBattle!.PendingPause!.Dialogue!;
+            firstTexts.Add(firstDisplay.Content.Parts[0].Text!);
+            GD.Print($"PAL_BAND_SEED{seed}:first={firstDisplay.Content.Parts[0].Text}");
             // Enough of the battle runs to prove the hook's displays really bind; the remainder
             // of this battle is covered by the other roundtrips, so free the host here.
             host.Main.GetParent().RemoveChild(host.Main);
@@ -2748,7 +2770,7 @@ public class StoryRoundtripSceneTests
                 await host.Wait(() => host.Main.StoryBattleMode is StoryBattlePresentation.AttackMenu
                     or StoryBattlePresentation.Feedback || script.PendingBattle is null);
         }
-        AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+        AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
         // role1's one dual action presented as two strikes: the first plus exactly one flagged second.
         AssertThat(host.Actions.Count(a => a.Attacker == Pal.Core.Battle.ClassicBattleSide.Player && a.ActorIndex == 1)).IsEqual(2);
         AssertThat(host.Actions.Count(a => a.SecondStrike)).IsEqual(1);
@@ -2769,21 +2791,6 @@ public class StoryRoundtripSceneTests
             try { GameSceneConfiguration.FromArguments(valid.Concat(extra).ToArray()); }
             catch (System.IO.InvalidDataException) { rejected = true; }
             AssertThat(rejected).IsTrue();
-        }
-    }
-
-    [TestCase]
-    public void InclusiveGodotRandomDegenerateRangesDoNotConsumeEntropy()
-    {
-        using var subject = new GodotBattleRandom(91); using var control = new GodotBattleRandom(91);
-        AssertThat(subject.NextInclusive(2, 2)).IsEqual(2);
-        AssertThat(subject.NextInclusive(3, -1)).IsEqual(3);
-        AssertThat(subject.NextInclusive(2f, 2f)).IsEqual(2f);
-        AssertThat(subject.NextInclusive(3f, -1f)).IsEqual(3f);
-        for (int i = 0; i < 12; i++)
-        {
-            AssertThat(subject.NextInclusive(-5, 8)).IsEqual(control.NextInclusive(-5, 8));
-            AssertThat(subject.NextInclusive(.9f, 1.1f)).IsEqual(control.NextInclusive(.9f, 1.1f));
         }
     }
 
@@ -2848,7 +2855,7 @@ public class StoryRoundtripSceneTests
             var script = adapter.Session!;
             var battle = host.Main.StoryBattle!;
             var pending = script.PendingBattle!;
-            var completion = battle.Completion;
+            var completion = battle.Result;
             AssertThat(pending).IsNotNull();
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
             AssertThat(GodotObject.IsInstanceValid(overlay)).IsTrue();
@@ -2871,8 +2878,8 @@ public class StoryRoundtripSceneTests
             AssertThat(host.Main.SelectedLanguage).IsNull();
             AssertThat(host.Main.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(0);
             AssertThat(ReferenceEquals(script.PendingBattle, pending)).IsTrue();
-            AssertThat(ReferenceEquals(script.PendingBattle!.Lifecycle, battle)).IsTrue();
-            AssertThat(ReferenceEquals(battle.Completion, completion)).IsTrue();
+            AssertThat(ReferenceEquals(script.PendingBattle!.Session, battle)).IsTrue();
+            AssertThat(ReferenceEquals(battle.Result, completion)).IsTrue();
             AssertThat(script.Phase).IsEqual(TriggerScriptPhase.WaitingForBattle);
             AssertThat(script.PendingDisplay).IsNull(); // Exit did not fabricate or acknowledge a receipt.
             using var fresh = new StoryHost(selection);
@@ -2910,7 +2917,7 @@ public class StoryRoundtripSceneTests
             Guid call = script.CallId;
             await host.FinishDisplay();
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            var first = script.PendingBattle!.Lifecycle;
+            var first = script.PendingBattle!.Session;
             // Battle 1: one round kills the 43hp slot through the real menus.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
@@ -2925,28 +2932,29 @@ public class StoryRoundtripSceneTests
             AssertThat(old.Dialogue!.Session!.PendingDisplay).IsNull();
             host.Tap(Key.Enter);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            var second = script.PendingBattle!.Lifecycle;
-            AssertThat(second.Completion).IsNull();
-            var settled = first.Current.Role;
+            var second = script.PendingBattle!.Session;
+            AssertThat(second.Result).IsNull();
+            var settled = first.Role();
             AssertThat(settled.Level).IsEqual(3);
             AssertThat(settled.PrimaryExperience.Value).IsEqual(25);
             AssertThat(settled.Magics.ToArray()[..2].SequenceEqual(new[] { 9, 10 })).IsTrue();
             // The settled grown panels are battle 2's base declaration (no equipment overlay here).
-            var basePlayer = second.Current.Combat.Players[0];
+            var basePlayer = second.Current.Players[0];
             AssertThat(basePlayer.Attack).IsEqual(settled.Attack);
             AssertThat(basePlayer.Defense).IsEqual(settled.Defense);
             AssertThat(basePlayer.Dexterity).IsEqual(settled.Dexterity);
-            AssertThat(second.Current.Role.MaxHp).IsEqual(settled.MaxHp);
+            AssertThat(second.Role().MaxHp).IsEqual(settled.MaxHp);
             // Battle 2 has no rewards, so no settlement box: the enemy's post-victory script runs
             // its dialogue over the finished battle (battle.c 1334-1337) before the recovery.
             await host.ConfirmMenu(StoryBattlePresentation.TargetMenu);
             await host.ConfirmMenu(StoryBattlePresentation.Resolving);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.Feedback);
             await host.Wait(() => old.StoryBattleMode == StoryBattlePresentation.HookDialogue
-                && script.PendingDisplay is not null);
-            AssertThat(script.RunningBattleEndScript!.ScriptAddress).IsEqual(8);
+                && second.PendingPause?.Dialogue is not null && old.Display?.Session is not null);
+            AssertThat(second.Events.Last(item => item.Pause is { Kind: "battleEnd" }).Pause!.ScriptAddress).IsEqual(8);
+            AssertThat(script.RunningBattleEndScript is null && script.PendingDisplay is null).IsTrue();
             AssertThat(old.GetChildren().OfType<PalStoryBattleView>().Count()).IsEqual(1);
-            AssertThat(script.PendingDisplay!.Content.Parts[0].Text!).IsEqual(zh ? "我会报仇" : "I WILL RETURN");
+            AssertThat(second.PendingPause!.Dialogue!.Content.Parts[0].Text!).IsEqual(zh ? "我会报仇" : "I WILL RETURN");
             await host.FinishDisplay();
             await host.Wait(() => script.PendingBattle is null);
             AssertThat(old.StoryBattleMode).IsNull();
@@ -2971,9 +2979,9 @@ public class StoryRoundtripSceneTests
             await fresh.Wait(() => fresh.Main.Dialogue!.Session!.PendingDisplay is not null);
             await fresh.FinishDisplay();
             await fresh.Wait(() => fresh.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            var restart = fresh.Main.Dialogue!.Session!.PendingBattle!.Lifecycle;
-            AssertThat(restart.Current.Role.Level).IsEqual(2);
-            AssertThat(restart.Current.Role.MaxHp).IsEqual(150);
+            var restart = fresh.Main.Dialogue!.Session!.PendingBattle!.Session;
+            AssertThat(restart.Role().Level).IsEqual(2);
+            AssertThat(restart.Role().MaxHp).IsEqual(150);
         }
     }
 
@@ -3010,8 +3018,8 @@ public class StoryRoundtripSceneTests
                     await host.Wait(() => host.Main.StoryBattleMode != StoryBattlePresentation.Feedback || script.PendingBattle is null);
             }
         }
-        AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
-        AssertThat(battle.Current.Roles[1].Statuses[8]).IsEqual(60000);
+        AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
+        AssertThat(battle.Roles()[1].Statuses[8]).IsEqual(60000);
         AssertThat(host.Main.StoryCashGranted).IsEqual(0);
         AssertThat(host.Main.StoryExperienceGranted).IsEqual(0);
     }
@@ -3034,20 +3042,20 @@ public class StoryRoundtripSceneTests
         await host.FinishDisplay();
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
         var battle = host.Main.StoryBattle!;
-        var initial = battle.Current.Roles.ToDictionary(pair => pair.Key, pair => pair.Value);
+        var initial = battle.Roles().ToDictionary(pair => pair.Key, pair => pair.Value);
         while (script.PendingBattle is not null) await DriveMidbattleMenus(host, host.Main);
-        AssertThat(battle.Completion!.Outcome).IsEqual(ClassicBattlePhase.Won);
+        AssertThat(battle.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
         // The dying member is dead at the end of combat (hp0 in the frozen combat view).
-        int dead = battle.Current.Combat.Players.Select((player, index) => (player, index))
+        int dead = battle.Current.Players.Select((player, index) => (player, index))
             .Single(x => x.player.Hp == 0).index;
-        var revived = battle.Current.Roles[battle.Current.Combat.Players[dead].RoleId];
+        var revived = battle.Roles()[battle.Current.Players[dead].RoleId];
         AssertThat(revived.Hp).IsEqual(revived.MaxHp / 2);
         AssertThat(revived.Level).IsEqual(initial[revived.RoleId].Level);
         AssertThat(revived.PrimaryExperience).IsEqual(initial[revived.RoleId].PrimaryExperience);
         // The survivor recovers half its missing HP; no exp was granted, so nothing else changes.
         int survivor = dead == 0 ? 1 : 0;
-        var survivorRole = battle.Current.Roles[battle.Current.Combat.Players[survivor].RoleId];
-        int combatHp = battle.Current.Combat.Players[survivor].Hp;
+        var survivorRole = battle.Roles()[battle.Current.Players[survivor].RoleId];
+        int combatHp = battle.Current.Players[survivor].Hp;
         AssertThat(survivorRole.Hp).IsEqual(combatHp + (survivorRole.MaxHp - combatHp) / 2);
         AssertThat(host.Main.StoryExperienceGranted).IsEqual(0);
     }
@@ -3066,13 +3074,15 @@ public class StoryRoundtripSceneTests
         internal List<Callback> ActionStarts { get; } = [];
         private Callback Capture(StoryBattleDrawSnapshot draw, int? finalPose = null) => new(updates,
             Main.StoryPresentationTicks, draw.EnemyIdleCounter, draw.EnemyFrame, Main.StoryBattleMode,
-            Main.StoryBattle?.Current.Combat.LastAction, finalPose);
+            Main.StoryBattle?.Current.LastAction, finalPose);
         private StoryBattlePoseSnapshot? previousPose;
         private StoryBattleDrawSnapshot? previousDraw;
         private int beforeEnemyHp;
         private uint outerStartedAt;
         private bool outerPending;
-        private ClassicBattleAction? last;
+        private BattleSession? observedBattle;
+        private Guid? observedRequestId;
+        private int lastActionSequence;
         private uint? numberBornAt;
         internal int NumberBirths { get; private set; }
         internal int NumberDraws { get; private set; }
@@ -3113,7 +3123,13 @@ public class StoryRoundtripSceneTests
             try
             {
                 updateObserver?.Invoke(Main);
-                var combat = Main.StoryBattle?.Current.Combat;
+                var battle = Main.StoryBattle;
+                var requestId = Main.Dialogue?.Session?.PendingBattle?.Id;
+                if (!ReferenceEquals(observedBattle, battle) || observedRequestId != requestId)
+                {
+                    observedBattle = battle; observedRequestId = requestId; lastActionSequence = 0;
+                }
+                var combat = battle?.Current;
                 var pose = Main.StoryBattlePose;
                 var draw = Main.StoryDrawSnapshot;
                 if (!party && pose is { Pose: 0 } && previousPose is null) numberBornAt = null;
@@ -3274,7 +3290,9 @@ public class StoryRoundtripSceneTests
                     // A player's first TRUE windup happens in the resolving callback, after the outer caller.
                     if (pose is { Pose: 0 } && combat!.LastAction!.Attacker == ClassicBattleSide.Player)
                         expected = expected == 2 ? 1 : 2;
-                    AssertThat(outerDraw.EnemyIdleCounter).IsEqual(expected);
+                    AssertThat(outerDraw.EnemyIdleCounter)
+                        .OverrideFailureMessage($"Story outer idle counter expected={expected}; actual={outerDraw.EnemyIdleCounter}; mode={Main.StoryBattleMode}; request={Main.Dialogue?.Session?.PendingBattle?.Id}; session={(Main.StoryBattle is { } observedSession ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(observedSession) : 0)}; pause={Main.StoryBattle?.PendingPause?.Kind}/{Main.StoryBattle?.PendingPause?.Sequence}; ticks={Main.StoryPresentationTicks}; outerStartedAt={outerStartedAt}; previousMode={previousMode}; previousPose={previousPose}; pose={pose}; priorCounter={priorDraw.EnemyIdleCounter}; currentCounter={outerDraw.EnemyIdleCounter}; priorFrame={priorDraw.EnemyFrame}; currentFrame={outerDraw.EnemyFrame}")
+                        .IsEqual(expected);
                 }
                 if (!party && pose is null && previousPose is { } finalPose && draw is { } returnedDraw && previousDraw is { } finalDraw)
                 {
@@ -3328,11 +3346,23 @@ public class StoryRoundtripSceneTests
                 previousPose = pose; previousDraw = draw;
                 if (Main.StoryBattleMode == StoryBattlePresentation.Feedback && previousMode == StoryBattlePresentation.Feedback)
                     AssertThat(ReferenceEquals(combat, previousCombat)).IsTrue();
-                if (combat?.LastAction is { } action && !ReferenceEquals(action, last))
+                // ACK replays the same event graph with fresh references. Sequence is stable
+                // within one request; compare references only inside that current graph so a
+                // dead actor's queue pass still does not become a new presented action.
+                BattleEvent? latestAction = null;
+                ClassicBattleAction? previousEventAction = null;
+                foreach (var item in battle?.Events ?? [])
+                {
+                    if (item.Kind != "action") continue;
+                    if (item.Combat.LastAction is not null && !ReferenceEquals(item.Combat.LastAction, previousEventAction))
+                        latestAction = item;
+                    previousEventAction = item.Combat.LastAction;
+                }
+                if (latestAction is { Combat.LastAction: { } action } && latestAction.Sequence > lastActionSequence)
                 {
                     AssertThat(previousMode).IsEqual(StoryBattlePresentation.Resolving);
                     AssertThat(Main.StoryBattleMode).IsEqual(StoryBattlePresentation.Feedback);
-                    Actions.Add(action); last = action;
+                    Actions.Add(action); lastActionSequence = latestAction.Sequence;
                     ActionStarts.Add(Capture(draw!.Value));
                 }
                 if (previousMode is not null && Main.StoryBattleMode is null && Main.Dialogue?.Session?.PendingDisplay is not null)
@@ -3350,14 +3380,14 @@ public class StoryRoundtripSceneTests
         internal async Task ConfirmMenu(StoryBattlePresentation expected)
         {
             bool observed = false;
-            var before = Main.StoryBattle!.Current.Combat;
+            var before = Main.StoryBattle!.Current;
             void Capture()
             {
                 Main.UpdateCompleted -= Capture;
                 try
                 {
                     AssertThat(Main.StoryBattleMode).IsEqual(expected);
-                    AssertThat(ReferenceEquals(before.LastAction, Main.StoryBattle!.Current.Combat.LastAction)).IsTrue();
+                    AssertThat(ReferenceEquals(before.LastAction, Main.StoryBattle!.Current.LastAction)).IsTrue();
                 }
                 catch (Exception error) { observationFailure ??= error; }
                 observed = true;
@@ -3368,9 +3398,9 @@ public class StoryRoundtripSceneTests
         }
         // The target-confirm Enter either starts the next alive member's selection or, for
         // the final selecting member, builds the queue and enters Resolving.
-        internal async Task ConfirmMemberTarget(Pal.Core.Battle.ClassicBattleLifecycleSession battle)
+        internal async Task ConfirmMemberTarget(Pal.Core.Battle.BattleSession battle)
         {
-            var combat = Main.StoryBattle!.Current.Combat;
+            var combat = Main.StoryBattle!.Current;
             int selecting = combat.SelectingPlayerIndex
                 ?? throw new InvalidOperationException("Target menu has no selecting member.");
             bool final = Enumerable.Range(selecting + 1, combat.Players.Count - selecting - 1)
@@ -3409,6 +3439,15 @@ public class StoryRoundtripSceneTests
         }
         internal async Task FinishDisplay()
         {
+            if (Main.StoryBattle is { PendingPause: { Dialogue: not null } pause } battle)
+            {
+                var producer = Main.Display!.Session!;
+                await Wait(() => ReferenceEquals(Main.Display.Session, producer)
+                    && producer.Current.Phase == DialogueDisplayPhase.WaitingForAdvance);
+                Tap(Key.Enter);
+                await Wait(() => battle.PendingPause?.Sequence != pause.Sequence);
+                return;
+            }
             var display = Main.Dialogue!.Session!.PendingDisplay!;
             await Wait(() => display.Display.Current.Phase == DialogueDisplayPhase.WaitingForAdvance);
             Tap(Key.Enter);

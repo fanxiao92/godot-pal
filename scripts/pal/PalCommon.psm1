@@ -1159,7 +1159,56 @@ function Find-L1EngineLogAnomalies {
     return @($found)
 }
 
+function Get-PalDeclaredImportPaths {
+    param([Parameter(Mandatory)][string]$NativeOutputRoot)
+    $root = (Resolve-Path -LiteralPath $NativeOutputRoot).ProviderPath
+    $references = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($sidecar in [IO.Directory]::EnumerateFiles($root, '*.import', [IO.SearchOption]::AllDirectories)) {
+        $section = ''
+        $uris = [Collections.Generic.List[string]]::new()
+        foreach ($line in [IO.File]::ReadAllLines($sidecar)) {
+            if ($line -match '^\s*\[([^\]]+)\]\s*$') { $section = $Matches[1]; continue }
+            if ($section -ceq 'remap' -and $line -match '^\s*path(?:\.[^=\s]+)?\s*=') {
+                if ($line -notmatch '^\s*path(?:\.[^=\s]+)?\s*=\s*"([^"]+)"\s*$') {
+                    throw [IO.InvalidDataException]::new('Native import remap must declare a quoted resource URI.')
+                }
+                $uris.Add($Matches[1])
+            } elseif ($section -ceq 'deps' -and $line -match '^\s*dest_files\s*=') {
+                foreach ($match in [regex]::Matches($line, '"([^"]+)"')) { $uris.Add($match.Groups[1].Value) }
+            }
+        }
+        if ($uris.Count -eq 0) { throw [IO.InvalidDataException]::new('Native import sidecar has no declared imported resource.') }
+        foreach ($uri in $uris) {
+            if (-not $uri.StartsWith('res://.godot/imported/', [StringComparison]::Ordinal)) {
+                throw [IO.InvalidDataException]::new('Native import dependency must be under res://.godot/imported/.')
+            }
+            $relative = $uri.Substring('res://'.Length)
+            if (-not $relative.EndsWith('.ctex', [StringComparison]::Ordinal) -or
+                $relative.Contains('\') -or $relative.Contains(':') -or [Uri]::UnescapeDataString($relative) -cne $relative -or
+                @($relative.Split('/') | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_ -in @('.', '..') }).Count -ne 0) {
+                throw [IO.InvalidDataException]::new('Native import dependency must have a canonical relative path.')
+            }
+            [void]$references.Add($relative)
+        }
+    }
+    foreach ($relative in @($references | Sort-Object -CaseSensitive)) { $relative }
+}
+
+function Test-PalNativeImportClosure {
+    param([Parameter(Mandatory)][string]$NativeOutputRoot)
+    if (-not (Test-Path -LiteralPath $NativeOutputRoot -PathType Container)) { return $false }
+    try {
+        $root = (Resolve-Path -LiteralPath $NativeOutputRoot).ProviderPath
+        foreach ($relative in @(Get-PalDeclaredImportPaths -NativeOutputRoot $root)) {
+            if (-not [IO.File]::Exists([IO.Path]::GetFullPath($relative, $root))) { return $false }
+        }
+        return $true
+    } catch [IO.InvalidDataException] { return $false }
+}
+
 Export-ModuleMember -Function @(
+    'Get-PalDeclaredImportPaths',
+    'Test-PalNativeImportClosure',
     'Get-PinnedGodotVersion',
     'Get-PinnedGodotTemplateVersionDirName',
     'Test-GodotSelfContainedMode',
