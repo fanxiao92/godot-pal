@@ -1,6 +1,6 @@
 # 验证矩阵（Verification Matrix）
 
-本页是 `godot-pal` 验证体系的**唯一当前态权威快照**。所有本地验证、CI 门禁、资源准备与证据报告均经仓库根目录跨平台前门 `./pal.ps1`（`pwsh` 7）执行；历史演进与架构取舍见 [ADR-0005](../adr/0005-m7-verification-infrastructure.md)、[ADR-0006](../adr/0006-split-game-tests-and-official-gdunit.md)、[ADR-0007](../adr/0007-t3-gpu-e2e-and-shared-asset-cache.md)、[ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md) 与 [ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)。
+本页是 `godot-pal` 验证体系的**唯一当前态权威快照**。所有本地验证、CI 门禁、资源准备与证据报告均经仓库根目录跨平台前门 `./pal.ps1`（`pwsh` 7）执行；历史演进与架构取舍见 [ADR-0005](../adr/0005-m7-verification-infrastructure.md)、[ADR-0006](../adr/0006-split-game-tests-and-official-gdunit.md)、[ADR-0007](../adr/0007-t3-gpu-e2e-and-shared-asset-cache.md)、[ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md)、[ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md) 与 [ADR-0014](../adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)。
 
 ## 1. 术语：层（Layer）与档（Tier）
 
@@ -14,7 +14,7 @@
 | **Prepare Integration** | `tests/Pal.Prepare.Tests`（`./pal.ps1 test integration --project prepare`） | 固定版 Godot headless | 离线资源准备脚本与 Godot 原生资源导入 |
 | **Game Integration** | `tests/Pal.Game.Tests`（`./pal.ps1 test game`） | 固定版 Godot headless + 官方 GdUnit4 | 场景装配、真实输入/信号、`UpdateCompleted` 边界与最小真实进程契约 |
 | **LRA** | `tools/long-running-agent`（`./pal.ps1 test lra`） | Node / npm | 长任务编排器单元测试与本地契约 |
-| **T3 GPU E2E** | `tests/Pal.Game.Tests/E2E`（`./pal.ps1 test e2e --gpu`） | 本地 GPU + 真实原版数据共享缓存 | 真实原版资源渲染、YAML 端到端闭环、探针断言与本地金图容差比对 |
+| **T3 GPU E2E** | `tests/Pal.Game.Tests/E2E`（`./pal.ps1 test e2e --gpu`） | 本地 GPU + 独立只读外部 `.pck` 或真实原版数据共享缓存 | 真实原版资源渲染、YAML 端到端闭环、探针断言与本地金图容差比对 |
 
 ### 验证档位（Tier，按触发时机与范围划分）
 
@@ -70,11 +70,11 @@ T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 
 
 执行步骤（与 [验证工单模板](../../.github/ISSUE_TEMPLATE/verification.md) 一致）：
 
-1. 确认本机工作树干净且无冲突 Godot 进程；设置环境变量 `PAL_RAW_DATA_DIR`（可选 `PAL_CACHE_DIR` 覆盖默认共享缓存目录）。
-2. 执行 `./pal.ps1 assets prepare`（命中或构建仓库外 `prepare:v3` 共享缓存并链接至 `src/Pal.Game/Assets/T3Real`，含 `mus.mkf`/`sounds.mkf`/`rng.mkf` 原料哈希与按需音频子集；支持 `--scope full` 准备全场景与全量 86 BGM + 363 SFX，可用 `./pal.ps1 assets status` 查看状态）。
-3. 执行 `./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3`。
+1. 确认当前 worktree 干净、本机使用标准非自包含版 Godot（无 `_sc_`/`._sc_`），且无未知冲突 Godot 进程。
+2. **推荐多 worktree 独立 `.pck` 路径**：将已打包好的全量外部只读资产包（`pal-assets.pck` + `pal-audio.pck`，`FormatVersion = 2`，约 77 MB）拷贝至当前 worktree 忽略目录 `.artifacts/asset-packs` 或通过 `--assets-pck-dir <dir>` / `PAL_ASSETS_PACK_DIR` 指定，执行 `./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3`（自动跳过共享缓存准备与 `src/Pal.Game/Assets/T3Real` 链接覆写；显式路径无效/缺包/清单版本错配时 fail-closed）。
+3. **兼容既有共享缓存路径**：未指定外部 `.pck` 且本地无完整 `.pck` 时，设置 `PAL_RAW_DATA_DIR`（可选 `PAL_CACHE_DIR`）并执行 `./pal.ps1 assets prepare`（命中或构建仓库外 `prepare:v3` 共享缓存并链接至 `src/Pal.Game/Assets/T3Real`，支持 `--scope full` 与 `./pal.ps1 assets status`），再执行 `./pal.ps1 test e2e --gpu --out .artifacts/pal/verify-t3`。
 4. 执行 `./pal.ps1 report --from .artifacts/pal/verify-t3 --out .artifacts/pal/verify-t3/pr-comment.md`，将生成的 Markdown 贴至目标 PR 评论区。
-5. 本地打开 `<out>/contact-sheet.png` 完成人工 5 分钟观感审阅。**禁止提交或上传真实原版数据、派生资源、版权截图或本机私密绝对路径。**
+5. 本地打开 `<out>/contact-sheet.png` 完成人工 5 分钟观感审阅。**禁止提交或上传真实原版数据、派生资源、外部 `.pck`、版权截图或本机私密绝对路径。**
 
 ### M12 分段 GPU E2E 四层门禁与仓外 Reference Oracle（本地按需，不纳入 T0/T1/CI）
 
@@ -82,7 +82,7 @@ T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 
   - **L1（引擎/脚本硬异常）**：非 0 退出码、`Main.Failed`/`WorldLoadFailureTerminal`、`SCRIPT ERROR`/Shader/资源缺失、孤儿节点超阈，并统一 `--filter` 与 YAML 模式的 `run-summary.json` 汇总；
   - **L2（`StateProbe` 业务与真实可见性不变量）**：覆盖世界战役与 Godot UI/合成器节点真实可见性校验；
   - **L3（320×200 分区像素体检 + Diagnostic Bundle）**：以 `nonBlackPixelRatio`、`distinctColorBuckets` 与主视口 vs UI 叠层活跃度拦截纯黑屏及“主画面全黑 + UI 残留”（合法全黑帧须显式声明 `allowBlackFrame: true`），在 `.artifacts/` 产出只读 Diagnostic Bundle（`checkpoint-manifest.json`）。
-- **L4 语义视觉审阅与仓外 Reference Oracle**：独立离线消费本地 Diagnostic Bundle，按 P0/P1/P2/豁免四级标尺审阅；存疑项按需经本机环境变量 `PAL_REFERENCE_RUNNER_DIR` 触发仓外参考运行器对照（与本地 Godot 共用 `./pal.ps1` 跨进程全局串行锁，详见 [ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md) 与 [ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md)）。
+- **L4 语义视觉审阅与仓外 Reference Oracle**：独立离线消费本地 Diagnostic Bundle，按 P0/P1/P2/豁免四级标尺审阅；存疑项按需经本机环境变量 `PAL_REFERENCE_RUNNER_DIR` 触发仓外参考运行器对照（经 Reference Oracle 独占互斥锁与全部真实 GPU 槽位双向严格互斥，详见 [ADR-0012](../adr/0012-local-reference-oracle-and-isolation.md)、[ADR-0013](../adr/0013-segmented-gpu-e2e-driver-and-four-layer-gates.md) 与 [ADR-0014](../adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)）。
 
 ## 4. 双平台覆盖边界与硬底线
 
@@ -91,7 +91,7 @@ T3 用于验证公开 Linux CI 无法覆盖的**真实原版数据 + 真实 GPU 
   - **Windows 本地（T0 / T3）**：覆盖 Windows 本地开发增量反馈、真实 GPU 渲染金图比对与人工桌面观感确认。
 - **二态 0/1 原则**：测试只有通过（`0`）与失败（`1`）；**门内不自动重试，不设 quarantine 清单**，偶发即缺陷、直接定位修复。同时核对进程退出码与 TRX `outcome`/`failed`（保留 `TreatNoTestsAsError=true`，零测试或跳过均判失败）。
 - **验证面不可互代**：Unit 不替代引擎接线；headless 不替代 GPU 像素核对；GPU 截图不替代人工桌面观感确认；workflow 文件存在不等于服务端分支保护生效（见[合并保护操作说明](merge-protection.md)）。
-- **异常止损与引擎串行**：本地 Godot / GdUnit / 资源准备执行全局串行，不擅自结束未知 Godot 进程（进程查询仅取 PID/Name）。发生崩溃、超时、中止或结果缺失立即保留原件并停止，详见[测试异常处理规则](../agents/test-diagnostics.md)。
+- **异常止损与多 worktree 并发护栏**：本地 Godot / GdUnit / 资源准备执行单 worktree 内串行、跨 worktree 隔离并发（进程级 `user://` 与着色器缓存隔离；真实 GPU E2E 受槽位配额默认 `2` 限制，`--update-golden`、共享缓存写入与 Reference Oracle 分别受全局互斥锁约束，详见 [ADR-0014](../adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)），不擅自结束未知 Godot 进程（进程查询仅取 `PID/Name`）。任一通道发生崩溃、超时、中止或结果缺失立即保留原件并停止，详见[测试异常处理规则](../agents/test-diagnostics.md)。
 
 ## 5. 相关专题文档
 

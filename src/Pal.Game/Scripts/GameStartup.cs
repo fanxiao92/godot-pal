@@ -37,13 +37,14 @@ public partial class GameStartup : Main
             Fail(StartupDiagnostics.Format(suppliedProfile, null, null, argumentError.Message));
             return;
         }
-        if (ExternalAssetPackPolicy.ShouldMountExternalPacks(OS.HasFeature("template"), cliAssetsPackDir))
+        string? envAssetsPackDir = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
+        if (ExternalAssetPackPolicy.ShouldMountExternalPacks(OS.HasFeature("template"), cliAssetsPackDir, envAssetsPackDir))
         {
             try
             {
                 ExternalAssetPackMounter.Mount(
                     cliAssetsPackDir,
-                    System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable),
+                    envAssetsPackDir,
                     OS.GetExecutablePath().GetBaseDir());
             }
             catch (Exception error)
