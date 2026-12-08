@@ -15,11 +15,18 @@ Read only the reference needed for the active branch:
 - **Scene exploration, YAML primitives, phases, or checkpoints** -> [references/exploration.md](references/exploration.md)
 - **Tier selection, verification matrix, and M13 scope** -> [docs/README.md](../../../docs/README.md)
 
+## Asset Mounting (Prefer External Read-Only `.pck`)
+
+1. **External `.pck` first (no `PAL_RAW_DATA_DIR` or `assets prepare` required)** — per [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md):
+   - Check `$env:PAL_ASSETS_PACK_DIR`, `<worktree>/.artifacts/asset-packs`, or a user-supplied `--assets-pck-dir <dir>` containing both `pal-assets.pck` and `pal-audio.pck`.
+   - Run `./pal.ps1 test e2e --gpu --assets-pck-dir <dir> --scenario <name|path> --out <fresh-dir>` directly (or rely on `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs` auto-detection).
+2. **Raw-data fallback**: only require `PAL_RAW_DATA_DIR` and `./pal.ps1 assets prepare` when no external `.pck` directory is available, or when explicitly running `./pal.ps1 assets prepare` / `./pal.ps1 assets audit` (Layer A raw MKF closure audit).
+
 ## Convergence Loop
 
-Execute every T3 run serially (no concurrent Godot/GdUnit/Prepare processes):
+Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Prepare processes):
 
-1. **Run** the target scenario via `./pal.ps1 test e2e --gpu --scenario <name|path> --out <fresh-dir>` (and `./pal.ps1 assets prepare` first when real assets are not ready).
+1. **Run** the target scenario via `./pal.ps1 test e2e --gpu [--assets-pck-dir <dir>] --scenario <name|path> --out <fresh-dir>`.
 2. **Classify** any failure before touching code or YAML:
    - **Battle** (`battle`): unwinnable/lost fight, solver `not_found_within_scope` / `invalid_input`, replay mismatch, or budget cap.
    - **Exploration** (`exploration`): wrong pathing, missed trigger/dialogue/shop/save boundary, or broken checkpoint handoff.

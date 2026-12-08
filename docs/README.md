@@ -13,7 +13,8 @@
 | **T1 / T2 `dotnet`** | `./pal.ps1 ci dotnet` | 纯 .NET + pwsh | 语法/边界/卫生/映射/账本 + `PalFrontDoor.Tests.ps1` + Core/Analyzers/Extract/BattleSolver Unit 与 Extract/BattleSolver CLI Integration |
 | **T1 / T2 `prepare`** | `./pal.ps1 ci prepare` | 固定版 Godot headless | `tests/Pal.Prepare.Tests` 离线资源准备与 Godot 原生导入 |
 | **T1 / T2 `game`** | `./pal.ps1 ci game` | 固定版 Godot headless + GdUnit4 | 4 个互斥串行分区（`ProfilesPrepare`、`WorldAndCutscene` 含 `Dialogue`、`Process`、`Runtime`），覆盖全量 `Pal.Game.Tests` 且每宿主保持 `600s` / `blame-hang 2m` 上限 |
-| **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 真实原版数据共享缓存 | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 9 场景，以 `pal.ps1` 为准）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
+| **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 外部只读 `.pck`（`--assets-pck-dir` / `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs`，**无需 `PAL_RAW_DATA_DIR`**）或共享散文件缓存 | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 9 场景，以 `pal.ps1` 为准）、层 C 运行时消费门禁（`consumed-assets.json`）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
+| **层 A 实料审计** | `./pal.ps1 assets audit [--scope full\|default]` | 本地原始 MKF（`PAL_RAW_DATA_DIR`）+ 已准备产物 | 核对 98 柔情版 15 个 MKF 归档注册、固定归档逐块 `Audited`/`Exempt` 与索引池 100% 准备闭环（仅 `assets prepare` 与 `assets audit` 需要 `PAL_RAW_DATA_DIR`） |
 
 **改动 → 必跑层速查**：
 - 纯文档 / Skill：`./pal.ps1 test check-arch`（若改动前门/导出器，补跑 `./pal.ps1 ci dotnet`）。
