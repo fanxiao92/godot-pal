@@ -18,6 +18,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --title-menu
       - --story-language
       - zh-Hans
@@ -84,7 +88,7 @@ phases:
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait
@@ -117,6 +121,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --title-menu
       - --story-language
       - zh-Hans
@@ -195,6 +203,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --story-language
       - zh-Hans
       - --save-directory
