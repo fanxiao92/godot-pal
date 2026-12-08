@@ -279,6 +279,7 @@ public sealed class PalCutscenePlayer : IDisposable
 
         canvas.BlitFbp(fbp.Indices);
         PresentCanvas(canvas);
+        PalAssetConsumptionProbe.RecordFullscreenFbp(fbpId);
         FbpFramesPresented++;
         return true;
     }
