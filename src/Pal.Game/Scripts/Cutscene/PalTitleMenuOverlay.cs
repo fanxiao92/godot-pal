@@ -1,180 +1,276 @@
 using System;
+using System.Collections.Generic;
 using Godot;
+using Pal.Core.Menu;
 using Pal.Core.State;
 using Pal.Game.Rendering;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Cutscene;
 
-/// <summary>Visible Godot UI overlay for the WIN95 Title Main Menu ("新的故事" / "旧的回忆")
-/// and 5-slot Load Save list rendered on top of FBP 2 using active Route C palette colors.</summary>
-public partial class PalTitleMenuOverlay : Control
+/// <summary>Route C authentic WIN95 Title Main Menu ("新的故事" / "旧的回忆") and 5-slot Load Save
+/// overlay (#416 / M14-5 Batch U1). Renders directly over FBP 2 using batched RG8 indexed bitmap
+/// text (<see cref="PalIndexedTextBuffer"/>), GPU 0xF9..0xFE 6-color blink, and <c>gpSpriteUI</c>
+/// single-line boxes (<c>44..46</c>) with yellow saved-times digits (<c>19..28</c>).
+/// Contains zero legacy <see cref="ColorRect"/> backdrops or <see cref="Label"/> nodes.</summary>
+public partial class PalTitleMenuOverlay : Node2D
 {
-    public const int SelectedPaletteIndex = 0x4F;
-    public const int NormalPaletteIndex = 0x2F;
-    public const int MutedPaletteIndex = 0x1F;
+    public const byte NormalTextPaletteIndex = 0x4F;
+    public const byte MutedTextPaletteIndex = 0x1F;
+    public const byte ErrorTextPaletteIndex = 0x2F;
 
-    private readonly ColorRect mainMenuBackdrop;
-    private readonly Control mainMenuBox;
-    private readonly Label newGameLabel;
-    private readonly Label loadGameLabel;
+    private const int MainMenuTextX = 128;
+    private const int MainMenuNewGameY = 95;
+    private const int MainMenuLoadGameY = 113;
 
-    private readonly ColorRect loadSlotBackdrop;
-    private readonly Control loadSlotBox;
-    private readonly Label loadHeaderLabel;
-    private readonly Label[] slotLabels;
-    private readonly Label loadErrorLabel;
+    private const int LoadSlotBoxX = 195;
+    private const int LoadSlotFirstY = 7;
+    private const int LoadSlotPitchY = 38;
+    private const int LoadSlotBoxMidTiles = 6;
+    private const int LoadSlotTextOffsetX = 12;
+    private const int LoadSlotTextOffsetY = 9;
+    private const int LoadSlotDigitRightX = 304;
+    private const int LoadSlotDigitOffsetY = 12;
 
-    public Control MainMenuBox => mainMenuBox;
-    public Label NewGameLabel => newGameLabel;
-    public Label LoadGameLabel => loadGameLabel;
-    public Control LoadSlotBox => loadSlotBox;
-    public Label[] SlotLabels => slotLabels;
-    public Label LoadErrorLabel => loadErrorLabel;
+    private static readonly string[] DefaultSlotLabels = ["进度一", "进度二", "进度三", "进度四", "进度五"];
 
-    public PalTitleMenuOverlay()
+    private readonly PalUiLutContext lutContext;
+    private readonly bool ownsLutContext;
+    private readonly PalUiBoxLayer boxLayer;
+    private readonly PalIndexedTextBuffer textBuffer;
+    private readonly TextureRect textRect;
+    private readonly List<PalUiBoxDrawPlan> activeBoxPlans = new();
+
+    private PalDialogueFont? boundFont;
+    private PalUiSpriteSheet? boundUiSheet;
+    private string newGameText = "新的故事";
+    private string loadGameText = "旧的回忆";
+    private string[] slotBaseTexts = (string[])DefaultSlotLabels.Clone();
+
+    public bool IsMainMenuVisible { get; private set; }
+    public bool IsLoadSlotMenuVisible { get; private set; }
+    public TitleMenuOption SelectedMainOption { get; private set; } = TitleMenuOption.NewGame;
+    public int SelectedLoadSlot { get; private set; } = 1;
+    public IReadOnlyList<string> MainMenuItemTexts { get; private set; } = Array.Empty<string>();
+    public IReadOnlyList<string> LoadSlotItemTexts { get; private set; } = Array.Empty<string>();
+    public IReadOnlyList<bool> LoadSlotOccupied { get; private set; } = new bool[PalTitleMenuController.SlotCount];
+    public IReadOnlyList<int> LoadSlotSavedTimes { get; private set; } = new int[PalTitleMenuController.SlotCount];
+    public bool HasLoadError { get; private set; }
+    public string LoadErrorText { get; private set; } = string.Empty;
+    public IReadOnlyList<PalUiBoxDrawPlan> ActiveBoxPlans => activeBoxPlans;
+    public int DigitSliceCount { get; private set; }
+    public int SelectedBlinkSlot => lutContext.SelectedBlinkSlot;
+    public PalUiLutContext LutContext => lutContext;
+    public PalIndexedTextBuffer TextBuffer => textBuffer;
+
+    public PalTitleMenuOverlay() : this(null) { }
+
+    public PalTitleMenuOverlay(PalUiLutContext? sharedLutContext)
     {
         Name = "PalTitleMenuOverlay";
         ZIndex = 120;
         Position = Vector2.Zero;
-        Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
-        MouseFilter = MouseFilterEnum.Ignore;
+        TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
 
-        // Main Menu box ("新的故事" / "旧的回忆") positioned in the classic lower-center area over FBP 2
-        mainMenuBox = new Control
-        {
-            Name = "MainMenuBox",
-            Position = new Vector2(106, 118),
-            Size = new Vector2(108, 46),
-            MouseFilter = MouseFilterEnum.Ignore,
-            Visible = false,
-        };
-        AddChild(mainMenuBox);
+        ownsLutContext = sharedLutContext is null;
+        lutContext = sharedLutContext ?? new PalUiLutContext();
 
-        mainMenuBackdrop = new ColorRect
+        boxLayer = new PalUiBoxLayer { Name = "TitleBoxLayer" };
+        boxLayer.BindLutContext(lutContext);
+        AddChild(boxLayer);
+
+        textBuffer = new PalIndexedTextBuffer(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+        textRect = new TextureRect
         {
-            Name = "MainMenuBackdrop",
+            Name = "TitleIndexedTextLayer",
             Position = Vector2.Zero,
-            Size = mainMenuBox.Size,
-            Color = new Color(0f, 0f, 0f, 0.72f),
-            MouseFilter = MouseFilterEnum.Ignore,
+            Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
+            StretchMode = TextureRect.StretchModeEnum.Keep,
+            TextureFilter = TextureFilterEnum.Nearest,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Texture = textBuffer.Texture,
+            Material = lutContext.SharedTextMaterial,
         };
-        mainMenuBox.AddChild(mainMenuBackdrop);
-
-        newGameLabel = CreateMenuLabel("NewGameOptionLabel", new Vector2(8, 6), new Vector2(92, 16));
-        loadGameLabel = CreateMenuLabel("LoadGameOptionLabel", new Vector2(8, 24), new Vector2(92, 16));
-        mainMenuBox.AddChild(newGameLabel);
-        mainMenuBox.AddChild(loadGameLabel);
-
-        // 5-slot Load Save list ("旧的回忆")
-        loadSlotBox = new Control
-        {
-            Name = "LoadSlotBox",
-            Position = new Vector2(68, 36),
-            Size = new Vector2(184, 134),
-            MouseFilter = MouseFilterEnum.Ignore,
-            Visible = false,
-        };
-        AddChild(loadSlotBox);
-
-        loadSlotBackdrop = new ColorRect
-        {
-            Name = "LoadSlotBackdrop",
-            Position = Vector2.Zero,
-            Size = loadSlotBox.Size,
-            Color = new Color(0f, 0f, 0f, 0.82f),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        loadSlotBox.AddChild(loadSlotBackdrop);
-
-        loadHeaderLabel = CreateMenuLabel("LoadHeaderLabel", new Vector2(10, 6), new Vector2(164, 16));
-        loadHeaderLabel.Text = "旧的回忆";
-        loadSlotBox.AddChild(loadHeaderLabel);
-
-        slotLabels = new Label[PalTitleMenuController.SlotCount];
-        for (int i = 0; i < slotLabels.Length; i++)
-        {
-            slotLabels[i] = CreateMenuLabel($"SlotLabel{i + 1}", new Vector2(10, 26 + i * 18), new Vector2(164, 16));
-            loadSlotBox.AddChild(slotLabels[i]);
-        }
-
-        loadErrorLabel = CreateMenuLabel("LoadErrorLabel", new Vector2(10, 116), new Vector2(164, 14));
-        loadErrorLabel.Visible = false;
-        loadSlotBox.AddChild(loadErrorLabel);
+        AddChild(textRect);
     }
 
-    public void UpdateFromSnapshot(TitleMenuSnapshot snapshot, ReadOnlySpan<PaletteRgb> activePalette)
+    public void BindResources(
+        PalDialogueFont? font,
+        PalUiSpriteSheet? uiSheet,
+        string? newGameLabel = null,
+        string? loadGameLabel = null,
+        IReadOnlyList<string>? slotLabels = null)
+    {
+        boundFont = font;
+        boundUiSheet = uiSheet;
+        if (!string.IsNullOrWhiteSpace(newGameLabel))
+            newGameText = newGameLabel;
+        if (!string.IsNullOrWhiteSpace(loadGameLabel))
+            loadGameText = loadGameLabel;
+        if (slotLabels is { Count: >= PalTitleMenuController.SlotCount })
+        {
+            slotBaseTexts = new string[PalTitleMenuController.SlotCount];
+            for (int i = 0; i < PalTitleMenuController.SlotCount; i++)
+                slotBaseTexts[i] = string.IsNullOrWhiteSpace(slotLabels[i]) ? DefaultSlotLabels[i] : slotLabels[i];
+        }
+    }
+
+    public void BindExternalPalette(PalLutPaletteController? palette)
+    {
+        lutContext.BindExternalPalette(palette);
+    }
+
+    public void UpdateBlinkClock(uint nowMs)
+    {
+        lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
+    }
+
+    public void UpdateFromSnapshot(TitleMenuSnapshot snapshot, ReadOnlySpan<PaletteRgb> activePalette, uint nowMs = 0)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
+        if (lutContext.UsesLocalFallbackLut && activePalette.Length == 256)
+            lutContext.SetFallbackPalette(activePalette);
+        lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
+
         bool showMain = snapshot.Phase == TitleMenuPhase.MainMenu && !snapshot.IsPlayingVideo;
         bool showSlots = snapshot.Phase == TitleMenuPhase.LoadSlotSelect && !snapshot.IsPlayingVideo;
+        IsMainMenuVisible = showMain;
+        IsLoadSlotMenuVisible = showSlots;
+        SelectedMainOption = snapshot.SelectedOption;
+        SelectedLoadSlot = snapshot.SelectedLoadSlot;
         Visible = showMain || showSlots;
-        mainMenuBox.Visible = showMain;
-        loadSlotBox.Visible = showSlots;
+
+        activeBoxPlans.Clear();
+        DigitSliceCount = 0;
+        textBuffer.Clear();
 
         if (!Visible)
+        {
+            boxLayer.Clear();
+            textBuffer.Commit();
+            HasLoadError = false;
+            LoadErrorText = string.Empty;
             return;
-
-        Color selectedColor = ResolvePaletteColor(activePalette, SelectedPaletteIndex, new Color(1f, 0.92f, 0.35f, 1f));
-        Color normalColor = ResolvePaletteColor(activePalette, NormalPaletteIndex, new Color(0.92f, 0.92f, 0.92f, 1f));
-        Color mutedColor = ResolvePaletteColor(activePalette, MutedPaletteIndex, new Color(0.65f, 0.65f, 0.65f, 1f));
+        }
 
         if (showMain)
         {
-            bool newGameSelected = snapshot.SelectedOption == TitleMenuOption.NewGame;
-            newGameLabel.Text = newGameSelected ? "▶ 新的故事" : "  新的故事";
-            loadGameLabel.Text = !newGameSelected ? "▶ 旧的回忆" : "  旧的回忆";
-            newGameLabel.AddThemeColorOverride("font_color", newGameSelected ? selectedColor : normalColor);
-            loadGameLabel.AddThemeColorOverride("font_color", !newGameSelected ? selectedColor : normalColor);
+            MainMenuItemTexts = [newGameText, loadGameText];
+            HasLoadError = false;
+            LoadErrorText = string.Empty;
+            boxLayer.Clear();
+
+            if (boundFont is not null)
+            {
+                bool newGameSelected = snapshot.SelectedOption == TitleMenuOption.NewGame;
+                TryDrawText(newGameText, MainMenuTextX, MainMenuNewGameY, newGameSelected, NormalTextPaletteIndex);
+                TryDrawText(loadGameText, MainMenuTextX, MainMenuLoadGameY, !newGameSelected, NormalTextPaletteIndex);
+            }
+            textBuffer.Commit();
+            return;
         }
 
-        if (showSlots)
+        // LoadSlotSelect: 5 single-line boxes (44..46) with 6px shadow + yellow saved-times digits (19..28)
+        var occupiedCopy = new bool[PalTitleMenuController.SlotCount];
+        var savedTimesCopy = new int[PalTitleMenuController.SlotCount];
+        var itemTexts = new string[PalTitleMenuController.SlotCount];
+        var extraSlices = new List<(Texture2D Texture, Vector2 Position)>();
+
+        for (int i = 0; i < PalTitleMenuController.SlotCount; i++)
         {
-            loadHeaderLabel.AddThemeColorOverride("font_color", selectedColor);
-            for (int i = 0; i < slotLabels.Length; i++)
+            int slotNumber = i + 1;
+            bool isSelected = snapshot.SelectedLoadSlot == slotNumber;
+            bool occupied = i < snapshot.SlotOccupied.Length && snapshot.SlotOccupied[i];
+            int savedTimes = snapshot.SlotSavedTimes is not null && i < snapshot.SlotSavedTimes.Length
+                ? Math.Max(0, snapshot.SlotSavedTimes[i])
+                : 0;
+            occupiedCopy[i] = occupied;
+            savedTimesCopy[i] = savedTimes;
+            itemTexts[i] = slotBaseTexts[i];
+
+            int boxY = LoadSlotFirstY + i * LoadSlotPitchY;
+            if (boundUiSheet is not null)
             {
-                int slotNumber = i + 1;
-                bool isSelected = snapshot.SelectedLoadSlot == slotNumber;
-                bool occupied = i < snapshot.SlotOccupied.Length && snapshot.SlotOccupied[i];
-                string cursor = isSelected ? "▶ " : "  ";
-                string status = occupied ? "[有存档]" : "[空]";
-                slotLabels[i].Text = $"{cursor}进度 {slotNumber}  {status}";
-                Color rowColor = isSelected ? selectedColor : (occupied ? normalColor : mutedColor);
-                slotLabels[i].AddThemeColorOverride("font_color", rowColor);
+                var plan = PalUiBoxDrawer.BuildSingleLinePlan(
+                    boundUiSheet,
+                    new Vector2I(LoadSlotBoxX, boxY),
+                    LoadSlotBoxMidTiles,
+                    PalUiBoxDrawer.DefaultShadowOffset);
+                activeBoxPlans.Add(plan);
+
+                if (occupied)
+                    AppendYellowDigits(boundUiSheet, savedTimes, LoadSlotDigitRightX, boxY + LoadSlotDigitOffsetY, extraSlices);
             }
 
-            bool hasError = !string.IsNullOrWhiteSpace(snapshot.LastLoadError);
-            loadErrorLabel.Visible = hasError;
-            if (hasError)
+            if (boundFont is not null)
             {
-                loadErrorLabel.Text = snapshot.LastLoadError!;
-                loadErrorLabel.AddThemeColorOverride("font_color", selectedColor);
+                byte colorIndex = occupied ? NormalTextPaletteIndex : MutedTextPaletteIndex;
+                TryDrawText(slotBaseTexts[i], LoadSlotBoxX + LoadSlotTextOffsetX, boxY + LoadSlotTextOffsetY, isSelected, colorIndex);
             }
+        }
+
+        LoadSlotOccupied = occupiedCopy;
+        LoadSlotSavedTimes = savedTimesCopy;
+        LoadSlotItemTexts = itemTexts;
+        DigitSliceCount = extraSlices.Count;
+        boxLayer.SetPlans(activeBoxPlans, extraSlices);
+
+        HasLoadError = !string.IsNullOrWhiteSpace(snapshot.LastLoadError);
+        LoadErrorText = HasLoadError ? snapshot.LastLoadError! : string.Empty;
+        if (HasLoadError && boundFont is not null)
+            TryDrawText(LoadErrorText, 12, 182, selected: false, ErrorTextPaletteIndex);
+
+        textBuffer.Commit();
+    }
+
+    private void TryDrawText(string text, int x, int y, bool selected, byte normalColorIndex)
+    {
+        if (boundFont is null || string.IsNullOrEmpty(text))
+            return;
+        if (!CanRenderAllRunes(boundFont, text))
+            return;
+
+        if (selected)
+            textBuffer.DrawSelectedText(boundFont, text, x, y);
+        else
+            textBuffer.DrawText(boundFont, text, x, y, normalColorIndex);
+    }
+
+    private static bool CanRenderAllRunes(PalDialogueFont font, string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (!font.HasGlyph(rune.Value))
+                return false;
+        }
+        return true;
+    }
+
+    private static void AppendYellowDigits(
+        PalUiSpriteSheet sheet,
+        int value,
+        int rightEdgeX,
+        int topY,
+        List<(Texture2D Texture, Vector2 Position)> target)
+    {
+        string digits = Math.Max(0, value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        int cursorX = rightEdgeX;
+        for (int i = digits.Length - 1; i >= 0; i--)
+        {
+            int d = digits[i] - '0';
+            PalUiSlice slice = sheet.GetSlice(PalUiSpriteSheet.YellowDigitsStart + d);
+            cursorX -= slice.Width;
+            target.Add((slice.Texture, new Vector2(cursorX, topY)));
         }
     }
 
-    private static Label CreateMenuLabel(string name, Vector2 pos, Vector2 size)
+    public override void _ExitTree()
     {
-        var label = new Label
-        {
-            Name = name,
-            Position = pos,
-            Size = size,
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        label.AddThemeFontSizeOverride("font_size", 11);
-        return label;
-    }
-
-    private static Color ResolvePaletteColor(ReadOnlySpan<PaletteRgb> palette, int index, Color fallback)
-    {
-        if (palette.Length <= index)
-            return fallback;
-        var entry = palette[index];
-        // Guard against completely black palette entry (e.g. uninitialized synthetic test palette)
-        if (entry.R == 0 && entry.G == 0 && entry.B == 0)
-            return fallback;
-        return new Color(entry.R / 255f, entry.G / 255f, entry.B / 255f, 1f);
+        base._ExitTree();
+        textBuffer.Dispose();
+        if (ownsLutContext)
+            lutContext.Dispose();
     }
 }

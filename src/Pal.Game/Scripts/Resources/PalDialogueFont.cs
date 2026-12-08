@@ -14,6 +14,17 @@ public partial class PalDialogueFont : Resource
     [Export] public string SourceIdentity { get; set; } = "";
     [Export] public Array<PalDialogueGlyph> Glyphs { get; set; } = new();
 
+    public bool HasGlyph(int codepoint)
+    {
+        if (FormatVersion != 1 || LineHeight != 16 || Glyphs is null)
+            return false;
+        int count = 0;
+        foreach (var candidate in Glyphs)
+            if (candidate is not null && candidate.Codepoint == codepoint)
+                count++;
+        return count == 1;
+    }
+
     public PalDialogueGlyph GetGlyph(int codepoint)
     {
         if (FormatVersion != 1 || LineHeight != 16)

@@ -121,8 +121,18 @@ public partial class Main
                     try { return saveStorage.ReadSlot(slot) is not null; }
                     catch (InvalidDataException) { return false; }
                 },
-                paletteLoader: LoadWorldPaletteRgbOrDefault);
-            worldTitleMenuOverlay = new PalTitleMenuOverlay();
+                paletteLoader: LoadWorldPaletteRgbOrDefault,
+                getSlotSavedTimes: slot =>
+                {
+                    try
+                    {
+                        var bytes = saveStorage.ReadSlot(slot);
+                        return bytes is null || worldManifest is null ? 0 : PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity).SavedTimes;
+                    }
+                    catch (InvalidDataException) { return 0; }
+                });
+            worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext);
+            worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
             worldTitleMenu.StartIntroSequence();
             SyncWorldTitleMenuOverlay();
@@ -149,7 +159,8 @@ public partial class Main
 
         worldTitleMenuOverlay.UpdateFromSnapshot(
             worldTitleMenu.GetSnapshot(),
-            worldCompositor.Palette.CopyActivePalette());
+            worldCompositor.Palette.CopyActivePalette(),
+            unchecked((uint)Time.GetTicksMsec()));
     }
 
     private bool HandleWorldCutsceneOrTitleInput(InputEventKey key)

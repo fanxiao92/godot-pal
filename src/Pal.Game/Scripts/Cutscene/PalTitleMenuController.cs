@@ -41,7 +41,8 @@ public sealed record TitleMenuSnapshot(
     bool HasMainMenuFbp,
     IReadOnlyList<string> AviFallbacks,
     bool IsPlayingVideo = false,
-    int ActivePaletteId = 0);
+    int ActivePaletteId = 0,
+    int[]? SlotSavedTimes = null);
 
 /// <summary>WIN95 (98 柔情版) intro sequence and Title Main Menu controller (M9-9 #314):
 ///   1.avi (fallback: RNG 6 trademark splash)
@@ -72,6 +73,7 @@ public sealed class PalTitleMenuController
     private readonly AudioStateMachine audio;
     private readonly IndexedCanvas64K canvas = new();
     private readonly Func<int, bool> isSlotOccupied;
+    private readonly Func<int, int>? getSlotSavedTimes;
     private readonly Func<string, bool> tryStartVideo;
     private readonly Func<bool, bool> updateVideo;
     private readonly Func<int, bool, PaletteRgb[]>? paletteLoader;
@@ -82,6 +84,7 @@ public sealed class PalTitleMenuController
     private bool logoRngStarted;
     private TitleVideoStage activeVideoStage = TitleVideoStage.None;
     private bool[] slotOccupied = new bool[SlotCount];
+    private int[] slotSavedTimes = new int[SlotCount];
 
     public TitleMenuPhase Phase { get; private set; } = TitleMenuPhase.Inactive;
     public TitleMenuOption SelectedOption { get; private set; } = TitleMenuOption.NewGame;
@@ -100,12 +103,14 @@ public sealed class PalTitleMenuController
         Func<int, bool> isSlotOccupied,
         Func<string, bool>? tryStartVideo = null,
         Func<bool, bool>? updateVideo = null,
-        Func<int, bool, PaletteRgb[]>? paletteLoader = null)
+        Func<int, bool, PaletteRgb[]>? paletteLoader = null,
+        Func<int, int>? getSlotSavedTimes = null)
     {
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
         this.audio = audio ?? throw new ArgumentNullException(nameof(audio));
         this.isSlotOccupied = isSlotOccupied ?? throw new ArgumentNullException(nameof(isSlotOccupied));
+        this.getSlotSavedTimes = getSlotSavedTimes;
         this.tryStartVideo = tryStartVideo ?? (avi => this.player.TryStartAviPlayback(avi, out _));
         this.updateVideo = updateVideo ?? this.player.UpdateVideoPlayback;
         this.paletteLoader = paletteLoader;
@@ -340,7 +345,8 @@ public sealed class PalTitleMenuController
         HasMainMenuFbp: player.Manifest?.HasFbpImage(MainMenuFbpId) == true,
         AviFallbacks: aviFallbacks.ToArray(),
         IsPlayingVideo: IsPlayingVideo,
-        ActivePaletteId: ActivePaletteId);
+        ActivePaletteId: ActivePaletteId,
+        SlotSavedTimes: (int[])slotSavedTimes.Clone());
 
     private void CompleteActiveVideoStage()
     {
@@ -424,6 +430,7 @@ public sealed class PalTitleMenuController
         for (int i = 0; i < SlotCount; i++)
         {
             slotOccupied[i] = isSlotOccupied(i + 1);
+            slotSavedTimes[i] = slotOccupied[i] ? Math.Max(0, getSlotSavedTimes?.Invoke(i + 1) ?? 0) : 0;
         }
     }
 }

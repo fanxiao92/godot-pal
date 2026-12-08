@@ -10,6 +10,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Profiles;
@@ -967,6 +968,19 @@ public sealed class NativeCampaignData
 
     public PalSprite? LoadBattleFireSprite(int effectId) => LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);
     public PalSprite? LoadBattleSummonSprite(int chunkIndex) => LoadSpriteCached(FighterSpritesDirectory, chunkIndex, fighterSpriteCache);
+
+    private PalUiSpriteSheet? cachedUiSpriteSheet;
+
+    public PalUiSpriteSheet? LoadUiSpriteSheet()
+    {
+        if (cachedUiSpriteSheet is not null)
+            return cachedUiSpriteSheet;
+        var sprite = LoadUiSprite();
+        if (sprite is null)
+            return null;
+        cachedUiSpriteSheet = new PalUiSpriteSheet(sprite);
+        return cachedUiSpriteSheet;
+    }
 
     private PalSprite? LoadUiSprite()
     {
