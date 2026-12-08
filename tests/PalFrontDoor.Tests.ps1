@@ -1,4 +1,4 @@
-﻿# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
+# Cross-platform offline regression tests for ./pal.ps1, T0 affected selection, report, and script hygiene.
 [CmdletBinding()]
 param([string]$EvidenceDirectory)
 
@@ -1087,25 +1087,31 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         [void][IO.Directory]::CreateDirectory($auditRaw)
         [void][IO.Directory]::CreateDirectory($auditCacheRoot)
 
+        function Write-U16 {
+            param([byte[]]$Buffer, [int]$Offset, [uint16]$Value)
+            $Buffer[$Offset] = [byte]($Value -band 0xFF)
+            $Buffer[$Offset + 1] = [byte](($Value -shr 8) -band 0xFF)
+        }
+
         $evObj = [byte[]]::new(32)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($evObj.AsSpan(16), [uint16]10)
+        Write-U16 $evObj 16 10
         $scenes = [byte[]]::new(24)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scenes.AsSpan(0), [uint16]1)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scenes.AsSpan(8), [uint16]2)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scenes.AsSpan(14), [uint16]1)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scenes.AsSpan(22), [uint16]1)
+        Write-U16 $scenes 0 1
+        Write-U16 $scenes 8 2
+        Write-U16 $scenes 14 1
+        Write-U16 $scenes 22 1
         $objs = [byte[]]::new(15 * 14)
         $scripts = [byte[]]::new(16)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scripts.AsSpan(0), [uint16]0x0099)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scripts.AsSpan(2), [uint16]1)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scripts.AsSpan(4), [uint16]50)
-        [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($scripts.AsSpan(8), [uint16]0x0034)
+        Write-U16 $scripts 0 0x0099
+        Write-U16 $scripts 2 1
+        Write-U16 $scripts 4 50
+        Write-U16 $scripts 8 0x0034
         Write-SynthMkf -Dir $auditRaw -Name 'SSS.MKF' -Chunks @($evObj, $scenes, $objs, [byte[]]@(1, 2), $scripts)
 
         $roles = [byte[]]::new(900)
         for ($r = 0; $r -lt 6; $r++) {
-            [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($roles.AsSpan((1 * 6 + $r) * 2), [uint16]$r)
-            [Buffers.Binary.BinaryPrimitives]::WriteUInt16LittleEndian($roles.AsSpan((2 * 6 + $r) * 2), [uint16]($r + 1))
+            Write-U16 $roles ((1 * 6 + $r) * 2) ([uint16]$r)
+            Write-U16 $roles ((2 * 6 + $r) * 2) ([uint16]($r + 1))
         }
         $empty = [byte[]]@()
         $one = [byte[]]@(1)
