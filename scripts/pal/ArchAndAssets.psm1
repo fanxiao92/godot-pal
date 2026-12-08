@@ -1,5 +1,22 @@
 Set-StrictMode -Version Latest
 
+function Invoke-ResourceLint {
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug'
+    )
+    # Rebuild bypasses incremental compiler outputs and --no-build. The test project
+    # references Pal.Game and both projects reference the same PAL analyzer.
+    $project = Join-Path $RepositoryRoot 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj'
+    $guard = Join-Path $PSScriptRoot 'Lint.targets'
+    Write-Host '==> lint: compile Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine)'
+    & dotnet build $project --configuration $Configuration --nologo -v minimal '-t:Rebuild' `
+        '-p:BuildProjectReferences=true' '-p:RunAnalyzers=true' '-p:RunAnalyzersDuringBuild=true' `
+        '-p:EnableNETAnalyzers=true' '-p:NoWarn=NU1605' '-p:WarningsAsErrors=PAL0007' `
+        "-p:CustomAfterMicrosoftCommonTargets=$guard"
+    if ($LASTEXITCODE -ne 0) { throw "lint failed: resource-loading compile guard (exit $LASTEXITCODE)." }
+}
+
 function Invoke-ArchCheck {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot
@@ -28,7 +45,7 @@ function Invoke-ArchCheck {
     Write-Host '==> [check-arch 5/6] Capability ledger zero-drift'
     Invoke-CapabilityLedgerCheck -RepositoryRoot $root
 
-    Write-Host '==> [check-arch 6/6] Compile-time guardrails tests & build (RS0030 + PAL0001~PAL0005)'
+    Write-Host '==> [check-arch 6/6] Compile-time guardrails tests & build (RS0030 + PAL0001~PAL0007)'
     $analyzerTests = Join-Path $root 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'
     & dotnet test $analyzerTests --configuration Debug --nologo -v minimal
     if ($LASTEXITCODE -ne 0) { throw "check-arch failed at Pal.Analyzers.Tests (exit $LASTEXITCODE)." }
@@ -115,4 +132,4 @@ function Invoke-AssetsInspect {
     }
 }
 
-Export-ModuleMember -Function Invoke-ArchCheck, Invoke-AssetsInspect
+Export-ModuleMember -Function Invoke-ResourceLint, Invoke-ArchCheck, Invoke-AssetsInspect

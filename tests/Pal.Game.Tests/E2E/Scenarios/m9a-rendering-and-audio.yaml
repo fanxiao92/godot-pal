@@ -2,6 +2,7 @@ name: m9a-rendering-and-audio
 version: "1"
 description: "M9-A (#311) GPU E2E on real Scene 4 / Map 10: Route C background-only wave isolation (sprites/Cover/UI zero displacement), vertical screen shake, day/night/monochrome LUT fade, 0x00A6/0x008E backup & restore, 16-step 6-phase interlaced fade, and BGM/SFX playback state probes."
 timeoutSeconds: 180
+battleCapacity: 0
 tolerancePercent: 1.5
 args:
   - --world-manifest

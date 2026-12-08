@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Godot;
 using Pal.Core;
+using Pal.Core.Battle;
 using Pal.Game.Dialogue;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
@@ -35,9 +36,17 @@ public partial class Main : Node2D
     private FirstMandatoryBattleTriggerRequest? firstBattleActiveTrigger;
     private bool awaitingFirstBattleDraw;
     private bool firstBattleRendererSubscribed;
-    private GodotBattleRandom? firstBattleRandom;
+    private OriginalBattleRandom? firstBattleRandom;
+    // Configuration retains its ulong spelling; the original generator uses its low 32 bits.
+    // Missing configuration seeds once at startup, outside the deterministic Core generator.
+    private static OriginalBattleRandom CreateBattleRandom(ulong? seed)
+    {
+        uint initialSeed = seed is { } value ? unchecked((uint)value)
+            : (uint)System.Random.Shared.NextInt64(1L << 32);
+        return new OriginalBattleRandom(initialSeed);
+    }
     private ulong? initialFirstBattleSeed;
-    public GodotBattleRandom? FirstBattleRandom => firstBattleRandom;
+    public OriginalBattleRandom? FirstBattleRandom => firstBattleRandom;
     private DynamicEventWorld? firstBattleWorld;
     private RoleLiveState? roleLiveState;
     // #213 exploration menu: the story-profile host binds the Core menu session over the shared
@@ -145,6 +154,9 @@ public partial class Main : Node2D
         try
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
+#if DEBUG
+            if (selected.BattlePresentation is not null) { InitializeBattlePresentation(selected); return; }
+#endif
             selectedProfilePath = selected.WorldManifest ?? selected.DynamicProfile ?? selected.StoryProfile;
             if (selected.WorldManifest is not null) { ValidateDefaultLaunchRequiredAssets(selected); InitializeWorld(selected); return; }
             if (selected.DynamicProfile is not null) { InitializeDynamic(selected); return; }
@@ -254,10 +266,12 @@ public partial class Main : Node2D
                 roleLiveState = new RoleLiveState(real.Resources.BattleContent.InitialRoles.Values.ToArray());
                 var world = DynamicEventWorld.ForHost(extendedRules, Battle.Current.Leader,
                     map.Data.SceneId, map.Data.WScriptOnEnter, map.Data.WScriptOnTeleport,
-                    roleLiveState, real.Resources.BattleContent.Players.Select(player => player.RoleId).ToArray());
+                    roleLiveState, real.Resources.BattleContent.Players.Select(player => player.RoleId).ToArray(),
+                    map.Data.Palette.PaletteId,
+                    (string.IsNullOrWhiteSpace(map.Data.Palette.SelectedLighting) ? map.Data.Palette.Lighting : map.Data.Palette.SelectedLighting) == "night");
                 Dialogue.FirstBattleWorld = world;
                 firstBattleWorld = world;
-                firstBattleRandom = new GodotBattleRandom(initialFirstBattleSeed ?? selected.BattleSeed);
+                firstBattleRandom = CreateBattleRandom(initialFirstBattleSeed ?? selected.BattleSeed);
                 Dialogue.PreviewSessionFactory = () =>
                 {
                     var fork = firstBattleRandom.Fork();
@@ -271,6 +285,9 @@ public partial class Main : Node2D
                     catch { fork.Dispose(); throw; }
                 };
                 Dialogue.Initialize(Display, real.Resources, language, firstBattleRandom, map.Data);
+#if DEBUG
+                ObserveDialogueBattleSetupExport(Dialogue.Session!);
+#endif
                 if (!Battle.InitializeTrigger(Dialogue.Session!))
                     throw new InvalidOperationException("First battle trigger could not initialize its production world before exploration.");
                 // The verified closure reuses the production story-battle machinery: the facade
@@ -283,7 +300,7 @@ public partial class Main : Node2D
                     "first-mandatory-battle verified closure", triggerEntry, res.Events,
                     language == "zh-Hans" ? res.Chinese : res.English, res.BattleContent, real.Closure.VerifiedRequirements,
                     checkedProfile, res.Font, res.Prompts.ToArray(),
-                    res.Portraits.ToDictionary(x => x.Key, x => x.Value), Palette(map.Data),
+                    res.Portraits.ToDictionary(x => x.Key, x => x.Value), Palette(map.Data), map.Data.Palette,
                     res.ResourceSha256.ToDictionary(x => x.Key, x => x.Value, StringComparer.Ordinal),
                     mapScenePackedScene(real.StaticResources), language == "zh-Hans" ? res.ChineseWords : res.EnglishWords);
                 storyVisual = real.Visual;
@@ -350,10 +367,20 @@ public partial class Main : Node2D
             }
             return;
         }
+#if DEBUG
+        if (presentationRequest is not null)
+        {
+            try { HandleBattlePresentationKey(key); }
+            catch (Exception error) { Fail("Battle presentation input failed: " + error.Message); }
+            return;
+        }
+#endif
         if (Exploration is null) return;
         try
         {
+            if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
+            if (HandleStoryBattleCommandKey(key)) return;
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
@@ -361,7 +388,8 @@ public partial class Main : Node2D
                 {
                     // The active story battle owns direction keys: both horizontal and vertical
                     // arrows/WASD cycle the enemy-slot target highlight and never bleed into exploration.
-                    if (key.Pressed && !key.Echo && StoryBattleMode == StoryBattlePresentation.TargetMenu)
+                    if (key.Pressed && !key.Echo && StoryBattleMode is StoryBattlePresentation.TargetMenu
+                        or StoryBattlePresentation.AllyTargetMenu or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu)
                     {
                         storyCycle = i / 2 is 0 or 3 ? 1 : -1;
                         GetViewport().SetInputAsHandled();
@@ -510,7 +538,8 @@ public partial class Main : Node2D
             // display owns its own input and exploration never sees battle-frame keys.
             if (key.Pressed && !key.Echo && storyRequest is not null
                 && IsCancelKey(key)
-                && StoryBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu)
+                && StoryBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
+                    or StoryBattlePresentation.AllyTargetMenu or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu)
             {
                 storyCancel = true;
                 GetViewport().SetInputAsHandled();
@@ -547,6 +576,25 @@ public partial class Main : Node2D
 
     public override void _Process(double delta)
     {
+#if DEBUG
+        if (presentationRequest is not null)
+        {
+            if (Failure is not null || exited) return;
+            try
+            {
+                if (!BattlePresentationCompleted && BattlePresentationPendingCheckpoint is null)
+                {
+                    ProcessBattlePresentation();
+                    PresentPrivateBattleScreenEffects(BattleUpdateTick());
+                    StepAudioHost();
+                }
+                HoldBattlePresentationCheckpoint();
+                UpdateCompleted?.Invoke();
+            }
+            catch (Exception error) { Fail("Battle presentation update failed: " + error.Message); }
+            return;
+        }
+#endif
         if (Failure is not null || exited || Exploration is null || mapScene is null) return;
         try
         {
@@ -562,8 +610,8 @@ public partial class Main : Node2D
                 UpdateCompleted?.Invoke();
                 return;
             }
-            if (ProcessStoryBattle()) { StepAudioHost(); UpdateCompleted?.Invoke(); return; }
-            if (worldManifest is not null) { ProcessWorldScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (ProcessStoryBattle()) { PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec())); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
+            if (worldManifest is not null) { ProcessWorldScene(); PresentPrivateBattleScreenEffects(unchecked((uint)Time.GetTicksMsec())); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
             if (dynamicSession is not null) { ProcessDynamicScene(); StepAudioHost(); UpdateCompleted?.Invoke(); return; }
             // The headless dummy renderer has no presented frame. Preserve the command/redraw
             // submission boundary across actual callbacks; graphical runs wait for FramePostDraw.
@@ -586,9 +634,8 @@ public partial class Main : Node2D
                 // of exploration movement commits; the acknowledged park may advance into a
                 // display, which is bound immediately.
                 uint now = unchecked((uint)Time.GetTicksMsec());
-                if (unchecked((int)(now - firstBattleWorldTick)) >= 100)
+                if (firstBattleScriptUpdates.TakeDue(now))
                 {
-                    firstBattleWorldTick = now;
                     world.AdvanceTriggerTick(trigger);
                     Dialogue!.BindPendingDisplays();
                     CompleteFirstBattleTrigger();
@@ -665,7 +712,8 @@ public partial class Main : Node2D
     }
 
     private uint firstBattleTransitionDeadline;
-    private uint firstBattleWorldTick;
+    private readonly Pal.Core.Events.ScriptUpdateClock firstBattleScriptUpdates = new(100);
+    private readonly Pal.Core.Events.ScriptUpdateClock checkedStoryScriptUpdates = new(100);
 
     private void CompleteFirstBattleTransition()
     {
@@ -712,6 +760,7 @@ public partial class Main : Node2D
         // a later Main observation frame. Palette/background consumers have already completed.
         if (!Interaction!.CompleteTrigger(request.Id, session, unchecked((uint)Time.GetTicksMsec())))
             throw new InvalidOperationException("NPC trigger completion does not match the active search request");
+        if (storyWorld is not null) mapScene!.UpdateScene(Interaction.Current.Plan);
         activeTrigger = null;
     }
 
@@ -936,6 +985,9 @@ public partial class Main : Node2D
 
     private void DisconnectRuntime()
     {
+#if DEBUG
+        StopObservingDialogueBattleSetupExport();
+#endif
         if (rendererSubscribed)
         {
             RenderingServer.FramePostDraw -= StartAfterSceneDraw;

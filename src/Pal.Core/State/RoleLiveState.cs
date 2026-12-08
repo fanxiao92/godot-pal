@@ -8,6 +8,9 @@ public sealed class RoleLiveState
 {
     private readonly Dictionary<int, BattleRoleSnapshot> roles;
     public IReadOnlyDictionary<int, BattleRoleSnapshot> Roles { get; }
+    // A setup executor may keep its classic lifecycle's participating rows in sync with script
+    // writes. Host-owned instances have no subscriber; publishing settled rows is not a script write.
+    internal event Action<BattleRoleSnapshot, BattleRoleSnapshot>? ScriptRoleChanged;
 
     public RoleLiveState(IReadOnlyCollection<BattleRoleSnapshot> initialRoles)
     {
@@ -24,13 +27,20 @@ public sealed class RoleLiveState
         Roles = new ReadOnlyDictionary<int, BattleRoleSnapshot>(roles);
     }
 
-    internal void SetVitals(int roleId, int hp, int mp) => roles[roleId] = roles[roleId] with { Hp = hp, Mp = mp };
+    internal void SetVitals(int roleId, int hp, int mp) => SetScriptRole(roleId, roles[roleId] with { Hp = hp, Mp = mp });
+
+    private void SetScriptRole(int roleId, BattleRoleSnapshot next)
+    {
+        var previous = roles[roleId];
+        roles[roleId] = next;
+        ScriptRoleChanged?.Invoke(previous, next);
+    }
 
     internal void UpdateRole(int roleId, Func<BattleRoleSnapshot, BattleRoleSnapshot> updater)
     {
         if (!roles.TryGetValue(roleId, out var current))
             throw new InvalidDataException($"Live role {roleId} is not present in RoleLiveState.");
-        roles[roleId] = BattleRoleSnapshotHelper.Freeze(updater(current));
+        SetScriptRole(roleId, BattleRoleSnapshotHelper.Freeze(updater(current)));
     }
 
     /// <summary>global.c PAL_IncreaseHPMP: alive roles only, WORD wrap then signed SHORT clamp to [0, Max].</summary>
@@ -41,14 +51,15 @@ public sealed class RoleLiveState
         int nextHp = ClampWordDelta(origHp, deltaHp, current.MaxHp);
         int nextMp = ClampWordDelta(origMp, deltaMp, current.MaxMp);
         if (nextHp == origHp && nextMp == origMp) return false;
-        roles[roleId] = current with { Hp = nextHp, Mp = nextMp };
+        SetScriptRole(roleId, current with { Hp = nextHp, Mp = nextMp });
         return true;
     }
 
     /// <summary>Reads one PLAYERROLES field word (0..74) from a role snapshot.</summary>
-    public int GetField(int roleId, int field)
+    public int GetField(int roleId, int field) => ReadField(roles[roleId], field);
+
+    internal static int ReadField(BattleRoleSnapshot r, int field)
     {
-        var r = roles[roleId];
         return field switch
         {
             0 => r.Avatar,
@@ -106,7 +117,7 @@ public sealed class RoleLiveState
         if (empty < 0) return false;
         int[] next = r.Magics.ToArray();
         next[empty] = word;
-        roles[roleId] = r with { Magics = Array.AsReadOnly(next) };
+        SetScriptRole(roleId, r with { Magics = Array.AsReadOnly(next) });
         return true;
     }
 
@@ -121,7 +132,7 @@ public sealed class RoleLiveState
             {
                 int[] next = r.Magics.ToArray();
                 next[i] = 0;
-                roles[roleId] = r with { Magics = Array.AsReadOnly(next) };
+                SetScriptRole(roleId, r with { Magics = Array.AsReadOnly(next) });
                 return;
             }
         }
@@ -197,7 +208,7 @@ public sealed class RoleLiveState
             default:
                 return false;
         }
-        roles[roleId] = r with { Statuses = Array.AsReadOnly(next) };
+        SetScriptRole(roleId, r with { Statuses = Array.AsReadOnly(next) });
         return true;
     }
 
@@ -211,7 +222,7 @@ public sealed class RoleLiveState
         if (r.Statuses[statusId] == 0) return;
         int[] next = r.Statuses.ToArray();
         next[statusId] = 0;
-        roles[roleId] = r with { Statuses = Array.AsReadOnly(next) };
+        SetScriptRole(roleId, r with { Statuses = Array.AsReadOnly(next) });
     }
 
     /// <summary>global.c PAL_RemovePlayerStatus across all 9 status slots (0..8), respecting >= 1000.</summary>
@@ -226,7 +237,7 @@ public sealed class RoleLiveState
         return (short)word < 0 ? 0 : Math.Min(word, maximum);
     }
 
-    private static BattleRoleSnapshot ApplyField(BattleRoleSnapshot r, int field, int word) => field switch
+    internal static BattleRoleSnapshot ApplyField(BattleRoleSnapshot r, int field, int word) => field switch
     {
         0 => r with { Avatar = word },
         1 => r with { BattleSprite = word },
@@ -267,7 +278,8 @@ public sealed class RoleLiveState
         var settled = new RoleLiveState(settledRoles);
         if (settled.Roles.Keys.Any(roleId => !roles.ContainsKey(roleId)))
             throw new InvalidDataException("Settled roles must already belong to the live owner.");
-        foreach (var (roleId, role) in settled.Roles) roles[roleId] = role;
+        foreach (var (roleId, role) in settled.Roles)
+            if (!BattleRoleSnapshotHelper.SameValues(roles[roleId], role)) roles[roleId] = role;
     }
 
     private static bool Word(int value) => value is >= 0 and <= 65535;

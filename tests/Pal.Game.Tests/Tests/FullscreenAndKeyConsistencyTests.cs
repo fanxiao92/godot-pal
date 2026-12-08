@@ -717,7 +717,7 @@ public class FullscreenAndKeyConsistencyTests
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             var err = ResourceSaver.Save(resource, uri);
             if (err != Error.Ok) throw new InvalidOperationException($"Failed to save {uri}: {err}");
-            resource.TakeOverPath(uri);
+            resource.SetPathCache(uri);
             return resource;
         }
 

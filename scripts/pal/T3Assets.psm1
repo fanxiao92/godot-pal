@@ -5,7 +5,7 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
 }
 
 $script:T3PrepareVersion = 'v4'
-$script:T3PrepareRevision = 1
+$script:T3PrepareRevision = 2
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
 $script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26,50'
 $script:T3DefaultSfxIds = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'
@@ -156,7 +156,7 @@ function Get-T3SubdomainPlan {
         $plan.Add([ordered]@{
             Name          = 'scene4'
             Subdir        = 'Scene4'
-            MarkerRelPath = 'Scene4/Scene.tscn'
+            MarkerRelPath = 'Scene4/Scenes/Scene.tscn'
             Hash          = New-SubdomainHash -Name 'scene4' -ArchiveNames @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf') -ParamsText 'scene=4;palette=0;lighting=day'
         })
         $plan.Add([ordered]@{
@@ -268,7 +268,7 @@ function Get-T3SubdomainPlan {
             Name          = 'story-packages'
             Subdir        = 'BattleStory'
             MarkerRelPath = 'DynamicStory/Story/Story.tres'
-            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v1'
+            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v2'
         })
     }
 
@@ -310,6 +310,10 @@ function Test-T3SubdomainCacheHit {
     if (-not [string]::IsNullOrWhiteSpace($Subdomain.MarkerRelPath)) {
         $markerFull = Join-Path $AssetsDir $Subdomain.MarkerRelPath
         if (-not (Test-Path -LiteralPath $markerFull)) { return $false }
+    }
+    if ($Subdomain.Name -ceq 'scene4' -and
+        -not (Test-PalNativeImportClosure -NativeOutputRoot (Join-Path $AssetsDir 'Scene4'))) {
+        return $false
     }
     return $true
 }
@@ -660,7 +664,8 @@ function Initialize-T3Assets {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [string]$GodotPath = '',
-        [string]$Scope = 'default'
+        [string]$Scope = 'default',
+        [scriptblock]$BeforeResourceLoad = $null
     )
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
@@ -675,6 +680,14 @@ function Initialize-T3Assets {
             $dirtySubdomains.Add($sub)
         }
     }
+    if (@($dirtySubdomains | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
+        @($dirtySubdomains | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
+        foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirtySubdomains.Add($sub) }
+    }
+
+    # The front door supplies its mandatory lint after existing read-only validation,
+    # before either a cache link or the first Godot/version/resource operation.
+    if ($null -ne $BeforeResourceLoad) { & $BeforeResourceLoad | Out-Host }
 
     if ($info.AssetsHit -and $dirtySubdomains.Count -eq 0) {
         $linkMode = Set-T3WorktreeLink -WorktreeLinkDir $info.WorktreeLinkDir -CacheAssetsDir $info.AssetsDir

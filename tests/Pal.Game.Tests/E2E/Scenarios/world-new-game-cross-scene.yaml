@@ -2,6 +2,7 @@ name: world-new-game-cross-scene
 version: "1"
 description: "M8-A representative real multi-scene storyline: Scene 1 normal New Game -> Scene 2 (Yuhang Inn 2F) onEnter + Aunt Li autoScript -> real cross-scene transition to Scene 4 (Inn 1F) -> PlayerSaveV2 cross-process restart restore & cross-scene event object state persistence."
 timeoutSeconds: 180
+battleCapacity: 0
 tolerancePercent: 1.0
 phases:
   - name: process-1-new-game-cross-scene-and-save

@@ -59,9 +59,11 @@ Usage:
   pwsh -NoProfile -NonInteractive -File ./pal.ps1 <command> [subcommand] [options]
 
 Commands:
+  lint                   Compile Pal.Game + Pal.Game.Tests with mandatory resource-loading analyzers; no engine
+
   test affected          [T0] Incremental test selection (default when subcommand omitted)
-       unit              Run Pal.Core.UnitTests and/or Pal.Extract.UnitTests
-       integration       Run Pal.Extract.IntegrationTests and/or Pal.Prepare.Tests
+       unit              Run Core, Analyzer, Extract and Solver Unit tests (or --project)
+       integration       Run Extract CLI, Solver CLI and Prepare integration tests (or --project)
        game              Run tests/Pal.Game.Tests (Godot headless + GdUnit)
        e2e               [T3] End-to-end GPU YAML regression scenarios (--gpu required)
        lra               Run tools/long-running-agent npm test
@@ -69,10 +71,11 @@ Commands:
        check-map         Run MSBuild dependency graph & tests/affected-map.psd1 self-check
        check-ledger      Verify code-derived docs/generated/capabilities-ledger.md zero-drift (--update to regenerate)
        check-arch        Run syntax + boundary + hygiene (-AllDocs) + map + ledger + guardrail build
+       lint-guard        Run resource-lint front-door tests with fake compiler/engine processes
 
   ci   dotnet            [T1/T2 Job 1] Syntax + boundary + map self-check + Unit (coverlet) + CLI integration
        prepare           [T1/T2 Job 2] Prepare integration tests (requires Godot)
-       game              [T1/T2 Job 3] Pal.Game.Tests headless single pass (requires Godot)
+       game              [T1/T2 Job 3] Pal.Game.Tests 4 disjoint serial headless partitions (requires Godot)
 
   godot install          Download pinned official Godot 4.7.2-stable mono (win64/linux)
         install-templates Download & install pinned Godot 4.7.2-stable mono export templates
@@ -88,8 +91,17 @@ Commands:
 
   report                 Render Markdown summary / PR evidence comment from run-summary.json & TRX
 
+  solve-battle           Solve one exported setup (or --batch manifest); emit path-free JSON report(s)
+                         --input <battle-setup.json> [--data <fixed-data.json>] [--equipment-plan <plan.json>]
+                         [--goal win|lose|win-or-escape|continue-game] [--beam-width N]
+                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>]
+                         --batch <manifest.json> --out <fresh-directory>
+
+Docs & Skills:
+  See docs/README.md for verification matrix, M13 scope, live capability ledger, and e2e-verify / change-verify skills.
+
 Common Options:
-  --project <name>       test unit: core|extract; test integration: extract|prepare
+  --project <name>       test unit: core|extract|solver; test integration: extract|solver|prepare
   --category <name>      test game: GdUnit [TestCategory] (repeatable)
   --filter <expr>        Test filter expression
   --base <ref>           test affected: git base ref (default merge-base origin/main HEAD)
@@ -97,7 +109,7 @@ Common Options:
   --all                  test affected: bypass incremental selection and run full
   --coverage             test unit: enable coverlet.collector XPlat Code Coverage
   --blame-hang           test game: enable --blame-hang-timeout 2m and normal console logger
-  --no-build             test game/e2e: pass --no-build to dotnet test (reuse pre-built binaries/pack)
+  --no-build             test game/e2e: reuse test binaries/pack; mandatory startup lint still rebuilds
   --scenario <name|path> test e2e: scenario name, YAML file path, or all (default all)
   --phase <index>        test e2e: run only a single 0-based phase index for local debugging
   --dev-snapshot         test e2e: auto-save local dev checkpoints after each clean Exploring capture
@@ -109,7 +121,7 @@ Common Options:
   --destination <dir>    godot install / install-templates: target directory
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
+  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v4) or full (prepare:v4-full; default for assets pack)
   --only <name>          assets pack: assets|audio|all (default all)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
@@ -222,6 +234,7 @@ function Invoke-DotnetTestStep {
         [Parameter(Mandatory)][string]$ProjectRelPath,
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [string]$RunSettingsRelPath = '',
+        [ValidateRange(0, 2147483647)][int]$SessionTimeoutMs = 0,
         [string]$Filter = '',
         [switch]$CollectCoverage,
         [string]$CoveragePackage = '',
@@ -260,9 +273,11 @@ function Invoke-DotnetTestStep {
     }
     $argsList.Add('--logger')
     $argsList.Add("trx;LogFileName=$trxName")
-    if ($BlameHang) {
+    if ($BlameHang -or $Name -eq 'Pal.BattleSolver.IntegrationTests') {
         $argsList.Add('--logger')
         $argsList.Add('console;verbosity=normal')
+    }
+    if ($BlameHang) {
         $argsList.Add('--blame-hang')
         $argsList.Add('--blame-hang-timeout')
         $argsList.Add('2m')
@@ -274,16 +289,19 @@ function Invoke-DotnetTestStep {
     if ($CollectCoverage) {
         $argsList.Add('--collect:XPlat Code Coverage')
     }
-    if (-not $RunSettingsRelPath) {
+    if (-not $RunSettingsRelPath -or $SessionTimeoutMs -gt 0) {
         $argsList.Add('--')
-        $argsList.Add('RunConfiguration.TreatNoTestsAsError=true')
+        if (-not $RunSettingsRelPath) { $argsList.Add('RunConfiguration.TreatNoTestsAsError=true') }
+        if ($SessionTimeoutMs -gt 0) { $argsList.Add("RunConfiguration.TestSessionTimeout=$SessionTimeoutMs") }
     }
 
+    $previousArtifacts = $env:PAL_ARTIFACTS_DIR
     $prevGodot = $env:GODOT_BIN
     $prevPalGodot = $env:PAL_TEST_GODOT
     $consoleLogPath = Join-Path $rawDir 'console.log'
     $stepSw = [Diagnostics.Stopwatch]::StartNew()
     try {
+        $env:PAL_ARTIFACTS_DIR = $ArtifactsDir
         if ($GodotExe) {
             $env:GODOT_BIN = $GodotExe
             $env:PAL_TEST_GODOT = $GodotExe
@@ -298,6 +316,10 @@ function Invoke-DotnetTestStep {
             }
             $exitCode = $LASTEXITCODE
             [IO.File]::WriteAllText($consoleLogPath, (($capturedLines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+        } elseif ($Name -eq 'Pal.BattleSolver.IntegrationTests') {
+            # Keep incremental synthetic process-suite progress even if the outer CI job is canceled.
+            & dotnet @argsList 2>&1 | Tee-Object -FilePath $consoleLogPath
+            $exitCode = $LASTEXITCODE
         } else {
             & dotnet @argsList
             $exitCode = $LASTEXITCODE
@@ -306,6 +328,7 @@ function Invoke-DotnetTestStep {
         $stepSw.Stop()
         $env:GODOT_BIN = $prevGodot
         $env:PAL_TEST_GODOT = $prevPalGodot
+        $env:PAL_ARTIFACTS_DIR = $previousArtifacts
     }
 
     $trxCounts = $null
@@ -405,13 +428,15 @@ function Invoke-UnitTarget {
             @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
             @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' }
         ) }
+        'solver' { @(@{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }) }
         'extract' { @(@{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }) }
         ''        { @(
             @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
             @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' },
-            @{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }
+            @{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' },
+            @{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }
         ) }
-        default   { throw "Unknown unit project '$ProjectScope'. Allowed: core, extract." }
+        default   { throw "Unknown unit project '$ProjectScope'. Allowed: core, extract, solver." }
     }
     foreach ($item in $selected) {
         Invoke-DotnetTestStep -Name $item.Name -ProjectRelPath $item.Path -ArtifactsDir $ArtifactsDir `
@@ -431,9 +456,15 @@ function Invoke-IntegrationTarget {
     )
     $selected = switch ($ProjectScope) {
         'extract' { @('extract') }
+        'solver' { @('solver') }
         'prepare' { @('prepare') }
-        ''        { @('extract', 'prepare') }
-        default   { throw "Unknown integration project '$ProjectScope'. Allowed: extract, prepare." }
+        ''        { @('extract', 'solver', 'prepare') }
+        default   { throw "Unknown integration project '$ProjectScope'. Allowed: extract, solver, prepare." }
+    }
+    if ('solver' -in $selected) {
+        Invoke-DotnetTestStep -Name 'Pal.BattleSolver.IntegrationTests' `
+            -ProjectRelPath 'tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj' `
+            -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('extract' -in $selected) {
         Invoke-DotnetTestStep -Name 'Pal.Extract.IntegrationTests' `
@@ -441,6 +472,7 @@ function Invoke-IntegrationTarget {
             -ArtifactsDir $ArtifactsDir -Filter $Filter -EmitJunit:$EmitJunit -State $State
     }
     if ('prepare' -in $selected) {
+        Invoke-PalLintOnce
         Invoke-WithPalEngineSerialLock -OwnerLabel 'integration-prepare' -ScriptBlock {
             $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
             Invoke-DotnetTestStep -Name 'Pal.Prepare.Tests' `
@@ -462,6 +494,7 @@ function Invoke-GameTarget {
         [string]$ArtifactsDir,
         [hashtable]$State
     )
+    Invoke-PalLintOnce
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-game' -ScriptBlock {
         Ensure-GodotImportCache -GodotPathOpt $GodotPathOpt
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
@@ -537,27 +570,67 @@ function Invoke-FullTestSuite {
         [hashtable]$State
     )
     Invoke-MapSelfCheck
+    Invoke-PalLintOnce
     Invoke-UnitTarget -ProjectScope '' -Filter '' -Coverage:$Coverage -ArtifactsDir $ArtifactsDir -State $State
     Invoke-IntegrationTarget -ProjectScope '' -Filter '' -GodotPathOpt $GodotPathOpt -ArtifactsDir $ArtifactsDir -State $State
     Invoke-GameTarget -Categories @() -Filter '' -GodotPathOpt $GodotPathOpt -IncludeRealAssets:$IncludeRealAssets -ArtifactsDir $ArtifactsDir -State $State
 }
 
-function Get-YamlPhaseCount {
+function Read-E2EPhaseBudgets {
     param([Parameter(Mandatory)][string]$YamlPath)
-    $lines = [IO.File]::ReadAllLines($YamlPath, [Text.Encoding]::UTF8)
-    $inPhases = $false
-    $count = 0
-    foreach ($line in $lines) {
-        if ($line -match '^phases:\s*$') {
-            $inPhases = $true
-            continue
-        }
-        if ($inPhases) {
-            if ($line -match '^[a-zA-Z0-9_-]+:') { break }
-            if ($line -match '^\s{2}-\s+') { $count++ }
-        }
+    # Initialize-T3Assets has already invoked mandatory Debug lint/Rebuild, even for
+    # --no-build/cache-hit. Load the pinned dependency from that exact project output.
+    $dependency = Join-Path $script:RepoRoot 'tests/Pal.Game.Tests/.godot/mono/temp/bin/Debug/YamlDotNet.dll'
+    if (-not (Test-Path -LiteralPath $dependency -PathType Leaf)) {
+        throw 'The mandatory Game.Tests lint build did not produce its pinned YamlDotNet dependency.'
     }
-    return [Math]::Max(1, $count)
+    Add-Type -LiteralPath $dependency -ErrorAction Stop
+    $yaml = [YamlDotNet.RepresentationModel.YamlStream]::new()
+    $reader = [IO.StringReader]::new([IO.File]::ReadAllText($YamlPath, [Text.Encoding]::UTF8))
+    try { $yaml.Load($reader) } finally { $reader.Dispose() }
+    if ($yaml.Documents.Count -ne 1 -or $yaml.Documents[0].RootNode -isnot [YamlDotNet.RepresentationModel.YamlMappingNode]) {
+        throw 'An E2E scenario must contain one YAML mapping document.'
+    }
+    function Read-DecimalBudgetValue($Mapping, [string]$Key, $Default, [int]$Minimum) {
+        $nodeKey = [YamlDotNet.RepresentationModel.YamlScalarNode]::new($Key)
+        if (-not $Mapping.Children.ContainsKey($nodeKey)) { return $Default }
+        $node = $Mapping.Children[$nodeKey]
+        $number = 0
+        if ($node -isnot [YamlDotNet.RepresentationModel.YamlScalarNode] -or
+            -not [int]::TryParse($node.Value, [Globalization.NumberStyles]::Integer,
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or $number -lt $Minimum) {
+            throw "$Key must be a decimal integer in the supported nonnegative milliseconds scope."
+        }
+        return $number
+    }
+    $document = $yaml.Documents[0].RootNode
+    $timeoutSeconds = Read-DecimalBudgetValue $document 'timeoutSeconds' 90 1
+    $defaultCapacity = Read-DecimalBudgetValue $document 'battleCapacity' $null 0
+    $phaseKey = [YamlDotNet.RepresentationModel.YamlScalarNode]::new('phases')
+    $phases = ,$document
+    if ($document.Children.ContainsKey($phaseKey)) {
+        $phaseSequence = $document.Children[$phaseKey]
+        if ($phaseSequence -isnot [YamlDotNet.RepresentationModel.YamlSequenceNode]) { throw 'phases must be a YAML sequence.' }
+        if ($phaseSequence.Children.Count -gt 0) { $phases = @($phaseSequence.Children) }
+    }
+    $settingsPath = Join-Path $script:RepoRoot 'tests/Pal.Game.Tests/e2e-gpu.runsettings'
+    [xml]$settings = [IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8)
+    $existingSession = [long]$settings.SelectSingleNode('/RunSettings/RunConfiguration/TestSessionTimeout').InnerText
+    $compileTimeout = [long]$settings.SelectSingleNode('/RunSettings/GdUnit4/CompileProcessTimeout').InnerText
+    $connectTimeout = [long]$settings.SelectSingleNode('/RunSettings/GdUnit4/GodotConnectTimeout').InnerText
+    if ($existingSession -le 0 -or $compileTimeout -le 0 -or $connectTimeout -le 0) { throw 'E2E timeout settings must be positive.' }
+    $budgets = [Collections.Generic.List[object]]::new()
+    foreach ($phase in $phases) {
+        if ($phase -isnot [YamlDotNet.RepresentationModel.YamlMappingNode]) { throw 'Each E2E phase must be a YAML mapping.' }
+        $capacity = Read-DecimalBudgetValue $phase 'battleCapacity' $defaultCapacity 0
+        if ($null -eq $capacity) { throw 'Each E2E phase requires an explicit battleCapacity, directly or as the document per-phase default.' }
+        [long]$explorationMs = [long][Math]::Max(10, $timeoutSeconds) * 1000L
+        [long]$phaseEnvelope = $explorationMs + [long]$capacity * 3600000L + 30000L
+        [long]$requiredSession = [Math]::Max($existingSession, $phaseEnvelope + 30000L + $compileTimeout + $connectTimeout + 60000L)
+        if ($requiredSession -gt [int]::MaxValue) { throw 'The declared phase budget exceeds the supported VSTest milliseconds range.' }
+        $budgets.Add([ordered]@{ Capacity = $capacity; PhaseEnvelopeMs = $phaseEnvelope; SessionTimeoutMs = [int]$requiredSession })
+    }
+    return [ordered]@{ Phases = $budgets.ToArray() }
 }
 
 function Resolve-E2EScenarioFiles {
@@ -632,8 +705,13 @@ function Invoke-E2ETarget {
         $State.Status = 'error'
         throw 'T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).'
     }
+    if (-not [string]::IsNullOrWhiteSpace($Filter) -and
+        (-not [string]::IsNullOrWhiteSpace($ScenarioOpt) -or -not [string]::IsNullOrWhiteSpace($PhaseOpt) -or
+         -not [string]::IsNullOrWhiteSpace($env:PAL_E2E_SCENARIO_PATH))) {
+        throw 'Filtered tests do not support configured YAML budgets; use --scenario and --phase instead.'
+    }
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -ScriptBlock {
-    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt
+    $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
@@ -697,12 +775,14 @@ function Invoke-E2ETarget {
 
     foreach ($yamlFile in $scenarioFiles) {
         $scenarioName = [IO.Path]::GetFileNameWithoutExtension($yamlFile)
-        $phaseCount = Get-YamlPhaseCount -YamlPath $yamlFile
+        $phaseBudgets = Read-E2EPhaseBudgets -YamlPath $yamlFile
+        $phaseCount = $phaseBudgets.Phases.Count
         $mergedFrames = [Collections.Generic.List[object]]::new()
         $mergedDuration = 0.0
         $mergedProbe = $true
         $mergedStatus = 'passed'
         $mergedError = $null
+        $verificationPhases = [Collections.Generic.List[object]]::new()
 
         $phaseIndices = @()
         if (-not [string]::IsNullOrWhiteSpace($PhaseOpt)) {
@@ -750,6 +830,7 @@ function Invoke-E2ETarget {
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                     -ArtifactsDir $ArtifactsDir `
                     -RunSettingsRelPath 'tests/Pal.Game.Tests/e2e-gpu.runsettings' `
+                    -SessionTimeoutMs $phaseBudgets.Phases[$phaseIdx].SessionTimeoutMs `
                     -Filter 'FullyQualifiedName=Pal.Game.Tests.E2E.E2EScenarioSuite.Run_configured_yaml_scenario' `
                     -NoBuild:$NoBuild -CheckL1Anomalies `
                     -GodotExe $godot -State $State
@@ -768,6 +849,7 @@ function Invoke-E2ETarget {
             $resFile = Join-Path $ArtifactsDir "e2e-results/$scenarioName.phase$phaseIdx.json"
             if (Test-Path -LiteralPath $resFile -PathType Leaf) {
                 $phaseRes = [IO.File]::ReadAllText($resFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                $verificationPhases.Add($phaseRes)
                 $mergedDuration += [double]$phaseRes.DurationSec
                 if (-not $phaseRes.ProbePassed) { $mergedProbe = $false }
                 if ($phaseRes.Status -ne 'passed') {
@@ -785,6 +867,7 @@ function Invoke-E2ETarget {
                         diffPath         = $fr.DiffPath
                         diffPercent      = [double]$fr.DiffPercent
                         tolerancePercent = [double]$fr.TolerancePercent
+                        verification     = if ($fr.PSObject.Properties['Verification']) { $fr.Verification } else { $null }
                     }
                     $mergedFrames.Add($frameObj)
                     $checksumEntries.Add([ordered]@{
@@ -795,6 +878,7 @@ function Invoke-E2ETarget {
                         goldenSha256 = $fr.GoldenSha256
                         diffPercent  = [double]$fr.DiffPercent
                         status       = [string]$fr.Status
+                        verification = if ($fr.PSObject.Properties['Verification']) { $fr.Verification } else { $null }
                     })
                 }
             } elseif ($stepFailed) {
@@ -803,7 +887,14 @@ function Invoke-E2ETarget {
             if ($stepFailed) { break }
         }
 
+        $verification = Merge-E2EVerificationScope -Phases @($verificationPhases) -ExpectedPhaseCount $phaseCount
         $e2eScenarios.Add([ordered]@{
+            verificationMode = $verification.verificationMode
+            gameplayEligible = $verification.gameplayEligible
+            containsPresentation = $verification.containsPresentation
+            scopeComplete = $verification.scopeComplete
+            scopeMeaning = $verification.scopeMeaning
+            verificationScopes = $verification.verificationScopes
             scenario    = $scenarioName
             phases      = $phaseCount
             status      = $mergedStatus
@@ -832,6 +923,10 @@ function Invoke-E2ETarget {
         contactSheet = $contactSheetRel
         checksums    = 'checksums.json'
         scenarios    = @($e2eScenarios)
+        verificationCounts = [ordered]@{
+            gameplayPassed = @($e2eScenarios | Where-Object { $_.status -eq 'passed' -and $_.gameplayEligible }).Count
+            presentationPassed = @($e2eScenarios | Where-Object { $_.status -eq 'passed' -and $_.verificationMode -ceq 'presentation' }).Count
+        }
     }
     if ($firstFailure) {
         $State.Status = 'failed'
@@ -852,6 +947,7 @@ function Ensure-GodotImportCache {
 
 function Invoke-GodotImportWarmup {
     param([string]$GodotPathOpt)
+    Invoke-PalLintOnce
     Invoke-WithPalEngineSerialLock -OwnerLabel 'godot-import' -ScriptBlock {
         $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
         foreach ($relProj in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
@@ -866,6 +962,118 @@ function Invoke-GodotImportWarmup {
     }
 }
 
+function Invoke-PalLintOnce {
+    param([ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug')
+    if ($script:ResourceLintPassed) { return }
+    Invoke-ResourceLint -RepositoryRoot $script:RepoRoot -Configuration $Configuration
+    $script:ResourceLintPassed = $true
+}
+
+function Invoke-LintGuardSelfTest {
+    param([Parameter(Mandatory)][string]$ArtifactsDir)
+    # The self-test remains a fake-process boundary. Its pinned YAML fixture is
+    # materialized by the same formal producer even on a clean independent entry.
+    Invoke-PalLintOnce
+    & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/PalLint.Tests.ps1') `
+        -EvidenceDirectory (Join-Path $ArtifactsDir 'lint-guard-selftest')
+    if ($LASTEXITCODE -ne 0) { throw "PalLint.Tests.ps1 failed (exit $LASTEXITCODE)." }
+}
+
+$script:ResourceLintPassed = $false
+if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
+    # This report-producing command validates its own arguments before any .NET process.
+    # In particular, its --out names a report file rather than a test artifact directory.
+    $usage = 'Use solve-battle --input <battle-setup.json> [--data <fixed-data.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>], or solve-battle --batch <manifest.json> --out <report-directory>.'
+    if ($CliArgs.Count -eq 2 -and $CliArgs[1] -eq '--help') { Write-Output $usage; exit 0 }
+    $options = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $allowed = @('input', 'data', 'equipment-plan', 'batch', 'goal', 'beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit', 'out', 'repo-root')
+    $script:SolveBattleArtifactsDirectory = ''
+    $solveClock = [Diagnostics.Stopwatch]::StartNew()
+    function Get-SolveBattleArtifactsDirectory {
+        if (-not $script:SolveBattleArtifactsDirectory) {
+            $summaryOut = if ($env:PAL_ARTIFACTS_DIR) { Join-Path $env:PAL_ARTIFACTS_DIR ('solve-battle-host/' + [guid]::NewGuid().ToString('N')) } else { '' }
+            $script:SolveBattleArtifactsDirectory = New-ArtifactsDirectory -Root $script:RepoRoot -ExplicitOut $summaryOut -Label 'solve-battle'
+        }
+        return $script:SolveBattleArtifactsDirectory
+    }
+    function Write-SolveBattleStage {
+        param([string]$Phase, [Nullable[int]]$NativeExitCode = $null)
+        $reportExists = $false
+        if ($options.ContainsKey('out')) {
+            $reportPath = if ($options.ContainsKey('batch')) { Join-Path $options['out'] 'summary.json' } else { $options['out'] }
+            $reportExists = [IO.File]::Exists($reportPath)
+        }
+        $stage = [ordered]@{
+            phase = $Phase
+            elapsedMs = $solveClock.Elapsed.TotalMilliseconds
+            reportExists = $reportExists
+        }
+        if ($null -ne $NativeExitCode) { $stage['nativeExitCode'] = $NativeExitCode }
+        $directory = Get-SolveBattleArtifactsDirectory
+        [IO.File]::AppendAllText((Join-Path $directory 'stages.jsonl'), ((ConvertTo-Json -InputObject $stage -Compress) + "`n"), [Text.UTF8Encoding]::new($false))
+    }
+    function Write-SolveBattleRunSummary {
+        param([string]$Status, [string]$ErrorMsg = '', [Nullable[int]]$NativeExitCode = $null)
+        $summaryDirectory = Get-SolveBattleArtifactsDirectory
+        $summary = New-RunSummaryObject -Command 'solve-battle' -Status $Status -ErrorMsg $ErrorMsg `
+            -ArtifactsDir (ConvertTo-RepoRelativePath -RepositoryRoot $script:RepoRoot -Path $summaryDirectory)
+        if ($null -ne $NativeExitCode) { $summary['nativeExitCode'] = $NativeExitCode }
+        [void](Write-RunSummaryJson -ArtifactsDir $summaryDirectory -Summary $summary)
+        if ($ErrorMsg) { [Console]::Error.WriteLine($ErrorMsg) }
+    }
+    try {
+        for ($i = 1; $i -lt $CliArgs.Count; $i += 2) {
+            $token = $CliArgs[$i]
+            if (-not $token.StartsWith('--')) { throw 'option' }
+            $key = $token.Substring(2)
+            if ($key -cnotin $allowed -or $i + 1 -ge $CliArgs.Count -or [string]::IsNullOrWhiteSpace($CliArgs[$i + 1]) -or
+                $CliArgs[$i + 1].StartsWith('--') -or -not $options.TryAdd($key, $CliArgs[$i + 1])) { throw 'option' }
+            if ($key -eq 'repo-root') { $script:RepoRoot = [IO.Path]::GetFullPath($options[$key]) }
+        }
+        if ($options.ContainsKey('input') -eq $options.ContainsKey('batch')) { throw 'input' }
+        if ($options.ContainsKey('batch')) {
+            if (-not $options.ContainsKey('out') -or @($options.Keys | Where-Object { $_ -notin @('batch', 'out', 'repo-root') }).Count -gt 0) { throw 'batch' }
+        }
+        if ($options.ContainsKey('goal') -and $options['goal'] -cnotin @('win', 'lose', 'win-or-escape', 'continue-game')) { throw 'goal' }
+        foreach ($key in @('beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit')) {
+            if (-not $options.ContainsKey($key)) { continue }
+            $number = 0L
+            $minimum = if ($key -in @('time-limit-ms', 'round-limit')) { 0L } else { 1L }
+            $maximum = if ($key -eq 'time-limit-ms') { [long]::MaxValue } else { [int]::MaxValue }
+            if (-not [long]::TryParse($options[$key], [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$number) -or
+                $number -lt $minimum -or $number -gt $maximum) { throw 'budget' }
+        }
+    } catch {
+        Write-SolveBattleRunSummary -Status 'error' -ErrorMsg "Check required input and option values. $usage"
+        exit 1
+    }
+    $solverArguments = [Collections.Generic.List[string]]::new()
+    foreach ($key in $allowed) {
+        if ($key -ne 'repo-root' -and $options.ContainsKey($key)) {
+            $solverArguments.Add("--$key")
+            $solverArguments.Add($options[$key])
+        }
+    }
+    $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
+    Write-SolveBattleStage -Phase 'build-enter'
+    & dotnet build $project --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    $buildExit = $LASTEXITCODE
+    Write-SolveBattleStage -Phase 'build-returned' -NativeExitCode $buildExit
+    if ($buildExit -ne 0) {
+        Write-SolveBattleRunSummary -Status 'failed' -ErrorMsg 'Solver CLI build failed; inspect the compiler diagnostics.' -NativeExitCode $buildExit
+        exit 1
+    }
+    Write-SolveBattleStage -Phase 'solver-enter'
+    & dotnet (Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/bin/Debug/net10.0/Pal.SolveBattle.dll') @solverArguments
+    $solverExit = $LASTEXITCODE
+    Write-SolveBattleStage -Phase 'solver-returned' -NativeExitCode $solverExit
+    if ($solverExit -ne 0) {
+        Write-SolveBattleRunSummary -Status 'error' -ErrorMsg "Solver CLI returned exit code $solverExit. Check input and fixed data. $usage" -NativeExitCode $solverExit
+        exit 1
+    }
+    Write-SolveBattleRunSummary -Status 'passed' -NativeExitCode 0
+    exit 0
+}
 $parsed = $null
 try {
     $parsed = Parse-Options -Tokens $CliArgs
@@ -974,6 +1182,9 @@ try {
     $projectOpt = if ($parsed.Flags.ContainsKey('project')) { [string]$parsed.Flags['project'] } else { '' }
 
     switch ($cmd) {
+        'lint' {
+            Invoke-PalLintOnce
+        }
         'test' {
             $testSub = if ($sub) { $sub } else { 'affected' }
             $commandLabel = "test $testSub"
@@ -999,6 +1210,10 @@ try {
                         break
                     }
 
+                    if ($sel.Mode -ne 'full' -and ('prepare' -in $sel.Targets -or @($sel.Targets | Where-Object { $_ -like 'game:*' }).Count -gt 0)) {
+                        Invoke-PalLintOnce
+                    }
+
                     if ($sel.Mode -eq 'full') {
                         Invoke-FullTestSuite -Coverage:$parsed.Flags.ContainsKey('coverage') -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -ArtifactsDir $artifactsDir -State $state
                     } else {
@@ -1007,6 +1222,12 @@ try {
                         }
                         if ('extract-unit' -in $sel.Targets) {
                             Invoke-UnitTarget -ProjectScope 'extract' -Filter $filterOpt -Coverage:$parsed.Flags.ContainsKey('coverage') -ArtifactsDir $artifactsDir -State $state
+                        }
+                        if ('solver-unit' -in $sel.Targets) {
+                            Invoke-UnitTarget -ProjectScope 'solver' -Filter $filterOpt -Coverage:$parsed.Flags.ContainsKey('coverage') -ArtifactsDir $artifactsDir -State $state
+                        }
+                        if ('solver-integration' -in $sel.Targets) {
+                            Invoke-IntegrationTarget -ProjectScope 'solver' -Filter $filterOpt -GodotPathOpt '' -ArtifactsDir $artifactsDir -State $state
                         }
                         if ('extract-integration' -in $sel.Targets) {
                             Invoke-IntegrationTarget -ProjectScope 'extract' -Filter $filterOpt -GodotPathOpt $godotOpt -ArtifactsDir $artifactsDir -State $state
@@ -1045,8 +1266,11 @@ try {
                 'check-arch' {
                     Invoke-ArchCheck -RepositoryRoot $script:RepoRoot
                 }
+                'lint-guard' {
+                    Invoke-LintGuardSelfTest -ArtifactsDir $artifactsDir
+                }
                 'e2e' {
-                    $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { 'all' }
+                    $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { '' }
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
                     $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
@@ -1064,7 +1288,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, lra, full, all, check-map, check-ledger, check-arch."
+                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, lra, full, all, check-map, check-ledger, check-arch, lint-guard."
                 }
             }
         }
@@ -1098,6 +1322,9 @@ try {
                     & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/PalFrontDoor.Tests.ps1')
                     if ($LASTEXITCODE -ne 0) { throw "PalFrontDoor.Tests.ps1 failed (exit $LASTEXITCODE)." }
 
+                    Write-Host '==> Self-test: PalLint.Tests.ps1'
+                    Invoke-LintGuardSelfTest -ArtifactsDir $artifactsDir
+
                     Write-Host '==> Self-test: Test-PowerShellSyntax.Tests.ps1'
                     & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'tests/Test-PowerShellSyntax.Tests.ps1')
                     if ($LASTEXITCODE -ne 0) { throw "Test-PowerShellSyntax.Tests.ps1 failed (exit $LASTEXITCODE)." }
@@ -1113,14 +1340,17 @@ try {
                     Invoke-CapabilityLedgerCheck -RepositoryRoot $script:RepoRoot
                     Invoke-UnitTarget -ProjectScope '' -Filter '' -Coverage -EmitJunit -ArtifactsDir $artifactsDir -State $state
                     Invoke-IntegrationTarget -ProjectScope 'extract' -Filter '' -GodotPathOpt '' -EmitJunit -ArtifactsDir $artifactsDir -State $state
+                    Invoke-IntegrationTarget -ProjectScope 'solver' -Filter '' -GodotPathOpt '' -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'prepare' {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio (M10 heavy world/soak),
-                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle/Dialogue, so no single process
-                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux.
+                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio+Dialogue (M10 heavy world/soak + dialogue fixtures),
+                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle, so no single process
+                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux
+                    # or exceeds the 600s per-host test timeout.
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -ScriptBlock {
                         Ensure-GodotImportCache -GodotPathOpt $godotOpt
                         $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
@@ -1131,15 +1361,15 @@ try {
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene|TestCategory=Dialogue)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
                             -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                             -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                            -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                            -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                     }
                 }
                 default {
@@ -1192,7 +1422,7 @@ try {
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     if (-not $kind) {
                         $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -ScriptBlock {
-                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt
+                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
                         }
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
                         Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
@@ -1243,6 +1473,7 @@ try {
                         }
                     }
                     if ($godotOpt) { $prepArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
                         if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
@@ -1302,6 +1533,7 @@ try {
                         '-PrepareSignature', $info.CacheKey
                     )
                     if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
                         if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
@@ -1322,6 +1554,7 @@ try {
                     $pkgArgs = @('-OutDir', $artifactsDir)
                     if ($versionOpt) { $pkgArgs += @('-Version', $versionOpt) }
                     if ($godotOpt) { $pkgArgs += @('-GodotPath', $godotOpt) }
+                    Invoke-PalLintOnce -Configuration Release
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'package-win64' -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Package-Win64.ps1') @pkgArgs
                         if ($LASTEXITCODE -ne 0) { throw "Windows x64 shell packaging failed with exit code $LASTEXITCODE." }
@@ -1335,7 +1568,7 @@ try {
         }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: test, ci, godot, assets, package, report."
+            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report, solve-battle."
         }
     }
 } catch {

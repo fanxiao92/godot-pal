@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core;
+using Pal.Core.Battle;
 using Pal.Game.Dialogue;
 using static GdUnit4.Assertions;
 using Pal.Core.Exploration;
@@ -151,7 +152,7 @@ public class ShopSceneTests
         // Closing the sell menu resumes the trigger into battle #1 (the authored boss team).
         host.Tap(Key.Escape);
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu, timeoutMs: 30000);
-        var first = host.Main.StoryBattle!.Current.Combat;
+        var first = host.Main.StoryBattle!.Current;
         AssertThat((first.Players[0].Attack, first.Players[0].Defense)).IsEqual((40, 20));
         AssertThat(first.Players[1].Defense).IsEqual(52); // authored gear, no shop change yet
         await FinishBattle();
@@ -239,9 +240,9 @@ public class ShopSceneTests
             .IsEqual("197:HEADBAND:1;199:LEATHER CAP:1;210:CAPE:1");
         host.Tap(Key.Escape);
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu, timeoutMs: 30000);
-        var next = host.Main.StoryBattle!.Current.Combat;
+        var next = host.Main.StoryBattle!.Current;
         AssertThat(next.Players[0].Defense).IsEqual(22); // the equipped 199 feeds the battle
-        var roles = host.Main.StoryBattle!.Current.Roles;
+        var roles = host.Main.StoryBattle!.Roles();
         // Story 75's continuity: the battle opens on the menu's live state — 大侠 unchanged,
         // 小侠 exactly the healed status-page value (the seed's rolls stay the engine's domain).
         AssertThat((roles[0].Hp, roles[1].Hp)).IsEqual((hero.Hp, second.Hp));
@@ -258,7 +259,7 @@ public class ShopSceneTests
                     || script.PendingBattle is null);
                 if (script.PendingBattle is null) break;
                 await host.ConfirmBattleMenu(StoryBattlePresentation.TargetMenu);
-                var combat = host.Main.StoryBattle!.Current.Combat;
+                var combat = host.Main.StoryBattle!.Current;
                 int selecting = combat.SelectingPlayerIndex
                     ?? throw new InvalidOperationException("Target menu has no selecting member.");
                 bool final = Enumerable.Range(selecting + 1, combat.Players.Count - selecting - 1)
@@ -393,7 +394,7 @@ public class ShopSceneTests
     {
         // The shop label words join the menu word contract: both languages carry them and every
         // rune has a visible glyph, so no run can show mixed or missing shop lettering.
-        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres")!;
+        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat(font).IsNotNull();
         int[] words =
         [
@@ -404,7 +405,7 @@ public class ShopSceneTests
         foreach (string language in new[] { "zh-Hans", "en" })
         {
             var resource = ResourceLoader.Load<Pal.Game.Resources.PalDialogueLanguage>(
-                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres")!;
+                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
             AssertThat(resource).IsNotNull();
             foreach (int word in words)
             {

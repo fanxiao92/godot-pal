@@ -8,6 +8,7 @@ timeoutSeconds: 240
 tolerancePercent: 1.0
 phases:
   - name: S0
+    battleCapacity: 19
     saveNamespace: "user://t3-e2e-c1-s0"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -252,6 +253,7 @@ phases:
         slot: 1
 
   - name: S1
+    battleCapacity: 10
     saveNamespace: "user://t3-e2e-c1-s1"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -427,6 +429,7 @@ phases:
         slot: 1
 
   - name: S2
+    battleCapacity: 15
     saveNamespace: "user://t3-e2e-c1-s2"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
@@ -611,7 +614,7 @@ phases:
       - action: world_battle_rounds
         condition: "worldBattle.active == false && worldBattle.completedCount >= 1"
         timeoutMs: 60000
-        maxRounds: 200
+        maxRounds: 250
       - action: menu_use_item
         objectId: 92
         timeoutMs: 20000

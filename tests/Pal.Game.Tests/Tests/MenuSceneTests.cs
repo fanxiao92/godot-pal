@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core;
+using Pal.Core.Battle;
 using Pal.Game.Dialogue;
 using static GdUnit4.Assertions;
 using Pal.Core.Exploration;
@@ -145,7 +146,7 @@ public class MenuSceneTests
             await host.ConfirmBattleMenu(StoryBattlePresentation.TargetMenu);
             // The target-confirm Enter either starts the next alive member's selection or, for
             // the final selecting member, builds the queue and enters Resolving.
-            var combat = host.Main.StoryBattle!.Current.Combat;
+            var combat = host.Main.StoryBattle!.Current;
             int selecting = combat.SelectingPlayerIndex
                 ?? throw new InvalidOperationException("Target menu has no selecting member.");
             bool final = Enumerable.Range(selecting + 1, combat.Players.Count - selecting - 1)
@@ -196,7 +197,7 @@ public class MenuSceneTests
         await host.Wait(() => host.Main.Dialogue!.Session!.PendingDisplay is not null);
         await host.FinishDisplay();
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu, timeoutMs: 30000);
-        var first = host.Main.StoryBattle!.Current.Combat;
+        var first = host.Main.StoryBattle!.Current;
         AssertThat((first.Players[0].Attack, first.Players[0].Defense)).IsEqual((40, 20));
         AssertThat(first.Players[1].Defense).IsEqual(52); // authored 18 + head 2 + hand 2 + feet 30
         await FinishBattle();
@@ -294,7 +295,7 @@ public class MenuSceneTests
         await host.Wait(() => host.Main.Dialogue!.Session!.PendingDisplay is not null);
         await host.FinishDisplay();
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu, timeoutMs: 30000);
-        var next = host.Main.StoryBattle!.Current.Combat;
+        var next = host.Main.StoryBattle!.Current;
         AssertThat((next.Players[0].Attack, next.Players[0].Defense)).IsEqual((40, 20));
         AssertThat(next.Players[1].Defense).IsEqual(54);
         await FinishBattle();
@@ -315,7 +316,7 @@ public class MenuSceneTests
                     || script.PendingBattle is null);
                 if (script.PendingBattle is null) break;
                 await host.ConfirmBattleMenu(StoryBattlePresentation.TargetMenu);
-                var combat = host.Main.StoryBattle!.Current.Combat;
+                var combat = host.Main.StoryBattle!.Current;
                 int selecting = combat.SelectingPlayerIndex
                     ?? throw new InvalidOperationException("Target menu has no selecting member.");
                 bool final = Enumerable.Range(selecting + 1, combat.Players.Count - selecting - 1)
@@ -657,7 +658,7 @@ public class MenuSceneTests
         await host.Wait(() => host.Main.Dialogue!.Session!.PendingDisplay is not null);
         await host.FinishDisplay();
         await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu, timeoutMs: 30000);
-        var roles = host.Main.StoryBattle!.Current.Roles;
+        var roles = host.Main.StoryBattle!.Roles();
         AssertThat((roles[0].Hp, roles[0].Mp)).IsEqual((110, 21));
         AssertThat((roles[1].Hp, roles[1].Mp)).IsEqual((135, 50));
 
@@ -673,7 +674,7 @@ public class MenuSceneTests
     {
         // The selected language is preflighted at host initialization; this pin keeps the
         // unselected language equally complete so no run can show mixed or missing glyphs.
-        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres")!;
+        var font = ResourceLoader.Load<Pal.Game.Resources.PalDialogueFont>("res://Samples/AuthoredBattle/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
         AssertThat(font).IsNotNull();
         int[] words =
         [
@@ -694,7 +695,7 @@ public class MenuSceneTests
         foreach (string language in new[] { "zh-Hans", "en" })
         {
             var resource = ResourceLoader.Load<Pal.Game.Resources.PalDialogueLanguage>(
-                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres")!;
+                $"res://Samples/AuthoredBattle/Dialogue/Language.{language}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
             AssertThat(resource).IsNotNull();
             foreach (int word in words)
             {

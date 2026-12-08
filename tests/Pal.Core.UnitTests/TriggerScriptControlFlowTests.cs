@@ -767,13 +767,15 @@ public class TriggerScriptControlFlowTests
         var content = MidbattleRoleHookTests.Content(60);
         Assert.Equal(new[] { 18 }, TriggerScriptSession.ValidateEntry(events, MidbattleRoleHookTests.Language(),
             content, "hooks", "npc").BattleTeamIds);
-        var script = new TriggerScriptSession(events, MidbattleRoleHookTests.Language(), content, new ZeroRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(events, MidbattleRoleHookTests.Language(), content, random);
         script.Start("hooks", "npc", 28);
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
         Assert.Null(script.PendingDisplay);
         Assert.NotNull(script.PendingBattle);
         Assert.Equal(18, script.PendingBattle.EnemyTeamId);
         Assert.Equal(28, script.Caller);
+        Assert.Equal(0x12345678u, random.CurrentState);
     }
 
     [Fact]
@@ -787,10 +789,11 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 3, 0x41, """{"op":"markFailed"}""", 11);
         Set(fixture, 4, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 11);
         Set(fixture, 8, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 11);
-        var random = HookRandom();
-        var script = new TriggerScriptSession(fixture.Load(), Text((10, "pre'$12"), (11, "hook")),
-            HookContent(60, dyingScript: 8), random);
-
+        var language = Text((10, "pre'$12"), (11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var prefix = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
         Assert.Equal(136, prefix.Display.DelayMilliseconds);
@@ -799,22 +802,20 @@ public class TriggerScriptControlFlowTests
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
         Assert.False(script.ScriptSuccess);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(new ClassicBattleRoleHook(ClassicBattleHookKind.Dying, 1, 1, 8), script.PendingBattleHook);
-
-        script.StartBattleHook();
-        Assert.True(script.ScriptSuccess);
-        Assert.Equal(1, script.Caller);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        var display = PrivateDisplay(battle.Session, 8, 1, 11);
+        Assert.True(battle.Session.State.Script.ScriptSuccess);
+        Assert.False(script.ScriptSuccess); // shared entry globals stay parked until the owned result
         Assert.Equal(24, display.Context.DelayMilliseconds);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Equal(28, script.Caller);
+        Receipt(battle.Session, "display", 8, 1);
+        AssertOuterParked(script, battle, random);
+        Assert.True(battle.Session.State.Script.ScriptSuccess);
+        ResolveFormalResult(battle.Session);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.True(script.ScriptSuccess);
         Assert.Equal(1, script.ReturnEntry);
+        Assert.Equal(28, script.Caller);
     }
 
     [Fact]
@@ -824,24 +825,28 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 1, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 11);
         Set(fixture, 8, 0x41, """{"op":"markFailed"}""", 11);
         Set(fixture, 9, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 11);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")), HookContent(60, dyingScript: 8), HookRandom());
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-
-        script.StartBattleHook();
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.False(script.ScriptSuccess);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 9, 1, 11);
+        Assert.False(battle.Session.State.Script.ScriptSuccess);
+        Assert.True(script.ScriptSuccess);
+        Receipt(battle.Session, "display", 9, 1);
+        AssertOuterParked(script, battle, random);
         Assert.Null(script.RunningBattleHook);
-        Assert.False(script.ScriptSuccess); // a receipt never rewrites g_fScriptSuccess
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(ClassicBattlePhase.Resolving, battle.Lifecycle.Current.Combat.Phase);
+        Assert.False(battle.Session.State.Script.ScriptSuccess); // the display receipt never resets success
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Session.Current.Phase);
         Assert.Same(battle, script.PendingBattle);
+        ResolveFormalResult(battle.Session);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.False(script.ScriptSuccess);
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
     }
 
     [Fact]
@@ -854,24 +859,27 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 12, 3, """{"op":"goto","to":"L000E","limit":2}""", 15);
         Set(fixture, 14, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 15);
         var world = BattleWorld(1, 5, 6);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")),
-            HookContent(60, dyingScript: 8), HookRandom(), world);
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-
-        script.StartBattleHook();
-        Assert.Equal(1, script.Caller);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 14, 1, 11);
+        Assert.Equal(1, battle.Session.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Receipt(battle.Session, "display", 14, 1);
+        AssertOuterParked(script, battle, random);
+        ResolveFormalResult(battle.Session);
+        Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         Assert.Equal(1, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
         Assert.Equal(28, script.Caller);
         Assert.Equal(1, script.ReturnEntry);
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
     }
 
     [Fact]
@@ -901,25 +909,30 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 11, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 15);
         Set(fixture, 12, 1, """{"op":"end","mode":"advance"}""", 15);
         var world = BattleWorld(1, 5, 6);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")),
-            HookContent(60, dyingScript: 8), HookRandom(), world);
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-
-        script.StartBattleHook();
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 11, 1, 11);
         Assert.Equal(1, script.ReturnEntry);
+        Assert.Equal(0, battle.Session.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Equal(1, script.ReturnEntry); // the hook's own 0x0001 never replaces the parked event word
-        Assert.Equal(28, script.Caller);
+        Receipt(battle.Session, "display", 11, 1);
+        AssertOuterParked(script, battle, random);
         Assert.Null(script.RunningBattleHook);
-        Assert.Equal(ClassicBattlePhase.Resolving, battle.Lifecycle.Current.Combat.Phase);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Session.Current.Phase);
+        var outcome = Assert.Single(battle.Session.Events.Where(e => e.Kind == "roleHookCompleted"));
+        Assert.Equal(1, outcome.State.Script.LastCaller);
+        ResolveFormalResult(battle.Session);
+        Assert.Equal(13, Assert.Single(battle.Session.Result!.ScriptOutcomes.Where(o => o.Context == "roleHook")).ReturnEntry);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.Equal(1, script.ReturnEntry); // private hook return13 never replaces the parked root word
+        Assert.Equal(28, script.Caller);
     }
 
     [Fact]
@@ -944,22 +957,29 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 1, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 15);
         Set(fixture, 8, 4, """{"op":"call","to":"L000C","eventObjectId":0}""", 15);
         Set(fixture, 12, 27, """{"op":"changeHp","scope":0,"amount":1}""", 15);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")), HookContent(60, dyingScript: 8), HookRandom());
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        var rule = AssertExactHookPrefix(fixture.Load(), language, content);
+        Assert.Equal(16, rule.Battle.Current.Roles[1].Hp);
+        rule.Script.StartBattleHook();
+        Assert.Equal(17, rule.Battle.Current.Roles[1].Hp);
+        Assert.Equal(17, rule.Battle.Current.Combat.Players[1].Hp);
+        Assert.Equal(100, rule.Battle.Current.Roles[0].Hp);
+        Assert.Equal(TriggerScriptPhase.WaitingForBattle, rule.Script.Phase);
+        Assert.Null(rule.Script.RunningBattleHook);
+        Assert.Equal(28, rule.Script.Caller);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(16, battle.Lifecycle.Current.Roles[1].Hp);
-
-        script.StartBattleHook();
-        Assert.Equal(17, battle.Lifecycle.Current.Roles[1].Hp);
-        Assert.Equal(17, battle.Lifecycle.Current.Combat.Players[1].Hp);
-        Assert.Equal(100, battle.Lifecycle.Current.Roles[0].Hp);
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
+        SelectHookRound(battle.Session);
+        int beforeHp = battle.Session.Roles()[1].Hp;
+        Receipt(battle.Session, "roleHook", 8, 1);
+        Assert.Equal(beforeHp + 1, battle.Session.Roles()[1].Hp);
+        Assert.Equal(beforeHp + 1, battle.Session.Current.Players[1].Hp);
+        Assert.Equal(100, battle.Session.Roles()[0].Hp);
+        AssertOuterParked(script, battle, random);
         Assert.Null(script.RunningBattleHook);
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(1, script.ReturnEntry);
     }
 
     [Fact]
@@ -999,23 +1019,24 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 8, 4, """{"op":"call","to":"L000C","eventObjectId":0}""", 15);
         Set(fixture, 9, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 15);
         Set(fixture, 12, 1, """{"op":"end","mode":"advance"}""", 15);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")), HookContent(60, dyingScript: 8), HookRandom());
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-
-        script.StartBattleHook();
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
-        Assert.Equal(1, script.Caller);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 9, 1, 11);
         Assert.Equal(1, script.ReturnEntry);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
+        Receipt(battle.Session, "display", 9, 1);
+        AssertOuterParked(script, battle, random);
+        ResolveFormalResult(battle.Session);
+        Assert.Equal(8, Assert.Single(battle.Session.Result!.ScriptOutcomes.Where(o => o.Context == "roleHook")).ReturnEntry);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.Equal(1, script.ReturnEntry);
         Assert.Equal(28, script.Caller);
-        Assert.Equal(1, script.ReturnEntry);
     }
 
     [Theory]
@@ -1047,25 +1068,23 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 8, 4, """{"op":"call","to":"L000C","eventObjectId":1}""", 15);
         Set(fixture, 9, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 15);
         Set(fixture, 12, 0x30, """{"op":"boostStat","field":17,"percent":10,"roleOperand":0}""", 15);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")),
-            HookContent(40, dyingScript: 0, friendDeathScript: 8), HookRandom());
+        var language = Text((11, "hook"));
+        var content = HookContent(40, dyingScript: 0, friendDeathScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content, friendDeath: true);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(new ClassicBattleRoleHook(ClassicBattleHookKind.FriendDeath, 0, 0, 8), script.PendingBattleHook);
-
-        script.StartBattleHook();
-        Assert.Equal(0, script.Caller); // the nested literal role1 was returned from
-        Assert.True(battle.Lifecycle.Current.Combat.Players[1].BoostAttack > 0);
-        Assert.Equal(0, battle.Lifecycle.Current.Combat.Players[0].BoostAttack);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Equal(28, script.Caller);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 0);
+        PrivateDisplay(battle.Session, 9, 0, 11);
+        Assert.Equal(0, battle.Session.State.Script.Caller); // nested literal role1 returned to owned role0
+        Assert.Equal(1, battle.Session.State.Script.LastCaller); // the return did not restore LastCaller
+        Assert.True(battle.Session.Current.Players[1].BoostAttack > 0);
+        Assert.Equal(0, battle.Session.Current.Players[0].BoostAttack);
+        Receipt(battle.Session, "display", 9, 0);
+        AssertOuterParked(script, battle, random);
+        Assert.Equal(1, battle.Session.State.Script.LastCaller);
     }
 
     [Fact]
@@ -1080,26 +1099,22 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 8, 4, """{"op":"call","to":"L000C","eventObjectId":65535}""", 15);
         Set(fixture, 9, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 15);
         Set(fixture, 12, 0x30, """{"op":"boostStat","field":17,"percent":10,"roleOperand":0}""", 15);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")),
-            HookContent(60, dyingScript: 8), HookRandom());
+        var language = Text((11, "hook"));
+        var content = HookContent(60, dyingScript: 8);
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(new ClassicBattleRoleHook(ClassicBattleHookKind.Dying, 1, 1, 8), script.PendingBattleHook);
-
-        script.StartBattleHook();
-        Assert.Equal(1, script.Caller);
-        Assert.True(battle.Lifecycle.Current.Combat.Players[1].BoostAttack > 0);
-        Assert.Equal(0, battle.Lifecycle.Current.Combat.Players[0].BoostAttack);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(1, script.ReturnEntry);
+        SelectHookRound(battle.Session);
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 9, 1, 11);
+        Assert.Equal(1, battle.Session.State.Script.Caller);
+        Assert.True(battle.Session.Current.Players[1].BoostAttack > 0);
+        Assert.Equal(0, battle.Session.Current.Players[0].BoostAttack);
+        Receipt(battle.Session, "display", 9, 1);
+        AssertOuterParked(script, battle, random);
+        Assert.Equal(1, battle.Session.State.Script.LastCaller);
     }
 
     [Fact]
@@ -1109,29 +1124,25 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 1, 7, """{"op":"startBattle","enemyTeamId":18,"lossTarget":null,"isBoss":true,"fleeTarget":null}""", 15);
         Set(fixture, 8, 4, """{"op":"call","to":"L000C","eventObjectId":0}""", 15);
         Set(fixture, 12, 0xFFFF, """{"op":"showDialog","messageId":10,"descriptionLineWord":0}""", 15);
-        var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")),
-            EndContent(8), new WinRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")), EndContent(8), random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(7);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Current.Combat.Phase);
-        Assert.Equal(new ClassicBattleEndScript(0, 7, 8), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        Assert.Equal(0, script.Caller);
-        Assert.True(script.ScriptSuccess);
+        battle.Session.SelectAttack(0, 0);
+        Assert.True(battle.Session.Advance());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Current.Phase);
+        Assert.Equal(new ClassicBattleEndScript(0, 7, 8), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 8, 0);
+        PrivateDisplay(battle.Session, 12, 0, 10);
+        Assert.True(battle.Session.State.Script.ScriptSuccess);
         Assert.Equal(1, script.ReturnEntry);
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(10, display.Content.StartMessageId);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Null(battle.Lifecycle.PendingBattleEndScript);
+        Receipt(battle.Session, "display", 12, 0);
+        AssertOuterParked(script, battle, random);
+        Assert.Null(battle.Session.EndScript());
         Assert.Null(script.RunningBattleEndScript);
-        Assert.Equal(28, script.Caller);
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
     }
 
     [Fact]
@@ -1157,41 +1168,32 @@ public class TriggerScriptControlFlowTests
             });
         Draw[] Strike() => [I(0, 0, 0), I(0, 16, 5), I(0, 2, 0), I(0, 1, 0), I(1, 10, 1)];
         Draw[] Hit() => [I(1, 2, 2), I(0, 5, 5), F(1, 1.125f, 1), I(2, 3, 2)];
-        var random = new ScriptedRandom([F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1),
+        var exactRandom = new ScriptedRandom([F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1),
             .. Strike(), .. Strike(), .. Hit(), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), .. Strike(), .. Hit()]);
-        var world = BattleWorld(28, 1);
-        var script = new TriggerScriptSession(fixture.Load(), Text((10, "slot zero"), (11, "slot one"), (12, "post")), content, random,
-            world);
+        var language = Text((10, "slot zero"), (11, "slot one"), (12, "post"));
+        AssertExactEndPrefix(fixture.Load(), language, content, exactRandom, 0, 20);
+        var world = SingleRoleBattleWorld(content, 28, 1);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        while (battle.Lifecycle.Completion is null && battle.Lifecycle.PendingBattleEndScript is null)
-            if (!battle.Lifecycle.ResolveNextAction()) break;
-        if (battle.Lifecycle.PendingBattleEndScript is null && battle.Lifecycle.Completion is null) battle.Lifecycle.SelectAttack(0, 1);
-        while (battle.Lifecycle.Completion is null && battle.Lifecycle.PendingBattleEndScript is null)
-            if (!battle.Lifecycle.ResolveNextAction()) break;
-        Assert.Equal(new ClassicBattleEndScript(0, 7, 20), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        Assert.Equal(0, script.Caller);
-        var first = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Advance(first);
-        Assert.True(script.AcknowledgeDisplay(first.Id));
-        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        Assert.Equal(1, script.Caller); // the actual second enemy slot, not a stale zero
-        var second = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Advance(second);
-        Assert.True(script.AcknowledgeDisplay(second.Id));
-        Assert.Null(battle.Lifecycle.PendingBattleEndScript);
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Completion!.Outcome);
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(1, script.ReturnEntry);
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        ResolveToPendingEndScript(battle);
+        Assert.Equal(new ClassicBattleEndScript(0, 7, 20), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 20, 0);
+        PrivateDisplay(battle.Session, 20, 0, 10);
+        Receipt(battle.Session, "display", 20, 0);
+        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 24, 1);
+        PrivateDisplay(battle.Session, 24, 1, 11);
+        Receipt(battle.Session, "display", 24, 1);
+        Assert.Null(battle.Session.EndScript());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Result!.Outcome);
+        AssertOuterParked(script, battle, random);
+        Assert.Equal(1, battle.Session.State.Script.LastCaller);
+        Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         var post = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(1, script.Caller); // the slot word the last end script left in wLastEventObject
+        Assert.Equal(1, script.Caller); // the actual final end slot, preserved through both returns
         Assert.Equal(12, Assert.Single(post.MessageReferences).StartMessageId);
         Advance(post);
         Assert.True(script.AcknowledgeDisplay(post.Id));
@@ -1208,31 +1210,32 @@ public class TriggerScriptControlFlowTests
         // PAL_RunTriggerScript entry and leaves wLastEventObject at that slot word, so a 0xFFFF
         // call in the settled event continuation resolves through the slot and owns its trigger
         // counter, not the pre-battle caller word (which stays untouched).
-        var world = BattleWorld(28, 1);
-        var script = new TriggerScriptSession(PostBattleLastCallerFixture().Load(),
-            Text((11, "slot one"), (12, "post")), PostBattleEndContent(24), PostBattleRandom(), world);
+        var fixture = PostBattleLastCallerFixture();
+        var language = Text((11, "slot one"), (12, "post"));
+        var content = PostBattleEndContent(24);
+        var world = SingleRoleBattleWorld(content, 28, 1);
+        AssertExactEndPrefix(fixture.Load(), language, content, PostBattleRandom(), 1, 24);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
         ResolveToPendingEndScript(battle);
-        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        Assert.Equal(1, script.Caller);
-        var end = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, end.Content.StartMessageId);
-        Advance(end);
-        Assert.True(script.AcknowledgeDisplay(end.Id));
-        Assert.Null(battle.Lifecycle.PendingBattleEndScript);
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Completion!.Outcome);
-
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 24, 1);
+        PrivateDisplay(battle.Session, 24, 1, 11);
+        Receipt(battle.Session, "display", 24, 1);
+        Assert.Null(battle.Session.EndScript());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Result!.Outcome);
+        AssertOuterParked(script, battle, random);
+        Assert.Equal(1, battle.Session.State.Script.LastCaller);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         var post = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(1, script.Caller); // the last event object the end-script invocation left
+        Assert.Equal(1, script.Caller);
         Assert.Equal(12, Assert.Single(post.MessageReferences).StartMessageId);
         Advance(post);
         Assert.True(script.AcknowledgeDisplay(post.Id));
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
-        Assert.Equal(28, script.Caller); // a return still restores only the current caller word
+        Assert.Equal(28, script.Caller);
         Assert.Equal(1, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 28).TriggerIdleCount);
     }
@@ -1293,32 +1296,34 @@ public class TriggerScriptControlFlowTests
         // script.c 3263-3267 with battle.c 1334-1337: the event's 0x0004 frame parks on startBattle,
         // the enemy end script leaves its slot word in wLastEventObject, the callee then returns,
         // and the caller's own 0xFFFF call runs with that word, never the pre-battle callee word.
-        var world = BattleWorld(28, 1);
-        var script = new TriggerScriptSession(PostBattleCallFrameFixture().Load(),
-            Text((11, "slot one"), (12, "post")), PostBattleEndContent(24), PostBattleRandom(), world);
+        var fixture = PostBattleCallFrameFixture();
+        var language = Text((11, "slot one"), (12, "post"));
+        var content = PostBattleEndContent(24);
+        var world = SingleRoleBattleWorld(content, 28, 1);
+        AssertExactEndPrefix(fixture.Load(), language, content, PostBattleRandom(), 1, 24);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
         ResolveToPendingEndScript(battle);
-        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        var end = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, end.Content.StartMessageId);
-        Advance(end);
-        Assert.True(script.AcknowledgeDisplay(end.Id));
-        Assert.Null(battle.Lifecycle.PendingBattleEndScript);
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Completion!.Outcome);
-
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 24, 1);
+        PrivateDisplay(battle.Session, 24, 1, 11);
+        Receipt(battle.Session, "display", 24, 1);
+        Assert.Null(battle.Session.EndScript());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Result!.Outcome);
+        AssertOuterParked(script, battle, random);
+        Assert.Equal(1, battle.Session.State.Script.LastCaller);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         var post = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(1, script.Caller); // the slot word the end script left for the resumed caller
+        Assert.Equal(1, script.Caller);
         Assert.Equal(12, Assert.Single(post.MessageReferences).StartMessageId);
         Assert.Equal(1, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 28).TriggerIdleCount);
         Advance(post);
         Assert.True(script.AcknowledgeDisplay(post.Id));
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
-        Assert.Equal(28, script.Caller); // the resumed frame restores only its own caller word
+        Assert.Equal(28, script.Caller);
     }
 
     [Fact]
@@ -1356,24 +1361,25 @@ public class TriggerScriptControlFlowTests
         // battle.c 1334-1337 runs the final enemy end script as its own invocation; its nested
         // 0x0004 callee advances wLastEventObject to 9, which survives both returns and is the
         // owner of the settled event continuation's counted 0xFFFF gate.
-        var world = BattleWorld(28, 1, 9);
-        var script = new TriggerScriptSession(PostBattleEndCalleeFixture().Load(), Text((12, "post")),
-            PostBattleEndContent(24), PostBattleRandom(), world);
+        var fixture = PostBattleEndCalleeFixture();
+        var language = Text((12, "post"));
+        var content = PostBattleEndContent(24);
+        var world = SingleRoleBattleWorld(content, 28, 1, 9);
+        AssertExactEndPrefix(fixture.Load(), language, content, PostBattleRandom(), 1, 24);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
         ResolveToPendingEndScript(battle);
-        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Null(script.PendingDisplay);
+        Assert.Equal(new ClassicBattleEndScript(1, 7, 24), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 24, 1);
+        AssertOuterParked(script, battle, random);
         Assert.Null(script.RunningBattleEndScript);
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Completion!.Outcome);
-
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Result!.Outcome);
+        Assert.Equal(9, battle.Session.State.Script.LastCaller);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         var post = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(9, script.Caller); // the nested callee word the end invocation left
+        Assert.Equal(9, script.Caller);
         Assert.Equal(12, Assert.Single(post.MessageReferences).StartMessageId);
         Assert.Equal(1, world.Objects.Single(o => o.Id == 9).TriggerIdleCount);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
@@ -1521,12 +1527,13 @@ public class TriggerScriptControlFlowTests
 
     private static void ResolveToPendingEndScript(TriggerBattleRequest battle)
     {
-        battle.Lifecycle.SelectAttack(0, 0);
-        while (battle.Lifecycle.Completion is null && battle.Lifecycle.PendingBattleEndScript is null)
-            if (!battle.Lifecycle.ResolveNextAction()) break;
-        if (battle.Lifecycle.PendingBattleEndScript is null && battle.Lifecycle.Completion is null) battle.Lifecycle.SelectAttack(0, 1);
-        while (battle.Lifecycle.Completion is null && battle.Lifecycle.PendingBattleEndScript is null)
-            if (!battle.Lifecycle.ResolveNextAction()) break;
+        battle.Session.SelectAttack(0, 0);
+        while (battle.Session.Result is null && battle.Session.EndScript() is null)
+            if (!battle.Session.Advance()) break;
+        battle.Session.AcknowledgeRoundBoundary();
+        if (battle.Session.EndScript() is null && battle.Session.Result is null) battle.Session.SelectAttack(0, 1);
+        while (battle.Session.Result is null && battle.Session.EndScript() is null)
+            if (!battle.Session.Advance()) break;
     }
 
     [Theory]
@@ -1562,7 +1569,7 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 8, 0xFFFF, """{"op":"showDialog","messageId":11,"descriptionLineWord":0}""", 13);
         Set(fixture, 9, 1, """{"op":"end","mode":"advance"}""", 13);
         var content = new TriggerBattleContent(
-            [BattleRole(0, 100, 200, 20, 50, 2), BattleRole(1, 60, 240, 10, 240, 0)],
+            [BattleRole(0, 100, 200, 20, 50, 2) with { NameWord = 6 }, BattleRole(1, 60, 240, 10, 240, 0) with { NameWord = 7 }],
             [new ClassicBattlePlayer(0, 100, 200, 40, 20, 100)
                 { CoveredByRoleId = 2, NameObjectId = 6, FriendDeathScript = 0, DyingScript = 0 },
              new ClassicBattlePlayer(1, 60, 240, 20, 0, 100)
@@ -1570,27 +1577,32 @@ public class TriggerScriptControlFlowTests
             new Dictionary<int, ClassicBattleGrowthData> { [0] = SimpleGrowth(), [1] = SimpleGrowth() },
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 43, 8, 0, 500, 1)] });
         var world = World(6, 7);
-        var script = new TriggerScriptSession(fixture.Load(), Text((11, "hook")), content, HookRandom(), world);
+        var language = Text((11, "hook"));
+        AssertExactHookPrefix(fixture.Load(), language, content);
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), language, content, random, world);
         script.Start("shared", "npc", 28);
-        Assert.Equal(8, world.ObjectScripts[(7, 1)]); // the declared dying seed, before the hook runs
+        Assert.Equal(8, world.ObjectScripts[(7, 1)]);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(0, 0);
-        battle.Lifecycle.SelectAttack(1, 0);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(new ClassicBattleRoleHook(ClassicBattleHookKind.Dying, 1, 1, 8), script.PendingBattleHook);
-        Assert.Equal(1, script.ReturnEntry); // still the parked event entry word
-
-        script.StartBattleHook();
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Assert.Equal(11, display.Content.StartMessageId);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
-        Assert.Null(script.RunningBattleHook);
-        Assert.Equal(28, script.Caller); // the parked event caller is restored, not the callee frame
+        SelectHookRound(battle.Session);
         Assert.Equal(1, script.ReturnEntry);
-        Assert.Equal(10, world.ObjectScripts[(7, 1)]); // the hook's own 0x0001 return entry
+        Receipt(battle.Session, "roleHook", 8, 1);
+        PrivateDisplay(battle.Session, 8, 1, 11);
+        Receipt(battle.Session, "display", 8, 1);
+        AssertOuterParked(script, battle, random);
+        Assert.Null(script.RunningBattleHook);
+        Assert.Equal(10, battle.Session.State.ObjectScripts.Single(row => row.ObjectId == 7 && row.SlotIndex == 1).Entry);
+        Assert.Equal(8, world.ObjectScripts[(7, 1)]); // the formal private hook cannot publish early
+        ResolveFormalResult(battle.Session);
+        Assert.Equal(10, Assert.Single(battle.Session.Result!.ScriptOutcomes.Where(o => o.Context == "roleHook")).ReturnEntry);
+        Assert.Equal(8, world.ObjectScripts[(7, 1)]);
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
+        Assert.Equal(10, world.ObjectScripts[(7, 1)]);
+        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.Equal(new TriggerPosition("shared", "L0002", 2), script.CurrentPosition);
+        Assert.Equal(28, script.Caller);
+        Assert.Equal(1, script.ReturnEntry);
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
     }
 
     [Fact]
@@ -1606,31 +1618,27 @@ public class TriggerScriptControlFlowTests
         Set(fixture, 6, 1, """{"op":"end","mode":"advance"}""", 13);
         Set(fixture, 8, 0xFFFF, """{"op":"showDialog","messageId":10,"descriptionLineWord":0}""", 13);
         Set(fixture, 9, 1, """{"op":"end","mode":"advance"}""", 13);
-        var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")), EndContent(8), new WinRandom());
+        using var random = OriginalBattleRandom.FromState(0x12345678);
+        var script = new TriggerScriptSession(fixture.Load(), Text((10, "end")), EndContent(8), random);
         script.Start("shared", "npc", 28);
         var battle = script.PendingBattle!;
-        battle.Lifecycle.SelectAttack(7);
-        Assert.True(battle.Lifecycle.ResolveNextAction());
-        Assert.Equal(ClassicBattlePhase.Won, battle.Lifecycle.Current.Combat.Phase);
-        Assert.Equal(new ClassicBattleEndScript(0, 7, 8), battle.Lifecycle.PendingBattleEndScript);
-
-        script.StartBattleEndScript();
-        var display = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
-        Advance(display);
-        Assert.True(script.AcknowledgeDisplay(display.Id));
-        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
+        battle.Session.SelectAttack(0, 0);
+        Assert.True(battle.Session.Advance());
+        Assert.Equal(ClassicBattlePhase.Won, battle.Session.Current.Phase);
+        Assert.Equal(new ClassicBattleEndScript(0, 7, 8), battle.Session.EndScript());
+        Receipt(battle.Session, "battleEnd", 8, 0);
+        PrivateDisplay(battle.Session, 8, 0, 10);
+        Receipt(battle.Session, "display", 8, 0);
+        AssertOuterParked(script, battle, random);
         Assert.Null(script.RunningBattleEndScript);
-        Assert.Equal(28, script.Caller);
-        Assert.Equal(1, script.ReturnEntry);
-
-        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Lifecycle.Completion));
+        Assert.True(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
         Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
-        // The event frame survived the end script: startBattle continues at L0006, then the
-        // callee ends and the outer call resumes at its own L0002 continuation.
+        // L0005 startBattle -> own L0006 -> return -> the parked caller's L0002, not hook L000A.
         Assert.Equal(new TriggerPosition("shared", "L0002", 2), script.CurrentPosition);
         Assert.Equal(28, script.Caller);
         Assert.Equal(1, script.ReturnEntry);
         Assert.Null(script.PendingBattle);
+        Assert.False(script.AcknowledgeBattle(battle.Id, battle.Session.Result));
     }
 
     private static TriggerBattleContent HookContent(int hp1, int dyingScript, int friendDeathScript = 0) =>
@@ -1662,6 +1670,109 @@ public class TriggerScriptControlFlowTests
             new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))),
         2, 0, 0);
 
+    private static DynamicEventWorld SingleRoleBattleWorld(TriggerBattleContent content, params int[] objectIds) => DynamicEventWorld.ForHost(
+        new StaticSceneRules(new SceneMap(2, new uint[16384], [new SceneFrame(0, 32, 15)]),
+            objectIds.Select(id => new SceneObject((ushort)id, 320, 320, 0, 0, 0, 7, 1, 0, 0)).ToArray()),
+        new StaticLeader(320, 320, 0, 0, 0, 3,
+            new SceneSprite(17, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 20, 30)))),
+        2, 0, 0, new RoleLiveState(content.InitialRoles.Values.ToArray()), [1]);
+
+    // Pure numerical companions use the production-shared public binding, never a fake Session.
+    // The formal test in the same method separately observes its actual private pauses and owners.
+    private static (TriggerScriptSession Script, ClassicBattleLifecycleSession Battle) AssertExactHookPrefix(
+        TriggerEventCollection events, DialogueLanguagePackage language, TriggerBattleContent content,
+        bool friendDeath = false)
+    {
+        var random = HookRandom();
+        var rule = BattleScriptRuleFixture.Create(events, language, content, random, isBossBattle: true);
+        rule.Battle.SelectAttack(0, 0);
+        rule.Battle.SelectAttack(1, 0);
+        Assert.True(rule.Battle.ResolveNextAction());
+        Assert.Equal(new ClassicBattleRoleHook(friendDeath ? ClassicBattleHookKind.FriendDeath : ClassicBattleHookKind.Dying,
+            friendDeath ? 0 : 1, friendDeath ? 0 : 1, 8), rule.Script.PendingBattleHook);
+        Assert.Equal(friendDeath ? 0 : 16, rule.Battle.Current.Roles[1].Hp);
+        Assert.Equal(100, rule.Battle.Current.Roles[0].Hp);
+        random.AssertComplete(); // original Queue3 then EnemyHit1, including target1 and every range
+        return rule;
+    }
+
+    private static void AssertExactEndPrefix(TriggerEventCollection events, DialogueLanguagePackage language,
+        TriggerBattleContent content, ScriptedRandom random, int endSlot, int endEntry)
+    {
+        var (_, battle) = BattleScriptRuleFixture.Create(events, language, content, random, isBossBattle: true);
+        battle.SelectAttack(0, 0);
+        while (battle.Completion is null && battle.PendingBattleEndScript is null)
+            if (!battle.ResolveNextAction()) break;
+        if (battle.PendingBattleEndScript is null && battle.Completion is null) battle.SelectAttack(0, 1);
+        while (battle.Completion is null && battle.PendingBattleEndScript is null)
+            if (!battle.ResolveNextAction()) break;
+        Assert.Equal(new ClassicBattleEndScript(endSlot, 7, endEntry), battle.PendingBattleEndScript);
+        Assert.Null(battle.Completion);
+        random.AssertComplete(); // the original complete two-round, two-slot scripted stream
+    }
+
+    private static void SelectHookRound(BattleSession session)
+    {
+        session.SelectAttack(0, 0);
+        session.SelectAttack(1, 0);
+        Assert.True(session.Advance());
+    }
+
+    private static BattlePause PrivatePause(BattleSession session, string kind, int entry, int caller)
+    {
+        var pause = Assert.IsType<BattlePause>(session.PendingPause);
+        Assert.Equal((kind, entry, (int?)caller), (pause.Kind, pause.ScriptAddress, pause.Caller));
+        Assert.Null(session.Result);
+        return pause;
+    }
+
+    private static BattleDialoguePresentation PrivateDisplay(BattleSession session, int entry, int caller, int message)
+    {
+        var pause = PrivatePause(session, "display", entry, caller);
+        var display = Assert.IsType<BattleDialoguePresentation>(pause.Dialogue);
+        Assert.Equal(message, display.Content.StartMessageId);
+        Assert.Equal(caller, session.State.Script.Caller);
+        return display;
+    }
+
+    private static void Receipt(BattleSession session, string kind, int entry, int caller)
+    {
+        var pause = PrivatePause(session, kind, entry, caller);
+        string before = System.Text.Json.JsonSerializer.Serialize(new { session.Current, session.State, session.PendingPause });
+        Assert.False(session.Acknowledge(pause.Sequence + 1));
+        Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(new { session.Current, session.State, session.PendingPause }));
+        Assert.True(session.Acknowledge(pause.Sequence));
+        Assert.False(session.Acknowledge(pause.Sequence));
+    }
+
+    private static void AssertOuterParked(TriggerScriptSession script, TriggerBattleRequest request, OriginalBattleRandom random)
+    {
+        Assert.Equal(TriggerScriptPhase.WaitingForBattle, script.Phase);
+        Assert.Same(request, script.PendingBattle);
+        Assert.Null(script.PendingDisplay);
+        Assert.Equal(28, script.Caller);
+        Assert.Equal(1, script.ReturnEntry);
+        Assert.Equal(request.Setup.RandomState, random.CurrentState);
+        Assert.Equal(BattleSetupJson.Serialize(request.Setup), BattleSetupJson.Serialize(request.Setup with
+        {
+            State = request.Setup.State with { Roles = script.BattleRoles!.Values.OrderBy(role => role.RoleId).ToArray() }
+        }));
+    }
+
+    private static void ResolveFormalResult(BattleSession session)
+    {
+        // Only unrelated combat remains after the test has receipted each measured script boundary.
+        // A new script pause is an unexpected fixture result, never silently swallowed here.
+        for (int step = 0; step < 100 && session.Result is null; step++)
+        {
+            Assert.Null(session.PendingPause);
+            if (session.Current.SelectingPlayerIndex is int party)
+                session.SelectAttack(party, session.Current.Enemies.First(enemy => enemy.Hp > 0).Slot);
+            else Assert.True(session.Advance());
+        }
+        Assert.NotNull(session.Result);
+    }
+
     private static ScriptedRandom HookRandom() => new([.. Queue3, .. EnemyHit1]);
 
     private static readonly Draw[] Queue3 = [F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1)];
@@ -1676,6 +1787,7 @@ public class TriggerScriptControlFlowTests
         private readonly Queue<Draw> remaining = new(draws);
         public int NextInclusive(int from, int to) => (int)Take(false, from, to);
         public float NextInclusive(float from, float to) => Take(true, from, to);
+        public void AssertComplete() => Assert.Empty(remaining);
         private float Take(bool floating, float from, float to)
         {
             Assert.NotEmpty(remaining);

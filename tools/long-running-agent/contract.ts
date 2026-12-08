@@ -103,8 +103,8 @@ export function parsePlan(input: unknown): Plan {
     for (const check of task.checks) {
       object(check, ['kind', 'executable', 'args', 'timeoutMs'], 'check'); text(check.executable, 'check.executable');
       if (check.kind !== 'non_engine') throw new Error('This version only schedules explicitly approved non_engine checks');
-      if (!path.isAbsolute(check.executable) || /\.(cmd|bat|ps1)$/i.test(check.executable)) throw new Error('Check executable must be an absolute native executable (no shell scripts)');
-      if (!Array.isArray(check.args) || check.args.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw new Error('check.args must be strings');
+      if (!path.isAbsolute(check.executable) || /\.(cmd|bat|ps1)$/i.test(check.executable) || /godot/i.test(path.basename(check.executable))) throw new Error('Check executable must be an absolute non-Godot native executable (no shell scripts)');
+      if (!Array.isArray(check.args) || check.args.some(arg => typeof arg !== 'string' || arg.includes('\0') || /(?:^|[\\/])GodotPal\.sln$|Pal\.(?:Game|Prepare)\.Tests|--gpu\b|RealAssets/i.test(arg))) throw new Error('check.args must be safe non_engine strings');
       positive(check.timeoutMs, 'check.timeoutMs');
     }
   }

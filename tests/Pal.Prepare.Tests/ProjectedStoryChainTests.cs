@@ -135,8 +135,9 @@ public sealed class ProjectedStoryChainTests : IDisposable
         Assert.True(File.Exists(Path.Combine(storyOutput, "Story.tres")));
         Assert.True(File.Exists(Path.Combine(storyOutput, "Visual.tres")));
 
+        // Original LCG seed 9 evades all three enemy strikes while the two HP1 slots settle.
         var observed = await TestGodotScene("res://Tests/ObserveProjectedBattle.tscn",
-            "--story-profile", storyUri, "--battle-visual-profile", visualUri, "--battle-seed", "1");
+            "--story-profile", storyUri, "--battle-visual-profile", visualUri, "--battle-seed", "9");
         Assert.True(observed.ExitCode == 0, observed.Text);
         Assert.Contains($"PAL_PROJECTED_CHAIN:receipt={receiptSha}|{receiptBytes.Length};" +
             $"numeric={numericSha}|{numericBytes.Length};inputs=14;roles=0;teams=18;slots=1,2", observed.Text);

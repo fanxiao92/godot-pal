@@ -5,6 +5,20 @@ namespace Pal.Core.Battle;
 
 public sealed partial class ClassicBattleSession
 {
+    private bool useSetupObjectScriptEntries;
+    internal void UseSetupObjectScriptEntries() => useSetupObjectScriptEntries = true;
+    internal void AcknowledgeSetupRoleHook()
+    {
+        if (Current.Phase == ClassicBattlePhase.RoleHook) { AcknowledgeRoleHook(); return; }
+        if (pendingRoleHook is null || Completion is null)
+            throw new InvalidOperationException("No completed setup role hook is waiting for a receipt.");
+        pendingRoleHook = null;
+        Current = Current with { PendingRoleHook = null };
+        Publish();
+    }
+    internal ClassicBattleEndScript[] CaptureEnemyEndScripts() => Enumerable.Range(0, enemyCount)
+        .Where(slot => !enemies[slot].IsEmpty && enemyBattleEndScripts[slot] != 0)
+        .Select(slot => new ClassicBattleEndScript(slot, enemies[slot].Id, enemyBattleEndScripts[slot])).ToArray();
     public bool IsBossBattle => isBossBattle;
     public bool IsEnemyMoving
     {
@@ -308,6 +322,14 @@ public sealed partial class ClassicBattleSession
             if (players[i].MaxMp > 0)
                 playerMp[i] = Math.Clamp(live.Mp, 0, players[i].MaxMp);
         }
+    }
+
+    internal void ApplySetupScriptMagics(BattleRoleSnapshot previous, BattleRoleSnapshot next)
+    {
+        if (previous.Magics.SequenceEqual(next.Magics)) return;
+        int party = Array.FindIndex(players, player => player.RoleId == next.RoleId);
+        if (party < 0) return;
+        players[party] = players[party] with { Magics = Array.AsReadOnly(next.Magics.ToArray()) };
     }
 
     private void ExecuteEnemyAttackEquivItem(int itemObjectId, int targetPartyIndex)
@@ -633,23 +655,25 @@ public sealed partial class ClassicBattleSession
 
     /// <summary>script.c 0x0028 applyPoisonToEnemy.</summary>
     public void ApplyPoisonToEnemy(int scope, int callerSlot, int poisonId, RuntimeObjectUnionTable? objectTable = null,
-        DynamicEventWorld? world = null, Func<int, int, int>? runEnemyPoisonScript = null)
+        DynamicEventWorld? world = null, Func<int, int, int>? runEnemyPoisonScript = null,
+        IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? scriptOverrides = null)
     {
+        var currentScripts = scriptOverrides ?? world?.ObjectScripts;
         if (scope != 0)
         {
             for (int i = 0; i < enemyCount; i++)
                 if (IsValidEnemySlot(i))
-                    TryPoisonOneEnemy(i, callerSlot, poisonId, objectTable, world, runEnemyPoisonScript);
+                    TryPoisonOneEnemy(i, callerSlot, poisonId, objectTable, currentScripts, runEnemyPoisonScript);
         }
         else if (IsValidEnemySlot(callerSlot))
         {
-            TryPoisonOneEnemy(callerSlot, callerSlot, poisonId, objectTable, world, runEnemyPoisonScript);
+            TryPoisonOneEnemy(callerSlot, callerSlot, poisonId, objectTable, currentScripts, runEnemyPoisonScript);
         }
         Publish();
     }
 
     private void TryPoisonOneEnemy(int slot, int scriptCaller, int poisonId, RuntimeObjectUnionTable? objectTable,
-        DynamicEventWorld? world, Func<int, int, int>? runEnemyPoisonScript)
+        IReadOnlyDictionary<(int ObjectId, int SlotIndex), int>? currentScripts, Func<int, int, int>? runEnemyPoisonScript)
     {
         int res = ResolveEnemySorceryResistance(slot, objectTable);
         if (random.NextInclusive(0, 9) < res) return;
@@ -659,7 +683,7 @@ public sealed partial class ClassicBattleSession
         {
             if (enemyPoisons[slot][j].PoisonId == 0)
             {
-                int enemyScript = objectTable?.GetScriptSlot(poisonId, 2, world?.ObjectScripts) ?? 0;
+                int enemyScript = objectTable?.GetScriptSlot(poisonId, 2, currentScripts) ?? 0;
                 int returnedEntry = enemyScript != 0 && runEnemyPoisonScript is not null
                     ? runEnemyPoisonScript(enemyScript, scriptCaller)
                     : enemyScript;
@@ -1282,15 +1306,18 @@ public sealed partial class ClassicBattleSession
     {
         EnemyObjectInfo? info = objectTable?.GetEnemy(objectId);
         int enemyId = info?.EnemyId ?? objectId;
+        int Script(int slot, int fallback) => useSetupObjectScriptEntries
+            && boundObjectScriptOverrides is not null
+            && boundObjectScriptOverrides.TryGetValue((objectId, slot), out int entry) ? entry : fallback;
         if (enemyTemplates is not null && enemyTemplates.TryGet(enemyId, out var template) && template is not null)
         {
             return template with
             {
                 IsEmpty = false,
                 ObjectId = objectId,
-                TurnStartScript = info?.ScriptOnTurnStart ?? template.TurnStartScript,
-                BattleEndScript = info?.ScriptOnBattleEnd ?? template.BattleEndScript,
-                ReadyScript = info?.ScriptOnReady ?? template.ReadyScript,
+                TurnStartScript = Script(0, info?.ScriptOnTurnStart ?? template.TurnStartScript),
+                BattleEndScript = Script(1, info?.ScriptOnBattleEnd ?? template.BattleEndScript),
+                ReadyScript = Script(2, info?.ScriptOnReady ?? template.ReadyScript),
                 ResistanceToSorcery = info?.ResistanceToSorcery ?? template.ResistanceToSorcery
             };
         }
@@ -1302,9 +1329,9 @@ public sealed partial class ClassicBattleSession
             ObjectId = objectId,
             Hp = enemyMaxHp[fallbackSlot],
             MaxHealth = enemyMaxHp[fallbackSlot],
-            TurnStartScript = info?.ScriptOnTurnStart ?? enemies[fallbackSlot].TurnStartScript,
-            BattleEndScript = info?.ScriptOnBattleEnd ?? enemies[fallbackSlot].BattleEndScript,
-            ReadyScript = info?.ScriptOnReady ?? enemies[fallbackSlot].ReadyScript,
+            TurnStartScript = Script(0, info?.ScriptOnTurnStart ?? enemies[fallbackSlot].TurnStartScript),
+            BattleEndScript = Script(1, info?.ScriptOnBattleEnd ?? enemies[fallbackSlot].BattleEndScript),
+            ReadyScript = Script(2, info?.ScriptOnReady ?? enemies[fallbackSlot].ReadyScript),
             ResistanceToSorcery = info?.ResistanceToSorcery ?? enemies[fallbackSlot].ResistanceToSorcery
         };
     }

@@ -47,6 +47,11 @@ public static partial class ModernBattleContent
             roles.Add(BattleRoleSnapshotHelper.ParseRole(item));
         }
         var players = Array(root, "players", Root).Select((x, i) => Player(x, Root + $".players[{i}]")).ToArray();
+        // This author format declares initial names on players, not role rows. Bind
+        // that declaration once here; typed/native live role values remain authoritative.
+        for (int index = 0; index < roles.Count; index++)
+            if (players.FirstOrDefault(player => player.RoleId == roles[index].RoleId)?.NameObjectId is int nameWord)
+                roles[index] = roles[index] with { NameWord = nameWord };
         var growthByRole = new Dictionary<int, ClassicBattleGrowthData>();
         foreach (var (growth, i) in Array(root, "growth", Root).Select((x, i) => (x, i)))
         {

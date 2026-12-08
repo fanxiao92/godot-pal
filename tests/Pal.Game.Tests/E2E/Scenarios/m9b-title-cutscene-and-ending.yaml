@@ -2,6 +2,7 @@ name: m9b-title-cutscene-and-ending
 version: "1"
 description: "M9-B (#316) GPU E2E on real prepare:v3 assets: 98 柔情版 Title Main Menu intro (RNG 6 -> FBP 3/4 + white crane 0x49 + title text 0x47 -> FBP 2 Main Menu + BGM 50), New Game -> Save -> Title Menu Load-Save entry, real RNG cutscene + 0x003B-0x003D(RngWord!=0) dialog backup/restore/0x0076 clear coordination, and 0x00A0 WIN95 ending completion signal (clean stop without GetTree().Quit())."
 timeoutSeconds: 210
+battleCapacity: 0
 tolerancePercent: 1.5
 phases:
   - name: phase-1-title-intro-new-game-and-save
@@ -34,9 +35,12 @@ phases:
           - "title.hasLogoOrRng6 == true"
           - "cutscene.active == true"
           - "cutscene.overlayVisible == true"
+      - action: wait
+        condition: "title.phase == IntroLogo && cutscene.rngFramesPresented >= 16"
+        timeoutMs: 10000
       - action: capture
         name: "01-title-intro-rng6"
-        settleFrames: 3
+        settleFrames: 1
         tolerancePercent: 3.0
       # Advance IntroLogo (RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
       - action: key_tap

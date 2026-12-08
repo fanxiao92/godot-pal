@@ -8,6 +8,8 @@
         'tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj' = 'prepare'
         'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' = 'game:*'
         'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj' = 'core-unit'
+        'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj' = 'solver-unit'
+        'tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj' = 'solver-integration'
     }
     Rules = @(
         # 1) Mandatory full fallback: build graph, SDK/NuGet, runsettings, Godot project config, front door, CI.
@@ -34,6 +36,7 @@
                 '.gitignore',
                 'scripts/**',
                 'pal.ps1',
+                'tests/PalLint.Tests.ps1',
                 'tests/affected-map.psd1',
                 '.github/**'
             )
@@ -72,6 +75,31 @@
         }
 
         # 5) Direct .NET test projects.
+        @{
+            Name = 'project-pal-battle-solver'
+            Paths = @('src/Pal.BattleSolver/**')
+            Project = 'src/Pal.BattleSolver/Pal.BattleSolver.csproj'
+        }
+        @{
+            Name = 'project-pal-solve-battle'
+            Paths = @('tools/Pal.SolveBattle/**')
+            Project = 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
+        }
+        @{
+            Name = 'tests-solver-unit'
+            Paths = @('tests/Pal.BattleSolver.UnitTests/**')
+            Targets = @('solver-unit')
+        }
+        @{
+            Name = 'tests-solver-integration'
+            Paths = @('tests/Pal.BattleSolver.IntegrationTests/**')
+            Targets = @('solver-integration')
+        }
+        @{
+            Name = 'linked-solver-fixture'
+            Paths = @('tests/Fixtures/SolverBattleFixture.cs')
+            Targets = @('solver-unit', 'solver-integration')
+        }
         @{
             Name = 'tests-core-unit'
             Paths = @('tests/Pal.Core.UnitTests/**')
@@ -129,11 +157,6 @@
                 'tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs'
             )
             Targets = @('extract-unit', 'extract-integration')
-        }
-        @{
-            Name = 'linked-e2e-battle-tactics'
-            Paths = @('tests/Pal.Game.Tests/E2E/BattleTactics.cs')
-            Targets = @('core-unit', 'game:*')
         }
 
         # 7) Godot content & scripts (not MSBuild items) + M4 native-map/profiles guard.

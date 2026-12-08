@@ -10,6 +10,7 @@ namespace Pal.Game.Tests.E2E;
 
 public sealed class FrameComparisonResult
 {
+    public E2EVerificationOrigin Verification { get; set; } = new();
     public string FrameName { get; init; } = "";
     public string Status { get; init; } = "failed"; // passed | updated | failed
     public string? Error { get; init; }

@@ -2,6 +2,7 @@ name: m9b-battle-spell-vfx
 version: "1"
 description: "M9-B (#316) GPU E2E on real prepare:v3 FIRE.MKF / F.MKF summon / DATA.MKF chunk 10 lpEffectSprite assets: real battle spell VFX (player/coop magic, enemy magic + summon, Y-Sort ordering, dynamic color shift, persistent background bake, and 0x0092 magic cast segment)."
 timeoutSeconds: 150
+battleCapacity: 1
 tolerancePercent: 1.5
 args:
   - --story-profile
@@ -31,7 +32,7 @@ steps:
   # 1) Player / Cooperative Magic VFX on real prepared FIRE.MKF sprite + Y-Sort + persistent background bake + frame-0 SFX
   - action: battle_demo_spell
     effectId: 1
-    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/1.tres"
+    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/1.res"
     magicType: "AttackWhole"
     casterIsPlayer: true
     targetSlot: -1
@@ -57,9 +58,9 @@ steps:
   # 2) Summon + Enemy Magic VFX on real prepared F.MKF summon sprite (chunk 10) + FIRE.MKF + dynamic color shift
   - action: battle_demo_spell
     effectId: 3
-    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/3.tres"
+    fireEffectUri: "res://Assets/T3Real/FireEffects/Sprites/3.res"
     summonChunk: 10
-    summonSpriteUri: "res://Assets/T3Real/SummonSprites/Sprites/10.tres"
+    summonSpriteUri: "res://Assets/T3Real/SummonSprites/Sprites/10.res"
     magicType: "Summon"
     casterIsPlayer: false
     targetSlot: 0
@@ -106,3 +107,8 @@ steps:
       - "failure == null"
       - "battle.active == true"
       - "battle.mode == AttackMenu"
+  # Finish the actual accepted battle after the unchanged presentation captures.
+  - action: battle_attack_rounds
+    maxRounds: 250
+    battleTimeoutMs: 3600000
+    condition: "battle.active == false"

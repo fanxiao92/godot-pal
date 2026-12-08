@@ -7,7 +7,7 @@ public interface IBattleRandom
     float NextInclusive(float from, float to);
 }
 
-/// <summary>Optional fork seam for owned native RNG adapters used in isolated preview sessions.</summary>
+/// <summary>Optional owned random stream copy for isolated preview sessions.</summary>
 public interface IForkableBattleRandom : IBattleRandom, IDisposable
 {
     IForkableBattleRandom Fork();

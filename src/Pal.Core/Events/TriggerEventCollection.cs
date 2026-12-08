@@ -11,6 +11,10 @@ public sealed class TriggerEventCollection
     private readonly Dictionary<(string FileId, string Id), TriggerEventEntry> _entries = [];
     private readonly Dictionary<int, TriggerCommand> _commands = [];
     private readonly Dictionary<(string FileId, string Label), int> _labels = [];
+    private string sourceIndexText = "";
+    private IReadOnlyDictionary<string, string> sourceEventTexts = new Dictionary<string, string>();
+    internal (string IndexText, IReadOnlyDictionary<string, string> EventTexts) CaptureTexts() =>
+        (sourceIndexText, sourceEventTexts);
     internal TriggerCommand CommandAt(int address) => _commands[address];
     public int InstructionCount { get; private init; }
     public IReadOnlyList<TriggerEventEntry> Entries => Array.AsReadOnly(_entries.Values.ToArray());
@@ -25,6 +29,39 @@ public sealed class TriggerEventCollection
 
     public TriggerEventEntry GetEntry(string fileId, string id) => _entries.TryGetValue((fileId, id), out var entry)
         ? entry : throw new InvalidDataException($"{fileId}.json: missing entry '{id}'.");
+
+    /// <summary>Returns true only when the sequential script starting at <paramref name="entryAddress"/>
+    /// consists solely of positive HP/MP recovery commands followed by <c>end</c> with a uniform scope.</summary>
+    public bool TrySummarizePureRecoveryScript(int entryAddress, out int hpGain, out int mpGain, out bool isPartyScope, int maxSteps = 8)
+    {
+        hpGain = 0; mpGain = 0; isPartyScope = false;
+        if (entryAddress <= 0) return false;
+        bool? seenPartyScope = null;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end")
+            {
+                isPartyScope = seenPartyScope ?? false;
+                return hpGain > 0 || mpGain > 0;
+            }
+            if (cmd.Op is "changeHp" or "changeMp" or "changeHpMp")
+            {
+                int signedAmount = unchecked((short)cmd.Amount);
+                if (signedAmount <= 0) return false;
+                bool party = cmd.Scope != 0;
+                if (seenPartyScope.HasValue && seenPartyScope.Value != party) return false;
+                seenPartyScope = party;
+                if (cmd.Op is "changeHp" or "changeHpMp") hpGain += signedAmount;
+                if (cmd.Op is "changeMp" or "changeHpMp") mpGain += signedAmount;
+                if (cmd.NextAddress is not int next) return false;
+                cur = next;
+                continue;
+            }
+            return false;
+        }
+        return false;
+    }
 
     /// <summary>Summarizes direct HP heal / revive / protect-buff effects at a script entry (sequential commands before end).</summary>
     public (int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope) SummarizeSupportScript(int entryAddress, int maxSteps = 8)
@@ -208,7 +245,12 @@ public sealed class TriggerEventCollection
             throw new InvalidDataException("index.json: files must be sorted unique identifiers.");
         if (!fileIds.ToHashSet(StringComparer.Ordinal).SetEquals(eventTexts.Keys))
             throw new InvalidDataException("index.json: supplied event files do not match the complete files list.");
-        var collection = new TriggerEventCollection { InstructionCount = count };
+        var collection = new TriggerEventCollection
+        {
+            InstructionCount = count, sourceIndexText = indexText,
+            sourceEventTexts = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string>(
+                eventTexts.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal))
+        };
         foreach (string fileId in fileIds)
         {
             using var file = EventJson.Parse(eventTexts[fileId], fileId + ".json");
@@ -423,7 +465,8 @@ public sealed class TriggerEventCollection
                 "showMagicCastAnimation" => ["playerOperand"],
                 _ => TriggerNamedContentProfile.Fields(op, opcode)
             };
-            EventJson.Keys(node, context, ["label", "op", "next", "source", ..fields]);
+            EventJson.Keys(node, context, ["label", "op", "next", "source", ..fields],
+                op == "startBattle" ? ["battleSource"] : []);
             var position = new TriggerPosition(fileId, label, address);
             var retainedSource = new TriggerCommandSource(position, opcode, Array.AsReadOnly(operands.Select(value => value.GetInt32()).ToArray()));
             var command = new TriggerCommand(retainedSource, op, EventJson.Reference(node, "next"), node.Clone());
@@ -539,6 +582,12 @@ public sealed class TriggerEventCollection
                     break;
                 case "startBattle":
                     if (opcode != 7) throw new InvalidDataException("Invalid startBattle mapping.");
+                    command.BattleSource = node.TryGetProperty("battleSource", out _) ? EventJson.Text(node, "battleSource") switch
+                    {
+                        "story" => BattleSource.Story,
+                        "encounter" => BattleSource.Encounter,
+                        _ => throw new InvalidDataException("startBattle.battleSource must be story or encounter.")
+                    } : BattleSource.Story;
                     command.EnemyTeamId = EventJson.Word(node, "enemyTeamId");
                     command.LossReference = EventJson.Reference(node, "lossTarget");
                     command.FleeReference = EventJson.Reference(node, "fleeTarget");
@@ -1259,6 +1308,7 @@ internal sealed class TriggerCommand(TriggerCommandSource source, string op, str
     internal int RngWord { get; set; }
     internal int MessageId { get; set; }
     internal int EnemyTeamId { get; set; }
+    internal BattleSource BattleSource { get; set; }
     internal bool IsBoss { get; set; }
     internal string? LossReference { get; set; }
     internal string? FleeReference { get; set; }

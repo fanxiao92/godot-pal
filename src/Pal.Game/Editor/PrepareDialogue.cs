@@ -243,11 +243,11 @@ public partial class PrepareDialogue : Node
 
     private void VerifySavedResources(string input, string packageId, string imageId, IReadOnlyList<PortraitSpec> portraits)
     {
-        PalDialogueLanguage chinese = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.zh-Hans.tres")
+        PalDialogueLanguage chinese = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.zh-Hans.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved Chinese language resource could not be loaded");
-        PalDialogueLanguage english = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.en.tres")
+        PalDialogueLanguage english = ResourceLoader.Load<PalDialogueLanguage>(_output + "/Dialogue/Language.en.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved English language resource could not be loaded");
-        PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>(_output + "/Dialogue/Font.tres")
+        PalDialogueFont font = ResourceLoader.Load<PalDialogueFont>(_output + "/Dialogue/Font.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("saved dialogue font resource could not be loaded");
         string chineseIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "zh-Hans.json")))};source:{SourceHash(input, "zh-Hans")}";
         string englishIdentity = $"package:{packageId};language:{Hash(File.ReadAllBytes(Path.Combine(input, "en.json")))};source:{SourceHash(input, "en")}";
@@ -260,14 +260,14 @@ public partial class PrepareDialogue : Node
         ValidateGlyphCoverage(english, font);
         foreach (PortraitSpec spec in portraits)
         {
-            PalDialogueIndexedImage portrait = ResourceLoader.Load<PalDialogueIndexedImage>(_output + "/Dialogue/" + spec.ResourceFileName)
+            PalDialogueIndexedImage portrait = ResourceLoader.Load<PalDialogueIndexedImage>(_output + "/Dialogue/" + spec.ResourceFileName, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("saved portrait resource could not be loaded: " + spec.ResourceFileName);
             Require(portrait.SourceIdentity == ImageIdentity(input, spec.Name, imageId), "native portrait source identity does not match its manifest: " + spec.ResourceFileName);
             portrait.Validate();
         }
         for (int frame = 0; frame < 3; frame++)
         {
-            PalDialogueIndexedImage prompt = ResourceLoader.Load<PalDialogueIndexedImage>(_output + $"/Dialogue/Prompt-{frame:00}.tres")
+            PalDialogueIndexedImage prompt = ResourceLoader.Load<PalDialogueIndexedImage>(_output + $"/Dialogue/Prompt-{frame:00}.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("saved prompt resource could not be loaded");
             prompt.Validate();
             Require(prompt.SourceIdentity == ImageIdentity(input, $"prompt-0{frame}", imageId), "native prompt source identity does not match its manifest");

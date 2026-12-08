@@ -2,6 +2,7 @@ name: battle-closure
 version: "1"
 description: "Deterministic --battle-seed battle closure from trigger search through victory settlement and post-battle exploration."
 timeoutSeconds: 120
+battleCapacity: 1
 tolerancePercent: 1.0
 args:
   - --story-profile
@@ -29,6 +30,7 @@ steps:
     name: "01-battle-attack-menu"
     settleFrames: 3
   - action: battle_attack_rounds
+    battleGoal: win
     condition: "battle.active == false && dialogue.active == false && interaction.phase == Exploring"
     timeoutMs: 90000
     maxRounds: 250

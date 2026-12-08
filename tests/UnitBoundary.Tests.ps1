@@ -1,4 +1,4 @@
-﻿# Offline public-command regression; artificial UTF-8 projects only, no SDK/engine required.
+# Offline public-command regression; artificial UTF-8 projects only, no SDK/engine required.
 [CmdletBinding()]
 param()
 $ErrorActionPreference = 'Stop'
@@ -24,8 +24,12 @@ function Reset-Fixture {
     Put 'tools/Pal.Extract/Program.cs' 'class Program { static void Main() { System.IO.File.ReadAllText("production I/O is not a unit fixture"); } }'
     Put 'NuGet.Config' '<configuration><packageSources><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources></configuration>'
     Put 'pal.ps1' '# approved front-door entry'
+    Put 'src/Pal.BattleSolver/Pal.BattleSolver.csproj' '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="../Pal.Core/Pal.Core.csproj" /><PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4" /><AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" /></ItemGroup></Project>'
+    Put 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include="../../src/Pal.BattleSolver/Pal.BattleSolver.csproj" /><PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4" /><AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" /><Compile Include="../Fixtures/SolverBattleFixture.cs" Link="SolverBattleFixture.cs" /></ItemGroup></Project>'
+    Put 'tests/Pal.BattleSolver.UnitTests/SolverTests.cs' 'class SolverTests { int Result = 1; }'
+    Put 'tests/Fixtures/SolverBattleFixture.cs' 'class SolverBattleFixture { int[] State = new int[] { 1 }; }'
 }
-function Check([string]$Name, [int]$Exit, [string]$Diagnostic, [string[]]$Selection = @('core', 'cli-unit')) {
+function Check([string]$Name, [int]$Exit, [string]$Diagnostic, [string[]]$Selection = @('core', 'cli-unit', 'solver')) {
     # -Command argument transport permits explicit empty arrays, unlike native -File string[] binding.
     $escapedCommand = $command.Replace("'", "''")
     $escapedRoot = $root.Replace("'", "''")
@@ -44,6 +48,35 @@ function Check([string]$Name, [int]$Exit, [string]$Diagnostic, [string[]]$Select
     Write-Host ($output.TrimEnd())
 }
 try {
+    Reset-Fixture
+    Check 'solver permits only Core and mounts the pure symbol table' 0 'PASS unit-boundary: solver' @('solver')
+    $defaultOutput = (& $hostPath -NoProfile -NonInteractive -File $command -RepositoryRoot $root 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $defaultOutput -notmatch 'PASS unit-boundary: solver') { throw 'Default unit-boundary selection must include solver.' }
+    $count++
+    foreach ($bad in @('', '<ProjectReference Include="../Pal.Core/Pal.Core.csproj" /><ProjectReference Include="../Pal.Core/Pal.Core.csproj" />', '<ProjectReference Include="../Pal.Game/Pal.Game.csproj" />')) {
+        Reset-Fixture
+        Put 'src/Pal.BattleSolver/Pal.BattleSolver.csproj' "<Project Sdk=`"Microsoft.NET.Sdk`"><ItemGroup>$bad<PackageReference Include=`"Microsoft.CodeAnalysis.BannedApiAnalyzers`" Version=`"3.3.4`" /><AdditionalFiles Include=`"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt`" /></ItemGroup></Project>"
+        Check 'solver missing, duplicate or forbidden production reference rejected' 1 '[boundary:project-reference]' @('solver')
+    }
+    foreach ($relative in @('src/Pal.BattleSolver/Pal.BattleSolver.csproj', 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj')) {
+        foreach ($remove in @('AdditionalFiles', 'PackageReference')) {
+            Reset-Fixture
+            $projectPath = Join-Path $root $relative
+            [xml]$projectXml = Get-Content -Raw -LiteralPath $projectPath
+            foreach ($node in @($projectXml.SelectNodes("//$remove"))) { [void]$node.ParentNode.RemoveChild($node) }
+            $projectXml.Save($projectPath)
+            Check "solver $relative missing $remove rejected" 1 '[boundary:pure-symbols]' @('solver')
+        }
+    }
+    Reset-Fixture
+    Put 'tests/Fixtures/SolverBattleFixture.cs' 'class SolverBattleFixture { string Leak = File.ReadAllText("fixture"); }'
+    Check 'solver explicitly shared fixture is inspected' 1 '[boundary:source-forbidden]' @('solver')
+    Reset-Fixture
+    Put 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" /><Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="BattleSessionTestDriver.cs" /></ItemGroup></Project>'
+    Put 'tests/Fixtures/BattleSessionTestDriver.cs' 'class BattleSessionTestDriver { int[] State = new int[] { 1 }; }'
+    Check 'pure battle session explicitly shared driver is accepted' 0 'PASS unit-boundary: core' @('core')
+    Put 'tests/Fixtures/BattleSessionTestDriver.cs' 'class BattleSessionTestDriver { string Leak = File.ReadAllText("fixture"); }'
+    Check 'battle session explicitly shared driver is inspected' 1 '[boundary:source-forbidden]' @('core')
     Reset-Fixture
     Check 'pure projects / Chinese and spaces / foreign cwd / production Exe I/O allowed' 0 'PASS unit-boundary: cli-unit'
     Put '.packages/gdunit/cached.nupkg' 'artificial cache bytes: File.ReadAllText is not a unit compilation source'

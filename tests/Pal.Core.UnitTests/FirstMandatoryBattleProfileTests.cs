@@ -12,6 +12,22 @@ namespace Pal.Core.Tests;
 public sealed class FirstMandatoryBattleProfileTests
 {
     [Fact]
+    public void Typed_envelope_copies_elemental_resistance_without_a_mutable_author_alias()
+    {
+        var fixture = BattleContextTestFixture.Valid();
+        var original = FirstMandatoryBattleProfile.Load(fixture.IndexBytes, fixture.Files).ToTypedEnvelope();
+        int[] resistance = [1, 2, 3, 4, 5];
+        var roles = original.Roles.ToArray();
+        roles[0] = roles[0] with { ElementalResistance = resistance };
+        var copy = new FirstMandatoryBattleEnvelope(original.ContextSha256, original.Identity, original.Provenance,
+            original.Layout, original.PartyRoleIds, roles, original.World, original.Closure, original.Resources);
+        resistance[0] = 99;
+        Assert.True(copy.Roles[0].ElementalResistance.SequenceEqual(new[] { 1, 2, 3, 4, 5 }),
+            "Typed first-battle role metadata must not retain the author's elemental-resistance array.");
+        Assert.True(((IList<int>)copy.Roles[0].ElementalResistance).IsReadOnly);
+    }
+
+    [Fact]
     public void Load_exposes_the_frozen_typed_profile()
     {
         var fixture = BattleContextTestFixture.Valid();

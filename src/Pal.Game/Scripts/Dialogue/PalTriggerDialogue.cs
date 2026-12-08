@@ -95,6 +95,7 @@ public partial class PalTriggerDialogue : Node
         Session = FirstBattleWorld is { } world
             ? new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random, world)
             : new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random);
+        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 
@@ -118,14 +119,15 @@ public partial class PalTriggerDialogue : Node
             ? TriggerScriptSession.ForSharedRoles(story.Events, story.Language, story.BattleContent, random,
                 world.RoleLiveState ?? throw new InvalidOperationException("The shared story world must bind its live role owner before trigger initialization."),
                 world, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState)
+                cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, objectTable: story.BattleObjects)
             : equipmentState is null && partyPoisons is null && cashLiveState is null && inventoryLiveState is null
                 ? new TriggerScriptSession(story.Events, story.Language, story.BattleContent, random)
                 : throw new InvalidOperationException("Shared equipment, poison, cash or inventory owners require the shared story world host.");
+        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 
-    public bool AcknowledgeBattle(Guid requestId, ClassicBattleLifecycleSession.CompletionReceipt? completion)
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion)
     {
         if (Session is null || !Session.AcknowledgeBattle(requestId, completion)) return false;
         BindPendingDisplay();
@@ -148,24 +150,6 @@ public partial class PalTriggerDialogue : Node
         if (Session is null || !Session.AcknowledgeTransition(requestId)) return false;
         BindPendingDisplay();
         return true;
-    }
-
-    /// <summary>Runs the paused battle's role-hook script on the real display (fight.c 768-880);
-    /// the parked outer call stays on its startBattle command until the hook completes.</summary>
-    public void StartBattleHook()
-    {
-        if (Session is null) throw new InvalidOperationException("Initialize trigger dialogue before starting a battle hook.");
-        Session.StartBattleHook();
-        BindPendingDisplay();
-    }
-
-    /// <summary>Runs the finished battle's enemy post-victory script on the real display
-    /// (battle.c 1334-1337); the parked outer call stays on its startBattle command.</summary>
-    public void StartBattleEndScript()
-    {
-        if (Session is null) throw new InvalidOperationException("Initialize trigger dialogue before starting a battle-end script.");
-        Session.StartBattleEndScript();
-        BindPendingDisplay();
     }
 
     public void Start(string fileId, string entryId, int caller) => StartCall(fileId, entryId, caller, null);
@@ -234,7 +218,7 @@ public partial class PalTriggerDialogue : Node
     {
         if (PreviewSessionFactory is { } factory) return factory();
         // Unknown legacy IBattleRandom implementations remain borrowed. Only the concrete
-        // Godot adapter promises a fork; Main always supplies its owned world + RNG factory.
+        // Core random stream promises a fork; Main always supplies its owned world + RNG factory.
         var fork = (_previewRandom as IForkableBattleRandom)?.Fork();
         try
         {

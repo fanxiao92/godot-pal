@@ -20,6 +20,10 @@ namespace Pal.Game.Tests.E2E;
 
 public sealed class ScenarioRunResult
 {
+    public List<E2EVerificationOrigin> VerificationSessions { get; } = new();
+    public string VerificationMode => E2EVerificationOrigin.MergeModes(VerificationSessions);
+    public bool GameplayEligible => VerificationSessions.Count > 0 && VerificationSessions.All(origin => origin.GameplayEligible);
+    public string ScopeMeaning => E2EVerificationOrigin.Meaning(VerificationMode);
     public string Scenario { get; init; } = "";
     public string Version { get; init; } = "1";
     public int PhaseIndex { get; init; }
@@ -60,14 +64,15 @@ public static class YamlE2ERunner
             PhaseIndex = phaseIndex
         };
 
-        ulong deadline = Time.GetTicksMsec() + (ulong)Math.Max(10, doc.TimeoutSeconds) * 1000UL;
+        var runBudget = doc.CreateRunBudget(phaseIndex, Time.GetTicksMsec());
+        ulong deadline = runBudget.WallclockDeadline;
         var sessions = doc.ResolveSessionsForPhase(phaseIndex);
 
         try
         {
             foreach (var session in sessions)
             {
-                await RunSessionAsync(doc, session, deadline, artifactsDir, goldenDir, updateGolden, commitSha, result);
+                await RunSessionAsync(doc, session, deadline, runBudget, artifactsDir, goldenDir, updateGolden, commitSha, result);
             }
 
             if (result.Frames.Any(f => f.Status == "failed"))
@@ -102,6 +107,7 @@ public static class YamlE2ERunner
         YamlScenarioDocument doc,
         YamlScenarioSession session,
         ulong deadline,
+        PlaytestRunBudget runBudget,
         string artifactsDir,
         string goldenDir,
         bool updateGolden,
@@ -130,12 +136,23 @@ public static class YamlE2ERunner
             return activeBattleView;
         };
         main.Configure(config);
+        int verificationIndex = result.VerificationSessions.Count;
+        result.VerificationSessions.Add(E2EVerificationOrigin.Capture(main, session.Name));
+        using var budgetBinding = runBudget.Bind(main, artifactsDir);
 
         var window = ((SceneTree)Engine.GetMainLoop()).Root;
         var origMinSize = window.MinSize;
         var origSize = window.Size;
         var origFocus = window.GuiGetFocusOwner();
         var heldKeys = new HashSet<Key>();
+        bool legacyVisualDemo = false, legacyVisualDemoRecorded = false;
+        void BeginLegacyVisualDemo()
+        {
+            legacyVisualDemo = true;
+            if (legacyVisualDemoRecorded) return;
+            legacyVisualDemoRecorded = true;
+            result.VerificationSessions.Add(E2EVerificationOrigin.LegacyVisualDemo(session.Name));
+        }
 
         ISceneRunner? runner = null;
         try
@@ -143,6 +160,7 @@ public static class YamlE2ERunner
             var container = new Node();
             container.AddChild(main);
             runner = ISceneRunner.Load(container, autoFree: true);
+            result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
 
             void AssertHealthy()
             {
@@ -160,8 +178,7 @@ public static class YamlE2ERunner
                     result.L1Anomalies.Add(msg);
                     throw new InvalidOperationException(msg);
                 }
-                if (Time.GetTicksMsec() > deadline)
-                    throw new TimeoutException($"Scenario '{doc.Name}/{session.Name}' exceeded liveness timeout ({doc.TimeoutSeconds}s).");
+                runBudget.Check(Time.GetTicksMsec());
             }
 
             async Task AwaitFrame()
@@ -193,9 +210,7 @@ public static class YamlE2ERunner
                 await AwaitFrame();
             }
 
-            if (doc.UsePolicyDriver)
-            {
-                var driver = new GameplayDriver(
+            var driver = new GameplayDriver(
                     main,
                     runner,
                     () => updates,
@@ -208,12 +223,15 @@ public static class YamlE2ERunner
                     goldenDir,
                     updateGolden,
                     commitSha,
+                    runBudget,
                     defaultTolerancePercent: doc.TolerancePercent,
                     defaultRequireGolden: doc.RequireGolden,
                     defaultSaveNamespace: session.SaveNamespace,
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
                     capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
+            if (doc.UsePolicyDriver)
+            {
                 var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
                 var policy = new ScriptedYamlPolicy(doc.Name, effectiveSteps);
                 await driver.RunPolicyAsync(
@@ -223,6 +241,7 @@ public static class YamlE2ERunner
                     doc.Description,
                     deadline,
                     maxSteps: Math.Max(1, effectiveSteps.Count + 4));
+                runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
                 return;
             }
 
@@ -234,6 +253,7 @@ public static class YamlE2ERunner
                     recentActions.Dequeue();
             }
 
+            int solverEntry = 0;
             foreach (var step in session.Steps)
             {
                 AssertHealthy();
@@ -338,29 +358,11 @@ public static class YamlE2ERunner
                         break;
                     }
                     case "battle_attack_rounds":
+                    case "world_battle_rounds":
+                    case "walk_to":
                     {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(1000, step.TimeoutMs));
-                        int rounds = 0;
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (snap.Evaluate(step.Condition ?? "battle.active == false", out var diag))
-                            {
-                                result.Assertions.Add($"[battle_attack_rounds] {diag}");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline || rounds > step.MaxRounds)
-                                throw new TimeoutException($"battle_attack_rounds stopped (rounds={rounds}): {diag}");
-                            if (snap.DialogueActive && snap.DialoguePhase == "WaitingForAdvance")
-                                await TapKey(Key.Enter);
-                            else if (snap.BattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
-                            {
-                                await TapKey(Key.Enter);
-                                rounds++;
-                            }
-                            else
-                                await AwaitFrame();
-                        }
+                        await driver.RunPolicyAsync(new ScriptedYamlPolicy(doc.Name, [step]), doc.Name,
+                            $"{session.Name}-solver-{solverEntry++}", doc.Description, deadline, maxSteps: 2);
                         break;
                     }
                     case "assert":
@@ -451,33 +453,6 @@ public static class YamlE2ERunner
                         }
                         break;
                     }
-                    case "world_battle_rounds":
-                    {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(1000, step.TimeoutMs));
-                        int rounds = 0;
-                        string cond = string.IsNullOrWhiteSpace(step.Condition) ? "worldBattle.active == false" : step.Condition!;
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (snap.Evaluate(cond, out var diag))
-                            {
-                                result.Assertions.Add($"[world_battle_rounds] {diag}");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline || rounds > step.MaxRounds)
-                                throw new TimeoutException($"world_battle_rounds stopped (rounds={rounds}): {diag}");
-                            if (snap.DialogueActive && snap.DialoguePhase == "WaitingForAdvance")
-                                await TapKey(Key.Enter);
-                            else if (snap.WorldBattleMode is "AttackMenu" or "TargetMenu" or "Settlement")
-                            {
-                                await TapKey(Key.Enter);
-                                rounds++;
-                            }
-                            else
-                                await AwaitFrame();
-                        }
-                        break;
-                    }
                     case "skip_cutscene":
                     {
                         ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
@@ -495,39 +470,6 @@ public static class YamlE2ERunner
                             if (Time.GetTicksMsec() > stepDeadline)
                                 throw new TimeoutException($"skip_cutscene timed out: {diag}");
                             await TapKey(Key.Enter);
-                        }
-                        break;
-                    }
-                    case "walk_to":
-                    {
-                        ulong stepDeadline = Math.Min(deadline, Time.GetTicksMsec() + (ulong)Math.Max(500, step.TimeoutMs));
-                        while (true)
-                        {
-                            var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
-                            if (!string.IsNullOrWhiteSpace(step.Condition) && snap.Evaluate(step.Condition, out var cDiag))
-                            {
-                                result.Assertions.Add($"[walk_to] {cDiag}");
-                                break;
-                            }
-                            int dx = step.TargetX - (snap.LeaderX ?? step.TargetX);
-                            int dy = step.TargetY - (snap.LeaderY ?? step.TargetY);
-                            if (Math.Abs(dx) <= 16 && Math.Abs(dy) <= 16)
-                            {
-                                if (step.InteractOnArrival)
-                                    await TapKey(Key.Enter);
-                                result.Assertions.Add($"[walk_to] reached ({snap.LeaderX},{snap.LeaderY}) near ({step.TargetX},{step.TargetY})");
-                                break;
-                            }
-                            if (Time.GetTicksMsec() > stepDeadline)
-                                throw new TimeoutException($"walk_to({step.TargetX},{step.TargetY}) timed out at ({snap.LeaderX},{snap.LeaderY}).");
-                            Key moveKey = Math.Abs(dx) >= Math.Abs(dy)
-                                ? (dx > 0 ? Key.Right : Key.Left)
-                                : (dy > 0 ? Key.Down : Key.Up);
-                            SendKey(moveKey, true);
-                            await AwaitFrame();
-                            await AwaitFrame();
-                            SendKey(moveKey, false);
-                            await AwaitFrame();
                         }
                         break;
                     }
@@ -566,6 +508,8 @@ public static class YamlE2ERunner
                             artifactsDir, goldenDir, updateGolden, commitSha,
                             allowBlackFrame: step.AllowBlackFrame,
                             requireGolden: requireGolden);
+                        cmp.Verification = legacyVisualDemo ? E2EVerificationOrigin.LegacyVisualDemo(session.Name)
+                            : E2EVerificationOrigin.Capture(main, session.Name);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
@@ -584,6 +528,7 @@ public static class YamlE2ERunner
                             commitSha,
                             new DiagnosticCheckpointEntry
                             {
+                                Verification = cmp.Verification,
                                 CheckpointId = $"{doc.Name}/{frameName}",
                                 Scenario = doc.Name,
                                 SegmentName = string.IsNullOrWhiteSpace(step.SegmentName) ? session.Name : step.SegmentName!,
@@ -753,6 +698,7 @@ public static class YamlE2ERunner
                     }
                     case "battle_demo_spell":
                     {
+                        BeginLegacyVisualDemo();
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_spell requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_spell requires captured PalStoryBattleView.");
                         if (main.AudioHost is not null) view.AttachAudio(main.Dynamic?.World?.Audio);
@@ -791,7 +737,7 @@ public static class YamlE2ERunner
                             Wave: step.Wave,
                             SoundId: (short)step.SfxId);
 
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var playerPos = Enumerable.Range(0, combat.Players.Count)
                             .Select(i => new Vector2(210 - i * 32, 165 - i * 16)).ToArray();
                         var enemyPos = Enumerable.Range(0, combat.Enemies.Count)
@@ -820,9 +766,10 @@ public static class YamlE2ERunner
                     }
                     case "battle_demo_0x0092":
                     {
+                        BeginLegacyVisualDemo();
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_0x0092 requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_0x0092 requires captured PalStoryBattleView.");
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var idle = Enumerable.Range(0, combat.Enemies.Count)
                             .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
 
@@ -854,9 +801,10 @@ public static class YamlE2ERunner
                     }
                     case "battle_clear_spell":
                     {
+                        legacyVisualDemo = false;
                         var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_clear_spell requires active story battle.");
                         var view = activeBattleView ?? throw new InvalidOperationException("battle_clear_spell requires captured PalStoryBattleView.");
-                        var combat = battle.Current.Combat;
+                        var combat = battle.Current;
                         var idle = Enumerable.Range(0, combat.Enemies.Count)
                             .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
                         view.Present(combat, StoryBattlePresentation.AttackMenu, idle);
@@ -868,9 +816,12 @@ public static class YamlE2ERunner
                         throw new InvalidDataException($"Unknown YAML step action '{step.Action}'.");
                 }
             }
+            runBudget.EnsureSessionCompleted(Time.GetTicksMsec());
         }
         finally
         {
+            if (GodotObject.IsInstanceValid(main))
+                result.VerificationSessions[verificationIndex] = E2EVerificationOrigin.Capture(main, session.Name);
             main.Failed -= OnFailed;
             main.UpdateCompleted -= OnUpdateCompleted;
             main.EndingCompleted -= OnEndingCompleted;
@@ -879,6 +830,7 @@ public static class YamlE2ERunner
                 foreach (var key in heldKeys.ToArray())
                     runner.SimulateKeyRelease(key);
             }
+            budgetBinding.Dispose();
             runner?.Dispose();
             if (GodotObject.IsInstanceValid(main)) main.Free();
             window.MinSize = origMinSize;
@@ -1007,7 +959,7 @@ public static class YamlE2ERunner
         if (!string.IsNullOrWhiteSpace(audioManifest))
         {
             bool supportsAudioManifest = merged.Any(a =>
-                a is "--world-manifest" or "--story-profile" or "--dynamic-profile");
+                a is "--world-manifest" or "--story-profile" or "--dynamic-profile" or "--battle-presentation-setup");
             bool alreadyHasAudioManifest = merged.Any(a =>
                 string.Equals(a, "--audio-manifest", StringComparison.Ordinal));
             if (supportsAudioManifest && !alreadyHasAudioManifest
