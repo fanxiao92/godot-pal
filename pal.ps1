@@ -79,8 +79,9 @@ Commands:
         locate           Resolve & verify pinned Godot executable version
         import           Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests
 
-  assets prepare         Prepare T3 shared real-asset cache (default) or wrap scripts/Prepare-*.ps1 (--kind)
+  assets prepare         Prepare T3 shared real-asset cache (default) or wrap scripts/Prepare-*.ps1 (--kind); --scope full auto-runs assets audit
          pack            Pack prepared T3Real shared cache into external pal-assets.pck / pal-audio.pck
+         audit           Layer A local real-asset closure audit (formatVersion 2; --scope full|default, supports --json)
          status          Show shared T3 asset & golden cache status
          inspect         Redacted MKF archive & T3 cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
 
@@ -109,7 +110,7 @@ Common Options:
   --destination <dir>    godot install / install-templates: target directory
   --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
   --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status/pack, test e2e: default (prepare:v3) or full (prepare:v3-full; default for assets pack)
+  --scope <name>         assets prepare/status/pack/audit, test e2e: default (prepare:v4) or full (prepare:v4-full; default for pack/audit)
   --only <name>          assets pack: assets|audio|all (default all)
   --input <path>         assets prepare: input package directory
   --output <path>        assets prepare: output Assets directory
@@ -1196,6 +1197,10 @@ try {
                         }
                         $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
                         Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
+                        if ($info.Scope -eq 'full') {
+                            Write-Host '==> Running Layer A full closure audit after assets prepare --scope full'
+                            Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -Scope 'full' -ArtifactsDir $artifactsDir
+                        }
                         break
                     }
                     $scriptMap = @{
@@ -1262,6 +1267,10 @@ try {
                 'inspect' {
                     Invoke-AssetsInspect -RepositoryRoot $script:RepoRoot -AsJson:$parsed.Flags.ContainsKey('json')
                 }
+                'audit' {
+                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
+                    Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -Scope $scopeOpt -ArtifactsDir $artifactsDir -AsJson:$parsed.Flags.ContainsKey('json')
+                }
                 'pack' {
                     $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
                     $onlyOpt = if ($parsed.Flags.ContainsKey('only')) { ([string]$parsed.Flags['only']).Trim().ToLowerInvariant() } else { 'all' }
@@ -1309,7 +1318,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect, pack."
+                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect, pack, audit."
                 }
             }
         }
@@ -1371,7 +1380,7 @@ if ($cmd -eq 'ci') {
     }
 }
 
-if ($parsed.Flags.ContainsKey('json') -and -not ($cmd -eq 'assets' -and $sub -eq 'inspect')) {
+if ($parsed.Flags.ContainsKey('json') -and -not ($cmd -eq 'assets' -and $sub -in @('inspect', 'audit'))) {
     Write-Output "PAL_SUMMARY_JSON=$summaryPath"
 }
 

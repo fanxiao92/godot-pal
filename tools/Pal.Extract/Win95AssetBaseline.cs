@@ -2,6 +2,23 @@ using System.Text.Json.Nodes;
 
 namespace Pal.Extract;
 
+/// <summary>Classification of a registered file in a 98 WIN95 raw data directory.</summary>
+public enum RawArchiveKind
+{
+    FixedStructureMkf,
+    IndexPoolMkf,
+    CompanionFile,
+    DosExempt
+}
+
+/// <summary>Explicit registration for a 98 WIN95 MKF archive, core companion file, or DOS-exempt file.</summary>
+public sealed record RawArchiveRegistration(
+    string FileName,
+    RawArchiveKind Kind,
+    bool Required,
+    string Role,
+    string? ExemptReason = null);
+
 /// <summary>Audit policy for a chunk inside a fixed-structure 98 WIN95 archive.</summary>
 public enum FixedChunkAuditPolicy
 {
@@ -218,6 +235,52 @@ public static class Win95AssetBaseline
     public static IReadOnlyList<FixedArchiveDeclaration> FixedArchives { get; } =
         [DataArchive, SssArchive, PatArchive, RngArchive];
 
+    // -------------------------------------------------------------------------
+    // Raw directory archive registry: 15 WIN95 MKFs + core companions + DOS exemptions
+    // -------------------------------------------------------------------------
+
+    /// <summary>
+    /// Complete registration of all 15 98 WIN95 MKF archives (4 fixed-structure + 11 index-pool),
+    /// core companion files (m_chs.slf, optional m_eng.slf), and DOS-exempt files.
+    /// </summary>
+    public static IReadOnlyList<RawArchiveRegistration> RegisteredRawArchives { get; } =
+    [
+        // 4 Fixed-structure MKF archives
+        new("sss.mkf", RawArchiveKind.FixedStructureMkf, true, "Event objects, scenes, object union, and script entries (5 chunks)"),
+        new("data.mkf", RawArchiveKind.FixedStructureMkf, true, "Game data tables and UI/battle/dialog sprites (15 chunks)"),
+        new("pat.mkf", RawArchiveKind.FixedStructureMkf, true, "256-color day/night palettes (9 chunks)"),
+        new("rng.mkf", RawArchiveKind.FixedStructureMkf, true, "Cutscene differential movies (12 chunks)"),
+
+        // 11 Large index-pool MKF archives
+        new("map.mkf", RawArchiveKind.IndexPoolMkf, true, "Scene map tile layouts"),
+        new("gop.mkf", RawArchiveKind.IndexPoolMkf, true, "Scene map tilesets"),
+        new("mgo.mkf", RawArchiveKind.IndexPoolMkf, true, "World, NPC, party, and cutscene sprites"),
+        new("abc.mkf", RawArchiveKind.IndexPoolMkf, true, "Battle enemy sprites"),
+        new("f.mkf", RawArchiveKind.IndexPoolMkf, true, "Player and summon battle fighter sprites"),
+        new("fire.mkf", RawArchiveKind.IndexPoolMkf, true, "Spell visual effect sprites"),
+        new("ball.mkf", RawArchiveKind.IndexPoolMkf, true, "Item icon bitmaps"),
+        new("fbp.mkf", RawArchiveKind.IndexPoolMkf, true, "Full-screen bitmaps (UI backgrounds, battlefields, title, cutscenes, ending)"),
+        new("rgm.mkf", RawArchiveKind.IndexPoolMkf, true, "Dialogue character portraits"),
+        new("mus.mkf", RawArchiveKind.IndexPoolMkf, true, "RIX/OPL2 background music tracks"),
+        new("sounds.mkf", RawArchiveKind.IndexPoolMkf, true, "WIN95 WAV sound effects"),
+
+        // Core WIN95 companion files
+        new("m_chs.slf", RawArchiveKind.CompanionFile, true, "98 WIN95 Simplified Chinese messages and vocabulary"),
+        new("m_eng.slf", RawArchiveKind.CompanionFile, false, "Optional English messages and vocabulary"),
+
+        // DOS-exempt legacy files
+        new("voc.mkf", RawArchiveKind.DosExempt, false, "DosVocSfxArchive", "DOS VOC SFX archive; 98 WIN95 uses sounds.mkf."),
+        new("midi.mkf", RawArchiveKind.DosExempt, false, "OptionalMidiArchive", "Optional MIDI music archive; 98 WIN95 runtime uses mus.mkf (RIX/OPL2)."),
+        new("m.msg", RawArchiveKind.DosExempt, false, "DosMessageFile", "DOS message text file; 98 WIN95 uses m_chs.slf / m_eng.slf."),
+        new("word.dat", RawArchiveKind.DosExempt, false, "DosWordFile", "DOS vocabulary file; 98 WIN95 uses m_chs.slf / m_eng.slf."),
+        new("desc.dat", RawArchiveKind.DosExempt, false, "DosDescFile", "DOS item/magic description file; 98 WIN95 uses script-driven descriptions."),
+        new("wor16.fon", RawArchiveKind.DosExempt, false, "DosBitmapFont", "DOS 16x16 bitmap font; 98 WIN95 runtime uses extracted glyph atlas."),
+        new("wor16.asc", RawArchiveKind.DosExempt, false, "DosAsciiFont", "DOS 8x16 ASCII font; 98 WIN95 runtime uses extracted glyph atlas."),
+    ];
+
+    public static RawArchiveRegistration? TryGetRawArchive(string fileName) =>
+        RegisteredRawArchives.FirstOrDefault(a => string.Equals(a.FileName, fileName, StringComparison.OrdinalIgnoreCase));
+
     public static FixedArchiveDeclaration GetFixedArchive(string archiveName) =>
         FixedArchives.FirstOrDefault(a => string.Equals(a.ArchiveName, archiveName, StringComparison.OrdinalIgnoreCase))
         ?? throw new KeyNotFoundException($"Unknown fixed-structure archive: {archiveName}");
@@ -249,6 +312,21 @@ public static class Win95AssetBaseline
             });
         }
 
+        var registeredArray = new JsonArray();
+        foreach (RawArchiveRegistration reg in RegisteredRawArchives)
+        {
+            var obj = new JsonObject
+            {
+                ["fileName"] = reg.FileName,
+                ["kind"] = reg.Kind.ToString(),
+                ["required"] = reg.Required,
+                ["role"] = reg.Role,
+            };
+            if (reg.ExemptReason is not null)
+                obj["exemptReason"] = reg.ExemptReason;
+            registeredArray.Add(obj);
+        }
+
         return new JsonObject
         {
             ["formatVersion"] = FormatVersion,
@@ -266,6 +344,7 @@ public static class Win95AssetBaseline
                 ["sfxIds"] = IntArray(HardcodedSfxIds),
             },
             ["fixedArchives"] = fixedArchivesArray,
+            ["registeredRawArchives"] = registeredArray,
         };
     }
 

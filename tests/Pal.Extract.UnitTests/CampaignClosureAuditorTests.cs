@@ -28,6 +28,8 @@ public sealed class CampaignClosureAuditorTests
             isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5));
 
         Assert.True(report.Passed, CampaignClosureAuditor.FormatSummary(report));
+        Assert.Equal(2, report.FormatVersion);
+        Assert.Equal("full", report.Scope);
         Assert.Equal(300, report.SceneCount);
         Assert.Equal(0, report.TotalMissing);
         Assert.Equal(report.TotalRequired, report.TotalFound);
@@ -52,6 +54,8 @@ public sealed class CampaignClosureAuditorTests
 
         string jsonText = CampaignClosureAuditor.ToJson(report).ToJsonString();
         string summaryText = CampaignClosureAuditor.FormatSummary(report);
+        Assert.Contains("\"formatVersion\":2", jsonText);
+        Assert.Contains("\"scope\":\"full\"", jsonText);
         Assert.Contains("\"sceneCount\":300", jsonText);
         Assert.Contains("\"totalMissing\":0", jsonText);
         Assert.Contains("PASS", summaryText);
@@ -144,6 +148,103 @@ public sealed class CampaignClosureAuditorTests
         Assert.Contains(59, byCat["cutsceneFbp"].MissingIds);
         Assert.Contains(73, byCat["cutsceneMgo"].MissingIds);
         Assert.Contains(635, byCat["cutsceneMgo"].MissingIds);
+    }
+
+    [Fact]
+    public void AuditFromChunks_default_scope_audits_hardcoded_baseline_without_requiring_full_campaign_domains()
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        // Deliberately omit full-campaign-only domains (maps, enemy sprites, item icons, stores, dialogue messages)
+        var defaultScopeAvailability = fixture.CompleteAvailability with
+        {
+            HasMap = _ => false,
+            HasSprite = _ => false,
+            HasPortrait = _ => false,
+            HasDialogueMessage = _ => false,
+            HasBattleEnemySprite = _ => false,
+            HasItemIcon = _ => false,
+            HasStore = _ => false,
+            HasPalette = id => Win95AssetBaseline.HardcodedPaletteIds.Contains(id),
+            HasAudioBgm = id => Win95AssetBaseline.HardcodedBgmIds.Contains(id),
+            HasAudioSfx = id => Win95AssetBaseline.HardcodedSfxIds.Contains(id),
+            HasCutsceneRng = id => Win95AssetBaseline.HardcodedRngIds.Contains(id),
+            HasCutsceneFbp = id => Win95AssetBaseline.HardcodedFbpIds.Contains(id),
+            HasCutsceneMgo = id => Win95AssetBaseline.HardcodedMgoIds.Contains(id),
+        };
+
+        CampaignClosureReport report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects,
+            fixture.Scenes,
+            fixture.Objects,
+            fixture.Scripts,
+            fixture.Stores,
+            fixture.Enemies,
+            fixture.EnemyTeams,
+            fixture.Roles,
+            fixture.Magics,
+            fixture.BattleFields,
+            hasDataEffectSprite: true,
+            defaultScopeAvailability,
+            isArchiveChunkPresentAndEmpty: (_, _) => false,
+            isArchiveChunkNonEmpty: (_, _) => true,
+            scope: AuditScope.Default);
+
+        Assert.True(report.Passed, CampaignClosureAuditor.FormatSummary(report));
+        Assert.Equal(2, report.FormatVersion);
+        Assert.Equal("default", report.Scope);
+        var byCat = report.Categories.ToDictionary(c => c.Category, StringComparer.Ordinal);
+        Assert.False(byCat.ContainsKey("maps"));
+        Assert.False(byCat.ContainsKey("battleEnemySprites"));
+        Assert.False(byCat.ContainsKey("itemIcons"));
+        Assert.False(byCat.ContainsKey("stores"));
+        Assert.Equal(Win95AssetBaseline.HardcodedBgmIds.Count, byCat["audioBgm"].RequiredCount);
+        Assert.Equal(Win95AssetBaseline.HardcodedSfxIds.Count, byCat["audioSfx"].RequiredCount);
+        Assert.Equal(Win95AssetBaseline.HardcodedRngIds.Count, byCat["cutsceneRng"].RequiredCount);
+        Assert.Equal(Win95AssetBaseline.HardcodedFbpIds.Count, byCat["cutsceneFbp"].RequiredCount);
+        Assert.Equal(Win95AssetBaseline.HardcodedMgoIds.Count, byCat["cutsceneMgo"].RequiredCount);
+    }
+
+    [Fact]
+    public void EvaluateFixedArchive_passes_for_exact_win95_declarations_and_fails_closed_on_undeclared_non_empty_or_missing_audited_chunk()
+    {
+        FixedArchiveDeclaration dataDecl = Win95AssetBaseline.GetFixedArchive("data.mkf");
+        uint[] validLengths = Enumerable.Range(0, 15).Select(i => i is 7 or 8 ? 0u : 16u).ToArray();
+        FixedArchiveAuditReport ok = CampaignClosureAuditor.EvaluateFixedArchive(dataDecl, validLengths);
+        Assert.True(ok.Passed);
+        Assert.Empty(ok.UndeclaredNonEmptyChunks);
+        Assert.Equal(15, ok.Chunks.Count);
+        Assert.Equal("Exempt", ok.Chunks[7].Status);
+        Assert.Equal("Exempt", ok.Chunks[8].Status);
+        Assert.Equal("Ok", ok.Chunks[9].Status);
+
+        // Undeclared non-empty chunk at index 15 -> fail-closed
+        uint[] extraNonEmpty = [.. validLengths, 4u];
+        FixedArchiveAuditReport extraFail = CampaignClosureAuditor.EvaluateFixedArchive(dataDecl, extraNonEmpty);
+        Assert.False(extraFail.Passed);
+        Assert.Equal([15], extraFail.UndeclaredNonEmptyChunks);
+
+        // Undeclared empty chunk at index 15 -> does not trigger undeclared non-empty failure
+        uint[] extraEmpty = [.. validLengths, 0u];
+        FixedArchiveAuditReport extraEmptyOk = CampaignClosureAuditor.EvaluateFixedArchive(dataDecl, extraEmpty);
+        Assert.True(extraEmptyOk.Passed);
+        Assert.Empty(extraEmptyOk.UndeclaredNonEmptyChunks);
+
+        // Missing audited chunk (truncated archive with only 14 chunks) -> fail-closed
+        uint[] truncated = validLengths[..14];
+        FixedArchiveAuditReport truncatedFail = CampaignClosureAuditor.EvaluateFixedArchive(dataDecl, truncated);
+        Assert.False(truncatedFail.Passed);
+        Assert.Equal("Missing", truncatedFail.Chunks[14].Status);
+    }
+
+    [Fact]
+    public void TryParseScope_accepts_full_and_default_and_rejects_unknown()
+    {
+        Assert.True(CampaignClosureAuditor.TryParseScope("full", out AuditScope fullScope));
+        Assert.Equal(AuditScope.Full, fullScope);
+        Assert.True(CampaignClosureAuditor.TryParseScope("default", out AuditScope defaultScope));
+        Assert.Equal(AuditScope.Default, defaultScope);
+        Assert.False(CampaignClosureAuditor.TryParseScope("bogus", out _));
+        Assert.False(CampaignClosureAuditor.TryParseScope("", out _));
     }
 
     private sealed record SyntheticFixture(
