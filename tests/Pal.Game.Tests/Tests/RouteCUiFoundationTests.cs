@@ -1,13 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Core.State;
+using Pal.Game.Battle;
 using Pal.Game.Cutscene;
 using Pal.Game.Dialogue;
 using Pal.Game.Rendering;
@@ -408,6 +411,85 @@ public class RouteCUiFoundationTests
             sharedLut.Dispose();
             externalPalette.Dispose();
         }
+    }
+
+    [TestCase]
+    public void Batch_u2_battle_hud_renders_0_8_submenu_44_46_banner_47_levelup_poison_dead_tint_and_rg8_numbers()
+    {
+        var externalPalette = new PalLutPaletteController();
+        var sharedLut = new PalUiLutContext(externalPalette);
+        var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont();
+        var hud = new PalBattleHudLayer(sharedLut);
+        try
+        {
+            AssertThat(ReferenceEquals(hud.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
+            var numbers = new Dictionary<(StoryNumberColor, int), ImageTexture>();
+            foreach (var color in new[] { StoryNumberColor.Yellow, StoryNumberColor.Blue, StoryNumberColor.Cyan })
+                for (int d = 0; d < 10; d++)
+                    numbers[(color, d)] = PalIndexedTextureFactory.CreateRg8FromIndices(6, 8, Enumerable.Repeat((byte)0x30, 48).ToArray(), Enumerable.Repeat((byte)255, 48).ToArray());
+
+            BattleHudPlayerInput[] players =
+            [
+                new BattleHudPlayerInput(0, 0, "A", 50, 100, 20, 40, true, false, false, true, 0, []),
+                new BattleHudPlayerInput(1, 1, "B", 0, 100, 0, 40, false, false, false, false, 0, []),
+            ];
+
+            var arrows = new[] { new BattleTargetArrowDraw(PalUiSpriteSheet.BattleTargetArrowStart, new Vector2(100, 80)) };
+            var floats = new[] { new StoryNumberDigit(1, 5, StoryNumberColor.Yellow, new Vector2(120, 90), 0) };
+
+            // 1. MagicMenu -> 0..8 submenu box + poisoned/dead monochrome portraits + overhead 66..69 target arrow + RG8 number
+            var submenuLayout = BattleHudLayout.Compute(new BattleHudInput(
+                BattleHudMode.MagicMenu, players, 0, BattleHudCommand.Magic, false, "A", null, null));
+            hud.Present(submenuLayout, uiSheet, numbers, floats, arrows, font, blinkTickMs: 250);
+            AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(hud.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle0Start);
+            AssertThat(hud.PoisonFaceCount).IsEqual(1);
+            AssertThat(hud.DeadFaceCount).IsEqual(1);
+            AssertThat(hud.ActiveTargetArrows.Count).IsEqual(1);
+            AssertThat(hud.ActiveTargetArrows[0].FrameIndex).IsEqual(PalUiSpriteSheet.BattleTargetArrowStart);
+            AssertThat(hud.RenderedNumberDigitCount).IsEqual(1);
+
+            // 2. Feedback -> 44..46 single-line box
+            var feedbackLayout = BattleHudLayout.Compute(new BattleHudInput(
+                BattleHudMode.Feedback, players, null, BattleHudCommand.Attack, false, null, "B", null));
+            hud.Present(feedbackLayout, uiSheet, numbers, [], [], font, blinkTickMs: 250);
+            AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(hud.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+
+            // 3. Settlement with level-up -> 44..46 single-line box + 47 level-up arrow
+            var settlementLayout = BattleHudLayout.Compute(new BattleHudInput(
+                BattleHudMode.Settlement, players, null, BattleHudCommand.Attack, false, null, null, "A 升级"));
+            hud.Present(settlementLayout, uiSheet, numbers, [], [], font, blinkTickMs: 250);
+            AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(hud.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(hud.LevelUpArrowCount).IsEqual(1);
+        }
+        finally
+        {
+            hud.Free();
+            sharedLut.Dispose();
+            externalPalette.Dispose();
+        }
+    }
+
+    [TestCase]
+    public void Batch_u2_battle_hud_fails_closed_when_required_ui_slices_are_missing()
+    {
+        var incompleteSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(50)); // missing 50..53 faces & 66..69 target arrows
+        bool threw = false;
+        try
+        {
+            PalBattleHudLayer.ValidateRequiredBattleUiSlices(incompleteSheet);
+        }
+        catch (InvalidDataException)
+        {
+            threw = true;
+        }
+        AssertThat(threw).IsTrue();
+
+        var fullSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        PalBattleHudLayer.ValidateRequiredBattleUiSlices(fullSheet);
     }
 
     private static bool HasDescendantOfType<T>(Node root) where T : Node

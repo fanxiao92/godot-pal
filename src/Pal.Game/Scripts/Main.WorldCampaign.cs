@@ -1047,7 +1047,15 @@ public partial class Main
         try
         {
             if (worldCompositor is not null) view.AttachCompositor(worldCompositor);
-            view.Initialize(palette, dynamicFont, worldCampaign!.Words, maxHps, visual, pending.EnemyTeamId, playerNames);
+            view.Initialize(
+                palette,
+                dynamicFont,
+                worldCampaign!.Words,
+                maxHps,
+                visual,
+                pending.EnemyTeamId,
+                playerNames,
+                requireNativeUiSprites: !string.IsNullOrEmpty(worldCampaign.UiSpritesDirectory));
         }
         catch { view.ReleaseTextures(); view.Free(); throw; }
         audio.EnterBattle();

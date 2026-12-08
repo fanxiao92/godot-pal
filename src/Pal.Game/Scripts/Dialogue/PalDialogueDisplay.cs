@@ -434,12 +434,15 @@ public partial class PalDialogueDisplay : Control
         or Key.Pageup or Key.Kp9 or Key.Pagedown or Key.Kp3 or Key.Home or Key.Kp7 or Key.End or Key.Kp1
         or Key.R or Key.A or Key.D or Key.E or Key.W or Key.Q or Key.F or Key.S;
 
-    public override void _ExitTree()
+    protected override void Dispose(bool disposing)
     {
-        base._ExitTree();
-        rg8ImageCache.Clear();
-        textBuffer.Dispose();
-        if (ownsLutContext)
-            lutContext.Dispose();
+        if (disposing)
+        {
+            rg8ImageCache.Clear();
+            textBuffer.Dispose();
+            if (ownsLutContext)
+                lutContext.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

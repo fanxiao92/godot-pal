@@ -171,11 +171,14 @@ public sealed partial class PalConfirmDialogView : Node2D
 
     internal static Color ToColor(UiRgba rgba) => new(rgba.R, rgba.G, rgba.B, rgba.A);
 
-    public override void _ExitTree()
+    protected override void Dispose(bool disposing)
     {
-        base._ExitTree();
-        textBuffer.Dispose();
-        if (ownsLutContext)
-            lutContext.Dispose();
+        if (disposing)
+        {
+            textBuffer.Dispose();
+            if (ownsLutContext)
+                lutContext.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

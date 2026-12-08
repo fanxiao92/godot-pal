@@ -266,11 +266,14 @@ public partial class PalTitleMenuOverlay : Node2D
         }
     }
 
-    public override void _ExitTree()
+    protected override void Dispose(bool disposing)
     {
-        base._ExitTree();
-        textBuffer.Dispose();
-        if (ownsLutContext)
-            lutContext.Dispose();
+        if (disposing)
+        {
+            textBuffer.Dispose();
+            if (ownsLutContext)
+                lutContext.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }

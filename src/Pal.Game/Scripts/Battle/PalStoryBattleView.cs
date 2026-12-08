@@ -51,12 +51,13 @@ public partial class PalStoryBattleView : Node2D
     private readonly List<ImageTexture> owned = new();
     // Instance-local observation runs only after this view owns the native texture.
     public Action<int?, ImageTexture>? TextureOwned { get; init; }
-    public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + numbers.Count + hudUiTextures.Count;
+    public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + indexedNumberTextures.Count;
     public int LegacyRgbaTextureCount => (background is not null ? 1 : 0) + frames.Count + effects.Count;
     public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
         + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
         + indexedPreMagicEffects.Count + indexedFireEffects.Count + indexedSummonFrames.Count
-        + indexedConfusedHitEffects.Count;
+        + indexedConfusedHitEffects.Count + indexedNumberTextures.Count
+        + (uiSpriteSheet?.CachedSliceCount ?? 0);
     private readonly Dictionary<(bool Player, int Slot, int Frame, int Shift), ImageTexture> frames = new();
     private ImageTexture? background;
 
@@ -94,10 +95,14 @@ public partial class PalStoryBattleView : Node2D
     private int[] idleFrames = [];
     private int[] idleCounters = [];
     private readonly Dictionary<(int Member, int Frame), ImageTexture> effects = new();
-    private readonly Dictionary<(StoryNumberColor Color, int Digit), ImageTexture> numbers = new();
-    private readonly Dictionary<int, ImageTexture> hudUiTextures = new();
-    public bool HasNativeUiSprites => hudUiTextures.ContainsKey(PalBattleHudRenderer.SpritePlayerInfoBox)
-        && hudUiTextures.ContainsKey(PalBattleHudRenderer.SpriteBattleIconAttack);
+    private readonly Dictionary<(StoryNumberColor Color, int Digit), ImageTexture> indexedNumberTextures = new();
+    private PalUiSpriteSheet? uiSpriteSheet;
+    private PalBattleHudLayer? hudLayer;
+    private int targetArrowTick;
+    public bool HasNativeUiSprites => uiSpriteSheet is not null
+        && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpritePlayerInfoBox)
+        && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpriteBattleIconAttack);
+    public PalBattleHudLayer? HudLayer => hudLayer;
 
     public PalOffscreenCompositor? Compositor => compositor;
     public event Action<int>? SfxRequested;
@@ -180,7 +185,8 @@ public partial class PalStoryBattleView : Node2D
         int[] playerMaxHps,
         CheckedBattleVisualProfile visual,
         int enemyTeamId,
-        IReadOnlyList<string>? playerNames = null)
+        IReadOnlyList<string>? playerNames = null,
+        bool requireNativeUiSprites = false)
     {
         ArgumentNullException.ThrowIfNull(palette);
         ArgumentNullException.ThrowIfNull(words);
@@ -203,37 +209,25 @@ public partial class PalStoryBattleView : Node2D
             BuildLegacyRgbaTextures();
         }
 
+        // All battle floating numbers and UI slices are indexed RG8 rendered via shared 256x1 LUT.
         foreach (var (color, group) in new[] { (StoryNumberColor.Yellow, visual.YellowNumberFrames),
             (StoryNumberColor.Blue, visual.BlueNumberFrames), (StoryNumberColor.Cyan, visual.CyanNumberFrames) })
             for (int digit = 0; digit < group.Count; digit++)
             {
                 var frame = group[digit];
-                numbers.Add((color, digit), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
+                indexedNumberTextures[(color, digit)] = PalIndexedTextureFactory.CreateRg8FromIndices(
+                    frame.Width, frame.Height, frame.Indices, frame.Alpha);
             }
 
-        if (visual.NumberSprite is { Frames: { } uiFrames })
+        if (visual.NumberSprite is not null)
         {
-            ReadOnlySpan<int> wantedUiIndices =
-            [
-                PalBattleHudRenderer.SpritePlayerInfoBox,
-                PalBattleHudRenderer.SpriteSlash,
-                PalBattleHudRenderer.SpriteBattleIconAttack,
-                PalBattleHudRenderer.SpriteBattleIconMagic,
-                PalBattleHudRenderer.SpriteBattleIconCoopMagic,
-                PalBattleHudRenderer.SpriteBattleIconMiscMenu,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 0,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 1,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 2,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 3,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 4,
-                PalBattleHudRenderer.SpritePlayerFaceFirst + 5,
-            ];
-            foreach (var frame in uiFrames)
-            {
-                if (frame is null || hudUiTextures.ContainsKey(frame.Index)) continue;
-                if (wantedUiIndices.Contains(frame.Index))
-                    hudUiTextures.Add(frame.Index, Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
-            }
+            uiSpriteSheet = new PalUiSpriteSheet(visual.NumberSprite);
+            if (requireNativeUiSprites)
+                PalBattleHudLayer.ValidateRequiredBattleUiSlices(uiSpriteSheet);
+        }
+        else if (requireNativeUiSprites)
+        {
+            throw new InvalidDataException("Battle HUD requires native gpSpriteUI (DATA.MKF chunk 9) slices; synthetic fallback is forbidden.");
         }
 
         InitializeRouteCResources();
@@ -330,6 +324,13 @@ public partial class PalStoryBattleView : Node2D
             AddChild(compositor);
         }
         compositor.Palette.SetPalette(battlePalette.ToArray());
+
+        if (hudLayer is null)
+        {
+            hudLayer = new PalBattleHudLayer();
+            AddChild(hudLayer);
+        }
+        hudLayer.BindExternalPalette(compositor.Palette);
     }
 
     private ImageTexture Texture(int width, int height, byte[] indices, byte[] alpha, int shift = 0, int? enemySlot = null)
@@ -819,6 +820,65 @@ public partial class PalStoryBattleView : Node2D
             compositor.BackupScreen();
 
         compositor.SetFadeStep(shown.FadeStep);
+
+        if (hudLayer is not null)
+        {
+            var arrows = BuildOverheadTargetArrows(shown);
+            hudLayer.Present(
+                HudLayout,
+                uiSpriteSheet,
+                indexedNumberTextures,
+                shown.NumberDigits,
+                arrows,
+                battleFont,
+                unchecked((uint)(targetArrowTick * 100)));
+            targetArrowTick++;
+        }
+    }
+
+    private List<BattleTargetArrowDraw> BuildOverheadTargetArrows(StoryBattleDrawSnapshot shown)
+    {
+        var arrows = new List<BattleTargetArrowDraw>(2);
+        int arrowFrame = PalUiSpriteSheet.BattleTargetArrowStart + (targetArrowTick & 3);
+        if (mode == StoryBattlePresentation.TargetMenu)
+        {
+            Vector2 targetPos;
+            int spriteHeight = 40;
+            if (shown.PartyEnemies.Count > 0)
+            {
+                int highlighted = Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1);
+                targetPos = shown.PartyEnemies[highlighted].Position;
+                if (indexedEnemyFrames.TryGetValue((highlighted, shown.PartyEnemies[highlighted].Frame), out var eTex))
+                    spriteHeight = eTex.GetHeight();
+            }
+            else
+            {
+                targetPos = shown.EnemyPosition;
+                if (indexedEnemyFrames.TryGetValue((0, shown.EnemyFrame), out var eTex))
+                    spriteHeight = eTex.GetHeight();
+            }
+            arrows.Add(new BattleTargetArrowDraw(arrowFrame, targetPos - new Vector2(0, spriteHeight + 4)));
+        }
+        else if (mode == StoryBattlePresentation.AllyTargetMenu)
+        {
+            Vector2 allyPos;
+            int spriteHeight = 40;
+            if (shown.PartyPlayers.Count > 0)
+            {
+                int allyIdx = Math.Clamp(highlightedAlly, 0, shown.PartyPlayers.Count - 1);
+                allyPos = shown.PartyPlayers[allyIdx].Position;
+                if (indexedPlayerFrames.TryGetValue((allyIdx, shown.PartyPlayers[allyIdx].Frame), out var pTex))
+                    spriteHeight = pTex.GetHeight();
+            }
+            else
+            {
+                allyPos = shown.PlayerPosition;
+                if (indexedPlayerFrames.TryGetValue((0, shown.PlayerFrame), out var pTex))
+                    spriteHeight = pTex.GetHeight();
+            }
+            arrows.Add(new BattleTargetArrowDraw(arrowFrame, allyPos - new Vector2(0, spriteHeight + 4)));
+        }
+        return arrows;
     }
 
     private bool HasPlayerSpriteFrames(int member) =>
@@ -981,31 +1041,8 @@ public partial class PalStoryBattleView : Node2D
             }
         }
 
-        // Demo selectors: palette caret under the selecting member and highlighted slot.
-        if (shown.PartyEnemies.Count > 0)
-        {
-            if (mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
-                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
-                && shown.SelectingPlayer is { } selecting)
-                DrawRect(new Rect2(shown.PartyPlayers[selecting].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
-            if (mode == StoryBattlePresentation.TargetMenu)
-            {
-                int highlighted = Math.Clamp(highlightedSlot, 0, shown.PartyEnemies.Count - 1);
-                DrawRect(new Rect2(shown.PartyEnemies[highlighted].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
-            }
-            if (mode == StoryBattlePresentation.AllyTargetMenu && shown.PartyPlayers.Count > 0)
-            {
-                int allyIdx = Math.Clamp(highlightedAlly, 0, shown.PartyPlayers.Count - 1);
-                DrawRect(new Rect2(shown.PartyPlayers[allyIdx].Position - new Vector2(6, 3), new Vector2(12, 2)), battlePalette[79]);
-            }
-        }
-
-        if (HudLayout is { } hud)
-            PalBattleHudRenderer.Draw(this, hud, battleFont, battleFontGlyphCache, hudUiTextures, numbers);
-
-        foreach (var digit in shown.NumberDigits)
-            if (numbers.TryGetValue((digit.Color, digit.Digit), out var numTex))
-                DrawTexture(numTex, digit.Position);
+        // All battlefield indicators (gpSpriteUI 66..69), battle HUD, and floating numbers
+        // are rendered via Route C RG8 + shared 256x1 LUT in PalBattleHudLayer.
     }
 
     private void Sprite(bool player, int frame, Vector2 bottomCenter, int shift = 0, int slot = 0)
@@ -1025,8 +1062,15 @@ public partial class PalStoryBattleView : Node2D
         owned.Clear();
         frames.Clear();
         effects.Clear();
-        numbers.Clear();
-        hudUiTextures.Clear();
+        indexedNumberTextures.Clear();
+        uiSpriteSheet = null;
+        if (hudLayer is not null && GodotObject.IsInstanceValid(hudLayer))
+        {
+            hudLayer.Clear();
+            hudLayer.GetParent()?.RemoveChild(hudLayer);
+            hudLayer.Free();
+        }
+        hudLayer = null;
         background = null;
         indexedBackground = null;
         backgroundRg8Buffer.Dispose();
