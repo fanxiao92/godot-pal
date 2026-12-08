@@ -7,7 +7,7 @@
 #>
 param(
     [Parameter(Mandatory)][string]$ConsumedJsonPath,
-    [ValidateSet('title', 'battle', 'menu', 'all', 'custom')][string]$Profile = 'all',
+    [ValidateSet('title', 'battle', 'menu', 'all', 'summary', 'custom')][string]$Profile = 'all',
     [string]$ContractJsonPath = ''
 )
 
@@ -58,7 +58,7 @@ if (-not [string]::IsNullOrWhiteSpace($ContractJsonPath)) {
             minHits  = if ($req.PSObject.Properties['minHits']) { [int]$req.minHits } else { 1 }
         })
     }
-} else {
+} elseif ($Profile -ne 'summary') {
     $profiles = if ($Profile -eq 'all') { @('title', 'battle', 'menu') } else { @($Profile) }
     foreach ($p in $profiles) {
         switch ($p) {

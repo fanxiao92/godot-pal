@@ -342,6 +342,7 @@ public sealed class PalCutscenePlayer : IDisposable
         }
 
         activeRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, needToFadeIn);
+        PalAssetConsumptionProbe.RecordCutsceneRng(spec.RngId);
         var initial = activeRngSession.Advance(0);
         if (initial.FramesRendered > 0)
             RngFramesPresented += initial.FramesRendered;

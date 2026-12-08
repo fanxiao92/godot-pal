@@ -959,15 +959,17 @@ function Invoke-E2ETarget {
     )
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $consumedAssetsPath = Join-Path $ArtifactsDir 'consumed-assets.json'
+    $gateScript = Join-Path $script:RepoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
+    $gateProfile = if ($ScenarioOpt -eq 'all') { 'all' } elseif ($ScenarioOpt -match 'title') { 'title' } elseif ($ScenarioOpt -match 'battle') { 'battle' } elseif ($ScenarioOpt -match 'menu') { 'menu' } else { 'summary' }
     if (Test-Path -LiteralPath $consumedAssetsPath -PathType Leaf) {
-        $gateScript = Join-Path $script:RepoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
         if (Test-Path -LiteralPath $gateScript -PathType Leaf) {
-            $gateProfile = if ($ScenarioOpt -eq 'all') { 'all' } elseif ($ScenarioOpt -match 'title') { 'title' } elseif ($ScenarioOpt -match 'battle') { 'battle' } elseif ($ScenarioOpt -match 'menu') { 'menu' } else { 'all' }
             & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profile $gateProfile
             if ($LASTEXITCODE -ne 0) {
                 throw "Layer C consumed-assets gate failed for profile '$gateProfile' (exit $LASTEXITCODE)."
             }
         }
+    } elseif ($e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
+        throw "Layer C consumed-assets gate failed: expected sanitized consumed-assets.json at $consumedAssetsPath after passing E2E scenarios."
     }
     $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
     $State.E2E = [ordered]@{

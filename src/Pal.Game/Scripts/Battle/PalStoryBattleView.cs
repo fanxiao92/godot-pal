@@ -903,9 +903,11 @@ public partial class PalStoryBattleView : Node2D
                 return null;
             case StoryBattleSpriteKind.Summon:
                 indexedSummonFrames.TryGetValue((entry.SlotOrIndex, entry.Frame), out var sTex);
+                if (sTex is not null) PalAssetConsumptionProbe.Record("summon", entry.SlotOrIndex);
                 return sTex;
             case StoryBattleSpriteKind.Magic:
                 indexedFireEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var mTex);
+                if (mTex is not null) PalAssetConsumptionProbe.Record("fireEffect", entry.SlotOrIndex);
                 return mTex;
             case StoryBattleSpriteKind.PreMagic:
                 indexedPreMagicEffects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var pmTex);
@@ -915,6 +917,7 @@ public partial class PalStoryBattleView : Node2D
                 return fxTex;
             case StoryBattleSpriteKind.ConfusedHitEffect:
                 indexedConfusedHitEffects.TryGetValue(entry.Frame, out var cfTex);
+                if (cfTex is not null) PalAssetConsumptionProbe.RecordBattleEffect(entry.Frame);
                 return cfTex;
             default:
                 return null;
@@ -1113,6 +1116,13 @@ public partial class PalStoryBattleView : Node2D
         }
         compositor = null;
         ownsCompositor = false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            backgroundRg8Buffer.Dispose();
+        base.Dispose(disposing);
     }
 }
 
