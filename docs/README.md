@@ -42,4 +42,6 @@
 - [`.agents/skills/change-verify/SKILL.md`](../.agents/skills/change-verify/SKILL.md) — T0/T1/T2 选层与 T3 委托入口。
 - [tools/Pal.SolveBattle/README.md](../tools/Pal.SolveBattle/README.md) — 离线战斗求解器 CLI、近失报告、显式换装计划与批量清单契约。
 - [ADR-0014](adr/0014-multi-worktree-godot-concurrency-and-external-pck.md) — 多 git worktree 并行运行本地 Godot、独立只读 `.pck` 挂载与分级护栏锁。
-- **实时能力账本**：静态 `docs/generated/capabilities-ledger.md` 保持缺席，由 `tools/Pal.Extract/CapabilityLedgerExporter.cs` 从代码真源实时导出；运行 `./pal.ps1 test check-ledger` 校验零漂移（`--update` 仅在显式需要落盘时使用）。
+- [ADR-0015](adr/0015-route-c-layered-ui-and-four-class-bitmap-font.md) — 路线 C 分层混合 UI 渲染、共享 256×1 LUT 与点阵字库严格 fail-closed。
+- [ADR-0016](adr/0016-three-layer-asset-closure-guardrails.md) — 三层防遗漏资产闭环护栏架构（层 A 实料审计 `./pal.ps1 assets audit`、层 B 零版权消费账本、层 C 运行时探针）。
+- **实时能力账本与资产消费账本**：静态 `docs/generated/capabilities-ledger.md` 与 `docs/generated/asset-consumption-ledger.md` 保持缺席，分别由 `tools/Pal.Extract/CapabilityLedgerExporter.cs` 与 `AssetConsumptionRegistry.cs` 从代码真源实时导出；运行 `./pal.ps1 test check-ledger` 一次性校验零漂移与双向对齐（`--update` 仅在显式需要落盘时使用）。

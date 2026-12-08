@@ -341,6 +341,34 @@ if (args.Length >= 5 && args[0] == "export-cutscenes")
     }
 }
 
+if ((args.Length == 3 || args.Length == 5) && args[0] == "export-asset-consumption-ledger"
+    && args[1] == "--output" && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal)
+    && (args.Length == 3 || (args[3] == "--repo-root" && !string.IsNullOrWhiteSpace(args[4]) && !args[4].StartsWith("--", StringComparison.Ordinal))))
+{
+    try
+    {
+        string repoRoot = args.Length == 5 ? Path.GetFullPath(args[4]) : Directory.GetCurrentDirectory();
+        var errors = AssetConsumptionRegistry.Validate(repoRoot);
+        if (errors.Count > 0)
+        {
+            foreach (string err in errors)
+                Console.Error.WriteLine($"Asset consumption registry error: {err}");
+            return 1;
+        }
+        string markdown = AssetConsumptionRegistry.RenderMarkdown();
+        string outPath = Path.GetFullPath(args[2]);
+        string? dir = Path.GetDirectoryName(outPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(outPath, markdown, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return 0;
+    }
+    catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine($"Asset consumption ledger export failed: {exception.Message}");
+        return 1;
+    }
+}
+
 if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledger"
     && args[1] == "--output" && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal)
     && (args.Length == 3 || (args[3] == "--repo-root" && !string.IsNullOrWhiteSpace(args[4]) && !args[4].StartsWith("--", StringComparison.Ordinal))))
@@ -454,7 +482,7 @@ if (args.Length == 1 && args[0] == "export-asset-baseline")
 
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
+    Console.Error.WriteLine(args[0] is "export-map" or "export-scene" or "extract-scene" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "author-battle-context" or "export-data" or "export-campaign-data" or "export-battle-images" or "project-battle-data" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-consumption-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
     Console.Error.WriteLine("Use --help for usage.");
     return 2;
@@ -483,6 +511,7 @@ Console.WriteLine("""
            pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--scope full|default] [--templates <templates-directory>] [--output <report.json>]
            pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
+           pal-extract export-asset-consumption-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.
       inspect Read-only MKF inspection; reports structure and compression hints as JSON.
 
