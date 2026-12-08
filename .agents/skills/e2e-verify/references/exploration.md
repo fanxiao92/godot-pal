@@ -36,6 +36,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
    - Never observed the required production boundary before a wait/run timeout -> **liveness/timeout anomaly**; preserve the exact wait identity, input/update counts, and raw logs, and stop rather than extending waits or retrying blindly.
 3. **Avoid brittle timing**:
    - Anchor steps on observable game state (`assert`, `advance_dialogue`, `walk_to`, `checkpoint`) instead of fixed frame delays.
+   - For time-advancing animations (red fade, RNG cutscenes, screen wave, palette/interlaced fades), `wait` for an observable converged or visible state probe (e.g. `storyRedFadeStep >= 32`, `cutscene.rngFramesPresented >= 16`) before `capture` instead of relying on `settleFrames`.
    - Remember that `PAL_WaitForKey` accepts direction keys to advance `WaitingForAdvance` dialogues once the 100ms window elapses; do not send stray directional taps during active dialogues unless intentionally advancing.
 4. **Verify after minimal edits**:
    - Record what changed (e.g., corrected target tile, added `world_confirm`, fixed shop buy sequence) before re-running into a fresh `--out` directory.
