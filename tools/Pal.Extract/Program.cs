@@ -357,7 +357,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
     }
 }
 
-if ((args.Length is 5 or 7 or 9) && args[0] == "audit-campaign-closure")
+if (args.Length is 5 or 7 or 9 or 11 && args[0] == "audit-campaign-closure")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     bool valid = true;
@@ -371,15 +371,19 @@ if ((args.Length is 5 or 7 or 9) && args[0] == "audit-campaign-closure")
             break;
         }
     }
+    AuditScope auditScope = AuditScope.Full;
+    bool scopeValid = !options.TryGetValue("--scope", out var scopeText)
+        || CampaignClosureAuditor.TryParseScope(scopeText, out auditScope);
     if (valid
-        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output" or "--templates")
+        && scopeValid
+        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output" or "--templates" or "--scope")
         && options.TryGetValue("--raw", out var rawDir)
         && options.TryGetValue("--prepared", out var preparedDir))
     {
         try
         {
             options.TryGetValue("--templates", out var templatesDir);
-            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir, templatesDir);
+            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir, templatesDir, auditScope);
             if (options.TryGetValue("--output", out var outputFile))
             {
                 CampaignClosureAuditor.WriteReportJson(report, outputFile);
@@ -476,7 +480,7 @@ Console.WriteLine("""
            pal-extract export-audio --input <directory> --output <new-or-empty-directory> [--bgm-ids all|none|<comma-list>] [--sfx-ids all|none|<comma-list>]
            pal-extract export-cutscenes --input <directory> --output <new-or-empty-directory> [--rng-ids default|all|none|<comma-list>] [--fbp-ids default|all|none|<comma-list>] [--mgo-ids default|all|none|<comma-list>]
            pal-extract export-asset-baseline
-           pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--templates <templates-directory>] [--output <report.json>]
+           pal-extract audit-campaign-closure --raw <raw-directory> --prepared <prepared-directory> [--scope full|default] [--templates <templates-directory>] [--output <report.json>]
            pal-extract audit-shell-package --export-dir <directory> --zip <archive.zip> --top-level <dir-name> [--manifest-out <pck-manifest.txt>]
            pal-extract export-capability-ledger --output <markdown-file> [--repo-root <directory>]
       --help  Show this help message.

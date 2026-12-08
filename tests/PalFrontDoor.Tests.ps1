@@ -1041,6 +1041,187 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
     }
     Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 
+    # Case 34-M14-8: M14-8 Layer A assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook
+    Assert-True ($helpRes.StdOut -match 'audit\s+Layer A local real-asset closure audit') 'help output must document assets audit'
+    Assert-True ($palText -match 'if \(\$info\.Scope -eq ''full''\)\s*\{[\s\S]*?Invoke-AssetsAudit') 'assets prepare --scope full must automatically invoke Invoke-AssetsAudit'
+
+    $badAuditScopeOut = Join-Path $workDir 'assets-audit-bad-scope'
+    $badAuditScopeRes = Invoke-Pal @('assets', 'audit', '--scope', 'bogus', '--out', $badAuditScopeOut)
+    Assert-Equal 1 $badAuditScopeRes.ExitCode 'assets audit --scope bogus must exit 1'
+    Assert-True ($badAuditScopeRes.StdErr -match 'Unsupported T3 assets scope') "invalid audit --scope must report unsupported scope; got: $($badAuditScopeRes.StdErr)"
+
+    $prevRawAudit = $env:PAL_RAW_DATA_DIR
+    $prevCacheAudit = $env:PAL_CACHE_DIR
+    try {
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        $noRawAuditOut = Join-Path $workDir 'assets-audit-no-raw'
+        $noRawAuditRes = Invoke-Pal @('assets', 'audit', '--out', $noRawAuditOut)
+        Assert-Equal 1 $noRawAuditRes.ExitCode 'assets audit without PAL_RAW_DATA_DIR must exit 1'
+        Assert-True ($noRawAuditRes.StdErr -match 'PAL_RAW_DATA_DIR') "unset PAL_RAW_DATA_DIR audit error must mention PAL_RAW_DATA_DIR; got: $($noRawAuditRes.StdErr)"
+
+        # Build synthetic 15-MKF raw directory + prepared cache for both default and full scopes
+        function Write-SynthMkf {
+            param([string]$Dir, [string]$Name, [object[]]$Chunks)
+            $ms = [IO.MemoryStream]::new()
+            $headerBytes = [uint32](($Chunks.Count + 1) * 4)
+            $offset = $headerBytes
+            $buf = [byte[]]::new(4)
+            [Buffers.Binary.BinaryPrimitives]::WriteUInt32LittleEndian($buf, $offset)
+            $ms.Write($buf, 0, 4)
+            foreach ($c in $Chunks) {
+                $bytes = [byte[]]$c
+                $offset = [uint32]($offset + $bytes.Length)
+                [Buffers.Binary.BinaryPrimitives]::WriteUInt32LittleEndian($buf, $offset)
+                $ms.Write($buf, 0, 4)
+            }
+            foreach ($c in $Chunks) {
+                $bytes = [byte[]]$c
+                if ($bytes.Length -gt 0) { $ms.Write($bytes, 0, $bytes.Length) }
+            }
+            [IO.File]::WriteAllBytes((Join-Path $Dir $Name), $ms.ToArray())
+            $ms.Dispose()
+        }
+
+        $auditRaw = Join-Path $workDir 'secret-audit-raw-dir'
+        $auditCacheRoot = Join-Path $workDir 'secret-audit-cache-root'
+        [void][IO.Directory]::CreateDirectory($auditRaw)
+        [void][IO.Directory]::CreateDirectory($auditCacheRoot)
+
+        function Write-U16 {
+            param([byte[]]$Buffer, [int]$Offset, [uint16]$Value)
+            $Buffer[$Offset] = [byte]($Value -band 0xFF)
+            $Buffer[$Offset + 1] = [byte](($Value -shr 8) -band 0xFF)
+        }
+
+        $evObj = [byte[]]::new(32)
+        Write-U16 $evObj 16 10
+        $scenes = [byte[]]::new(24)
+        Write-U16 $scenes 0 1
+        Write-U16 $scenes 8 2
+        Write-U16 $scenes 14 1
+        Write-U16 $scenes 22 1
+        $objs = [byte[]]::new(15 * 14)
+        $scripts = [byte[]]::new(16)
+        Write-U16 $scripts 0 0x0099
+        Write-U16 $scripts 2 1
+        Write-U16 $scripts 4 50
+        Write-U16 $scripts 8 0x0034
+        Write-SynthMkf -Dir $auditRaw -Name 'SSS.MKF' -Chunks @($evObj, $scenes, $objs, [byte[]]@(1, 2), $scripts)
+
+        $roles = [byte[]]::new(900)
+        for ($r = 0; $r -lt 6; $r++) {
+            Write-U16 $roles ((1 * 6 + $r) * 2) ([uint16]$r)
+            Write-U16 $roles ((2 * 6 + $r) * 2) ([uint16]($r + 1))
+        }
+        $empty = [byte[]]@()
+        $one = [byte[]]@(1)
+        Write-SynthMkf -Dir $auditRaw -Name 'DATA.MKF' -Chunks @(
+            [byte[]]::new(18), [byte[]]::new(70), [byte[]]::new(10), $roles,
+            [byte[]]::new(32), [byte[]]::new(12), [byte[]]::new(20),
+            $empty, $empty, [byte[]]@(1, 2), [byte[]]@(1, 2, 3, 4),
+            [byte[]]::new(40), [byte[]]@(1, 2), [byte[]]::new(100), [byte[]]::new(200)
+        )
+        Write-SynthMkf -Dir $auditRaw -Name 'PAT.MKF' -Chunks @($one, $empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'RNG.MKF' -Chunks @($empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty, $empty)
+        $mapChunks = @(for ($i = 0; $i -le 50; $i++) { if ($i -in @(1, 2, 50)) { $one } else { $empty } })
+        Write-SynthMkf -Dir $auditRaw -Name 'MAP.MKF' -Chunks $mapChunks
+        Write-SynthMkf -Dir $auditRaw -Name 'GOP.MKF' -Chunks $mapChunks
+        $mgoChunks = @(for ($i = 0; $i -le 11; $i++) { if ($i -in @(1, 2, 3, 4, 5, 6, 10)) { $one } else { $empty } })
+        Write-SynthMkf -Dir $auditRaw -Name 'MGO.MKF' -Chunks $mgoChunks
+        Write-SynthMkf -Dir $auditRaw -Name 'ABC.MKF' -Chunks @($empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'F.MKF' -Chunks @($one, $one, $one, $one, $one, $one)
+        Write-SynthMkf -Dir $auditRaw -Name 'FIRE.MKF' -Chunks @($empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'BALL.MKF' -Chunks @($empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'FBP.MKF' -Chunks @($one, $empty, $one)
+        Write-SynthMkf -Dir $auditRaw -Name 'RGM.MKF' -Chunks @($empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'MUS.MKF' -Chunks @($empty)
+        Write-SynthMkf -Dir $auditRaw -Name 'SOUNDS.MKF' -Chunks @($empty)
+        [IO.File]::WriteAllText((Join-Path $auditRaw 'm_chs.slf'), "[BEGIN MESSAGE]`n[END MESSAGE]`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $auditRaw 'm_eng.slf'), "[BEGIN MESSAGE]`n[END MESSAGE]`n", $utf8)
+
+        $env:PAL_RAW_DATA_DIR = $auditRaw
+        $env:PAL_CACHE_DIR = $auditCacheRoot
+
+        # Unprepared cache -> fail-closed prompting ./pal.ps1 assets prepare --scope full
+        $unprepAuditOut = Join-Path $workDir 'assets-audit-unprepared'
+        $unprepAuditRes = Invoke-Pal @('assets', 'audit', '--out', $unprepAuditOut)
+        Assert-Equal 1 $unprepAuditRes.ExitCode 'assets audit with unprepared cache must exit 1'
+        Assert-True ($unprepAuditRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unprepared audit error must prompt prepare --scope full; got: $($unprepAuditRes.StdErr)"
+
+        # Populate synthetic prepared cache for default scope (hardcoded baseline only) and full scope
+        $defAuditInfo = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'default'
+        $fullAuditInfo = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'full'
+        function Seed-AuditPreparedDir {
+            param([string]$Dir, [bool]$IncludeFull)
+            [void][IO.Directory]::CreateDirectory($Dir)
+            [IO.File]::WriteAllText((Join-Path $Dir 'cache-manifest.json'), "{}`n", $utf8)
+            $files = @(
+                'World/Palettes/Palette-0.tres',
+                'Cutscenes/Fbp/fbp_0000.res',
+                'Cutscenes/Fbp/fbp_0002.res',
+                'UiSprite/Sprites/9.res',
+                'EffectSprite/Sprites/10.res',
+                'Dialogue/Dialogue/Prompt-00.tres',
+                'FighterSprites/Sprites/0.res',
+                'FighterSprites/Sprites/1.res',
+                'FighterSprites/Sprites/2.res',
+                'FighterSprites/Sprites/3.res',
+                'FighterSprites/Sprites/4.res',
+                'FighterSprites/Sprites/5.res'
+            )
+            if ($IncludeFull) {
+                $files += @(
+                    'World/Maps/Map-1.tres', 'World/Maps/Map-2.tres', 'World/Maps/Map-50.tres',
+                    'World/Sprites/Sprite-1.tres', 'World/Sprites/Sprite-2.tres', 'World/Sprites/Sprite-3.tres',
+                    'World/Sprites/Sprite-4.tres', 'World/Sprites/Sprite-5.tres', 'World/Sprites/Sprite-6.tres',
+                    'World/Sprites/Sprite-10.tres'
+                )
+            }
+            foreach ($rel in $files) {
+                $p = Join-Path $Dir $rel
+                [void][IO.Directory]::CreateDirectory((Split-Path $p -Parent))
+                [IO.File]::WriteAllText($p, "stub`n", $utf8)
+            }
+            if ($IncludeFull) {
+                $cd = Join-Path $Dir 'CampaignData/PalCampaignData.tres'
+                [void][IO.Directory]::CreateDirectory((Split-Path $cd -Parent))
+                [IO.File]::WriteAllText($cd, "[gd_resource type=`"Resource`" format=3]`nStoreId = 0`n", $utf8)
+            }
+        }
+
+        Seed-AuditPreparedDir -Dir $defAuditInfo.AssetsDir -IncludeFull:$false
+        Seed-AuditPreparedDir -Dir $fullAuditInfo.AssetsDir -IncludeFull:$true
+
+        $defAuditOut = Join-Path $workDir 'assets-audit-default-ok'
+        $defAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'default', '--json', '--out', $defAuditOut)
+        Assert-Equal 0 $defAuditRes.ExitCode "assets audit --scope default --json must exit 0; stderr=$($defAuditRes.StdErr)"
+        Assert-True ($defAuditRes.StdOut -notmatch 'secret-audit-raw-dir' -and $defAuditRes.StdOut -notmatch 'secret-audit-cache-root') 'assets audit --json must not leak private paths'
+        $defAuditObj = $defAuditRes.StdOut | ConvertFrom-Json
+        Assert-Equal 2 ([int]$defAuditObj.formatVersion) 'assets audit must emit formatVersion 2'
+        Assert-Equal 'default' ([string]$defAuditObj.scope) 'assets audit --scope default must report default scope'
+        Assert-True ([bool]$defAuditObj.passed) 'assets audit --scope default must pass on complete hardcoded baseline'
+
+        $fullAuditOut = Join-Path $workDir 'assets-audit-full-ok'
+        $fullAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'full', '--json', '--out', $fullAuditOut)
+        Assert-Equal 0 $fullAuditRes.ExitCode "assets audit --scope full --json must exit 0; stderr=$($fullAuditRes.StdErr)"
+        $fullAuditObj = $fullAuditRes.StdOut | ConvertFrom-Json
+        Assert-Equal 2 ([int]$fullAuditObj.formatVersion) 'assets audit full must emit formatVersion 2'
+        Assert-Equal 'full' ([string]$fullAuditObj.scope) 'assets audit --scope full must report full scope'
+        Assert-True ([bool]$fullAuditObj.passed) 'assets audit --scope full must pass on complete closure'
+
+        # Unregistered MKF in PAL_RAW_DATA_DIR -> fail-closed
+        Write-SynthMkf -Dir $auditRaw -Name 'EXTRA.MKF' -Chunks @($one)
+        $rogueAuditOut = Join-Path $workDir 'assets-audit-rogue'
+        $rogueAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'default', '--out', $rogueAuditOut)
+        Assert-Equal 1 $rogueAuditRes.ExitCode 'assets audit with unregistered MKF must fail-closed with exit 1'
+    } finally {
+        if ($null -eq $prevRawAudit) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_RAW_DATA_DIR = $prevRawAudit }
+        if ($null -eq $prevCacheAudit) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_CACHE_DIR = $prevCacheAudit }
+    }
+    Pass 'M14-8 assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook'
+
     # Case 34: Global shared cache write lock (exclusive on write contention; T3 cache-hit read-only path does NOT acquire write lock)
     $prevCacheLockEnv = $env:PAL_CACHE_WRITE_LOCK_PATH
     $prevCacheLockHeldEnv = $env:PAL_CACHE_WRITE_LOCK_HELD_PATH

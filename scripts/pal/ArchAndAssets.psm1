@@ -132,4 +132,60 @@ function Invoke-AssetsInspect {
     }
 }
 
-Export-ModuleMember -Function Invoke-ResourceLint, Invoke-ArchCheck, Invoke-AssetsInspect
+function Invoke-AssetsAudit {
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [string]$Scope = 'full',
+        [string]$ArtifactsDir = '',
+        [switch]$AsJson
+    )
+    $root = [IO.Path]::GetFullPath($RepositoryRoot)
+    $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
+    $rawDir = [string]$env:PAL_RAW_DATA_DIR
+    if ([string]::IsNullOrWhiteSpace($rawDir)) {
+        throw 'PAL_RAW_DATA_DIR is not configured. Set $env:PAL_RAW_DATA_DIR to your local raw data directory before running assets audit.'
+    }
+    $fullRawDir = [IO.Path]::GetFullPath($rawDir)
+    if (-not [IO.Directory]::Exists($fullRawDir)) {
+        throw 'Configured PAL_RAW_DATA_DIR does not exist on disk (private path omitted).'
+    }
+
+    $cacheInfo = Get-T3CacheInfo -RepositoryRoot $root -Scope $scopeInfo.Scope -RequireRawData
+    if (-not $cacheInfo.AssetsHit) {
+        throw "Cannot run assets audit: T3 shared asset cache for scope '$($scopeInfo.Scope)' ($($cacheInfo.CacheKey)) is not prepared. Run ``./pal.ps1 assets prepare --scope $($scopeInfo.Scope)`` first."
+    }
+
+    $extractProj = Join-Path $root 'tools/Pal.Extract/Pal.Extract.csproj'
+    $cleanupTemp = [string]::IsNullOrWhiteSpace($ArtifactsDir)
+    $reportPath = if (-not $cleanupTemp) {
+        Join-Path $ArtifactsDir "closure-audit-$($scopeInfo.Scope).json"
+    } else {
+        Join-Path ([IO.Path]::GetTempPath()) ("pal-closure-audit-" + [guid]::NewGuid().ToString('N') + '.json')
+    }
+
+    try {
+        $cliArgs = @(
+            'audit-campaign-closure',
+            '--raw', $fullRawDir,
+            '--prepared', $cacheInfo.AssetsDir,
+            '--scope', $scopeInfo.Scope,
+            '--output', $reportPath
+        )
+        $outLines = & dotnet run --project $extractProj --configuration Debug -- @cliArgs
+        $exitCode = $LASTEXITCODE
+        if ($AsJson -and (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            Write-Output ([IO.File]::ReadAllText($reportPath, [Text.Encoding]::UTF8).TrimEnd())
+        } elseif ($outLines) {
+            foreach ($line in @($outLines)) { Write-Output ([string]$line) }
+        }
+        if ($exitCode -ne 0) {
+            throw "Layer A assets closure audit (scope=$($scopeInfo.Scope)) failed (exit $exitCode)."
+        }
+    } finally {
+        if ($cleanupTemp -and (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $reportPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Export-ModuleMember -Function Invoke-ResourceLint, Invoke-ArchCheck, Invoke-AssetsInspect, Invoke-AssetsAudit

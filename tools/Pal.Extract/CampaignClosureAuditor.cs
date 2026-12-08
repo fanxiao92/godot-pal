@@ -7,6 +7,46 @@ using System.Text.RegularExpressions;
 
 namespace Pal.Extract;
 
+public enum AuditScope
+{
+    Full,
+    Default
+}
+
+public sealed record ArchiveRegistrationStatus(
+    string FileName,
+    string Kind,
+    bool Required,
+    bool Present,
+    string Status,
+    int? ChunkCount = null,
+    int? NonEmptyChunkCount = null,
+    string? Reason = null);
+
+public sealed record FixedChunkAuditEntry(
+    int Index,
+    string Role,
+    string Policy,
+    bool Present,
+    bool IsEmpty,
+    string Status,
+    string? ExemptReason = null);
+
+public sealed record FixedArchiveAuditReport(
+    string Archive,
+    int ExpectedChunkCount,
+    int ActualChunkCount,
+    bool Passed,
+    IReadOnlyList<int> UndeclaredNonEmptyChunks,
+    IReadOnlyList<FixedChunkAuditEntry> Chunks);
+
+public sealed record IndexPoolArchiveStats(
+    string Archive,
+    int TotalChunks,
+    int NonEmptyChunks,
+    int ReferencedNonEmptyCount,
+    int UnreferencedNonEmptyCount);
+
 public sealed record ClosureCategoryReport(
     string Category,
     int RequiredCount,
@@ -30,28 +70,39 @@ public sealed record CampaignClosureAvailability(
     Func<int, bool> HasBattleFireEffect,
     Func<int, bool> HasBattleEffectSprite,
     Func<int, bool> HasItemIcon,
-    Func<int, bool> HasStore);
+    Func<int, bool> HasStore,
+    Func<int, bool>? HasUiSprite = null,
+    Func<int, bool>? HasDialogPromptSprite = null);
 
 public sealed record CampaignClosureReport(
     int FormatVersion,
+    string Scope,
     int SceneCount,
     int ScriptInstructionCount,
     bool Passed,
     int TotalRequired,
     int TotalFound,
     int TotalMissing,
-    IReadOnlyList<ClosureCategoryReport> Categories);
+    IReadOnlyList<ClosureCategoryReport> Categories,
+    IReadOnlyList<ArchiveRegistrationStatus> ArchiveRegistry,
+    IReadOnlyList<FixedArchiveAuditReport> FixedArchives,
+    IReadOnlyList<IndexPoolArchiveStats> IndexPoolStats,
+    IReadOnlyList<string> StructuralViolations);
 
 /// <summary>
-/// Offline static full-closure auditor for all scenes in SSS.MKF (up to 300) and DATA.MKF tables.
-/// Verifies 100% of required campaign references exist in a prepared (T3Real .tres/.res) or
-/// extracted (.json/.bin/.wav) output tree across maps, sprites, palettes, portraits, dialogue
-/// messages, audio (BGM/SFX), cutscenes (RNG/FBP/MGO), battle visuals (ABC/F/FIRE/DATA#10),
-/// item icons (BALL), and store tables. Emits zero copyrighted text and zero private paths.
+/// Layer A offline static full-closure auditor (formatVersion 2) driven by <see cref="Win95AssetBaseline"/>.
+/// Dual-granularity hybrid declaration model:
+/// 1. Raw archive registry: validates all 15 98 WIN95 MKF archives, core companions, and DOS exemptions;
+///    fails closed on missing required archive, unregistered .mkf/.slf archive, or corrupt MKF structure.
+/// 2. Fixed-structure archives (DATA 15, SSS 5, PAT 9, RNG 12): per-chunk Audited/Exempt verification;
+///    fails closed on any undeclared non-empty chunk or missing audited chunk.
+/// 3. Large index-pool archives: 100% preparation closure on (explicit script/table refs ∪ engine-hardcoded baseline),
+///    compatible with .res/.tres native resources, with sanitized unreferencedNonEmptyCount statistics.
+/// Emits zero copyrighted text, zero raw bytes, and zero private paths.
 /// </summary>
 public static partial class CampaignClosureAuditor
 {
-    public const int FormatVersion = 1;
+    public const int FormatVersion = 2;
     private const int MaximumChunkBytes = 64 * 1024 * 1024;
     private const int ScriptRecordBytes = 8;
     private const int MaxPlayerRoles = 6;
@@ -76,10 +127,30 @@ public static partial class CampaignClosureAuditor
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
+    public static bool TryParseScope(string? text, out AuditScope scope)
+    {
+        if (string.Equals(text, "full", StringComparison.OrdinalIgnoreCase))
+        {
+            scope = AuditScope.Full;
+            return true;
+        }
+        if (string.Equals(text, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            scope = AuditScope.Default;
+            return true;
+        }
+        scope = AuditScope.Full;
+        return false;
+    }
+
+    public static string ScopeToString(AuditScope scope) =>
+        scope == AuditScope.Default ? "default" : "full";
+
     public static CampaignClosureReport Audit(
         string rawDirectory,
         string preparedDirectory,
-        string? templatesDirectory = null)
+        string? templatesDirectory = null,
+        AuditScope scope = AuditScope.Full)
     {
         if (string.IsNullOrWhiteSpace(rawDirectory) || !Directory.Exists(rawDirectory))
             throw new InvalidDataException("Raw data directory does not exist.");
@@ -90,21 +161,144 @@ public static partial class CampaignClosureAuditor
 
         PathLinkGuard.RejectReparsePoints(rawDirectory, "Raw data directory links/reparse points are not supported.");
 
-        var requiredArchives = MkfArchive.OpenRequired(rawDirectory, ["sss.mkf", "data.mkf"], 65536);
-        var optionalArchives = new Dictionary<string, MkfArchive>(StringComparer.OrdinalIgnoreCase);
+        var openedArchives = new Dictionary<string, MkfArchive>(StringComparer.OrdinalIgnoreCase);
+        var archiveRegistry = new List<ArchiveRegistrationStatus>();
+        var structuralViolations = new List<string>();
         try
         {
-            var byName = requiredArchives.ToDictionary(a => a.Name, StringComparer.OrdinalIgnoreCase);
-            MkfArchive sssArchive = byName["sss.mkf"];
-            MkfArchive dataArchive = byName["data.mkf"];
-
-            var presentOptionalNames = new[] { "rgm.mkf", "mus.mkf", "sounds.mkf", "rng.mkf", "fbp.mkf", "mgo.mkf", "abc.mkf", "f.mkf", "fire.mkf", "ball.mkf", "pat.mkf" }
-                .Where(optName => FindArchiveFile(rawDirectory, optName) is not null)
+            string[] rawFiles = Directory.GetFiles(rawDirectory, "*", SearchOption.TopDirectoryOnly)
+                .OrderBy(p => Path.GetFileName(p), StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            if (presentOptionalNames.Length > 0)
+            var rawFilesByName = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in rawFiles)
             {
-                foreach (MkfArchive opt in MkfArchive.OpenRequired(rawDirectory, presentOptionalNames, 65536))
-                    optionalArchives[opt.Name] = opt;
+                string fileName = Path.GetFileName(file);
+                if (!rawFilesByName.TryGetValue(fileName, out List<string>? list))
+                {
+                    list = [];
+                    rawFilesByName[fileName] = list;
+                }
+                list.Add(file);
+            }
+
+            // 1. Validate every registered WIN95 MKF archive, core companion, and DOS-exempt file
+            foreach (RawArchiveRegistration reg in Win95AssetBaseline.RegisteredRawArchives)
+            {
+                bool hasMatches = rawFilesByName.TryGetValue(reg.FileName, out List<string>? matches) && matches.Count > 0;
+                if (hasMatches && matches!.Count > 1)
+                {
+                    string reason = $"{reg.FileName}: ambiguous case-insensitive file names.";
+                    archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), reg.Required, true, "Corrupt", Reason: reason));
+                    structuralViolations.Add(reason);
+                    continue;
+                }
+
+                if (reg.Kind is RawArchiveKind.FixedStructureMkf or RawArchiveKind.IndexPoolMkf)
+                {
+                    if (!hasMatches)
+                    {
+                        string reason = $"{reg.FileName}: required 98 WIN95 MKF archive is missing.";
+                        archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), reg.Required, false, "Missing", Reason: reason));
+                        structuralViolations.Add(reason);
+                        continue;
+                    }
+                    try
+                    {
+                        MkfArchive opened = MkfArchive.OpenRequired(rawDirectory, [reg.FileName], 65536)[0];
+                        openedArchives[reg.FileName] = opened;
+                        int nonEmpty = opened.Chunks.Count(c => c.ByteLength > 0);
+                        archiveRegistry.Add(new ArchiveRegistrationStatus(
+                            reg.FileName, reg.Kind.ToString(), reg.Required, true, "Ok",
+                            ChunkCount: opened.Chunks.Count, NonEmptyChunkCount: nonEmpty));
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        string reason = SanitizeDiagnostic(ex.Message);
+                        archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), reg.Required, true, "Corrupt", Reason: reason));
+                        structuralViolations.Add($"{reg.FileName}: structural error ({reason}).");
+                    }
+                }
+                else if (reg.Kind == RawArchiveKind.CompanionFile)
+                {
+                    if (!hasMatches)
+                    {
+                        if (reg.Required)
+                        {
+                            string reason = $"{reg.FileName}: required 98 WIN95 companion file is missing.";
+                            archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), true, false, "Missing", Reason: reason));
+                            structuralViolations.Add(reason);
+                        }
+                        else
+                        {
+                            archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), false, false, "OptionalAbsent"));
+                        }
+                    }
+                    else
+                    {
+                        long len = new FileInfo(matches![0]).Length;
+                        if (len <= 0 && reg.Required)
+                        {
+                            string reason = $"{reg.FileName}: required companion file is empty.";
+                            archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), true, true, "Corrupt", Reason: reason));
+                            structuralViolations.Add(reason);
+                        }
+                        else
+                        {
+                            archiveRegistry.Add(new ArchiveRegistrationStatus(reg.FileName, reg.Kind.ToString(), reg.Required, true, "Ok"));
+                        }
+                    }
+                }
+                else if (reg.Kind == RawArchiveKind.DosExempt)
+                {
+                    archiveRegistry.Add(new ArchiveRegistrationStatus(
+                        reg.FileName, reg.Kind.ToString(), false, hasMatches,
+                        hasMatches ? "Exempt" : "OptionalAbsent",
+                        Reason: reg.ExemptReason));
+                }
+            }
+
+            // 2. Fail-closed on any unregistered .mkf or .slf archive in raw directory
+            foreach (string file in rawFiles)
+            {
+                string fileName = Path.GetFileName(file);
+                string ext = Path.GetExtension(fileName);
+                if (!ext.Equals(".mkf", StringComparison.OrdinalIgnoreCase)
+                    && !ext.Equals(".slf", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                if (Win95AssetBaseline.TryGetRawArchive(fileName) is null)
+                {
+                    string normalized = fileName.ToLowerInvariant();
+                    string reason = $"{normalized}: unregistered archive is not declared in Win95AssetBaseline.";
+                    archiveRegistry.Add(new ArchiveRegistrationStatus(normalized, "Unregistered", false, true, "Unregistered", Reason: reason));
+                    structuralViolations.Add(reason);
+                }
+            }
+
+            // 3. Fixed-structure archive per-chunk audit (DATA 15, SSS 5, PAT 9, RNG 12)
+            List<FixedArchiveAuditReport> fixedArchives = AuditFixedArchives(openedArchives, structuralViolations);
+
+            // If SSS.MKF or DATA.MKF could not be opened, return structured fail-closed report
+            if (!openedArchives.TryGetValue("sss.mkf", out MkfArchive? sssArchive)
+                || !openedArchives.TryGetValue("data.mkf", out MkfArchive? dataArchive)
+                || sssArchive.Chunks.Count < 5
+                || dataArchive.Chunks.Count < 15)
+            {
+                return new CampaignClosureReport(
+                    FormatVersion,
+                    ScopeToString(scope),
+                    SceneCount: 0,
+                    ScriptInstructionCount: 0,
+                    Passed: false,
+                    TotalRequired: 0,
+                    TotalFound: 0,
+                    TotalMissing: 0,
+                    Categories: [],
+                    ArchiveRegistry: archiveRegistry,
+                    FixedArchives: fixedArchives,
+                    IndexPoolStats: [],
+                    StructuralViolations: structuralViolations);
             }
 
             byte[] eventObjectsRaw = sssArchive.ReadChunk(0, MaximumChunkBytes);
@@ -118,11 +312,16 @@ public static partial class CampaignClosureAuditor
             byte[] playerRolesRaw = dataArchive.ReadChunk(DataTables.PlayerRoles.Chunk, MaximumChunkBytes);
             byte[] magicRaw = dataArchive.ReadChunk(DataTables.Magic.Chunk, MaximumChunkBytes);
             byte[] battleFieldRaw = dataArchive.ReadChunk(DataTables.BattleField.Chunk, MaximumChunkBytes);
-            bool hasDataEffectSprite = dataArchive.Chunks.Count > BattleEffectSpriteDecoder.DataMkfChunkIndex
-                && dataArchive.Chunks[BattleEffectSpriteDecoder.DataMkfChunkIndex].ByteLength > 0;
 
-            HashSet<int> availableMessages = LoadAvailableDialogueMessages(preparedDirectory);
-            HashSet<int> availableStores = LoadAvailableStores(preparedDirectory);
+            bool hasDataUiSprite = dataArchive.Chunks.Count > Win95AssetBaseline.DataUiSpriteChunk
+                && dataArchive.Chunks[Win95AssetBaseline.DataUiSpriteChunk].ByteLength > 0;
+            bool hasDataEffectSprite = dataArchive.Chunks.Count > Win95AssetBaseline.DataBattleEffectSpriteChunk
+                && dataArchive.Chunks[Win95AssetBaseline.DataBattleEffectSpriteChunk].ByteLength > 0;
+            bool hasDataDialogPrompt = dataArchive.Chunks.Count > Win95AssetBaseline.DataDialogPromptSpriteChunk
+                && dataArchive.Chunks[Win95AssetBaseline.DataDialogPromptSpriteChunk].ByteLength > 0;
+
+            HashSet<int> availableMessages = scope == AuditScope.Full ? LoadAvailableDialogueMessages(preparedDirectory) : [];
+            HashSet<int> availableStores = scope == AuditScope.Full ? LoadAvailableStores(preparedDirectory) : [];
 
             var availability = new CampaignClosureAvailability(
                 HasMap: id => HasMap(preparedDirectory, id),
@@ -140,9 +339,11 @@ public static partial class CampaignClosureAuditor
                 HasBattleFireEffect: id => HasBattleSprite(preparedDirectory, "FireEffects", id),
                 HasBattleEffectSprite: id => HasBattleSprite(preparedDirectory, "EffectSprite", id),
                 HasItemIcon: id => HasBattleSprite(preparedDirectory, "ItemBitmaps", id),
-                HasStore: id => availableStores.Contains(id));
+                HasStore: id => availableStores.Contains(id),
+                HasUiSprite: id => HasBattleSprite(preparedDirectory, "UiSprite", id),
+                HasDialogPromptSprite: _ => HasDialogPromptSprite(preparedDirectory));
 
-            return AuditFromChunks(
+            return AuditFromChunksCore(
                 eventObjectsRaw,
                 scenesRaw,
                 objectsRaw,
@@ -153,20 +354,95 @@ public static partial class CampaignClosureAuditor
                 playerRolesRaw,
                 magicRaw,
                 battleFieldRaw,
+                hasDataUiSprite,
                 hasDataEffectSprite,
+                hasDataDialogPrompt,
                 availability,
                 isArchiveChunkPresentAndEmpty: (archiveName, chunkId) =>
-                    optionalArchives.TryGetValue(archiveName, out MkfArchive? archive)
+                    openedArchives.TryGetValue(archiveName, out MkfArchive? archive)
                     && chunkId >= 0 && chunkId < archive.Chunks.Count && archive.Chunks[chunkId].ByteLength == 0,
                 isArchiveChunkNonEmpty: (archiveName, chunkId) =>
-                    IsArchiveChunkNonEmpty(optionalArchives, archiveName, chunkId, defaultWhenAbsent: false),
-                templatesDirectory: templatesDirectory);
+                    IsArchiveChunkNonEmpty(openedArchives, archiveName, chunkId, defaultWhenAbsent: false),
+                getArchiveChunkLengths: archiveName =>
+                    openedArchives.TryGetValue(archiveName, out MkfArchive? archive)
+                        ? archive.Chunks.Select(c => c.ByteLength).ToArray()
+                        : null,
+                templatesDirectory: scope == AuditScope.Full ? templatesDirectory : null,
+                scope: scope,
+                archiveRegistry: archiveRegistry,
+                fixedArchives: fixedArchives,
+                structuralViolations: structuralViolations);
         }
         finally
         {
-            foreach (var archive in requiredArchives) archive.Dispose();
-            foreach (var archive in optionalArchives.Values) archive.Dispose();
+            foreach (var archive in openedArchives.Values) archive.Dispose();
         }
+    }
+
+    public static FixedArchiveAuditReport EvaluateFixedArchive(
+        FixedArchiveDeclaration declaration,
+        IReadOnlyList<uint> actualChunkByteLengths)
+    {
+        ArgumentNullException.ThrowIfNull(declaration);
+        ArgumentNullException.ThrowIfNull(actualChunkByteLengths);
+
+        var chunks = new List<FixedChunkAuditEntry>(Math.Max(declaration.ExpectedChunkCount, actualChunkByteLengths.Count));
+        var undeclaredNonEmpty = new List<int>();
+        bool passed = true;
+
+        foreach (FixedArchiveChunkDeclaration decl in declaration.Chunks)
+        {
+            bool present = decl.ChunkIndex < actualChunkByteLengths.Count;
+            bool isEmpty = !present || actualChunkByteLengths[decl.ChunkIndex] == 0;
+            string status;
+            if (decl.Policy == FixedChunkAuditPolicy.Exempt)
+            {
+                status = "Exempt";
+            }
+            else if (!present)
+            {
+                status = "Missing";
+                passed = false;
+            }
+            else
+            {
+                status = "Ok";
+            }
+
+            chunks.Add(new FixedChunkAuditEntry(
+                decl.ChunkIndex,
+                decl.Role,
+                decl.Policy.ToString(),
+                present,
+                isEmpty,
+                status,
+                decl.ExemptReason));
+        }
+
+        for (int idx = declaration.ExpectedChunkCount; idx < actualChunkByteLengths.Count; idx++)
+        {
+            bool isEmpty = actualChunkByteLengths[idx] == 0;
+            if (!isEmpty)
+            {
+                undeclaredNonEmpty.Add(idx);
+                passed = false;
+                chunks.Add(new FixedChunkAuditEntry(
+                    idx,
+                    "Undeclared",
+                    "Undeclared",
+                    Present: true,
+                    IsEmpty: false,
+                    Status: "UndeclaredNonEmpty"));
+            }
+        }
+
+        return new FixedArchiveAuditReport(
+            declaration.ArchiveName,
+            declaration.ExpectedChunkCount,
+            actualChunkByteLengths.Count,
+            passed,
+            undeclaredNonEmpty,
+            chunks);
     }
 
     public static CampaignClosureReport AuditFromChunks(
@@ -184,7 +460,57 @@ public static partial class CampaignClosureAuditor
         CampaignClosureAvailability availability,
         Func<string, int, bool>? isArchiveChunkPresentAndEmpty = null,
         Func<string, int, bool>? isArchiveChunkNonEmpty = null,
-        string? templatesDirectory = null)
+        string? templatesDirectory = null,
+        AuditScope scope = AuditScope.Full)
+    {
+        return AuditFromChunksCore(
+            eventObjectsRaw,
+            scenesRaw,
+            objectsRaw,
+            scriptRaw,
+            storeRaw,
+            enemyRaw,
+            enemyTeamRaw,
+            playerRolesRaw,
+            magicRaw,
+            battleFieldRaw,
+            hasDataUiSprite: availability.HasUiSprite is not null,
+            hasDataEffectSprite: hasDataEffectSprite,
+            hasDataDialogPrompt: availability.HasDialogPromptSprite is not null,
+            availability: availability,
+            isArchiveChunkPresentAndEmpty: isArchiveChunkPresentAndEmpty,
+            isArchiveChunkNonEmpty: isArchiveChunkNonEmpty,
+            getArchiveChunkLengths: null,
+            templatesDirectory: templatesDirectory,
+            scope: scope,
+            archiveRegistry: [],
+            fixedArchives: [],
+            structuralViolations: []);
+    }
+
+    private static CampaignClosureReport AuditFromChunksCore(
+        byte[] eventObjectsRaw,
+        byte[] scenesRaw,
+        byte[] objectsRaw,
+        byte[] scriptRaw,
+        byte[] storeRaw,
+        byte[] enemyRaw,
+        byte[] enemyTeamRaw,
+        byte[] playerRolesRaw,
+        byte[] magicRaw,
+        byte[] battleFieldRaw,
+        bool hasDataUiSprite,
+        bool hasDataEffectSprite,
+        bool hasDataDialogPrompt,
+        CampaignClosureAvailability availability,
+        Func<string, int, bool>? isArchiveChunkPresentAndEmpty,
+        Func<string, int, bool>? isArchiveChunkNonEmpty,
+        Func<string, IReadOnlyList<uint>?>? getArchiveChunkLengths,
+        string? templatesDirectory,
+        AuditScope scope,
+        IReadOnlyList<ArchiveRegistrationStatus> archiveRegistry,
+        IReadOnlyList<FixedArchiveAuditReport> fixedArchives,
+        IReadOnlyList<string> structuralViolations)
     {
         ArgumentNullException.ThrowIfNull(availability);
         isArchiveChunkPresentAndEmpty ??= (_, _) => false;
@@ -240,15 +566,19 @@ public static partial class CampaignClosureAuditor
 
         // 2. Palettes (default 0 + script 0x008B + engine-hardcoded intro PAT 1/3 + ending PAT 0/4/5/8)
         var requiredPalettes = new SortedSet<int> { 0 };
-        foreach (int pid in WorldBundleExporter.CollectScriptPaletteIds(scriptRaw))
-            requiredPalettes.Add(pid);
+        if (scope == AuditScope.Full)
+        {
+            foreach (int pid in WorldBundleExporter.CollectScriptPaletteIds(scriptRaw))
+                requiredPalettes.Add(pid);
+        }
         foreach (int pid in Win95AssetBaseline.IntroPaletteIds)
             if (hasEnding || isArchiveChunkNonEmpty("pat.mkf", pid))
                 requiredPalettes.Add(pid);
-        if (hasEnding)
+        if (hasEnding || scope == AuditScope.Default)
         {
             foreach (int pid in Win95AssetBaseline.EndingPaletteIds)
-                requiredPalettes.Add(pid);
+                if (hasEnding || isArchiveChunkNonEmpty("pat.mkf", pid))
+                    requiredPalettes.Add(pid);
         }
 
         // 3. Scan all script instructions for portraits, messages, audio, cutscenes, battles, stores
@@ -414,6 +744,16 @@ public static partial class CampaignClosureAuditor
         for (int bf = 0; bf < battleFieldCount; bf++)
             requiredFbp.Add(bf);
 
+        // In default scope, restrict large index pools to engine-hardcoded global baseline + unified FighterSprites
+        if (scope == AuditScope.Default)
+        {
+            requiredBgm.Clear();
+            requiredSfx.Clear();
+            requiredRng.Clear();
+            requiredFbp.Clear();
+            requiredMgo.Clear();
+        }
+
         // Engine-hardcoded global assets from Win95AssetBaseline (single static source of truth)
         foreach (int id in Win95AssetBaseline.HardcodedBgmIds)
             if (isArchiveChunkNonEmpty("mus.mkf", id))
@@ -431,7 +771,10 @@ public static partial class CampaignClosureAuditor
             if (isArchiveChunkNonEmpty("mgo.mkf", id))
                 requiredMgo.Add(id);
 
-        // Filter optional-archive-backed references so empty (0-byte) raw chunks are not flagged missing.
+        // Filter archive-backed references so legitimate 0-byte raw chunks are not flagged missing.
+        requiredMaps.RemoveWhere(id => isArchiveChunkPresentAndEmpty("map.mkf", id));
+        requiredSprites.RemoveWhere(id => isArchiveChunkPresentAndEmpty("mgo.mkf", id));
+        requiredPalettes.RemoveWhere(id => isArchiveChunkPresentAndEmpty("pat.mkf", id));
         requiredPortraits.RemoveWhere(id => isArchiveChunkPresentAndEmpty("rgm.mkf", id));
         requiredBgm.RemoveWhere(id => isArchiveChunkPresentAndEmpty("mus.mkf", id));
         requiredSfx.RemoveWhere(id => isArchiveChunkPresentAndEmpty("sounds.mkf", id));
@@ -443,31 +786,59 @@ public static partial class CampaignClosureAuditor
         requiredFireEffects.RemoveWhere(id => isArchiveChunkPresentAndEmpty("fire.mkf", id));
         requiredItemIcons.RemoveWhere(id => isArchiveChunkPresentAndEmpty("ball.mkf", id));
 
+        var requiredUiSprite = new SortedSet<int>();
+        if (hasDataUiSprite)
+            requiredUiSprite.Add(Win95AssetBaseline.DataUiSpriteChunk);
+
         var requiredEffectSprite = new SortedSet<int>();
         if (hasDataEffectSprite)
             requiredEffectSprite.Add(Win95AssetBaseline.DataBattleEffectSpriteChunk);
 
-        var categories = new List<ClosureCategoryReport>
-        {
-            CheckIds("maps", requiredMaps, availability.HasMap),
-            CheckIds("sprites", requiredSprites, availability.HasSprite),
-            CheckIds("palettes", requiredPalettes, availability.HasPalette),
-            CheckIds("portraits", requiredPortraits, availability.HasPortrait),
-            CheckIds("dialogueMessages", requiredMessages, availability.HasDialogueMessage),
-            CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm),
-            CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx),
-            CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng),
-            CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp),
-            CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo),
-            CheckIds("battleEnemySprites", requiredEnemySprites, availability.HasBattleEnemySprite),
-            CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite),
-            CheckIds("battleFireEffects", requiredFireEffects, availability.HasBattleFireEffect),
-            CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite),
-            CheckIds("itemIcons", requiredItemIcons, availability.HasItemIcon),
-            CheckIds("stores", requiredStores, availability.HasStore),
-        };
+        var requiredDialogPrompt = new SortedSet<int>();
+        if (hasDataDialogPrompt)
+            requiredDialogPrompt.Add(Win95AssetBaseline.DataDialogPromptSpriteChunk);
 
-        if (!string.IsNullOrWhiteSpace(templatesDirectory))
+        var categories = new List<ClosureCategoryReport>();
+        if (scope == AuditScope.Full)
+        {
+            categories.Add(CheckIds("maps", requiredMaps, availability.HasMap));
+            categories.Add(CheckIds("sprites", requiredSprites, availability.HasSprite));
+            categories.Add(CheckIds("palettes", requiredPalettes, availability.HasPalette));
+            categories.Add(CheckIds("portraits", requiredPortraits, availability.HasPortrait));
+            categories.Add(CheckIds("dialogueMessages", requiredMessages, availability.HasDialogueMessage));
+            categories.Add(CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm));
+            categories.Add(CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx));
+            categories.Add(CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng));
+            categories.Add(CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp));
+            categories.Add(CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo));
+            categories.Add(CheckIds("battleEnemySprites", requiredEnemySprites, availability.HasBattleEnemySprite));
+            categories.Add(CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite));
+            categories.Add(CheckIds("battleFireEffects", requiredFireEffects, availability.HasBattleFireEffect));
+            categories.Add(CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite));
+            if (availability.HasUiSprite is not null)
+                categories.Add(CheckIds("uiSprite", requiredUiSprite, availability.HasUiSprite));
+            if (availability.HasDialogPromptSprite is not null)
+                categories.Add(CheckIds("dialogPromptSprite", requiredDialogPrompt, availability.HasDialogPromptSprite));
+            categories.Add(CheckIds("itemIcons", requiredItemIcons, availability.HasItemIcon));
+            categories.Add(CheckIds("stores", requiredStores, availability.HasStore));
+        }
+        else
+        {
+            categories.Add(CheckIds("palettes", requiredPalettes, availability.HasPalette));
+            categories.Add(CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm));
+            categories.Add(CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx));
+            categories.Add(CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng));
+            categories.Add(CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp));
+            categories.Add(CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo));
+            categories.Add(CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite));
+            categories.Add(CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite));
+            if (availability.HasUiSprite is not null)
+                categories.Add(CheckIds("uiSprite", requiredUiSprite, availability.HasUiSprite));
+            if (availability.HasDialogPromptSprite is not null)
+                categories.Add(CheckIds("dialogPromptSprite", requiredDialogPrompt, availability.HasDialogPromptSprite));
+        }
+
+        if (scope == AuditScope.Full && !string.IsNullOrWhiteSpace(templatesDirectory))
         {
             AppendTemplateClosureCategories(
                 categories,
@@ -477,19 +848,70 @@ public static partial class CampaignClosureAuditor
                 validItemObjectIds);
         }
 
+        // Compute sanitized unreferencedNonEmptyCount statistics for all 11 large index-pool MKFs
+        var allReferencedMgo = new HashSet<int>(requiredSprites);
+        allReferencedMgo.UnionWith(requiredMgo);
+        var poolRefMap = new Dictionary<string, IReadOnlySet<int>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["map.mkf"] = requiredMaps,
+            ["gop.mkf"] = requiredMaps,
+            ["mgo.mkf"] = scope == AuditScope.Full ? allReferencedMgo : requiredMgo,
+            ["abc.mkf"] = scope == AuditScope.Full ? requiredEnemySprites : new HashSet<int>(),
+            ["f.mkf"] = requiredFighterSprites,
+            ["fire.mkf"] = scope == AuditScope.Full ? requiredFireEffects : new HashSet<int>(),
+            ["ball.mkf"] = scope == AuditScope.Full ? requiredItemIcons : new HashSet<int>(),
+            ["fbp.mkf"] = requiredFbp,
+            ["rgm.mkf"] = scope == AuditScope.Full ? requiredPortraits : new HashSet<int>(),
+            ["mus.mkf"] = requiredBgm,
+            ["sounds.mkf"] = requiredSfx,
+        };
+        var indexPoolStats = new List<IndexPoolArchiveStats>();
+        if (getArchiveChunkLengths is not null)
+        {
+            foreach (RawArchiveRegistration poolReg in Win95AssetBaseline.RegisteredRawArchives.Where(a => a.Kind == RawArchiveKind.IndexPoolMkf))
+            {
+                IReadOnlyList<uint>? lengths = getArchiveChunkLengths(poolReg.FileName);
+                if (lengths is null) continue;
+                IReadOnlySet<int> refs = poolRefMap[poolReg.FileName];
+                int nonEmpty = 0;
+                int referencedNonEmpty = 0;
+                for (int idx = 0; idx < lengths.Count; idx++)
+                {
+                    if (lengths[idx] == 0) continue;
+                    nonEmpty++;
+                    if (refs.Contains(idx)) referencedNonEmpty++;
+                }
+                indexPoolStats.Add(new IndexPoolArchiveStats(
+                    poolReg.FileName,
+                    lengths.Count,
+                    nonEmpty,
+                    referencedNonEmpty,
+                    nonEmpty - referencedNonEmpty));
+            }
+        }
+
         int totalRequired = categories.Sum(c => c.RequiredCount);
         int totalFound = categories.Sum(c => c.FoundCount);
         int totalMissing = categories.Sum(c => c.MissingCount);
 
+        bool registryOk = archiveRegistry.All(a => a.Status is "Ok" or "Exempt" or "OptionalAbsent");
+        bool fixedOk = fixedArchives.All(f => f.Passed);
+        bool passed = totalMissing == 0 && structuralViolations.Count == 0 && registryOk && fixedOk;
+
         return new CampaignClosureReport(
             FormatVersion,
+            ScopeToString(scope),
             totalSceneCount,
             scriptInstructionCount,
-            totalMissing == 0,
+            passed,
             totalRequired,
             totalFound,
             totalMissing,
-            categories);
+            categories,
+            archiveRegistry,
+            fixedArchives,
+            indexPoolStats,
+            structuralViolations);
     }
 
     public static JsonObject ToJson(CampaignClosureReport report)
@@ -507,16 +929,82 @@ public static partial class CampaignClosureAuditor
                 ["missingIds"] = new JsonArray(cat.MissingIds.Select(id => JsonValue.Create(id)).ToArray()),
             });
         }
+
+        var registryArray = new JsonArray();
+        foreach (var reg in report.ArchiveRegistry)
+        {
+            var obj = new JsonObject
+            {
+                ["fileName"] = reg.FileName,
+                ["kind"] = reg.Kind,
+                ["required"] = reg.Required,
+                ["present"] = reg.Present,
+                ["status"] = reg.Status,
+            };
+            if (reg.ChunkCount.HasValue) obj["chunkCount"] = reg.ChunkCount.Value;
+            if (reg.NonEmptyChunkCount.HasValue) obj["nonEmptyChunkCount"] = reg.NonEmptyChunkCount.Value;
+            if (reg.Reason is not null) obj["reason"] = reg.Reason;
+            registryArray.Add(obj);
+        }
+
+        var fixedArray = new JsonArray();
+        foreach (var f in report.FixedArchives)
+        {
+            var chunksArray = new JsonArray();
+            foreach (var ch in f.Chunks)
+            {
+                var cObj = new JsonObject
+                {
+                    ["index"] = ch.Index,
+                    ["role"] = ch.Role,
+                    ["policy"] = ch.Policy,
+                    ["present"] = ch.Present,
+                    ["isEmpty"] = ch.IsEmpty,
+                    ["status"] = ch.Status,
+                };
+                if (ch.ExemptReason is not null) cObj["exemptReason"] = ch.ExemptReason;
+                chunksArray.Add(cObj);
+            }
+            fixedArray.Add(new JsonObject
+            {
+                ["archive"] = f.Archive,
+                ["expectedChunkCount"] = f.ExpectedChunkCount,
+                ["actualChunkCount"] = f.ActualChunkCount,
+                ["passed"] = f.Passed,
+                ["undeclaredNonEmptyChunks"] = new JsonArray(f.UndeclaredNonEmptyChunks.Select(id => JsonValue.Create(id)).ToArray()),
+                ["chunks"] = chunksArray,
+            });
+        }
+
+        var poolStatsArray = new JsonArray();
+        foreach (var ps in report.IndexPoolStats)
+        {
+            poolStatsArray.Add(new JsonObject
+            {
+                ["archive"] = ps.Archive,
+                ["totalChunks"] = ps.TotalChunks,
+                ["nonEmptyChunks"] = ps.NonEmptyChunks,
+                ["referencedNonEmptyCount"] = ps.ReferencedNonEmptyCount,
+                ["unreferencedNonEmptyCount"] = ps.UnreferencedNonEmptyCount,
+            });
+        }
+
         return new JsonObject
         {
             ["formatVersion"] = report.FormatVersion,
             ["command"] = "audit-campaign-closure",
+            ["scope"] = report.Scope,
             ["sceneCount"] = report.SceneCount,
             ["scriptInstructionCount"] = report.ScriptInstructionCount,
             ["passed"] = report.Passed,
             ["totalRequired"] = report.TotalRequired,
             ["totalFound"] = report.TotalFound,
             ["totalMissing"] = report.TotalMissing,
+            ["structuralViolationCount"] = report.StructuralViolations.Count,
+            ["structuralViolations"] = new JsonArray(report.StructuralViolations.Select(v => JsonValue.Create(v)).ToArray()),
+            ["archiveRegistry"] = registryArray,
+            ["fixedArchives"] = fixedArray,
+            ["indexPoolStats"] = poolStatsArray,
             ["categories"] = categoriesArray,
         };
     }
@@ -526,7 +1014,9 @@ public static partial class CampaignClosureAuditor
         ArgumentNullException.ThrowIfNull(report);
         var sb = new StringBuilder();
         sb.AppendLine(FormattableString.Invariant(
-            $"Campaign Closure Audit: {(report.Passed ? "PASS" : "FAIL")} (scenes={report.SceneCount}, scripts={report.ScriptInstructionCount}, required={report.TotalRequired}, found={report.TotalFound}, missing={report.TotalMissing})"));
+            $"Campaign Closure Audit (v{report.FormatVersion}, scope={report.Scope}): {(report.Passed ? "PASS" : "FAIL")} (scenes={report.SceneCount}, scripts={report.ScriptInstructionCount}, required={report.TotalRequired}, found={report.TotalFound}, missing={report.TotalMissing}, violations={report.StructuralViolations.Count})"));
+        foreach (string violation in report.StructuralViolations)
+            sb.AppendLine($"  ! VIOLATION: {violation}");
         foreach (var cat in report.Categories)
         {
             string status = cat.MissingCount == 0 ? "OK" : "MISSING";
@@ -535,6 +1025,15 @@ public static partial class CampaignClosureAuditor
                 : "";
             sb.AppendLine(FormattableString.Invariant(
                 $"  - {cat.Category,-20} {status,-7} found={cat.FoundCount}/{cat.RequiredCount} missing={cat.MissingCount}{sample}"));
+        }
+        if (report.IndexPoolStats.Count > 0)
+        {
+            sb.AppendLine("  Index-pool sanitized stats:");
+            foreach (var ps in report.IndexPoolStats)
+            {
+                sb.AppendLine(FormattableString.Invariant(
+                    $"    * {ps.Archive,-12} nonEmpty={ps.NonEmptyChunks}/{ps.TotalChunks} referenced={ps.ReferencedNonEmptyCount} unreferencedNonEmptyCount={ps.UnreferencedNonEmptyCount}"));
+            }
         }
         return sb.ToString();
     }
@@ -552,6 +1051,44 @@ public static partial class CampaignClosureAuditor
         File.WriteAllText(full, json, StrictUtf8);
     }
 
+    private static List<FixedArchiveAuditReport> AuditFixedArchives(
+        Dictionary<string, MkfArchive> openedArchives,
+        List<string> structuralViolations)
+    {
+        var results = new List<FixedArchiveAuditReport>(Win95AssetBaseline.FixedArchives.Count);
+        foreach (FixedArchiveDeclaration decl in Win95AssetBaseline.FixedArchives)
+        {
+            if (!openedArchives.TryGetValue(decl.ArchiveName, out MkfArchive? arch))
+            {
+                results.Add(new FixedArchiveAuditReport(
+                    decl.ArchiveName,
+                    decl.ExpectedChunkCount,
+                    ActualChunkCount: 0,
+                    Passed: false,
+                    UndeclaredNonEmptyChunks: [],
+                    Chunks: []));
+                continue;
+            }
+
+            uint[] lengths = arch.Chunks.Select(c => c.ByteLength).ToArray();
+            FixedArchiveAuditReport fixedReport = EvaluateFixedArchive(decl, lengths);
+            results.Add(fixedReport);
+
+            foreach (int extraIdx in fixedReport.UndeclaredNonEmptyChunks)
+                structuralViolations.Add($"{decl.ArchiveName}: undeclared non-empty chunk {extraIdx} (expected {decl.ExpectedChunkCount} chunks).");
+            foreach (FixedChunkAuditEntry missingChunk in fixedReport.Chunks.Where(c => c.Status == "Missing"))
+                structuralViolations.Add($"{decl.ArchiveName}: missing audited fixed chunk {missingChunk.Index} ({missingChunk.Role}).");
+        }
+        return results;
+    }
+
+    private static string SanitizeDiagnostic(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return "invalid archive structure";
+        // Strip any drive-letter or absolute path fragments defensively
+        return PathFragmentRegex().Replace(message, "<redacted>");
+    }
+
     private static void AppendTemplateClosureCategories(
         List<ClosureCategoryReport> categories,
         string templatesDirectory,
@@ -563,7 +1100,7 @@ public static partial class CampaignClosureAuditor
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         if (files.Length == 0)
-            throw new InvalidDataException($"No *.json PlayerSaveV2 templates found in templates directory.");
+            throw new InvalidDataException("No *.json PlayerSaveV2 templates found in templates directory.");
 
         var templateScenes = new SortedSet<int>();
         var templateMagics = new SortedSet<int>();
@@ -626,40 +1163,49 @@ public static partial class CampaignClosureAuditor
     }
 
     private static bool HasMap(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Maps", $"Map-{id}.tres"))
+        File.Exists(Path.Combine(root, "World", "Maps", $"Map-{id}.res"))
+        || File.Exists(Path.Combine(root, "World", "Maps", $"Map-{id}.tres"))
         || File.Exists(Path.Combine(root, "World", "maps", $"{id}", "map.json"));
 
     private static bool HasWorldSprite(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Sprites", $"Sprite-{id}.tres"))
+        File.Exists(Path.Combine(root, "World", "Sprites", $"Sprite-{id}.res"))
+        || File.Exists(Path.Combine(root, "World", "Sprites", $"Sprite-{id}.tres"))
         || File.Exists(Path.Combine(root, "World", "sprites", $"{id}.json"));
 
     private static bool HasPalette(string root, int id) =>
-        File.Exists(Path.Combine(root, "World", "Palettes", $"Palette-{id}.tres"))
+        File.Exists(Path.Combine(root, "World", "Palettes", $"Palette-{id}.res"))
+        || File.Exists(Path.Combine(root, "World", "Palettes", $"Palette-{id}.tres"))
         || File.Exists(Path.Combine(root, "World", "palettes", $"{id}.json"));
 
     private static bool HasPortrait(string root, int id) =>
-        File.Exists(Path.Combine(root, "Dialogue", "Dialogue", $"Portrait-{id:D3}.tres"))
+        File.Exists(Path.Combine(root, "Dialogue", "Dialogue", $"Portrait-{id:D3}.res"))
+        || File.Exists(Path.Combine(root, "Dialogue", "Dialogue", $"Portrait-{id:D3}.tres"))
         || File.Exists(Path.Combine(root, "Dialogue", "portraits", $"{id}.json"))
         || File.Exists(Path.Combine(root, "Dialogue", "portraits", $"portrait-{id:D3}.json"));
 
     private static bool HasAudioBgm(string root, int id) =>
         File.Exists(Path.Combine(root, "Audio", "Bgm", $"bgm_{id:D4}.res"))
+        || File.Exists(Path.Combine(root, "Audio", "Bgm", $"bgm_{id:D4}.tres"))
         || File.Exists(Path.Combine(root, "Audio", "bgm", $"bgm_{id:D4}.wav"));
 
     private static bool HasAudioSfx(string root, int id) =>
         File.Exists(Path.Combine(root, "Audio", "Sfx", $"sfx_{id:D4}.res"))
+        || File.Exists(Path.Combine(root, "Audio", "Sfx", $"sfx_{id:D4}.tres"))
         || File.Exists(Path.Combine(root, "Audio", "sfx", $"sfx_{id:D4}.wav"));
 
     private static bool HasCutsceneRng(string root, int id) =>
         File.Exists(Path.Combine(root, "Cutscenes", "Rng", $"rng_{id:D4}.res"))
+        || File.Exists(Path.Combine(root, "Cutscenes", "Rng", $"rng_{id:D4}.tres"))
         || File.Exists(Path.Combine(root, "Cutscenes", "rng", $"rng_{id:D4}.bin"));
 
     private static bool HasCutsceneFbp(string root, int id) =>
         File.Exists(Path.Combine(root, "Cutscenes", "Fbp", $"fbp_{id:D4}.res"))
+        || File.Exists(Path.Combine(root, "Cutscenes", "Fbp", $"fbp_{id:D4}.tres"))
         || File.Exists(Path.Combine(root, "Cutscenes", "fbp", $"fbp_{id:D4}.bin"));
 
     private static bool HasCutsceneMgo(string root, int id) =>
         File.Exists(Path.Combine(root, "Cutscenes", "Sprites", $"mgo_{id:D4}.res"))
+        || File.Exists(Path.Combine(root, "Cutscenes", "Sprites", $"mgo_{id:D4}.tres"))
         || File.Exists(Path.Combine(root, "Cutscenes", "sprites", $"mgo_{id:D4}.json"));
 
     private static bool HasBattleSprite(string root, string domainDir, int id) =>
@@ -669,6 +1215,12 @@ public static partial class CampaignClosureAuditor
 
     private static bool HasFighterSprite(string root, int id) =>
         HasBattleSprite(root, "FighterSprites", id);
+
+    private static bool HasDialogPromptSprite(string root) =>
+        File.Exists(Path.Combine(root, "Dialogue", "Dialogue", "Prompt-00.res"))
+        || File.Exists(Path.Combine(root, "Dialogue", "Dialogue", "Prompt-00.tres"))
+        || File.Exists(Path.Combine(root, "Dialogue", "images", "prompt-00.json"))
+        || File.Exists(Path.Combine(root, "Dialogue", "images", "prompt-00.png"));
 
     private static HashSet<int> LoadAvailableDialogueMessages(string root)
     {
@@ -734,8 +1286,6 @@ public static partial class CampaignClosureAuditor
                 if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
                     ids.Add(id);
             }
-            // Godot ResourceSaver omits default int properties (StoreId = 0) on PalCampaignStore sub-resources.
-            // Detect PalCampaignStore sub-resources that carry Items = PackedInt32Array(...) without StoreId = N.
             if (!ids.Contains(0) && Regex.IsMatch(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)"""))
             {
                 string storeExtId = Regex.Match(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)""").Groups[1].Value;
@@ -769,29 +1319,15 @@ public static partial class CampaignClosureAuditor
         return ids;
     }
 
-    private static string? FindArchiveFile(string directory, string fileName) =>
-        Directory.EnumerateFiles(directory)
-            .FirstOrDefault(p => string.Equals(Path.GetFileName(p), fileName, StringComparison.OrdinalIgnoreCase));
-
     private static bool IsArchiveChunkNonEmpty(
-        Dictionary<string, MkfArchive> optionalArchives,
+        Dictionary<string, MkfArchive> archives,
         string archiveName,
         int chunkId,
         bool defaultWhenAbsent)
     {
-        if (!optionalArchives.TryGetValue(archiveName, out MkfArchive? archive))
+        if (!archives.TryGetValue(archiveName, out MkfArchive? archive))
             return defaultWhenAbsent;
         return chunkId >= 0 && chunkId < archive.Chunks.Count && archive.Chunks[chunkId].ByteLength > 0;
-    }
-
-    private static void FilterNonEmptyChunks(
-        SortedSet<int> ids,
-        Dictionary<string, MkfArchive> optionalArchives,
-        string archiveName)
-    {
-        if (!optionalArchives.TryGetValue(archiveName, out MkfArchive? archive))
-            return;
-        ids.RemoveWhere(id => id >= 0 && id < archive.Chunks.Count && archive.Chunks[id].ByteLength == 0);
     }
 
     private static int RoleWord(byte[] playerRolesRaw, int row, int roleId) =>
@@ -800,12 +1336,15 @@ public static partial class CampaignClosureAuditor
     private static ushort Word(byte[] bytes, int offset) =>
         BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset));
 
-    [GeneratedRegex(@"^StartMessageId\s*=\s*(\d+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^StartMessageId\s*=\s*(\d+)$")]
     private static partial Regex StartMessageIdRegex();
 
-    [GeneratedRegex(@"^EndMessageId\s*=\s*(\d+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^EndMessageId\s*=\s*(\d+)$")]
     private static partial Regex EndMessageIdRegex();
 
-    [GeneratedRegex(@"^\s*StoreId\s*=\s*(\d+)\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\bStoreId\s*=\s*(\d+)\b")]
     private static partial Regex StoreIdRegex();
+
+    [GeneratedRegex(@"[A-Za-z]:[\\/][^\s""']+")]
+    private static partial Regex PathFragmentRegex();
 }

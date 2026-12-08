@@ -92,5 +92,37 @@ public sealed class Win95AssetBaselineTests
         Assert.Equal(8, json["hardcoded"]!["bgmIds"]!.AsArray().Count);
         Assert.Equal(7, json["hardcoded"]!["sfxIds"]!.AsArray().Count);
         Assert.Equal(4, json["fixedArchives"]!.AsArray().Count);
+        Assert.True(json["registeredRawArchives"]!.AsArray().Count >= 15);
+    }
+
+    [Fact]
+    public void Registered_raw_archives_cover_all_15_win95_mkfs_companions_and_dos_exemptions()
+    {
+        var mkfs = Win95AssetBaseline.RegisteredRawArchives
+            .Where(a => a.Kind is RawArchiveKind.FixedStructureMkf or RawArchiveKind.IndexPoolMkf)
+            .ToArray();
+        Assert.Equal(15, mkfs.Length);
+        Assert.All(mkfs, m => Assert.True(m.Required));
+
+        string[] expectedFixed = ["data.mkf", "pat.mkf", "rng.mkf", "sss.mkf"];
+        Assert.Equal(
+            expectedFixed,
+            mkfs.Where(m => m.Kind == RawArchiveKind.FixedStructureMkf).Select(m => m.FileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
+
+        string[] expectedPools = ["abc.mkf", "ball.mkf", "f.mkf", "fbp.mkf", "fire.mkf", "gop.mkf", "map.mkf", "mgo.mkf", "mus.mkf", "rgm.mkf", "sounds.mkf"];
+        Assert.Equal(
+            expectedPools,
+            mkfs.Where(m => m.Kind == RawArchiveKind.IndexPoolMkf).Select(m => m.FileName).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray());
+
+        var companions = Win95AssetBaseline.RegisteredRawArchives.Where(a => a.Kind == RawArchiveKind.CompanionFile).ToArray();
+        Assert.Contains(companions, c => c.FileName == "m_chs.slf" && c.Required);
+        Assert.Contains(companions, c => c.FileName == "m_eng.slf" && !c.Required);
+
+        var dosExempt = Win95AssetBaseline.RegisteredRawArchives.Where(a => a.Kind == RawArchiveKind.DosExempt).ToArray();
+        Assert.Contains(dosExempt, d => d.FileName == "voc.mkf" && !string.IsNullOrWhiteSpace(d.ExemptReason));
+        Assert.Contains(dosExempt, d => d.FileName == "m.msg" && !string.IsNullOrWhiteSpace(d.ExemptReason));
+        Assert.Contains(dosExempt, d => d.FileName == "word.dat" && !string.IsNullOrWhiteSpace(d.ExemptReason));
+        Assert.Contains(dosExempt, d => d.FileName == "desc.dat" && !string.IsNullOrWhiteSpace(d.ExemptReason));
+        Assert.All(dosExempt, d => Assert.False(d.Required));
     }
 }
