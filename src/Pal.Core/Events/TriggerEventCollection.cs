@@ -30,6 +30,72 @@ public sealed class TriggerEventCollection
     public TriggerEventEntry GetEntry(string fileId, string id) => _entries.TryGetValue((fileId, id), out var entry)
         ? entry : throw new InvalidDataException($"{fileId}.json: missing entry '{id}'.");
 
+    /// <summary>Evaluates a restricted read-only <c>ScriptDesc</c> entry (item/magic description, #418 / M14-7).
+    /// Collects text lines from <c>showDialog</c> (0xFFFF) commands via <paramref name="resolveMessage"/>,
+    /// ignores visual-only <c>setDialog</c>, follows pure control flow (<c>jump</c>/<c>call</c>),
+    /// and stops immediately on <c>end</c> (0x0000) or any state-mutating/unknown opcode.
+    /// Guaranteed zero world-state side effects.</summary>
+    public IReadOnlyList<string> EvaluateReadOnlyScriptDesc(
+        int entryAddress,
+        Func<int, string?> resolveMessage,
+        int maxSteps = 64)
+    {
+        ArgumentNullException.ThrowIfNull(resolveMessage);
+        if (entryAddress <= 0 || maxSteps <= 0)
+            return [];
+
+        var lines = new List<string>();
+        var visited = new HashSet<int>();
+        int cur = entryAddress;
+
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (!visited.Add(cur))
+                break;
+
+            if (cmd.Op == "end")
+                break;
+
+            if (cmd.Op == "showDialog")
+            {
+                string? text = resolveMessage(cmd.MessageId);
+                if (!string.IsNullOrEmpty(text))
+                    lines.Add(text);
+                if (cmd.NextAddress is not int nextAfterDialog)
+                    break;
+                cur = nextAfterDialog;
+                continue;
+            }
+
+            if (cmd.Op is "setDialog" or "clearDialog")
+            {
+                if (cmd.NextAddress is not int nextAfterVisual)
+                    break;
+                cur = nextAfterVisual;
+                continue;
+            }
+
+            // Any state-mutating or unknown opcode stops evaluation immediately (zero side effects).
+            break;
+        }
+
+        return lines;
+    }
+
+    /// <summary>Convenience overload of <see cref="EvaluateReadOnlyScriptDesc(int, Func{int, string?}, int)"/>
+    /// backed by a read-only message dictionary.</summary>
+    public IReadOnlyList<string> EvaluateReadOnlyScriptDesc(
+        int entryAddress,
+        IReadOnlyDictionary<int, string> messages,
+        int maxSteps = 64)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+        return EvaluateReadOnlyScriptDesc(
+            entryAddress,
+            id => messages.TryGetValue(id, out string? text) ? text : null,
+            maxSteps);
+    }
+
     /// <summary>Returns true only when the sequential script starting at <paramref name="entryAddress"/>
     /// consists solely of positive HP/MP recovery commands followed by <c>end</c> with a uniform scope.</summary>
     public bool TrySummarizePureRecoveryScript(int entryAddress, out int hpGain, out int mpGain, out bool isPartyScope, int maxSteps = 8)

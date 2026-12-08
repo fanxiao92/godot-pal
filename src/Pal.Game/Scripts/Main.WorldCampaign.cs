@@ -463,7 +463,8 @@ public partial class Main
 
             if (dynamicFont is not null && worldPalette is not null)
             {
-                shopView = new PalShopView { ZIndex = 150 };
+                shopView = new PalShopView(worldUiLutContext) { ZIndex = 150 };
+                shopView.BindResources(worldUiSpriteSheet);
                 AddChild(shopView);
                 PresentWorldShop();
             }
@@ -507,7 +508,8 @@ public partial class Main
                 : shop.SellRowsView().Select(r => r.ObjectId);
             bitmaps = worldCampaign.LoadItemBitmapsForObjects(ids);
         }
-        shopView.Present(shop, dynamicFont, worldPalette, bitmaps);
+        uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
+        shopView.Present(shop, dynamicFont, worldPalette, bitmaps, nowMs);
     }
 
     private void FreeWorldShopView()

@@ -2,187 +2,273 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Godot;
-using Pal.Core;
-using Pal.Game.Resources;
 using Pal.Core.Menu;
+using Pal.Game.Rendering;
+using Pal.Game.Resources;
 
 namespace Pal.Game.UI;
 
-/// <summary>#217 shop presentation. Draws the Core shop session's current state with the
-/// prepared dialogue font and the active scene palette (authored layout, not retail art);
-/// every drawn rune is validated against the font before presenting, so missing glyphs reject
-/// explicitly instead of rendering placeholders. Input and state stay owned by Main/Core.</summary>
+/// <summary>Route C native shop presentation (#418 / M14-7 Batch U3).
+/// Renders buy/sell lists via <c>gpSpriteUI 9..17</c> + cursor <c>69</c>, cash/owned/price boxes via
+/// <c>gpSpriteUI 44..46</c> + yellow digits <c>19..28</c>, item preview via <c>gpSpriteUI 70</c> + RG8
+/// <c>BALL</c> bitmap, and confirm sub-dialog via side-by-side <c>44..46</c> boxes with 6px shadow
+/// and <c>0xF9..0xFE</c> blinking selection. Zero <c>DrawRect</c> placeholder borders or fallback fonts.</summary>
 public sealed partial class PalShopView : Node2D
 {
+    public const byte NormalTextPaletteIndex = 0x4F;
+    public const byte HighlightTextPaletteIndex = SelectedBlinkClock.SentinelPaletteIndex;
+
+    private readonly PalUiLutContext lutContext;
+    private readonly bool ownsLutContext;
+    private readonly PalUiBoxLayer boxLayer;
+    private readonly PalIndexedDrawLayer sliceLayer;
+    private readonly PalIndexedTextBuffer textBuffer;
+    private readonly TextureRect textRect;
+
+    private readonly List<PalUiBoxDrawPlan> activeBoxPlans = new();
+    private readonly Dictionary<int, ImageTexture> ballRg8Cache = new();
+
     private ExplorationShopSession? shop;
-    private PalDialogueFont? font;
-    private Color[] palette = [];
-    private string[] buyLines = [];
-    private int selectedBuyItem;
-    private string[] buyStatusLines = [];
-    private string[] sellLines = [];
-    private int selectedSellItem;
-    private string[] sellStatusLines = [];
-    private string confirmNoText = "";
-    private string confirmYesText = "";
-    private int confirmIndex;
-    // #217/#218: the prepared native BALL sprites keyed by shop object and the selected row's
-    // resolved frame (uigame.c PAL_BuyMenu_OnItemChange and itemmenu.c draw the selected row's
-    // item.wBitmap chunk; resolution happens in Present so a missing binding fails before any
-    // partial frame is submitted, exactly like the glyph prevalidation).
+    private PalUiSpriteSheet? uiSpriteSheet;
     private IReadOnlyDictionary<int, PalSprite>? itemBitmaps;
     private (int ObjectId, int Bitmap, PalFrame Frame)? presentedItemBitmap;
 
+    public IReadOnlyList<PalUiBoxDrawPlan> ActiveBoxPlans => activeBoxPlans;
+    public int? RenderedCursorFrame { get; private set; }
+    public bool HasItemPreviewBox70 { get; private set; }
+    public int RenderedNumberDigitCount { get; private set; }
+    public int ConfirmBoxCount { get; private set; }
+    public int SelectedBlinkSlot { get; private set; }
+    public PalUiLutContext LutContext => lutContext;
+    public PalIndexedTextBuffer TextBuffer => textBuffer;
+
     /// <summary>The selected row's presented BALL bitmap (object id, bitmap word, frame size);
-    /// null while no row is selected or the binding carries the reference's empty-chunk word 0.</summary>
+    /// null while no row is selected or the binding carries empty-chunk word 0.</summary>
     public (int ObjectId, int Bitmap, int Width, int Height)? PresentedItemBitmap =>
         presentedItemBitmap is { } bitmap ? (bitmap.ObjectId, bitmap.Bitmap, bitmap.Frame.Width, bitmap.Frame.Height) : null;
 
-    /// <summary>Publishes the session's current state for drawing. Composition and glyph
-    /// validation happen here so an unrenderable state fails before any partial frame is
-    /// submitted.</summary>
-    public void Present(ExplorationShopSession shop, PalDialogueFont font, Color[] palette,
-        IReadOnlyDictionary<int, PalSprite>? itemBitmaps = null)
+    public PalShopView() : this(null) { }
+
+    public PalShopView(PalUiLutContext? sharedLutContext)
+    {
+        Name = "PalShopView";
+        TextureFilter = TextureFilterEnum.Nearest;
+
+        ownsLutContext = sharedLutContext is null;
+        lutContext = sharedLutContext ?? new PalUiLutContext();
+
+        boxLayer = new PalUiBoxLayer { Name = "ShopBoxLayer" };
+        boxLayer.BindLutContext(lutContext);
+        AddChild(boxLayer);
+
+        sliceLayer = new PalIndexedDrawLayer
+        {
+            Name = "ShopSliceLayer",
+            TextureFilter = TextureFilterEnum.Nearest,
+            Material = lutContext.SharedDefaultMaterial,
+        };
+        AddChild(sliceLayer);
+
+        textBuffer = new PalIndexedTextBuffer(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight);
+        textRect = new TextureRect
+        {
+            Name = "ShopIndexedText",
+            Position = Vector2.Zero,
+            Size = new Vector2(PalOffscreenCompositor.LogicalWidth, PalOffscreenCompositor.LogicalHeight),
+            StretchMode = TextureRect.StretchModeEnum.Keep,
+            TextureFilter = TextureFilterEnum.Nearest,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Texture = textBuffer.Texture,
+            Material = lutContext.SharedTextMaterial,
+        };
+        AddChild(textRect);
+    }
+
+    public void BindResources(PalUiSpriteSheet? uiSheet)
+    {
+        uiSpriteSheet = uiSheet;
+    }
+
+    /// <summary>Publishes the shop session's current state into Route C layers. Composition and strict
+    /// bitmap glyph validation happen here so any missing glyph fails closed before rendering.</summary>
+    public void Present(
+        ExplorationShopSession shop,
+        PalDialogueFont font,
+        Color[] palette,
+        IReadOnlyDictionary<int, PalSprite>? itemBitmaps = null,
+        uint nowMs = 0)
     {
         ArgumentNullException.ThrowIfNull(shop);
+        ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(palette);
-        if (palette.Length != 256) throw new InvalidDataException("Shop rendering requires the active 256-color scene palette.");
+        if (palette.Length != 256)
+            throw new InvalidDataException("Shop rendering requires the active 256-color scene palette.");
+
         this.shop = shop;
-        this.font = font;
-        this.palette = palette.ToArray();
         this.itemBitmaps = itemBitmaps;
-        buyLines = [];
-        buyStatusLines = [];
-        sellLines = [];
-        sellStatusLines = [];
-        confirmNoText = "";
-        confirmYesText = "";
+        if (lutContext.UsesLocalFallbackLut)
+            lutContext.SetFallbackPalette(palette);
+        SelectedBlinkSlot = SelectedBlinkClock.ComputeSlot(nowMs);
+        lutContext.SetSelectedBlinkSlot(SelectedBlinkSlot);
+
+        activeBoxPlans.Clear();
+        RenderedCursorFrame = null;
+        HasItemPreviewBox70 = false;
+        RenderedNumberDigitCount = 0;
+        ConfirmBoxCount = 0;
         presentedItemBitmap = null;
-        if (shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm)
+        textBuffer.Clear();
+        var slices = new List<(Texture2D Texture, Vector2 Position)>();
+
+        if (shop.Mode == ExplorationShopMode.Closed)
+        {
+            CommitLayers(slices);
+            return;
+        }
+
+        bool isBuyMode = shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm;
+        bool isConfirm = shop.Mode is ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm;
+
+        string[] lines;
+        int selectedIndex;
+        string[] statusLabels;
+        int[] statusValues;
+
+        if (isBuyMode)
         {
             var rows = shop.BuyRowsView();
-            selectedBuyItem = shop.SelectedBuyItem;
-            buyLines = rows.Select(row => $"{row.Name} {row.Price}").ToArray();
+            selectedIndex = shop.SelectedBuyItem;
+            lines = rows.Select(r => $"{r.Name} {r.Price}").ToArray();
             var status = shop.BuyStatusView();
-            buyStatusLines = [$"{status.CashLabel}:{status.Cash}", $"{status.OwnedLabel}:{status.Owned}"];
-            presentedItemBitmap = ResolveItemBitmap(rows[selectedBuyItem].ObjectId, rows[selectedBuyItem].Bitmap);
-            if (shop.Mode == ExplorationShopMode.BuyConfirm) LoadConfirm();
+            statusLabels = [status.CashLabel, status.OwnedLabel];
+            statusValues = [(int)Math.Min(status.Cash, int.MaxValue), status.Owned];
+            presentedItemBitmap = ResolveItemBitmap(rows[selectedIndex].ObjectId, rows[selectedIndex].Bitmap);
         }
-        else if (shop.Mode is ExplorationShopMode.SellList or ExplorationShopMode.SellConfirm)
+        else
         {
             var rows = shop.SellRowsView();
-            selectedSellItem = shop.SelectedSellItem;
-            sellLines = rows.Select(row => $"{row.Name} X{row.Amount} {row.Price}").ToArray();
+            selectedIndex = shop.SelectedSellItem;
+            lines = rows.Select(r => $"{r.Name} X{r.Amount} {r.Price}").ToArray();
             var status = shop.SellStatusView();
-            // The empty bag keeps the sell page presentable (itemmenu.c counts an empty
-            // inventory without rejecting): uigame.c PAL_SellMenu_OnItemChange over object 0
-            // draws the cash panel and leaves the price box empty; no row means no picture.
-            sellStatusLines = rows.Count == 0
-                ? [$"{status.CashLabel}:{status.Cash}"]
-                : [$"{status.CashLabel}:{status.Cash}", $"{status.PriceLabel}:{status.Price}"];
-            presentedItemBitmap = rows.Count > 0
-                ? ResolveItemBitmap(rows[selectedSellItem].ObjectId, rows[selectedSellItem].Bitmap)
-                : null;
-            if (shop.Mode == ExplorationShopMode.SellConfirm) LoadConfirm();
+            if (rows.Count == 0)
+            {
+                statusLabels = [status.CashLabel];
+                statusValues = [(int)Math.Min(status.Cash, int.MaxValue)];
+                presentedItemBitmap = null;
+            }
+            else
+            {
+                statusLabels = [status.CashLabel, status.PriceLabel];
+                statusValues = [(int)Math.Min(status.Cash, int.MaxValue), status.Price];
+                presentedItemBitmap = ResolveItemBitmap(rows[selectedIndex].ObjectId, rows[selectedIndex].Bitmap);
+            }
         }
-        PalMenuView.ValidateTexts(font!, buyLines.Concat(buyStatusLines).Concat(sellLines).Concat(sellStatusLines)
-            .Append(confirmNoText).Append(confirmYesText));
-        QueueRedraw();
-        void LoadConfirm()
+
+        string confirmNoText = "";
+        string confirmYesText = "";
+        int confirmIndex = 0;
+        if (isConfirm)
         {
             var confirm = shop.ConfirmView();
             confirmNoText = confirm.NoLabel;
             confirmYesText = confirm.YesLabel;
             confirmIndex = confirm.SelectedIndex;
         }
-    }
 
-    public override void _Draw()
-    {
-        if (shop is null || font is null || palette.Length != 256 || shop.Mode == ExplorationShopMode.Closed) return;
-        MenuWindowColors colors = PalConfirmDialogView.ResolveWindowColors(palette);
-        bool isBuyMode = shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm;
-        string[] lines = isBuyMode ? buyLines : sellLines;
-        int selectedIndex = isBuyMode ? selectedBuyItem : selectedSellItem;
-        string[] statusLines = isBuyMode ? buyStatusLines : sellStatusLines;
-        int itemWidth = presentedItemBitmap is { } preview ? preview.Frame.Width : 0;
-        int itemHeight = presentedItemBitmap is { } previewSize ? previewSize.Frame.Height : 0;
+        PalMenuView.ValidateTexts(font, lines.Concat(statusLabels).Append(confirmNoText).Append(confirmYesText));
 
-        // Windowed 98-style shop panels: leaves the underlying shop scene visible around the
-        // list, item preview, and cash/status frames, and uses filled: false on every border.
-        ShopWindowLayout layout = ShopWindowLayout.Compute(
-            lines.Length,
-            selectedIndex,
-            statusLines.Length,
-            itemWidth,
-            itemHeight);
+        // 1. Buy/Sell list box (gpSpriteUI 9..17) + cursor 69
+        if (uiSpriteSheet is not null)
+            activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(uiSpriteSheet, new Vector2I(100, 8), rows: 9, columns: 12, style: 1));
 
-        DrawPanel(layout.ListPanel, colors);
-        Color normalText = PalConfirmDialogView.ToColor(colors.NormalText);
-        Color selectedText = PalConfirmDialogView.ToColor(colors.SelectedText);
-        Color selectedCursor = PalConfirmDialogView.ToColor(colors.SelectedCursor);
-        Color selectedRowFill = PalConfirmDialogView.ToColor(colors.SelectedRowFill);
-        Color shadow = PalConfirmDialogView.ToColor(colors.TextShadow);
-
-        for (int visible = 0; visible < layout.VisibleRowCount; visible++)
+        int firstVisible = Math.Max(0, selectedIndex - 4);
+        int visibleCount = Math.Min(9, Math.Max(0, lines.Length - firstVisible));
+        for (int v = 0; v < visibleCount; v++)
         {
-            int index = layout.FirstVisibleRow + visible;
-            bool selected = index == selectedIndex;
-            int rowY = layout.ListPanel.Y + 6 + visible * MenuWindowTheme.RowHeight;
-            if (selected)
+            int idx = firstVisible + v;
+            bool isSel = idx == selectedIndex;
+            int y = 16 + v * 16;
+            if (isSel)
             {
-                DrawRect(new Rect2(layout.ListPanel.X + 3, rowY - 1, layout.ListPanel.Width - 6, 16), selectedRowFill, filled: true);
-                DrawRect(new Rect2(layout.ListPanel.X + 5, rowY + 5, 6, 6), selectedCursor, filled: true);
+                RenderedCursorFrame = PalUiSpriteSheet.CursorActive;
+                if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.CursorActive, out var cursor))
+                    slices.Add((cursor.Texture, new Vector2(108, y + 4)));
             }
-            DrawBitmapText(lines[index], layout.ListPanel.X + 14, rowY, selected ? selectedText : normalText, shadow);
+            textBuffer.DrawText(font, lines[idx], 120, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
         }
 
-        if (presentedItemBitmap is { } itemBitmap && layout.PreviewPanel is { } previewRect)
+        // 2. Item preview box (gpSpriteUI 70) + RG8 BALL bitmap
+        if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.ItemPreviewBox, out var previewSlice))
         {
-            DrawPanel(previewRect, colors);
-            DrawItemBitmap(itemBitmap.Frame, layout.ItemBitmapX, layout.ItemBitmapY);
+            slices.Add((previewSlice.Texture, new Vector2(14, 12)));
+            HasItemPreviewBox70 = true;
+        }
+        if (presentedItemBitmap is { } itemBitmap)
+            slices.Add((GetOrCreateBallTexture(itemBitmap.ObjectId, itemBitmap.Frame), new Vector2(22, 18)));
+
+        // 3. Cash / Owned / Price single-line boxes (gpSpriteUI 44..46) + yellow digits (19..28)
+        for (int i = 0; i < statusLabels.Length; i++)
+        {
+            int y = 96 + i * 34;
+            if (uiSpriteSheet is not null)
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, new Vector2I(8, y), length: 4));
+            textBuffer.DrawText(font, statusLabels[i], 14, y + 4, NormalTextPaletteIndex);
+            EmitYellowDigits(statusValues[i], 5, 50, y + 8, slices);
         }
 
-        DrawPanel(layout.StatusPanel, colors);
-        for (int i = 0; i < statusLines.Length; i++)
-            DrawBitmapText(statusLines[i], layout.StatusPanel.X + 8, layout.StatusPanel.Y + 6 + i * MenuWindowTheme.RowHeight, normalText, shadow);
+        // 4. Side-by-side 44..46 confirm boxes with 6px shadow
+        if (isConfirm)
+        {
+            var leftRect = new Rect2I(92, 118, 60, 26);
+            var rightRect = new Rect2I(166, 118, 60, 26);
+            if (uiSpriteSheet is not null)
+            {
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, leftRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, rightRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
+                ConfirmBoxCount = 2;
+            }
+            textBuffer.DrawText(font, confirmNoText, leftRect.Position.X + 12, leftRect.Position.Y + 4,
+                confirmIndex == 0 ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+            textBuffer.DrawText(font, confirmYesText, rightRect.Position.X + 12, rightRect.Position.Y + 4,
+                confirmIndex == 1 ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+        }
 
-        DrawConfirmBox(colors, normalText, selectedText, selectedCursor, selectedRowFill, shadow);
+        CommitLayers(slices);
     }
 
-    /// <summary>uigame.c PAL_ConfirmMenu's No/Yes box: two single rows, the cursor on the
-    /// selected one; absent outside the confirm phases.</summary>
-    private void DrawConfirmBox(
-        MenuWindowColors colors,
-        Color normalText,
-        Color selectedText,
-        Color selectedCursor,
-        Color selectedRowFill,
-        Color shadow)
+    private void CommitLayers(List<(Texture2D Texture, Vector2 Position)> slices)
     {
-        if (shop!.Mode is not (ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm)) return;
-        UiRect confirm = MenuWindowTheme.ConfirmPanel;
-        DrawPanel(confirm, colors);
-
-        int selectedRowY = confirm.Y + 5 + confirmIndex * MenuWindowTheme.RowHeight;
-        DrawRect(new Rect2(confirm.X + 3, selectedRowY - 1, confirm.Width - 6, 16), selectedRowFill, filled: true);
-        DrawRect(new Rect2(confirm.X + 5, selectedRowY + 5, 6, 6), selectedCursor, filled: true);
-        DrawBitmapText(confirmNoText, confirm.X + 14, confirm.Y + 5, confirmIndex == 0 ? selectedText : normalText, shadow);
-        DrawBitmapText(confirmYesText, confirm.X + 14, confirm.Y + 23, confirmIndex == 1 ? selectedText : normalText, shadow);
+        boxLayer.SetPlans(activeBoxPlans);
+        sliceLayer.SetCommands(slices.ToArray());
+        textBuffer.Commit();
     }
 
-    private void DrawPanel(UiRect rect, MenuWindowColors colors)
+    private void EmitYellowDigits(int value, int maxDigits, int originX, int originY, List<(Texture2D, Vector2)> slices)
     {
-        var box = new Rect2(rect.X, rect.Y, rect.Width, rect.Height);
-        DrawRect(box, PalConfirmDialogView.ToColor(colors.PanelBackground), filled: true);
-        DrawRect(box, PalConfirmDialogView.ToColor(colors.Border), filled: false, width: 1);
+        if (uiSpriteSheet is null)
+            return;
+        int clamped = Math.Clamp(value, 0, 99999);
+        Span<int> digits = stackalloc int[5];
+        int count = 0;
+        do
+        {
+            digits[count++] = clamped % 10;
+            clamped /= 10;
+        } while (clamped > 0 && count < maxDigits);
+
+        int start = Math.Max(0, maxDigits - count);
+        for (int i = 0; i < count; i++)
+        {
+            int d = digits[count - 1 - i];
+            if (uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.YellowDigitsStart + d, out var slice))
+            {
+                slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
+                RenderedNumberDigitCount++;
+            }
+        }
     }
 
-    /// <summary>Resolves one shop row's BALL bitmap through the prepared native chain. The
-    /// empty-chunk word 0 draws no picture; any other word must have its prepared chunk bound
-    /// — a missing binding fails closed instead of drawing a placeholder.</summary>
     private (int ObjectId, int Bitmap, PalFrame Frame)? ResolveItemBitmap(int objectId, int bitmap)
     {
         if (bitmap == 0) return null;
@@ -193,37 +279,24 @@ public sealed partial class PalShopView : Node2D
         return (objectId, bitmap, frame);
     }
 
-    private void DrawItemBitmap(PalFrame frame, int x, int y)
+    private ImageTexture GetOrCreateBallTexture(int objectId, PalFrame frame)
     {
-        // PAL_RLEBlitToSurface: every visible pixel is one palette index of the active screen
-        // palette; transparent (alpha 0) pixels leave the underlying box untouched.
-        for (int row = 0; row < frame.Height; row++)
-            for (int column = 0; column < frame.Width; column++)
-            {
-                int pixel = row * frame.Width + column;
-                if (frame.Alpha[pixel] == 0) continue;
-                DrawRect(new Rect2(x + column, y + row, 1, 1), PaletteColor(frame.Indices[pixel]));
-            }
+        if (ballRg8Cache.TryGetValue(objectId, out var cached))
+            return cached;
+        var tex = PalIndexedTextureFactory.CreateRg8FromFrame(frame);
+        ballRg8Cache[objectId] = tex;
+        return tex;
     }
 
-    private int DrawBitmapText(string text, int x, int y, Color textColor, Color shadowColor)
+    protected override void Dispose(bool disposing)
     {
-        foreach (Rune rune in text.EnumerateRunes())
+        if (disposing)
         {
-            PalDialogueGlyph glyph = font!.GetGlyph(rune.Value);
-            for (int row = 0; row < glyph.Height; row++)
-            for (int column = 0; column < glyph.Width; column++)
-            {
-                if (!glyph.IsSet(column, row)) continue;
-                DrawRect(new Rect2(x + column + 1, y + row, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column, y + row + 1, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column + 1, y + row + 1, 1, 1), shadowColor);
-                DrawRect(new Rect2(x + column, y + row, 1, 1), textColor);
-            }
-            x += glyph.Width;
+            ballRg8Cache.Clear();
+            textBuffer.Dispose();
+            if (ownsLutContext)
+                lutContext.Dispose();
         }
-        return x;
+        base.Dispose(disposing);
     }
-
-    private Color PaletteColor(int index) => palette[index];
 }

@@ -169,6 +169,83 @@ public sealed class ExplorationMenuSystemAudioTests
         Assert.Equal(ExplorationSystemItemKind.Load, menu.SystemItemKind(1));
     }
 
+    [Fact]
+    public void System_menu_explicitly_distinguishes_authentic_word_11_15_from_desktop_extensions()
+    {
+        var menu = CreateMenu(new ExplorationSystemAudioSettings(), ExplorationSystemMenuLabels.Chinese);
+        Assert.Equal(ExplorationSystemItemOrigin.AuthenticWordTable, menu.SystemItemOrigin(0));
+        Assert.Equal(11, menu.AuthenticSystemWordIndex(0));
+        Assert.Equal(ExplorationSystemItemOrigin.AuthenticWordTable, menu.SystemItemOrigin(1));
+        Assert.Equal(12, menu.AuthenticSystemWordIndex(1));
+        Assert.Equal(ExplorationSystemItemOrigin.AuthenticWordTable, menu.SystemItemOrigin(2));
+        Assert.Equal(13, menu.AuthenticSystemWordIndex(2));
+        Assert.Equal(ExplorationSystemItemOrigin.AuthenticWordTable, menu.SystemItemOrigin(3));
+        Assert.Equal(14, menu.AuthenticSystemWordIndex(3));
+        Assert.Equal(ExplorationSystemItemOrigin.DesktopExtension, menu.SystemItemOrigin(4));
+        Assert.Null(menu.AuthenticSystemWordIndex(4));
+        Assert.Equal(ExplorationSystemItemOrigin.DesktopExtension, menu.SystemItemOrigin(5));
+        Assert.Null(menu.AuthenticSystemWordIndex(5));
+        Assert.Equal(ExplorationSystemItemOrigin.DesktopExtension, menu.SystemItemOrigin(6));
+        Assert.Null(menu.AuthenticSystemWordIndex(6));
+        Assert.Equal(ExplorationSystemItemOrigin.DesktopExtension, menu.SystemItemOrigin(7));
+        Assert.Null(menu.AuthenticSystemWordIndex(7));
+        Assert.Equal(ExplorationSystemItemOrigin.AuthenticWordTable, menu.SystemItemOrigin(8));
+        Assert.Equal(15, menu.AuthenticSystemWordIndex(8));
+    }
+
+    [Fact]
+    public void EvaluateReadOnlyScriptDesc_extracts_messages_and_stops_on_mutating_opcodes_without_side_effects()
+    {
+        string sha = new string('a', 64);
+        string indexJson = $$"""
+        {
+          "formatVersion": 1,
+          "profile": "faithful",
+          "source": { "archive": "SSS.MKF", "chunk": 4, "byteOrder": "little", "instructionCount": 8, "byteLength": 64, "sha256": "{{sha}}" },
+          "files": ["desc"]
+        }
+        """;
+        string eventsJson = """
+        {
+          "formatVersion": 1,
+          "profile": "faithful",
+          "fileId": "desc",
+          "entries": [
+            { "id": "herb_desc", "owner": { "type": "object", "id": 150 }, "slot": "item.wScriptDesc", "kind": "auto", "target": "L1", "sourceAddress": 1 },
+            { "id": "mutating_desc", "owner": { "type": "object", "id": 151 }, "slot": "item.wScriptDesc", "kind": "auto", "target": "L4", "sourceAddress": 4 }
+          ],
+          "commands": [
+            { "label": "L0", "op": "end", "mode": "keep", "next": "L1", "source": { "index": 0, "opcode": 0, "operands": [0, 0, 0] } },
+            { "label": "L1", "op": "showDialog", "messageId": 10, "descriptionLineWord": 0, "next": "L2", "source": { "index": 1, "opcode": 65535, "operands": [10, 0, 0] } },
+            { "label": "L2", "op": "showDialog", "messageId": 11, "descriptionLineWord": 0, "next": "L3", "source": { "index": 2, "opcode": 65535, "operands": [11, 0, 0] } },
+            { "label": "L3", "op": "end", "mode": "keep", "next": "L4", "source": { "index": 3, "opcode": 0, "operands": [0, 0, 0] } },
+            { "label": "L4", "op": "showDialog", "messageId": 12, "descriptionLineWord": 0, "next": "L5", "source": { "index": 4, "opcode": 65535, "operands": [12, 0, 0] } },
+            { "label": "L5", "op": "changeHp", "scope": 0, "amount": 50, "next": "L6", "source": { "index": 5, "opcode": 27, "operands": [0, 50, 0] } },
+            { "label": "L6", "op": "showDialog", "messageId": 13, "descriptionLineWord": 0, "next": "L7", "source": { "index": 6, "opcode": 65535, "operands": [13, 0, 0] } },
+            { "label": "L7", "op": "end", "mode": "keep", "next": null, "source": { "index": 7, "opcode": 0, "operands": [0, 0, 0] } }
+          ]
+        }
+        """;
+        var collection = Pal.Core.Events.TriggerEventCollection.Parse(
+            indexJson,
+            new Dictionary<string, string> { ["desc"] = eventsJson });
+        var messages = new Dictionary<int, string>
+        {
+            [10] = "止血草",
+            [11] = "恢复少量体力",
+            [12] = "前置说明",
+            [13] = "不应到达",
+        };
+
+        var lines = collection.EvaluateReadOnlyScriptDesc(1, messages);
+        Assert.Equal(["止血草", "恢复少量体力"], lines);
+
+        var guarded = collection.EvaluateReadOnlyScriptDesc(4, messages);
+        Assert.Equal(["前置说明"], guarded);
+
+        Assert.Empty(collection.EvaluateReadOnlyScriptDesc(0, messages));
+    }
+
     private static void EnterSystemItems(ExplorationMenuSession menu)
     {
         menu.Open();
