@@ -473,6 +473,194 @@ public class WorldBattleVisualClosureTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task World_battle_reuses_fighter_sprites_directory_for_summon_god_presentation()
+    {
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = new M14WorldFixture(
+            obj1Trigger: 1,
+            commandsJson: commandsJson,
+            fighterSpriteIds: [0, 10],
+            includeSummonSpell203: true);
+        string saveRoot = "user://m14-3-summon-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--battle-fighter-sprites", fixture.FighterSpritesDirUri!,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        int prevMaxFps = Engine.MaxFps;
+        Engine.MaxFps = 60;
+        try
+        {
+            bool observedSummonSprite = false;
+            var seenSfx = new HashSet<int>();
+            void ObserveSummon()
+            {
+                var snap = host.Main.WorldBattleView?.DrawSnapshot;
+                if (snap is null) return;
+                foreach (int sfx in snap.Value.DispatchedSfxIds) seenSfx.Add(sfx);
+                if (snap.Value.SortedSprites.Any(s => s.Kind == StoryBattleSpriteKind.Summon && s.SlotOrIndex == 10))
+                    observedSummonSprite = true;
+            }
+            host.Main.UpdateCompleted += ObserveSummon;
+            try
+            {
+                await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+
+                // Select summon magic (203, first magic slot) -> all-enemy summon auto-casts on Enter
+                host.Tap(Key.M);
+                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.WorldBattleMode is StoryBattlePresentation.Feedback or StoryBattlePresentation.TargetMenu or StoryBattlePresentation.Resolving, maxFrames: 120);
+                if (host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu)
+                    host.Tap(Key.Enter);
+
+                await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round >= 1, maxFrames: 1200);
+
+                AssertThat(observedSummonSprite)
+                    .OverrideFailureMessage($"observedSummon={observedSummonSprite} completions={host.Main.WorldBattleSpellCompletions} sfx=[{string.Join(",", seenSfx)}] round={host.Main.WorldBattle!.Current.Round}")
+                    .IsTrue();
+                AssertThat(seenSfx.Contains(77)).IsTrue();
+                AssertThat(host.Main.WorldBattleSpellCompletions).IsGreaterEqual(1);
+            }
+            finally
+            {
+                host.Main.UpdateCompleted -= ObserveSummon;
+            }
+        }
+        finally
+        {
+            Engine.MaxFps = prevMaxFps;
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_battle_applies_battlefield_base_screen_wave_and_advances_phase()
+    {
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
+        using var fixture = new M14WorldFixture(
+            obj1Trigger: 1,
+            commandsJson: commandsJson,
+            battlefieldScreenWave: 5);
+        string saveRoot = "user://m14-3-wave-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.FromArguments(
+            "--world-manifest", fixture.ManifestUri,
+            "--campaign-data", fixture.CampaignDataUri,
+            "--story-language", "zh-Hans",
+            "--save-directory", saveRoot,
+            "--battle-seed", "1");
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            int maxObservedWaveLevel = 0;
+            var observedPhases = new HashSet<int>();
+            void ObserveWave()
+            {
+                var view = host.Main.WorldBattleView;
+                if (view is null) return;
+                if (view.DrawSnapshot.WaveLevel > maxObservedWaveLevel)
+                    maxObservedWaveLevel = view.DrawSnapshot.WaveLevel;
+                observedPhases.Add(view.DrawSnapshot.WavePhase);
+            }
+            host.Main.UpdateCompleted += ObserveWave;
+            try
+            {
+                await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+                host.Tap(Key.Enter);
+                await host.Wait(() => host.Main.WorldBattleActive && host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+                await host.Wait(() => observedPhases.Count >= 2, maxFrames: 300);
+
+                AssertThat(maxObservedWaveLevel).IsGreaterEqual(5);
+                AssertThat(host.Main.WorldBattleView!.Compositor!.WaveLevel).IsEqual(5);
+                AssertThat(observedPhases.Count).IsGreaterEqual(2);
+            }
+            finally
+            {
+                host.Main.UpdateCompleted -= ObserveWave;
+            }
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase]
+    public void Battle_view_renders_confused_enemy_friendly_fire_effect_frames_9_to_11()
+    {
+        using var fixture = new M14WorldFixture(
+            obj1Trigger: 1,
+            commandsJson: """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""",
+            includeEffectSprite60Frames: true);
+
+        var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        var campaign = NativeCampaignData.Load(
+            fixture.CampaignDataUri,
+            "zh-Hans",
+            effectSpritesDirectory: fixture.EffectSpritesDirUri);
+        var visual = campaign.BuildBattleVisualProfile([0], enemyTeamId: 1, palette);
+
+        var view = new PalStoryBattleView();
+        try
+        {
+            view.Initialize(palette, font: null, campaign.Words, [150], visual, enemyTeamId: 1, ["P1"]);
+            var enemy0 = new ClassicBattleEnemy(1, 1, 50, 5, 5, 5, 0);
+            var enemy1 = new ClassicBattleEnemy(1, 1, 50, 5, 5, 5, 0);
+            var player = new ClassicBattlePlayer(0, 150, 150, 20, 10, 10);
+            var session = new ClassicBattleSession(
+                new ClassicBattleDefinition([player], [enemy0, enemy1]),
+                new FixedBattleRandom(0));
+
+            var actorPos = new Vector2(80, 120);
+            var targetPos = new Vector2(140, 130);
+            var pres = new StoryEnemyFriendlyFirePresentation(0, 1, actorPos, targetPos, targetFrame0Height: 30);
+            var idle = new[] { new StoryEnemyIdleState(1, 1), new StoryEnemyIdleState(1, 1) };
+
+            var observedFrames = new List<int>();
+            for (int pose = 0; pose < StoryEnemyFriendlyFirePresentation.EffectFrameCount; pose++)
+            {
+                var snap = pres.At(pose);
+                AssertThat(snap.HasValue).IsTrue();
+                view.Present(session.Current, StoryBattlePresentation.Feedback, idle, enemyFriendlyFirePresentation: snap);
+                var entry = view.DrawSnapshot.SortedSprites.FirstOrDefault(s => s.Kind == StoryBattleSpriteKind.ConfusedHitEffect);
+                AssertThat(entry.Kind).IsEqual(StoryBattleSpriteKind.ConfusedHitEffect);
+                AssertThat(entry.SlotOrIndex).IsEqual(1);
+                AssertThat(entry.Position).IsEqual(new Vector2(110f, 130f)); // (80+140)/2=110, 130 - 30/3 + 10 = 130
+                observedFrames.Add(entry.Frame);
+            }
+
+            AssertThat(observedFrames.ToArray()).IsEqual(new[] { 9, 10, 11 });
+            AssertThat(pres.At(StoryEnemyFriendlyFirePresentation.EffectFrameCount).HasValue).IsFalse();
+        }
+        finally
+        {
+            view.ReleaseTextures();
+            view.Free();
+        }
+    }
+
     private sealed class FixedBattleRandom(int value) : IBattleRandom
     {
         public int NextInclusive(int minInclusive, int maxInclusive) => Math.Clamp(value, minInclusive, maxInclusive);
@@ -513,7 +701,9 @@ public class WorldBattleVisualClosureTests
             int enemyBattleEndScript = 0,
             bool includeEnemyChunkZeroTeam2 = false,
             bool includeMissingEnemy2Team3 = false,
-            bool includeDialogueResources = false)
+            bool includeDialogueResources = false,
+            int battlefieldScreenWave = 0,
+            bool includeSummonSpell203 = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -569,7 +759,7 @@ public class WorldBattleVisualClosureTests
             for (int r = 0; r < 6; r++)
             {
                 int[] learned = new int[32];
-                learned[0] = 201;
+                learned[0] = includeSummonSpell203 ? 203 : 201;
                 baseline.Roles.Add(new PalWorldRoleBaseline
                 {
                     RoleId = r, SpriteNum = r + 1, Level = 1,
@@ -609,7 +799,7 @@ public class WorldBattleVisualClosureTests
             for (int r = 0; r < 6; r++)
             {
                 int[] learned = new int[32];
-                learned[0] = 201;
+                learned[0] = includeSummonSpell203 ? 203 : 201;
                 campaign.Roles.Add(new PalCampaignRole
                 {
                     RoleId = r, BattleSprite = r == 1 ? role1BaseBattleSprite : r, SpriteNum = r + 1, NameWord = 36 + r, Level = 1,
@@ -668,6 +858,22 @@ public class WorldBattleVisualClosureTests
                 MagicId = 10, BaseDamage = 40, Elemental = 0, CostMp = 10,
                 Type = (int)BattleMagicType.Normal, Sound = 55, Effect = 3, Speed = 0, Wave = 4,
             });
+            if (includeSummonSpell203)
+            {
+                campaign.Magics.Add(new PalCampaignMagic
+                {
+                    MagicId = 12, BaseDamage = 50, Elemental = 0, CostMp = 10,
+                    Type = (int)BattleMagicType.Summon, Sound = 77, Effect = 0, SummonEffect = 0, Speed = 0, Wave = 0,
+                });
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 203, View = "magic", RawWords = [12, 0, 0, 0, 0, 0, 0x001A] });
+            }
+            if (battlefieldScreenWave > 0)
+            {
+                campaign.BattleFields.Add(new PalCampaignBattleField
+                {
+                    BattleFieldId = 0, ScreenWave = battlefieldScreenWave, MagicEffect = new int[5],
+                });
+            }
             // Enemy spell 202 -> MagicId=11 (FIRE effect 4, Sound=66)
             campaign.Magics.Add(new PalCampaignMagic
             {

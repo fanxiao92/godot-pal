@@ -932,6 +932,16 @@ public sealed class NativeCampaignData
 
         var uiSprite = LoadUiSprite();
         var summons = new Dictionary<int, PalSprite>();
+        if (fighterDirConfigured)
+        {
+            foreach (var projected in projectedMagicVisuals.Values)
+                for (BattleMagicVisualSpec? part = projected; part is not null; part = part.FollowUpVisual)
+                {
+                    if (part.Type != BattleMagicType.Summon || summons.ContainsKey(part.SummonSpriteChunkIndex)) continue;
+                    var sprite = LoadBattleSummonSprite(part.SummonSpriteChunkIndex);
+                    if (sprite is not null) summons[part.SummonSpriteChunkIndex] = sprite;
+                }
+        }
         foreach (var spell in spells ?? Array.Empty<BattleMagicVisualSpec>())
             for (BattleMagicVisualSpec? part = spell; part is not null; part = part.FollowUpVisual)
             {
