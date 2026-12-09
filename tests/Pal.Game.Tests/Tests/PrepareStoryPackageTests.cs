@@ -256,12 +256,12 @@ public class PrepareStoryPackageTests
                 AssertThat(story.BattleContent.Players[1].Equipment[3]).IsEqual(0);
                 AssertThat(story.BattleContent.RoleEquipment.Count).IsEqual(0);
                 visual.RequireReferencePresentation();
-                AssertThat(visual.NumberSprite is null).IsTrue();
+                AssertThat(visual.UiSprite is null).IsTrue();
                 AssertThat(visual.BlueNumberFrames.Count).IsEqual(0);
                 Exception? failure = null;
-                try { visual.RequireNumberPresentation(); } catch (Exception error) { failure = error; }
+                try { visual.RequireUiSprite(); } catch (Exception error) { failure = error; }
                 AssertThat(failure?.GetType() == typeof(InvalidDataException)).IsTrue();
-                AssertThat(failure!.Message.Contains("NumberSpriteUri", StringComparison.Ordinal)).IsTrue();
+                AssertThat(failure!.Message.Contains("UiSpriteUri", StringComparison.Ordinal)).IsTrue();
             }
         }
         AssertThat(Directory.Exists(output)).IsFalse();
@@ -303,12 +303,12 @@ public class PrepareStoryPackageTests
                         AssertThat(story.BattleContent.InitialRoles[0].Hp).IsEqual(88);
                         AssertThat(story.BattleContent.Players[0].Hp).IsEqual(88);
                         AssertThat(story.BattleContent.InitialRoles[0].Mp).IsEqual(20);
-                        AssertThat(visual.NumberSprite is null).IsTrue();
+                        AssertThat(visual.UiSprite is null).IsTrue();
                         AssertThat(visual.BlueNumberFrames.Count).IsEqual(0);
                         Exception? failure = null;
-                        try { visual.RequireNumberPresentation(); } catch (Exception error) { failure = error; }
+                        try { visual.RequireUiSprite(); } catch (Exception error) { failure = error; }
                         AssertThat(failure?.GetType() == typeof(InvalidDataException)).IsTrue();
-                        AssertThat(failure!.Message.Contains("NumberSpriteUri", StringComparison.Ordinal)).IsTrue();
+                        AssertThat(failure!.Message.Contains("UiSpriteUri", StringComparison.Ordinal)).IsTrue();
                     }
                     else
                     {
@@ -319,7 +319,7 @@ public class PrepareStoryPackageTests
                         AssertThat(story.BattleContent.Players[0].Equipment.ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0, 0 });
                         AssertThat(story.BattleContent.RoleEquipment[0].ToArray()).IsEqual(new[] { 0, 0, 0, 0, 0, 0 });
                         AssertThat(story.BattleContent.Players.Select(p => p.Hp).ToArray()).IsEqual(new[] { 100, 25 });
-                        visual.RequireNumberPresentation();
+                        visual.RequireUiSprite();
                     }
                 }
             }
@@ -343,7 +343,7 @@ public class PrepareStoryPackageTests
                 throw new InvalidOperationException($"M6-155 prefix instruction count: expected 11, actual {story.Events.InstructionCount}.");
             var visual = NativeBattleVisualProfile.Load(fixture.VisualUri, story);
             visual.RequireReferencePresentation();
-            visual.RequireNumberPresentation();
+            visual.RequireUiSprite();
             // Independent complete literal stream reviewed in U12, not derived from the fixture conversion.
             int[][] rows = [ [134, 0, 65535, 8], [29, 1, 65533, 0], [60, 0, 0, 0],
                 [65535, 1, 0, 0], [7, 18, 8, 0], [60, 0, 0, 0], [65535, 2, 0, 0],
@@ -428,7 +428,7 @@ public class PrepareStoryPackageTests
                         throw new InvalidOperationException($"M6-155 prefix instruction count: expected 11, actual {story.Events.InstructionCount}.");
                     var visual = NativeBattleVisualProfile.Load(fixture.VisualUri, story);
                     visual.RequireReferencePresentation();
-                    visual.RequireNumberPresentation();
+                    visual.RequireUiSprite();
                     // Independent complete literal stream reviewed in U12, not derived from the fixture conversion.
                     int[][] rows = [ [134, 0, 65535, 8], [29, 1, sourceWord, 0], [60, 0, 0, 0],
                         [65535, 1, 0, 0], [7, 18, 8, 0], [60, 0, 0, 0], [65535, 2, 0, 0],
@@ -830,36 +830,36 @@ public class PrepareStoryPackageTests
     }
 
     [TestCase]
-    public void PublicPrepareBindsNumberSpriteWithExactNativeClosure()
+    public void PublicPrepareBindsUiSpriteWithExactNativeClosure()
     {
         using var source = new Preparation();
-        source.Native.AddNumberSprite();
+        source.Native.AddUiSprite();
         var metadata = JsonNode.Parse(File.ReadAllText(source.Metadata))!;
-        metadata["visual"]!["numberSpriteUri"] = source.Native.Profile.NumberSpriteUri;
+        metadata["visual"]!["uiSpriteUri"] = source.Native.Profile.UiSpriteUri;
         File.WriteAllText(source.Metadata, metadata.ToJsonString());
         string[] before = source.Snapshot();
         var result = PrepareStoryPackage.Prepare(source.Input, source.Output);
         var visual = NativeBattleVisualProfile.Load(result.VisualUri, NativeStoryProfile.Load(result.StoryUri));
-        visual.RequireNumberPresentation();
+        visual.RequireUiSprite();
         AssertThat(visual.BlueNumberFrames[0].Index).IsEqual(29);
         AssertThat(visual.CyanNumberFrames[9].Index).IsEqual(65);
-        AssertThat(visual.ResourceSha256[source.Native.Profile.NumberSpriteUri]).IsEqual(Godot.FileAccess.GetSha256(source.Native.Profile.NumberSpriteUri));
+        AssertThat(visual.ResourceSha256[source.Native.Profile.UiSpriteUri]).IsEqual(Godot.FileAccess.GetSha256(source.Native.Profile.UiSpriteUri));
         AssertThat(source.Snapshot()).IsEqual(before);
     }
 
     [TestCase("blank")]
     [TestCase("missing")]
     [TestCase("duplicate")]
-    public void NumberAuthorFieldCannotBypassSchemaOrNativeDependencyChecks(string fault)
+    public void UiSpriteAuthorFieldCannotBypassSchemaOrNativeDependencyChecks(string fault)
     {
         using var source = new Preparation();
         var metadata = JsonNode.Parse(File.ReadAllText(source.Metadata))!;
-        metadata["visual"]!["numberSpriteUri"] = fault == "blank" ? " " : source.Native.Root + "/MissingNumbers.tres";
+        metadata["visual"]!["uiSpriteUri"] = fault == "blank" ? " " : source.Native.Root + "/MissingUiSprite.tres";
         string json = metadata.ToJsonString();
-        if (fault == "duplicate") json = json.Replace("\"numberSpriteUri\":", "\"numberSpriteUri\":\"duplicate\",\"numberSpriteUri\":");
+        if (fault == "duplicate") json = json.Replace("\"uiSpriteUri\":", "\"uiSpriteUri\":\"duplicate\",\"uiSpriteUri\":");
         File.WriteAllText(source.Metadata, json);
         string[] before = source.Snapshot();
-        Reject(source.Input, source.Output, fault == "duplicate" ? "fields" : fault == "blank" ? "numberSpriteUri" : "missing");
+        Reject(source.Input, source.Output, fault == "duplicate" ? "fields" : fault == "blank" ? "uiSpriteUri" : "missing");
         AssertThat(source.Snapshot()).IsEqual(before);
         AssertThat(Directory.Exists(source.Output)).IsFalse();
     }

@@ -65,7 +65,9 @@ function Resolve-T3PrepareScope {
                 # all world/NPC/party MGO sprites are already exported by the 'world' subdomain without duplication.
                 CutsceneMgoIds             = 'default'
                 TranscodeVideos            = $true
-                IncludeLegacySlices        = $false
+                # Full scope is a strict superset of default so `assets pack` (default --scope full)
+                # includes Scene4, Events, and authored story packages required by canonical T3 E2E scenarios.
+                IncludeLegacySlices        = $true
                 IncludeFullCampaignDomains = $true
             }
         }
@@ -272,10 +274,25 @@ function Get-T3SubdomainPlan {
 
     if ($ScopeInfo.IncludeLegacySlices) {
         $plan.Add([ordered]@{
-            Name          = 'story-packages'
-            Subdir        = 'BattleStory'
-            MarkerRelPath = 'DynamicStory/Story/Story.tres'
-            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v2'
+            Name                   = 'story-packages'
+            Subdir                 = 'BattleStory'
+            ProducedSubdirs        = @('AuthoredStatic', 'DynamicStatic', 'BattleStory', 'LostReloadStory', 'DynamicStory')
+            MarkerRelPath          = 'DynamicStory/Story/Story.tres'
+            RequiredMarkerRelPaths = @(
+                'AuthoredStatic/Scenes/Scene.tscn',
+                'DynamicStatic/Scenes/Scene.tscn',
+                'DynamicStatic/Exploration.tres',
+                'BattleStory/Numbers/BattleContent.tres',
+                'BattleStory/Story/Story.tres',
+                'BattleStory/Story/Visual.tres',
+                'LostReloadStory/Numbers/BattleContent.tres',
+                'LostReloadStory/Story/Story.tres',
+                'LostReloadStory/Story/Visual.tres',
+                'DynamicStory/Numbers/BattleContent.tres',
+                'DynamicStory/Story/Story.tres',
+                'DynamicStory/Story/Visual.tres'
+            )
+            Hash                   = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v3'
         })
     }
 
@@ -317,6 +334,14 @@ function Test-T3SubdomainCacheHit {
     if (-not [string]::IsNullOrWhiteSpace($Subdomain.MarkerRelPath)) {
         $markerFull = Join-Path $AssetsDir $Subdomain.MarkerRelPath
         if (-not (Test-Path -LiteralPath $markerFull)) { return $false }
+    }
+    if ($Subdomain.Contains('RequiredMarkerRelPaths') -and $null -ne $Subdomain.RequiredMarkerRelPaths) {
+        foreach ($rel in @($Subdomain.RequiredMarkerRelPaths)) {
+            if (-not [string]::IsNullOrWhiteSpace($rel)) {
+                $extraFull = Join-Path $AssetsDir $rel
+                if (-not (Test-Path -LiteralPath $extraFull)) { return $false }
+            }
+        }
     }
     if ($Subdomain.Name -ceq 'scene4' -and
         -not (Test-PalNativeImportClosure -NativeOutputRoot (Join-Path $AssetsDir 'Scene4'))) {
@@ -774,7 +799,7 @@ function Initialize-T3Assets {
         }
         $script:cachedExtF = $null
 
-        # 1. Legacy Scene4 (default scope only)
+        # 1. Legacy Scene4 (included in default & full scopes)
         if ($dirtyNames.Contains('scene4')) {
             $extScene4 = Join-Path $tempRoot 'extract-scene4'
             Write-Host '==> [scene4] Extracting real Scene 4 / Map 10 from PAL_RAW_DATA_DIR'
@@ -798,7 +823,7 @@ function Initialize-T3Assets {
             $rebuilt.Add('scene4')
         }
 
-        # 2. Legacy Events JSON (default scope only)
+        # 2. Legacy Events JSON (included in default & full scopes)
         if ($dirtyNames.Contains('events')) {
             $evDir = Ensure-ExtractedEvents
             Publish-T3SubdomainDirectory -SourceDir $evDir -TargetDir (Join-Path $info.AssetsDir 'Events')
@@ -822,7 +847,7 @@ function Initialize-T3Assets {
             $rebuilt.Add('dialogue')
         }
 
-        # 4. Legacy Scene4 Profiles (default scope only; depends on Scene4, Events, Dialogue)
+        # 4. Legacy Scene4 Profiles (included in default & full scopes; depends on Scene4, Events, Dialogue)
         if ($dirtyNames.Contains('scene4-profiles')) {
             $scene4Stamp = Read-T3SubdomainStamp -AssetsDir $info.AssetsDir -SubdomainName 'scene4'
             if ($null -eq $scene4Stamp -or -not $scene4Stamp.bundleSha256 -or -not $scene4Stamp.dataSha256) {
@@ -994,7 +1019,7 @@ function Initialize-T3Assets {
             $rebuilt.Add('campaign-data')
         }
 
-        # 13. Legacy Authored Story Packages (default scope only)
+        # 13. Legacy Authored Story Packages (included in default & full scopes)
         if ($dirtyNames.Contains('story-packages')) {
             $authoredStaticDst = Join-Path $t3BuildDir 'AuthoredStatic/Scenes'
             [void][IO.Directory]::CreateDirectory($authoredStaticDst)

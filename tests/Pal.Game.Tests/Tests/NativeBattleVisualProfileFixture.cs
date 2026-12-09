@@ -100,15 +100,28 @@ internal sealed class NativeBattleVisualProfileFixture : IDisposable
     }
     public void Save() => NativeProfileFixture.SaveResource(Profile, Uri);
     public CheckedBattleVisualProfile Load() => NativeBattleVisualProfile.Load(Uri, CheckedStory);
-    public void AddNumberSprite()
+    public void AddUiSprite()
     {
-        var sprite = Sprite(0, 1);
-        foreach (int index in Enumerable.Range(19, 20).Concat(Enumerable.Range(56, 10)))
-            sprite.Frames.Add(new PalFrame { Index = index, SourceOffset = index * 4, Width = 2, Height = 1,
-                Indices = [(byte)index, 79], Alpha = [17, 255] });
-        Story.Save(sprite, "Numbers.tres");
-        Profile.NumberSpriteUri = Root + "/Numbers.tres";
-        Profile.ResourceSha256.Add(Profile.NumberSpriteUri, Godot.FileAccess.GetSha256(Profile.NumberSpriteUri));
+        var sprite = new PalSprite
+        {
+            SpriteId = 9,
+            FrameCount = 71,
+            DecodedByteLength = 71 * 2,
+            Source = new Godot.Collections.Dictionary { ["archive"] = "synthetic 71-frame UI sprite", ["chunk"] = 9 }
+        };
+        for (int index = 0; index < 71; index++)
+            sprite.Frames.Add(new PalFrame
+            {
+                Index = index,
+                SourceOffset = index * 4,
+                Width = 2,
+                Height = 1,
+                Indices = [(byte)index, 79],
+                Alpha = [17, 255]
+            });
+        Story.Save(sprite, "UiSprite.tres");
+        Profile.UiSpriteUri = Root + "/UiSprite.tres";
+        Profile.ResourceSha256.Add(Profile.UiSpriteUri, Godot.FileAccess.GetSha256(Profile.UiSpriteUri));
         Save();
     }
 

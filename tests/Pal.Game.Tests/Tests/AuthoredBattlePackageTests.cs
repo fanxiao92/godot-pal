@@ -51,8 +51,8 @@ public class AuthoredBattlePackageTests
                 var story = NativeStoryProfile.Load(prepared.StoryUri, language);
                 var visual = NativeBattleVisualProfile.Load(prepared.VisualUri, story);
                 visual.RequireReferencePresentation();
-                visual.RequireNumberPresentation();
-                AssertThat(visual.NumberSprite!.FrameCount).IsEqual(1);
+                visual.RequireUiSprite();
+                AssertThat(visual.UiSprite!.FrameCount).IsEqual(71);
                 AssertThat(visual.YellowNumberFrames[0].Index).IsEqual(19);
                 AssertThat(visual.BlueNumberFrames[0].Index).IsEqual(29);
                 AssertThat(visual.CyanNumberFrames[9].Index).IsEqual(65);
@@ -64,7 +64,7 @@ public class AuthoredBattlePackageTests
                 AssertThat(visual.BlueNumberFrames[0].Indices[7 * 6 + 2]).IsEqual((byte)79);
                 AssertThat(visual.BlueNumberFrames[0].Alpha[0]).IsEqual((byte)0);
                 AssertThat(visual.BlueNumberFrames[0].Alpha[1]).IsEqual((byte)255);
-                AssertThat(visual.ResourceSha256.ContainsKey("res://Samples/AuthoredBattle/Visual/Numbers.tres")).IsTrue();
+                AssertThat(visual.ResourceSha256.ContainsKey("res://Samples/AuthoredBattle/Visual/UiSprite.tres")).IsTrue();
                 AssertThat(visual.Players[0].AttackEffectIndex).IsEqual(0);
                 AssertThat(visual.Teams[18].EnemySlots[0].IdleAnimSpeed).IsEqual(2);
                 AssertThat(visual.Players[0].AttackEffectFrames.Select(x => x.Index).SequenceEqual(new[] { 0, 1, 2 })).IsTrue();

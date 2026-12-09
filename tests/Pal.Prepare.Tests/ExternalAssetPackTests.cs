@@ -157,6 +157,67 @@ func _init() -> void:
         Assert.Empty(Directory.GetFiles(OutDir, "*.tmp.*.pck"));
     }
 
+    [Fact]
+    public async Task Pack_includes_story_packages_and_resolves_subdomain_local_ctex_without_packing_dot_godot()
+    {
+        WriteSyntheticT3Fixture(includeCtex: true);
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        // Add legacy/authored story packages and a Scene4 subdomain with a subdomain-local .godot/imported .ctex
+        // (and deliberately omit Scene4's .ctex from ImportedDir to simulate cross-worktree packing).
+        foreach (string relPath in new[]
+        {
+            Path.Combine("AuthoredStatic", "Scenes", "Scene.tscn"),
+            Path.Combine("DynamicStatic", "Exploration.tres"),
+            Path.Combine("BattleStory", "Story", "Story.tres"),
+            Path.Combine("BattleStory", "Story", "Visual.tres"),
+            Path.Combine("LostReloadStory", "Story", "Story.tres"),
+            Path.Combine("DynamicStory", "Story", "Story.tres"),
+            Path.Combine("Events", "index.json"),
+            Path.Combine("Scene4", "Exploration.tres"),
+            Path.Combine("Scene4", "NpcInteraction.tres"),
+            Path.Combine("Scene4", "Scenes", "Scene.tscn"),
+        })
+        {
+            string full = Path.Combine(SourceDir, relPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            string body = relPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? "{\"files\":[]}\n"
+                : relPath.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase)
+                    ? "[gd_scene format=3]\n[node name=\"Root\" type=\"Node\"]\n"
+                    : "[gd_resource type=\"Resource\" format=3]\n[resource]\n";
+            File.WriteAllText(full, body, utf8);
+        }
+
+        Directory.CreateDirectory(Path.Combine(SourceDir, "Scene4", "Maps"));
+        Directory.CreateDirectory(Path.Combine(SourceDir, "Scene4", ".godot", "imported"));
+        File.WriteAllBytes(Path.Combine(SourceDir, "Scene4", "Maps", "Preview.png"), [0x89, 0x50, 0x4E, 0x47]);
+        File.WriteAllText(
+            Path.Combine(SourceDir, "Scene4", "Maps", "Preview.png.import"),
+            "[remap]\nimporter=\"texture\"\n\n[deps]\nsource_file=\"res://Assets/T3Real/Scene4/Maps/Preview.png\"\ndest_files=[\"res://.godot/imported/Preview.png-cafebabe02.ctex\"]\n",
+            utf8);
+        File.WriteAllBytes(Path.Combine(SourceDir, "Scene4", ".godot", "imported", "Preview.png-cafebabe02.ctex"), [0x47, 0x53, 0x54, 0x32]);
+
+        const string signature = "raw:sha256-0123456789abcdef + prepare:v4-full";
+        var result = await RunPackScript("-Only", "assets", "-PrepareSignature", signature);
+        Assert.True(result.ExitCode == 0, result.Text);
+
+        string assetsPck = Path.Combine(OutDir, "pal-assets.pck");
+        Assert.True(File.Exists(assetsPck));
+        string[] entries = ReadGdpcEntries(assetsPck);
+        Assert.Contains("res://Assets/T3Real/BattleStory/Story/Story.tres", entries);
+        Assert.Contains("res://Assets/T3Real/BattleStory/Story/Visual.tres", entries);
+        Assert.Contains("res://Assets/T3Real/LostReloadStory/Story/Story.tres", entries);
+        Assert.Contains("res://Assets/T3Real/DynamicStory/Story/Story.tres", entries);
+        Assert.Contains("res://Assets/T3Real/AuthoredStatic/Scenes/Scene.tscn", entries);
+        Assert.Contains("res://Assets/T3Real/DynamicStatic/Exploration.tres", entries);
+        Assert.Contains("res://Assets/T3Real/Scene4/Scenes/Scene.tscn", entries);
+        Assert.Contains("res://Assets/T3Real/Scene4/NpcInteraction.tres", entries);
+        Assert.Contains("res://Assets/T3Real/Events/index.json", entries);
+        Assert.Contains("res://.godot/imported/Preview.png-cafebabe02.ctex", entries);
+        Assert.DoesNotContain(entries, e => e.Contains("Assets/T3Real/Scene4/.godot/", StringComparison.OrdinalIgnoreCase));
+    }
+
     private void WriteSyntheticT3Fixture(bool includeCtex)
     {
         Directory.CreateDirectory(Path.Combine(SourceDir, "World"));

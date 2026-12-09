@@ -222,7 +222,7 @@ public sealed partial class GameSceneConfiguration
         }
         if (arguments.Any(a => a.StartsWith("--story-", StringComparison.Ordinal) || a.StartsWith("--battle-", StringComparison.Ordinal)))
         {
-            string? story = null, visual = null, audioManifest = null, language = null, seedText = null, saveDirectory = null;
+            string? story = null, visual = null, audioManifest = null, battleUiSprites = null, language = null, seedText = null, saveDirectory = null;
             for (int i = 0; i < arguments.Length; i += 2)
             {
                 if (i + 1 == arguments.Length || arguments[i + 1].StartsWith("--", StringComparison.Ordinal))
@@ -232,6 +232,7 @@ public sealed partial class GameSceneConfiguration
                     case "--story-profile" when story is null: story = arguments[i + 1]; break;
                     case "--battle-visual-profile" when visual is null: visual = arguments[i + 1]; break;
                     case "--audio-manifest" when audioManifest is null: audioManifest = arguments[i + 1]; break;
+                    case "--battle-ui-sprites" when battleUiSprites is null: battleUiSprites = arguments[i + 1]; break;
                     case "--story-language" when language is null: language = arguments[i + 1]; break;
                     case "--battle-seed" when seedText is null: seedText = arguments[i + 1]; break;
                     case "--save-directory" when saveDirectory is null: saveDirectory = arguments[i + 1]; break;
@@ -241,6 +242,7 @@ public sealed partial class GameSceneConfiguration
             if (story is null || visual is null) throw new InvalidDataException("Story requires both --story-profile and --battle-visual-profile");
             NativeExplorationProfile.ValidateUri(story); NativeExplorationProfile.ValidateUri(visual);
             if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
+            if (battleUiSprites is not null) NativeExplorationProfile.ValidateUri(battleUiSprites);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -252,7 +254,7 @@ public sealed partial class GameSceneConfiguration
                 seed = value;
             }
             return new("", "", false, null, null, language ?? "zh-Hans")
-            { StoryProfile = story, VisualProfile = visual, AudioManifest = audioManifest, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
+            { StoryProfile = story, VisualProfile = visual, AudioManifest = audioManifest, BattleUiSprites = battleUiSprites, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
         }
         var selected = NativeSceneLoader.Arguments(arguments);
         return new(selected.Root, selected.Profile, selected.StaticAcceptance, selected.DialogueProfile, selected.BattleProfile, selected.Language);

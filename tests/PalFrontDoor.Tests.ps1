@@ -366,7 +366,7 @@ try {
     $fullScope = Resolve-T3PrepareScope -Scope 'full'
     Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
     Assert-Equal 'v4-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r2'
-    Assert-Equal $false $fullScope.IncludeLegacySlices 'full T3 prepare scope must skip legacy Scene4 and authored battle slices'
+    Assert-Equal $true $fullScope.IncludeLegacySlices 'full T3 prepare scope must retain Scene4 and authored story slices as a superset for canonical E2E and assets pack'
     Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/BALL/CampaignData)'
     Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
     Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
@@ -392,7 +392,7 @@ try {
 
     $fullPlan = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $subRawHashes
     $fullPlanNames = @($fullPlan | ForEach-Object { $_.Name })
-    Assert-True ('scene4' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'full plan must skip legacy scene4 and story-packages'
+    Assert-True ('scene4' -in $fullPlanNames -and 'events' -in $fullPlanNames -and 'scene4-profiles' -in $fullPlanNames -and 'story-packages' -in $fullPlanNames) 'full plan must include Scene4, Events, and story-packages alongside full campaign domains'
     Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
@@ -405,20 +405,24 @@ try {
         'ui-sprite=f0244e9954b8ba47', 'fighter-sprites=28d900c657d77116'
     )
     $expectedFullIdentities = @(
-        'dialogue=7122f1c1a5bd1312', 'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
+        'scene4=8630a390d6e04df3', 'events=22c8d2c1f7570fbb', 'dialogue=7122f1c1a5bd1312', 'scene4-profiles=884c3e2e277e56b4',
+        'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
         'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
         'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c',
         'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
-        'campaign-data=6134a7c1c78a3da4'
+        'campaign-data=6134a7c1c78a3da4', 'story-packages=b0c7083fc7c6aa76'
     )
     Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
-    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every full r2 domain identity'
+    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'full r2 plan must retain every campaign identity and include Scene4/Events/story-packages'
     Write-Host 'CHECK story-packages producer serialization contract'
     $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
-    Assert-Equal 'd14fae9945da576e' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
+    Assert-Equal '2ca2d27b8e73f735' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
     $storyCache = Join-Path $workDir 't3-story-serialization-cache'
-    [void][IO.Directory]::CreateDirectory((Join-Path $storyCache 'DynamicStory/Story'))
-    [IO.File]::WriteAllText((Join-Path $storyCache $storySub.MarkerRelPath), "synthetic native story marker`n", $utf8)
+    foreach ($reqMarker in @($storySub.RequiredMarkerRelPaths)) {
+        $markerPath = Join-Path $storyCache $reqMarker
+        [void][IO.Directory]::CreateDirectory((Split-Path -Path $markerPath -Parent))
+        [IO.File]::WriteAllText($markerPath, "synthetic native story marker`n", $utf8)
+    }
     $legacyStorySub = $storySub.Clone()
     $legacyStorySub.Hash = '7a55a165fd85dc73'
     Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
@@ -429,7 +433,9 @@ try {
     $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
     Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
     Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
-    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract'
+    [IO.File]::Delete((Join-Path $storyCache 'BattleStory/Story/Story.tres'))
+    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'missing BattleStory/Story/Story.tres must invalidate story-packages cache hit'
+    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract or missing BattleStory'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
@@ -724,12 +730,41 @@ try {
         $staleAllOut = Join-Path $workDir 'assets-pack-stale-all'
         $staleAllRes = Invoke-Pal @('assets', 'pack', '--out', $staleAllOut)
         Assert-Equal 1 $staleAllRes.ExitCode 'assets pack (default --only all) with missing subdomains must exit 1'
-        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name both world and audio and prepare command; got: $($staleAllRes.StdErr)"
+        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match 'story-packages' -and $staleAllRes.StdErr -match 'scene4' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name world, audio, story-packages, scene4, and prepare command; got: $($staleAllRes.StdErr)"
 
         $staleOut = Join-Path $workDir 'assets-pack-stale'
         $staleRes = Invoke-Pal @('assets', 'pack', '--only', 'audio', '--out', $staleOut)
         Assert-Equal 1 $staleRes.ExitCode 'assets pack with missing required subdomain must exit 1'
         Assert-True ($staleRes.StdErr -match 'audio' -and $staleRes.StdErr -notmatch '\bworld\b' -and $staleRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "missing audio subdomain error must name audio (not world) and prepare command; got: $($staleRes.StdErr)"
+
+        # Anti-regression: every res://Assets/T3Real/<Subdir> referenced by canonical E2E YAML scenarios
+        # must be covered by full-scope subdomain plan outputs (so assets pack never omits BattleStory/Scene4/etc.)
+        $fullProducedSubdirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($sd in @(Get-T3SubdomainPlan -ScopeInfo (Resolve-T3PrepareScope -Scope 'full') -RawFileHashes $subRawHashes)) {
+            [void]$fullProducedSubdirs.Add([string]$sd.Subdir)
+            if ($sd.Contains('ProducedSubdirs') -and $null -ne $sd.ProducedSubdirs) {
+                foreach ($extraDir in @($sd.ProducedSubdirs)) {
+                    [void]$fullProducedSubdirs.Add([string]$extraDir)
+                }
+            }
+        }
+        $canonicalMatch = [regex]::Match($palText, '\$canonical\s*=\s*@\((?<body>[^)]*)\)')
+        Assert-True $canonicalMatch.Success 'pal.ps1 must define the canonical E2E scenario list'
+        $canonicalNames = @([regex]::Matches($canonicalMatch.Groups['body'].Value, '''([^'']+)''') | ForEach-Object { $_.Groups[1].Value })
+        Assert-True ($canonicalNames.Count -ge 9) "Expected at least 9 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
+        $scenariosRoot = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
+        $referencedT3Subdirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($canonName in $canonicalNames) {
+            $yamlFile = Join-Path $scenariosRoot "$canonName.yaml"
+            Assert-True (Test-Path -LiteralPath $yamlFile -PathType Leaf) "Canonical E2E scenario file not found: $yamlFile"
+            $yamlText = [IO.File]::ReadAllText($yamlFile, $utf8)
+            foreach ($m in [regex]::Matches($yamlText, 'res://Assets/T3Real/([A-Za-z0-9_-]+)')) {
+                [void]$referencedT3Subdirs.Add($m.Groups[1].Value)
+            }
+        }
+        Assert-True ($referencedT3Subdirs.Contains('BattleStory') -and $referencedT3Subdirs.Contains('LostReloadStory') -and $referencedT3Subdirs.Contains('DynamicStory') -and $referencedT3Subdirs.Contains('Scene4')) 'canonical E2E scenarios must exercise BattleStory, LostReloadStory, DynamicStory, and Scene4'
+        $uncoveredSubdirs = @($referencedT3Subdirs | Where-Object { -not $fullProducedSubdirs.Contains($_) } | Sort-Object)
+        Assert-Equal 0 $uncoveredSubdirs.Count "Canonical E2E T3Real subdirectory(ies) missing from full-scope prepare/pack plan: $($uncoveredSubdirs -join ', ')"
     } finally {
         if ($null -eq $prevRawPack) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_RAW_DATA_DIR = $prevRawPack }
@@ -1276,9 +1311,20 @@ Exit-PalSharedCacheWriteLock
         [void][IO.Directory]::CreateDirectory((Join-Path $cacheInfo34.AssetsDir '.stamps'))
         [IO.File]::WriteAllText((Join-Path $cacheInfo34.AssetsDir 'cache-manifest.json'), '{"formatVersion":4}', $utf8)
         foreach ($sd in $plan34) {
+            $markerRels = [Collections.Generic.List[string]]::new()
             if (-not [string]::IsNullOrWhiteSpace($sd.MarkerRelPath)) {
-                $mFull = Join-Path $cacheInfo34.AssetsDir $sd.MarkerRelPath
-                if ($sd.MarkerRelPath -match '\.[A-Za-z0-9]+$') {
+                $markerRels.Add([string]$sd.MarkerRelPath)
+            }
+            if ($sd.Contains('RequiredMarkerRelPaths') -and $null -ne $sd.RequiredMarkerRelPaths) {
+                foreach ($reqRel in @($sd.RequiredMarkerRelPaths)) {
+                    if (-not [string]::IsNullOrWhiteSpace($reqRel)) {
+                        $markerRels.Add([string]$reqRel)
+                    }
+                }
+            }
+            foreach ($rel in $markerRels) {
+                $mFull = Join-Path $cacheInfo34.AssetsDir $rel
+                if ($rel -match '\.[A-Za-z0-9]+$') {
                     [void][IO.Directory]::CreateDirectory((Split-Path -Path $mFull -Parent))
                     [IO.File]::WriteAllText($mFull, 'marker', $utf8)
                 } else {

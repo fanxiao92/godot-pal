@@ -46,6 +46,6 @@
         ]
       }
     ],
-    "numberSpriteUri": "res://Samples/AuthoredBattle/Visual/Numbers.tres"
+    "uiSpriteUri": "res://Samples/AuthoredBattle/Visual/UiSprite.tres"
   }
 }

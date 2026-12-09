@@ -134,7 +134,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
                 enemy.SpriteId = 97;
                 enemy.Source["identity"] = "ABC97";
                 NativeProfileFixture.SaveResource(enemy, Path.Combine(root, "Leaves/Enemy.tres"));
-                File.Copy(Path.Combine(samples, "Visual/Numbers.tres"), Path.Combine(root, "Leaves/Numbers.tres"));
+                File.Copy(Path.Combine(samples, "Visual/UiSprite.tres"), Path.Combine(root, "Leaves/UiSprite.tres"));
                 File.Copy(Path.Combine(samples, "Visual/AttackEffect.tres"), Path.Combine(root, "Leaves/AttackEffect.tres"));
             }
             // Player battle sprites: two copies of the authored leader leaf, each carrying its
@@ -461,7 +461,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
                     AttackEffectSpriteUri = Localize("Leaves/AttackEffect.tres"), AttackEffectIndex = 0 }
             ],
             PaletteUri = Localize("Leaves/Palette.tres"),
-            NumberSpriteUri = Localize("Leaves/Numbers.tres"),
+            UiSpriteUri = Localize("Leaves/UiSprite.tres"),
         };
         var team = new PalBattleVisualTeam
         {
@@ -478,7 +478,7 @@ internal sealed class SyntheticFirstBattleFixture : IDisposable
         };
         visual.Teams = [team];
         foreach (string uri in new[] { visual.Players[0].PlayerSpriteUri, visual.Players[1].PlayerSpriteUri, visual.PaletteUri, team.BackgroundUri,
-            visual.Players[0].AttackEffectSpriteUri!, visual.Players[1].AttackEffectSpriteUri!, visual.NumberSpriteUri }.Concat(team.EnemySlots.Select(slot => slot.EnemySpriteUri)).Distinct(StringComparer.Ordinal))
+            visual.Players[0].AttackEffectSpriteUri!, visual.Players[1].AttackEffectSpriteUri!, visual.UiSpriteUri }.Concat(team.EnemySlots.Select(slot => slot.EnemySpriteUri)).Distinct(StringComparer.Ordinal))
             visual.ResourceSha256[uri] = Godot.FileAccess.GetSha256(uri);
         string path = Localize("Visual.tres");
         NativeProfileFixture.SaveResource(visual, Path.Combine(root, "Visual.tres"));

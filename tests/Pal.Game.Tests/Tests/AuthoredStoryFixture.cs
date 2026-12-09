@@ -538,7 +538,7 @@ internal sealed class AuthoredStoryFixture : IDisposable
                     RemoveRequired(player!.AsObject(), "attackEffectSpriteUri");
                     RemoveRequired(player.AsObject(), "attackEffectIndex");
                 }
-            if (missingPresentation == "number") RemoveRequired(metadata["visual"]!.AsObject(), "numberSpriteUri");
+            if (missingPresentation == "number") RemoveRequired(metadata["visual"]!.AsObject(), "uiSpriteUri");
             if (missingPresentation == "idle") RemoveRequired(metadata["visual"]!["teams"]![0]!["enemies"]![0]!.AsObject(), "idleAnimSpeed");
             if (enemyHp is { } hp2)
                 metadata["sourceIdentity"] = metadata["sourceIdentity"]!.GetValue<string>()

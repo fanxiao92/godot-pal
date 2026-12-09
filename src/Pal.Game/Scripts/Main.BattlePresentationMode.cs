@@ -134,7 +134,7 @@ public partial class Main
                 && string.IsNullOrEmpty(enemy.EnemySprite?.ResourcePath)))
             throw new InvalidDataException("Battle presentation requires native fighter and enemy sprites; fallback visuals are forbidden.");
         visual.RequireReferencePresentation();
-        visual.RequireNumberPresentation();
+        visual.RequireUiSprite();
         var configuration = setup.Configuration;
         presentationRequest = new(Guid.NewGuid(), setup.State.Script.Caller, new("presentation", "L0000", 0),
             configuration.EnemyTeamId, configuration.IsBoss, configuration.NextAddress, configuration.LossAddress,

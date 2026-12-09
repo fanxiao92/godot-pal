@@ -9,6 +9,8 @@ args:
   - res://Assets/T3Real/BattleStory/Story/Story.tres
   - --battle-visual-profile
   - res://Assets/T3Real/BattleStory/Story/Visual.tres
+  - --battle-ui-sprites
+  - res://Assets/T3Real/UiSprite
   - --audio-manifest
   - res://Assets/T3Real/Audio/PalAudioManifest.tres
   - --battle-seed

@@ -88,7 +88,7 @@ public partial class PrepareStoryPackage : Node
             string[] visualSeeds = visual.Players.SelectMany(player => new[] { player.PlayerSpriteUri }
                     .Concat(player.AttackEffectSpriteUri != "" ? new[] { player.AttackEffectSpriteUri } : Array.Empty<string>()))
                 .Concat(new[] { visual.PaletteUri })
-                .Concat(visual.NumberSpriteUri != "" ? new[] { visual.NumberSpriteUri } : Array.Empty<string>())
+                .Concat(visual.UiSpriteUri != "" ? new[] { visual.UiSpriteUri } : Array.Empty<string>())
                 .Concat(visual.EffectSpriteUri != "" ? new[] { visual.EffectSpriteUri } : Array.Empty<string>())
                 .Concat(visual.FireEffectSpriteUris.Values)
                 .Concat(visual.SummonSpriteUris.Values)
@@ -289,11 +289,11 @@ public partial class PrepareStoryPackage : Node
         }
         var v = root.GetProperty("visual");
         PropertiesWithOptional(v,
-            new[] { "numberSpriteUri", "effectSpriteUri", "fireEffects", "summonSprites", "magicVisuals" },
+            new[] { "uiSpriteUri", "effectSpriteUri", "fireEffects", "summonSprites", "magicVisuals" },
             "players", "paletteUri", "teams");
         var visual = new PalBattleVisualProfile { FormatVersion = 2, SourceIdentity = story.SourceIdentity,
             PaletteUri = Text(v, "paletteUri") };
-        if (v.TryGetProperty("numberSpriteUri", out _)) visual.NumberSpriteUri = Text(v, "numberSpriteUri");
+        if (v.TryGetProperty("uiSpriteUri", out _)) visual.UiSpriteUri = Text(v, "uiSpriteUri");
         if (v.TryGetProperty("effectSpriteUri", out _)) visual.EffectSpriteUri = Text(v, "effectSpriteUri");
         if (v.TryGetProperty("fireEffects", out JsonElement fireEffectsElement))
         {

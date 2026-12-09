@@ -38,7 +38,7 @@ public class StoryMainProcessTests
         var result = await MainProcessTests.RunMain("--story-profile", fixture.StoryUri,
             "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1");
         AssertThat(result.ExitCode).IsEqual(1);
-        AssertThat(result.Text.Contains(missing == "effect" ? "attack effect" : "NumberSpriteUri", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains(missing == "effect" ? "attack effect" : "UiSpriteUri", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("selected-profile=" + fixture.StoryUri, StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
         AssertThat(result.Text.Contains("PAL_MAP_LOADED", StringComparison.Ordinal)).IsFalse();

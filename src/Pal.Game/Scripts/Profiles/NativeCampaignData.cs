@@ -956,7 +956,7 @@ public sealed class NativeCampaignData
         return new CheckedBattleVisualProfile(
             dummyProfile,
             palPalette,
-            numbers: uiSprite,
+            uiSprite: uiSprite,
             visualPlayers,
             teams,
             new Dictionary<string, string>(StringComparer.Ordinal),

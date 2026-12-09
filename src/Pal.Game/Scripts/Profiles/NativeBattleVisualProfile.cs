@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using Godot;
+using Pal.Game.Battle;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 using static Pal.Game.Resources.NativeContentDependencies;
 using Pal.Core.Battle;
@@ -144,7 +146,7 @@ public static class NativeBattleVisualProfile
             var seeds = declared.Select(x => x!.PlayerSpriteUri)
                 .Concat(declared.Where(x => x!.AttackEffectSpriteUri != "").Select(x => x!.AttackEffectSpriteUri))
                 .Concat(new[] { native.PaletteUri })
-                .Concat(native.NumberSpriteUri != "" ? new[] { native.NumberSpriteUri } : Array.Empty<string>())
+                .Concat(native.UiSpriteUri != "" ? new[] { native.UiSpriteUri } : Array.Empty<string>())
                 .Concat(native.EffectSpriteUri != "" ? new[] { native.EffectSpriteUri } : Array.Empty<string>())
                 .Concat(native.FireEffectSpriteUris is not null ? native.FireEffectSpriteUris.Values : Array.Empty<string>())
                 .Concat(native.SummonSpriteUris is not null ? native.SummonSpriteUris.Values : Array.Empty<string>())
@@ -225,13 +227,9 @@ public static class NativeBattleVisualProfile
                     throw new InvalidDataException(memberPath + ": " + error.Message, error);
                 }
             }
-            PalSprite? numbers = native.NumberSpriteUri != "" ? ReadAndValidateSprite(native.NumberSpriteUri) : null;
-            if (numbers is not null)
-            {
-                var indices = numbers.Frames.Select(frame => frame.Index).ToHashSet();
-                Require(new[] { 19, 29, 56 }.All(start => Enumerable.Range(start, 10).All(indices.Contains)),
-                    "number sprite requires addressable Yellow19..28, Blue29..38 and Cyan56..65 digits");
-            }
+            PalSprite? uiSprite = native.UiSpriteUri != "" ? ReadAndValidateSprite(native.UiSpriteUri) : null;
+            if (uiSprite is not null)
+                ValidateUiSprite(uiSprite);
             var checkedTeams = new Dictionary<int, CheckedBattleVisualTeam>();
             foreach (var team in teams.Values)
             {
@@ -261,7 +259,7 @@ public static class NativeBattleVisualProfile
                 checkedTeams.Add(team.TeamId, new(team.TeamId, slots, background));
             }
             foreach (string path in hashes.Keys) CheckFile(path, hashes);
-            return new(native, paletteResource, numbers, players, checkedTeams, hashes,
+            return new(native, paletteResource, uiSprite, players, checkedTeams, hashes,
                 effectSprite, fireEffectSprites, summonSprites, magicVisuals);
         }
         catch (InvalidDataException error) { throw new InvalidDataException(uri + ": " + error.Message, error); }
@@ -513,6 +511,15 @@ public static class NativeBattleVisualProfile
     private static bool Word(int value) => value is >= 0 and <= ushort.MaxValue;
     private static void Position(Vector2I position) => Require(position.X is >= short.MinValue and <= short.MaxValue
         && position.Y is >= short.MinValue and <= short.MaxValue, "position requires explicit bottom-center SHORT coordinates");
+    internal static void ValidateUiSprite(PalSprite uiSprite)
+    {
+        ArgumentNullException.ThrowIfNull(uiSprite);
+        PalBattleHudLayer.ValidateRequiredBattleUiSlices(new PalUiSpriteSheet(uiSprite));
+        var indices = uiSprite.Frames.Select(frame => frame.Index).ToHashSet();
+        Require(new[] { 19, 29, 56 }.All(start => Enumerable.Range(start, 10).All(indices.Contains)),
+            "UI sprite requires addressable Yellow19..28, Blue29..38 and Cyan56..65 digits");
+    }
+
     private static void Require(bool valid, string message) { if (!valid) throw new InvalidDataException(message); }
 }
 
@@ -521,7 +528,7 @@ public sealed class CheckedBattleVisualProfile
 {
     public string SourceIdentity { get; }
     public PalPalette Palette { get; }
-    public PalSprite? NumberSprite { get; }
+    public PalSprite? UiSprite { get; }
     // UI digits use top-left coordinates; six pixels is layout advance, not a frame-size constraint.
     public IReadOnlyList<PalFrame> YellowNumberFrames { get; }
     public IReadOnlyList<PalFrame> BlueNumberFrames { get; }
@@ -544,9 +551,17 @@ public sealed class CheckedBattleVisualProfile
         }
     }
 
-    public void RequireNumberPresentation()
+    public void RequireUiSprite()
     {
-        if (NumberSprite is null) throw new InvalidDataException("number presentation requires NumberSpriteUri");
+        if (UiSprite is null) throw new InvalidDataException("battle UI presentation requires UiSpriteUri");
+    }
+
+    public CheckedBattleVisualProfile WithUiSprite(PalSprite uiSprite)
+    {
+        NativeBattleVisualProfile.ValidateUiSprite(uiSprite);
+        return new CheckedBattleVisualProfile(
+            SourceIdentity, Palette, uiSprite, Players, Teams, ResourceSha256,
+            EffectSprite, FireEffectSprites, SummonSprites, MagicVisuals);
     }
 
     public void RequireReferencePresentation()
@@ -573,23 +588,46 @@ public sealed class CheckedBattleVisualProfile
         3 => [Players[0].PlayerPosition, Players[1].PlayerPosition, Players[2].PlayerPosition],
         _ => throw new InvalidOperationException("Unsupported party size " + partyCount + ".")
     };
-    internal CheckedBattleVisualProfile(PalBattleVisualProfile native, PalPalette palette, PalSprite? numbers,
+    internal CheckedBattleVisualProfile(PalBattleVisualProfile native, PalPalette palette, PalSprite? uiSprite,
         CheckedBattleVisualPlayer[] players, Dictionary<int, CheckedBattleVisualTeam> teams, Dictionary<string, string> hashes,
         PalSprite? effectSprite = null, Dictionary<int, PalSprite>? fireEffectSprites = null,
         Dictionary<int, PalSprite>? summonSprites = null, Dictionary<int, BattleMagicVisualSpec>? magicVisuals = null)
+        : this(native.SourceIdentity, palette, uiSprite,
+            Array.AsReadOnly(players),
+            new ReadOnlyDictionary<int, CheckedBattleVisualTeam>(new Dictionary<int, CheckedBattleVisualTeam>(teams)),
+            new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(hashes, StringComparer.Ordinal)),
+            effectSprite,
+            new ReadOnlyDictionary<int, PalSprite>(fireEffectSprites ?? new Dictionary<int, PalSprite>()),
+            new ReadOnlyDictionary<int, PalSprite>(summonSprites ?? new Dictionary<int, PalSprite>()),
+            new ReadOnlyDictionary<int, BattleMagicVisualSpec>(magicVisuals ?? new Dictionary<int, BattleMagicVisualSpec>()))
     {
-        SourceIdentity = native.SourceIdentity; Palette = palette;
-        Players = Array.AsReadOnly(players);
-        NumberSprite = numbers;
+    }
+
+    private CheckedBattleVisualProfile(
+        string sourceIdentity,
+        PalPalette palette,
+        PalSprite? uiSprite,
+        IReadOnlyList<CheckedBattleVisualPlayer> players,
+        IReadOnlyDictionary<int, CheckedBattleVisualTeam> teams,
+        IReadOnlyDictionary<string, string> hashes,
+        PalSprite? effectSprite,
+        IReadOnlyDictionary<int, PalSprite> fireEffectSprites,
+        IReadOnlyDictionary<int, PalSprite> summonSprites,
+        IReadOnlyDictionary<int, BattleMagicVisualSpec> magicVisuals)
+    {
+        SourceIdentity = sourceIdentity;
+        Palette = palette;
+        Players = players;
+        UiSprite = uiSprite;
         YellowNumberFrames = NumberFrames(19); BlueNumberFrames = NumberFrames(29); CyanNumberFrames = NumberFrames(56);
-        IReadOnlyList<PalFrame> NumberFrames(int start) => Array.AsReadOnly(numbers is null ? Array.Empty<PalFrame>() :
-            Enumerable.Range(start, 10).Select(index => numbers.Frames.Single(frame => frame.Index == index)).ToArray());
-        Teams = new ReadOnlyDictionary<int, CheckedBattleVisualTeam>(new Dictionary<int, CheckedBattleVisualTeam>(teams));
-        ResourceSha256 = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(hashes, StringComparer.Ordinal));
+        IReadOnlyList<PalFrame> NumberFrames(int start) => Array.AsReadOnly(uiSprite is null ? Array.Empty<PalFrame>() :
+            Enumerable.Range(start, 10).Select(index => uiSprite.Frames.Single(frame => frame.Index == index)).ToArray());
+        Teams = teams;
+        ResourceSha256 = hashes;
         EffectSprite = effectSprite;
-        FireEffectSprites = new ReadOnlyDictionary<int, PalSprite>(fireEffectSprites ?? new Dictionary<int, PalSprite>());
-        SummonSprites = new ReadOnlyDictionary<int, PalSprite>(summonSprites ?? new Dictionary<int, PalSprite>());
-        MagicVisuals = new ReadOnlyDictionary<int, BattleMagicVisualSpec>(magicVisuals ?? new Dictionary<int, BattleMagicVisualSpec>());
+        FireEffectSprites = fireEffectSprites;
+        SummonSprites = summonSprites;
+        MagicVisuals = magicVisuals;
     }
 }
 
