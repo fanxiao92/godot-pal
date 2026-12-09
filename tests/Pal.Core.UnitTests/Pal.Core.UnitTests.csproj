@@ -24,6 +24,6 @@
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
     <ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" />
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="BattleContextTestFixture.cs" />
-    <Compile Include="../Pal.Game.Tests/E2E/BattleTactics.cs" Link="E2E/BattleTactics.cs" />
+    <Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="BattleSessionTestDriver.cs" />
   </ItemGroup>
 </Project>

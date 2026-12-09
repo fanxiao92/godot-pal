@@ -3,13 +3,13 @@
 - **状态**：Accepted
 - **日期**：2026-12-07
 - **关联规格**：[父规格 #435](https://github.com/fanxiao92/godot-pal/issues/435)（实施子票 [#436](https://github.com/fanxiao92/godot-pal/issues/436)、[#437](https://github.com/fanxiao92/godot-pal/issues/437)、[#438](https://github.com/fanxiao92/godot-pal/issues/438)、[#439](https://github.com/fanxiao92/godot-pal/issues/439)）
-- **演进关系**：演进 [ADR-0013](0013-segmented-gpu-e2e-driver-and-four-layer-gates.md) §2 中的“全局无条件串行锁”条款为“单 worktree 内串行、跨 worktree 隔离并发 + 分级全局护栏锁”（完整保留单条主线战役分段检查点串行接力）；完整维持 [ADR-0012](0012-local-reference-oracle-and-isolation.md) 中仓外 Reference Oracle 的独占互斥与合规隔离边界；复用 [ADR-0010](0010-windows-shell-export-and-external-pck-assets.md) 与 [ADR-0011](0011-external-asset-size-optimization.md) 的外部原生 `.pck` 资产包契约。
+- **演进关系**：演进早期“全局无条件串行锁”条款为“单 worktree 内串行、跨 worktree 隔离并发 + 分级全局护栏锁”（完整保留单条主线战役分段检查点串行接力）；完整维持仓外 Reference Oracle 的独占互斥与合规隔离边界；复用外部原生 `.pck` 资产包与瘦身契约（`FormatVersion = 2`）。
 
 ## 背景
 
 在早期散文件资产缓存阶段（约 2.66 GB / 21 万+ 文件及频繁 Godot 资源导入），`./pal.ps1` 与各资源准备脚本通过单一全局排他锁和“本机存在任意 Godot 进程即中止”的硬阻断，避免导入缓存损坏与进程互踩。
 
-随着 [ADR-0011](0011-external-asset-size-optimization.md) 落地，全量外部原生资产包（`pal-assets.pck` + `pal-audio.pck`，`FormatVersion = 2`）体积已降至约 77 MB，彻底剥离散文件 `.png`/`.ctex` 依赖。此时“无条件全局串行”成为多 git worktree 并行开发与验证的主要吞吐量瓶颈：
+随着外部原生资产瘦身落地，全量外部原生资产包（`pal-assets.pck` + `pal-audio.pck`，`FormatVersion = 2`）体积已降至约 77 MB，彻底剥离散文件 `.png`/`.ctex` 依赖。此时“无条件全局串行”成为多 git worktree 并行开发与验证的主要吞吐量瓶颈：
 
 1. 不同 worktree 的工程文件与 `.artifacts/` 产物天然隔离，却仍被全局单锁和脚本内联全局进程检测强行串行化；
 2. 即使放开全局单锁，不同 worktree 的同名 Godot 工程默认仍共用操作系统 `user://`（日志、默认存档槽、桌面设置、分段检查点临时存档）与着色器缓存，贸然并发会产生静默串扰；

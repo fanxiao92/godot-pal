@@ -1,7 +1,5 @@
 {
-  "skills": [
-    "../.agents/skills"
-  ],
+  "skills": [],
   "subagents": {
     "agentOverrides": {
       "worker": {
@@ -9,8 +7,7 @@
         "inheritGlobalContext": false,
         "defaultReads": [
           "context.md",
-          "plan.md",
-          "docs/agents/execution-environment.md"
+          "plan.md"
         ]
       }
     }

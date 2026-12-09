@@ -82,6 +82,24 @@ public sealed class NpcInteractionSession
     // Each delivered search key-down (including OS repeat) is a transient press, not a held direction.
     public void PressSearch() => searchPressed = true;
 
+    /// <summary>Projects an explicit world commit into the retained exploration owner.
+    /// The selected dispatch word and current object window remain this host's closure.</summary>
+    public void RefreshWorldProjection()
+    {
+        if (world is null) return;
+        var objects = exploration.Objects.Select(original =>
+        {
+            if (world.Find(original.Id) is not { } current) return original;
+            var projected = DynamicEventSession.ObjectView(current);
+            return original.Id == entry.OwnerId
+                ? projected with { TriggerEntry = original.TriggerEntry }
+                : projected;
+        });
+        var rules = exploration.Rules.WithObjects(objects);
+        exploration.ReplaceRules(rules, world.Leader);
+        world.ActiveRules = rules;
+    }
+
     /// <summary>Receipt from the host's same trigger after restoration and completion.
     /// Unfinished calls, stale request IDs and caller/entry mismatches do not release exploration.</summary>
     public bool BindTrigger(Guid requestId, TriggerScriptSession trigger)
@@ -115,6 +133,7 @@ public sealed class NpcInteractionSession
         {
             var owner = world.Find(request.Caller)
                 ?? throw new InvalidDataException($"Completed trigger caller {request.Caller} has no event object in the bound world.");
+            RefreshWorldProjection();
             owner.TriggerEntry = (ushort)trigger.ReturnEntry;
         }
         PendingTrigger = null;

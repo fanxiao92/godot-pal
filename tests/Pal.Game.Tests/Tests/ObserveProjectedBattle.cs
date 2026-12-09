@@ -32,7 +32,7 @@ public partial class ObserveProjectedBattle : Node
             GameProjectMount.EnsureMounted();
             string[] args = OS.GetCmdlineUserArgs();
             string storyUri = Argument(args, "--story-profile");
-            var profile = ResourceLoader.Load<PalStoryProfile>(storyUri)
+            var profile = ResourceLoader.Load<PalStoryProfile>(storyUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidOperationException(storyUri + ": expected PalStoryProfile");
             var checkedBattle = NativeBattleContent.LoadChecked(profile.BattleContentUri);
             var source = checkedBattle.ProjectedSource
@@ -49,7 +49,7 @@ public partial class ObserveProjectedBattle : Node
                 + ";inputs=" + source.ModernInputs.Count + ";roles=" + string.Join(',', source.RoleIds)
                 + ";teams=" + string.Join(',', source.TeamIds) + ";slots=" + string.Join(',', slots));
 
-            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn").Instantiate<Main>();
+            main = ResourceLoader.Load<PackedScene>("res://Scenes/Main.tscn", cacheMode: ResourceLoader.CacheMode.IgnoreDeep).Instantiate<Main>();
             GetTree().Root.AddChild(main);
             await Frames(3);
             if (main.Failure is not null) { Fail("story failed to start: " + main.Failure); return; }
@@ -82,8 +82,8 @@ public partial class ObserveProjectedBattle : Node
                 await Frame();
             }
             if (main.StoryBattleMode is not null) { Fail("projected battle did not finish"); return; }
-            if (battle.Completion is not { Outcome: ClassicBattlePhase.Won }) { Fail("battle did not complete Won"); return; }
-            if (battle.Current.Combat.Enemies.Any(enemy => enemy.Hp != 0)) { Fail("enemy slots did not settle at zero"); return; }
+            if (battle.Result is not { Outcome: ClassicBattlePhase.Won }) { Fail("battle did not complete Won"); return; }
+            if (battle.Current.Enemies.Any(enemy => enemy.Hp != 0)) { Fail("enemy slots did not settle at zero"); return; }
             for (int frame = 0; frame < 1200; frame++)
             {
                 if (main.Failure is not null) { Fail("story failed after battle: " + main.Failure); return; }

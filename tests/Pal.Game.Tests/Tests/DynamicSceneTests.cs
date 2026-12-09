@@ -38,7 +38,13 @@ public class DynamicSceneTests
         // Real search input starts the event; the first dialogue parks the call.
         host.Tap(Key.Enter);
         await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingDisplay is not null);
+        var firstDisplayId = host.Main.Dynamic.Trigger!.PendingDisplay!.Id;
         AssertThat(host.Main.Dynamic.Current.Leader.X).IsEqual(320); // frozen world under the display
+
+        // Attach movement observer before any key that might advance WaitingForAdvance under heavy host load
+        // (PAL_WaitForKey accepts direction keys once the 100ms window has elapsed).
+        List<(int X, int Y)> walked = [];
+        host.Movement += position => walked.Add(position);
 
         // Direction keys during the dialogue never leak into exploration.
         host.Tap(Key.Right);
@@ -46,14 +52,15 @@ public class DynamicSceneTests
         await host.Wait(() => host.Updates > 3);
         AssertThat(host.Main.Dynamic.Current.Leader.X).IsEqual(320);
         AssertThat(host.Main.Dynamic.Current.Leader.Y).IsEqual(320);
-        await host.AdvanceDialogue(); // the world stays frozen until the display completes
-        await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingSceneWait is not null);
+        if (host.Main.Dynamic.Trigger?.PendingDisplay?.Id == firstDisplayId)
+        {
+            await host.AdvanceDialogue(); // the world stays frozen until the display completes
+        }
+        await host.Wait(() => host.SawSceneWait || host.Main.Dynamic!.Trigger?.PendingSceneWait is not null);
 
         // The scene-updating wait drives the auto walker one step per real update tick: the
         // observer must see gradual movement, never a jump or a teleport to the end.
-        List<(int X, int Y)> walked = [];
-        host.Movement += position => walked.Add(position);
-        await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingDisplay is not null);
+        await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingDisplay is { } next && next.Id != firstDisplayId);
         AssertThat(obj2.AutoEntry).IsEqual(21); // the wait's last tick ran hide, end keep parked
         AssertThat(obj2.State).IsEqual(-1);      // 0x0052 flipped the state negative
         AssertThat(walked.Count).IsGreater(3);
@@ -134,6 +141,7 @@ public class DynamicSceneTests
         internal Main Main { get; } = new();
         private readonly ISceneRunner runner;
         internal int Updates { get; private set; }
+        internal bool SawSceneWait { get; private set; }
         internal event Action<(int X, int Y)>? Movement;
         private (int X, int Y)? lastWalker;
 
@@ -149,6 +157,7 @@ public class DynamicSceneTests
         private void Updated()
         {
             Updates++;
+            if (Main.Dynamic?.Trigger?.PendingSceneWait is not null) SawSceneWait = true;
             var walker = Main.Dynamic?.World.Objects.SingleOrDefault(o => o.Id == 2);
             if (walker is null) return;
             var position = (walker.X, walker.Y);

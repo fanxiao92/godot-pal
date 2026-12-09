@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
@@ -12,6 +15,8 @@ public sealed class YamlScenarioDocument
     /// <summary>Optional asset prepare scope requirement (e.g. "default" or "full").</summary>
     public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
+    /// <summary>Explicit default capacity for each phase, shared by all its sessions.</summary>
+    public int? BattleCapacity { get; set; }
     public double TolerancePercent { get; set; } = 1.0;
     /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
     public bool RequireGolden { get; set; } = true;
@@ -40,12 +45,35 @@ public sealed class YamlScenarioDocument
 
     public static YamlScenarioDocument Parse(string yamlText)
     {
+        var stream = new YamlStream();
+        using (var reader = new StringReader(yamlText)) stream.Load(reader);
+        if (stream.Documents.Count != 1 || stream.Documents[0].RootNode is not YamlMappingNode document)
+            throw new InvalidDataException("An E2E scenario must contain one YAML mapping document.");
+        ValidateBudgetScalar(document, "timeoutSeconds", 1);
+        ValidateBudgetScalar(document, "battleCapacity", 0);
+        if (document.Children.TryGetValue(new YamlScalarNode("phases"), out var phases))
+        {
+            if (phases is not YamlSequenceNode sequence) throw new InvalidDataException("phases must be a YAML sequence.");
+            foreach (var node in sequence.Children)
+            {
+                if (node is not YamlMappingNode phase) throw new InvalidDataException("Each E2E phase must be a YAML mapping.");
+                ValidateBudgetScalar(phase, "battleCapacity", 0);
+            }
+        }
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(CamelCaseNamingConvention.Instance)
             .IgnoreUnmatchedProperties()
             .Build();
         return deserializer.Deserialize<YamlScenarioDocument>(yamlText)
             ?? throw new System.IO.InvalidDataException("YAML scenario deserialized to null.");
+    }
+
+    private static void ValidateBudgetScalar(YamlMappingNode mapping, string key, int minimum)
+    {
+        if (!mapping.Children.TryGetValue(new YamlScalarNode(key), out var node)) return;
+        if (node is not YamlScalarNode scalar || !int.TryParse(scalar.Value, NumberStyles.Integer,
+            CultureInfo.InvariantCulture, out int value) || value < minimum)
+            throw new InvalidDataException($"{key} must be a decimal integer in the supported nonnegative milliseconds scope.");
     }
 
     public List<YamlScenarioSession> ResolveSessionsForPhase(int phaseIndex)
@@ -84,11 +112,30 @@ public sealed class YamlScenarioDocument
             }
         };
     }
+
+    public PlaytestRunBudget CreateRunBudget(int phaseIndex, ulong startedAt)
+    {
+        _ = ResolveSessionsForPhase(phaseIndex);
+        int? capacity = Phases.Count > 0 ? Phases[phaseIndex].BattleCapacity ?? BattleCapacity : BattleCapacity;
+        if (capacity is null || capacity < 0)
+            throw new System.IO.InvalidDataException($"Scenario '{Name}' phase {phaseIndex} requires an explicit nonnegative battleCapacity.");
+        try
+        {
+            var budget = new PlaytestRunBudget(startedAt, checked(System.Math.Max(10, TimeoutSeconds) * 1000), capacity.Value);
+            _ = budget.RequiredSessionTimeoutMilliseconds;
+            return budget;
+        }
+        catch (System.OverflowException error)
+        {
+            throw new System.IO.InvalidDataException("The declared phase budget exceeds the supported VSTest milliseconds range.", error);
+        }
+    }
 }
 
 public sealed class YamlScenarioPhase
 {
     public string Name { get; set; } = "";
+    public int? BattleCapacity { get; set; }
     public List<YamlScenarioSession> Sessions { get; set; } = new();
     public List<string> Args { get; set; } = new();
     public string? SaveNamespace { get; set; }
@@ -129,7 +176,9 @@ public sealed class YamlScenarioStep
     public int? SourceStepIndex { get; set; }
     public int HoldMs { get; set; } = 0;
     public int Repeat { get; set; } = 1;
-    public int MaxRounds { get; set; } = 200;
+    public int MaxRounds { get; set; } = 250;
+    public int BattleTimeoutMs { get; set; } = 3_600_000;
+    public string? BattleGoal { get; set; }
     public int SettleFrames { get; set; } = 2;
     public double? TolerancePercent { get; set; }
     public int Level { get; set; } = 0;
@@ -177,6 +226,7 @@ public sealed class YamlScenarioStep
     public int TargetX { get; set; } = 0;
     public int TargetY { get; set; } = 0;
     public bool InteractOnArrival { get; set; } = false;
+    public bool AutoBattleOnEncounter { get; set; } = false;
     public string? CheckpointName { get; set; }
     public string? CheckpointDir { get; set; }
     public int? ObjectId { get; set; }

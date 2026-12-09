@@ -1,7 +1,8 @@
 name: m9b-title-cutscene-and-ending
 version: "1"
-description: "M9-B (#316) GPU E2E on real prepare:v3 assets: 98 柔情版 Title Main Menu intro (RNG 6 -> FBP 3/4 + white crane 0x49 + title text 0x47 -> FBP 2 Main Menu + BGM 50), New Game -> Save -> Title Menu Load-Save entry, real RNG cutscene + 0x003B-0x003D(RngWord!=0) dialog backup/restore/0x0076 clear coordination, and 0x00A0 WIN95 ending completion signal (clean stop without GetTree().Quit())."
+description: "M9-B (#316) GPU E2E on real prepare:v4 assets: 98 柔情版 Title Main Menu intro (RNG 6 + PAT 3 -> FBP 3/4 + white crane 0x49 + title text 0x47 + PAT 1 + BGM 5 -> FBP 2 Main Menu + PAT 0 + BGM 4), New Game -> Save -> Title Menu Load-Save entry, real RNG cutscene + 0x003B-0x003D(RngWord!=0) dialog backup/restore/0x0076 clear coordination, and 0x00A0 WIN95 ending completion signal (clean stop without GetTree().Quit())."
 timeoutSeconds: 210
+battleCapacity: 0
 tolerancePercent: 1.5
 phases:
   - name: phase-1-title-intro-new-game-and-save
@@ -17,6 +18,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --title-menu
       - --story-language
       - zh-Hans
@@ -34,9 +39,12 @@ phases:
           - "title.hasLogoOrRng6 == true"
           - "cutscene.active == true"
           - "cutscene.overlayVisible == true"
+      - action: wait
+        condition: "title.phase == IntroLogo && cutscene.rngFramesPresented >= 16"
+        timeoutMs: 10000
       - action: capture
         name: "01-title-intro-rng6"
-        settleFrames: 3
+        settleFrames: 1
         tolerancePercent: 3.0
       # Advance IntroLogo (RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
       - action: key_tap
@@ -48,7 +56,7 @@ phases:
         name: "02-title-splash-crane"
         settleFrames: 3
         tolerancePercent: 3.0
-      # Advance IntroTitleSplash -> MainMenu (FBP 2 + Title BGM 0x32=50)
+      # Advance IntroTitleSplash -> MainMenu (FBP 2 + PAT 0 + Opening Menu BGM 4 / RIX_NUM_OPENINGMENU)
       - action: key_tap
         key: Enter
       - action: wait
@@ -57,7 +65,7 @@ phases:
       - action: assert
         assertions:
           - "audio.active == true"
-          - "audio.bgmId == 50"
+          - "audio.bgmId == 4"
           - "audio.bgmStreamLoaded == true"
       - action: capture
         name: "03-title-main-menu"
@@ -80,7 +88,7 @@ phases:
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait
@@ -113,6 +121,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --title-menu
       - --story-language
       - zh-Hans
@@ -191,6 +203,10 @@ phases:
       - res://Assets/T3Real/Audio/PalAudioManifest.tres
       - --cutscene-manifest
       - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
       - --story-language
       - zh-Hans
       - --save-directory

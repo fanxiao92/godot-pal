@@ -24,8 +24,11 @@ public static class WorldBundleExporter
     private const int MaxPlayerMagics = 32;
     private const int NumMagicElementals = 5;
 
+    /// <summary>WIN95 PAL_TrademarkScreen (PAT 3) + PAL_SplashScreen (PAT 1) palette chunk indices.</summary>
+    public static IReadOnlyList<int> IntroPaletteIds => Win95AssetBaseline.IntroPaletteIds;
+
     /// <summary>WIN95 PAL_EndingScreen palette chunk indices (EndingSequenceSession: 0, 4, 5, 8).</summary>
-    public static readonly IReadOnlyList<int> EndingPaletteIds = [0, 4, 5, 8];
+    public static IReadOnlyList<int> EndingPaletteIds => Win95AssetBaseline.EndingPaletteIds;
 
     public static bool TryParseSceneSelection(string value, out WorldSceneSelection selection)
     {
@@ -279,20 +282,29 @@ public static class WorldBundleExporter
             foreach (int mapId in CollectDynamicMapIds(scriptRaw, mapSceneFilter))
                 uniqueMapIds.Add(mapId);
 
-            // Deduplicated palettes: requested palette + any 0x008B setPalette references + WIN95 ending palettes (0, 4, 5, 8).
-            // When 0x00A0 (quitGame / WIN95 ending) is present in SSS.MKF, all ending palettes are required (missing chunks fail).
-            // In --scenes all exports without 0x00A0, any non-empty ending palette chunk present in pat.mkf is also included.
+            // Deduplicated palettes: requested palette + any 0x008B setPalette references
+            // + WIN95 intro palettes (PAT 1, PAT 3) + WIN95 ending palettes (PAT 0, 4, 5, 8).
+            // When 0x00A0 (quitGame / WIN95 ending) is present in SSS.MKF, both intro and ending palettes are required (missing chunks fail).
+            // Otherwise, any non-empty intro palette chunk present in pat.mkf is always included (covering default & full scopes),
+            // and in --scenes all exports any non-empty ending palette chunk present in pat.mkf is also included.
             var uniquePaletteIds = new SortedSet<int> { paletteId };
             foreach (int pid in CollectScriptPaletteIds(scriptRaw)) uniquePaletteIds.Add(pid);
             if (HasEndingScript(scriptRaw))
             {
+                foreach (int pid in IntroPaletteIds) uniquePaletteIds.Add(pid);
                 foreach (int pid in EndingPaletteIds) uniquePaletteIds.Add(pid);
             }
-            else if (selection.IsAll)
+            else
             {
-                foreach (int pid in EndingPaletteIds)
+                foreach (int pid in IntroPaletteIds)
                     if (pid < patArchive.Chunks.Count && patArchive.Chunks[pid].ByteLength > 0)
                         uniquePaletteIds.Add(pid);
+                if (selection.IsAll)
+                {
+                    foreach (int pid in EndingPaletteIds)
+                        if (pid < patArchive.Chunks.Count && patArchive.Chunks[pid].ByteLength > 0)
+                            uniquePaletteIds.Add(pid);
+                }
             }
 
             var decodedPalettes = new SortedDictionary<int, (DecodedPalette Active, DecodedPalette Day, DecodedPalette? Night)>();

@@ -5,7 +5,7 @@ if (-not (Get-Command Resolve-ReadyGodotBinary -ErrorAction SilentlyContinue)) {
 }
 
 $script:T3PrepareVersion = 'v4'
-$script:T3PrepareRevision = 1
+$script:T3PrepareRevision = 2
 $script:ExternalPackFormatVersion = 2
 $script:ExternalAssetsPackFileName = 'pal-assets.pck'
 $script:ExternalAudioPackFileName = 'pal-audio.pck'
@@ -13,10 +13,14 @@ $script:ExternalPatchPackPrefix = 'pal-patch-'
 $script:ExternalPackManifestUriPrefix = 'res://Assets/T3Real/Packs'
 $script:ExternalWorktreeLocalPackRelDir = '.artifacts/asset-packs'
 $script:T3DefaultWorldScenes = '1,2,3,4,5,6'
-$script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26,50'
-$script:T3DefaultSfxIds = '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'
-$script:T3DefaultCutsceneRngIds = '0,1,6'
-$script:T3DefaultCutsceneFbpIds = '2,3,4,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77'
+# Default scope covers all 8 WIN95 engine-hardcoded BGMs (Win95AssetBaseline.HardcodedBgmIds: 2,3,4,5,9,17,25,26) plus scenes 1..6 BGMs (6,7,18).
+$script:T3DefaultBgmIds = '2,3,4,5,6,7,9,17,18,25,26'
+# Default scope covers all 7 WIN95 engine-hardcoded SFXs (Win95AssetBaseline.HardcodedSfxIds: 0,28,29,45,47,78,212) plus smoke SFXs (1..16).
+$script:T3DefaultSfxIds = '0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,28,29,45,47,78,212'
+# Default scope covers all 3 WIN95 engine-hardcoded RNGs (Win95AssetBaseline.HardcodedRngIds: 6,10,11) plus smoke RNGs (0,1).
+$script:T3DefaultCutsceneRngIds = '0,1,6,10,11'
+# 'default' delegates directly to Win95AssetBaseline.HardcodedFbpIds (0..4, 59..77) and HardcodedMgoIds (71,73,571,572,635).
+$script:T3DefaultCutsceneFbpIds = 'default'
 $script:T3DefaultCutsceneMgoIds = 'default'
 $script:CoreRawArchives = @(
     'sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf',
@@ -57,6 +61,8 @@ function Resolve-T3PrepareScope {
                 SfxIdsArg                  = 'all'
                 CutsceneRngIds             = 'all'
                 CutsceneFbpIds             = 'all'
+                # Cutscene MGO exports ONLY the 5 cutscene-dedicated sprites (71,73,571,572,635 from Win95AssetBaseline);
+                # all world/NPC/party MGO sprites are already exported by the 'world' subdomain without duplication.
                 CutsceneMgoIds             = 'default'
                 TranscodeVideos            = $true
                 IncludeLegacySlices        = $false
@@ -162,7 +168,7 @@ function Get-T3SubdomainPlan {
         $plan.Add([ordered]@{
             Name          = 'scene4'
             Subdir        = 'Scene4'
-            MarkerRelPath = 'Scene4/Scene.tscn'
+            MarkerRelPath = 'Scene4/Scenes/Scene.tscn'
             Hash          = New-SubdomainHash -Name 'scene4' -ArchiveNames @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf') -ParamsText 'scene=4;palette=0;lighting=day'
         })
         $plan.Add([ordered]@{
@@ -235,11 +241,12 @@ function Get-T3SubdomainPlan {
         MarkerRelPath = 'UiSprite/Sprites/9.res'
         Hash          = New-SubdomainHash -Name 'ui-sprite' -ArchiveNames @('data.mkf', 'pat.mkf') -ParamsText 'mode=ui'
     })
+    # Unified FighterSprites covers all F.MKF player battle sprites (0..9) and summon god sprites (>=10) in both default and full scopes.
     $plan.Add([ordered]@{
-        Name          = 'summon-sprites'
-        Subdir        = 'SummonSprites'
-        MarkerRelPath = 'SummonSprites/Sprites'
-        Hash          = New-SubdomainHash -Name 'summon-sprites' -ArchiveNames @('f.mkf', 'pat.mkf') -ParamsText 'mode=summon'
+        Name          = 'fighter-sprites'
+        Subdir        = 'FighterSprites'
+        MarkerRelPath = 'FighterSprites/Sprites'
+        Hash          = New-SubdomainHash -Name 'fighter-sprites' -ArchiveNames @('f.mkf', 'pat.mkf') -ParamsText 'mode=f'
     })
 
     if ($ScopeInfo.IncludeFullCampaignDomains) {
@@ -248,12 +255,6 @@ function Get-T3SubdomainPlan {
             Subdir        = 'EnemySprites'
             MarkerRelPath = 'EnemySprites/Sprites'
             Hash          = New-SubdomainHash -Name 'enemy-sprites' -ArchiveNames @('abc.mkf', 'pat.mkf') -ParamsText 'mode=abc'
-        })
-        $plan.Add([ordered]@{
-            Name          = 'fighter-sprites'
-            Subdir        = 'FighterSprites'
-            MarkerRelPath = 'FighterSprites/Sprites'
-            Hash          = New-SubdomainHash -Name 'fighter-sprites' -ArchiveNames @('f.mkf', 'pat.mkf') -ParamsText 'mode=f'
         })
         $plan.Add([ordered]@{
             Name          = 'item-bitmaps'
@@ -274,7 +275,7 @@ function Get-T3SubdomainPlan {
             Name          = 'story-packages'
             Subdir        = 'BattleStory'
             MarkerRelPath = 'DynamicStory/Story/Story.tres'
-            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v1'
+            Hash          = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v2'
         })
     }
 
@@ -316,6 +317,10 @@ function Test-T3SubdomainCacheHit {
     if (-not [string]::IsNullOrWhiteSpace($Subdomain.MarkerRelPath)) {
         $markerFull = Join-Path $AssetsDir $Subdomain.MarkerRelPath
         if (-not (Test-Path -LiteralPath $markerFull)) { return $false }
+    }
+    if ($Subdomain.Name -ceq 'scene4' -and
+        -not (Test-PalNativeImportClosure -NativeOutputRoot (Join-Path $AssetsDir 'Scene4'))) {
+        return $false
     }
     return $true
 }
@@ -378,7 +383,6 @@ function Get-T3CacheInfo {
             FireEffectsDirUri    = 'res://Assets/T3Real/FireEffects'
             EffectSpriteDirUri   = 'res://Assets/T3Real/EffectSprite'
             UiSpriteDirUri       = 'res://Assets/T3Real/UiSprite'
-            SummonSpritesDirUri  = 'res://Assets/T3Real/SummonSprites'
             EnemySpritesDirUri   = 'res://Assets/T3Real/EnemySprites'
             FighterSpritesDirUri = 'res://Assets/T3Real/FighterSprites'
             ItemBitmapsDirUri    = 'res://Assets/T3Real/ItemBitmaps'
@@ -416,7 +420,6 @@ function Get-T3CacheInfo {
         FireEffectsDirUri    = 'res://Assets/T3Real/FireEffects'
         EffectSpriteDirUri   = 'res://Assets/T3Real/EffectSprite'
         UiSpriteDirUri       = 'res://Assets/T3Real/UiSprite'
-        SummonSpritesDirUri  = 'res://Assets/T3Real/SummonSprites'
         EnemySpritesDirUri   = 'res://Assets/T3Real/EnemySprites'
         FighterSpritesDirUri = 'res://Assets/T3Real/FighterSprites'
         ItemBitmapsDirUri    = 'res://Assets/T3Real/ItemBitmaps'
@@ -666,7 +669,8 @@ function Initialize-T3Assets {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
         [string]$GodotPath = '',
-        [string]$Scope = 'default'
+        [string]$Scope = 'default',
+        [scriptblock]$BeforeResourceLoad = $null
     )
     $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = Get-T3RawDataDirectory
@@ -681,6 +685,10 @@ function Initialize-T3Assets {
                 $dirty.Add($sub)
             }
         }
+        if (@($dirty | Where-Object Name -CEQ 'scene4').Count -ne 0 -and
+            @($dirty | Where-Object Name -CEQ 'scene4-profiles').Count -eq 0) {
+            foreach ($sub in $subdomainPlan | Where-Object Name -CEQ 'scene4-profiles') { $dirty.Add($sub) }
+        }
         if ($currentInfo.AssetsHit -and $dirty.Count -eq 0) {
             $currentInfo['LinkMode'] = Set-T3WorktreeLink -WorktreeLinkDir $currentInfo.WorktreeLinkDir -CacheAssetsDir $currentInfo.AssetsDir
             $currentInfo['PreparedNow'] = $false
@@ -689,6 +697,10 @@ function Initialize-T3Assets {
         }
         return @{ IsHit = $false; Info = $currentInfo; DirtySubdomains = $dirty }
     }
+
+    # The front door supplies its mandatory lint after existing read-only validation,
+    # before either a cache link or the first Godot/version/resource operation.
+    if ($null -ne $BeforeResourceLoad) { & $BeforeResourceLoad | Out-Host }
 
     $initialState = Resolve-T3CacheHitState
     [void][IO.Directory]::CreateDirectory($initialState.Info.GoldensDir)
@@ -929,20 +941,20 @@ function Initialize-T3Assets {
             $rebuilt.Add('ui-sprite')
         }
 
-        # 11. SummonSprites (F.MKF >= 10)
-        if ($dirtyNames.Contains('summon-sprites')) {
+        # 11. Unified FighterSprites (F.MKF 0..18: player battle sprites 0..9 + summon god sprites >= 10)
+        if ($dirtyNames.Contains('fighter-sprites')) {
             $fDir = Ensure-ExtractedF
-            $summonOut = Join-Path $t3BuildDir 'SummonSprites'
-            Write-Host '==> [summon-sprites] Preparing F.MKF summon god sprites (chunks >= 10)'
+            $fighterOut = Join-Path $t3BuildDir 'FighterSprites'
+            Write-Host '==> [fighter-sprites] Preparing F.MKF full fighter & summon sprites (0..9 + >=10)'
             & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
-                -InputPath $fDir -OutputPath $summonOut -Mode summon -GodotPath $godot -TimeoutSeconds 180 | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode summon) failed for T3 SummonSprites (exit $LASTEXITCODE)." }
-            Publish-T3SubdomainDirectory -SourceDir $summonOut -TargetDir (Join-Path $info.AssetsDir 'SummonSprites')
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['summon-sprites']
-            $rebuilt.Add('summon-sprites')
+                -InputPath $fDir -OutputPath $fighterOut -Mode f -GodotPath $godot -TimeoutSeconds 300 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode f) failed for T3 FighterSprites (exit $LASTEXITCODE)." }
+            Publish-T3SubdomainDirectory -SourceDir $fighterOut -TargetDir (Join-Path $info.AssetsDir 'FighterSprites')
+            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['fighter-sprites']
+            $rebuilt.Add('fighter-sprites')
         }
 
-        # 12. Full Campaign Domains: EnemySprites (ABC.MKF), FighterSprites (F.MKF 0..9 + >=10), ItemBitmaps (BALL.MKF), CampaignData
+        # 12. Full Campaign Domains: EnemySprites (ABC.MKF), ItemBitmaps (BALL.MKF), CampaignData
         if ($dirtyNames.Contains('enemy-sprites')) {
             $extAbc = Join-Path $tempRoot 'extract-abc'
             Write-Host '==> [enemy-sprites] Exporting and preparing ABC.MKF enemy battle sprites'
@@ -954,18 +966,6 @@ function Initialize-T3Assets {
             Publish-T3SubdomainDirectory -SourceDir $abcOut -TargetDir (Join-Path $info.AssetsDir 'EnemySprites')
             Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['enemy-sprites']
             $rebuilt.Add('enemy-sprites')
-        }
-
-        if ($dirtyNames.Contains('fighter-sprites')) {
-            $fDir = Ensure-ExtractedF
-            $fighterOut = Join-Path $t3BuildDir 'FighterSprites'
-            Write-Host '==> [fighter-sprites] Preparing F.MKF full fighter & summon sprites (0..9 + >=10)'
-            & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-FireEffects.ps1') `
-                -InputPath $fDir -OutputPath $fighterOut -Mode f -GodotPath $godot -TimeoutSeconds 300 | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Prepare-FireEffects (-Mode f) failed for T3 FighterSprites (exit $LASTEXITCODE)." }
-            Publish-T3SubdomainDirectory -SourceDir $fighterOut -TargetDir (Join-Path $info.AssetsDir 'FighterSprites')
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['fighter-sprites']
-            $rebuilt.Add('fighter-sprites')
         }
 
         if ($dirtyNames.Contains('item-bitmaps')) {
@@ -1042,10 +1042,9 @@ function Initialize-T3Assets {
             cutsceneMgoIds   = $scopeInfo.CutsceneMgoIds
             cutsceneManifest = $info.CutsceneManifestUri
             fireEffectsDir   = $info.FireEffectsDirUri
-            effectSpriteDir  = $info.EffectSpriteDirUri
-            uiSpriteDir      = $info.UiSpriteDirUri
-            summonSpritesDir = $info.SummonSpritesDirUri
-            enemySpritesDir  = $info.EnemySpritesDirUri
+            effectSpriteDir   = $info.EffectSpriteDirUri
+            uiSpriteDir       = $info.UiSpriteDirUri
+            enemySpritesDir   = $info.EnemySpritesDirUri
             fighterSpritesDir = $info.FighterSpritesDirUri
             itemBitmapsDir   = $info.ItemBitmapsDirUri
             campaignDataUri  = $info.CampaignDataUri

@@ -20,6 +20,28 @@ public sealed partial class PrepareProcessTests : IDisposable
         M1Bundle.Write(Input);
     }
     [Fact]
+    public async Task Declared_imported_textures_travel_with_the_native_output()
+    {
+        var before = Snapshot();
+        var result = await Prepare();
+        Assert.True(result.ExitCode == 0, result.Text);
+        var references = Directory.GetFiles(output, "*.import", SearchOption.AllDirectories)
+            .SelectMany(file => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"res://(\.godot/imported/[^""'\r\n]+)")
+                .Select(match => match.Groups[1].Value))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(references);
+        foreach (string relative in references)
+        {
+            string packaged = Path.GetFullPath(relative, output);
+            string imported = Path.GetFullPath(relative, Path.Combine(repo, "src", "Pal.Game"));
+            Assert.True(File.Exists(packaged), $"Prepared native output must carry declared import: res://{relative}");
+            Assert.Equal(File.ReadAllBytes(imported), File.ReadAllBytes(packaged));
+        }
+        Assert.Empty(Directory.GetFiles(output, "*.json", SearchOption.AllDirectories));
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
     public async Task Complete_modern_bundle_becomes_loadable_native_scene_without_changing_source()
     {
         foreach (string file in Directory.GetFiles(Input, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.ReadOnly);

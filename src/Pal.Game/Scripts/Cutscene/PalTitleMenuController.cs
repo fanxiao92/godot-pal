@@ -4,6 +4,7 @@ using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Cutscene;
 using Pal.Core.Save;
+using Pal.Core.State;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
 
@@ -39,7 +40,9 @@ public sealed record TitleMenuSnapshot(
     bool HasTitleSplashAssets,
     bool HasMainMenuFbp,
     IReadOnlyList<string> AviFallbacks,
-    bool IsPlayingVideo = false);
+    bool IsPlayingVideo = false,
+    int ActivePaletteId = 0,
+    int[]? SlotSavedTimes = null);
 
 /// <summary>WIN95 (98 柔情版) intro sequence and Title Main Menu controller (M9-9 #314):
 ///   1.avi (fallback: RNG 6 trademark splash)
@@ -49,13 +52,18 @@ public sealed record TitleMenuSnapshot(
 public sealed class PalTitleMenuController
 {
     public const int TrademarkRngId = 6;
+    public const int TrademarkPaletteId = 3; // main.c:199 PAL_SetPalette(3, FALSE)
+    public const int TitleSplashPaletteId = 1; // main.c:224 PAL_GetPalette(1, FALSE)
+    public const int MainMenuPaletteId = 0; // uigame.c:120 PAL_FadeIn(0, FALSE, 1)
     public const int MainMenuFbpId = 2;
     public const int TitleSplashFbpPrimaryId = 3;
     public const int TitleSplashFbpSecondaryId = 4;
     public const int TitleTextMgoId = 0x47; // 71
     public const int WhiteCraneMgoId = 0x49; // 73
-    public const int TitleBgmMusicId = 0x32; // 50 (main.c PAL_SplashScreen / PAL_OpeningMenu)
-    public const int TitleCdTrack = 4;
+    public const int TitleSplashBgmMusicId = AudioStateMachine.TitleSplashMusicId; // 5 (main.c:46 NUM_RIX_TITLE)
+    public const int TitleSplashCdTrack = AudioStateMachine.TitleSplashCdTrack; // 7 (main.c:290)
+    public const int MainMenuBgmMusicId = AudioStateMachine.OpeningMenuMusicId; // 4 (ui.h:47 RIX_NUM_OPENINGMENU)
+    public const int TitleBgmMusicId = MainMenuBgmMusicId; // 4 (uigame.c:114 PAL_OpeningMenu)
     public const int SlotCount = 5;
 
     private enum TitleVideoStage { None, Intro1, Intro2, NewGame3 }
@@ -65,8 +73,10 @@ public sealed class PalTitleMenuController
     private readonly AudioStateMachine audio;
     private readonly IndexedCanvas64K canvas = new();
     private readonly Func<int, bool> isSlotOccupied;
+    private readonly Func<int, int>? getSlotSavedTimes;
     private readonly Func<string, bool> tryStartVideo;
     private readonly Func<bool, bool> updateVideo;
+    private readonly Func<int, bool, PaletteRgb[]>? paletteLoader;
     private readonly List<string> aviFallbacks = new();
 
     private int splashElapsedMs;
@@ -74,10 +84,12 @@ public sealed class PalTitleMenuController
     private bool logoRngStarted;
     private TitleVideoStage activeVideoStage = TitleVideoStage.None;
     private bool[] slotOccupied = new bool[SlotCount];
+    private int[] slotSavedTimes = new int[SlotCount];
 
     public TitleMenuPhase Phase { get; private set; } = TitleMenuPhase.Inactive;
     public TitleMenuOption SelectedOption { get; private set; } = TitleMenuOption.NewGame;
     public int SelectedLoadSlot { get; private set; } = 1;
+    public int ActivePaletteId { get; private set; }
     public string? LastLoadError { get; private set; }
     public bool NewGameRequested { get; private set; }
     public int? LoadSlotRequested { get; private set; }
@@ -90,14 +102,18 @@ public sealed class PalTitleMenuController
         AudioStateMachine audio,
         Func<int, bool> isSlotOccupied,
         Func<string, bool>? tryStartVideo = null,
-        Func<bool, bool>? updateVideo = null)
+        Func<bool, bool>? updateVideo = null,
+        Func<int, bool, PaletteRgb[]>? paletteLoader = null,
+        Func<int, int>? getSlotSavedTimes = null)
     {
         this.player = player ?? throw new ArgumentNullException(nameof(player));
         this.compositor = compositor ?? throw new ArgumentNullException(nameof(compositor));
         this.audio = audio ?? throw new ArgumentNullException(nameof(audio));
         this.isSlotOccupied = isSlotOccupied ?? throw new ArgumentNullException(nameof(isSlotOccupied));
+        this.getSlotSavedTimes = getSlotSavedTimes;
         this.tryStartVideo = tryStartVideo ?? (avi => this.player.TryStartAviPlayback(avi, out _));
         this.updateVideo = updateVideo ?? this.player.UpdateVideoPlayback;
+        this.paletteLoader = paletteLoader;
     }
 
     /// <summary>Starts the full WIN95 intro sequence: 1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2.</summary>
@@ -125,6 +141,7 @@ public sealed class PalTitleMenuController
         if (player.Manifest?.HasRngMovie(TrademarkRngId) == true)
         {
             Phase = TitleMenuPhase.IntroLogo;
+            ApplyPalette(TrademarkPaletteId);
             canvas.Clear(0);
             logoRngStarted = player.StartRngPlayback(
                 new RngPlaybackSpec(TrademarkRngId, StartFrame: 0, EndFrame: -1, SpeedFps: 16, IsSkippable: true),
@@ -151,7 +168,9 @@ public sealed class PalTitleMenuController
         player.StopVideoPlayback();
         RefreshSlotOccupancy();
         Phase = TitleMenuPhase.MainMenu;
-        audio.ApplyPlayCdMusic(TitleCdTrack, TitleBgmMusicId);
+        ApplyPalette(MainMenuPaletteId);
+        audio.PlayMusic(0, loop: false, fadeSeconds: 0.0);
+        audio.EnterTitleMenu();
         RenderMainMenuBackground();
     }
 
@@ -325,7 +344,9 @@ public sealed class PalTitleMenuController
                 || m.HasMgoSprite(TitleTextMgoId) || m.HasMgoSprite(WhiteCraneMgoId)),
         HasMainMenuFbp: player.Manifest?.HasFbpImage(MainMenuFbpId) == true,
         AviFallbacks: aviFallbacks.ToArray(),
-        IsPlayingVideo: IsPlayingVideo);
+        IsPlayingVideo: IsPlayingVideo,
+        ActivePaletteId: ActivePaletteId,
+        SlotSavedTimes: (int[])slotSavedTimes.Clone());
 
     private void CompleteActiveVideoStage()
     {
@@ -362,8 +383,16 @@ public sealed class PalTitleMenuController
         aviFallbacks.Add("2.avi");
 
         Phase = TitleMenuPhase.IntroTitleSplash;
-        audio.ApplyPlayCdMusic(TitleCdTrack, TitleBgmMusicId);
+        ApplyPalette(TitleSplashPaletteId);
+        audio.EnterTitleSplash();
         RenderTitleSplash();
+    }
+
+    private void ApplyPalette(int paletteId)
+    {
+        ActivePaletteId = paletteId;
+        if (paletteLoader is not null)
+            compositor.Palette.SetPalette(paletteLoader(paletteId, false));
     }
 
     private void RenderTitleSplash()
@@ -401,6 +430,7 @@ public sealed class PalTitleMenuController
         for (int i = 0; i < SlotCount; i++)
         {
             slotOccupied[i] = isSlotOccupied(i + 1);
+            slotSavedTimes[i] = slotOccupied[i] ? Math.Max(0, getSlotSavedTimes?.Invoke(i + 1) ?? 0) : 0;
         }
     }
 }

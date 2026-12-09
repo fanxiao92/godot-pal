@@ -130,8 +130,15 @@ public partial class Main
         if (dynamicBoundDisplay == request.Id) return;
         dynamicBoundDisplay = request.Id;
         var display = Display!;
-        var portrait = request.Context.PortraitId == 0 ? null
-            : dynamicPortraits!.TryGetValue(request.Context.PortraitId, out var found) ? found : null;
+        PalDialogueIndexedImage? portrait = null;
+        if (request.Context.PortraitId != 0)
+        {
+            if (dynamicPortraits is null || !dynamicPortraits.TryGetValue(request.Context.PortraitId, out portrait) || portrait is null)
+            {
+                Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {request.Context.PortraitId}.");
+                return;
+            }
+        }
         try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
         if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;

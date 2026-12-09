@@ -281,6 +281,11 @@ public class PrepareBattleDataTests
         AssertThat(content.GrowthByRole.Keys.ToArray()).IsEqual(new[] { 1, 4 });
         AssertThat(content.Players[0].NameObjectId == first).IsTrue();
         AssertThat(content.Players[1].NameObjectId == second).IsTrue();
+        AssertThat(content.InitialRoles[4].NameWord == (first ?? 0)
+            && content.InitialRoles[1].NameWord == (second ?? 0))
+            .OverrideFailureMessage("Standard Prepare and Load must retain the declared initial role NameWord.").IsTrue();
+        AssertThat(content.InitialRoles[4].NameWord).IsEqual(first ?? 0);
+        AssertThat(content.InitialRoles[1].NameWord).IsEqual(second ?? 0);
         AssertThat(content.Players.Select(player => player.DyingScript).ToArray()).IsEqual(new[] { dying, dying });
         AssertThat(content.Players.Select(player => player.FriendDeathScript).ToArray()).IsEqual(new[] { friend, friend });
         AssertThat(File.ReadAllBytes(fixture.Source)).IsEqual(before);
@@ -477,6 +482,50 @@ public class PrepareBattleDataTests
         AssertThat(Directory.GetFileSystemEntries(fixture.Output).Length).IsEqual(1);
     }
 
+    [TestCase]
+    public void EquipmentOptionalWordsSurvivePreparationAndInitializeAllSixRoleRegisters()
+    {
+        using var fixture = new Preparation();
+        var json = EquipmentJson(fixture.Source);
+        int?[] attacks = [null, 0, 1, 65535, 42, null];
+        int?[] cooperative = [65535, null, 0, 1, null, 99];
+        var grid = new JsonArray();
+        for (int role = 0; role < 6; role++)
+        {
+            grid.Add(new JsonArray(197, 0, 0, 0, 0, 0));
+            var effect = json["equipments"]![0]!["effects"]![role]!.AsObject();
+            if (attacks[role] is { } attack) effect["attackAll"] = attack;
+            if (cooperative[role] is { } magic) effect["cooperativeMagic"] = magic;
+        }
+        json["roleEquipment"] = grid;
+        json["roles"]![0]!["equipment"] = new JsonArray(197, 0, 0, 0, 0, 0);
+        json["players"]![0]!["equipment"] = new JsonArray(197, 0, 0, 0, 0, 0);
+        File.WriteAllText(fixture.Source, json.ToJsonString(), new System.Text.UTF8Encoding(false));
+        byte[] before = File.ReadAllBytes(fixture.Source);
+        string uri = PrepareBattleData.Prepare(fixture.Input, fixture.Output);
+        var loaded = NativeBattleContent.LoadChecked(uri).Content;
+        var state = BattleEquipmentState.Initialize(loaded);
+        for (int role = 0; role < 6; role++)
+        {
+            var effect = loaded.EquipmentObjects[197].Effects[role];
+            AssertThat(effect.AttackAll == attacks[role]).OverrideFailureMessage($"Role {role} attackAll must preserve the optional source WORD").IsTrue();
+            AssertThat(effect.CooperativeMagic == cooperative[role]).OverrideFailureMessage($"Role {role} cooperativeMagic must preserve the optional source WORD").IsTrue();
+            AssertThat(state.AttackAllWord(role, 0) == attacks[role]).OverrideFailureMessage($"Role {role} attackAll must reach its equipped runtime register").IsTrue();
+            AssertThat(state.CooperativeMagicWord(role, 0) == cooperative[role]).OverrideFailureMessage($"Role {role} cooperativeMagic must reach its equipped runtime register").IsTrue();
+        }
+        AssertThat(File.ReadAllBytes(fixture.Source)).IsEqual(before);
+        AssertThat(Directory.GetFileSystemEntries(fixture.Output).Length).IsEqual(1);
+
+        // Native resources produced before these exports omitted both keys entirely.
+        string legacyPath = Path.Combine(fixture.Output, "Legacy.tres");
+        string legacy = string.Join('\n', File.ReadAllLines(Path.Combine(fixture.Output, "BattleContent.tres"))
+            .Where(line => !line.TrimStart().StartsWith("AttackAll =", StringComparison.Ordinal)
+                && !line.TrimStart().StartsWith("CooperativeMagic =", StringComparison.Ordinal)));
+        File.WriteAllText(legacyPath, legacy, new System.Text.UTF8Encoding(false));
+        var old = NativeBattleContent.LoadChecked(ProjectSettings.LocalizePath(legacyPath)).Content;
+        AssertThat(old.EquipmentObjects.Values.SelectMany(item => item.Effects)
+            .All(effect => effect.AttackAll is null && effect.CooperativeMagic is null)).IsTrue();
+    }
     [TestCase]
     public void InvalidEquipmentClosureIsRejectedWithoutPublishingOrTouchingInput()
     {

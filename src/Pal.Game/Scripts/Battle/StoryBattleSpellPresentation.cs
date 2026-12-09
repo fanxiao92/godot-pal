@@ -136,6 +136,7 @@ public sealed class StoryBattleSpellPresentation
     private StoryBattleSpellPresentation? followUpDriver;
 
     public bool IsCompleted => stage == Stage.Completed;
+    public int MagicObjectId => spec.MagicObjectId;
     public int CurrentFrameDurationMs => clock.FrameDurationMs;
     public StoryBattleSpellSnapshot Current { get; private set; }
 

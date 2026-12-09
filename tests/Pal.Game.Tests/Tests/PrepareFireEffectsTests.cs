@@ -12,6 +12,7 @@ using Godot;
 using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
+using Pal.Game.Tests.E2E;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -26,6 +27,81 @@ namespace Pal.Game.Tests;
 public class PrepareFireEffectsTests
 {
     private const string FrameLayout = "PAL sprite WORD offset table + RLE frames";
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    public void Canonical_spell_yaml_resolves_generated_native_sprite_resources(int contract)
+    {
+        string input = Path.Combine(Path.GetTempPath(), "pal-spell-yaml-" + Guid.NewGuid().ToString("N"));
+        string root = "res://Assets/RuntimeTests/spell-yaml-" + Guid.NewGuid().ToString("N");
+        string output = ProjectSettings.GlobalizePath(root);
+        try
+        {
+            string fire = Path.Combine(input, "fire"), summon = Path.Combine(input, "summon");
+            Directory.CreateDirectory(fire); Directory.CreateDirectory(summon);
+            WritePackage(fire); WritePackage(summon);
+            RetargetPackage(fire, "fire", 7, 1);
+            RetargetPackage(summon, "f", 3, 10);
+            var fireMapping = PrepareFireEffects.Prepare(fire, Path.Combine(output, "FireEffects"));
+            var summonMapping = PrepareFireEffects.PrepareSummonSprites(summon, Path.Combine(output, "FighterSprites"));
+            AssertThat(fireMapping.Keys.Order().SequenceEqual(new[] { 1, 3 })).IsTrue();
+            AssertThat(summonMapping.Keys.SequenceEqual(new[] { 10 })).IsTrue();
+
+            string yaml = Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios", "m9b-battle-spell-vfx.yaml");
+            var document = YamlScenarioDocument.Parse(File.ReadAllText(yaml));
+            var spells = document.ResolveSessionsForPhase(0)[0].Steps
+                .Where(step => !string.IsNullOrWhiteSpace(step.FireEffectUri)).ToArray();
+            AssertThat(spells.Length).IsEqual(2);
+            string uri = contract switch
+            {
+                0 => spells[0].FireEffectUri!,
+                1 => spells[1].FireEffectUri!,
+                _ => spells[1].SummonSpriteUri!,
+            };
+            const string realRoot = "res://Assets/T3Real";
+            AssertThat(uri.StartsWith(realRoot + "/", StringComparison.Ordinal)).IsTrue();
+            string generated = root + uri[realRoot.Length..];
+            AssertThat(Godot.FileAccess.FileExists(generated))
+                .OverrideFailureMessage("Canonical spell YAML URI must resolve to its generated native sprite: " + uri)
+                .IsTrue();
+            var sprite = NativeBattleVisualProfile.LoadSprite(generated);
+            AssertThat(sprite.SpriteId).IsEqual(contract switch { 0 => 1, 1 => 3, _ => 10 });
+            AssertThat(sprite.Frames.Count > 0).IsTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(input)) Directory.Delete(input, true);
+            if (Directory.Exists(output)) Directory.Delete(output, true);
+        }
+    }
+
+    private static void RetargetPackage(string input, string archive, int from, int to)
+    {
+        string indexPath = Path.Combine(input, "index.json");
+        var index = JsonNode.Parse(File.ReadAllText(indexPath))!;
+        index["parameters"]!["archive"] = archive;
+        index["sources"]![0]!["name"] = archive + ".mkf";
+        foreach (var chunk in index["chunks"]!.AsArray().Where(chunk => chunk!["compression"]!.GetValue<string>() == "yj2"))
+        {
+            int original = chunk!["index"]!.GetValue<int>();
+            int renamed = original == from ? to : original;
+            string oldPath = Path.Combine(input, "sprites", original + ".json");
+            var sprite = JsonNode.Parse(File.ReadAllText(oldPath))!;
+            sprite["chunk"] = renamed; sprite["source"]!["chunk"] = renamed;
+            sprite["source"]!["archive"] = archive + ".mkf";
+            if (renamed != original)
+            {
+                Directory.Move(Path.Combine(input, "sprites", original.ToString()), Path.Combine(input, "sprites", renamed.ToString()));
+                foreach (var frame in sprite["frames"]!.AsArray())
+                    frame!["png"] = frame["png"]!.GetValue<string>().Replace("sprites/" + original + "/", "sprites/" + renamed + "/", StringComparison.Ordinal);
+                File.Delete(oldPath);
+            }
+            File.WriteAllText(Path.Combine(input, "sprites", renamed + ".json"), sprite.ToJsonString());
+            chunk["index"] = renamed; chunk["sprite"] = "sprites/" + renamed + ".json";
+        }
+        File.WriteAllText(indexPath, index.ToJsonString());
+    }
 
     [TestCase]
     public void PreparePublishesNativeFireSpritesThroughCompatibilityAndCheckedLoads()
@@ -238,7 +314,7 @@ public class PrepareFireEffectsTests
         var image = Image.CreateEmpty(width, height, false, Image.Format.Rgba8);
         image.Fill(new Color(color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f));
         var texture = ImageTexture.CreateFromImage(image);
-        texture.TakeOverPath(uri);
+        texture.SetPathCache(uri);
         return texture;
     }
 

@@ -193,7 +193,8 @@ public class CutsceneTitleAndEndingTests
             AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleBgmMusicId);
             AssertThat(player.IsOverlayVisible).IsTrue();
             AssertThat(overlay.Visible).IsTrue();
-            AssertThat(overlay.MainMenuBox.Visible).IsTrue();
+            AssertThat(overlay.IsMainMenuVisible).IsTrue();
+            AssertThat(overlay.IsLoadSlotMenuVisible).IsFalse();
 
             // Select "新的故事" -> enters NewGameIntro (3.avi playing), hides menu overlay, stops title BGM, clears FBP 2
             controller.PressConfirm();
@@ -207,7 +208,7 @@ public class CutsceneTitleAndEndingTests
             AssertThat(audio.IsPlaying).IsFalse();
             AssertThat(player.IsOverlayVisible).IsFalse();
             AssertThat(overlay.Visible).IsFalse();
-            AssertThat(overlay.MainMenuBox.Visible).IsFalse();
+            AssertThat(overlay.IsMainMenuVisible).IsFalse();
 
             // Defensive check: even if a snapshot reports Phase == MainMenu while IsPlayingVideo == true, overlay stays hidden
             overlay.UpdateFromSnapshot(snap with { Phase = TitleMenuPhase.MainMenu, IsPlayingVideo = true }, palette);
@@ -221,6 +222,66 @@ public class CutsceneTitleAndEndingTests
         finally
         {
             overlay.Free();
+            compositor.Free();
+        }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Title_intro_and_main_menu_apply_win95_bgm_and_pat_1_3_palettes()
+    {
+        using var cutscenes = new SyntheticCutsceneFixture();
+        var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest);
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            var loadedPalettes = new List<(int PaletteId, bool Night)>();
+            Pal.Core.State.PaletteRgb[] LoadSyntheticPalette(int paletteId, bool night)
+            {
+                loadedPalettes.Add((paletteId, night));
+                byte marker = (byte)(paletteId * 30 + 10);
+                return Enumerable.Range(0, 256)
+                    .Select(i => new Pal.Core.State.PaletteRgb(marker, (byte)i, (byte)(night ? 1 : 0)))
+                    .ToArray();
+            }
+
+            var controller = new PalTitleMenuController(
+                player,
+                compositor,
+                audio,
+                _ => false,
+                paletteLoader: LoadSyntheticPalette);
+
+            // Step 1: IntroLogo (RNG 6) -> PAT 3 (main.c:199 PAL_SetPalette(3, FALSE))
+            controller.StartIntroSequence();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroLogo);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TrademarkPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(3);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)100); // 3 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(0);
+
+            // Step 2: IntroTitleSplash (FBP 3/4 + MGO 73/71) -> PAT 1 (main.c:224) + BGM 5 (NUM_RIX_TITLE)
+            controller.PressConfirm();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroTitleSplash);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TitleSplashPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(1);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)40); // 1 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleSplashBgmMusicId);
+            AssertThat(audio.MusicId).IsEqual(5);
+
+            // Step 3: MainMenu (FBP 2) -> PAT 0 (uigame.c:120) + BGM 4 (RIX_NUM_OPENINGMENU)
+            controller.PressConfirm();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.MainMenuPaletteId);
+            AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(0);
+            AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)10); // 0 * 30 + 10
+            AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.MainMenuBgmMusicId);
+            AssertThat(audio.MusicId).IsEqual(4);
+            AssertThat(loadedPalettes.Select(p => p.PaletteId).ToArray()).ContainsExactly(3, 1, 0);
+        }
+        finally
+        {
             compositor.Free();
         }
     }
@@ -303,10 +364,12 @@ public class CutsceneTitleAndEndingTests
                 AssertThat(mainMenuProbe.GetField("title.overlayVisible")).IsEqual(true);
                 AssertThat(mainMenuProbe.GetField("title.videoPlaying")).IsEqual(false);
                 AssertThat(mainMenuProbe.GetField("cutscene.videoPlaying")).IsEqual(false);
-                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsTrue();
-                AssertThat(host.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsFalse();
-                AssertThat(host.Main.WorldTitleMenuOverlay.NewGameLabel.Text).Contains("▶").Contains("新的故事");
-                AssertThat(host.Main.WorldTitleMenuOverlay.LoadGameLabel.Text).NotContains("▶").Contains("旧的回忆");
+                AssertThat(host.Main.WorldTitleMenuOverlay.IsMainMenuVisible).IsTrue();
+                AssertThat(host.Main.WorldTitleMenuOverlay.IsLoadSlotMenuVisible).IsFalse();
+                AssertThat(host.Main.WorldTitleMenuOverlay.SelectedMainOption).IsEqual(TitleMenuOption.NewGame);
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts.Count).IsEqual(2);
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts[0]).Contains("新的故事");
+                AssertThat(host.Main.WorldTitleMenuOverlay.MainMenuItemTexts[1]).Contains("旧的回忆");
 
                 // Confirm "新的故事" (New Game) -> 3.avi fallback -> enters Scene 1 & hides menu overlay
                 host.Tap(Key.Enter);
@@ -346,27 +409,28 @@ public class CutsceneTitleAndEndingTests
                 // Move down to "旧的回忆" (LoadGame) and verify visible cursor moved, then open 5-slot selector
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
-                AssertThat(host2.Main.WorldTitleMenuOverlay!.LoadGameLabel.Text).Contains("▶").Contains("旧的回忆");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.NewGameLabel.Text).NotContains("▶");
+                AssertThat(host2.Main.WorldTitleMenuOverlay!.SelectedMainOption).IsEqual(TitleMenuOption.LoadGame);
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.LoadSlotSelect);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.MainMenuBox.Visible).IsFalse();
-                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotBox.Visible).IsTrue();
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels.Length).IsEqual(5);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).Contains("▶").Contains("[空]");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).NotContains("▶").Contains("[有存档]");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.IsMainMenuVisible).IsFalse();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.IsLoadSlotMenuVisible).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotItemTexts.Count).IsEqual(5);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SelectedLoadSlot).IsEqual(1);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[0]).IsFalse();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[1]).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotSavedTimes[1]).IsGreaterEqual(1);
 
                 // Confirm empty Slot 1 -> reports slot-missing without crashing
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.LastLoadError == "slot-missing");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadErrorLabel.Visible).IsTrue();
+                AssertThat(host2.Main.WorldTitleMenuOverlay.HasLoadError).IsTrue();
                 host2.AssertHealthy();
 
                 // Move down to occupied Slot 2 -> verify cursor updated -> Confirm -> loads directly into Scene 2 and hides overlay!
                 host2.Tap(Key.Down);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.SelectedLoadSlot == 2);
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[1].Text).Contains("▶").Contains("[有存档]");
-                AssertThat(host2.Main.WorldTitleMenuOverlay.SlotLabels[0].Text).NotContains("▶");
+                AssertThat(host2.Main.WorldTitleMenuOverlay.SelectedLoadSlot).IsEqual(2);
+                AssertThat(host2.Main.WorldTitleMenuOverlay.LoadSlotOccupied[1]).IsTrue();
                 host2.Tap(Key.Enter);
                 await host2.Wait(() => host2.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
                     && host2.Main.Dynamic!.World.SceneId == 2);
@@ -575,7 +639,7 @@ public class CutsceneTitleAndEndingTests
     }
 
     /// <summary>100% synthetic cutscene package prepared through production PrepareCutscenes.Prepare.</summary>
-    private sealed class SyntheticCutsceneFixture : IDisposable
+    internal sealed class SyntheticCutsceneFixture : IDisposable
     {
         private readonly string inputDir;
         private readonly string outputDir;
@@ -587,7 +651,7 @@ public class CutsceneTitleAndEndingTests
         public byte[] Rng1Frame0 { get; } = [0x06, 42, 43, 0x00];
         public byte[] Rng1Frame1 { get; } = [0x02, 0x06, 44, 45, 0x13];
 
-        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false)
+        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
@@ -621,6 +685,17 @@ public class CutsceneTitleAndEndingTests
                     sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
                 }
             };
+
+            if (includeBattlefield0Fbp)
+            {
+                byte[] fbp0 = new byte[64000]; Array.Fill(fbp0, (byte)11);
+                File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0000.bin"), fbp0);
+                fbpEntries.Add(new
+                {
+                    id = 0, indicesPath = "fbp/fbp_0000.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('0', 64), indicesSha256 = Sha256Hex(fbp0)
+                });
+            }
 
             if (includeEndingWaveFbp)
             {

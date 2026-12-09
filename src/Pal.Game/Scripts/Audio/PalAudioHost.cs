@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Godot;
 using Pal.Core.Audio;
 using Pal.Game.Profiles;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Audio;
@@ -307,6 +308,7 @@ public partial class PalAudioHost : Node
                         };
                         activeStreamUri = record.StreamUri;
                         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
+                        PalAssetConsumptionProbe.RecordAudioBgm(activeBgmId);
                         if (IsInsideTree())
                         {
                             bgmPlayer.Play();
@@ -340,6 +342,7 @@ public partial class PalAudioHost : Node
                         bgmPlayer.Stream = wav;
                         activeStreamUri = record.StreamUri;
                         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
+                        PalAssetConsumptionProbe.RecordAudioBgm(activeBgmId);
                         if (IsInsideTree())
                             bgmPlayer.Play();
                     }
@@ -434,6 +437,7 @@ public partial class PalAudioHost : Node
                 player.VolumeDb = EffectiveSfxVolumeDb();
                 if (IsInsideTree())
                     player.Play();
+                PalAssetConsumptionProbe.RecordAudioSfx(evt.SoundId);
             }
 
             totalSfxDispatched++;

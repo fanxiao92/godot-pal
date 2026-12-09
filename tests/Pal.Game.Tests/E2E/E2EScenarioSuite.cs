@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Game.Rendering;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests.E2E;
@@ -18,7 +20,9 @@ namespace Pal.Game.Tests.E2E;
 [TestCategory("E2E"), TestCategory("RealAssets")]
 public class E2EScenarioSuite
 {
-    public const int ScenarioCaseTimeoutMs = 900000;
+    // The adapter's case timeout is Int64. Every configured phase is separately bounded
+    // by the checked Int32 native session timeout transported by the public front door.
+    public const long ScenarioCaseTimeoutMs = int.MaxValue;
 
     [TestCase(Timeout = ScenarioCaseTimeoutMs)]
     public async Task Run_configured_yaml_scenario()
@@ -37,9 +41,97 @@ public class E2EScenarioSuite
         string commitSha = OS.GetEnvironment("PAL_E2E_COMMIT_SHA") ?? "";
 
         var doc = YamlScenarioDocument.Parse(File.ReadAllText(scenarioPath, Encoding.UTF8));
-        var result = await YamlE2ERunner.RunAsync(doc, phaseIndex, artifactsDir, goldenDir, updateGolden, commitSha);
-        AssertThat(result.Status).IsEqual("passed");
-        AssertThat(result.ProbePassed).IsTrue();
+        Pal.Game.Rendering.PalAssetConsumptionProbe.EnableAndReset();
+        try
+        {
+            var result = await YamlE2ERunner.RunAsync(doc, phaseIndex, artifactsDir, goldenDir, updateGolden, commitSha);
+            AssertThat(result.Status).IsEqual("passed");
+            AssertThat(result.ProbePassed).IsTrue();
+        }
+        finally
+        {
+            WriteSanitizedConsumedAssetsJson(Path.Combine(artifactsDir, "consumed-assets.json"), mergeExisting: true);
+            PalAssetConsumptionProbe.Disable();
+        }
+    }
+
+    /// <summary>Merges current Layer C probe counts with any existing sanitized <paramref name="outputPath"/>
+    /// and writes strictly sanitized <c>consumed-assets.json</c> (zero copyrighted text, raw bytes, or paths).</summary>
+    public static PalAssetConsumptionSnapshot WriteSanitizedConsumedAssetsJson(string outputPath, bool mergeExisting = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputPath);
+        var current = PalAssetConsumptionProbe.Snapshot();
+        var merged = new SortedDictionary<string, SortedDictionary<int, int>>(StringComparer.Ordinal);
+
+        if (mergeExisting && File.Exists(outputPath))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(outputPath, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("categories", out var catsEl) && catsEl.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var catProp in catsEl.EnumerateObject())
+                    {
+                        if (catProp.Value.ValueKind != JsonValueKind.Object) continue;
+                        var map = new SortedDictionary<int, int>();
+                        foreach (var idProp in catProp.Value.EnumerateObject())
+                        {
+                            if (int.TryParse(idProp.Name, out int id) && idProp.Value.TryGetInt32(out int cnt) && cnt > 0)
+                                map[id] = cnt;
+                        }
+                        merged[catProp.Name] = map;
+                    }
+                }
+            }
+            catch (JsonException) { }
+        }
+
+        foreach (var (cat, bucket) in current.Categories)
+        {
+            if (!merged.TryGetValue(cat, out var map))
+            {
+                map = new SortedDictionary<int, int>();
+                merged[cat] = map;
+            }
+            foreach (var (id, cnt) in bucket)
+                map[id] = map.TryGetValue(id, out int prev) ? prev + cnt : cnt;
+        }
+
+        var lit = new List<int>();
+        var unlit = new List<int>();
+        merged.TryGetValue("uiSlice", out var mergedUi);
+        for (int f = 0; f < PalAssetConsumptionProbe.UiSpriteTrackedFrameCount; f++)
+        {
+            if (mergedUi is not null && mergedUi.TryGetValue(f, out int hits) && hits > 0)
+                lit.Add(f);
+            else
+                unlit.Add(f);
+        }
+
+        var payload = new
+        {
+            formatVersion = PalAssetConsumptionProbe.FormatVersion,
+            categories = merged.ToDictionary(
+                static kv => kv.Key,
+                static kv => kv.Value.ToDictionary(static inner => inner.Key.ToString(), static inner => inner.Value)),
+            uiSpriteSummary = new
+            {
+                totalTrackedFrames = PalAssetConsumptionProbe.UiSpriteTrackedFrameCount,
+                litCount = lit.Count,
+                litFrames = lit,
+                unlitFrames = unlit,
+            },
+        };
+
+        string? dir = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }) + "\n";
+        File.WriteAllText(outputPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        return new PalAssetConsumptionSnapshot(
+            PalAssetConsumptionProbe.FormatVersion,
+            merged.ToDictionary(static kv => kv.Key, static kv => (IReadOnlyDictionary<int, int>)kv.Value),
+            new UiSpriteCoverageSummary(PalAssetConsumptionProbe.UiSpriteTrackedFrameCount, lit.Count, lit.ToArray(), unlit.ToArray()));
     }
 }
 
@@ -410,16 +502,23 @@ public class E2EHarnessSmokeTests
         {
             new() { Action = "key_tap", Key = "Enter", Repeat = 1 },
             new() { Action = "world_confirm", ConfirmYes = true },
+            new() { Action = "walk_to", TargetX = 512, TargetY = 512, AutoBattleOnEncounter = true },
+            new() { Action = "advance_ending" },
             new() { Action = "capture", Name = "01-check", AllowBlackFrame = false }
         };
         IPlaytestPolicy yamlPolicy = new ScriptedYamlPolicy("c1-s0", steps);
         var obs = new PlaytestObservation { Scenario = "c1-s0", SegmentName = "S0", SubGoal = "Enter inn" };
         var a1 = await yamlPolicy.DecideNextAsync(obs);
         var a2 = await yamlPolicy.DecideNextAsync(obs);
+        var aWalk = await yamlPolicy.DecideNextAsync(obs);
+        var aEnd = await yamlPolicy.DecideNextAsync(obs);
         var a3 = await yamlPolicy.DecideNextAsync(obs);
         var a4 = await yamlPolicy.DecideNextAsync(obs);
         AssertThat(a1!.Kind).IsEqual("key_tap");
         AssertThat(a2!.Kind).IsEqual("world_confirm");
+        AssertThat(aWalk!.Kind).IsEqual("walk_to");
+        AssertThat(aWalk.AutoBattleOnEncounter).IsTrue();
+        AssertThat(aEnd!.Kind).IsEqual("advance_ending");
         AssertThat(a3!.Kind).IsEqual("capture");
         AssertThat(a4).IsNull();
 
@@ -528,9 +627,12 @@ public class E2EHarnessSmokeTests
         var match = System.Text.RegularExpressions.Regex.Match(runSettingsXml, @"<TestSessionTimeout>(\d+)</TestSessionTimeout>");
         AssertThat(match.Success).IsTrue();
         int sessionTimeoutMs = int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs <= sessionTimeoutMs)
-            .OverrideFailureMessage($"E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}) must be <= e2e-gpu.runsettings TestSessionTimeout ({sessionTimeoutMs}).")
+        AssertThat(E2EScenarioSuite.ScenarioCaseTimeoutMs == int.MaxValue)
+            .OverrideFailureMessage("The configured YAML case must support every checked Int32 VSTest phase scope, with each actual phase retaining its own finite native session timeout.")
             .IsTrue();
+        var settings = System.Xml.Linq.XDocument.Parse(runSettingsXml);
+        int compileTimeoutMs = int.Parse(settings.Descendants("CompileProcessTimeout").Single().Value, System.Globalization.CultureInfo.InvariantCulture);
+        int connectTimeoutMs = int.Parse(settings.Descendants("GodotConnectTimeout").Single().Value, System.Globalization.CultureInfo.InvariantCulture);
 
         string scenariosDir = Path.Combine(testProjRoot, "E2E", "Scenarios");
         string[] yamlFiles = Directory.GetFiles(scenariosDir, "*.yaml", SearchOption.TopDirectoryOnly);
@@ -539,12 +641,19 @@ public class E2EHarnessSmokeTests
         foreach (string yamlFile in yamlFiles)
         {
             var doc = YamlScenarioDocument.Parse(File.ReadAllText(yamlFile, Encoding.UTF8));
-            int yamlTimeoutMs = Math.Max(10, doc.TimeoutSeconds) * 1000;
-            AssertThat(yamlTimeoutMs + 30_000 <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
-                .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' timeoutSeconds={doc.TimeoutSeconds}s (+30s margin) exceeds E2EScenarioSuite.ScenarioCaseTimeoutMs ({E2EScenarioSuite.ScenarioCaseTimeoutMs}ms).")
-                .IsTrue();
+            int phaseCount = Math.Max(1, doc.Phases.Count);
+            for (int phase = 0; phase < phaseCount; phase++)
+            {
+                var budget = doc.CreateRunBudget(phase, 0);
+                long expectedSession = Math.Max(sessionTimeoutMs,
+                    checked(budget.MaximumDurationMilliseconds + 30_000 + compileTimeoutMs + connectTimeoutMs + 60_000));
+                AssertThat(budget.RequiredSessionTimeoutMilliseconds == expectedSession
+                    && expectedSession <= E2EScenarioSuite.ScenarioCaseTimeoutMs)
+                    .OverrideFailureMessage($"Scenario '{Path.GetFileName(yamlFile)}' phase {phase} must fit its declared shared battle pool, existing native session minimum, case margin and independent compile/connect guards.")
+                    .IsTrue();
+            }
 
-            var allSteps = doc.Steps.Concat(doc.Phases.SelectMany(p => p.Steps));
+            var allSteps = Enumerable.Range(0, phaseCount).SelectMany(doc.ResolveSessionsForPhase).SelectMany(session => session.Steps);
             foreach (var step in allSteps)
             {
                 if (!string.IsNullOrWhiteSpace(step.Condition))

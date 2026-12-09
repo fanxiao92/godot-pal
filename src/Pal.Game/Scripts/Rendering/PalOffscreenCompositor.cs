@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using Godot;
 using Pal.Core.Exploration;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Rendering;
 
@@ -39,6 +40,8 @@ public partial class PalOffscreenCompositor : Node2D
     private readonly TextureRect bgWaveRect;
     private readonly TextureRect backupCopyRect;
     private readonly TextureRect fullScreenOverlayRect;
+    private readonly PalRg8FrameBuffer fullScreenFbpFrameBuffer = new();
+    private ImageTexture? fullScreenFbpTexture;
 
     public PalLutPaletteController Palette { get; }
     public SubViewport BgIndexViewport { get; }
@@ -60,6 +63,8 @@ public partial class PalOffscreenCompositor : Node2D
     public int ForegroundCommandCount => fgLayer.CommandCount;
     public int BattleSpriteCount { get; private set; }
     public bool FullScreenOverlayUsesWave { get; private set; }
+    public int? ActiveFullScreenFbpId { get; private set; }
+    public int FullScreenFbpUploadCount { get; private set; }
 
     public PalOffscreenCompositor()
     {
@@ -285,10 +290,68 @@ public partial class PalOffscreenCompositor : Node2D
         return material;
     }
 
+    /// <summary>Unified Route C entry point for displaying a fullscreen 320x200 <see cref="PalFbpImage"/>
+    /// (e.g. Status <c>FBP 0</c>, Equipment <c>FBP 1</c>, Title <c>FBP 2</c>, or cutscene FBPs) inside
+    /// the offscreen indexed compositing pipeline (#415 / M14-4). Reuses a single 320x200 RG8 texture
+    /// via <see cref="PalRg8FrameBuffer"/> with zero per-switch allocations.</summary>
+    public void SetFullScreenFbpOverlay(PalFbpImage? fbp, int colorShift = 0, bool applyWave = false)
+    {
+        if (fbp is null)
+        {
+            ClearFullScreenFbpOverlay();
+            return;
+        }
+
+        if (fbp.Width != PalFbpImage.ExpectedWidth
+            || fbp.Height != PalFbpImage.ExpectedHeight
+            || fbp.Indices is null
+            || fbp.Indices.Length != PalFbpImage.ExpectedByteLength)
+        {
+            throw new InvalidDataException(
+                $"Fullscreen FBP {fbp.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
+        }
+
+        PalAssetConsumptionProbe.RecordFullscreenFbp(fbp.FbpId);
+
+        if (fullScreenFbpTexture is null)
+        {
+            fullScreenFbpTexture = PalIndexedTextureFactory.CreateRg8FromIndices(
+                PalFbpImage.ExpectedWidth,
+                PalFbpImage.ExpectedHeight,
+                fbp.Indices);
+        }
+        else
+        {
+            fullScreenFbpFrameBuffer.UpdateTexture(
+                fullScreenFbpTexture,
+                PalFbpImage.ExpectedWidth,
+                PalFbpImage.ExpectedHeight,
+                fbp.Indices);
+        }
+
+        FullScreenFbpUploadCount++;
+        ActiveFullScreenFbpId = fbp.FbpId;
+        SetFullScreenIndexedOverlayCore(fullScreenFbpTexture, colorShift, applyWave);
+    }
+
+    /// <summary>Clears any active fullscreen FBP indexed overlay.</summary>
+    public void ClearFullScreenFbpOverlay()
+    {
+        ActiveFullScreenFbpId = null;
+        SetFullScreenIndexedOverlayCore(null, colorShift: 0, applyWave: false);
+    }
+
     /// <summary>Displays or clears a 320x200 RG8 indexed full-screen overlay (for FBP / RNG cutscenes).
     /// When <paramref name="applyWave"/> is true, routes the full-screen frame into <see cref="BgIndexViewport"/>
     /// before <c>BgWaveRect</c> so <c>pal_wave_index.gdshader</c> genuinely processes wavy cutscenes (e.g. PAL_EndingAnimation).</summary>
     public void SetFullScreenIndexedOverlay(Texture2D? rg8Texture, int colorShift = 0, bool applyWave = false)
+    {
+        if (!ReferenceEquals(rg8Texture, fullScreenFbpTexture))
+            ActiveFullScreenFbpId = null;
+        SetFullScreenIndexedOverlayCore(rg8Texture, colorShift, applyWave);
+    }
+
+    private void SetFullScreenIndexedOverlayCore(Texture2D? rg8Texture, int colorShift, bool applyWave)
     {
         if (rg8Texture is not null && applyWave)
         {
@@ -422,6 +485,9 @@ public partial class PalOffscreenCompositor : Node2D
 
         finalLutMaterial.SetShaderParameter("backup_tex", default);
         finalLutMaterial.SetShaderParameter("palette_lut", default);
+        fullScreenFbpFrameBuffer.Dispose();
+        fullScreenFbpTexture = null;
+        ActiveFullScreenFbpId = null;
         Palette.Dispose();
     }
 

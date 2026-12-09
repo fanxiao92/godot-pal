@@ -69,6 +69,7 @@ public sealed class PalLutPaletteController : IDisposable
         lutImage!.SetData(PaletteSize, 1, false, Image.Format.Rgba8, lutRgba);
         lutTexture!.Update(lutImage);
         LutUpdateCount++;
+        PalAssetConsumptionProbe.RecordPalette(0);
     }
 
     public void SetPalette(ReadOnlySpan<Color> colors)
@@ -93,6 +94,7 @@ public sealed class PalLutPaletteController : IDisposable
         lutImage!.SetData(PaletteSize, 1, false, Image.Format.Rgba8, lutRgba);
         lutTexture!.Update(lutImage);
         LutUpdateCount++;
+        PalAssetConsumptionProbe.RecordPalette(0);
     }
 
     public void SetPaletteBytes(ReadOnlySpan<byte> rgb768) =>
