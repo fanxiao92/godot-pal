@@ -76,7 +76,7 @@ public partial class Main
                 throw new InvalidDataException("Native presentation event archive identity is invalid.");
             events = TriggerEventCollection.Parse(archive.IndexText, archive.EventFiles.ToDictionary(pair => pair.Key, pair => pair.Value));
         }
-        worldCampaign = NativeCampaignData.Load(selected.CampaignData!, selected.Language,
+        worldCampaign = NativeCampaignData.Load(selected.CampaignData, selected.Language,
             selected.BattleEnemySprites, selected.BattleFighterSprites, selected.BattleFireSprites,
             selected.BattleEffectSprites, selected.ItemBitmaps, events, selected.BattleUiSprites);
         var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out var display);
@@ -146,8 +146,8 @@ public partial class Main
         worldAppliedPaletteId = paletteResource.PaletteId;
         worldAppliedNightPalette = paletteResource.SelectedLighting == "night";
         BeginNativeBattlePresentation(presentationRequest, palette, visual, audio, new IndexedCanvas64K(), 0);
-        if (selected.CutsceneManifest is { } cutsceneUri) worldCutsceneManifest = NativeCutsceneManifest.Load(cutsceneUri);
-        InitializeAudioHost(audio, selected.AudioManifest);
+        if (ResourceLoader.Exists(selected.CutsceneManifest)) worldCutsceneManifest = NativeCutsceneManifest.Load(selected.CutsceneManifest);
+        InitializeAudioHost(audio, ResourceLoader.Exists(selected.AudioManifest) ? selected.AudioManifest : null);
         if (selected.BattleExportDirectory is not null) ExportAcceptedBattleSetup(presentationRequest);
         SelectedLanguage = selected.Language;
         PresentPrivateBattleScreenEffects(0);

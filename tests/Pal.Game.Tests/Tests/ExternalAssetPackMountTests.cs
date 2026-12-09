@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -14,13 +13,28 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M11-1 (#357) Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
-/// mounting, PalAssetPackManifest .tres FormatVersion=1 validation, ascending pal-patch-*.pck ordering,
-/// and headless fail-closed exit (never blocking on OS.Alert).</summary>
+/// <summary>Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
+/// mounting under <c>res://Assets/Pal/...</c>, versionless <see cref="PalAssetPackManifest"/>
+/// validation, ascending <c>pal-patch-*.pck</c> ordering, single-CLI <c>--assets-pck-dir</c>
+/// fail-closed gating, and headless fail-closed exit (never blocking on OS.Alert).</summary>
 [TestSuite, RequireGodotRuntime]
 [TestCategory("Process")]
 public class ExternalAssetPackMountTests
 {
+    [TestCase(Timeout = 20000)]
+    public async Task UnsupportedCliArgumentFailsClosedInGameStartup()
+    {
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        campaign.BuildPckPair(staging.DirectoryPath, "sig-cli-reject");
+
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath, "--title-menu");
+        AssertThat(result.ExitCode).IsEqual(1);
+        AssertThat(result.Text.Contains("Unsupported launch arguments", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("--assets-pck-dir", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
+    }
+
     [TestCase(Timeout = 20000)]
     public async Task MissingExplicitAssetsPckDirFailsClosedWithoutBlockingInHeadless()
     {
@@ -43,7 +57,6 @@ public class ExternalAssetPackMountTests
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-test");
 
@@ -61,11 +74,10 @@ public class ExternalAssetPackMountTests
         using var campaign = SyntheticCampaignFixture.Create().Build();
         campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
-        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/T3Real/Packs/patch01-marker.txt", "p1");
-        // Optional patch with valid FormatVersion=2 manifest -> allowed
+        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Pal/Packs/patch01-marker.txt", "p1");
+        // Optional patch with valid versionless manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.PatchPackKind,
             prepareSignature: "sig-patch-02");
 
@@ -78,17 +90,15 @@ public class ExternalAssetPackMountTests
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task RequiredPackWithUnsupportedFormatVersionFailsClosed()
+    public async Task RequiredPackWithMismatchedPackKindFailsClosed()
     {
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 1,
-            packKind: ExternalAssetPackPolicy.AssetsPackKind,
-            prepareSignature: "sig-v1");
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-bad-kind");
         staging.WritePack(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-audio");
 
@@ -96,28 +106,27 @@ public class ExternalAssetPackMountTests
 
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-assets.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task OptionalPatchPackWithUnsupportedFormatVersionFailsClosed()
+    public async Task OptionalPatchPackWithMismatchedPackKindFailsClosed()
     {
         using var staging = new SyntheticPackDirectoryFixture();
         using var campaign = SyntheticCampaignFixture.Create().Build();
         campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-badpatch");
         staging.WritePack(
-            "pal-patch-01-badver.pck",
-            formatVersion: 99,
-            packKind: ExternalAssetPackPolicy.PatchPackKind,
+            "pal-patch-01-badkind.pck",
+            packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-bad");
 
         var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
 
         AssertThat(result.ExitCode).IsEqual(1);
-        AssertThat(result.Text.Contains("pal-patch-01-badver.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("FormatVersion 99", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("pal-patch-01-badkind.pck", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
@@ -135,7 +144,6 @@ public class ExternalAssetPackMountTests
 
         staging.WritePackWithExtraFiles(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-synthetic-e2e",
             extraFiles: new Dictionary<string, string>
@@ -144,7 +152,6 @@ public class ExternalAssetPackMountTests
             });
         staging.WritePackWithExtraFiles(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-synthetic-e2e",
             extraFiles: new Dictionary<string, string>
@@ -180,10 +187,10 @@ public class ExternalAssetPackMountTests
             cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(assetsManifest).IsNotNull();
         AssertThat(audioManifest).IsNotNull();
-        AssertThat(assetsManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
-        AssertThat(audioManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
-        AssertThat(assetsManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AssetsPackKind);
-        AssertThat(audioManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AudioPackKind);
+        AssertThat(assetsManifest!.PackKind).IsEqual(ExternalAssetPackPolicy.AssetsPackKind);
+        AssertThat(audioManifest!.PackKind).IsEqual(ExternalAssetPackPolicy.AudioPackKind);
+        AssertThat(assetsManifest.PrepareSignature).IsEqual("sig-synthetic-e2e");
+        AssertThat(audioManifest.PrepareSignature).IsEqual("sig-synthetic-e2e");
 
         // Verify PAL_ASSETS_PACK_DIR env var resolution in GameProjectMount
         string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
@@ -191,8 +198,7 @@ public class ExternalAssetPackMountTests
         {
             System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, staging.DirectoryPath);
             var envLoc = GameProjectMount.ResolveExternalPackLocation(explicitAssetsPackDir: null);
-            AssertThat(envLoc).IsNotNull();
-            AssertThat(envLoc!.Source).IsEqual(ExternalAssetPackSource.EnvironmentVariable);
+            AssertThat(envLoc.Source).IsEqual(ExternalAssetPackSource.EnvironmentVariable);
             AssertThat(envLoc.LocationPath).IsEqual(staging.DirectoryPath);
         }
         finally
@@ -202,7 +208,7 @@ public class ExternalAssetPackMountTests
     }
 
     [TestCase(Timeout = 25000)]
-    public void GameProjectMount_FailsClosedOnMissingPackOrIncompatibleManifestVersion()
+    public void GameProjectMount_FailsClosedOnMissingPackOrInvalidManifest()
     {
         // 1. Missing explicit directory
         string missingDir = Path.Combine(
@@ -222,7 +228,6 @@ public class ExternalAssetPackMountTests
         using var missingAudio = new SyntheticPackDirectoryFixture();
         missingAudio.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-missing-audio");
         InvalidDataException? missingAudioErr = null;
@@ -234,34 +239,32 @@ public class ExternalAssetPackMountTests
         AssertThat(missingAudioErr).IsNotNull();
         AssertThat(missingAudioErr!.Message.Contains("pal-audio.pck", StringComparison.Ordinal)).IsTrue();
 
-        // 3. Incompatible FormatVersion = 1 via PAL_ASSETS_PACK_DIR env var
-        using var badVersion = new SyntheticPackDirectoryFixture();
-        badVersion.WritePack(
+        // 3. Mismatched PackKind via PAL_ASSETS_PACK_DIR env var
+        using var badKind = new SyntheticPackDirectoryFixture();
+        badKind.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 1,
-            packKind: ExternalAssetPackPolicy.AssetsPackKind,
-            prepareSignature: "sig-v1");
-        badVersion.WritePack(
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-bad-kind");
+        badKind.WritePack(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-audio");
 
         string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
-        InvalidDataException? badVersionErr = null;
+        InvalidDataException? badKindErr = null;
         try
         {
-            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, badVersion.DirectoryPath);
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, badKind.DirectoryPath);
             GameProjectMount.EnsureMounted(includeRealAssets: true);
         }
-        catch (InvalidDataException ex) { badVersionErr = ex; }
+        catch (InvalidDataException ex) { badKindErr = ex; }
         finally
         {
             System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, prevEnv);
         }
-        AssertThat(badVersionErr).IsNotNull();
-        AssertThat(badVersionErr!.Message.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
-        AssertThat(badVersionErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badKindErr).IsNotNull();
+        AssertThat(badKindErr!.Message.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badKindErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
     }
 
     private sealed class SyntheticPackDirectoryFixture : IDisposable
@@ -285,33 +288,17 @@ public class ExternalAssetPackMountTests
             File.WriteAllText(Path.Combine(baseDir, ".gdignore"), string.Empty, Encoding.UTF8);
         }
 
-        public void WriteValidBasePacks()
-        {
-            WritePack(
-                ExternalAssetPackPolicy.AssetsPackFileName,
-                formatVersion: 2,
-                packKind: ExternalAssetPackPolicy.AssetsPackKind,
-                prepareSignature: "sig-assets");
-            WritePack(
-                ExternalAssetPackPolicy.AudioPackFileName,
-                formatVersion: 2,
-                packKind: ExternalAssetPackPolicy.AudioPackKind,
-                prepareSignature: "sig-audio");
-        }
-
         public void WritePack(
             string packFileName,
-            int formatVersion,
             string packKind,
             string prepareSignature,
             string? manifestResUri = null)
         {
-            WritePackWithExtraFiles(packFileName, formatVersion, packKind, prepareSignature, extraFiles: null, manifestResUri: manifestResUri);
+            WritePackWithExtraFiles(packFileName, packKind, prepareSignature, extraFiles: null, manifestResUri: manifestResUri);
         }
 
         public void WritePackWithExtraFiles(
             string packFileName,
-            int formatVersion,
             string packKind,
             string prepareSignature,
             IReadOnlyDictionary<string, string>? extraFiles,
@@ -324,7 +311,6 @@ public class ExternalAssetPackMountTests
                 "[ext_resource type=\"Script\" path=\"res://Scripts/Resources/PalAssetPackManifest.cs\" id=\"1_script\"]\n\n" +
                 "[resource]\n" +
                 "script = ExtResource(\"1_script\")\n" +
-                $"FormatVersion = {formatVersion}\n" +
                 $"PackKind = \"{packKind}\"\n" +
                 $"PrepareSignature = \"{prepareSignature}\"\n";
             var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);

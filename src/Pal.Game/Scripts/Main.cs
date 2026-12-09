@@ -130,13 +130,9 @@ public partial class Main : Node2D
             if (selected.BattlePresentation is not null) { InitializeBattlePresentation(selected); return; }
 #endif
             selectedProfilePath = selected.WorldManifest;
-            if (selected.WorldManifest is not null)
-            {
-                ValidateDefaultLaunchRequiredAssets(selected);
-                InitializeWorld(selected);
-                return;
-            }
-            throw new InvalidOperationException("Main requires a formal World manifest configuration.");
+            ValidateDefaultLaunchRequiredAssets(selected);
+            InitializeWorld(selected);
+            return;
         }
         catch (Exception e)
         {

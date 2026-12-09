@@ -334,7 +334,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
     }
 }
 
-if (args.Length is 5 or 7 or 9 or 11 && args[0] == "audit-campaign-closure")
+if (args.Length is 5 or 7 or 9 && args[0] == "audit-campaign-closure")
 {
     var options = new Dictionary<string, string>(StringComparer.Ordinal);
     bool valid = true;
@@ -348,19 +348,19 @@ if (args.Length is 5 or 7 or 9 or 11 && args[0] == "audit-campaign-closure")
             break;
         }
     }
-    AuditScope auditScope = AuditScope.Full;
-    bool scopeValid = !options.TryGetValue("--scope", out var scopeText)
-        || CampaignClosureAuditor.TryParseScope(scopeText, out auditScope);
+    bool hasPrepared = options.TryGetValue("--prepared", out var preparedDir);
+    bool hasPckDir = options.TryGetValue("--pck-dir", out var pckDir);
     if (valid
-        && scopeValid
-        && options.Keys.All(key => key is "--raw" or "--prepared" or "--output" or "--templates" or "--scope")
-        && options.TryGetValue("--raw", out var rawDir)
-        && options.TryGetValue("--prepared", out var preparedDir))
+        && (hasPrepared ^ hasPckDir)
+        && options.Keys.All(key => key is "--raw" or "--prepared" or "--pck-dir" or "--output" or "--templates")
+        && options.TryGetValue("--raw", out var rawDir))
     {
         try
         {
             options.TryGetValue("--templates", out var templatesDir);
-            CampaignClosureReport report = CampaignClosureAuditor.Audit(rawDir, preparedDir, templatesDir, auditScope);
+            CampaignClosureReport report = hasPckDir
+                ? CampaignClosureAuditor.AuditPacks(rawDir, pckDir!, templatesDir)
+                : CampaignClosureAuditor.Audit(rawDir, preparedDir!, templatesDir);
             if (options.TryGetValue("--output", out var outputFile))
             {
                 CampaignClosureAuditor.WriteReportJson(report, outputFile);

@@ -47,12 +47,12 @@ public class WorldBattleVisualClosureTests
 
         using var fixture = new M14WorldFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m14-1-numbers-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -118,13 +118,12 @@ public class WorldBattleVisualClosureTests
             enemyMagicId: 202,
             enemyMagicRate: 10);
         string saveRoot = "user://m14-1-spell-vfx-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--battle-fire-sprites", fixture.FireSpritesDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -209,12 +208,12 @@ public class WorldBattleVisualClosureTests
             enemyHealth: 10,
             enemyBattleEndScript: 4);
         string saveRoot = "user://m14-1-cast-seg-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -312,13 +311,12 @@ public class WorldBattleVisualClosureTests
             commandsJson: commandsJson,
             battlefieldFbps: new Dictionary<int, byte[]> { [24] = fbp24 });
         string saveRoot = "user://m14-1-fbp-fail-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         var main = new Main();
         main.Configure(selection);
@@ -431,11 +429,11 @@ public class WorldBattleVisualClosureTests
 
         using var fixture = new M14WorldFixture(obj1Trigger: 1, commandsJson: commandsJson, includeDialogueResources: true);
         string saveRoot = "user://m14-1-portrait-fail-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--dialogue-directory", fixture.DialogueDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot);
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot);
 
         var main = new Main();
         main.Configure(selection);
@@ -490,13 +488,12 @@ public class WorldBattleVisualClosureTests
             fighterSpriteIds: [0, 10],
             includeSummonSpell203: true);
         string saveRoot = "user://m14-3-summon-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--battle-fighter-sprites", fixture.FighterSpritesDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         int prevMaxFps = Engine.MaxFps;
@@ -564,12 +561,12 @@ public class WorldBattleVisualClosureTests
             commandsJson: commandsJson,
             battlefieldScreenWave: 5);
         string saveRoot = "user://m14-3-wave-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -677,8 +674,8 @@ public class WorldBattleVisualClosureTests
     {
         private const string FakeSha = "4444444444444444444444444444444444444444444444444444444444444444";
         public string RootUri { get; } = "res://Assets/RuntimeTests/M14Closure-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         public string? CutsceneManifestUri { get; }
         public string? FireSpritesDirUri { get; }
         public string? EffectSpritesDirUri { get; }
@@ -785,7 +782,7 @@ public class WorldBattleVisualClosureTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             var campaign = new PalCampaignData
             {
@@ -889,7 +886,7 @@ public class WorldBattleVisualClosureTests
             campaign.WordsZhHans[101] = "Herb";
             campaign.WordsZhHans[201] = "SpellA";
             campaign.WordsZhHans[202] = "SpellB";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
 
             if (battlefieldFbps is { Count: > 0 })
             {
@@ -922,8 +919,8 @@ public class WorldBattleVisualClosureTests
 
             if (includeEffectSprite60Frames)
             {
-                EffectSpritesDirUri = RootUri + "/EffectSprites";
-                SaveSprite(10, "EffectSprites/Sprites/10.tres", frameCount: 60);
+                EffectSpritesDirUri = RootUri + "/EffectSprite";
+                SaveSprite(10, "EffectSprite/Sprites/10.tres", frameCount: 60);
             }
 
             if (enemySpriteIds is not null)
@@ -944,7 +941,7 @@ public class WorldBattleVisualClosureTests
 
             if (includeDialogueResources)
             {
-                DialogueDirUri = RootUri + "/Dialogue";
+                DialogueDirUri = RootUri + "/Dialogue/Dialogue";
                 var lang = new PalDialogueLanguage
                 {
                     FormatVersion = 1,
@@ -962,7 +959,7 @@ public class WorldBattleVisualClosureTests
                     Text = "Hi",
                 });
                 lang.Messages.Add(range);
-                Save(lang, "Dialogue/Language.zh-Hans.tres");
+                Save(lang, "Dialogue/Dialogue/Language.zh-Hans.tres");
 
                 var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = FakeSha };
                 foreach (char ch in "Hi0123456789:/ ")
@@ -976,7 +973,7 @@ public class WorldBattleVisualClosureTests
                         Bitmap = new byte[16],
                     });
                 }
-                Save(font, "Dialogue/Font.tres");
+                Save(font, "Dialogue/Dialogue/Font.tres");
 
                 for (int p = 0; p < 3; p++)
                 {
@@ -987,7 +984,7 @@ public class WorldBattleVisualClosureTests
                         Height = 8,
                         PaletteIndices = new byte[64],
                         Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                    }, $"Dialogue/Prompt-{p:D2}.tres");
+                    }, $"Dialogue/Dialogue/Prompt-{p:D2}.tres");
                 }
             }
         }

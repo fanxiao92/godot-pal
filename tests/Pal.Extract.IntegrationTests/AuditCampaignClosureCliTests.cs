@@ -176,22 +176,92 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Audit_campaign_closure_supports_scope_default_for_hardcoded_baseline_and_fixed_archives()
+    public async Task Audit_campaign_closure_rejects_retired_scope_flag_and_audits_pck_dir_directly()
     {
-        // Delete full-campaign-only prepared files (maps, CampaignData) -> full fails, default passes!
-        File.Delete(Path.Combine(preparedDir, "World", "Maps", "Map-50.tres"));
-        File.Delete(Path.Combine(preparedDir, "CampaignData", "PalCampaignData.tres"));
+        var retiredScope = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--prepared", preparedDir, "--scope", "default");
+        Assert.Equal(2, retiredScope.ExitCode);
 
-        string fullReportPath = Path.Combine(root, "report-scope-full.json");
-        var fullRes = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--prepared", preparedDir, "--scope", "full", "--output", fullReportPath);
-        Assert.Equal(1, fullRes.ExitCode);
+        // Pack all preparedDir files into canonical dual .pck pair (pal-assets.pck + pal-audio.pck)
+        string pckDir = Path.Combine(root, "packs");
+        Directory.CreateDirectory(pckDir);
+        var assetsFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["res://Assets/Pal/Packs/pal-assets.manifest.tres"] = Encoding.UTF8.GetBytes(
+                "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"assets\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
+        };
+        var audioFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["res://Assets/Pal/Packs/pal-audio.manifest.tres"] = Encoding.UTF8.GetBytes(
+                "[gd_resource type=\"Resource\" script_class=\"PalAssetPackManifest\" format=3]\n[resource]\nPackKind = \"audio\"\nPrepareSignature = \"raw:sha256-0123456789abcdef\"\n"),
+        };
+        foreach (string file in Directory.EnumerateFiles(preparedDir, "*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(preparedDir, file).Replace('\\', '/');
+            string uri = "res://Assets/Pal/" + rel;
+            byte[] bytes = File.ReadAllBytes(file);
+            if (rel.StartsWith("Audio/", StringComparison.OrdinalIgnoreCase))
+                audioFiles[uri] = bytes;
+            else
+                assetsFiles[uri] = bytes;
+        }
+        WriteMinimalGdpc(Path.Combine(pckDir, "pal-assets.pck"), assetsFiles);
+        WriteMinimalGdpc(Path.Combine(pckDir, "pal-audio.pck"), audioFiles);
 
-        string defaultReportPath = Path.Combine(root, "report-scope-default.json");
-        var defaultRes = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--prepared", preparedDir, "--scope", "default", "--output", defaultReportPath);
-        Assert.True(defaultRes.ExitCode == 0, $"stdout={defaultRes.Stdout}\nstderr={defaultRes.Stderr}");
-        JsonObject defaultJson = JsonNode.Parse(File.ReadAllText(defaultReportPath))!.AsObject();
-        Assert.Equal("default", defaultJson["scope"]!.GetValue<string>());
-        Assert.True(defaultJson["passed"]!.GetValue<bool>());
+        string pckReportPath = Path.Combine(root, "report-pck.json");
+        var pckRes = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--pck-dir", pckDir, "--output", pckReportPath);
+        Assert.True(pckRes.ExitCode == 0, $"stdout={pckRes.Stdout}\nstderr={pckRes.Stderr}");
+        JsonObject pckJson = JsonNode.Parse(File.ReadAllText(pckReportPath))!.AsObject();
+        Assert.True(pckJson["passed"]!.GetValue<bool>());
+
+        // Inject .import residue into pal-assets.pck -> must fail-closed with structural violation
+        assetsFiles["res://Assets/Pal/World/Tiles.png.import"] = Encoding.UTF8.GetBytes("[remap]\n");
+        WriteMinimalGdpc(Path.Combine(pckDir, "pal-assets.pck"), assetsFiles);
+        string pckBadReportPath = Path.Combine(root, "report-pck-bad.json");
+        var pckBadRes = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--pck-dir", pckDir, "--output", pckBadReportPath);
+        Assert.Equal(1, pckBadRes.ExitCode);
+        JsonObject pckBadJson = JsonNode.Parse(File.ReadAllText(pckBadReportPath))!.AsObject();
+        Assert.False(pckBadJson["passed"]!.GetValue<bool>());
+        Assert.Contains(pckBadJson["structuralViolations"]!.AsArray(), v => v!.GetValue<string>().Contains(".import", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static void WriteMinimalGdpc(string path, IReadOnlyDictionary<string, byte[]> files)
+    {
+        using var fs = File.Create(path);
+        using var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false);
+        bw.Write(Encoding.ASCII.GetBytes("GDPC"));
+        bw.Write(3u);
+        bw.Write(4u);
+        bw.Write(6u);
+        bw.Write(0u);
+        bw.Write(0u);
+        long fileBasePos = fs.Position;
+        bw.Write(0UL);
+        long dirOffsetPos = fs.Position;
+        bw.Write(0UL);
+        bw.Write(new byte[64]);
+        long fileBase = fs.Position;
+        var metadata = new List<(byte[] PathBytes, ulong RelOffset, ulong Size)>();
+        foreach (var kv in files)
+        {
+            ulong relOffset = (ulong)(fs.Position - fileBase);
+            bw.Write(kv.Value);
+            metadata.Add((Encoding.UTF8.GetBytes(kv.Key), relOffset, (ulong)kv.Value.Length));
+        }
+        long dirOffset = fs.Position;
+        bw.Write((uint)metadata.Count);
+        foreach (var item in metadata)
+        {
+            bw.Write((uint)item.PathBytes.Length);
+            bw.Write(item.PathBytes);
+            bw.Write(item.RelOffset);
+            bw.Write(item.Size);
+            bw.Write(new byte[16]);
+            bw.Write(0u);
+        }
+        fs.Seek(fileBasePos, SeekOrigin.Begin);
+        bw.Write((ulong)fileBase);
+        fs.Seek(dirOffsetPos, SeekOrigin.Begin);
+        bw.Write((ulong)dirOffset);
     }
 
     [Fact]

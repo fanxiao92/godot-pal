@@ -28,13 +28,12 @@ public class WorldMenuAndConfirmTests
     {
         using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 0, commandsJson: BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60);
         string saveRoot = "user://m10-a5-menu-nav-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--dialogue-directory", fixture.DialogueDirUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -85,13 +84,12 @@ public class WorldMenuAndConfirmTests
     {
         using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 0, commandsJson: BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60);
         string saveRoot = "user://m10-a5-menu-ops-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--dialogue-directory", fixture.DialogueDirUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -187,13 +185,12 @@ public class WorldMenuAndConfirmTests
         //   No  branch: L0015 setState obj=2 state=9 -> end
         using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 12, commandsJson: BuildMenuAndConfirmCommandsJson());
         string saveRoot = "user://m10-a5-confirm-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--dialogue-directory", fixture.DialogueDirUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -294,9 +291,9 @@ public class WorldMenuAndConfirmTests
     {
         private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldMenuConfirm-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
-        public string DialogueDirUri => RootUri + "/Dialogue";
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string DialogueDirUri => RootUri + "/Dialogue/Dialogue";
 
         public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100)
         {
@@ -386,7 +383,7 @@ public class WorldMenuAndConfirmTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 17, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             // Build PalCampaignData.tres with localized role name, LevelUpExp, key item 150, sword 160/161, magic 170
             var levelExp = Enumerable.Range(0, 100).Select(i => i * 250).ToArray();
@@ -426,7 +423,7 @@ public class WorldMenuAndConfirmTests
             campaign.WordsZhHans[160] = "铁剑";
             campaign.WordsZhHans[161] = "木剑";
             campaign.WordsZhHans[170] = "气疗术";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
 
             // Build synthetic Dialogue directory with Font.tres covering all glyphs used by PalMenuView & PalConfirmDialogView
             string glyphSource = string.Concat(
@@ -442,8 +439,8 @@ public class WorldMenuAndConfirmTests
                 if (!seenRunes.Add(rune.Value)) continue;
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
-            Save(font, "Dialogue/Font.tres");
-            Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Language.zh-Hans.tres");
+            Save(font, "Dialogue/Dialogue/Font.tres");
+            Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Dialogue/Language.zh-Hans.tres");
             for (int i = 0; i < 3; i++)
             {
                 Save(new PalDialogueIndexedImage
@@ -451,7 +448,7 @@ public class WorldMenuAndConfirmTests
                     Width = 8, Height = 8,
                     PaletteIndices = new byte[64],
                     Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                }, $"Dialogue/Prompt-{i:D2}.tres");
+                }, $"Dialogue/Dialogue/Prompt-{i:D2}.tres");
             }
         }
 

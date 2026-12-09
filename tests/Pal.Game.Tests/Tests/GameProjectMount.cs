@@ -62,22 +62,20 @@ internal static class GameProjectMount
         }
     }
 
-    internal static ExternalAssetPackLocation? ResolveExternalPackLocation(
+    internal static ExternalAssetPackLocation ResolveExternalPackLocation(
         string? explicitAssetsPackDir = null,
         string? envAssetsPackDir = null,
         string? worktreeLocalPackDir = null)
     {
         string? effectiveEnv = envAssetsPackDir ?? System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
         string localDir = worktreeLocalPackDir ?? WorktreeLocalPackDir;
-        bool hasCompleteLocalBasePacks = Directory.Exists(localDir)
-            && File.Exists(Path.Combine(localDir, ExternalAssetPackPolicy.AssetsPackFileName))
-            && File.Exists(Path.Combine(localDir, ExternalAssetPackPolicy.AudioPackFileName));
 
-        return ExternalAssetPackPolicy.ResolveTestRunnerLocation(
-            explicitAssetsPackDir,
-            effectiveEnv,
-            localDir,
-            hasCompleteLocalBasePacks);
+        return ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: explicitAssetsPackDir,
+            envAssetsPackDir: effectiveEnv,
+            isTemplateBuild: false,
+            executableDir: null,
+            worktreeLocalPackDir: localDir);
     }
 
     private static void MountGameProjectZip()
@@ -195,7 +193,7 @@ internal static class GameProjectMount
             || relativeDir.Equals("obj", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals(".godot", StringComparison.OrdinalIgnoreCase)
             || relativeDir.Equals("gdunit4_testadapter_v5", StringComparison.OrdinalIgnoreCase)
-            || relativeDir.Equals("Assets/T3Real", StringComparison.OrdinalIgnoreCase);
+            || relativeDir.Equals("Assets/Pal", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void TrackCreatedParents(string stopRoot, string targetDir, HashSet<string> createdParents)

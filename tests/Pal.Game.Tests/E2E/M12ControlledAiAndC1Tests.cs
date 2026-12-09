@@ -41,21 +41,13 @@ public class M12ControlledAiAndC1Tests
         string saveNs = "user://m12-4-ai-" + runId;
         string settingsPath = "user://m12-4-settings-" + runId + ".json";
 
-        string[] args =
-        [
-            "--world-manifest", GameSceneConfiguration.DefaultWorldManifestUri,
-            "--dialogue-directory", GameSceneConfiguration.DefaultDialogueDirectoryUri,
-            "--audio-manifest", GameSceneConfiguration.DefaultAudioManifestUri,
-            "--cutscene-manifest", GameSceneConfiguration.DefaultCutsceneManifestUri,
-            "--campaign-data", GameSceneConfiguration.DefaultCampaignDataUri,
-            "--save-directory", saveNs,
-            "--settings-path", settingsPath
-        ];
-
         // Phase 1: Drive controlled C1 subsegment via out-of-process ExternalPolicyBridge & record ReplayTrace
         ReplayTraceDocument recordedTrace;
         {
-            var config = GameSceneConfiguration.FromArguments(args);
+            var config = GameSceneConfiguration.Create(
+                titleMenu: false,
+                saveDirectory: saveNs,
+                settingsPath: settingsPath);
             var main = new Main();
             int updates = 0;
             int endingSignals = 0;

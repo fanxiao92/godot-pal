@@ -130,6 +130,50 @@ function Invoke-TestPal([string[]]$Arguments, [int]$BuildExit = 0) {
         })
     }
 }
+function Write-TestSyntheticGdpc {
+    param([string]$OutPath, [hashtable]$Entries)
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    $ms = [IO.MemoryStream]::new()
+    $bw = [IO.BinaryWriter]::new($ms, $utf8NoBom, $true)
+    try {
+        $bw.Write([Text.Encoding]::ASCII.GetBytes('GDPC'))
+        $bw.Write([uint32]3)
+        $bw.Write([uint32]4); $bw.Write([uint32]7); $bw.Write([uint32]2)
+        $bw.Write([uint32]0)
+        $bw.Write([uint64]0)
+        $dirOffsetPos = $ms.Position
+        $bw.Write([uint64]0)
+        for ($r = 0; $r -lt 16; $r++) { $bw.Write([uint32]0) }
+        $records = [Collections.Generic.List[object]]::new()
+        foreach ($k in @($Entries.Keys | Sort-Object)) {
+            $bytes = $utf8NoBom.GetBytes([string]$Entries[$k])
+            $offset = [uint64]$ms.Position
+            $bw.Write($bytes)
+            $records.Add(@{ Path = $k; Offset = $offset; Size = [uint64]$bytes.Length })
+        }
+        $dirOffset = [uint64]$ms.Position
+        $bw.Write([uint32]$records.Count)
+        foreach ($rec in $records) {
+            $pathBytes = $utf8NoBom.GetBytes($rec.Path)
+            $paddedLen = [int]([Math]::Ceiling($pathBytes.Length / 4.0) * 4)
+            $bw.Write([uint32]$paddedLen)
+            $bw.Write($pathBytes)
+            for ($p = $pathBytes.Length; $p -lt $paddedLen; $p++) { $bw.Write([byte]0) }
+            $bw.Write([uint64]$rec.Offset)
+            $bw.Write([uint64]$rec.Size)
+            $bw.Write((New-Object byte[] 16))
+            $bw.Write([uint32]0)
+        }
+        $ms.Position = $dirOffsetPos
+        $bw.Write([uint64]$dirOffset)
+        $bw.Flush()
+        [void][IO.Directory]::CreateDirectory((Split-Path $OutPath -Parent))
+        [IO.File]::WriteAllBytes($OutPath, $ms.ToArray())
+    } finally {
+        $bw.Dispose()
+        $ms.Dispose()
+    }
+}
 function Initialize-TestSyntheticT3Cache {
     Import-Module (Join-Path $root 'scripts/pal/T3Assets.psm1') -Force
     $env:PAL_RAW_DATA_DIR = Join-Path $evidence 'synthetic-raw'
@@ -138,26 +182,12 @@ function Initialize-TestSyntheticT3Cache {
     foreach ($name in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
         Set-Content -LiteralPath (Join-Path $env:PAL_RAW_DATA_DIR $name) -Value 'synthetic metadata only'
     }
-    $info = Get-T3CacheInfo -RepositoryRoot $fakeRoot -Scope full
-    [void][IO.Directory]::CreateDirectory($info.AssetsDir)
-    Set-Content -LiteralPath (Join-Path $info.AssetsDir 'cache-manifest.json') -Value '{}'
-    $rawHashes = Get-T3RawArchiveMap -RawDataDir $env:PAL_RAW_DATA_DIR
-    foreach ($sub in @(Get-T3SubdomainPlan -ScopeInfo (Resolve-T3PrepareScope -Scope full) -RawFileHashes $rawHashes)) {
-        if ($sub.MarkerRelPath) {
-            $marker = Join-Path $info.AssetsDir $sub.MarkerRelPath
-            [void][IO.Directory]::CreateDirectory((Split-Path $marker -Parent))
-            Set-Content -LiteralPath $marker -Value 'synthetic metadata only'
-        }
-        if ($sub.Contains('RequiredMarkerRelPaths') -and $null -ne $sub.RequiredMarkerRelPaths) {
-            foreach ($rel in @($sub.RequiredMarkerRelPaths)) {
-                if (-not [string]::IsNullOrWhiteSpace($rel)) {
-                    $extraMarker = Join-Path $info.AssetsDir $rel
-                    [void][IO.Directory]::CreateDirectory((Split-Path $extraMarker -Parent))
-                    Set-Content -LiteralPath $extraMarker -Value 'synthetic metadata only'
-                }
-            }
-        }
-        Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $sub
+    $packsDir = Join-Path $fakeRoot '.artifacts/asset-packs'
+    Write-TestSyntheticGdpc -OutPath (Join-Path $packsDir 'pal-assets.pck') -Entries @{
+        'res://Assets/Pal/Packs/pal-assets.manifest.tres' = "[gd_resource type=`"Resource`" format=3]`n[resource]`nPackKind = `"assets`"`nPrepareSignature = `"raw:sha256-0123456789abcdef`"`n"
+    }
+    Write-TestSyntheticGdpc -OutPath (Join-Path $packsDir 'pal-audio.pck') -Entries @{
+        'res://Assets/Pal/Packs/pal-audio.manifest.tres' = "[gd_resource type=`"Resource`" format=3]`n[resource]`nPackKind = `"audio`"`nPrepareSignature = `"raw:sha256-0123456789abcdef`"`n"
     }
 }
 try {
@@ -191,7 +221,7 @@ phases:
     battleCapacity: "2"
     steps: []
 '@ | Set-Content -LiteralPath $yaml
-        $result = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--no-build', '--scenario', $yaml)
+        $result = Invoke-TestPal @('test', 'e2e', '--gpu', '--no-build', '--scenario', $yaml)
         $testCalls = @($result.Calls | Where-Object { $_ -match '^dotnet test ' })
         Assert-True ($result.Code -eq 0 -and $testCalls.Count -eq 2) 'the real front door must execute both declared phases with synthetic receipts'
         Assert-True ($testCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=148005000(?: |$)' -and
@@ -199,25 +229,25 @@ phases:
         Assert-True (@($result.Calls | Where-Object { $_ -match '^dotnet build .*Rebuild' }).Count -eq 1) 'no-build must still lint once before loading the copied pinned YAML dependency'
         $singleYaml = Join-Path $evidence 'budget-single.yaml'
         "name: budget-single`ntimeoutSeconds: 90`nbattleCapacity: 0`nsteps: []" | Set-Content -LiteralPath $singleYaml
-        $single = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $singleYaml)
+        $single = Invoke-TestPal @('test', 'e2e', '--gpu', '--scenario', $singleYaml)
         $singleCalls = @($single.Calls | Where-Object { $_ -match '^dotnet test ' })
         Assert-True ($single.Code -eq 0 -and $singleCalls.Count -eq 1 -and
             $singleCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=900000(?: |$)') 'a single YAML mapping with no battle capacity must retain the existing non-battle session bound'
         $onePhaseYaml = Join-Path $evidence 'budget-one-phase.yaml'
         "name: budget-one-phase`ntimeoutSeconds: 90`nbattleCapacity: 1`nphases:`n  - name: only`n    steps: []" | Set-Content -LiteralPath $onePhaseYaml
-        $onePhase = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $onePhaseYaml)
+        $onePhase = Invoke-TestPal @('test', 'e2e', '--gpu', '--scenario', $onePhaseYaml)
         $onePhaseCalls = @($onePhase.Calls | Where-Object { $_ -match '^dotnet test ' })
         Assert-True ($onePhase.Code -eq 0 -and $onePhaseCalls.Count -eq 1 -and
             $onePhaseCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=4005000(?: |$)') 'a one-element phase sequence must retain the YAML mapping and its declared budget'
-        $filtered = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--no-build', '--filter', 'FullyQualifiedName~ShortSyntheticCase')
+        $filtered = Invoke-TestPal @('test', 'e2e', '--gpu', '--no-build', '--filter', 'FullyQualifiedName~ShortSyntheticCase')
         Assert-True ($filtered.Code -eq 0 -and @($filtered.Calls | Where-Object { $_ -match '^dotnet test ' -and $_ -match 'RunConfiguration.TestSessionTimeout=' }).Count -eq 0) 'non-YAML filtered cases must retain their original settings and case bounds'
-        $unsupported = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--filter', 'FullyQualifiedName~E2EScenarioSuite', '--scenario', $yaml)
+        $unsupported = Invoke-TestPal @('test', 'e2e', '--gpu', '--filter', 'FullyQualifiedName~E2EScenarioSuite', '--scenario', $yaml)
         Assert-True ($unsupported.Code -eq 1 -and $unsupported.Error -match 'configured YAML' -and
             @($unsupported.Calls | Where-Object { $_ -match '^dotnet test ' }).Count -eq 0) 'filtered configured YAML must be clearly rejected instead of silently inheriting the short default session timeout'
         foreach ($invalid in @($null, '', '-1', '2147483648', '600')) {
             $capacityLine = if ($null -eq $invalid) { '' } else { "battleCapacity: $invalid" }
             "name: budget-scenario`ntimeoutSeconds: 90`n$capacityLine`nsteps: []" | Set-Content -LiteralPath $yaml
-            $bad = Invoke-TestPal @('test', 'e2e', '--gpu', '--scope', 'full', '--scenario', $yaml)
+            $bad = Invoke-TestPal @('test', 'e2e', '--gpu', '--scenario', $yaml)
             Assert-True ($bad.Code -eq 1 -and $bad.Error -match 'battleCapacity|milliseconds range' -and
                 @($bad.Calls | Where-Object { $_ -match '^dotnet test ' }).Count -eq 0) 'missing, negative, scalar overflow and derived milliseconds overflow must fail before scenario execution'
         }
@@ -321,10 +351,10 @@ phases:
     if ($Case -in @('gate', 'all')) {
         Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
         $preflightCases = @(
-            @{ Args = @('assets', 'pack'); Error = 'PAL_RAW_DATA_DIR.*prepare --scope full' },
-            @{ Args = @('assets', 'pack', '--scope', 'bogus'); Error = 'Unsupported T3 assets scope' },
-            @{ Args = @('assets', 'prepare'); Error = 'PAL_RAW_DATA_DIR' },
-            @{ Args = @('test', 'e2e', '--gpu', '--scope', 'bogus'); Error = 'Unsupported T3 assets scope' }
+            @{ Args = @('assets', 'pack'); Error = 'PAL_RAW_DATA_DIR' },
+            @{ Args = @('assets', 'pack', '--scope', 'bogus'); Error = 'Unknown option: --scope' },
+            @{ Args = @('assets', 'prepare'); Error = 'Unknown assets subcommand' },
+            @{ Args = @('test', 'e2e', '--gpu', '--scope', 'bogus'); Error = 'Unknown option: --scope' }
         )
         $preflightFailures = [Collections.Generic.List[string]]::new()
         foreach ($item in $preflightCases) {
@@ -337,25 +367,7 @@ phases:
         Write-Output 'PASS readonly_parameter_and_cache_errors_precede_lint'
 
         # Entirely synthetic metadata: no resource preparation, imports or real assets.
-        Import-Module (Join-Path $root 'scripts/pal/T3Assets.psm1') -Force
-        $env:PAL_RAW_DATA_DIR = Join-Path $evidence 'synthetic-raw'
-        $env:PAL_CACHE_DIR = Join-Path $evidence 'synthetic-cache'
-        [void][IO.Directory]::CreateDirectory($env:PAL_RAW_DATA_DIR)
-        foreach ($name in @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'rgm.mkf', 'm_chs.slf', 'm_eng.slf', 'mus.mkf', 'sounds.mkf')) {
-            Set-Content -LiteralPath (Join-Path $env:PAL_RAW_DATA_DIR $name) -Value 'synthetic metadata only'
-        }
-        $info = Get-T3CacheInfo -RepositoryRoot $fakeRoot -Scope full
-        [void][IO.Directory]::CreateDirectory($info.AssetsDir)
-        Set-Content -LiteralPath (Join-Path $info.AssetsDir 'cache-manifest.json') -Value '{}'
-        $rawHashes = Get-T3RawArchiveMap -RawDataDir $env:PAL_RAW_DATA_DIR
-        foreach ($sub in @(Get-T3SubdomainPlan -ScopeInfo (Resolve-T3PrepareScope -Scope full) -RawFileHashes $rawHashes)) {
-            if ($sub.MarkerRelPath) {
-                $marker = Join-Path $info.AssetsDir $sub.MarkerRelPath
-                [void][IO.Directory]::CreateDirectory((Split-Path $marker -Parent))
-                Set-Content -LiteralPath $marker -Value 'synthetic metadata only'
-            }
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $sub
-        }
+        Initialize-TestSyntheticT3Cache
         $routes = @(
             @{ Args = @('godot', 'import') },
             @{ Args = @('test', 'game', '--no-build') },
@@ -365,8 +377,6 @@ phases:
             @{ Args = @('ci', 'game') },
             @{ Args = @('test', 'full') },
             @{ Args = @('test', 'affected', '--all', '--base', 'HEAD') },
-            @{ Args = @('assets', 'prepare') },
-            @{ Args = @('assets', 'prepare', '--kind', 'dialogue', '--input', $fakeRoot, '--output', (Join-Path $fakeRoot 'prepared')) },
             @{ Args = @('assets', 'pack') },
             @{ Args = @('package', 'win64') }
         )

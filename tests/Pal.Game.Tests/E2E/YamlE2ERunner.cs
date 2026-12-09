@@ -117,8 +117,7 @@ public static class YamlE2ERunner
         if (session.CleanupSaveBefore && !string.IsNullOrWhiteSpace(session.SaveNamespace))
             CleanupSaveNamespace(session.SaveNamespace);
 
-        var effectiveArgs = ResolveSessionArgs(session.Args);
-        var config = GameSceneConfiguration.FromArguments(effectiveArgs);
+        var config = BuildConfiguration(session);
         var main = new Main();
         int updates = 0;
         int endingSignals = 0;
@@ -832,61 +831,31 @@ public static class YamlE2ERunner
         return writeResult;
     }
 
-    public static string[] ResolveSessionArgs(
-        IReadOnlyList<string> sessionArgs,
-        string? envAudioManifest = null,
-        string? envCutsceneManifest = null,
-        string? envVideoDirectory = null)
+    public static GameSceneConfiguration BuildConfiguration(YamlScenarioSession session)
     {
-        var merged = new List<string>(sessionArgs.Count + 6);
-        merged.AddRange(sessionArgs);
+        ArgumentNullException.ThrowIfNull(session);
+        string assetRootUri = string.IsNullOrWhiteSpace(session.AssetRootUri)
+            ? GameSceneConfiguration.DefaultAssetRootUri
+            : session.AssetRootUri;
+        string language = string.IsNullOrWhiteSpace(session.Language)
+            ? "zh-Hans"
+            : session.Language;
+        string saveDirectory = !string.IsNullOrWhiteSpace(session.SaveDirectory)
+            ? session.SaveDirectory
+            : !string.IsNullOrWhiteSpace(session.SaveNamespace)
+                ? session.SaveNamespace
+                : "user://saves";
+        string settingsPath = string.IsNullOrWhiteSpace(session.SettingsPath)
+            ? DesktopSettingsStorage.DefaultPath
+            : session.SettingsPath;
 
-        string audioManifest = envAudioManifest ?? OS.GetEnvironment("PAL_E2E_AUDIO_MANIFEST") ?? "";
-        if (!string.IsNullOrWhiteSpace(audioManifest))
-        {
-            bool supportsAudioManifest = merged.Any(a =>
-                a is "--world-manifest" or "--story-profile" or "--dynamic-profile" or "--battle-presentation-setup");
-            bool alreadyHasAudioManifest = merged.Any(a =>
-                string.Equals(a, "--audio-manifest", StringComparison.Ordinal));
-            if (supportsAudioManifest && !alreadyHasAudioManifest
-                && (envAudioManifest is not null || ResourceLoader.Exists(audioManifest)))
-            {
-                merged.Add("--audio-manifest");
-                merged.Add(audioManifest);
-            }
-        }
-
-        bool isWorldMode = merged.Any(a => string.Equals(a, "--world-manifest", StringComparison.Ordinal));
-        if (isWorldMode)
-        {
-            string cutsceneManifest = envCutsceneManifest ?? OS.GetEnvironment("PAL_E2E_CUTSCENE_MANIFEST") ?? "";
-            if (!string.IsNullOrWhiteSpace(cutsceneManifest))
-            {
-                bool alreadyHasCutscene = merged.Any(a =>
-                    string.Equals(a, "--cutscene-manifest", StringComparison.Ordinal));
-                if (!alreadyHasCutscene
-                    && (envCutsceneManifest is not null || ResourceLoader.Exists(cutsceneManifest)))
-                {
-                    merged.Add("--cutscene-manifest");
-                    merged.Add(cutsceneManifest);
-                }
-            }
-
-            string videoDir = envVideoDirectory ?? OS.GetEnvironment("PAL_E2E_VIDEO_DIRECTORY") ?? "";
-            if (!string.IsNullOrWhiteSpace(videoDir))
-            {
-                bool alreadyHasVideoDir = merged.Any(a =>
-                    string.Equals(a, "--video-directory", StringComparison.Ordinal));
-                if (!alreadyHasVideoDir
-                    && (envVideoDirectory is not null || DirAccess.DirExistsAbsolute(videoDir)))
-                {
-                    merged.Add("--video-directory");
-                    merged.Add(videoDir);
-                }
-            }
-        }
-
-        return merged.ToArray();
+        return GameSceneConfiguration.Create(
+            assetRootUri: assetRootUri,
+            titleMenu: session.TitleMenu,
+            language: language,
+            saveDirectory: saveDirectory,
+            settingsPath: settingsPath,
+            battleSeed: session.BattleSeed);
     }
 
     private static Key ParseKey(string? name) => (name ?? "").Trim().ToLowerInvariant() switch

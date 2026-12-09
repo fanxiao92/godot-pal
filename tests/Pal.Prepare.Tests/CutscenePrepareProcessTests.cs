@@ -136,20 +136,27 @@ public sealed class CutscenePrepareProcessTests : IDisposable
     }
 
     [Fact]
-    public async Task Optional_video_helper_gracefully_falls_back_when_ffmpeg_or_avi_missing()
+    public async Task Conditional_video_helper_skips_when_avi_absent_and_fails_closed_when_avi_present_without_ffmpeg()
     {
         string missingFfmpeg = Path.Combine(root, "nonexistent-ffmpeg.exe");
         string emptyAviDir = Path.Combine(root, "empty-avi");
         Directory.CreateDirectory(emptyAviDir);
         string videoOut = Path.Combine(output, "Videos");
 
-        var noFfmpeg = await VideoWrapper("-AviInputPath", emptyAviDir, "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
-        Assert.True(noFfmpeg.ExitCode == 0, noFfmpeg.Text);
-        Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;fallback=builtin;reason=ffmpeg-unavailable", noFfmpeg.Text);
+        var noAvi = await VideoWrapper("-AviInputPath", emptyAviDir, "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
+        Assert.True(noAvi.ExitCode == 0, noAvi.Text);
+        Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=no-avi-files", noAvi.Text);
 
         var missingDir = await VideoWrapper("-AviInputPath", Path.Combine(root, "no-such-dir"), "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
         Assert.True(missingDir.ExitCode == 0, missingDir.Text);
-        Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;fallback=builtin;reason=avi-input-missing", missingDir.Text);
+        Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=avi-input-missing", missingDir.Text);
+
+        string aviDir = Path.Combine(root, "has-avi");
+        Directory.CreateDirectory(aviDir);
+        File.WriteAllBytes(Path.Combine(aviDir, "1.avi"), [0, 1, 2, 3]);
+        var missingFfmpegFail = await VideoWrapper("-AviInputPath", aviDir, "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
+        Assert.True(missingFfmpegFail.ExitCode != 0, $"Expected fail-closed when 1.avi exists and ffmpeg is missing; output={missingFfmpegFail.Text}");
+        Assert.Contains("ffmpeg", missingFfmpegFail.Text, StringComparison.OrdinalIgnoreCase);
     }
 
     private void WriteSyntheticCutscenePackage(bool corruptRngSha = false)

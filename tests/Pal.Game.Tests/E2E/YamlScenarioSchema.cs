@@ -14,8 +14,6 @@ public sealed class YamlScenarioDocument
     public string Name { get; set; } = "";
     public string Version { get; set; } = "1";
     public string Description { get; set; } = "";
-    /// <summary>Optional asset prepare scope requirement (e.g. "default" or "full").</summary>
-    public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
     /// <summary>Explicit default capacity for each phase, shared by all its sessions.</summary>
     public int? BattleCapacity { get; set; }
@@ -37,8 +35,13 @@ public sealed class YamlScenarioDocument
     /// <summary>Optional multi-session list inside a single process (e.g. zh-Hans then en).</summary>
     public List<YamlScenarioSession> Sessions { get; set; } = new();
 
-    /// <summary>Single-session shorthand: Main CLI arguments.</summary>
-    public List<string> Args { get; set; } = new();
+    /// <summary>Single-session structured runtime configuration fields.</summary>
+    public string? AssetRootUri { get; set; }
+    public bool TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
 
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
@@ -140,7 +143,12 @@ public sealed class YamlScenarioDocument
                 new()
                 {
                     Name = string.IsNullOrWhiteSpace(phase.Name) ? $"phase-{phaseIndex}" : phase.Name,
-                    Args = phase.Args,
+                    AssetRootUri = phase.AssetRootUri ?? AssetRootUri,
+                    TitleMenu = phase.TitleMenu ?? TitleMenu,
+                    Language = phase.Language ?? Language,
+                    SaveDirectory = phase.SaveDirectory ?? SaveDirectory,
+                    SettingsPath = phase.SettingsPath ?? SettingsPath,
+                    BattleSeed = phase.BattleSeed ?? BattleSeed,
                     SaveNamespace = phase.SaveNamespace,
                     CleanupSaveBefore = phase.CleanupSaveBefore,
                     CleanupSaveAfter = phase.CleanupSaveAfter,
@@ -155,7 +163,12 @@ public sealed class YamlScenarioDocument
             new()
             {
                 Name = Name,
-                Args = Args,
+                AssetRootUri = AssetRootUri,
+                TitleMenu = TitleMenu,
+                Language = Language,
+                SaveDirectory = SaveDirectory,
+                SettingsPath = SettingsPath,
+                BattleSeed = BattleSeed,
                 SaveNamespace = SaveNamespace,
                 CleanupSaveBefore = CleanupSaveBefore,
                 CleanupSaveAfter = CleanupSaveAfter,
@@ -188,7 +201,12 @@ public sealed class YamlScenarioPhase
     public string Name { get; set; } = "";
     public int? BattleCapacity { get; set; }
     public List<YamlScenarioSession> Sessions { get; set; } = new();
-    public List<string> Args { get; set; } = new();
+    public string? AssetRootUri { get; set; }
+    public bool? TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
     public bool CleanupSaveAfter { get; set; }
@@ -198,7 +216,12 @@ public sealed class YamlScenarioPhase
 public sealed class YamlScenarioSession
 {
     public string Name { get; set; } = "";
-    public List<string> Args { get; set; } = new();
+    public string? AssetRootUri { get; set; }
+    public bool TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
     public bool CleanupSaveAfter { get; set; }

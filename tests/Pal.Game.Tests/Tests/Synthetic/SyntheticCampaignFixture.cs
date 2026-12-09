@@ -38,9 +38,8 @@ public sealed record SyntheticSceneSpec(
 public sealed class SyntheticCampaignFixture : IDisposable
 {
     public const string RuntimeCampaignRelativeRoot = "Tests/RuntimeCampaign";
-    /// <summary>Current external <c>.pck</c> virtual root matching <see cref="PackExternalAssets"/>
-    /// (M15-3 will flip both atomically to <c>res://Assets/Pal</c>).</summary>
-    public const string PackVirtualRoot = "res://Assets/T3Real";
+    /// <summary>Canonical external <c>.pck</c> virtual root matching <see cref="PackExternalAssets"/>.</summary>
+    public const string PackVirtualRoot = ExternalAssetPackPolicy.CanonicalAssetRootUri;
     public const string DefaultSourceIdentity = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     public const string DefaultPrepareSignature = "synthetic:m15-1:v1";
 
@@ -85,36 +84,16 @@ public sealed class SyntheticCampaignFixture : IDisposable
         string language = "zh-Hans",
         string? saveDirectory = null,
         bool titleMenu = false,
-        ulong? battleSeed = 1)
+        ulong? battleSeed = 1,
+        string? settingsPath = null)
     {
-        var args = new List<string>
-        {
-            "--world-manifest", WorldManifestUri,
-            "--dialogue-directory", DialogueDirectoryUri,
-            "--audio-manifest", AudioManifestUri,
-            "--cutscene-manifest", CutsceneManifestUri,
-            "--campaign-data", CampaignDataUri,
-            "--battle-ui-sprites", UiSpritesDirectoryUri,
-            "--battle-effect-sprites", EffectSpritesDirectoryUri,
-            "--battle-fire-sprites", FireSpritesDirectoryUri,
-            "--battle-fighter-sprites", FighterSpritesDirectoryUri,
-            "--battle-enemy-sprites", EnemySpritesDirectoryUri,
-            "--item-bitmaps", ItemBitmapsDirectoryUri,
-            "--story-language", language,
-        };
-        if (!string.IsNullOrWhiteSpace(saveDirectory))
-        {
-            args.Add("--save-directory");
-            args.Add(saveDirectory);
-        }
-        if (titleMenu)
-            args.Add("--title-menu");
-        if (battleSeed is { } seed)
-        {
-            args.Add("--battle-seed");
-            args.Add(seed.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-        return GameSceneConfiguration.FromArguments(args.ToArray());
+        return GameSceneConfiguration.Create(
+            assetRootUri: RootUri,
+            titleMenu: titleMenu,
+            language: language,
+            saveDirectory: string.IsNullOrWhiteSpace(saveDirectory) ? "user://saves" : saveDirectory,
+            settingsPath: string.IsNullOrWhiteSpace(settingsPath) ? DesktopSettingsStorage.DefaultPath : settingsPath,
+            battleSeed: battleSeed);
     }
 
     /// <summary>Packs all 11 synthetic domains into a formal dual <c>.pck</c> pair
@@ -142,8 +121,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 SourceDir: stagingDiskRoot,
                 OutDir: fullOutDir,
                 Only: PackDomainFilter.All,
-                PrepareSignature: signature,
-                ImportedDir: null));
+                PrepareSignature: signature));
 
             return new SyntheticPckPairResult(
                 OutDir: fullOutDir,

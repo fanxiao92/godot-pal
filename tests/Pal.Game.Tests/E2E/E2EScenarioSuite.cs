@@ -211,20 +211,18 @@ public class E2EHarnessSmokeTests
     [TestCase]
     public void Audio_manifest_forwarding_and_m9a_probe_fields_work_headless()
     {
-        string[] worldArgs = ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres"];
-        string[] forwarded = YamlE2ERunner.ResolveSessionArgs(worldArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
-        AssertThat(forwarded.Length).IsEqual(4);
-        AssertThat(forwarded[2]).IsEqual("--audio-manifest");
-        AssertThat(forwarded[3]).IsEqual("res://Assets/T3Real/Audio/PalAudioManifest.tres");
-
-        // Must not duplicate when already specified
-        string[] noDup = YamlE2ERunner.ResolveSessionArgs(forwarded, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
-        AssertThat(noDup.Length).IsEqual(4);
-
-        // Must not append to static acceptance args
-        string[] staticArgs = ["--m3-static-resources", "res://Assets/T3Real/Scene4"];
-        string[] untouched = YamlE2ERunner.ResolveSessionArgs(staticArgs, "res://Assets/T3Real/Audio/PalAudioManifest.tres");
-        AssertThat(untouched.Length).IsEqual(2);
+        var session = new YamlScenarioSession
+        {
+            Name = "m9a",
+            Language = "zh-Hans",
+            SaveNamespace = "user://t3-e2e-m9a-rendering-audio",
+        };
+        GameSceneConfiguration cfg = YamlE2ERunner.BuildConfiguration(session);
+        AssertThat(cfg.AssetRootUri).IsEqual("res://Assets/Pal");
+        AssertThat(cfg.WorldManifest).IsEqual("res://Assets/Pal/World/WorldManifest.tres");
+        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Pal/Audio/PalAudioManifest.tres");
+        AssertThat(cfg.SaveDirectory).IsEqual("user://t3-e2e-m9a-rendering-audio");
+        AssertThat(cfg.TitleMenu).IsFalse();
 
         // ProbeSnapshot evaluates M9-A compositor/palette/audio fields cleanly
         var snap = new ProbeSnapshot
@@ -270,35 +268,19 @@ public class E2EHarnessSmokeTests
     [TestCase]
     public void Cutscene_manifest_forwarding_and_m9b_probe_fields_and_yaml_work_headless()
     {
-        string[] worldArgs = ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres"];
-        string[] forwarded = YamlE2ERunner.ResolveSessionArgs(
-            worldArgs,
-            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
-            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres",
-            envVideoDirectory: "res://Assets/T3Real/CutsceneVideos");
-        AssertThat(forwarded.Length).IsEqual(8);
-        AssertThat(forwarded[2]).IsEqual("--audio-manifest");
-        AssertThat(forwarded[4]).IsEqual("--cutscene-manifest");
-        AssertThat(forwarded[5]).IsEqual("res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres");
-        AssertThat(forwarded[6]).IsEqual("--video-directory");
-        AssertThat(forwarded[7]).IsEqual("res://Assets/T3Real/CutsceneVideos");
-
-        // Must not duplicate when already specified
-        string[] noDup = YamlE2ERunner.ResolveSessionArgs(
-            forwarded,
-            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
-            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres",
-            envVideoDirectory: "res://Assets/T3Real/CutsceneVideos");
-        AssertThat(noDup.Length).IsEqual(8);
-
-        // Must not append --cutscene-manifest to story battle args
-        string[] storyArgs = ["--story-profile", "res://Assets/T3Real/BattleStory/Story/Story.tres"];
-        string[] storyMerged = YamlE2ERunner.ResolveSessionArgs(
-            storyArgs,
-            envAudioManifest: "res://Assets/T3Real/Audio/PalAudioManifest.tres",
-            envCutsceneManifest: "res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres");
-        AssertThat(storyMerged.Length).IsEqual(4);
-        AssertThat(storyMerged[2]).IsEqual("--audio-manifest");
+        var session = new YamlScenarioSession
+        {
+            Name = "m9b",
+            TitleMenu = true,
+            Language = "zh-Hans",
+            SaveDirectory = "user://t3-e2e-m9b-title",
+        };
+        GameSceneConfiguration cfg = YamlE2ERunner.BuildConfiguration(session);
+        AssertThat(cfg.TitleMenu).IsTrue();
+        AssertThat(cfg.AudioManifest).IsEqual("res://Assets/Pal/Audio/PalAudioManifest.tres");
+        AssertThat(cfg.CutsceneManifest).IsEqual("res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(cfg.VideoDirectory).IsEqual("res://Assets/Pal/CutsceneVideos");
+        AssertThat(cfg.CampaignData).IsEqual("res://Assets/Pal/CampaignData/PalCampaignData.tres");
 
         // M9-B ProbeSnapshot fields evaluate cleanly
         var snap = new ProbeSnapshot

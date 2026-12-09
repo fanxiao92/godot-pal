@@ -37,7 +37,7 @@ public sealed class Win95AssetBaselineCliTests : IDisposable
     }
 
     [Fact]
-    public void T3Assets_default_scope_covers_all_engine_hardcoded_assets_and_omits_deprecated_summon_subdomain()
+    public void T3Assets_single_staging_pipeline_exports_full_campaign_and_omits_deprecated_subdomains()
     {
         string repoRoot = FindRepoRoot();
         string t3AssetsPath = Path.Combine(repoRoot, "scripts", "pal", "T3Assets.psm1");
@@ -45,35 +45,17 @@ public sealed class Win95AssetBaselineCliTests : IDisposable
 
         Assert.DoesNotContain("SummonSprites", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("summon-sprites", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("T3DefaultBgmIds", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Resolve-T3PrepareScope", text, StringComparison.Ordinal);
 
-        HashSet<int> bgmIds = ParseScriptIntList(text, "T3DefaultBgmIds");
-        foreach (int id in Win95AssetBaseline.HardcodedBgmIds)
-            Assert.Contains(id, bgmIds);
-        Assert.DoesNotContain(50, bgmIds);
-
-        HashSet<int> sfxIds = ParseScriptIntList(text, "T3DefaultSfxIds");
-        foreach (int id in Win95AssetBaseline.HardcodedSfxIds)
-            Assert.Contains(id, sfxIds);
-
-        HashSet<int> rngIds = ParseScriptIntList(text, "T3DefaultCutsceneRngIds");
-        foreach (int id in Win95AssetBaseline.HardcodedRngIds)
-            Assert.Contains(id, rngIds);
-
-        Assert.Matches(@"\$script:T3DefaultCutsceneFbpIds\s*=\s*'default'", text);
-        Assert.Matches(@"\$script:T3DefaultCutsceneMgoIds\s*=\s*'default'", text);
+        Assert.Contains("'--bgm-ids', 'all'", text, StringComparison.Ordinal);
+        Assert.Contains("'--sfx-ids', 'all'", text, StringComparison.Ordinal);
+        Assert.Contains("'--rng-ids', 'all'", text, StringComparison.Ordinal);
+        Assert.Contains("'--fbp-ids', 'all'", text, StringComparison.Ordinal);
+        Assert.Contains("'--mgo-ids', 'default'", text, StringComparison.Ordinal);
     }
 
     private static int[] ReadInts(JsonArray arr) => arr.Select(n => n!.GetValue<int>()).ToArray();
-
-    private static HashSet<int> ParseScriptIntList(string text, string variableName)
-    {
-        Match m = Regex.Match(text, $@"\$script:{Regex.Escape(variableName)}\s*=\s*'([^']+)'");
-        Assert.True(m.Success, $"Could not find $script:{variableName} in T3Assets.psm1");
-        return m.Groups[1].Value
-            .Split(',', StringSplitOptions.RemoveEmptyEntries)
-            .Select(int.Parse)
-            .ToHashSet();
-    }
 
     private static string FindRepoRoot()
     {

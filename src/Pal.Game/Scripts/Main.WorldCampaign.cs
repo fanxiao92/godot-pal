@@ -136,19 +136,25 @@ public partial class Main
     /// <summary>Located failure reason if the latest 0x004E lost-reload could not restore.</summary>
     public string? WorldLostReloadFailure { get; private set; }
 
+    private static string? ResolveOptionalDomainDir(GameSceneConfiguration selected, string domainUri) =>
+        (selected.TitleMenu && string.Equals(selected.AssetRootUri, GameSceneConfiguration.DefaultAssetRootUri, StringComparison.Ordinal))
+        || DirAccess.DirExistsAbsolute(domainUri)
+            ? domainUri
+            : null;
+
     private void InitializeWorldCampaign(GameSceneConfiguration selected, TriggerEventCollection? events = null)
     {
-        worldCampaign = selected.CampaignData is not null
+        worldCampaign = ResourceLoader.Exists(selected.CampaignData)
             ? NativeCampaignData.Load(
                 selected.CampaignData,
                 selected.Language,
-                selected.BattleEnemySprites,
-                selected.BattleFighterSprites,
-                selected.BattleFireSprites,
-                selected.BattleEffectSprites,
-                selected.ItemBitmaps,
+                ResolveOptionalDomainDir(selected, selected.BattleEnemySprites),
+                ResolveOptionalDomainDir(selected, selected.BattleFighterSprites),
+                ResolveOptionalDomainDir(selected, selected.BattleFireSprites),
+                ResolveOptionalDomainDir(selected, selected.BattleEffectSprites),
+                ResolveOptionalDomainDir(selected, selected.ItemBitmaps),
                 events,
-                selected.BattleUiSprites)
+                ResolveOptionalDomainDir(selected, selected.BattleUiSprites))
             : null;
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;

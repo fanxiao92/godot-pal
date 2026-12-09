@@ -1,6 +1,8 @@
-# Optional offline AVI (1..6.avi) -> OGV (VideoStreamTheora) transcode helper (M9-9 #314).
-# Gracefully skips with exit 0 when ffmpeg is unavailable or original AVI files are absent,
-# allowing runtime fallback to built-in RNG/FBP/Splash cutscenes.
+# Conditional offline AVI (1..6.avi) -> OGV (VideoStreamTheora) transcode helper (ADR-0017).
+# Scans PAL_RAW_DATA_DIR for 1..6.avi FIRST:
+# - If no source AVI files exist: legally skips with exit 0 and explicit marker.
+# - If source AVI files exist: requires ffmpeg and fails closed (exit 1) if ffmpeg is missing
+#   or any AVI transcode fails or times out.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$AviInputPath,
@@ -12,35 +14,34 @@ $ErrorActionPreference = 'Stop'
 
 $project = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../src/Pal.Game'))
 $assets = [IO.Path]::GetFullPath((Join-Path $project 'Assets'))
+$cacheRoot = if (-not [string]::IsNullOrWhiteSpace($env:PAL_CACHE_DIR)) {
+    [IO.Path]::GetFullPath($env:PAL_CACHE_DIR)
+} elseif ($IsWindows -and -not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+    [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'godot-pal-cache'))
+} else {
+    $homeDir = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)
+    if ([string]::IsNullOrWhiteSpace($homeDir)) { $homeDir = [IO.Path]::GetTempPath() }
+    [IO.Path]::GetFullPath((Join-Path $homeDir '.cache/godot-pal-cache'))
+}
+$tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
 function Test-Inside([string]$Child, [string]$Parent) {
-    $Child.Equals($Parent, $comparison) -or $Child.StartsWith($Parent.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar, $comparison)
+    $p = $Parent.TrimEnd([IO.Path]::DirectorySeparatorChar)
+    $Child.Equals($p, $comparison) -or $Child.StartsWith($p + [IO.Path]::DirectorySeparatorChar, $comparison)
 }
 
 $outputRoot = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($OutputPath))
-if (-not (Test-Inside $outputRoot $assets)) {
-    [Console]::Error.WriteLine('Prepare-CutsceneVideos failed: OutputPath must be under src/Pal.Game/Assets (gitignored local cache).')
+if (-not (Test-Inside $outputRoot $assets) -and -not (Test-Inside $outputRoot $cacheRoot) -and -not (Test-Inside $outputRoot $tempRoot)) {
+    [Console]::Error.WriteLine('Prepare-CutsceneVideos failed: OutputPath must be under staging cache, temp directory, or src/Pal.Game/Assets.')
     exit 1
 }
 
 if (-not [IO.Directory]::Exists($AviInputPath)) {
-    Write-Host 'PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;fallback=builtin;reason=avi-input-missing'
+    Write-Host 'PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=avi-input-missing'
     exit 0
 }
 
-$ffmpeg = $null
-if (-not [string]::IsNullOrWhiteSpace($FfmpegPath)) {
-    if ([IO.File]::Exists($FfmpegPath)) { $ffmpeg = $FfmpegPath }
-} else {
-    $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-    if ($cmd) { $ffmpeg = $cmd.Source }
-}
-
-if (-not $ffmpeg) {
-    Write-Host 'PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;fallback=builtin;reason=ffmpeg-unavailable'
-    exit 0
-}
-
+# Scan 1..6.avi FIRST before checking ffmpeg.
 $searchDirs = @($AviInputPath)
 $aviSubdir = Get-ChildItem -LiteralPath $AviInputPath -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'avi' } | Select-Object -First 1
 if ($aviSubdir) { $searchDirs += $aviSubdir.FullName }
@@ -53,12 +54,26 @@ foreach ($name in $aviNames) {
         $match = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq $name } | Select-Object -First 1
         if ($match) { break }
     }
-    if ($match) { $found += @{ Avi = $match.FullName; Ogv = ($name -replace '\.avi$', '.ogv') } }
+    if ($match) { $found += @{ Avi = $match.FullName; Ogv = ($name -replace '\.avi$', '.ogv'); Name = $name } }
 }
 
 if ($found.Count -eq 0) {
-    Write-Host 'PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;fallback=builtin;reason=no-avi-files'
+    Write-Host 'PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=no-avi-files'
     exit 0
+}
+
+# Source AVIs are present: ffmpeg is mandatory (fail-closed).
+$ffmpeg = $null
+if (-not [string]::IsNullOrWhiteSpace($FfmpegPath)) {
+    if ([IO.File]::Exists($FfmpegPath)) { $ffmpeg = $FfmpegPath }
+} else {
+    $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+    if ($cmd) { $ffmpeg = $cmd.Source }
+}
+
+if (-not $ffmpeg) {
+    [Console]::Error.WriteLine("Prepare-CutsceneVideos failed: found $($found.Count) source AVI file(s) ($($found.Name -join ', ')) but ffmpeg is unavailable. Install ffmpeg on PATH or pass -FfmpegPath.")
+    exit 1
 }
 
 $null = New-Item -ItemType Directory -Path $outputRoot -Force
@@ -82,17 +97,20 @@ foreach ($item in $found) {
         if (-not $proc.WaitForExit($TimeoutSeconds * 1000)) {
             $proc.Kill($true)
             $proc.WaitForExit()
-            continue
+            [Console]::Error.WriteLine("Prepare-CutsceneVideos failed: ffmpeg timed out after ${TimeoutSeconds}s transcoding $($item.Name).")
+            exit 1
         }
         $null = $outTask.GetAwaiter().GetResult()
-        $null = $errTask.GetAwaiter().GetResult()
-        if ($proc.ExitCode -eq 0 -and [IO.File]::Exists($target) -and (Get-Item -LiteralPath $target).Length -gt 0) {
-            $transcoded++
+        $errText = $errTask.GetAwaiter().GetResult()
+        if ($proc.ExitCode -ne 0 -or -not [IO.File]::Exists($target) -or (Get-Item -LiteralPath $target).Length -le 0) {
+            [Console]::Error.WriteLine("Prepare-CutsceneVideos failed: ffmpeg exit=$($proc.ExitCode) transcoding $($item.Name): $($errText.Trim())")
+            exit 1
         }
+        $transcoded++
     } finally {
         $proc.Dispose()
     }
 }
 
-Write-Host "PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=$transcoded;fallback=$(if ($transcoded -gt 0) { 'video-available' } else { 'builtin' })"
+Write-Host "PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=$transcoded;skipped=false;status=transcoded"
 exit 0

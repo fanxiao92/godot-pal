@@ -26,35 +26,24 @@ namespace Pal.Game.Tests;
 public class WorldCampaignHostTests
 {
     [TestCase]
-    public void World_campaign_cli_arguments_validate_and_remain_optional()
+    public void World_campaign_configuration_derives_all_domains_from_single_asset_root()
     {
-        var minimal = GameSceneConfiguration.FromArguments(
-            "--world-manifest", "res://Assets/TestWorld/WorldManifest.tres");
-        AssertThat(minimal.CampaignData).IsNull();
-        AssertThat(minimal.BattleEnemySprites).IsNull();
-        AssertThat(minimal.BattleFighterSprites).IsNull();
-        AssertThat(minimal.ItemBitmaps).IsNull();
+        var config = GameSceneConfiguration.Create(
+            assetRootUri: "res://Assets/TestWorld",
+            titleMenu: false,
+            language: "zh-Hans",
+            battleSeed: 42);
+        AssertThat(config.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.tres");
+        AssertThat(config.CampaignData).IsEqual("res://Assets/TestWorld/CampaignData/PalCampaignData.tres");
+        AssertThat(config.BattleEnemySprites).IsEqual("res://Assets/TestWorld/EnemySprites");
+        AssertThat(config.BattleFighterSprites).IsEqual("res://Assets/TestWorld/FighterSprites");
+        AssertThat(config.BattleFireSprites).IsEqual("res://Assets/TestWorld/FireEffects");
+        AssertThat(config.BattleEffectSprites).IsEqual("res://Assets/TestWorld/EffectSprite");
+        AssertThat(config.BattleUiSprites).IsEqual("res://Assets/TestWorld/UiSprite");
+        AssertThat(config.ItemBitmaps).IsEqual("res://Assets/TestWorld/ItemBitmaps");
+        AssertThat(config.BattleSeed).IsEqual(42UL);
 
-        var full = GameSceneConfiguration.FromArguments(
-            "--world-manifest", "res://Assets/TestWorld/WorldManifest.tres",
-            "--campaign-data", "res://Assets/TestWorld/PalCampaignData.tres",
-            "--battle-enemy-sprites", "res://Assets/TestWorld/Abc",
-            "--battle-fighter-sprites", "res://Assets/TestWorld/F",
-            "--battle-fire-sprites", "res://Assets/TestWorld/Fire",
-            "--battle-effect-sprites", "res://Assets/TestWorld/Effect",
-            "--item-bitmaps", "res://Assets/TestWorld/Ball",
-            "--story-language", "zh-Hans",
-            "--battle-seed", "42");
-        AssertThat(full.CampaignData).IsEqual("res://Assets/TestWorld/PalCampaignData.tres");
-        AssertThat(full.BattleEnemySprites).IsEqual("res://Assets/TestWorld/Abc");
-        AssertThat(full.BattleFighterSprites).IsEqual("res://Assets/TestWorld/F");
-        AssertThat(full.BattleFireSprites).IsEqual("res://Assets/TestWorld/Fire");
-        AssertThat(full.BattleEffectSprites).IsEqual("res://Assets/TestWorld/Effect");
-        AssertThat(full.ItemBitmaps).IsEqual("res://Assets/TestWorld/Ball");
-
-        AssertThrown(() => GameSceneConfiguration.FromArguments(
-            "--world-manifest", "res://Assets/W.tres",
-            "--campaign-data", "user://bad/PalCampaignData.tres"))
+        AssertThrown(() => GameSceneConfiguration.Create(assetRootUri: "user://bad"))
             .IsInstanceOf<InvalidDataException>();
     }
 
@@ -78,12 +67,12 @@ public class WorldCampaignHostTests
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a4-battle-win-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -130,12 +119,12 @@ public class WorldCampaignHostTests
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a4-battle-flee-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -178,13 +167,12 @@ public class WorldCampaignHostTests
 
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson, battlefieldFbps: battlefieldFbps);
         string saveRoot = "user://m12-8a-battle-fbp-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -286,12 +274,12 @@ public class WorldCampaignHostTests
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a4-shop-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -346,12 +334,12 @@ public class WorldCampaignHostTests
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a4-reload-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -409,12 +397,12 @@ public class WorldCampaignHostTests
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a4-alchemy-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -442,8 +430,9 @@ public class WorldCampaignHostTests
     {
         private const string FakeSha = "2222222222222222222222222222222222222222222222222222222222222222";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldCampaign-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string AssetRootUri => RootUri;
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         public string? CutsceneManifestUri { get; }
 
         public SyntheticWorldCampaignFixture(int obj1Trigger, string commandsJson, IReadOnlyDictionary<int, byte[]>? battlefieldFbps = null)
@@ -526,7 +515,7 @@ public class WorldCampaignHostTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             // Build PalCampaignData.tres (6 roles, Store 0 alchemy, Store 1 shop, Enemy 1 & Team 1, Item 101)
             var campaign = new PalCampaignData
@@ -566,7 +555,7 @@ public class WorldCampaignHostTests
             campaign.WordsZhHans[201] = "鼠儿果";
             campaign.WordsZhHans[202] = "还魂香";
             campaign.WordsZhHans[203] = "天仙玉露";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
 
             if (battlefieldFbps is { Count: > 0 })
             {

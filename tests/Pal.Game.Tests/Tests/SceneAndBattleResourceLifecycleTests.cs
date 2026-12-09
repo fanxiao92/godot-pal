@@ -52,11 +52,12 @@ public class SceneAndBattleResourceLifecycleTests
             commandsJson: commandsJson);
 
         string saveRoot = "user://m10-b3-scene-reuse-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         double orphansBefore = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         Map.ActiveSceneScope? finalScope = null;
@@ -212,12 +213,12 @@ public class SceneAndBattleResourceLifecycleTests
 
         using var fixture = new WorldCampaignHostTests.SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-b3-world-battle-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         double orphansBefore = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         try

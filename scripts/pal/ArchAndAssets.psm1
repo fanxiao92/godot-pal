@@ -100,11 +100,11 @@ function Invoke-AssetsInspect {
         goldensHit = $false
     }
     try {
-        $cacheInfo = Get-T3CacheInfo -RepositoryRoot $root
-        $t3Cache.configured = [bool]$cacheInfo.Configured
-        $t3Cache.cacheKey   = if ($cacheInfo.Configured) { [string]$cacheInfo.CacheKey } else { $null }
-        $t3Cache.assetsHit  = if ($cacheInfo.Configured) { [bool]$cacheInfo.AssetsHit } else { $false }
-        $t3Cache.goldensHit = if ($cacheInfo.Configured) { [bool]$cacheInfo.GoldensHit } else { $false }
+        $stagingInfo = Get-T3StagingInfo -RepositoryRoot $root
+        $t3Cache.configured = [bool]$stagingInfo.Configured
+        $t3Cache.cacheKey   = if ($stagingInfo.Configured) { [string]$stagingInfo.PrepareSignature } else { $null }
+        $t3Cache.assetsHit  = if ($stagingInfo.Configured) { [bool]$stagingInfo.StagingHit } else { $false }
+        $t3Cache.goldensHit = if ($stagingInfo.Configured) { [bool]$stagingInfo.GoldensHit } else { $false }
     } catch {
         # Directory has the 6 base MKFs for Pal.Extract inspect but is missing optional T3-only archives.
         $t3Cache.configured = $false
@@ -135,12 +135,12 @@ function Invoke-AssetsInspect {
 function Invoke-AssetsAudit {
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [string]$Scope = 'full',
+        [AllowNull()][object]$AssetsPckDir = $null,
+        [string]$PreparedDir = '',
         [string]$ArtifactsDir = '',
         [switch]$AsJson
     )
     $root = [IO.Path]::GetFullPath($RepositoryRoot)
-    $scopeInfo = Resolve-T3PrepareScope -Scope $Scope
     $rawDir = [string]$env:PAL_RAW_DATA_DIR
     if ([string]::IsNullOrWhiteSpace($rawDir)) {
         throw 'PAL_RAW_DATA_DIR is not configured. Set $env:PAL_RAW_DATA_DIR to your local raw data directory before running assets audit.'
@@ -150,27 +150,30 @@ function Invoke-AssetsAudit {
         throw 'Configured PAL_RAW_DATA_DIR does not exist on disk (private path omitted).'
     }
 
-    $cacheInfo = Get-T3CacheInfo -RepositoryRoot $root -Scope $scopeInfo.Scope -RequireRawData
-    if (-not $cacheInfo.AssetsHit) {
-        throw "Cannot run assets audit: T3 shared asset cache for scope '$($scopeInfo.Scope)' ($($cacheInfo.CacheKey)) is not prepared. Run ``./pal.ps1 assets prepare --scope $($scopeInfo.Scope)`` first."
-    }
-
     $extractProj = Join-Path $root 'tools/Pal.Extract/Pal.Extract.csproj'
     $cleanupTemp = [string]::IsNullOrWhiteSpace($ArtifactsDir)
     $reportPath = if (-not $cleanupTemp) {
-        Join-Path $ArtifactsDir "closure-audit-$($scopeInfo.Scope).json"
+        Join-Path $ArtifactsDir 'closure-audit.json'
     } else {
         Join-Path ([IO.Path]::GetTempPath()) ("pal-closure-audit-" + [guid]::NewGuid().ToString('N') + '.json')
     }
 
+    $cliArgs = [Collections.Generic.List[string]]::new()
+    $cliArgs.Add('audit-campaign-closure')
+    $cliArgs.Add('--raw')
+    $cliArgs.Add($fullRawDir)
+    if (-not [string]::IsNullOrWhiteSpace($PreparedDir)) {
+        $cliArgs.Add('--prepared')
+        $cliArgs.Add([IO.Path]::GetFullPath($PreparedDir))
+    } else {
+        $packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $root -ExplicitPackDir $AssetsPckDir
+        $cliArgs.Add('--pck-dir')
+        $cliArgs.Add($packConfig.PackDir)
+    }
+    $cliArgs.Add('--output')
+    $cliArgs.Add($reportPath)
+
     try {
-        $cliArgs = @(
-            'audit-campaign-closure',
-            '--raw', $fullRawDir,
-            '--prepared', $cacheInfo.AssetsDir,
-            '--scope', $scopeInfo.Scope,
-            '--output', $reportPath
-        )
         $outLines = & dotnet run --project $extractProj --configuration Debug -- @cliArgs
         $exitCode = $LASTEXITCODE
         if ($AsJson -and (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
@@ -179,7 +182,7 @@ function Invoke-AssetsAudit {
             foreach ($line in @($outLines)) { Write-Output ([string]$line) }
         }
         if ($exitCode -ne 0) {
-            throw "Layer A assets closure audit (scope=$($scopeInfo.Scope)) failed (exit $exitCode)."
+            throw "Layer A assets closure audit failed (exit $exitCode)."
         }
     } finally {
         if ($cleanupTemp -and (Test-Path -LiteralPath $reportPath -PathType Leaf)) {

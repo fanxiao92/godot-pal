@@ -1,28 +1,34 @@
 using System;
+using System.IO;
 using Godot;
 using Pal.Core;
 using Pal.Game.Cutscene;
 
 namespace Pal.Game;
 
-/// <summary>The shipped process policy; Main itself never reads argv or quits its host.</summary>
+/// <summary>The shipped process policy; Main itself never reads argv or quits its host.
+/// Accepts ONLY <c>--assets-pck-dir &lt;dir&gt;</c> on the CLI; any other argument fails closed.
+/// Unconditionally mounts canonical external <c>.pck</c> packs in all modes (ADR-0017).</summary>
 public partial class GameStartup : Main
 {
     private readonly Exception? argumentError;
-    private readonly string? suppliedProfile;
     private readonly string? cliAssetsPackDir;
 
     public GameStartup()
     {
         // Pure selection while still outside the tree; resource loading belongs to Main._Ready.
         string[] rawArguments = OS.GetCmdlineUserArgs();
-        suppliedProfile = StartupDiagnostics.SuppliedM4Profile(rawArguments);
         try
         {
             ExternalAssetPackCliResult packCli = ExternalAssetPackPolicy.ExtractCliOption(rawArguments);
+            if (packCli.RemainingArguments.Length > 0)
+            {
+                throw new InvalidDataException(
+                    $"Unsupported launch arguments: {string.Join(" ", packCli.RemainingArguments)}. " +
+                    $"Only {ExternalAssetPackPolicy.CliDirFlag} <dir> is accepted.");
+            }
             cliAssetsPackDir = packCli.AssetsPackDir;
-            suppliedProfile = StartupDiagnostics.SuppliedM4Profile(packCli.RemainingArguments);
-            Configure(GameSceneConfiguration.FromArguments(packCli.RemainingArguments));
+            Configure(GameSceneConfiguration.Default);
         }
         catch (Exception error) { argumentError = error; }
     }
@@ -34,25 +40,30 @@ public partial class GameStartup : Main
         GetWindow().MinSize = new Vector2I(320, 200);
         if (argumentError is not null)
         {
-            Fail(StartupDiagnostics.Format(suppliedProfile, null, null, argumentError.Message));
+            Fail(StartupDiagnostics.Format(null, null, null, argumentError.Message));
             return;
         }
+
         string? envAssetsPackDir = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
-        if (ExternalAssetPackPolicy.ShouldMountExternalPacks(OS.HasFeature("template"), cliAssetsPackDir, envAssetsPackDir))
+        bool isTemplate = OS.HasFeature("template");
+        string? executableDir = isTemplate ? OS.GetExecutablePath().GetBaseDir() : null;
+        string? worktreePackDir = isTemplate ? null : ExternalAssetPackMounter.ResolveDefaultWorktreeLocalPackDir();
+
+        try
         {
-            try
-            {
-                ExternalAssetPackMounter.Mount(
-                    cliAssetsPackDir,
-                    envAssetsPackDir,
-                    OS.GetExecutablePath().GetBaseDir());
-            }
-            catch (Exception error)
-            {
-                Fail(error.Message);
-                return;
-            }
+            ExternalAssetPackMounter.Mount(
+                cliAssetsPackDir,
+                envAssetsPackDir,
+                isTemplate,
+                executableDir,
+                worktreePackDir);
         }
+        catch (Exception error)
+        {
+            Fail(error.Message);
+            return;
+        }
+
         base._Ready();
     }
 

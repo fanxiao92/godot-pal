@@ -36,7 +36,7 @@ public partial class PrepareWorld : Node
                     default: throw new InvalidDataException("invalid world prepare arguments");
                 }
             }
-            Require(inputArg is not null && outputArg is not null && phase is "textures" or "resources", "invalid world prepare arguments");
+            Require(inputArg is not null && outputArg is not null && phase is "resources", "invalid world prepare arguments");
 
             string root = Path.GetFullPath(inputArg!);
             string outputFull = Path.GetFullPath(outputArg!);
@@ -62,22 +62,8 @@ public partial class PrepareWorld : Node
             using var bundle = new WorldImportBundle(root);
             bundle.Validate();
 
-            switch (phase)
-            {
-                case "textures":
-                    foreach (string png in bundle.Images.Keys)
-                    {
-                        string target = ProjectSettings.GlobalizePath(output + "/" + TexturePath(png));
-                        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        File.Copy(bundle.FilePath(png), target, overwrite: false);
-                    }
-                    GD.Print("PAL_PREPARE_WORLD_TEXTURES");
-                    break;
-                case "resources":
-                    SaveNativeWorld(bundle, eventsData);
-                    GD.Print("PAL_PREPARE_WORLD_NATIVE");
-                    break;
-            }
+            SaveNativeWorld(bundle, eventsData);
+            GD.Print("PAL_PREPARE_WORLD_NATIVE");
             GetTree().Quit(0);
         }
         catch (Exception e)

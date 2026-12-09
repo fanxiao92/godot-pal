@@ -18,7 +18,7 @@ using static GdUnit4.Assertions;
 namespace Pal.Game.Tests.E2E;
 
 /// <summary>M10-B5 (#346) real-GPU full-campaign C1-C8 chapter regression suite on prepared
-/// <c>--scope full</c> native assets (<c>res://Assets/T3Real/...</c>).
+/// canonical external <c>.pck</c> native assets (<c>res://Assets/Pal/...</c>).
 /// Excluded from normal headless CI (<c>TestCategory!=RealAssets&amp;TestCategory!=E2E</c>) and
 /// executed serially by the coordinator on real GPU.</summary>
 [TestSuite, RequireGodotRuntime]
@@ -85,7 +85,8 @@ public class M10B5ChapterRegressionTests
         try
         {
             CleanupSaveNamespace(saveNs);
-            var config = GameSceneConfiguration.CreateDefault98TitleLaunch(
+            var config = GameSceneConfiguration.Create(
+                titleMenu: true,
                 saveDirectory: saveNs,
                 settingsPath: settingsPath);
 

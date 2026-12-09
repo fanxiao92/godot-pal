@@ -32,23 +32,24 @@ namespace Pal.Game.Tests;
 public class TitleDefaultLaunchAndResetTests
 {
     [TestCase]
-    public void NoArgFromArgumentsResolvesToDefault98TitleMenuAndPreservesExplicitFlags()
+    public void DefaultConfigurationResolvesToCanonicalPalTitleMenuAndDerivesAllTwelveDomains()
     {
-        var defaults = GameSceneConfiguration.FromArguments();
-        AssertThat(defaults.IsDefaultLaunch).IsTrue();
+        var defaults = GameSceneConfiguration.Default;
+        AssertThat(defaults.AssetRootUri).IsEqual("res://Assets/Pal");
         AssertThat(defaults.TitleMenu).IsTrue();
         AssertThat(defaults.Language).IsEqual("zh-Hans");
-        AssertThat(defaults.WorldManifest).IsEqual(GameSceneConfiguration.DefaultWorldManifestUri);
-        AssertThat(defaults.WorldDialogueDirectory).IsEqual(GameSceneConfiguration.DefaultDialogueDirectoryUri);
-        AssertThat(defaults.AudioManifest).IsEqual(GameSceneConfiguration.DefaultAudioManifestUri);
-        AssertThat(defaults.CutsceneManifest).IsEqual(GameSceneConfiguration.DefaultCutsceneManifestUri);
-        AssertThat(defaults.VideoDirectory).IsEqual(GameSceneConfiguration.DefaultVideoDirectoryUri);
-        AssertThat(defaults.CampaignData).IsEqual(GameSceneConfiguration.DefaultCampaignDataUri);
-        AssertThat(defaults.BattleEnemySprites).IsEqual(GameSceneConfiguration.DefaultBattleEnemySpritesUri);
-        AssertThat(defaults.BattleFighterSprites).IsEqual(GameSceneConfiguration.DefaultBattleFighterSpritesUri);
-        AssertThat(defaults.BattleFireSprites).IsEqual(GameSceneConfiguration.DefaultBattleFireSpritesUri);
-        AssertThat(defaults.BattleEffectSprites).IsEqual(GameSceneConfiguration.DefaultBattleEffectSpritesUri);
-        AssertThat(defaults.ItemBitmaps).IsEqual(GameSceneConfiguration.DefaultItemBitmapsUri);
+        AssertThat(defaults.WorldManifest).IsEqual("res://Assets/Pal/World/WorldManifest.tres");
+        AssertThat(defaults.WorldDialogueDirectory).IsEqual("res://Assets/Pal/Dialogue/Dialogue");
+        AssertThat(defaults.AudioManifest).IsEqual("res://Assets/Pal/Audio/PalAudioManifest.tres");
+        AssertThat(defaults.CutsceneManifest).IsEqual("res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres");
+        AssertThat(defaults.VideoDirectory).IsEqual("res://Assets/Pal/CutsceneVideos");
+        AssertThat(defaults.CampaignData).IsEqual("res://Assets/Pal/CampaignData/PalCampaignData.tres");
+        AssertThat(defaults.BattleEnemySprites).IsEqual("res://Assets/Pal/EnemySprites");
+        AssertThat(defaults.BattleFighterSprites).IsEqual("res://Assets/Pal/FighterSprites");
+        AssertThat(defaults.BattleFireSprites).IsEqual("res://Assets/Pal/FireEffects");
+        AssertThat(defaults.BattleEffectSprites).IsEqual("res://Assets/Pal/EffectSprite");
+        AssertThat(defaults.BattleUiSprites).IsEqual("res://Assets/Pal/UiSprite");
+        AssertThat(defaults.ItemBitmaps).IsEqual("res://Assets/Pal/ItemBitmaps");
 
         // Strict 98 fidelity (#325 Q3): only "新的故事" (NewGame) and "旧的回忆" (LoadGame) — no Exit option.
         var titleOptions = Enum.GetValues<TitleMenuOption>();
@@ -56,37 +57,25 @@ public class TitleDefaultLaunchAndResetTests
         AssertThat(titleOptions[0]).IsEqual(TitleMenuOption.NewGame);
         AssertThat(titleOptions[1]).IsEqual(TitleMenuOption.LoadGame);
 
-        // Explicit CLI flags remain 100% preserved.
-        var explicitWorld = GameSceneConfiguration.FromArguments("--world-manifest", "res://Assets/Custom/WorldManifest.tres");
-        AssertThat(explicitWorld.IsDefaultLaunch).IsFalse();
-        AssertThat(explicitWorld.TitleMenu).IsFalse();
-        AssertThat(explicitWorld.WorldManifest).IsEqual("res://Assets/Custom/WorldManifest.tres");
-        AssertThat(explicitWorld.CampaignData).IsNull();
+        // Explicit custom root derives all domains deterministically.
+        var custom = GameSceneConfiguration.Create(assetRootUri: "res://Assets/Custom", titleMenu: false);
+        AssertThat(custom.TitleMenu).IsFalse();
+        AssertThat(custom.WorldManifest).IsEqual("res://Assets/Custom/World/WorldManifest.tres");
+        AssertThat(custom.CampaignData).IsEqual("res://Assets/Custom/CampaignData/PalCampaignData.tres");
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task DefaultLaunchFailsCleanlyWithPrepareHintWhenRequiredAssetsAreMissing()
+    public async Task DefaultLaunchFailsCleanlyWithPackHintWhenRequiredAssetsAreMissing()
     {
         string missingRoot = "res://Assets/RuntimeTests/missing-default-launch-" + Guid.NewGuid().ToString("N");
-        var missingConfig = GameSceneConfiguration.CreateDefault98TitleLaunch(
-            worldManifest: $"{missingRoot}/World/WorldManifest.tres",
-            dialogueDirectory: $"{missingRoot}/Dialogue/Dialogue",
-            audioManifest: $"{missingRoot}/Audio/PalAudioManifest.tres",
-            cutsceneManifest: $"{missingRoot}/Cutscenes/PalCutsceneManifest.tres",
-            videoDirectory: $"{missingRoot}/CutsceneVideos",
-            campaignData: $"{missingRoot}/CampaignData/PalCampaignData.tres",
-            battleEnemySprites: $"{missingRoot}/EnemySprites",
-            battleFighterSprites: $"{missingRoot}/FighterSprites",
-            battleFireSprites: $"{missingRoot}/FireEffects",
-            battleEffectSprites: $"{missingRoot}/EffectSprite",
-            itemBitmaps: $"{missingRoot}/ItemBitmaps");
+        var missingConfig = GameSceneConfiguration.Create(assetRootUri: missingRoot, titleMenu: true);
 
         using var host = new ResetTestHost(missingConfig);
         await host.AwaitFrame();
         AssertThat(host.Failures.Count).IsEqual(1);
         AssertThat(host.Main.Failure).IsNotNull();
         AssertThat(host.Main.Failure!.Contains("WorldManifest.tres", StringComparison.Ordinal)).IsTrue();
-        AssertThat(host.Main.Failure.Contains("./pal.ps1 assets prepare --scope full", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Dynamic).IsNull();
         AssertThat(host.Main.WorldTitleMenu).IsNull();
     }
@@ -97,14 +86,6 @@ public class TitleDefaultLaunchAndResetTests
         string saveNs = "user://saves-reset-test-" + Guid.NewGuid().ToString("N");
         try
         {
-            using var cutscenes = new SyntheticCutsceneFixture();
-            // Object 1 trigger (L0001):
-            //   0x0075 setParty [1, 2, 0] -> mutates party roles to [0, 1]
-            //   0x001E changeCash +500    -> mutates cash
-            //   0x0043 setMusic 7         -> mutates BGM
-            //   0x0099 changeSceneMap 1   -> increments WorldMapReloads
-            //   0x0059 changeScene 2      -> increments WorldSceneSwitches
-            //   0x0000 end
             using var world = new SyntheticTwoSceneWorldFixture(
                 obj1Trigger: 1,
                 scene2OnEnter: 6,
@@ -117,12 +98,12 @@ public class TitleDefaultLaunchAndResetTests
                     (0x0000, """{"op":"end","mode":"keep"}"""),
                     (0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":1}"""),
                     (0x0000, """{"op":"end","mode":"keep"}""")));
+            using var cutscenes = new SyntheticCutsceneFixture(world.AssetRootUri + "/Cutscenes");
 
-            var config = GameSceneConfiguration.FromArguments(
-                "--world-manifest", world.ManifestUri,
-                "--cutscene-manifest", cutscenes.ManifestUri,
-                "--save-directory", saveNs,
-                "--title-menu");
+            var config = GameSceneConfiguration.Create(
+                assetRootUri: world.AssetRootUri,
+                titleMenu: true,
+                saveDirectory: saveNs);
 
             using var host = new ResetTestHost(config);
             host.AssertHealthy();
@@ -282,11 +263,11 @@ public class TitleDefaultLaunchAndResetTests
         public string ManifestUri => PrepareResult.ManifestUri;
         public PrepareCutscenesResult PrepareResult { get; }
 
-        public SyntheticCutsceneFixture()
+        public SyntheticCutsceneFixture(string? outputUri = null)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-reset-cutscene-in-" + id);
-            OutputUri = "res://Assets/RuntimeTests/reset-cutscene-out-" + id;
+            OutputUri = outputUri ?? ("res://Assets/RuntimeTests/reset-cutscene-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
@@ -364,13 +345,15 @@ public class TitleDefaultLaunchAndResetTests
     private sealed class SyntheticTwoSceneWorldFixture : IDisposable
     {
         private const string FakeSha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
-        public string RootUri { get; }
+        public string AssetRootUri { get; }
+        public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
 
         public SyntheticTwoSceneWorldFixture(int obj1Trigger, string commandsJson, int scene2OnEnter = 0)
         {
-            RootUri = "res://Assets/RuntimeTests/reset-world-" + Guid.NewGuid().ToString("N");
+            AssetRootUri = "res://Assets/RuntimeTests/reset-world-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+            WriteMinimalTitleDomains(AssetRootUri, FakeSha);
 
             var pal0Day = new PalPalette
             {
@@ -530,8 +513,62 @@ public class TitleDefaultLaunchAndResetTests
 
         public void Dispose()
         {
-            string disk = ProjectSettings.GlobalizePath(RootUri);
+            string disk = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(disk)) Directory.Delete(disk, true);
+        }
+
+        private static void WriteMinimalTitleDomains(string assetRootUri, string sha)
+        {
+            static void SaveAt(string uri, Resource res)
+            {
+                string full = ProjectSettings.GlobalizePath(uri);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                if (ResourceSaver.Save(res, uri) != Error.Ok)
+                    throw new IOException("Could not save synthetic resource: " + uri);
+            }
+
+            const string menuGlyphs =
+                "0123456789:/ *X-()%" +
+                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消" +
+                "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
+                "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+            var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = sha };
+            var seenGlyphs = new HashSet<int>();
+            foreach (System.Text.Rune rune in menuGlyphs.EnumerateRunes())
+            {
+                if (!seenGlyphs.Add(rune.Value)) continue;
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+            }
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.tres", font);
+            var lang = new PalDialogueLanguage { FormatVersion = 1, Language = "zh-Hans", SourceIdentity = sha };
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.tres", lang);
+            for (int i = 0; i < 3; i++)
+            {
+                SaveAt(assetRootUri + $"/Dialogue/Dialogue/Prompt-{i:D2}.tres", new PalDialogueIndexedImage
+                {
+                    Width = 8, Height = 8,
+                    PaletteIndices = new byte[64],
+                    Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
+                });
+            }
+
+            string bgmUri = assetRootUri + "/Audio/Bgm/bgm_0001.res";
+            SaveAt(bgmUri, new PalRixTrack { TrackId = 1, SampleRate = 44100, RixBytes = [0x55, 0xAA, 0x00, 0x01], SourceArchive = "mus.mkf", SourceSha256 = sha });
+            var audio = new PalAudioManifest { FormatVersion = 2, BundleSha256 = sha };
+            audio.BgmTracks.Add(new PalAudioTrackRecord { TrackId = 1, StreamUri = bgmUri, SampleRate = 44100, LoopEnabled = true, SourceArchive = "mus.mkf", SourceSha256 = sha, WavSha256 = sha, Format = "rix" });
+            audio.BgmStreamUris[1] = bgmUri;
+            SaveAt(assetRootUri + "/Audio/PalAudioManifest.tres", audio);
+
+            var campaign = new PalCampaignData
+            {
+                FormatVersion = 1, Profile = "faithful", ObjectVariant = "win95", SourceSha256 = sha,
+                LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
+                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+            };
+            campaign.Roles.Add(new PalCampaignRole { RoleId = 0, Level = 1, Hp = 100, MaxHp = 100, Mp = 50, MaxMp = 50, AttackStrength = 10, MagicStrength = 10, Defense = 10, Dexterity = 10, FleeRate = 10, WalkFrames = 3 });
+            SaveAt(assetRootUri + "/CampaignData/PalCampaignData.tres", campaign);
         }
     }
 

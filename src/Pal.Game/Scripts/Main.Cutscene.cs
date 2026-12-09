@@ -67,25 +67,25 @@ public partial class Main
 
     private static void ValidateDefaultLaunchRequiredAssets(GameSceneConfiguration selected)
     {
-        if (!selected.IsDefaultLaunch)
+        if (!selected.TitleMenu)
             return;
 
-        string dialogueDir = selected.WorldDialogueDirectory!.TrimEnd('/');
+        string dialogueDir = selected.WorldDialogueDirectory.TrimEnd('/');
         string[] required =
         [
-            selected.WorldManifest!,
+            selected.WorldManifest,
             $"{dialogueDir}/Font.tres",
             $"{dialogueDir}/Language.{selected.Language}.tres",
-            selected.AudioManifest!,
-            selected.CutsceneManifest!,
-            selected.CampaignData!,
+            selected.AudioManifest,
+            selected.CutsceneManifest,
+            selected.CampaignData,
         ];
         string[] missing = required.Where(uri => !ResourceLoader.Exists(uri)).ToArray();
         if (missing.Length > 0)
         {
             throw new InvalidDataException(
-                $"Default 98 title launch requires prepared native assets, but missing: {string.Join(", ", missing)}. " +
-                "Run `./pal.ps1 assets prepare --scope full` (with PAL_RAW_DATA_DIR set) to prepare them.");
+                $"Default 98 title launch requires canonical native assets, but missing: {string.Join(", ", missing)}. " +
+                "Run `./pal.ps1 assets pack` (with PAL_RAW_DATA_DIR set) to generate them.");
         }
     }
 
@@ -95,7 +95,7 @@ public partial class Main
         DynamicEventWorld world,
         PlayerSaveStorage saveStorage)
     {
-        worldCutsceneManifest = selected.CutsceneManifest is not null
+        worldCutsceneManifest = ResourceLoader.Exists(selected.CutsceneManifest)
             ? NativeCutsceneManifest.Load(selected.CutsceneManifest)
             : null;
         worldCutscenePlayer = new PalCutscenePlayer(compositor, worldCutsceneManifest, selected.VideoDirectory);

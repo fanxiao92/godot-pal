@@ -164,7 +164,9 @@ public class SyntheticCampaignFixtureTests
             ExternalAssetPackLocation location = ExternalAssetPackPolicy.ResolveLocation(
                 cliAssetsPackDir: outDir,
                 envAssetsPackDir: null,
-                executableDir: null);
+                isTemplateBuild: false,
+                executableDir: null,
+                worktreeLocalPackDir: null);
             string[] topLevelFiles = Directory.EnumerateFiles(outDir, "*", SearchOption.TopDirectoryOnly)
                 .Select(Path.GetFileName)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
@@ -197,8 +199,7 @@ public class SyntheticCampaignFixtureTests
         // Dialogue 1, Portrait 1, BGM 1, SFX 1, RNG 0, FBP 0/1/2, MGO 1, Store 1, Battle Team 1).
         var chunks = BuildMatchingSyntheticAuditChunks();
         CampaignClosureAvailability availability = CampaignClosureAuditor.CreatePreparedAvailability(
-            fixture.DiskRoot,
-            AuditScope.Full);
+            fixture.DiskRoot);
 
         CampaignClosureReport report = CampaignClosureAuditor.AuditFromChunks(
             chunks.EventObjects,
@@ -223,8 +224,7 @@ public class SyntheticCampaignFixtureTests
                 "mus.mkf" => id is 1 or 2 or 3 or 4 or 5,
                 "sounds.mkf" => id is 0 or 1 or 28 or 29 or 45 or 47 or 78 or 212,
                 _ => true,
-            },
-            scope: AuditScope.Full);
+            });
 
         AssertThat(report.Passed).OverrideFailureMessage(CampaignClosureAuditor.FormatSummary(report)).IsTrue();
         AssertThat(report.TotalMissing).IsEqual(0);

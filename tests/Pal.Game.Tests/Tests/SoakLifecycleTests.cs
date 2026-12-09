@@ -59,17 +59,16 @@ public class SoakLifecycleTests
             commandsJson: commandsJson);
 
         // Attach compact synthetic native audio (8 BGM > cap 6, 4 SFX) and cutscene (3 RNG > cap 2, 2 FBP) manifests.
-        string audioManifestUri = BuildSyntheticAudioManifest(fixture.RootUri, bgmCount: 8, sfxCount: 4);
-        string cutsceneManifestUri = BuildSyntheticCutsceneManifest(fixture.RootUri, rngCount: 3, fbpCount: 2);
+        BuildSyntheticAudioManifest(fixture.AssetRootUri, bgmCount: 8, sfxCount: 4);
+        BuildSyntheticCutsceneManifest(fixture.AssetRootUri, rngCount: 3, fbpCount: 2);
 
         string saveRoot = "user://m10-b6-t1-soak-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--audio-manifest", audioManifestUri,
-            "--cutscene-manifest", cutsceneManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         long orphansBefore = GetOrphanNodeCount();
         var samples = new List<SoakRoundSample>(T1Rounds);
@@ -240,7 +239,7 @@ public class SoakLifecycleTests
 
         var manifest = new PalAudioManifest
         {
-            FormatVersion = 1,
+            FormatVersion = 2,
             BundleSha256 = FakeSha,
         };
 
@@ -409,16 +408,11 @@ public class RealAssetSoakLifecycleTests
         RequireRealFullAssetsPrepared();
 
         string saveRoot = "user://m10-b6-t3-soak-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", GameSceneConfiguration.DefaultWorldManifestUri,
-            "--dialogue-directory", GameSceneConfiguration.DefaultDialogueDirectoryUri,
-            "--audio-manifest", GameSceneConfiguration.DefaultAudioManifestUri,
-            "--cutscene-manifest", GameSceneConfiguration.DefaultCutsceneManifestUri,
-            "--campaign-data", GameSceneConfiguration.DefaultCampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1",
-            "--title-menu");
+        var selection = GameSceneConfiguration.Create(
+            titleMenu: true,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         long orphansBefore = SoakLifecycleTests.GetOrphanNodeCount();
         var samples = new List<SoakRoundSample>(T3Rounds);
@@ -616,23 +610,24 @@ public class RealAssetSoakLifecycleTests
 
     private static void RequireRealFullAssetsPrepared()
     {
-        string dialogueDir = GameSceneConfiguration.DefaultDialogueDirectoryUri.TrimEnd('/');
+        var defaults = GameSceneConfiguration.Default;
+        string dialogueDir = defaults.WorldDialogueDirectory.TrimEnd('/');
         string[] required =
         [
-            GameSceneConfiguration.DefaultWorldManifestUri,
+            defaults.WorldManifest,
             $"{dialogueDir}/Font.tres",
             $"{dialogueDir}/Language.zh-Hans.tres",
-            GameSceneConfiguration.DefaultAudioManifestUri,
-            GameSceneConfiguration.DefaultCutsceneManifestUri,
-            GameSceneConfiguration.DefaultCampaignDataUri,
+            defaults.AudioManifest,
+            defaults.CutsceneManifest,
+            defaults.CampaignData,
         ];
         string[] missing = required.Where(uri => !ResourceLoader.Exists(uri)).ToArray();
         if (missing.Length > 0)
         {
             throw new InvalidDataException(
-                "T3 real-asset soak requires prepared --scope full native assets, but missing: " +
+                "T3 real-asset soak requires canonical external .pck native assets, but missing: " +
                 string.Join(", ", missing) +
-                ". Run `./pal.ps1 assets prepare --scope full` first.");
+                ". Run `./pal.ps1 assets pack` first.");
         }
     }
 

@@ -9,24 +9,9 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-title"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-title
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-title"
     steps:
       - action: wait
         condition: "updates >= 1"
@@ -112,24 +97,9 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-title"
     cleanupSaveBefore: false
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-title
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-title"
     steps:
       - action: wait
         condition: "updates >= 1 && title.phase == IntroLogo"
@@ -194,23 +164,8 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-ending"
     cleanupSaveBefore: true
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-ending
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-ending"
     steps:
       - action: wait
         condition: "updates >= 1 && world.sceneId == 1"

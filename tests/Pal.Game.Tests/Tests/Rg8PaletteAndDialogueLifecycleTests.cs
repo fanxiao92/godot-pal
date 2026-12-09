@@ -190,7 +190,7 @@ public class Rg8PaletteAndDialogueLifecycleTests
             obj1Trigger: 0, obj4Trigger: 0,
             commandsJson: """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""");
 
-        string dialogueDirUri = fixture.RootUri + "/Dialogue";
+        string dialogueDirUri = fixture.AssetRootUri + "/Dialogue/Dialogue";
         var (language, font, portrait, prompts) = BuildSyntheticDialogueResources(dialogueDirUri);
         string saveRoot = "user://m10-b4-dialogue-unbind-" + Guid.NewGuid().ToString("N");
 
@@ -199,12 +199,12 @@ public class Rg8PaletteAndDialogueLifecycleTests
         {
             for (int cycle = 0; cycle < 3; cycle++)
             {
-                var selection = GameSceneConfiguration.FromArguments(
-                    "--world-manifest", fixture.ManifestUri,
-                    "--dialogue-directory", dialogueDirUri,
-                    "--story-language", "zh-Hans",
-                    "--save-directory", saveRoot,
-                    "--battle-seed", "1");
+                var selection = GameSceneConfiguration.Create(
+                    assetRootUri: fixture.AssetRootUri,
+                    titleMenu: false,
+                    language: "zh-Hans",
+                    saveDirectory: saveRoot,
+                    battleSeed: 1);
 
                 Main mainRef;
                 PalDialogueDisplay displayRef;

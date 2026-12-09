@@ -4,14 +4,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Pal.Core;
 
 namespace Pal.Extract;
-
-public enum AuditScope
-{
-    Full,
-    Default
-}
 
 public sealed record ArchiveRegistrationStatus(
     string FileName,
@@ -127,35 +122,41 @@ public static partial class CampaignClosureAuditor
 
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public static bool TryParseScope(string? text, out AuditScope scope)
-    {
-        if (string.Equals(text, "full", StringComparison.OrdinalIgnoreCase))
-        {
-            scope = AuditScope.Full;
-            return true;
-        }
-        if (string.Equals(text, "default", StringComparison.OrdinalIgnoreCase))
-        {
-            scope = AuditScope.Default;
-            return true;
-        }
-        scope = AuditScope.Full;
-        return false;
-    }
-
-    public static string ScopeToString(AuditScope scope) =>
-        scope == AuditScope.Default ? "default" : "full";
-
     public static CampaignClosureReport Audit(
         string rawDirectory,
         string preparedDirectory,
-        string? templatesDirectory = null,
-        AuditScope scope = AuditScope.Full)
+        string? templatesDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
+            throw new InvalidDataException("Prepared output directory does not exist.");
+
+        return AuditCore(
+            rawDirectory,
+            templatesDirectory,
+            _ => CreatePreparedAvailability(preparedDirectory));
+    }
+
+    public static CampaignClosureReport AuditPacks(
+        string rawDirectory,
+        string packsDirectory,
+        string? templatesDirectory = null)
+    {
+        if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
+            throw new InvalidDataException("External asset packs directory does not exist.");
+
+        return AuditCore(
+            rawDirectory,
+            templatesDirectory,
+            structuralViolations => CreatePacksAvailability(packsDirectory, structuralViolations));
+    }
+
+    private static CampaignClosureReport AuditCore(
+        string rawDirectory,
+        string? templatesDirectory,
+        Func<List<string>, CampaignClosureAvailability> createAvailability)
     {
         if (string.IsNullOrWhiteSpace(rawDirectory) || !Directory.Exists(rawDirectory))
             throw new InvalidDataException("Raw data directory does not exist.");
-        if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
-            throw new InvalidDataException("Prepared output directory does not exist.");
         if (templatesDirectory is not null && (string.IsNullOrWhiteSpace(templatesDirectory) || !Directory.Exists(templatesDirectory)))
             throw new InvalidDataException("Templates directory does not exist.");
 
@@ -287,7 +288,7 @@ public static partial class CampaignClosureAuditor
             {
                 return new CampaignClosureReport(
                     FormatVersion,
-                    ScopeToString(scope),
+                    "full",
                     SceneCount: 0,
                     ScriptInstructionCount: 0,
                     Passed: false,
@@ -320,7 +321,7 @@ public static partial class CampaignClosureAuditor
             bool hasDataDialogPrompt = dataArchive.Chunks.Count > Win95AssetBaseline.DataDialogPromptSpriteChunk
                 && dataArchive.Chunks[Win95AssetBaseline.DataDialogPromptSpriteChunk].ByteLength > 0;
 
-            CampaignClosureAvailability availability = CreatePreparedAvailability(preparedDirectory, scope);
+            CampaignClosureAvailability availability = createAvailability(structuralViolations);
 
             return AuditFromChunksCore(
                 eventObjectsRaw,
@@ -346,8 +347,7 @@ public static partial class CampaignClosureAuditor
                     openedArchives.TryGetValue(archiveName, out MkfArchive? archive)
                         ? archive.Chunks.Select(c => c.ByteLength).ToArray()
                         : null,
-                templatesDirectory: scope == AuditScope.Full ? templatesDirectory : null,
-                scope: scope,
+                templatesDirectory: templatesDirectory,
                 archiveRegistry: archiveRegistry,
                 fixedArchives: fixedArchives,
                 structuralViolations: structuralViolations);
@@ -424,15 +424,13 @@ public static partial class CampaignClosureAuditor
             chunks);
     }
 
-    public static CampaignClosureAvailability CreatePreparedAvailability(
-        string preparedDirectory,
-        AuditScope scope = AuditScope.Full)
+    public static CampaignClosureAvailability CreatePreparedAvailability(string preparedDirectory)
     {
         if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
             throw new InvalidDataException("Prepared output directory does not exist.");
 
-        HashSet<int> availableMessages = scope == AuditScope.Full ? LoadAvailableDialogueMessages(preparedDirectory) : [];
-        HashSet<int> availableStores = scope == AuditScope.Full ? LoadAvailableStores(preparedDirectory) : [];
+        HashSet<int> availableMessages = LoadAvailableDialogueMessages(preparedDirectory);
+        HashSet<int> availableStores = LoadAvailableStores(preparedDirectory);
 
         return new CampaignClosureAvailability(
             HasMap: id => HasMap(preparedDirectory, id),
@@ -455,6 +453,130 @@ public static partial class CampaignClosureAuditor
             HasDialogPromptSprite: _ => HasDialogPromptSprite(preparedDirectory));
     }
 
+    public static CampaignClosureAvailability CreatePacksAvailability(
+        string packsDirectory,
+        List<string>? structuralViolations = null)
+    {
+        if (string.IsNullOrWhiteSpace(packsDirectory) || !Directory.Exists(packsDirectory))
+            throw new InvalidDataException("External asset packs directory does not exist.");
+
+        var violations = structuralViolations ?? [];
+        string assetsPckPath = Path.Combine(packsDirectory, ExternalAssetPackPolicy.AssetsPackFileName);
+        string audioPckPath = Path.Combine(packsDirectory, ExternalAssetPackPolicy.AudioPackFileName);
+
+        if (!File.Exists(assetsPckPath))
+            throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AssetsPackFileName}'.");
+        if (!File.Exists(audioPckPath))
+            throw new InvalidDataException($"Missing required external asset pack '{ExternalAssetPackPolicy.AudioPackFileName}'.");
+
+        var assetsEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var audioEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<int> availableMessages = [];
+        HashSet<int> availableStores = [];
+
+        using (FileStream assetsFs = File.OpenRead(assetsPckPath))
+        {
+            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(assetsFs);
+            ValidatePackEntriesAndManifest(
+                assetsFs,
+                manifest,
+                ExternalAssetPackPolicy.AssetsPackFileName,
+                ExternalAssetPackPolicy.AssetsPackKind,
+                assetsEntries,
+                violations);
+
+            string langUri = $"{ExternalAssetPackPolicy.CanonicalAssetRootUri}/Dialogue/Dialogue/Language.zh-Hans.tres";
+            GdpcEntry? langEntry = manifest.Entries.FirstOrDefault(e => string.Equals(e.Path, langUri, StringComparison.OrdinalIgnoreCase));
+            if (langEntry is not null)
+            {
+                string langText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(assetsFs, manifest, langEntry));
+                availableMessages = ParseDialogueMessagesFromTres(langText);
+            }
+
+            string campaignUri = $"{ExternalAssetPackPolicy.CanonicalAssetRootUri}/CampaignData/PalCampaignData.tres";
+            GdpcEntry? campaignEntry = manifest.Entries.FirstOrDefault(e => string.Equals(e.Path, campaignUri, StringComparison.OrdinalIgnoreCase));
+            if (campaignEntry is not null)
+            {
+                string campaignText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(assetsFs, manifest, campaignEntry));
+                availableStores = ParseStoresFromTres(campaignText);
+            }
+        }
+
+        using (FileStream audioFs = File.OpenRead(audioPckPath))
+        {
+            GdpcManifest manifest = ShellPackageAuditor.ReadGdpc(audioFs);
+            ValidatePackEntriesAndManifest(
+                audioFs,
+                manifest,
+                ExternalAssetPackPolicy.AudioPackFileName,
+                ExternalAssetPackPolicy.AudioPackKind,
+                audioEntries,
+                violations);
+        }
+
+        const string root = ExternalAssetPackPolicy.CanonicalAssetRootUri;
+        bool HasAnyAsset(params string[] relPaths) => relPaths.Any(rel => assetsEntries.Contains($"{root}/{rel}"));
+        bool HasAnyAudio(params string[] relPaths) => relPaths.Any(rel => audioEntries.Contains($"{root}/{rel}"));
+
+        return new CampaignClosureAvailability(
+            HasMap: id => HasAnyAsset($"World/Maps/Map-{id}.res", $"World/Maps/Map-{id}.tres"),
+            HasSprite: id => HasAnyAsset($"World/Sprites/Sprite-{id}.res", $"World/Sprites/Sprite-{id}.tres"),
+            HasPalette: id => HasAnyAsset($"World/Palettes/Palette-{id}.res", $"World/Palettes/Palette-{id}.tres"),
+            HasPortrait: id => HasAnyAsset($"Dialogue/Dialogue/Portrait-{id:D3}.res", $"Dialogue/Dialogue/Portrait-{id:D3}.tres"),
+            HasDialogueMessage: id => availableMessages.Contains(id),
+            HasAudioBgm: id => HasAnyAudio($"Audio/Bgm/bgm_{id:D4}.res", $"Audio/Bgm/bgm_{id:D4}.tres"),
+            HasAudioSfx: id => HasAnyAudio($"Audio/Sfx/sfx_{id:D4}.res", $"Audio/Sfx/sfx_{id:D4}.tres"),
+            HasCutsceneRng: id => HasAnyAsset($"Cutscenes/Rng/rng_{id:D4}.res", $"Cutscenes/Rng/rng_{id:D4}.tres"),
+            HasCutsceneFbp: id => HasAnyAsset($"Cutscenes/Fbp/fbp_{id:D4}.res", $"Cutscenes/Fbp/fbp_{id:D4}.tres"),
+            HasCutsceneMgo: id => HasAnyAsset($"Cutscenes/Sprites/mgo_{id:D4}.res", $"Cutscenes/Sprites/mgo_{id:D4}.tres"),
+            HasBattleEnemySprite: id => HasAnyAsset($"EnemySprites/Sprites/{id}.res", $"EnemySprites/Sprites/{id}.tres"),
+            HasBattleFighterSprite: id => HasAnyAsset($"FighterSprites/Sprites/{id}.res", $"FighterSprites/Sprites/{id}.tres"),
+            HasBattleFireEffect: id => HasAnyAsset($"FireEffects/Sprites/{id}.res", $"FireEffects/Sprites/{id}.tres"),
+            HasBattleEffectSprite: id => HasAnyAsset($"EffectSprite/Sprites/{id}.res", $"EffectSprite/Sprites/{id}.tres"),
+            HasItemIcon: id => HasAnyAsset($"ItemBitmaps/Sprites/{id}.res", $"ItemBitmaps/Sprites/{id}.tres"),
+            HasStore: id => availableStores.Contains(id),
+            HasUiSprite: id => HasAnyAsset($"UiSprite/Sprites/{id}.res", $"UiSprite/Sprites/{id}.tres"),
+            HasDialogPromptSprite: _ => HasAnyAsset("Dialogue/Dialogue/Prompt-00.res", "Dialogue/Dialogue/Prompt-00.tres"));
+    }
+
+    private static void ValidatePackEntriesAndManifest(
+        Stream packStream,
+        GdpcManifest manifest,
+        string packFileName,
+        string expectedPackKind,
+        HashSet<string> entryPaths,
+        List<string> violations)
+    {
+        foreach (GdpcEntry entry in manifest.Entries)
+        {
+            entryPaths.Add(entry.Path);
+            if (entry.Path.EndsWith(".import", StringComparison.OrdinalIgnoreCase)
+                || entry.Path.StartsWith("res://.godot/", StringComparison.OrdinalIgnoreCase))
+            {
+                violations.Add($"{packFileName}: forbidden Godot import artifact '{entry.Path}'.");
+            }
+        }
+
+        string manifestUri = ExternalAssetPackPolicy.GetManifestUri(packFileName);
+        GdpcEntry? manifestEntry = manifest.Entries.FirstOrDefault(
+            e => string.Equals(e.Path, manifestUri, StringComparison.OrdinalIgnoreCase));
+        if (manifestEntry is null)
+        {
+            violations.Add($"{packFileName}: missing native manifest '{manifestUri}'.");
+            return;
+        }
+
+        string manifestText = StrictUtf8.GetString(ShellPackageAuditor.ReadGdpcEntryBytes(packStream, manifest, manifestEntry));
+        Match kindMatch = PackKindRegex().Match(manifestText);
+        string actualKind = kindMatch.Success ? kindMatch.Groups[1].Value : string.Empty;
+        if (!string.Equals(actualKind, expectedPackKind, StringComparison.OrdinalIgnoreCase))
+            violations.Add($"{packFileName}: manifest PackKind '{actualKind}' does not match expected '{expectedPackKind}'.");
+
+        Match sigMatch = PrepareSignatureRegex().Match(manifestText);
+        if (!sigMatch.Success || string.IsNullOrWhiteSpace(sigMatch.Groups[1].Value))
+            violations.Add($"{packFileName}: manifest PrepareSignature is missing or empty.");
+    }
+
     public static CampaignClosureReport AuditFromChunks(
         byte[] eventObjectsRaw,
         byte[] scenesRaw,
@@ -470,8 +592,7 @@ public static partial class CampaignClosureAuditor
         CampaignClosureAvailability availability,
         Func<string, int, bool>? isArchiveChunkPresentAndEmpty = null,
         Func<string, int, bool>? isArchiveChunkNonEmpty = null,
-        string? templatesDirectory = null,
-        AuditScope scope = AuditScope.Full)
+        string? templatesDirectory = null)
     {
         return AuditFromChunksCore(
             eventObjectsRaw,
@@ -492,7 +613,6 @@ public static partial class CampaignClosureAuditor
             isArchiveChunkNonEmpty: isArchiveChunkNonEmpty,
             getArchiveChunkLengths: null,
             templatesDirectory: templatesDirectory,
-            scope: scope,
             archiveRegistry: [],
             fixedArchives: [],
             structuralViolations: []);
@@ -517,7 +637,6 @@ public static partial class CampaignClosureAuditor
         Func<string, int, bool>? isArchiveChunkNonEmpty,
         Func<string, IReadOnlyList<uint>?>? getArchiveChunkLengths,
         string? templatesDirectory,
-        AuditScope scope,
         IReadOnlyList<ArchiveRegistrationStatus> archiveRegistry,
         IReadOnlyList<FixedArchiveAuditReport> fixedArchives,
         IReadOnlyList<string> structuralViolations)
@@ -576,15 +695,12 @@ public static partial class CampaignClosureAuditor
 
         // 2. Palettes (default 0 + script 0x008B + engine-hardcoded intro PAT 1/3 + ending PAT 0/4/5/8)
         var requiredPalettes = new SortedSet<int> { 0 };
-        if (scope == AuditScope.Full)
-        {
-            foreach (int pid in WorldBundleExporter.CollectScriptPaletteIds(scriptRaw))
-                requiredPalettes.Add(pid);
-        }
+        foreach (int pid in WorldBundleExporter.CollectScriptPaletteIds(scriptRaw))
+            requiredPalettes.Add(pid);
         foreach (int pid in Win95AssetBaseline.IntroPaletteIds)
             if (hasEnding || isArchiveChunkNonEmpty("pat.mkf", pid))
                 requiredPalettes.Add(pid);
-        if (hasEnding || scope == AuditScope.Default)
+        if (hasEnding)
         {
             foreach (int pid in Win95AssetBaseline.EndingPaletteIds)
                 if (hasEnding || isArchiveChunkNonEmpty("pat.mkf", pid))
@@ -754,16 +870,6 @@ public static partial class CampaignClosureAuditor
         for (int bf = 0; bf < battleFieldCount; bf++)
             requiredFbp.Add(bf);
 
-        // In default scope, restrict large index pools to engine-hardcoded global baseline + unified FighterSprites
-        if (scope == AuditScope.Default)
-        {
-            requiredBgm.Clear();
-            requiredSfx.Clear();
-            requiredRng.Clear();
-            requiredFbp.Clear();
-            requiredMgo.Clear();
-        }
-
         // Engine-hardcoded global assets from Win95AssetBaseline (single static source of truth)
         foreach (int id in Win95AssetBaseline.HardcodedBgmIds)
             if (isArchiveChunkNonEmpty("mus.mkf", id))
@@ -808,47 +914,31 @@ public static partial class CampaignClosureAuditor
         if (hasDataDialogPrompt)
             requiredDialogPrompt.Add(Win95AssetBaseline.DataDialogPromptSpriteChunk);
 
-        var categories = new List<ClosureCategoryReport>();
-        if (scope == AuditScope.Full)
+        var categories = new List<ClosureCategoryReport>
         {
-            categories.Add(CheckIds("maps", requiredMaps, availability.HasMap));
-            categories.Add(CheckIds("sprites", requiredSprites, availability.HasSprite));
-            categories.Add(CheckIds("palettes", requiredPalettes, availability.HasPalette));
-            categories.Add(CheckIds("portraits", requiredPortraits, availability.HasPortrait));
-            categories.Add(CheckIds("dialogueMessages", requiredMessages, availability.HasDialogueMessage));
-            categories.Add(CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm));
-            categories.Add(CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx));
-            categories.Add(CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng));
-            categories.Add(CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp));
-            categories.Add(CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo));
-            categories.Add(CheckIds("battleEnemySprites", requiredEnemySprites, availability.HasBattleEnemySprite));
-            categories.Add(CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite));
-            categories.Add(CheckIds("battleFireEffects", requiredFireEffects, availability.HasBattleFireEffect));
-            categories.Add(CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite));
-            if (availability.HasUiSprite is not null)
-                categories.Add(CheckIds("uiSprite", requiredUiSprite, availability.HasUiSprite));
-            if (availability.HasDialogPromptSprite is not null)
-                categories.Add(CheckIds("dialogPromptSprite", requiredDialogPrompt, availability.HasDialogPromptSprite));
-            categories.Add(CheckIds("itemIcons", requiredItemIcons, availability.HasItemIcon));
-            categories.Add(CheckIds("stores", requiredStores, availability.HasStore));
-        }
-        else
-        {
-            categories.Add(CheckIds("palettes", requiredPalettes, availability.HasPalette));
-            categories.Add(CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm));
-            categories.Add(CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx));
-            categories.Add(CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng));
-            categories.Add(CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp));
-            categories.Add(CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo));
-            categories.Add(CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite));
-            categories.Add(CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite));
-            if (availability.HasUiSprite is not null)
-                categories.Add(CheckIds("uiSprite", requiredUiSprite, availability.HasUiSprite));
-            if (availability.HasDialogPromptSprite is not null)
-                categories.Add(CheckIds("dialogPromptSprite", requiredDialogPrompt, availability.HasDialogPromptSprite));
-        }
+            CheckIds("maps", requiredMaps, availability.HasMap),
+            CheckIds("sprites", requiredSprites, availability.HasSprite),
+            CheckIds("palettes", requiredPalettes, availability.HasPalette),
+            CheckIds("portraits", requiredPortraits, availability.HasPortrait),
+            CheckIds("dialogueMessages", requiredMessages, availability.HasDialogueMessage),
+            CheckIds("audioBgm", requiredBgm, availability.HasAudioBgm),
+            CheckIds("audioSfx", requiredSfx, availability.HasAudioSfx),
+            CheckIds("cutsceneRng", requiredRng, availability.HasCutsceneRng),
+            CheckIds("cutsceneFbp", requiredFbp, availability.HasCutsceneFbp),
+            CheckIds("cutsceneMgo", requiredMgo, availability.HasCutsceneMgo),
+            CheckIds("battleEnemySprites", requiredEnemySprites, availability.HasBattleEnemySprite),
+            CheckIds("battleFighterSprites", requiredFighterSprites, availability.HasBattleFighterSprite),
+            CheckIds("battleFireEffects", requiredFireEffects, availability.HasBattleFireEffect),
+            CheckIds("battleEffectSprite", requiredEffectSprite, availability.HasBattleEffectSprite),
+        };
+        if (availability.HasUiSprite is not null)
+            categories.Add(CheckIds("uiSprite", requiredUiSprite, availability.HasUiSprite));
+        if (availability.HasDialogPromptSprite is not null)
+            categories.Add(CheckIds("dialogPromptSprite", requiredDialogPrompt, availability.HasDialogPromptSprite));
+        categories.Add(CheckIds("itemIcons", requiredItemIcons, availability.HasItemIcon));
+        categories.Add(CheckIds("stores", requiredStores, availability.HasStore));
 
-        if (scope == AuditScope.Full && !string.IsNullOrWhiteSpace(templatesDirectory))
+        if (!string.IsNullOrWhiteSpace(templatesDirectory))
         {
             AppendTemplateClosureCategories(
                 categories,
@@ -865,13 +955,13 @@ public static partial class CampaignClosureAuditor
         {
             ["map.mkf"] = requiredMaps,
             ["gop.mkf"] = requiredMaps,
-            ["mgo.mkf"] = scope == AuditScope.Full ? allReferencedMgo : requiredMgo,
-            ["abc.mkf"] = scope == AuditScope.Full ? requiredEnemySprites : new HashSet<int>(),
+            ["mgo.mkf"] = allReferencedMgo,
+            ["abc.mkf"] = requiredEnemySprites,
             ["f.mkf"] = requiredFighterSprites,
-            ["fire.mkf"] = scope == AuditScope.Full ? requiredFireEffects : new HashSet<int>(),
-            ["ball.mkf"] = scope == AuditScope.Full ? requiredItemIcons : new HashSet<int>(),
+            ["fire.mkf"] = requiredFireEffects,
+            ["ball.mkf"] = requiredItemIcons,
             ["fbp.mkf"] = requiredFbp,
-            ["rgm.mkf"] = scope == AuditScope.Full ? requiredPortraits : new HashSet<int>(),
+            ["rgm.mkf"] = requiredPortraits,
             ["mus.mkf"] = requiredBgm,
             ["sounds.mkf"] = requiredSfx,
         };
@@ -910,7 +1000,7 @@ public static partial class CampaignClosureAuditor
 
         return new CampaignClosureReport(
             FormatVersion,
-            ScopeToString(scope),
+            "full",
             totalSceneCount,
             scriptInstructionCount,
             passed,
@@ -1237,32 +1327,7 @@ public static partial class CampaignClosureAuditor
         var ids = new HashSet<int>();
         string tresPath = Path.Combine(root, "Dialogue", "Dialogue", "Language.zh-Hans.tres");
         if (File.Exists(tresPath))
-        {
-            string text = File.ReadAllText(tresPath, StrictUtf8);
-            int? pendingStart = null;
-            foreach (string rawLine in text.Split('\n'))
-            {
-                string line = rawLine.Trim();
-                if (line.StartsWith("[sub_resource", StringComparison.Ordinal) || line.StartsWith("[resource]", StringComparison.Ordinal))
-                {
-                    pendingStart = null;
-                    continue;
-                }
-                Match startMatch = StartMessageIdRegex().Match(line);
-                if (startMatch.Success && int.TryParse(startMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int s))
-                {
-                    pendingStart = s;
-                    continue;
-                }
-                Match endMatch = EndMessageIdRegex().Match(line);
-                if (endMatch.Success && pendingStart is int start && int.TryParse(endMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int e))
-                {
-                    for (int m = start; m <= e; m++) ids.Add(m);
-                    pendingStart = null;
-                }
-            }
-            return ids;
-        }
+            return ParseDialogueMessagesFromTres(File.ReadAllText(tresPath, StrictUtf8));
 
         string jsonPath = Path.Combine(root, "Dialogue", "zh-Hans.json");
         if (File.Exists(jsonPath))
@@ -1284,34 +1349,40 @@ public static partial class CampaignClosureAuditor
         return ids;
     }
 
+    private static HashSet<int> ParseDialogueMessagesFromTres(string text)
+    {
+        var ids = new HashSet<int>();
+        int? pendingStart = null;
+        foreach (string rawLine in text.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.StartsWith("[sub_resource", StringComparison.Ordinal) || line.StartsWith("[resource]", StringComparison.Ordinal))
+            {
+                pendingStart = null;
+                continue;
+            }
+            Match startMatch = StartMessageIdRegex().Match(line);
+            if (startMatch.Success && int.TryParse(startMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int s))
+            {
+                pendingStart = s;
+                continue;
+            }
+            Match endMatch = EndMessageIdRegex().Match(line);
+            if (endMatch.Success && pendingStart is int start && int.TryParse(endMatch.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int e))
+            {
+                for (int m = start; m <= e; m++) ids.Add(m);
+                pendingStart = null;
+            }
+        }
+        return ids;
+    }
+
     private static HashSet<int> LoadAvailableStores(string root)
     {
         var ids = new HashSet<int>();
         string tresPath = Path.Combine(root, "CampaignData", "PalCampaignData.tres");
         if (File.Exists(tresPath))
-        {
-            string text = File.ReadAllText(tresPath, StrictUtf8);
-            foreach (Match m in StoreIdRegex().Matches(text))
-            {
-                if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
-                    ids.Add(id);
-            }
-            if (!ids.Contains(0) && Regex.IsMatch(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)"""))
-            {
-                string storeExtId = Regex.Match(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)""").Groups[1].Value;
-                string[] blocks = text.Split("[sub_resource ", StringSplitOptions.RemoveEmptyEntries);
-                foreach (string block in blocks)
-                {
-                    if (block.Contains($"ExtResource(\"{storeExtId}\")", StringComparison.Ordinal)
-                        && !StoreIdRegex().IsMatch(block))
-                    {
-                        ids.Add(0);
-                        break;
-                    }
-                }
-            }
-            return ids;
-        }
+            return ParseStoresFromTres(File.ReadAllText(tresPath, StrictUtf8));
 
         string jsonPath = Path.Combine(root, "CampaignData", CampaignDataExporter.OutputFileName);
         if (File.Exists(jsonPath))
@@ -1323,6 +1394,31 @@ public static partial class CampaignClosureAuditor
                 {
                     if (item.TryGetProperty("storeId", out JsonElement idEl) && idEl.TryGetInt32(out int id))
                         ids.Add(id);
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static HashSet<int> ParseStoresFromTres(string text)
+    {
+        var ids = new HashSet<int>();
+        foreach (Match m in StoreIdRegex().Matches(text))
+        {
+            if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id))
+                ids.Add(id);
+        }
+        if (!ids.Contains(0) && Regex.IsMatch(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)"""))
+        {
+            string storeExtId = Regex.Match(text, @"PalCampaignStore\.cs""\s+id=""([^""]+)""").Groups[1].Value;
+            string[] blocks = text.Split("[sub_resource ", StringSplitOptions.RemoveEmptyEntries);
+            foreach (string block in blocks)
+            {
+                if (block.Contains($"ExtResource(\"{storeExtId}\")", StringComparison.Ordinal)
+                    && !StoreIdRegex().IsMatch(block))
+                {
+                    ids.Add(0);
+                    break;
                 }
             }
         }
@@ -1357,4 +1453,10 @@ public static partial class CampaignClosureAuditor
 
     [GeneratedRegex(@"[A-Za-z]:[\\/][^\s""']+")]
     private static partial Regex PathFragmentRegex();
+
+    [GeneratedRegex(@"^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
+    private static partial Regex PackKindRegex();
+
+    [GeneratedRegex(@"^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline)]
+    private static partial Regex PrepareSignatureRegex();
 }

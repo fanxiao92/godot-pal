@@ -40,11 +40,12 @@ public class WorldPartyFidelityTests
             commandsJson: commandsJson);
 
         string saveRoot = "user://m10-a6-party-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "11");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 11);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try

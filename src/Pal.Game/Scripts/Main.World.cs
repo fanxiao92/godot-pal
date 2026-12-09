@@ -172,7 +172,10 @@ public partial class Main
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
-            var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
+            string? dialogueDir = ResourceLoader.Exists($"{selected.WorldDialogueDirectory}/Font.tres")
+                ? selected.WorldDialogueDirectory
+                : null;
+            var language = LoadWorldDialogueResources(dialogueDir, selected.Language, palette, out display);
             if (worldCampaign is not null)
                 (worldEquipMenu, worldEquipmentObjects) = worldCampaign.BuildEquipMenuContext(manifest.Events);
             else
@@ -236,7 +239,10 @@ public partial class Main
             AddChild(compositor);
             if (display is not null) AddChild(display);
             AddChild(confirmView);
-            InitializeAudioHost(world.Audio, selected.AudioManifest);
+            string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
+                ? selected.AudioManifest
+                : null;
+            InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;

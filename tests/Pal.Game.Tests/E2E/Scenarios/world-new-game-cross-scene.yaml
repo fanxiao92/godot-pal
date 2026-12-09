@@ -9,15 +9,8 @@ phases:
     saveNamespace: "user://t3-e2e-world-cross-scene"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-world-cross-scene
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-world-cross-scene"
     steps:
       - action: wait
         condition: "updates >= 1"
@@ -98,15 +91,8 @@ phases:
     saveNamespace: "user://t3-e2e-world-cross-scene"
     cleanupSaveBefore: false
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-world-cross-scene
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-world-cross-scene"
     steps:
       - action: wait
         condition: "updates >= 1"

@@ -15,32 +15,31 @@ namespace Pal.Game.Tests;
 public class MainProcessTests
 {
     [TestCase(Timeout = 25000)]
-    public async Task FormalWorldManifestStartsCleanlyInChildProcess()
+    public async Task CanonicalAssetPackStartsCleanlyInChildProcess()
     {
         using var fixture = SyntheticCampaignFixture.Create().Build();
-        var result = await RunMain(
-            "--world-manifest", fixture.WorldManifestUri,
-            "--dialogue-directory", fixture.DialogueDirectoryUri,
-            "--audio-manifest", fixture.AudioManifestUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--battle-ui-sprites", fixture.UiSpritesDirectoryUri,
-            "--battle-effect-sprites", fixture.EffectSpritesDirectoryUri,
-            "--battle-fire-sprites", fixture.FireSpritesDirectoryUri,
-            "--battle-fighter-sprites", fixture.FighterSpritesDirectoryUri,
-            "--battle-enemy-sprites", fixture.EnemySpritesDirectoryUri,
-            "--item-bitmaps", fixture.ItemBitmapsDirectoryUri);
-        AssertThat(result.ExitCode).IsEqual(0);
-        AssertThat(result.Text.Contains("PAL_WORLD_MANIFEST_LOADED:", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("PAL_GAME_READY:Core ready", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
+        string outDir = Path.Combine(Path.GetTempPath(), "pal-main-proc-pck-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(outDir);
+        try
+        {
+            _ = fixture.BuildPckPair(outDir, "synthetic:main-process-test");
+            var result = await RunMain("--assets-pck-dir", outDir);
+            AssertThat(result.ExitCode).IsEqual(0);
+            AssertThat(result.Text.Contains("PAL_WORLD_MANIFEST_LOADED:", StringComparison.Ordinal)).IsTrue();
+            AssertThat(result.Text.Contains("PAL_GAME_READY:Core ready", StringComparison.Ordinal)).IsTrue();
+            AssertThat(result.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
+        }
+        finally
+        {
+            if (Directory.Exists(outDir)) Directory.Delete(outDir, recursive: true);
+        }
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task MissingWorldManifestFailsClosedWithExitCodeOne()
+    public async Task MissingAssetPackDirFailsClosedWithExitCodeOne()
     {
-        string missing = "res://Assets/RuntimeTests/Missing-" + Guid.NewGuid().ToString("N") + "/WorldManifest.tres";
-        var result = await RunMain("--world-manifest", missing);
+        string missing = Path.Combine(Path.GetTempPath(), "pal-missing-pck-" + Guid.NewGuid().ToString("N"));
+        var result = await RunMain("--assets-pck-dir", missing);
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains(missing, StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();

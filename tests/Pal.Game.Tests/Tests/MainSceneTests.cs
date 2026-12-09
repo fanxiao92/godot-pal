@@ -54,8 +54,7 @@ public class MainSceneTests
     public async Task ResourceFailureReportsOnceAndStopsWithoutQuittingHost()
     {
         string missingRoot = "res://Assets/RuntimeTests/Missing-Embedded-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", missingRoot + "/World/WorldManifest.tres");
+        var selection = GameSceneConfiguration.Create(assetRootUri: missingRoot, titleMenu: false);
         using (var scene = new EmbeddedScene(Configured(selection)))
         {
             AssertThat(scene.Failures.Count).IsEqual(1);

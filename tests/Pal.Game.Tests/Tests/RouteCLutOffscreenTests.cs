@@ -138,11 +138,12 @@ public class RouteCLutOffscreenTests
             commandsJson: BuildWaveShakeBackupFadeCommands());
 
         string saveRoot = "user://m9-routec-effects-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "11");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 11);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -236,11 +237,12 @@ public class RouteCLutOffscreenTests
             commandsJson: BuildPaletteTransitionCommands());
 
         string saveRoot = "user://m9-routec-palette-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "13");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 13);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -363,7 +365,8 @@ public class RouteCLutOffscreenTests
     private sealed class RouteCWorldFixture : IDisposable
     {
         private const string FakeSha = "2222222222222222222222222222222222222222222222222222222222222222";
-        public string RootUri { get; } = "res://Assets/RuntimeTests/RouteC-" + Guid.NewGuid().ToString("N");
+        public string AssetRootUri { get; } = "res://Assets/RuntimeTests/RouteC-" + Guid.NewGuid().ToString("N");
+        public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
         public PaletteRgb Palette0NightEntry15 { get; }
 
@@ -534,7 +537,7 @@ public class RouteCLutOffscreenTests
 
         public void Dispose()
         {
-            string full = ProjectSettings.GlobalizePath(RootUri);
+            string full = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(full)) Directory.Delete(full, true);
         }
     }
