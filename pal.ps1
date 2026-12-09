@@ -66,7 +66,6 @@ Commands:
        integration       Run Extract CLI, Solver CLI and Prepare integration tests (or --project)
        game              Run tests/Pal.Game.Tests (Godot headless + GdUnit)
        e2e               [T3] End-to-end GPU YAML regression scenarios (--gpu required)
-       lra               Run tools/long-running-agent npm test
        full | all        Run committable full suite (map self-check + unit + integration + game)
        check-map         Run MSBuild dependency graph & tests/affected-map.psd1 self-check
        check-ledger      Verify code-derived docs/generated/capabilities-ledger.md zero-drift (--update to regenerate)
@@ -544,34 +543,6 @@ function Invoke-GameTarget {
                 else { $env:PAL_ASSETS_PACK_DIR = $prevAssetsPackDir }
             }
         }
-    }
-}
-
-function Invoke-LraTarget {
-    $lraDir = Join-Path $script:RepoRoot 'tools/long-running-agent'
-    if (-not (Test-Path -LiteralPath (Join-Path $lraDir 'package.json') -PathType Leaf)) {
-        throw "LRA package.json not found under $lraDir"
-    }
-    $prevSdkRoot = $env:PAL_PI_SDK_ROOT
-    $localSdkRoot = Join-Path $lraDir 'node_modules/@earendil-works/pi-coding-agent'
-    Push-Location $lraDir
-    try {
-        if (-not $env:PAL_PI_SDK_ROOT -and (Test-Path -LiteralPath $localSdkRoot -PathType Container)) {
-            $env:PAL_PI_SDK_ROOT = $localSdkRoot
-        }
-        Write-Host '==> npm run typecheck (tools/long-running-agent)'
-        & npm run typecheck
-        if ($LASTEXITCODE -ne 0) {
-            throw "LRA npm run typecheck failed with exit code $LASTEXITCODE."
-        }
-        Write-Host '==> npm test (tools/long-running-agent)'
-        & npm test
-        if ($LASTEXITCODE -ne 0) {
-            throw "LRA npm test failed with exit code $LASTEXITCODE."
-        }
-    } finally {
-        $env:PAL_PI_SDK_ROOT = $prevSdkRoot
-        Pop-Location
     }
 }
 
@@ -1315,9 +1286,6 @@ try {
                             $cats = if ('game:*' -in $gameTargets) { @() } else { @($gameTargets | ForEach-Object { $_.Substring(5) }) }
                             Invoke-GameTarget -Categories $cats -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -ArtifactsDir $artifactsDir -State $state
                         }
-                        if ('lra' -in $sel.Targets) {
-                            Invoke-LraTarget
-                        }
                     }
                 }
                 'unit' {
@@ -1328,9 +1296,6 @@ try {
                 }
                 'game' {
                     Invoke-GameTarget -Categories $parsed.Multi['category'].ToArray() -Filter $filterOpt -GodotPathOpt $godotOpt -IncludeRealAssets:$parsed.Flags.ContainsKey('include-real-assets') -BlameHang:$parsed.Flags.ContainsKey('blame-hang') -NoBuild:$parsed.Flags.ContainsKey('no-build') -ArtifactsDir $artifactsDir -State $state
-                }
-                'lra' {
-                    Invoke-LraTarget
                 }
                 'check-map' {
                     Invoke-MapSelfCheck
@@ -1365,7 +1330,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, lra, full, all, check-map, check-ledger, check-arch, lint-guard."
+                    throw "Unknown test subcommand '$testSub'. Expected: affected, unit, integration, game, e2e, full, all, check-map, check-ledger, check-arch, lint-guard."
                 }
             }
         }
