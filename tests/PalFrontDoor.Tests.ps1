@@ -145,12 +145,12 @@ try {
     Assert-SetEqual @('game:*', 'prepare') $selProfiles.Targets 'Game Profiles (also under src/Pal.Game/**) -> game:*, prepare'
     Pass 'affected selection: Game Profiles -> game:*, prepare'
 
-    $selMenuTest = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/MenuSceneTests.cs')
+    $selMenuTest = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/WorldMenuAndConfirmTests.cs')
     Assert-Equal 'targeted' $selMenuTest.Mode 'single Game test file -> targeted'
-    Assert-SetEqual @('game:Menu') $selMenuTest.Targets 'MenuSceneTests.cs -> game:Menu'
-    $selMultiCat = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/ExplorationSceneTests.cs')
+    Assert-SetEqual @('game:MultiScene') $selMenuTest.Targets 'WorldMenuAndConfirmTests.cs -> game:MultiScene'
+    $selMultiCat = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs')
     Assert-Equal 'targeted' $selMultiCat.Mode 'multi-category Game test file -> targeted'
-    Assert-SetEqual @('game:Exploration', 'game:Smoke') $selMultiCat.Targets 'comma-separated [TestCategory] must preserve all categories'
+    Assert-SetEqual @('game:Smoke', 'game:Map') $selMultiCat.Targets 'comma-separated [TestCategory] must preserve all categories'
     Pass 'affected selection: single Game test file narrows to all its TestCategories'
 
     foreach ($fullPath in @('GodotPal.sln', 'src/Pal.Core/Pal.Core.csproj', 'tests/unit.runsettings', 'src/Pal.Game/project.godot', 'pal.ps1', 'tests/affected-map.psd1', '.github/workflows/ci.yml', '.gitignore')) {
@@ -322,11 +322,6 @@ try {
     } finally {
         if ($null -ne $prevRaw) { $env:PAL_RAW_DATA_DIR = $prevRaw }
     }
-    $bcOut = Join-Path $workDir 'assets-bc-out'
-    $bcRes = Invoke-Pal @('assets', 'prepare', '--kind', 'battle-context', '--input', 'a', '--output', 'b', '--out', $bcOut)
-    Assert-Equal 1 $bcRes.ExitCode 'battle-context without --static-resources/--static-profile must exit 1'
-    Assert-True ($bcRes.StdErr -match '--static-resources' -and $bcRes.StdErr -match '--static-profile') 'battle-context error must name required static flags'
-
     # Verify cutscenes kind and fire-effects --mode signature forwarding
     Assert-True ($helpRes.StdOut -match 'cutscenes' -and $helpRes.StdOut -match '--mode') 'help output must document cutscenes kind and --mode option'
     $cutOut = Join-Path $workDir 'assets-cutscenes-out'
@@ -380,57 +375,34 @@ try {
     }
     $defPlan = Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes
     $defPlanNames = @($defPlan | ForEach-Object { $_.Name })
-    Assert-True ('scene4' -in $defPlanNames -and 'story-packages' -in $defPlanNames) 'default plan must include legacy scene4 and story-packages'
+    Assert-True ('scene4' -notin $defPlanNames -and 'story-packages' -notin $defPlanNames) 'default plan must omit retired scene4 and story-packages'
     Assert-True ('fighter-sprites' -in $defPlanNames) 'default plan must include unified fighter-sprites (F.MKF 0..18)'
     Assert-True ('summon-sprites' -notin $defPlanNames) 'default plan must omit deprecated summon-sprites subdomain'
     Assert-True ('campaign-data' -notin $defPlanNames -and 'enemy-sprites' -notin $defPlanNames) 'default plan must omit full-only domains'
 
     $fullPlan = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $subRawHashes
     $fullPlanNames = @($fullPlan | ForEach-Object { $_.Name })
-    Assert-True ('scene4' -in $fullPlanNames -and 'events' -in $fullPlanNames -and 'scene4-profiles' -in $fullPlanNames -and 'story-packages' -in $fullPlanNames) 'full plan must include Scene4, Events, and story-packages alongside full campaign domains'
+    Assert-True ('scene4' -notin $fullPlanNames -and 'scene4-profiles' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'full plan must omit retired Scene4 and story-packages'
     Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
     Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
 
     # Frozen r2 synthetic identities (aligned with M14-2 Win95AssetBaseline default scope and fighter-sprites unification):
-    # only the authored equipment serialization contract migrates.
     $expectedDefaultIdentities = @(
-        'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
-        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=22a296c30450b4bd',
+        'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
+        'world=8399af1f48c60624', 'audio=22a296c30450b4bd',
         'cutscenes=4aa561cac72f0ca0', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
         'ui-sprite=f0244e9954b8ba47', 'fighter-sprites=28d900c657d77116'
     )
     $expectedFullIdentities = @(
-        'scene4=8630a390d6e04df3', 'events=22c8d2c1f7570fbb', 'dialogue=7122f1c1a5bd1312', 'scene4-profiles=884c3e2e277e56b4',
+        'events=22c8d2c1f7570fbb', 'dialogue=7122f1c1a5bd1312',
         'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
         'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
         'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c',
         'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
-        'campaign-data=6134a7c1c78a3da4', 'story-packages=b0c7083fc7c6aa76'
+        'campaign-data=6134a7c1c78a3da4'
     )
-    Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
-    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'full r2 plan must retain every campaign identity and include Scene4/Events/story-packages'
-    Write-Host 'CHECK story-packages producer serialization contract'
-    $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
-    Assert-Equal '2ca2d27b8e73f735' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
-    $storyCache = Join-Path $workDir 't3-story-serialization-cache'
-    foreach ($reqMarker in @($storySub.RequiredMarkerRelPaths)) {
-        $markerPath = Join-Path $storyCache $reqMarker
-        [void][IO.Directory]::CreateDirectory((Split-Path -Path $markerPath -Parent))
-        [IO.File]::WriteAllText($markerPath, "synthetic native story marker`n", $utf8)
-    }
-    $legacyStorySub = $storySub.Clone()
-    $legacyStorySub.Hash = '7a55a165fd85dc73'
-    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $legacyStorySub) 'the old authored contract stamp must remain independently readable'
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the old authored contract stamp must be dirty for equipment WORD serialization'
-    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $storySub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the current authored contract must hit after its producer stamp is written'
-    $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
-    Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
-    [IO.File]::Delete((Join-Path $storyCache 'BattleStory/Story/Story.tres'))
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'missing BattleStory/Story/Story.tres must invalidate story-packages cache hit'
-    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract or missing BattleStory'
+    Assert-SetEqual $expectedDefaultIdentities @($defPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'default r2 domain identities must remain stable'
+    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'full r2 plan must retain every campaign identity'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
@@ -446,33 +418,6 @@ try {
     $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
     Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
     Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
-
-    $scene4Sub = @($defPlan | Where-Object { $_.Name -eq 'scene4' })[0]
-    $scene4Layout = Join-Path $workDir 't3-native-scene4-layout'
-    [void][IO.Directory]::CreateDirectory((Join-Path $scene4Layout 'Scene4/Scenes'))
-    $nativeScene = Join-Path $scene4Layout 'Scene4/Scenes/Scene.tscn'
-    [IO.File]::WriteAllText($nativeScene, "[gd_scene format=3]`n", $utf8)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Exploration.tres'), "native profile`n", $utf8)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
-    Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
-    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
-    [void][IO.Directory]::CreateDirectory($spriteDir)
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
-    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
-    [void][IO.Directory]::CreateDirectory($importDir)
-    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
-    [IO.File]::Delete($nativeScene)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'
 
     # Verify test e2e forwards --scope to T3 scope validation
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
@@ -725,7 +670,7 @@ try {
         $staleAllOut = Join-Path $workDir 'assets-pack-stale-all'
         $staleAllRes = Invoke-Pal @('assets', 'pack', '--out', $staleAllOut)
         Assert-Equal 1 $staleAllRes.ExitCode 'assets pack (default --only all) with missing subdomains must exit 1'
-        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match 'story-packages' -and $staleAllRes.StdErr -match 'scene4' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name world, audio, story-packages, scene4, and prepare command; got: $($staleAllRes.StdErr)"
+        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name world, audio, and prepare command; got: $($staleAllRes.StdErr)"
 
         $staleOut = Join-Path $workDir 'assets-pack-stale'
         $staleRes = Invoke-Pal @('assets', 'pack', '--only', 'audio', '--out', $staleOut)
@@ -746,7 +691,7 @@ try {
         $canonicalMatch = [regex]::Match($palText, '\$canonical\s*=\s*@\((?<body>[^)]*)\)')
         Assert-True $canonicalMatch.Success 'pal.ps1 must define the canonical E2E scenario list'
         $canonicalNames = @([regex]::Matches($canonicalMatch.Groups['body'].Value, '''([^'']+)''') | ForEach-Object { $_.Groups[1].Value })
-        Assert-True ($canonicalNames.Count -ge 9) "Expected at least 9 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
+        Assert-Equal 5 $canonicalNames.Count "Expected 5 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
         $scenariosRoot = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
         $referencedT3Subdirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($canonName in $canonicalNames) {
@@ -757,7 +702,7 @@ try {
                 [void]$referencedT3Subdirs.Add($m.Groups[1].Value)
             }
         }
-        Assert-True ($referencedT3Subdirs.Contains('BattleStory') -and $referencedT3Subdirs.Contains('LostReloadStory') -and $referencedT3Subdirs.Contains('DynamicStory') -and $referencedT3Subdirs.Contains('Scene4')) 'canonical E2E scenarios must exercise BattleStory, LostReloadStory, DynamicStory, and Scene4'
+        Assert-True ($referencedT3Subdirs.Contains('World') -and $referencedT3Subdirs.Contains('Dialogue')) 'canonical E2E scenarios must exercise World and Dialogue'
         $uncoveredSubdirs = @($referencedT3Subdirs | Where-Object { -not $fullProducedSubdirs.Contains($_) } | Sort-Object)
         Assert-Equal 0 $uncoveredSubdirs.Count "Canonical E2E T3Real subdirectory(ies) missing from full-scope prepare/pack plan: $($uncoveredSubdirs -join ', ')"
     } finally {
@@ -1503,7 +1448,7 @@ Write-Output ($out | ConvertTo-Json -Compress)
     # Case 37: Static guardrails for unified script process guard, user:// isolation wiring, and process privacy / no auto-kill
     $prepareScripts37 = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -File -Filter 'Prepare-*.ps1' |
         Where-Object { $_.Name -ne 'Prepare-CutsceneVideos.ps1' })
-    Assert-True ($prepareScripts37.Count -ge 11) "expected at least 11 Godot-invoking Prepare-*.ps1 scripts; found $($prepareScripts37.Count)"
+    Assert-True ($prepareScripts37.Count -ge 7) "expected at least 7 Godot-invoking Prepare-*.ps1 scripts; found $($prepareScripts37.Count)"
     foreach ($psFile in $prepareScripts37) {
         $text = [IO.File]::ReadAllText($psFile.FullName, $utf8)
         Assert-True ($text -notmatch '\bGet-Process\b') "$($psFile.Name) must not contain an inline global Get-Process Godot hard block"

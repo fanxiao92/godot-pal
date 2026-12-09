@@ -32,17 +32,12 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string RuntimeOfflineJsonForbiddenId = "PAL0008";
     public const string PresentationRandomAndQuitId = "PAL0009";
     public const string SilentCatchAndPlatformAttrId = "PAL0010";
-    public const string CrossProjectSampleStagingId = "PAL0011";
     public const string ExitTreeDisposeForbiddenId = "PAL0012";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
             StringComparer.Ordinal,
             "DesktopSettingsStorage",
-            "NativeNpcInteractionProfile",
-            "CheckedNpcInteractionProfile",
-            "NativeStoryProfile",
-            "CheckedStoryProfile",
             "TriggerEventLoader");
 
     private static readonly ImmutableHashSet<string> LegacyResourceExportDefaultAllowlist =
@@ -143,14 +138,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    public static readonly DiagnosticDescriptor CrossProjectSampleStagingRule = new(
-        id: CrossProjectSampleStagingId,
-        title: "PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging",
-        messageFormat: "违规事实：测试类型 '{0}' 直接调用 PrepareStoryPackage.Prepare 但未声明跨工程样本暂存。架构理由：tests/Pal.Game.Tests 为独立工程，直接准备默认样本时须挂载 res://Samples/AuthoredBattle，否则在干净 Linux/CI 节点上无法解析样本 URI。自修复指引：使用 using (GameProjectMount.StageSamplesInTestProject()) 包裹调用，或使用独立合成夹具 NativeBattleVisualProfileFixture。",
-        category: "Reliability",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
     public static readonly DiagnosticDescriptor ExitTreeDisposeForbiddenRule = new(
         id: ExitTreeDisposeForbiddenId,
         title: "Do not call Dispose() inside Godot Node._ExitTree()",
@@ -171,7 +158,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             RuntimeOfflineJsonForbiddenRule,
             PresentationRandomAndQuitRule,
             SilentCatchAndPlatformAttrRule,
-            CrossProjectSampleStagingRule,
             ExitTreeDisposeForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
@@ -463,19 +449,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     {
         if (context.Compilation.AssemblyName is not ("Pal.Core" or "Pal.Game")) return;
         if (string.Equals(callerNs, targetNs, StringComparison.Ordinal)) return;
-
-        // Rule 1: Formal domains must not depend on Pal.Core.Legacy
-        if (IsInNamespace(targetNs, "Pal.Core.Legacy") && IsFormalDomainForbiddenFromLegacy(callerNs))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(
-                LayerViolationRule,
-                location,
-                callerNs,
-                targetNs,
-                "Pal.Core.Legacy 为冻结的 M4 首战历史切片，禁止正式域反向依赖。",
-                "请将需复用的共享模型提取至 Pal.Core.State 或 Pal.Core.Shared，不要引用 Pal.Core.Legacy。"));
-            return;
-        }
 
         // Rule 2: Pal.Game runtime must not depend on Pal.Game.Editor
         if (IsInNamespace(targetNs, "Pal.Game.Editor")
@@ -838,27 +811,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                 }
             }
         }
-
-        // 3. PAL0011: PrepareStoryPackage.Prepare in Pal.Game.Tests requires sample staging
-        if (assemblyName == "Pal.Game.Tests"
-            && method.Name == "Prepare"
-            && owner == "Pal.Game.Editor.PrepareStoryPackage")
-        {
-            var outerType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().LastOrDefault();
-            if (outerType is not null)
-            {
-                bool hasStaging = outerType.DescendantNodes()
-                    .OfType<IdentifierNameSyntax>()
-                    .Any(id => id.Identifier.ValueText is "StageSamplesInTestProject" or "NativeBattleVisualProfileFixture");
-                if (!hasStaging)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        CrossProjectSampleStagingRule,
-                        invocation.GetLocation(),
-                        outerType.Identifier.ValueText));
-                }
-            }
-        }
     }
 
     private static void AnalyzeCatchClause(SyntaxNodeAnalysisContext context)
@@ -908,14 +860,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                 "请单独使用 FileAttributes.ReadOnly，并用 HasFlag(FileAttributes.ReadOnly) 断言只读位。"));
         }
     }
-
-    private static bool IsFormalDomainForbiddenFromLegacy(string ns) =>
-        ns == "Pal.Core"
-        || (IsInNamespace(ns, "Pal.Core") && !IsInNamespace(ns, "Pal.Core.Legacy"))
-        || (IsInNamespace(ns, "Pal.Game")
-            && ns != "Pal.Game"
-            && !IsInNamespace(ns, "Pal.Game.Editor")
-            && !IsInNamespace(ns, "Pal.Game.Profiles"));
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
         (ns == "Pal.Core" || IsInNamespace(ns, "Pal.Core"))

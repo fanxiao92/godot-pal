@@ -1194,21 +1194,8 @@ function Get-PalDeclaredImportPaths {
     foreach ($relative in @($references | Sort-Object -CaseSensitive)) { $relative }
 }
 
-function Test-PalNativeImportClosure {
-    param([Parameter(Mandatory)][string]$NativeOutputRoot)
-    if (-not (Test-Path -LiteralPath $NativeOutputRoot -PathType Container)) { return $false }
-    try {
-        $root = (Resolve-Path -LiteralPath $NativeOutputRoot).ProviderPath
-        foreach ($relative in @(Get-PalDeclaredImportPaths -NativeOutputRoot $root)) {
-            if (-not [IO.File]::Exists([IO.Path]::GetFullPath($relative, $root))) { return $false }
-        }
-        return $true
-    } catch [IO.InvalidDataException] { return $false }
-}
-
 Export-ModuleMember -Function @(
     'Get-PalDeclaredImportPaths',
-    'Test-PalNativeImportClosure',
     'Get-PinnedGodotVersion',
     'Get-PinnedGodotTemplateVersionDirName',
     'Test-GodotSelfContainedMode',

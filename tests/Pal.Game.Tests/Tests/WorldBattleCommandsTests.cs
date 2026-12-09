@@ -673,16 +673,6 @@ public class WorldBattleCommandsTests
         var valid = GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
             "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", ".artifacts/422-424/safe_export.1");
         AssertThat(valid.BattleExportDirectory).IsEqual(".artifacts/422-424/safe_export.1");
-        foreach (string[] selection in new[]
-        {
-            new[] { "--story-profile", "res://Tests/Story.tres", "--battle-visual-profile", "res://Tests/Visual.tres" },
-            new[] { "--m4-first-battle-profile", "res://Tests/First.tres" },
-        })
-        {
-            var diagnostic = GameSceneConfiguration.FromArguments(selection.Concat(new[]
-                { "--battle-export-directory", ".artifacts/427/accepted-export" }).ToArray());
-            AssertThat(diagnostic.BattleExportDirectory).IsEqual(".artifacts/427/accepted-export");
-        }
     }
 
     [TestCase(Timeout = 60000)]

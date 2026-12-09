@@ -62,23 +62,6 @@ public class TitleDefaultLaunchAndResetTests
         AssertThat(explicitWorld.TitleMenu).IsFalse();
         AssertThat(explicitWorld.WorldManifest).IsEqual("res://Assets/Custom/WorldManifest.tres");
         AssertThat(explicitWorld.CampaignData).IsNull();
-
-        var explicitM2 = GameSceneConfiguration.FromArguments("--m2-resources", "res://Assets/M2", "--m2-profile", "res://Tests/M2.tres");
-        AssertThat(explicitM2.IsDefaultLaunch).IsFalse();
-        AssertThat(explicitM2.WorldManifest).IsNull();
-        AssertThat(explicitM2.TitleMenu).IsFalse();
-
-        var explicitStory = GameSceneConfiguration.FromArguments(
-            "--story-profile", "res://Assets/Story.tres",
-            "--battle-visual-profile", "res://Assets/Visual.tres");
-        AssertThat(explicitStory.IsDefaultLaunch).IsFalse();
-        AssertThat(explicitStory.WorldManifest).IsNull();
-        AssertThat(explicitStory.TitleMenu).IsFalse();
-
-        var explicitDynamic = GameSceneConfiguration.FromArguments("--dynamic-profile", "res://Assets/Dynamic.tres");
-        AssertThat(explicitDynamic.IsDefaultLaunch).IsFalse();
-        AssertThat(explicitDynamic.WorldManifest).IsNull();
-        AssertThat(explicitDynamic.TitleMenu).IsFalse();
     }
 
     [TestCase(Timeout = 20000)]

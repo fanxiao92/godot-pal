@@ -342,17 +342,11 @@ public class E2EHarnessSmokeTests
         // Canonical M9-B YAML scenarios parse cleanly
         string scenariosDir = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios"));
         string m9bTitleYaml = Path.Combine(scenariosDir, "m9b-title-cutscene-and-ending.yaml");
-        string m9bBattleYaml = Path.Combine(scenariosDir, "m9b-battle-spell-vfx.yaml");
         AssertThat(File.Exists(m9bTitleYaml)).IsTrue();
-        AssertThat(File.Exists(m9bBattleYaml)).IsTrue();
 
         var titleDoc = YamlScenarioDocument.Parse(File.ReadAllText(m9bTitleYaml, Encoding.UTF8));
         AssertThat(titleDoc.Name).IsEqual("m9b-title-cutscene-and-ending");
         AssertThat(titleDoc.Phases.Count).IsEqual(3);
-
-        var battleDoc = YamlScenarioDocument.Parse(File.ReadAllText(m9bBattleYaml, Encoding.UTF8));
-        AssertThat(battleDoc.Name).IsEqual("m9b-battle-spell-vfx");
-        AssertThat(battleDoc.ResolveSessionsForPhase(0)[0].Steps.Count > 10).IsTrue();
     }
 
     [TestCase]

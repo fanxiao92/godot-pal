@@ -641,15 +641,11 @@ function Resolve-E2EScenarioFiles {
     )
     $scenariosDir = Join-Path $RepositoryRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
     $canonical = @(
-        'boot-and-explore',
-        'real-dialogue-bilingual',
-        'battle-closure',
-        'save-load-restore',
-        'dynamic-scene',
         'world-new-game-cross-scene',
         'm9a-rendering-and-audio',
         'm9b-title-cutscene-and-ending',
-        'm9b-battle-spell-vfx'
+        'c1-yuhang-s0-s2',
+        'c1-yuhang-s3-s5'
     )
     if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
         $list = [Collections.Generic.List[string]]::new()
@@ -1489,14 +1485,10 @@ try {
                         break
                     }
                     $scriptMap = @{
-                        'scene'          = 'scripts/Prepare-GameScene.ps1'
                         'dialogue'       = 'scripts/Prepare-DialoguePackage.ps1'
-                        'battle-data'    = 'scripts/Prepare-BattleData.ps1'
-                        'battle-context' = 'scripts/Prepare-BattleContext.ps1'
                         'fire-effects'   = 'scripts/Prepare-FireEffects.ps1'
                         'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
                         'campaign-data'  = 'scripts/Prepare-CampaignData.ps1'
-                        'story'          = 'scripts/Prepare-StoryPackage.ps1'
                         'world'          = 'scripts/Prepare-World.ps1'
                         'audio'          = 'scripts/Prepare-Audio.ps1'
                         'cutscenes'      = 'scripts/Prepare-Cutscenes.ps1'

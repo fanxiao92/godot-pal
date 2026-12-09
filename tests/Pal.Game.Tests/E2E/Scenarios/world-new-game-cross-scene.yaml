@@ -157,3 +157,37 @@ phases:
       - action: capture
         name: "03-restored-scene4-v2"
         settleFrames: 3
+      # Scene 4 exploration boundary (migrated from retired boot-and-explore.yaml):
+      # Walk in Scene 4 inn lobby from (1568,1504) -> (1440,1440) where NE neighbor (1456,1432) is blocked.
+      - action: key_hold
+        key: Left
+        condition: "leader.x == 1440 && leader.y == 1440"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1440"
+          - "leader.y == 1440"
+      # 1. Collision block without displacement: NE neighbor (1456,1432) is blocked.
+      - action: key_hold
+        key: Up
+        holdUpdates: 4
+        timeoutMs: 10000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1440"
+          - "leader.y == 1440"
+      # 2. Walkable exploration displacement: SE neighbor (1456,1448) is walkable.
+      - action: key_hold
+        key: Right
+        condition: "leader.x == 1456 && leader.y == 1448"
+        timeoutMs: 10000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1456"
+          - "leader.y == 1448"

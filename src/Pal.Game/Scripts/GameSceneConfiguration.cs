@@ -257,8 +257,7 @@ public sealed partial class GameSceneConfiguration
             return new("", "", false, null, null, language ?? "zh-Hans")
             { StoryProfile = story, VisualProfile = visual, AudioManifest = audioManifest, BattleUiSprites = battleUiSprites, BattleSeed = seed, SaveDirectory = saveDirectory ?? "user://saves" };
         }
-        var selected = NativeSceneLoader.Arguments(arguments);
-        return new(selected.Root, selected.Profile, selected.StaticAcceptance, selected.DialogueProfile, selected.BattleProfile, selected.Language);
+        throw new InvalidDataException($"Unsupported launch arguments: {string.Join(" ", arguments)}");
     }
 
     /// <summary>Creates the formal no-argument 98柔情版 Intro &amp; Title Menu campaign configuration (M10-A10 #338).</summary>

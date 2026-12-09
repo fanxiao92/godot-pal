@@ -30,23 +30,6 @@ public sealed class PalArchitectureAnalyzerTests
     }
 
     [Fact]
-    public async Task PAL0001_rejects_formal_core_domain_referencing_Legacy_with_remediation()
-    {
-        var diags = await AnalyzeAsync("Pal.Core",
-            "namespace Pal.Core.Legacy; public sealed class OldSlice {}",
-            "using Pal.Core.Legacy; namespace Pal.Core.Battle; public sealed class Modern { OldSlice? _x; }");
-
-        var pal1 = diags.Where(x => x.Id == PalArchitectureAnalyzer.LayerViolationId).ToArray();
-        Assert.NotEmpty(pal1);
-        Assert.All(pal1, d =>
-        {
-            Assert.Contains("违规事实", d.GetMessage());
-            Assert.Contains("架构理由", d.GetMessage());
-            Assert.Contains("自修复指引", d.GetMessage());
-        });
-    }
-
-    [Fact]
     public async Task PAL0001_rejects_game_runtime_referencing_Editor()
     {
         var diags = await AnalyzeAsync("Pal.Game",
@@ -416,11 +399,6 @@ public sealed class PalArchitectureAnalyzerTests
     [Fact]
     public async Task PAL0001_complement_rules_cover_Audio_Cutscene_Rendering_and_frozen_M3_slice()
     {
-        var coreAudioLegacy = await AnalyzeAsync("Pal.Core",
-            "namespace Pal.Core.Legacy; public sealed class OldSlice {}",
-            "using Pal.Core.Legacy; namespace Pal.Core.Audio; public sealed class Synth { OldSlice? _x; }");
-        Assert.Contains(coreAudioLegacy, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
-
         var foundationToCutscene = await AnalyzeAsync("Pal.Core",
             "namespace Pal.Core.Cutscene; public sealed class Movie {}",
             "using Pal.Core.Cutscene; namespace Pal.Core.State; public sealed class BadState {}");
@@ -550,46 +528,6 @@ public sealed class PalArchitectureAnalyzerTests
             }
             """);
         Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.SilentCatchAndPlatformAttrId);
-    }
-
-    [Fact]
-    public async Task PAL0011_requires_sample_staging_when_calling_PrepareStoryPackage_Prepare_in_GameTests()
-    {
-        const string prepStub = """
-            namespace Pal.Game.Editor {
-                public static class PrepareStoryPackage {
-                    public static (string, string) Prepare(string input, string output) => ("a", "b");
-                }
-            }
-            namespace Pal.Game.Tests {
-                internal static class GameProjectMount {
-                    internal static System.IDisposable? StageSamplesInTestProject() => null;
-                }
-            }
-            """;
-
-        var bad = await AnalyzeAsync("Pal.Game.Tests",
-            prepStub,
-            """
-            namespace Pal.Game.Tests;
-            public sealed class UnstagedTests {
-                public void Run() => _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
-            }
-            """);
-        Assert.Single(bad, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
-
-        var good = await AnalyzeAsync("Pal.Game.Tests",
-            prepStub,
-            """
-            namespace Pal.Game.Tests;
-            public sealed class StagedTests {
-                public void Run() {
-                    using (GameProjectMount.StageSamplesInTestProject())
-                        _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
-                }
-            }
-            """);
-        Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
     }
 
     [Theory]

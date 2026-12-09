@@ -214,8 +214,7 @@ public sealed class YamlScenarioStep
     /// backup_screen, restore_screen, set_fade_step,
     /// audio_play_bgm, audio_play_sfx, audio_stop_bgm,
     /// play_rng, rng_dialog_backup, rng_restore_and_clear,
-    /// trigger_ending, advance_ending,
-    /// battle_demo_spell, battle_demo_0x0092, battle_clear_spell.
+    /// trigger_ending, advance_ending.
     /// </summary>
     public string Action { get; set; } = "";
     public string? Name { get; set; }

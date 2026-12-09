@@ -382,11 +382,47 @@ public partial class Main
     {
         if (Failure is not null || exited) return;
         WorldDialogueBackgroundRestoreCount++;
-        if (RestorePrivateBattleBackground(isStory: false)) return;
+        if (RestorePrivateBattleBackground()) return;
         if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
             worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
         else
             RenderWorldScene();
+    }
+
+    private void BindDynamicDisplay()
+    {
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request)
+        {
+            dynamicBoundDisplay = Guid.Empty;
+            return;
+        }
+        // Attaching resets the display's input presses; bind each request exactly once.
+        if (dynamicBoundDisplay == request.Id) return;
+        dynamicBoundDisplay = request.Id;
+        var display = Display!;
+        PalDialogueIndexedImage? portrait = null;
+        if (request.Context.PortraitId != 0)
+        {
+            if (dynamicPortraits is null || !dynamicPortraits.TryGetValue(request.Context.PortraitId, out portrait) || portrait is null)
+            {
+                Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {request.Context.PortraitId}.");
+                return;
+            }
+        }
+        try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
+        catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
+        if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
+        // A synchronously completed display still carries its restoration effect.
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
+    }
+
+    private void DynamicDisplayUpdated()
+    {
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request
+            || request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
     private bool HandleWorldInput(InputEventKey key)
@@ -1572,7 +1608,7 @@ public partial class Main
     private void CompleteWorldSave(ExplorationMenuSaveRequest pending)
     {
         var gate = worldSaveGate!;
-        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, null, menu);
+        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
             worldSaveCount + 1, worldManifest!.SaveContentIdentity);
         if (!outcome.Captured)

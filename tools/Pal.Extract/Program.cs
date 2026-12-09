@@ -85,55 +85,6 @@ if (args.Length == 5 && args[0] == "export-campaign-data" && args[1] == "--input
     }
 }
 
-if (args.Length == 9 && args[0] == "project-battle-data")
-{
-    var options = new Dictionary<string, string>(StringComparer.Ordinal);
-    for (int i = 1; i < args.Length; i += 2)
-    {
-        if (string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal)
-            || !options.TryAdd(args[i], args[i + 1])) break;
-    }
-    if (options.Count == 4 && options.TryGetValue("--input", out var input)
-        && options.TryGetValue("--output", out var output)
-        && options.TryGetValue("--roles", out var roleText) && BattleDataProjector.TrySelection(roleText, out var roles)
-        && options.TryGetValue("--teams", out var teamText) && BattleDataProjector.TrySelection(teamText, out var teams))
-    {
-        try
-        {
-            BattleDataProjector.Export(input, output, roles, teams);
-            Console.WriteLine("Battle data projected: independent base-table context (upstream-verified input required).");
-            return 0;
-        }
-        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException
-            or ArgumentException or NotSupportedException or JsonException or InvalidOperationException or FormatException or OverflowException)
-        {
-            Console.Error.WriteLine(exception is InvalidDataException or JsonException or InvalidOperationException or FormatException or OverflowException
-                ? $"Battle data projection failed: {exception.Message}"
-                : $"Battle data projection failed: unable to read input or write output ({exception.GetType().Name}).");
-            return 1;
-        }
-    }
-}
-
-if (args.Length == 5 && args[0] == "author-battle-context" && args[1] == "--input" && args[3] == "--output"
-    && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal)
-    && !string.IsNullOrWhiteSpace(args[4]) && !args[4].StartsWith("--", StringComparison.Ordinal))
-{
-    try
-    {
-        BattleContextAuthor.Author(args[2], args[4]);
-        Console.WriteLine($"Battle context authored: {BattleContextAuthor.Profile}");
-        return 0;
-    }
-    catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException or FormatException or OverflowException)
-    {
-        Console.Error.WriteLine(exception is InvalidDataException or JsonException or InvalidOperationException or FormatException or OverflowException
-            ? $"Battle context authoring failed: {exception.Message}"
-            : $"Battle context authoring failed: unable to read input or write output ({exception.GetType().Name}).");
-        return 1;
-    }
-}
-
 if (args.Length == 5 && args[0] == "rebuild-events" && args[1] == "--input" && args[3] == "--output")
 {
     try
@@ -169,7 +120,7 @@ if (args.Length == 7 && args[0] == "export-battle-images" && args[1] == "--input
     }
 }
 
-if (args.Length == 11 && args[0] is "export-map" or "export-scene" or "extract-scene")
+if (args.Length == 11 && args[0] == "export-map")
 {
     var options = new Dictionary<string, string>();
     for (int i = 1; i < args.Length; i += 2)
@@ -179,16 +130,14 @@ if (args.Length == 11 && args[0] is "export-map" or "export-scene" or "extract-s
     }
     if (options.Count == 5 && options.TryGetValue("--input", out var input)
         && options.TryGetValue("--output", out var output)
-        && options.TryGetValue(args[0] == "export-map" ? "--map" : "--scene", out var idValue)
+        && options.TryGetValue("--map", out var idValue)
         && int.TryParse(idValue, out int id) && id > 0
         && options.TryGetValue("--palette", out var paletteValue) && int.TryParse(paletteValue, out int paletteId) && paletteId >= 0
         && options.TryGetValue("--lighting", out var lighting) && lighting is "day" or "night")
     {
         try
         {
-            if (args[0] == "export-map") MapExporter.Export(input, output, id, paletteId, lighting);
-            else if (args[0] == "export-scene") SceneExporter.Export(input, output, id, paletteId, lighting);
-            else SceneBundleExporter.Export(input, output, id, paletteId, lighting);
+            MapExporter.Export(input, output, id, paletteId, lighting);
             return 0;
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

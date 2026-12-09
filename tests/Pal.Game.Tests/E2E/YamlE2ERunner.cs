@@ -145,14 +145,6 @@ public static class YamlE2ERunner
         var origSize = window.Size;
         var origFocus = window.GuiGetFocusOwner();
         var heldKeys = new HashSet<Key>();
-        bool legacyVisualDemo = false, legacyVisualDemoRecorded = false;
-        void BeginLegacyVisualDemo()
-        {
-            legacyVisualDemo = true;
-            if (legacyVisualDemoRecorded) return;
-            legacyVisualDemoRecorded = true;
-            result.VerificationSessions.Add(E2EVerificationOrigin.LegacyVisualDemo(session.Name));
-        }
 
         ISceneRunner? runner = null;
         try
@@ -508,8 +500,7 @@ public static class YamlE2ERunner
                             artifactsDir, goldenDir, updateGolden, commitSha,
                             allowBlackFrame: step.AllowBlackFrame,
                             requireGolden: requireGolden);
-                        cmp.Verification = legacyVisualDemo ? E2EVerificationOrigin.LegacyVisualDemo(session.Name)
-                            : E2EVerificationOrigin.Capture(main, session.Name);
+                        cmp.Verification = E2EVerificationOrigin.Capture(main, session.Name);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
@@ -694,122 +685,6 @@ public static class YamlE2ERunner
                             main.StepWorldEndingForHost(stepMs, anyKeyPressed: pressAny);
                             await AwaitFrame();
                         }
-                        break;
-                    }
-                    case "battle_demo_spell":
-                    {
-                        BeginLegacyVisualDemo();
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_spell requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_spell requires captured PalStoryBattleView.");
-                        if (main.AudioHost is not null) view.AttachAudio(main.Dynamic?.World?.Audio);
-
-                        int spriteFrameCount = 1;
-                        if (!string.IsNullOrWhiteSpace(step.FireEffectUri))
-                        {
-                            var fireSprite = ResourceLoader.Load<PalSprite>(step.FireEffectUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                                ?? throw new InvalidDataException($"Could not load FIRE PalSprite: {step.FireEffectUri}");
-                            view.RegisterFireEffectSprite(step.EffectId, fireSprite);
-                            spriteFrameCount = Math.Max(1, fireSprite.Frames.Count);
-                        }
-                        if (!string.IsNullOrWhiteSpace(step.SummonSpriteUri))
-                        {
-                            var summonSprite = ResourceLoader.Load<PalSprite>(step.SummonSpriteUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                                ?? throw new InvalidDataException($"Could not load F.MKF summon PalSprite: {step.SummonSpriteUri}");
-                            view.RegisterSummonSprite(step.SummonChunk, summonSprite);
-                        }
-
-                        var magicType = Enum.TryParse<BattleMagicType>(step.MagicType ?? "Normal", ignoreCase: true, out var parsedType)
-                            ? parsedType : BattleMagicType.Normal;
-                        var spec = new BattleMagicVisualSpec(
-                            MagicObjectId: 300 + step.EffectId,
-                            MagicNumber: Math.Max(1, step.EffectId),
-                            Type: magicType,
-                            Effect: step.EffectId,
-                            XOffset: 0,
-                            YOffset: 0,
-                            LayerOffset: (short)step.LayerOffset,
-                            SummonEffect: step.SummonChunk >= 10 ? step.SummonChunk - 10 : 0,
-                            Speed: 2,
-                            KeepEffect: step.KeepEffect ? 0xFFFF : 0,
-                            FireDelay: 0,
-                            EffectTimes: (short)(magicType == BattleMagicType.Summon ? 4 : 0),
-                            Shake: step.Shake,
-                            Wave: step.Wave,
-                            SoundId: (short)step.SfxId);
-
-                        var combat = battle.Current;
-                        var playerPos = Enumerable.Range(0, combat.Players.Count)
-                            .Select(i => new Vector2(210 - i * 32, 165 - i * 16)).ToArray();
-                        var enemyPos = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(i => new Vector2(88 + i * 48, 108 + i * 12)).ToArray();
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-
-                        uint t = 1000u;
-                        var spellDriver = new StoryBattleSpellPresentation(
-                            spec, step.CasterIsPlayer, step.TargetSlot, spriteFrameCount, playerPos, enemyPos, startedAtMs: t);
-                        int advanceSteps = step.Step < 0 ? Math.Max(0, spec.ComputeTotalFrames(spriteFrameCount) - 1) : step.Step;
-                        main.SetProcess(false);
-                        if (advanceSteps > 0)
-                        {
-                            // Present frame 0 first so wSound triggers on frame 0
-                            view.Present(combat, StoryBattlePresentation.Feedback, idle, spellPresentation: spellDriver.Current, wavePhase: 4);
-                            for (int i = 0; i < advanceSteps && !spellDriver.IsCompleted; i++)
-                            {
-                                t += 70u;
-                                spellDriver.Advance(t);
-                            }
-                        }
-                        view.Present(combat, StoryBattlePresentation.Feedback, idle, spellPresentation: spellDriver.Current, wavePhase: 4);
-                        await AwaitFrame();
-                        break;
-                    }
-                    case "battle_demo_0x0092":
-                    {
-                        BeginLegacyVisualDemo();
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_0x0092 requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_0x0092 requires captured PalStoryBattleView.");
-                        var combat = battle.Current;
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-
-                        var castSpec = new BattleMagicCastSegmentSpec(
-                            PartyIndex: 0,
-                            RoleId: 0,
-                            IncludePreMagicAnim: true,
-                            PreMagicFrames: BattleMagicCastSegmentSpec.CanonicalPreMagicFrames,
-                            PreMagicSoundId: step.SfxId,
-                            PostPreMagicPlayerFrame: BattleMagicCastSegmentSpec.CanonicalPostPreMagicFrame,
-                            PartyColorShiftSteps: BattleMagicCastSegmentSpec.CanonicalColorShiftSteps,
-                            RequiresBackupScreen: true,
-                            RequiresUpdateFighters: true,
-                            FadeOuterPasses: BattleSpellFrameClock.BattleFadeOuterPasses,
-                            FadeInterleavePhases: BattleSpellFrameClock.BattleFadeInterleavePhases,
-                            FadeStepMs: BattleSpellFrameClock.BattleFadeStepMs);
-                        uint t = 5000u;
-                        var castDriver = new StoryBattleMagicCastDriver(Guid.NewGuid(), castSpec, combat.Players.Count, startedAtMs: t);
-                        int advanceSteps = Math.Max(0, step.Step);
-                        for (int i = 0; i < advanceSteps && !castDriver.IsCompleted; i++)
-                        {
-                            t += 40u;
-                            castDriver.Advance(t);
-                        }
-                        main.SetProcess(false);
-                        view.Present(combat, StoryBattlePresentation.HookDialogue, idle, castSegmentPresentation: castDriver.Current);
-                        await AwaitFrame();
-                        break;
-                    }
-                    case "battle_clear_spell":
-                    {
-                        legacyVisualDemo = false;
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_clear_spell requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_clear_spell requires captured PalStoryBattleView.");
-                        var combat = battle.Current;
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-                        view.Present(combat, StoryBattlePresentation.AttackMenu, idle);
-                        main.SetProcess(true);
-                        await AwaitFrame();
                         break;
                     }
                     default:

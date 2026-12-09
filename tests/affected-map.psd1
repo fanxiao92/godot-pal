@@ -154,13 +154,11 @@
 
         # 7) Godot content & scripts (not MSBuild items) + M4 native-map/profiles guard.
         @{
-            Name = 'godot-profiles-and-samples'
+            Name = 'godot-profiles-and-editor'
             Paths = @(
                 'src/Pal.Game/Scripts/Profiles/**',
                 'src/Pal.Game/Scripts/Resources/**',
-                'src/Pal.Game/Editor/**',
-                'src/Pal.Game/Samples/**',
-                'samples/authored-battle/**'
+                'src/Pal.Game/Editor/**'
             )
             Targets = @('game:Profiles', 'game:Map', 'prepare')
         }

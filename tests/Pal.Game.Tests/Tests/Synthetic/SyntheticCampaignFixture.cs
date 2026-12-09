@@ -215,7 +215,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach (int sid in allWorldSpriteIds)
         {
             string rel = $"World/Sprites/Sprite-{sid}.tres";
-            spritesById[sid] = Save(rootUri, SyntheticIndexedFrame.CreateSprite(sid, frameCount: 12, width: 16, height: 24, createRgbaTexture: true), rel);
+            spritesById[sid] = Save(rootUri, SyntheticIndexedFrame.CreateSprite(sid, frameCount: 16, width: 16, height: 24, createRgbaTexture: true), rel);
             spriteUris[sid] = $"{rootUri}/{rel}";
         }
 
@@ -271,6 +271,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 Dexterity = role.Dexterity,
                 FleeRate = role.FleeRate,
                 WalkFrames = role.WalkFrames,
+                CooperativeMagic = role.CooperativeMagic,
                 Magic = role.Magics.ToArray(),
             });
         }
@@ -511,6 +512,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         foreach (PalCampaignStore store in spec.Stores) campaign.Stores.Add(new PalCampaignStore { StoreId = store.StoreId, Items = store.Items.ToArray() });
         foreach (PalCampaignEnemy enemy in spec.Enemies) campaign.Enemies.Add(CloneEnemy(enemy));
         foreach (PalCampaignEnemyTeam team in spec.EnemyTeams) campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = team.TeamId, Enemies = team.Enemies.ToArray() });
+        foreach (PalCampaignMagic magic in spec.Magics) campaign.Magics.Add(CloneMagic(magic));
         foreach (PalCampaignObject obj in spec.Objects) campaign.Objects.Add(new PalCampaignObject { ObjectId = obj.ObjectId, View = obj.View, RawWords = obj.RawWords.ToArray() });
         foreach (PalCampaignBattleField bf in spec.BattleFields)
         {
@@ -567,13 +569,17 @@ public sealed class SyntheticCampaignFixture : IDisposable
         const int cells = 16384;
         var topFrames = new int[cells];
         Array.Fill(topFrames, -1);
+        var rawCells = new long[cells];
         var blocked = new byte[cells];
         if (blockedCells is not null)
         {
             foreach (int cell in blockedCells)
             {
                 if (cell >= 0 && cell < cells)
+                {
                     blocked[cell] = 1;
+                    rawCells[cell] = 0x2000;
+                }
             }
         }
         var map = new PalMap
@@ -585,7 +591,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
             DecodedByteLength = 65536,
             CellOrder = "[y,x,h]",
             Tiles = tiles,
-            RawCells = new long[cells],
+            RawCells = rawCells,
             BottomFrames = new int[cells],
             TopFrames = topFrames,
             BottomHeights = new int[cells],
@@ -652,6 +658,29 @@ public sealed class SyntheticCampaignFixture : IDisposable
             MagicSound = src.MagicSound,
             CoverSound = src.CoverSound,
             DyingSound = src.DyingSound,
+        };
+
+    private static PalCampaignMagic CloneMagic(PalCampaignMagic src) =>
+        new()
+        {
+            MagicId = src.MagicId,
+            Effect = src.Effect,
+            Type = src.Type,
+            XOffset = src.XOffset,
+            YOffset = src.YOffset,
+            SummonEffect = src.SummonEffect,
+            LayerOffset = src.LayerOffset,
+            Speed = src.Speed,
+            KeepEffect = src.KeepEffect,
+            FireDelay = src.FireDelay,
+            EffectTimes = src.EffectTimes,
+            Shake = src.Shake,
+            Wave = src.Wave,
+            Unknown = src.Unknown,
+            CostMp = src.CostMp,
+            BaseDamage = src.BaseDamage,
+            Elemental = src.Elemental,
+            Sound = src.Sound,
         };
 
     private static PalCampaignEnemy CloneEnemy(PalCampaignEnemy src) =>
@@ -759,6 +788,7 @@ internal sealed class SyntheticCampaignSpec
     [
         new PalCampaignEnemyTeam { TeamId = 1, Enemies = [1] },
     ];
+    public List<PalCampaignMagic> Magics { get; } = [];
     public List<PalCampaignObject> Objects { get; } =
     [
         new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 100, 0, 0, 0, 0, 32] },
@@ -951,6 +981,13 @@ public sealed class SyntheticCampaignBuilder
     {
         ArgumentNullException.ThrowIfNull(configure);
         configure(spec.EnemyTeams);
+        return this;
+    }
+
+    public SyntheticCampaignBuilder WithMagics(Action<List<PalCampaignMagic>> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(spec.Magics);
         return this;
     }
 

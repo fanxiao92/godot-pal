@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
@@ -9,6 +10,7 @@ using Pal.Core.Exploration;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -133,9 +135,9 @@ public class SceneAndBattleResourceLifecycleTests
     [TestCase(Timeout = 30000)]
     public async Task RouteC_battle_skips_redundant_rgba8_and_clears_shared_compositor_sprites_and_effects_on_exit()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var checkedVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var checkedVisual = fixture.Load();
         int teamId = checkedVisual.Teams.Keys.First();
 
         var sharedCompositor = new PalOffscreenCompositor();
@@ -146,7 +148,7 @@ public class SceneAndBattleResourceLifecycleTests
         try
         {
             view.AttachCompositor(sharedCompositor);
-            view.Initialize(checkedStory, checkedVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
 
             // R4: Route C skips legacy RGBA8 background/player/enemy/attack-effect textures
             AssertThat(view.LegacyRgbaTextureCount).IsEqual(0);

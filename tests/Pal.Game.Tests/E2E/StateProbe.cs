@@ -181,10 +181,10 @@ public sealed class ProbeSnapshot
         var visibleLen = pendingDisplay?.Display.Current.VisibleText.Length
             ?? main.Display?.Current?.VisibleText.Length ?? 0;
         bool dialogueActive = pendingDisplay is not null;
-        var battle = main.StoryBattle;
-        var battleDraw = main.WorldBattleView?.DrawSnapshot ?? main.StoryDrawSnapshot;
+        var battle = main.WorldBattle;
+        var battleDraw = main.WorldBattleView?.DrawSnapshot;
         var storage = main.SaveStorage;
-        var comp = main.WorldCompositor ?? main.WorldBattleView?.Compositor ?? main.StoryBattleView?.Compositor;
+        var comp = main.WorldCompositor ?? main.WorldBattleView?.Compositor;
         var audioSnap = main.AudioSnapshot;
         var lastSfx = audioSnap is { RecentSfxEvents.Count: > 0 } ? audioSnap.RecentSfxEvents[^1] : null;
         var titleSnap = main.TitleMenuSnapshot;
@@ -214,8 +214,7 @@ public sealed class ProbeSnapshot
             && GodotObject.IsInstanceValid(mv) && mv.Visible;
         bool confirmDialogShown = main.WorldConfirmDialogView is { } cv
             && GodotObject.IsInstanceValid(cv) && cv.Visible;
-        bool battleViewVisible = (main.WorldBattleView is { } wbv && GodotObject.IsInstanceValid(wbv) && wbv.Visible)
-            || (main.StoryBattleView is { } sbv && GodotObject.IsInstanceValid(sbv) && sbv.Visible);
+        bool battleViewVisible = main.WorldBattleView is { } wbv && GodotObject.IsInstanceValid(wbv) && wbv.Visible;
         bool shopViewVisible = main.ShopView is { } sv
             && GodotObject.IsInstanceValid(sv) && sv.Visible;
         bool finalDisplayVisible = comp?.FinalDisplay is { } fd
@@ -254,7 +253,7 @@ public sealed class ProbeSnapshot
             LeaderY = exp?.Leader.Y,
             LeaderDirection = exp?.Leader.Direction,
             LeaderStepPhase = exp?.Leader.StepPhase,
-            InteractionPhase = main.Interaction?.Phase.ToString(),
+            InteractionPhase = null,
             DialogueActive = dialogueActive,
             DialoguePhase = displayPhase?.ToString(),
             DialogueVisibleLength = visibleLen,
@@ -268,14 +267,14 @@ public sealed class ProbeSnapshot
             Slot4Exists = storage?.SlotExists(4) ?? false,
             Slot5Exists = storage?.SlotExists(5) ?? false,
             BattleActive = battle is not null,
-            BattleMode = main.StoryBattleMode?.ToString(),
+            BattleMode = main.WorldBattleMode?.ToString(),
             BattleEnemyCount = battle?.Current.Enemies.Count ?? 0,
             BattleEnemyHpTotal = battle?.Current.Enemies.Sum(e => e.Hp) ?? 0,
             BattlePlayerHpTotal = battle?.Current.Players.Sum(p => p.Hp) ?? 0,
-            LostTerminal = main.StoryLostTerminal,
-            LostReloadFailure = main.StoryLostReloadFailure,
-            LostReloadDiagnostics = main.StoryLostReloadDiagnostics,
-            StoryRedFadeStep = main.StoryRedFadeStep,
+            LostTerminal = main.WorldLoadFailureTerminal,
+            LostReloadFailure = main.WorldLostReloadFailure,
+            LostReloadDiagnostics = main.WorldLostReloadDiagnostics,
+            StoryRedFadeStep = -1,
             StoryCashGranted = main.StoryCashGranted,
             StoryExperienceGranted = main.StoryExperienceGranted,
             DynamicPhase = main.Dynamic?.Phase.ToString(),

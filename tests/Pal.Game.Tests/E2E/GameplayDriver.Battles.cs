@@ -22,14 +22,14 @@ public sealed partial class GameplayDriver
     private (Guid CallId, Guid RequestId)? completedBattleOwner;
 
     private TriggerBattleRequest? AcceptedBattle => PlaytestRunBudget.FindAcceptedBattle(main);
-    private BattleSession? PresentedBattle => main.WorldBattle ?? main.StoryBattle;
-    private StoryBattlePresentation? BattleMenu => main.WorldBattle is not null ? main.WorldBattleMode : main.StoryBattleMode;
-    private IReadOnlyList<int> MagicChoices => main.WorldBattle is not null ? main.WorldBattleMagicChoices : main.StoryBattleMagicChoices;
-    private IReadOnlyList<int> ItemChoices => main.WorldBattle is not null ? main.WorldBattleItemChoices : main.StoryBattleItemChoices;
-    private int MagicIndex => main.WorldBattle is not null ? main.WorldBattleSelectedMagicIndex : main.StoryBattleSelectedMagicIndex;
-    private int ItemIndex => main.WorldBattle is not null ? main.WorldBattleSelectedItemIndex : main.StoryBattleSelectedItemIndex;
-    private int EnemyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedTargetSlot : main.StoryBattleSelectedTargetSlot;
-    private int AllyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedAllySlot : main.StoryBattleSelectedAllySlot;
+    private BattleSession? PresentedBattle => main.WorldBattle;
+    private StoryBattlePresentation? BattleMenu => main.WorldBattleMode;
+    private IReadOnlyList<int> MagicChoices => main.WorldBattleMagicChoices;
+    private IReadOnlyList<int> ItemChoices => main.WorldBattleItemChoices;
+    private int MagicIndex => main.WorldBattleSelectedMagicIndex;
+    private int ItemIndex => main.WorldBattleSelectedItemIndex;
+    private int EnemyTarget => main.WorldBattleSelectedTargetSlot;
+    private int AllyTarget => main.WorldBattleSelectedAllySlot;
 
     private static readonly Regex ExpectedLastOutcomeRegex = new(
         @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*(?<outcome>[A-Za-z]+)\b",

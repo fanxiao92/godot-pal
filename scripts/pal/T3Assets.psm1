@@ -168,12 +168,6 @@ function Get-T3SubdomainPlan {
 
     if ($ScopeInfo.IncludeLegacySlices) {
         $plan.Add([ordered]@{
-            Name          = 'scene4'
-            Subdir        = 'Scene4'
-            MarkerRelPath = 'Scene4/Scenes/Scene.tscn'
-            Hash          = New-SubdomainHash -Name 'scene4' -ArchiveNames @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf') -ParamsText 'scene=4;palette=0;lighting=day'
-        })
-        $plan.Add([ordered]@{
             Name          = 'events'
             Subdir        = 'Events'
             MarkerRelPath = 'Events/index.json'
@@ -187,15 +181,6 @@ function Get-T3SubdomainPlan {
         MarkerRelPath = 'Dialogue/Dialogue/Font.tres'
         Hash          = New-SubdomainHash -Name 'dialogue' -ArchiveNames @('m_chs.slf', 'm_eng.slf', 'rgm.mkf', 'data.mkf') -ParamsText 'extract-dialogue-all-portraits'
     })
-
-    if ($ScopeInfo.IncludeLegacySlices) {
-        $plan.Add([ordered]@{
-            Name          = 'scene4-profiles'
-            Subdir        = 'Scene4'
-            MarkerRelPath = 'Scene4/NpcInteraction.tres'
-            Hash          = New-SubdomainHash -Name 'scene4-profiles' -ArchiveNames @('sss.mkf', 'data.mkf', 'map.mkf', 'gop.mkf', 'mgo.mkf', 'pat.mkf', 'm_chs.slf', 'm_eng.slf', 'rgm.mkf') -ParamsText 'scene4-profiles'
-        })
-    }
 
     $plan.Add([ordered]@{
         Name          = 'world'
@@ -269,30 +254,6 @@ function Get-T3SubdomainPlan {
             Subdir        = 'CampaignData'
             MarkerRelPath = 'CampaignData/PalCampaignData.tres'
             Hash          = New-SubdomainHash -Name 'campaign-data' -ArchiveNames @('sss.mkf', 'data.mkf', 'm_chs.slf', 'm_eng.slf', 'word.dat') -ParamsText 'export-campaign-data'
-        })
-    }
-
-    if ($ScopeInfo.IncludeLegacySlices) {
-        $plan.Add([ordered]@{
-            Name                   = 'story-packages'
-            Subdir                 = 'BattleStory'
-            ProducedSubdirs        = @('AuthoredStatic', 'DynamicStatic', 'BattleStory', 'LostReloadStory', 'DynamicStory')
-            MarkerRelPath          = 'DynamicStory/Story/Story.tres'
-            RequiredMarkerRelPaths = @(
-                'AuthoredStatic/Scenes/Scene.tscn',
-                'DynamicStatic/Scenes/Scene.tscn',
-                'DynamicStatic/Exploration.tres',
-                'BattleStory/Numbers/BattleContent.tres',
-                'BattleStory/Story/Story.tres',
-                'BattleStory/Story/Visual.tres',
-                'LostReloadStory/Numbers/BattleContent.tres',
-                'LostReloadStory/Story/Story.tres',
-                'LostReloadStory/Story/Visual.tres',
-                'DynamicStory/Numbers/BattleContent.tres',
-                'DynamicStory/Story/Story.tres',
-                'DynamicStory/Story/Visual.tres'
-            )
-            Hash                   = New-SubdomainHash -Name 'story-packages' -ArchiveNames @() -ParamsText 'authored-battle-v3'
         })
     }
 
@@ -628,41 +589,6 @@ ResourceSha256 = $dictText
     [IO.File]::WriteAllText($npcPath, $npcTres.Replace("`r`n", "`n"), $utf8)
 }
 
-function Invoke-PrepareT3StoryPackage {
-    param(
-        [Parameter(Mandatory)][string]$RepositoryRoot,
-        [Parameter(Mandatory)][string]$SampleName,
-        [Parameter(Mandatory)][string]$TargetSubdir,
-        [Parameter(Mandatory)][string]$StaticResourcesUri,
-        [string]$StaticProfileUri,
-        [Parameter(Mandatory)][string]$T3RootDir,
-        [Parameter(Mandatory)][string]$TempRoot,
-        [Parameter(Mandatory)][string]$GodotExe
-    )
-    $utf8 = [Text.UTF8Encoding]::new($false)
-    $sampleDir = Join-Path $RepositoryRoot "samples/authored-battle/$SampleName"
-    $numbersIn = Join-Path $sampleDir 'Numbers'
-    $numbersOut = Join-Path $T3RootDir "$TargetSubdir/Numbers"
-    & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-BattleData.ps1') `
-        -InputPath $numbersIn -OutputPath $numbersOut -GodotPath $GodotExe | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Prepare-BattleData failed for T3 $SampleName (exit $LASTEXITCODE)." }
-
-    $storyIn = Join-Path $TempRoot "story-$SampleName"
-    [void][IO.Directory]::CreateDirectory((Join-Path $storyIn 'events'))
-    Copy-DirectoryRecursive -SourceDir (Join-Path $sampleDir 'Story/events') -DestinationDir (Join-Path $storyIn 'events')
-    $metaPath = Join-Path $sampleDir 'Story/story-package.json'
-    $meta = [IO.File]::ReadAllText($metaPath, $utf8) | ConvertFrom-Json
-    $meta.staticResources = $StaticResourcesUri
-    if ($StaticProfileUri) { $meta.staticProfile = $StaticProfileUri }
-    $meta.battleContentUri = "res://Assets/T3Real/$TargetSubdir/Numbers/BattleContent.tres"
-    [IO.File]::WriteAllText((Join-Path $storyIn 'story-package.json'), ($meta | ConvertTo-Json -Depth 12), $utf8)
-
-    $storyOut = Join-Path $T3RootDir "$TargetSubdir/Story"
-    & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-StoryPackage.ps1') `
-        -InputPath $storyIn -OutputPath $storyOut -GodotPath $GodotExe | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Prepare-StoryPackage failed for T3 $SampleName (exit $LASTEXITCODE)." }
-}
-
 function Resolve-PalExtractDll {
     param([Parameter(Mandatory)][string]$RepositoryRoot)
     $binRelease = Join-Path $RepositoryRoot 'tools/Pal.Extract/bin/Release'
@@ -799,30 +725,6 @@ function Initialize-T3Assets {
         }
         $script:cachedExtF = $null
 
-        # 1. Legacy Scene4 (included in default & full scopes)
-        if ($dirtyNames.Contains('scene4')) {
-            $extScene4 = Join-Path $tempRoot 'extract-scene4'
-            Write-Host '==> [scene4] Extracting real Scene 4 / Map 10 from PAL_RAW_DATA_DIR'
-            Invoke-PalExtractBuilt -ExtractDll $extractDll -ExtractProj $extractProj -ExtractArgs @('extract-scene', '--input', $rawDir, '--output', $extScene4, '--scene', '4', '--palette', '0', '--lighting', 'day')
-            $scene4Out = Join-Path $t3BuildDir 'Scene4'
-            Write-Host '==> [scene4] Preparing native Godot Scene 4 assets'
-            & pwsh -NoProfile -NonInteractive -File (Join-Path $RepositoryRoot 'scripts/Prepare-GameScene.ps1') `
-                -InputPath $extScene4 -OutputPath $scene4Out -GodotPath $godot | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Prepare-GameScene failed for T3 Scene4 (exit $LASTEXITCODE)." }
-
-            $manifestPath = Join-Path $extScene4 'manifest.json'
-            $manifest = [IO.File]::ReadAllText($manifestPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
-            $dataSource = @($manifest.sources | Where-Object { $_.name -ieq 'data.mkf' }) | Select-Object -First 1
-            if (-not $dataSource) { throw 'Scene4 extract manifest is missing data.mkf source entry.' }
-
-            Publish-T3SubdomainDirectory -SourceDir $scene4Out -TargetDir (Join-Path $info.AssetsDir 'Scene4')
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['scene4'] -Extra @{
-                bundleSha256 = [string]$manifest.bundleSha256
-                dataSha256   = [string]$dataSource.sha256
-            }
-            $rebuilt.Add('scene4')
-        }
-
         # 2. Legacy Events JSON (included in default & full scopes)
         if ($dirtyNames.Contains('events')) {
             $evDir = Ensure-ExtractedEvents
@@ -845,18 +747,6 @@ function Initialize-T3Assets {
             Publish-T3SubdomainDirectory -SourceDir $dlgOut -TargetDir (Join-Path $info.AssetsDir 'Dialogue')
             Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['dialogue']
             $rebuilt.Add('dialogue')
-        }
-
-        # 4. Legacy Scene4 Profiles (included in default & full scopes; depends on Scene4, Events, Dialogue)
-        if ($dirtyNames.Contains('scene4-profiles')) {
-            $scene4Stamp = Read-T3SubdomainStamp -AssetsDir $info.AssetsDir -SubdomainName 'scene4'
-            if ($null -eq $scene4Stamp -or -not $scene4Stamp.bundleSha256 -or -not $scene4Stamp.dataSha256) {
-                throw 'Scene4 stamp metadata is missing bundleSha256/dataSha256.'
-            }
-            Write-Host '==> [scene4-profiles] Writing Scene4 Exploration.tres and NpcInteraction.tres'
-            Write-T3Scene4Profiles -T3RootDir $info.AssetsDir -BundleSha ([string]$scene4Stamp.bundleSha256) -DataSha ([string]$scene4Stamp.dataSha256)
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['scene4-profiles']
-            $rebuilt.Add('scene4-profiles')
         }
 
         # 5. World (default: scenes 1..6; full: --scenes all)
@@ -1017,36 +907,6 @@ function Initialize-T3Assets {
             Publish-T3SubdomainDirectory -SourceDir $campaignOut -TargetDir (Join-Path $info.AssetsDir 'CampaignData')
             Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['campaign-data']
             $rebuilt.Add('campaign-data')
-        }
-
-        # 13. Legacy Authored Story Packages (included in default & full scopes)
-        if ($dirtyNames.Contains('story-packages')) {
-            $authoredStaticDst = Join-Path $t3BuildDir 'AuthoredStatic/Scenes'
-            [void][IO.Directory]::CreateDirectory($authoredStaticDst)
-            [IO.File]::Copy(
-                (Join-Path $RepositoryRoot 'src/Pal.Game/Samples/AuthoredBattle/Static/Scenes/Scene.tscn'),
-                (Join-Path $authoredStaticDst 'Scene.tscn'),
-                $true
-            )
-            $dynamicStaticSrc = Join-Path $RepositoryRoot 'samples/authored-battle/Dynamic/Static'
-            Copy-DirectoryRecursive -SourceDir $dynamicStaticSrc -DestinationDir (Join-Path $t3BuildDir 'DynamicStatic')
-
-            Write-Host '==> [story-packages] Preparing T3 story packages (BattleStory, LostReloadStory, DynamicStory)'
-            Invoke-PrepareT3StoryPackage -RepositoryRoot $RepositoryRoot -SampleName 'PartyWin' -TargetSubdir 'BattleStory' `
-                -StaticResourcesUri 'res://Assets/T3Real/AuthoredStatic' -StaticProfileUri 'res://Samples/AuthoredBattle/Static/Exploration.tres' `
-                -T3RootDir $t3BuildDir -TempRoot $tempRoot -GodotExe $godot
-            Invoke-PrepareT3StoryPackage -RepositoryRoot $RepositoryRoot -SampleName 'LostReload' -TargetSubdir 'LostReloadStory' `
-                -StaticResourcesUri 'res://Assets/T3Real/AuthoredStatic' -StaticProfileUri 'res://Samples/AuthoredBattle/Static/Exploration.tres' `
-                -T3RootDir $t3BuildDir -TempRoot $tempRoot -GodotExe $godot
-            Invoke-PrepareT3StoryPackage -RepositoryRoot $RepositoryRoot -SampleName 'Dynamic' -TargetSubdir 'DynamicStory' `
-                -StaticResourcesUri 'res://Assets/T3Real/DynamicStatic' -StaticProfileUri 'res://Assets/T3Real/DynamicStatic/Exploration.tres' `
-                -T3RootDir $t3BuildDir -TempRoot $tempRoot -GodotExe $godot
-
-            foreach ($legacyDir in @('AuthoredStatic', 'DynamicStatic', 'BattleStory', 'LostReloadStory', 'DynamicStory')) {
-                Publish-T3SubdomainDirectory -SourceDir (Join-Path $t3BuildDir $legacyDir) -TargetDir (Join-Path $info.AssetsDir $legacyDir)
-            }
-            Write-T3SubdomainStamp -AssetsDir $info.AssetsDir -Subdomain $subByName['story-packages']
-            $rebuilt.Add('story-packages')
         }
 
         # Atomically finalize cache-manifest.json directly in AssetsDir (zero full-tree double-copy)

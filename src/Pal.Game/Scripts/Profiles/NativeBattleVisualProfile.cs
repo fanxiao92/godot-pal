@@ -22,13 +22,6 @@ public static class NativeBattleVisualProfile
     private static readonly Vector2I[][] PlayerLayout =
         [[new(240, 170)], [new(200, 176), new(256, 152)], [new(180, 180), new(234, 170), new(270, 146)]];
 
-    public static CheckedBattleVisualProfile Load(string uri, CheckedStoryProfile story)
-    {
-        ArgumentNullException.ThrowIfNull(story);
-        return Load(uri, story.BattleContent.Players.Select(player => player.RoleId).ToArray(),
-            story.BattleContent.EnemyTeams, story.Requirements.BattleTeamIds, story.Palette);
-    }
-
     /// <summary>Unified strict binding for story and non-story hosts: validates typed per-role
     /// player bindings against the ordered party the caller's verified battle content actually
     /// selected. Every party position is authenticated; there is no head-role fallback and no

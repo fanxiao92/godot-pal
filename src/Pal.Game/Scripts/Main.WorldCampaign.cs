@@ -117,6 +117,8 @@ public partial class Main
     public int WorldBattleSelectedAllySlot => worldBattleAllySlot;
     /// <summary>Total completed 0x0007 world battles in this host.</summary>
     public int WorldBattlesCompleted { get; private set; }
+    public int StoryCashGranted { get; private set; }
+    public int StoryExperienceGranted { get; private set; }
     /// <summary>Outcome of the most recently completed 0x0007 world battle.</summary>
     public ClassicBattlePhase? LastWorldBattleOutcome { get; private set; }
     /// <summary>Active spell presentation snapshot during world battle Feedback, if any.</summary>
@@ -1017,13 +1019,13 @@ public partial class Main
                 break;
 
             case StoryBattlePresentation.HookDialogue:
-                if (StepBattlePause(worldBattleRequest, worldBattleCursor!, false, now)) return true;
+                if (StepBattlePause(worldBattleRequest, worldBattleCursor!, now)) return true;
                 if (HasBattleAction(worldBattleRequest, worldBattleCursor!))
                     WorldBattleMode = StoryBattlePresentation.Resolving;
                 else HandleWorldBattleVictoryBoundary();
                 break;
             case StoryBattlePresentation.RoundBoundary:
-                ContinueBattleRound(worldBattleRequest, worldBattleCursor!, false);
+                ContinueBattleRound(worldBattleRequest, worldBattleCursor!);
                 HandleWorldBattleVictoryBoundary();
                 break;
         }        if (worldBattleView is not null && WorldBattleMode is { } activeMode)
@@ -1362,7 +1364,7 @@ public partial class Main
 
     private void BeginWorldBattleHook()
     {
-        if (EnterBattleRoundBoundary(worldBattleRequest!, worldBattleCursor!, false)) return;
+        if (EnterBattleRoundBoundary(worldBattleRequest!, worldBattleCursor!)) return;
         WorldBattleMode = StoryBattlePresentation.HookDialogue;
         if (Display is not null)
         {

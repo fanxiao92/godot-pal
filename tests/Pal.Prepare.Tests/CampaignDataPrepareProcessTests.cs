@@ -54,31 +54,6 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(Source));
     }
 
-    [Fact]
-    public async Task Existing_battle_slice_still_prepares_cleanly_alongside_campaign_data()
-    {
-        var campaignResult = await Editor("--campaign-input", Input, "--campaign-output", output);
-        Assert.True(campaignResult.ExitCode == 0, campaignResult.Text);
-        Assert.Contains(Marker, campaignResult.Text);
-
-        string battleInput = Path.Combine(root, "battle-slice-in");
-        string battleOutput = Path.Combine(Project, "Assets", "PrepareTests", "BattleSlice-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(battleInput);
-        File.Copy(Path.Combine(repo, "tests", "Fixtures", "ModernBattleData", "battle-data.json"), Path.Combine(battleInput, "battle-data.json"));
-        try
-        {
-            var battleResult = await PrepareProcessRunner.Run(Godot,
-                ["--headless", "--path", Project, "res://Editor/PrepareBattleData.tscn", "--", "--battle-input", battleInput, "--battle-output", battleOutput]);
-            Assert.True(battleResult.ExitCode == 0, battleResult.Text);
-            Assert.Contains("PAL_PREPARE_BATTLE_DATA:BattleContent.tres", battleResult.Text);
-            Assert.True(File.Exists(Path.Combine(battleOutput, "BattleContent.tres")));
-        }
-        finally
-        {
-            if (Directory.Exists(battleOutput)) Directory.Delete(battleOutput, true);
-        }
-    }
-
     [Theory]
     [InlineData("missing")]
     [InlineData("duplicate")]

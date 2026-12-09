@@ -145,39 +145,6 @@ public partial class PalStoryBattleView : Node2D
             indexedSummonFrames[(chunkIndex, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
 
-    internal static void ValidateUi(CheckedStoryProfile story)
-    {
-        foreach (int id in new[] { AttackWord, TargetWord, MissWord, CriticalWord, HpWord, BoostWord,
-            ExpWord, CashWord, LevelUpWord, LearnedMagicWord, EscapeFailWord })
-        {
-            if (!story.SelectedWords.TryGetValue(id, out string? text) || string.IsNullOrWhiteSpace(text))
-                throw new InvalidDataException($"Story battle UI requires nonempty WORD {id}.");
-            ValidateText(story.Font, text);
-        }
-        ValidateText(story.Font, "0123456789:/ ");
-    }
-
-    private static void ValidateText(PalDialogueFont font, string text)
-    {
-        foreach (var rune in text.EnumerateRunes()) if (rune.Value != ' ') _ = font.GetGlyph(rune.Value).IsSet(0, 0);
-    }
-
-    public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
-    {
-        ArgumentNullException.ThrowIfNull(story);
-        string[] playerNames = story.BattleContent.Players.Select((p, idx) =>
-            p.NameObjectId is int nameId && story.SelectedWords.TryGetValue(nameId, out string? n) && !string.IsNullOrWhiteSpace(n)
-                ? n : $"P{idx + 1}").ToArray();
-        Initialize(
-            story.Palette,
-            story.Font,
-            story.SelectedWords,
-            story.BattleContent.Players.Select(p => p.MaxHp).ToArray(),
-            visual,
-            enemyTeamId,
-            playerNames);
-    }
-
     public void Initialize(
         IReadOnlyList<Color> palette,
         PalDialogueFont? font,
