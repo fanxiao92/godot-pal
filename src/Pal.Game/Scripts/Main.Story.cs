@@ -134,13 +134,38 @@ public partial class Main
     public int StoryBattleSpellCompletions { get; private set; }
     public int StoryBattleCastSegmentCompletions { get; private set; }
 
+    private static PalSprite LoadStoryBattleUiSprite(string battleUiSprites)
+    {
+        string trimmed = battleUiSprites.TrimEnd('/');
+        string uri;
+        if (trimmed.EndsWith(".res", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith(".tres", StringComparison.OrdinalIgnoreCase))
+        {
+            uri = trimmed;
+        }
+        else
+        {
+            string resUri = trimmed + "/Sprites/9.res";
+            string tresUri = trimmed + "/Sprites/9.tres";
+            uri = ResourceLoader.Exists(resUri) ? resUri
+                : ResourceLoader.Exists(tresUri) ? tresUri
+                : resUri;
+        }
+        if (!ResourceLoader.Exists(uri))
+            throw new InvalidDataException($"{uri}: missing native battle UI sprite (DATA.MKF chunk 9)");
+        return ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+            ?? throw new InvalidDataException($"{uri}: failed to load native battle UI sprite (DATA.MKF chunk 9)");
+    }
+
     private void InitializeStory(GameSceneConfiguration selected)
     {
         // All capability, hash and native validation completes before publishing children.
         var checkedStory = NativeStoryProfile.Load(selected.StoryProfile!, selected.Language);
         var checkedVisual = NativeBattleVisualProfile.Load(selected.VisualProfile!, checkedStory);
+        if (!string.IsNullOrEmpty(selected.BattleUiSprites))
+            checkedVisual = checkedVisual.WithUiSprite(LoadStoryBattleUiSprite(selected.BattleUiSprites));
         checkedVisual.RequireReferencePresentation();
-        checkedVisual.RequireNumberPresentation();
+        checkedVisual.RequireUiSprite();
         PalStoryBattleView.ValidateUi(checkedStory);
         var map = (PalMapScene)checkedStory.Scene.Instantiate();
         PalDialogueDisplay? display = null;

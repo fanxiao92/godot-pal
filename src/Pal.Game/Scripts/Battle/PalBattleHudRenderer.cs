@@ -125,17 +125,24 @@ public partial class PalBattleHudLayer : Node2D
 
     /// <summary>Validates that <paramref name="sheet"/> contains all required authentic battle UI slices
     /// (0..8 submenu nine-slice, 18 player box, 19..39 digits/slash, 40..43 command icons, 44..46 single-line box,
-    /// 47 level-up arrow, 48..53 player faces, 66..69 target arrows). Fails closed on any missing frame.</summary>
+    /// 47 level-up arrow, 48..53 player faces, 66..69 target arrows). Fails closed on any missing frame
+    /// without polluting runtime asset consumption probes.</summary>
     public static void ValidateRequiredBattleUiSlices(PalUiSpriteSheet sheet)
     {
         ArgumentNullException.ThrowIfNull(sheet);
-        for (int i = 0; i <= 8; i++) sheet.GetSlice(i);
-        sheet.GetSlice(SpritePlayerInfoBox);
-        for (int i = 19; i <= 39; i++) sheet.GetSlice(i);
-        for (int i = 40; i <= 47; i++) sheet.GetSlice(i);
-        for (int i = SpritePlayerFaceFirst; i < SpritePlayerFaceFirst + 6; i++) sheet.GetSlice(i);
+        static void RequireFrame(PalUiSpriteSheet target, int frameIndex)
+        {
+            if (!target.HasFrame(frameIndex))
+                throw new InvalidDataException(
+                    $"UI sprite {target.SpriteId} is missing required frame {frameIndex} (available frames: {target.FrameCount}).");
+        }
+        for (int i = 0; i <= 8; i++) RequireFrame(sheet, i);
+        RequireFrame(sheet, SpritePlayerInfoBox);
+        for (int i = 19; i <= 39; i++) RequireFrame(sheet, i);
+        for (int i = 40; i <= 47; i++) RequireFrame(sheet, i);
+        for (int i = SpritePlayerFaceFirst; i < SpritePlayerFaceFirst + 6; i++) RequireFrame(sheet, i);
         for (int i = PalUiSpriteSheet.BattleTargetArrowStart; i < PalUiSpriteSheet.BattleTargetArrowStart + 4; i++)
-            sheet.GetSlice(i);
+            RequireFrame(sheet, i);
     }
 
     public void Clear()

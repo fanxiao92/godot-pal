@@ -11,7 +11,7 @@ public partial class PalBattleVisualProfile : Resource
     // sprite/effect/position. The legacy scalar single-player declaration is removed with the
     // FormatVersion bump; old shared-sprite resources are re-prepared, never dual-loaded.
     [Export] public PalBattleVisualPlayer[] Players { get; set; } = [];
-    [Export] public string NumberSpriteUri { get; set; } = "";
+    [Export] public string UiSpriteUri { get; set; } = "";
     [Export] public string PaletteUri { get; set; } = "";
     [Export] public PalBattleVisualTeam[] Teams { get; set; } = [];
     // #315 M9-10 purely additive spell VFX bindings (empty defaults preserve existing .tres compatibility):

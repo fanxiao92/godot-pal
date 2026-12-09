@@ -212,7 +212,7 @@ test('fixture negative mutations assert field existence rather than silently rem
   assert.ok(negativeBlock.length > 0, 'missingPresentation negative-mutation block must exist');
   assert.doesNotMatch(negativeBlock, /\.AsObject\(\)\.Remove\(/);
   assert.match(source, /if\s*\(!owner\.Remove\(field\)\)\s*throw new InvalidOperationException/);
-  assert.equal((negativeBlock.match(/RemoveRequired\([^\n]+"(?:attackEffectSpriteUri|attackEffectIndex|numberSpriteUri|idleAnimSpeed)"\)/g) ?? []).length, 4);
+  assert.equal((negativeBlock.match(/RemoveRequired\([^\n]+"(?:attackEffectSpriteUri|attackEffectIndex|uiSpriteUri|idleAnimSpeed)"\)/g) ?? []).length, 4);
 });
 test('PID-only helper and check-failure.ps1 parse through the existing PowerShell syntax entry', () => {
   for (const script of ['tools/long-running-agent/engine-processes.ps1', 'tools/long-running-agent/check-failure.ps1']) {

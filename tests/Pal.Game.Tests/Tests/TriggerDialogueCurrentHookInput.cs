@@ -150,14 +150,14 @@ internal sealed class TriggerDialogueCurrentHookInput : IDisposable
         Copy("Samples/AuthoredBattle/Visual/Enemy.tres", "Enemy");
         Copy("Samples/AuthoredBattle/Visual/Background.tres", "Background");
         Copy("Samples/AuthoredBattle/Visual/AttackEffect.tres", "AttackEffect");
-        Copy("Samples/AuthoredBattle/Visual/Numbers.tres", "Numbers");
+        Copy("Samples/AuthoredBattle/Visual/UiSprite.tres", "UiSprite");
         var palette = new PalPalette { Rgb = story.Palette.SelectMany(color => new[]
             { (byte)Math.Round(color.R * 255), (byte)Math.Round(color.G * 255), (byte)Math.Round(color.B * 255) }).ToArray() };
         NativeProfileFixture.SaveResource(palette, Leaf("Palette"));
         var visual = new PalBattleVisualProfile
         {
             FormatVersion = 2, SourceIdentity = "Synthetic current-hook Main host bindings; not retail data.",
-            PaletteUri = Leaf("Palette"), NumberSpriteUri = Leaf("Numbers"),
+            PaletteUri = Leaf("Palette"), UiSpriteUri = Leaf("UiSprite"),
             Players = [new PalBattleVisualPlayer { RoleId = 0, PlayerSpriteUri = Leaf("Player0"), PlayerPosition = new(200, 176),
                            AttackEffectSpriteUri = Leaf("AttackEffect"), AttackEffectIndex = 0 },
                        new PalBattleVisualPlayer { RoleId = 1, PlayerSpriteUri = Leaf("Player1"), PlayerPosition = new(256, 152),
@@ -167,7 +167,7 @@ internal sealed class TriggerDialogueCurrentHookInput : IDisposable
                 { TargetId = enemy.Id, EnemyPosition = new(70 + slot * 70, 130 - slot * 24), EnemySpriteUri = Leaf("Enemy"),
                   IdleFrames = 1, IdleAnimSpeed = 2, MagicFrames = 1, AttackFrames = 1, ActWaitFrames = 1 }).ToArray() }]
         };
-        foreach (string uri in new[] { visual.PaletteUri, visual.NumberSpriteUri, Leaf("Player0"), Leaf("Player1"),
+        foreach (string uri in new[] { visual.PaletteUri, visual.UiSpriteUri, Leaf("Player0"), Leaf("Player1"),
                      Leaf("AttackEffect"), Leaf("Enemy"), Leaf("Background") })
             visual.ResourceSha256[uri] = Godot.FileAccess.GetSha256(uri);
         string path = files.Root + "/Main-Visual.tres";

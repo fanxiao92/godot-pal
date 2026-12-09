@@ -48,7 +48,8 @@ public sealed class PalUiSpriteSheet
     public bool HasFrame(int frameIndex) =>
         frameIndex >= 0
         && frameIndex < sourceSprite.Frames.Count
-        && sourceSprite.Frames[frameIndex] is { Width: > 0, Height: > 0 };
+        && sourceSprite.Frames[frameIndex] is { Width: > 0, Height: > 0 } frame
+        && frame.Index == frameIndex;
 
     /// <summary>Returns the cached RG8 slice for <paramref name="frameIndex"/>, failing closed with
     /// <see cref="InvalidDataException"/> if the frame is missing or invalid.</summary>

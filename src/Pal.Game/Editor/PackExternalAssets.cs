@@ -139,6 +139,7 @@ public partial class PackExternalAssets : Node
             if (packAssets)
             {
                 assetsImportedCount = PackDomain(new DomainPackRequest(
+                    sourceRoot,
                     outRoot,
                     stagingDir,
                     importedRoot,
@@ -152,6 +153,7 @@ public partial class PackExternalAssets : Node
             if (packAudio)
             {
                 audioImportedCount = PackDomain(new DomainPackRequest(
+                    sourceRoot,
                     outRoot,
                     stagingDir,
                     importedRoot,
@@ -180,6 +182,7 @@ public partial class PackExternalAssets : Node
     private sealed record PackFileEntry(string VirtualUri, string DiskPath);
 
     private sealed record DomainPackRequest(
+        string SourceRoot,
         string OutRoot,
         string StagingDir,
         string ImportedRoot,
@@ -207,7 +210,7 @@ public partial class PackExternalAssets : Node
     private static int PackDomain(DomainPackRequest request)
     {
         Require(request.DomainEntries.Count > 0, $"no {request.PackKind} files found to pack into {request.PackFileName}");
-        List<PackFileEntry> importedEntries = ResolveImportedDependencies(request.DomainEntries, request.ImportedRoot);
+        List<PackFileEntry> importedEntries = ResolveImportedDependencies(request.SourceRoot, request.DomainEntries, request.ImportedRoot);
         WriteDomainPack(request, importedEntries);
         return importedEntries.Count;
     }
@@ -270,6 +273,8 @@ public partial class PackExternalAssets : Node
     {
         if (string.Equals(dirName, ".stamps", StringComparison.OrdinalIgnoreCase))
             return true;
+        if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
+            return true;
         if (string.Equals(relDir, "Packs", StringComparison.OrdinalIgnoreCase))
             return true;
         return false;
@@ -293,10 +298,11 @@ public partial class PackExternalAssets : Node
         || relPath.StartsWith("Audio/", StringComparison.OrdinalIgnoreCase);
 
     private static List<PackFileEntry> ResolveImportedDependencies(
+        string sourceRoot,
         List<PackFileEntry> domainEntries,
         string importedRoot)
     {
-        var referencedRelPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var referencedRelPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (PackFileEntry entry in domainEntries)
         {
             if (!entry.DiskPath.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
@@ -314,7 +320,7 @@ public partial class PackExternalAssets : Node
                         && !relImported.StartsWith('/')
                         && !relImported.Contains("..", StringComparison.Ordinal),
                         $"unsafe imported dependency path in '{entry.VirtualUri}': {relImported}");
-                    referencedRelPaths.Add(relImported);
+                    referencedRelPaths.TryAdd(relImported, entry.DiskPath);
                 }
             }
         }
@@ -322,17 +328,14 @@ public partial class PackExternalAssets : Node
         if (referencedRelPaths.Count == 0)
             return [];
 
-        Require(
-            Directory.Exists(importedRoot),
-            $"imported cache directory is missing ({importedRoot}) while {referencedRelPaths.Count} imported artifact(s) are referenced by *.import files; run `./pal.ps1 godot import` or `./pal.ps1 assets prepare --scope full` first");
-
         var resolved = new List<PackFileEntry>(referencedRelPaths.Count);
         var missing = new List<string>();
-        foreach (string relImported in referencedRelPaths.Order(StringComparer.Ordinal))
+        foreach (KeyValuePair<string, string> pair in referencedRelPaths.OrderBy(kv => kv.Key, StringComparer.Ordinal))
         {
-            string diskPath = Path.GetFullPath(Path.Combine(importedRoot, relImported.Replace('/', Path.DirectorySeparatorChar)));
-            Require(IsInside(diskPath, importedRoot), $"imported dependency escapes imported root: {relImported}");
-            if (!File.Exists(diskPath))
+            string relImported = pair.Key;
+            string importDiskPath = pair.Value;
+            string? diskPath = TryResolveImportedDiskPath(sourceRoot, importDiskPath, importedRoot, relImported);
+            if (diskPath is null)
             {
                 missing.Add(ImportedVirtualPrefix + relImported);
                 continue;
@@ -350,6 +353,38 @@ public partial class PackExternalAssets : Node
         }
 
         return resolved;
+    }
+
+    private static string? TryResolveImportedDiskPath(
+        string sourceRoot,
+        string importDiskPath,
+        string importedRoot,
+        string relImported)
+    {
+        string relPlatform = relImported.Replace('/', Path.DirectorySeparatorChar);
+        string? cursor = Path.GetDirectoryName(importDiskPath);
+        while (!string.IsNullOrEmpty(cursor) && IsInside(cursor, sourceRoot))
+        {
+            string localImportedRoot = Path.Combine(cursor, ".godot", "imported");
+            string localCandidate = Path.GetFullPath(Path.Combine(localImportedRoot, relPlatform));
+            Require(IsInside(localCandidate, localImportedRoot), $"imported dependency escapes imported root: {relImported}");
+            if (File.Exists(localCandidate))
+                return localCandidate;
+
+            if (string.Equals(cursor, sourceRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                break;
+            cursor = Path.GetDirectoryName(cursor);
+        }
+
+        if (Directory.Exists(importedRoot))
+        {
+            string globalCandidate = Path.GetFullPath(Path.Combine(importedRoot, relPlatform));
+            Require(IsInside(globalCandidate, importedRoot), $"imported dependency escapes imported root: {relImported}");
+            if (File.Exists(globalCandidate))
+                return globalCandidate;
+        }
+
+        return null;
     }
 
     private static void WriteDomainPack(DomainPackRequest request, List<PackFileEntry> importedEntries)

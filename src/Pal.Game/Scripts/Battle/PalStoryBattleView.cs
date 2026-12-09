@@ -219,15 +219,14 @@ public partial class PalStoryBattleView : Node2D
                     frame.Width, frame.Height, frame.Indices, frame.Alpha);
             }
 
-        if (visual.NumberSprite is not null)
+        if (visual.UiSprite is not null)
         {
-            uiSpriteSheet = new PalUiSpriteSheet(visual.NumberSprite);
-            if (requireNativeUiSprites)
-                PalBattleHudLayer.ValidateRequiredBattleUiSlices(uiSpriteSheet);
+            uiSpriteSheet = new PalUiSpriteSheet(visual.UiSprite);
+            PalBattleHudLayer.ValidateRequiredBattleUiSlices(uiSpriteSheet);
         }
         else if (requireNativeUiSprites)
         {
-            throw new InvalidDataException("Battle HUD requires native gpSpriteUI (DATA.MKF chunk 9) slices; synthetic fallback is forbidden.");
+            throw new InvalidDataException("Battle HUD requires gpSpriteUI (DATA.MKF chunk 9) slices; synthetic fallback is forbidden.");
         }
 
         InitializeRouteCResources();

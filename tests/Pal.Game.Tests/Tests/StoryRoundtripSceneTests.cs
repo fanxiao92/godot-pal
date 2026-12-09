@@ -901,7 +901,7 @@ public class StoryRoundtripSceneTests
         AssertThat(visual.Teams.Count).IsEqual(1); // Format remains legal independently of selected capability.
         using var host = new StoryHost(GameSceneConfiguration.FromArguments("--story-profile", fixture.StoryUri,
             "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1"));
-        AssertThat(host.Main.Failure!.Contains(missing == "effect" ? "attack effect" : "NumberSpriteUri")).IsTrue();
+        AssertThat(host.Main.Failure!.Contains(missing == "effect" ? "attack effect" : "UiSpriteUri")).IsTrue();
         AssertThat(host.Main.GetChildCount()).IsEqual(0);
         AssertThat(host.Main.Dialogue).IsNull(); AssertThat(host.Main.StoryBattle).IsNull();
     }
