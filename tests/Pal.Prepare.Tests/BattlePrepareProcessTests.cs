@@ -44,7 +44,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
         Assert.Equal(before, Snapshot(Input));
 
         string battleUri = ToUri(prepared);
-        var main = await PrepareProcessTests.Run(Godot, "--headless", "--path", Path.Combine(repo, "src", "Pal.Game"),
+        var main = await PrepareProcessRunner.Run(Godot, "--headless", "--path", Path.Combine(repo, "src", "Pal.Game"),
             "--quit-after", "4", "--", "--m4-first-battle-profile", battleUri, "--m4-first-battle-language", "en");
         Assert.True(main.ExitCode == 0, main.Text);
         Assert.Contains("PAL_MAP_LOADED:" + staticUri + "/Scenes/Scene.tscn", main.Text);
@@ -67,7 +67,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
         string cleanupOutput = Path.Combine(cleanupRoot, "new-parent", "new-output");
         string contextPath = Path.Combine(Input, "battle-context.json");
         byte[] contextBytes = File.ReadAllBytes(contextPath);
-        Task<PrepareProcessTests.Result> changedSourcePreparation = Prepare(cleanupOutput, staticUri, staticProfile);
+        Task<PrepareProcessRunner.Result> changedSourcePreparation = Prepare(cleanupOutput, staticUri, staticProfile);
         using (var writerTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120)))
         {
             await Task.Run(() =>
@@ -81,7 +81,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
                 File.AppendAllText(contextPath, " ");
             }, writerTimeout.Token);
         }
-        PrepareProcessTests.Result changedSource;
+        PrepareProcessRunner.Result changedSource;
         try { changedSource = await changedSourcePreparation; }
         finally { File.WriteAllBytes(contextPath, contextBytes); }
         Assert.Equal(1, changedSource.ExitCode);
@@ -91,7 +91,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
         string racedOutput = Path.Combine(battleOutput, "new-parent", "new-output");
         string racedDestination = Path.Combine(racedOutput, "Battle", "Profile.tres");
         byte[] sentinel = Encoding.UTF8.GetBytes("test-owned publication collision");
-        Task<PrepareProcessTests.Result> collidedPreparation = Prepare(racedOutput, staticUri, staticProfile);
+        Task<PrepareProcessRunner.Result> collidedPreparation = Prepare(racedOutput, staticUri, staticProfile);
         using (var writerTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(120)))
         {
             await Task.Run(() =>
@@ -107,7 +107,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
                 destination.Write(sentinel);
             }, writerTimeout.Token);
         }
-        PrepareProcessTests.Result collided = await collidedPreparation;
+        PrepareProcessRunner.Result collided = await collidedPreparation;
         Assert.Equal(1, collided.ExitCode);
         Assert.Contains("Battle context native import failed", collided.Text);
         Assert.Equal(sentinel, File.ReadAllBytes(racedDestination));
@@ -115,14 +115,14 @@ public sealed class BattlePrepareProcessTests : IDisposable
 
         string publishedOutput = battleOutput + "-published";
         string destination = Path.Combine(publishedOutput, "Battle", "Profile.tres");
-        Task<PrepareProcessTests.Result> publication = Prepare(publishedOutput, staticUri, staticProfile);
+        Task<PrepareProcessRunner.Result> publication = Prepare(publishedOutput, staticUri, staticProfile);
         bool observedZero = false;
         while (!publication.IsCompleted)
         {
             if (File.Exists(destination) && new FileInfo(destination).Length == 0) observedZero = true;
             await Task.Yield();
         }
-        PrepareProcessTests.Result published = await publication;
+        PrepareProcessRunner.Result published = await publication;
         Assert.True(published.ExitCode == 0, published.Text);
         Assert.False(observedZero);
         Assert.True(File.Exists(destination) && new FileInfo(destination).Length > 0);
@@ -247,7 +247,7 @@ public sealed class BattlePrepareProcessTests : IDisposable
         {
             string unavailable = Path.Combine(root, "godot-must-not-start.exe");
             string staticUri = ToUri(staticRoot);
-            var result = await PrepareProcessTests.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-BattleContext.ps1"),
+            var result = await PrepareProcessRunner.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-BattleContext.ps1"),
                 "-InputPath", link, "-OutputPath", battleOutput, "-StaticResources", staticUri, "-StaticProfile", staticUri + "/Profile.tres", "-GodotPath", unavailable);
             Assert.Equal(1, result.ExitCode);
             Assert.Contains("reparse", result.Text, StringComparison.OrdinalIgnoreCase);
@@ -259,21 +259,21 @@ public sealed class BattlePrepareProcessTests : IDisposable
 
     private async Task<(string Root, string Profile)> PrepareStatic()
     {
-        var scene = await PrepareProcessTests.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
+        var scene = await PrepareProcessRunner.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
             "-InputPath", StaticInput, "-OutputPath", staticOutput, "-GodotPath", Godot);
         Assert.True(scene.ExitCode == 0, scene.Text);
         string staticUri = ToUri(staticOutput);
-        var profile = await PrepareProcessTests.Run(Godot, "--headless", "--path", Path.Combine(repo, "src", "Pal.Game"),
+        var profile = await PrepareProcessRunner.Run(Godot, "--headless", "--path", Path.Combine(repo, "src", "Pal.Game"),
             "--script", Path.Combine(repo, "tests", "Fixtures", "WriteStartupProfile.gd"), "--", "--native-root", staticUri, "--first-battle");
         Assert.True(profile.ExitCode == 0, profile.Text);
         return (staticUri, staticUri + "/Profiles/Startup.tres");
     }
 
-    private Task<PrepareProcessTests.Result> Prepare(string output, string staticUri, string staticProfile) =>
+    private Task<PrepareProcessRunner.Result> Prepare(string output, string staticUri, string staticProfile) =>
         PrepareWithGodot(output, staticUri, staticProfile, Godot);
 
-    private Task<PrepareProcessTests.Result> PrepareWithGodot(string output, string staticUri, string staticProfile, string godot) =>
-        PrepareProcessTests.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-BattleContext.ps1"),
+    private Task<PrepareProcessRunner.Result> PrepareWithGodot(string output, string staticUri, string staticProfile, string godot) =>
+        PrepareProcessRunner.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-BattleContext.ps1"),
             "-InputPath", Input, "-OutputPath", output, "-StaticResources", staticUri, "-StaticProfile", staticProfile, "-GodotPath", godot);
 
     private static BattleContextTestFixture ValidBattleContext()
@@ -306,8 +306,8 @@ public sealed class BattlePrepareProcessTests : IDisposable
         if (OperatingSystem.IsWindows())
         {
             var created = directory
-                ? await PrepareProcessTests.Run("cmd.exe", "/c", "mklink", "/J", link, target)
-                : await PrepareProcessTests.Run("cmd.exe", "/c", "mklink", link, target);
+                ? await PrepareProcessRunner.Run("cmd.exe", "/c", "mklink", "/J", link, target)
+                : await PrepareProcessRunner.Run("cmd.exe", "/c", "mklink", link, target);
             Assert.True(created.ExitCode == 0, created.Text);
         }
         else if (directory) Directory.CreateSymbolicLink(link, target);

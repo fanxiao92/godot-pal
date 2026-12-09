@@ -46,7 +46,7 @@ public partial class PrepareWorld : Node
                 "native world output must be under project Assets");
             string relative = Path.GetRelativePath(assets, outputFull);
             output = "res://Assets" + (relative == "." ? "" : "/" + relative.Replace('\\', '/'));
-            NativeExplorationProfile.ValidateUri(output);
+            NativeContentDependencies.ValidateUri(output);
 
             PreparationPathSafety.CheckTreeNoReparse(root);
             PreparationPathSafety.CheckNoReparse(outputFull, allowMissing: true);
@@ -187,7 +187,7 @@ public partial class PrepareWorld : Node
                 PaletteId = pid,
                 Lighting = Text(pal, "lighting"),
                 SelectedLighting = Text(pal, "selectedLighting"),
-                Source = PrepareScene.Metadata(pal.GetProperty("source")),
+                Source = PreparationJsonMetadata.FromJson(pal.GetProperty("source")),
                 Rgb = PackRgb(pal.GetProperty("colors")),
             }, rel);
             palettes.Add(pid, res);
@@ -201,7 +201,7 @@ public partial class PrepareWorld : Node
                     PaletteId = pid,
                     Lighting = "night",
                     SelectedLighting = "night",
-                    Source = PrepareScene.Metadata(pal.GetProperty("source")),
+                    Source = PreparationJsonMetadata.FromJson(pal.GetProperty("source")),
                     Rgb = PackRgb(pal.GetProperty("nightColors")),
                 }, nightRel);
                 nightPaletteUris[pid] = output + "/" + nightRel;
@@ -218,7 +218,7 @@ public partial class PrepareWorld : Node
             var tiles = Save(new PalTiles
             {
                 MapId = mapId,
-                Source = PrepareScene.Metadata(tilesEl.GetProperty("source")),
+                Source = PreparationJsonMetadata.FromJson(tilesEl.GetProperty("source")),
                 Frames = Frames(tilesEl),
             }, tilesRel, compress: true);
 
@@ -232,9 +232,9 @@ public partial class PrepareWorld : Node
                 HalfRows = Int(mapEl, "halfRows"),
                 DecodedByteLength = Int(mapEl, "decodedByteLength"),
                 CellOrder = Text(mapEl, "cellOrder"),
-                Source = PrepareScene.Metadata(mapEl.GetProperty("source")),
-                Coordinates = mapEl.TryGetProperty("coordinates", out var coords) && coords.ValueKind == JsonValueKind.Object ? PrepareScene.Metadata(coords) : new Dictionary(),
-                PreviewMetadata = previewPng is not null ? PrepareScene.Metadata(mapEl.GetProperty("preview")) : new Dictionary(),
+                Source = PreparationJsonMetadata.FromJson(mapEl.GetProperty("source")),
+                Coordinates = mapEl.TryGetProperty("coordinates", out var coords) && coords.ValueKind == JsonValueKind.Object ? PreparationJsonMetadata.FromJson(coords) : new Dictionary(),
+                PreviewMetadata = previewPng is not null ? PreparationJsonMetadata.FromJson(mapEl.GetProperty("preview")) : new Dictionary(),
                 Preview = null!,
                 Tiles = tiles,
                 RawCells = cells.Select(c => (long)c.GetProperty("raw").GetUInt32()).ToArray(),
@@ -265,7 +265,7 @@ public partial class PrepareWorld : Node
                 SpriteId = spriteId,
                 DecodedByteLength = Int(spriteEl, "decodedByteLength"),
                 FrameCount = Int(spriteEl, "frameCount"),
-                Source = PrepareScene.Metadata(spriteEl.GetProperty("source")),
+                Source = PreparationJsonMetadata.FromJson(spriteEl.GetProperty("source")),
                 Frames = Frames(spriteEl),
             }, rel, compress: true);
             nativeSprites.Add(spriteId, sprite);
@@ -339,7 +339,7 @@ public partial class PrepareWorld : Node
             {
                 ObjectId = objectIndex++,
                 View = Text(rec, "view"),
-                Fields = PrepareScene.Metadata(rec),
+                Fields = PreparationJsonMetadata.FromJson(rec),
             });
         }
         Save(eventArchive, "EventArchive.res", compress: true);
@@ -347,7 +347,7 @@ public partial class PrepareWorld : Node
         // 6. Selected Scene-{id}.tres (NO .tscn files!)
         var archiveSources = new Godot.Collections.Array<Dictionary>();
         foreach (var src in bundle.Manifest.GetProperty("sources").EnumerateArray())
-            archiveSources.Add(PrepareScene.Metadata(src));
+            archiveSources.Add(PreparationJsonMetadata.FromJson(src));
 
         var partyRoleRows = bundle.WorldScenes.GetProperty("partyRoleSprites").EnumerateArray().ToArray();
         var partyRoleSpriteIds = partyRoleRows.Select(r => Int(r, "wSpriteNum")).ToArray();

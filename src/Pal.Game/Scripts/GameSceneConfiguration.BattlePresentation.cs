@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Pal.Game.Profiles;
+using Pal.Game.Resources;
 
 namespace Pal.Game;
 
@@ -38,7 +38,7 @@ public sealed partial class GameSceneConfiguration
         string Native(string name, string fallback)
         {
             string value = options.GetValueOrDefault(name, fallback);
-            NativeExplorationProfile.ValidateUri(value);
+            NativeContentDependencies.ValidateUri(value);
             return value;
         }
         string language = options.GetValueOrDefault("--story-language", "zh-Hans");

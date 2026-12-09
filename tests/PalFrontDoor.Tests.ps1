@@ -132,8 +132,8 @@ try {
 
     $selExtract = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/Pal.Extract/Program.cs')
     Assert-Equal 'targeted' $selExtract.Mode 'Pal.Extract -> targeted'
-    Assert-SetEqual @('extract-unit', 'extract-integration', 'prepare') $selExtract.Targets 'Pal.Extract -> extract-unit, extract-integration, prepare'
-    Pass 'affected selection: Pal.Extract -> extract-unit, extract-integration, prepare'
+    Assert-SetEqual @('extract-unit', 'extract-integration', 'prepare', 'game:*') $selExtract.Targets 'Pal.Extract -> extract-unit, extract-integration, prepare, game:*'
+    Pass 'affected selection: Pal.Extract -> extract-unit, extract-integration, prepare, game:*'
 
     $selLinked = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Fixtures/BattleContextTestFixture.cs')
     Assert-Equal 'targeted' $selLinked.Mode 'BattleContextTestFixture -> targeted'

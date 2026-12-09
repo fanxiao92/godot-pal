@@ -116,7 +116,7 @@ func _init() -> void:
 	quit(0)
 """, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        var mountCheck = await PrepareProcessTests.Run(
+        var mountCheck = await PrepareProcessRunner.Run(
             Godot,
             "--headless", "--audio-driver", "Dummy",
             "--path", Project,
@@ -249,7 +249,7 @@ func _init() -> void:
         File.WriteAllBytes(Path.Combine(ImportedDir, "Unreferenced.png-999999.ctex"), [0x00, 0x01, 0x02, 0x03]);
     }
 
-    private Task<PrepareProcessTests.Result> RunPackScript(params string[] extraArgs)
+    private Task<PrepareProcessRunner.Result> RunPackScript(params string[] extraArgs)
     {
         var args = new List<string>
         {
@@ -266,7 +266,7 @@ func _init() -> void:
         }
         args.AddRange(extraArgs);
 
-        return PrepareProcessTests.RunWithEnv(
+        return PrepareProcessRunner.RunWithEnv(
             "pwsh",
             new Dictionary<string, string> { ["PAL_PACK_SKIP_BUILD"] = "1" },
             args.ToArray());

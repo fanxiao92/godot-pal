@@ -193,15 +193,15 @@ public sealed class ProjectedStoryChainTests : IDisposable
         ["actWaitFrames"] = 0
     };
 
-    private Task<PrepareProcessTests.Result> Cli(params string[] args) =>
-        PrepareProcessTests.Run(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+    private Task<PrepareProcessRunner.Result> Cli(params string[] args) =>
+        PrepareProcessRunner.Run(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
             [Path.Combine(AppContext.BaseDirectory, "cli", "Pal.Extract.dll"), .. args]);
 
-    private Task<PrepareProcessTests.Result> GodotScene(string scene, params string[] args) =>
-        PrepareProcessTests.Run(Godot, ["--headless", "--path", GameProject, scene, "--", .. args]);
+    private Task<PrepareProcessRunner.Result> GodotScene(string scene, params string[] args) =>
+        PrepareProcessRunner.Run(Godot, ["--headless", "--path", GameProject, scene, "--", .. args]);
 
-    private Task<PrepareProcessTests.Result> TestGodotScene(string scene, params string[] args) =>
-        PrepareProcessTests.Run(Godot, ["--headless", "--path", TestGameProject, scene, "--", .. args]);
+    private Task<PrepareProcessRunner.Result> TestGodotScene(string scene, params string[] args) =>
+        PrepareProcessRunner.Run(Godot, ["--headless", "--path", TestGameProject, scene, "--", .. args]);
 
     private (string Uri, string Path) NewAssetOutput(string suffix)
     {

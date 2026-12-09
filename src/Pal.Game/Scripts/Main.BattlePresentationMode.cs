@@ -48,8 +48,8 @@ public partial class Main
     {
         var input = selected.BattlePresentation!;
         var plan = BattlePresentationPlan.Deserialize(ReadPresentationFile(input.PlanPath));
-        NativeExplorationProfile.ValidateUri(plan.PaletteUri);
-        NativeExplorationProfile.ValidateUri(plan.BackgroundUri);
+        NativeContentDependencies.ValidateUri(plan.PaletteUri);
+        NativeContentDependencies.ValidateUri(plan.BackgroundUri);
         var paletteResource = ResourceLoader.Load<PalPalette>(plan.PaletteUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("Battle presentation native palette is missing.");
         if (paletteResource.Rgb.Length != 768 || paletteResource.SelectedLighting is not ("day" or "night"))
@@ -68,7 +68,7 @@ public partial class Main
             if (metadata.FormatVersion != 1 || metadata.BundleSha256.Length != 64
                 || metadata.BundleSha256.Any(letter => !char.IsAsciiHexDigit(letter)))
                 throw new InvalidDataException("Native presentation metadata identity is invalid.");
-            NativeExplorationProfile.ValidateUri(metadata.EventArchiveUri);
+            NativeContentDependencies.ValidateUri(metadata.EventArchiveUri);
             var archive = ResourceLoader.Load<PalEventArchive>(metadata.EventArchiveUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("Native presentation event archive is missing.");
             if (archive.FormatVersion != 1 || archive.SourceIdentity != metadata.BundleSha256
@@ -164,7 +164,7 @@ public partial class Main
             var bindings = night ? metadata.NightPaletteUris : metadata.PaletteUris;
             if (bindings.TryGetValue(paletteId, out string uri))
             {
-                NativeExplorationProfile.ValidateUri(uri);
+                NativeContentDependencies.ValidateUri(uri);
                 resource = ResourceLoader.Load<PalPalette>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             }
         }

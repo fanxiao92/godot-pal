@@ -320,28 +320,7 @@ public static partial class CampaignClosureAuditor
             bool hasDataDialogPrompt = dataArchive.Chunks.Count > Win95AssetBaseline.DataDialogPromptSpriteChunk
                 && dataArchive.Chunks[Win95AssetBaseline.DataDialogPromptSpriteChunk].ByteLength > 0;
 
-            HashSet<int> availableMessages = scope == AuditScope.Full ? LoadAvailableDialogueMessages(preparedDirectory) : [];
-            HashSet<int> availableStores = scope == AuditScope.Full ? LoadAvailableStores(preparedDirectory) : [];
-
-            var availability = new CampaignClosureAvailability(
-                HasMap: id => HasMap(preparedDirectory, id),
-                HasSprite: id => HasWorldSprite(preparedDirectory, id),
-                HasPalette: id => HasPalette(preparedDirectory, id),
-                HasPortrait: id => HasPortrait(preparedDirectory, id),
-                HasDialogueMessage: id => availableMessages.Contains(id),
-                HasAudioBgm: id => HasAudioBgm(preparedDirectory, id),
-                HasAudioSfx: id => HasAudioSfx(preparedDirectory, id),
-                HasCutsceneRng: id => HasCutsceneRng(preparedDirectory, id),
-                HasCutsceneFbp: id => HasCutsceneFbp(preparedDirectory, id),
-                HasCutsceneMgo: id => HasCutsceneMgo(preparedDirectory, id),
-                HasBattleEnemySprite: id => HasBattleSprite(preparedDirectory, "EnemySprites", id),
-                HasBattleFighterSprite: id => HasFighterSprite(preparedDirectory, id),
-                HasBattleFireEffect: id => HasBattleSprite(preparedDirectory, "FireEffects", id),
-                HasBattleEffectSprite: id => HasBattleSprite(preparedDirectory, "EffectSprite", id),
-                HasItemIcon: id => HasBattleSprite(preparedDirectory, "ItemBitmaps", id),
-                HasStore: id => availableStores.Contains(id),
-                HasUiSprite: id => HasBattleSprite(preparedDirectory, "UiSprite", id),
-                HasDialogPromptSprite: _ => HasDialogPromptSprite(preparedDirectory));
+            CampaignClosureAvailability availability = CreatePreparedAvailability(preparedDirectory, scope);
 
             return AuditFromChunksCore(
                 eventObjectsRaw,
@@ -443,6 +422,37 @@ public static partial class CampaignClosureAuditor
             passed,
             undeclaredNonEmpty,
             chunks);
+    }
+
+    public static CampaignClosureAvailability CreatePreparedAvailability(
+        string preparedDirectory,
+        AuditScope scope = AuditScope.Full)
+    {
+        if (string.IsNullOrWhiteSpace(preparedDirectory) || !Directory.Exists(preparedDirectory))
+            throw new InvalidDataException("Prepared output directory does not exist.");
+
+        HashSet<int> availableMessages = scope == AuditScope.Full ? LoadAvailableDialogueMessages(preparedDirectory) : [];
+        HashSet<int> availableStores = scope == AuditScope.Full ? LoadAvailableStores(preparedDirectory) : [];
+
+        return new CampaignClosureAvailability(
+            HasMap: id => HasMap(preparedDirectory, id),
+            HasSprite: id => HasWorldSprite(preparedDirectory, id),
+            HasPalette: id => HasPalette(preparedDirectory, id),
+            HasPortrait: id => HasPortrait(preparedDirectory, id),
+            HasDialogueMessage: id => availableMessages.Contains(id),
+            HasAudioBgm: id => HasAudioBgm(preparedDirectory, id),
+            HasAudioSfx: id => HasAudioSfx(preparedDirectory, id),
+            HasCutsceneRng: id => HasCutsceneRng(preparedDirectory, id),
+            HasCutsceneFbp: id => HasCutsceneFbp(preparedDirectory, id),
+            HasCutsceneMgo: id => HasCutsceneMgo(preparedDirectory, id),
+            HasBattleEnemySprite: id => HasBattleSprite(preparedDirectory, "EnemySprites", id),
+            HasBattleFighterSprite: id => HasFighterSprite(preparedDirectory, id),
+            HasBattleFireEffect: id => HasBattleSprite(preparedDirectory, "FireEffects", id),
+            HasBattleEffectSprite: id => HasBattleSprite(preparedDirectory, "EffectSprite", id),
+            HasItemIcon: id => HasBattleSprite(preparedDirectory, "ItemBitmaps", id),
+            HasStore: id => availableStores.Contains(id),
+            HasUiSprite: id => HasBattleSprite(preparedDirectory, "UiSprite", id),
+            HasDialogPromptSprite: _ => HasDialogPromptSprite(preparedDirectory));
     }
 
     public static CampaignClosureReport AuditFromChunks(

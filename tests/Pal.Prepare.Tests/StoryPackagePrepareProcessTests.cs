@@ -191,16 +191,16 @@ public sealed class StoryPackagePrepareProcessTests : IDisposable
         string staticInput = Path.Combine(root, "static"), staticOutput = Path.Combine(native, "Static");
         M1Bundle.Write(staticInput);
         M1Bundle.Mutate(staticInput, "scene.json", node => node["objects"]![0]!["wTriggerScript"] = 1);
-        var prepared = await PrepareProcessTests.Run("pwsh", "-NoProfile", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
+        var prepared = await PrepareProcessRunner.Run("pwsh", "-NoProfile", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
             "-InputPath", staticInput, "-OutputPath", staticOutput, "-GodotPath", Godot);
         Assert.True(prepared.ExitCode == 0, prepared.Text);
-        var profile = await PrepareProcessTests.Run(Godot, "--headless", "--path", Project, "--script", Path.Combine(repo, "tests", "Fixtures", "WriteStartupProfile.gd"), "--", "--native-root", Uri(staticOutput));
+        var profile = await PrepareProcessRunner.Run(Godot, "--headless", "--path", Project, "--script", Path.Combine(repo, "tests", "Fixtures", "WriteStartupProfile.gd"), "--", "--native-root", Uri(staticOutput));
         Assert.True(profile.ExitCode == 0, profile.Text);
         string numbers = Path.Combine(root, "numbers"); Directory.CreateDirectory(numbers);
         var numeric = JsonNode.Parse(File.ReadAllText(Path.Combine(repo, "tests", "Fixtures", "ModernBattleData", "battle-data.json")))!;
         foreach (string key in new[] { "roles", "players", "growth" }) numeric[key]![0]!["roleId"] = 0;
         File.WriteAllText(Path.Combine(numbers, "battle-data.json"), numeric.ToJsonString());
-        var battle = await PrepareProcessTests.Run("pwsh", "-NoProfile", "-File", Path.Combine(repo, "scripts", "Prepare-BattleData.ps1"),
+        var battle = await PrepareProcessRunner.Run("pwsh", "-NoProfile", "-File", Path.Combine(repo, "scripts", "Prepare-BattleData.ps1"),
             "-InputPath", numbers, "-OutputPath", Path.Combine(native, "Numbers"), "-GodotPath", Godot);
         Assert.True(battle.ExitCode == 0, battle.Text);
         foreach (string name in new[] { "Font.tres", "Prompt-00.tres", "Prompt-01.tres", "Prompt-02.tres" })
@@ -244,8 +244,8 @@ public sealed class StoryPackagePrepareProcessTests : IDisposable
         text.Append($"[resource]\nscript = ExtResource(\"1\")\nSpriteId = 41\nDecodedByteLength = 100\nFrameCount = {count}\nSource = {{\"author\": \"literal-process-test\"}}\nFrames = Array[Resource]([" + string.Join(",", Enumerable.Range(0, count).Select(i => $"SubResource(\"F{i}\")")) + "])\n");
         File.WriteAllText(Path.Combine(native, name), text.ToString());
     }
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot, ["--headless", "--path", Project, "res://Editor/PrepareStoryPackage.tscn", "--", .. args]);
-    private Task<PrepareProcessTests.Result> Wrapper(params string[] args) => PrepareProcessTests.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-StoryPackage.ps1"), .. args]);
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot, ["--headless", "--path", Project, "res://Editor/PrepareStoryPackage.tscn", "--", .. args]);
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-StoryPackage.ps1"), .. args]);
     private string Uri(string path) => "res://" + Path.GetRelativePath(Project, path).Replace('\\', '/');
     private static string[] Snapshot(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
         .Select(p => Path.GetRelativePath(directory, p) + ":" + M1Bundle.Hash(File.ReadAllBytes(p))).ToArray();

@@ -241,9 +241,9 @@ public sealed class BattleDataPrepareProcessTests : IDisposable
         else Assert.False(Directory.Exists(selectedOutput));
     }
 
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot,
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--path", Project, "res://Editor/PrepareBattleData.tscn", "--", .. args]);
-    private Task<PrepareProcessTests.Result> Wrapper(params string[] args) => PrepareProcessTests.Run("pwsh",
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
         ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-BattleData.ps1"), .. args]);
     private static string[] Snapshot(string directory) => Directory.GetFileSystemEntries(directory, "*", SearchOption.AllDirectories)
         .Order(StringComparer.Ordinal).Select(path => Path.GetRelativePath(directory, path) + ":" +

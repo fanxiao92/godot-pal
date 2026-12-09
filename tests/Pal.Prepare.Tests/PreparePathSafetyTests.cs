@@ -22,7 +22,7 @@ public sealed partial class PrepareProcessTests
             "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Overwrite", "true"],
             _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "0"]
         };
-        var result = await Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"), .. args]);
+        var result = await PrepareProcessRunner.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"), .. args]);
         Assert.Equal(2, result.ExitCode);
         Assert.Contains("argument error", result.Text);
         Assert.False(Directory.Exists(output));
@@ -86,7 +86,7 @@ public sealed partial class PrepareProcessTests
             // touch this project-contained package. The location diagnostic must win over
             // executable resolution, proving rejection happens before any Godot launch.
             string unavailableGodot = Path.Combine(root, "godot-must-not-start.exe");
-            var result = await Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
+            var result = await PrepareProcessRunner.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"),
                 "-InputPath", Path.Combine(projectInput, "..", Path.GetFileName(projectInput)),
                 "-OutputPath", output, "-GodotPath", unavailableGodot);
             Assert.Equal(1, result.ExitCode);
@@ -105,11 +105,11 @@ public sealed partial class PrepareProcessTests
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("existing complete M1 package", result.Text);
     }
-    private Task<Result> RunPrepare(string inputPath, string outputPath) => Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"), "-InputPath", inputPath, "-OutputPath", outputPath, "-GodotPath", Godot);
+    private Task<PrepareProcessRunner.Result> RunPrepare(string inputPath, string outputPath) => PrepareProcessRunner.Run("pwsh", "-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-GameScene.ps1"), "-InputPath", inputPath, "-OutputPath", outputPath, "-GodotPath", Godot);
     private static async Task CreateDirectoryLink(string link, string target)
     {
         if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var result = await Run("cmd.exe", "/c", "mklink", "/J", link, target);
+        var result = await PrepareProcessRunner.Run("cmd.exe", "/c", "mklink", "/J", link, target);
         Assert.True(result.ExitCode == 0, result.Text);
     }
 }

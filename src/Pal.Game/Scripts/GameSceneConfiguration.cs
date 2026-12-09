@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Globalization;
 using Pal.Game.Profiles;
+using Pal.Game.Resources;
 using Pal.Core.Events;
 
 namespace Pal.Game;
@@ -155,18 +156,18 @@ public sealed partial class GameSceneConfiguration
                 i += 2;
             }
             if (worldManifest is null) throw new InvalidDataException("World runtime requires --world-manifest");
-            NativeExplorationProfile.ValidateUri(worldManifest);
-            if (dialogueDirectory is not null) NativeExplorationProfile.ValidateUri(dialogueDirectory);
-            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
-            if (cutsceneManifest is not null) NativeExplorationProfile.ValidateUri(cutsceneManifest);
-            if (videoDirectory is not null) NativeExplorationProfile.ValidateUri(videoDirectory);
-            if (campaignData is not null) NativeExplorationProfile.ValidateUri(campaignData);
-            if (battleEnemySprites is not null) NativeExplorationProfile.ValidateUri(battleEnemySprites);
-            if (battleFighterSprites is not null) NativeExplorationProfile.ValidateUri(battleFighterSprites);
-            if (battleFireSprites is not null) NativeExplorationProfile.ValidateUri(battleFireSprites);
-            if (battleEffectSprites is not null) NativeExplorationProfile.ValidateUri(battleEffectSprites);
-            if (battleUiSprites is not null) NativeExplorationProfile.ValidateUri(battleUiSprites);
-            if (itemBitmaps is not null) NativeExplorationProfile.ValidateUri(itemBitmaps);
+            NativeContentDependencies.ValidateUri(worldManifest);
+            if (dialogueDirectory is not null) NativeContentDependencies.ValidateUri(dialogueDirectory);
+            if (audioManifest is not null) NativeContentDependencies.ValidateUri(audioManifest);
+            if (cutsceneManifest is not null) NativeContentDependencies.ValidateUri(cutsceneManifest);
+            if (videoDirectory is not null) NativeContentDependencies.ValidateUri(videoDirectory);
+            if (campaignData is not null) NativeContentDependencies.ValidateUri(campaignData);
+            if (battleEnemySprites is not null) NativeContentDependencies.ValidateUri(battleEnemySprites);
+            if (battleFighterSprites is not null) NativeContentDependencies.ValidateUri(battleFighterSprites);
+            if (battleFireSprites is not null) NativeContentDependencies.ValidateUri(battleFireSprites);
+            if (battleEffectSprites is not null) NativeContentDependencies.ValidateUri(battleEffectSprites);
+            if (battleUiSprites is not null) NativeContentDependencies.ValidateUri(battleUiSprites);
+            if (itemBitmaps is not null) NativeContentDependencies.ValidateUri(itemBitmaps);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -215,8 +216,8 @@ public sealed partial class GameSceneConfiguration
                 }
             }
             if (dynamicProfile is null) throw new InvalidDataException("Dynamic scene requires --dynamic-profile");
-            NativeExplorationProfile.ValidateUri(dynamicProfile);
-            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
+            NativeContentDependencies.ValidateUri(dynamicProfile);
+            if (audioManifest is not null) NativeContentDependencies.ValidateUri(audioManifest);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             return new("", "", false, null, null, language ?? "zh-Hans") { DynamicProfile = dynamicProfile, AudioManifest = audioManifest };
         }
@@ -240,9 +241,9 @@ public sealed partial class GameSceneConfiguration
                 }
             }
             if (story is null || visual is null) throw new InvalidDataException("Story requires both --story-profile and --battle-visual-profile");
-            NativeExplorationProfile.ValidateUri(story); NativeExplorationProfile.ValidateUri(visual);
-            if (audioManifest is not null) NativeExplorationProfile.ValidateUri(audioManifest);
-            if (battleUiSprites is not null) NativeExplorationProfile.ValidateUri(battleUiSprites);
+            NativeContentDependencies.ValidateUri(story); NativeContentDependencies.ValidateUri(visual);
+            if (audioManifest is not null) NativeContentDependencies.ValidateUri(audioManifest);
+            if (battleUiSprites is not null) NativeContentDependencies.ValidateUri(battleUiSprites);
             if (language is not (null or "zh-Hans" or "en")) throw new InvalidDataException("Story language must be zh-Hans or en");
             if (saveDirectory is not null && !PlayerSaveStorage.IsValidNamespace(saveDirectory))
                 throw new InvalidDataException("Save directory must be a controlled relative user:// namespace");
@@ -291,18 +292,18 @@ public sealed partial class GameSceneConfiguration
         string resolvedUiSprites = battleUiSprites ?? DefaultBattleUiSpritesUri;
         string resolvedItemBitmaps = itemBitmaps ?? DefaultItemBitmapsUri;
 
-        NativeExplorationProfile.ValidateUri(resolvedWorld);
-        NativeExplorationProfile.ValidateUri(resolvedDialogue);
-        NativeExplorationProfile.ValidateUri(resolvedAudio);
-        NativeExplorationProfile.ValidateUri(resolvedCutscene);
-        NativeExplorationProfile.ValidateUri(resolvedVideo);
-        NativeExplorationProfile.ValidateUri(resolvedCampaign);
-        NativeExplorationProfile.ValidateUri(resolvedEnemySprites);
-        NativeExplorationProfile.ValidateUri(resolvedFighterSprites);
-        NativeExplorationProfile.ValidateUri(resolvedFireSprites);
-        NativeExplorationProfile.ValidateUri(resolvedEffectSprites);
-        NativeExplorationProfile.ValidateUri(resolvedUiSprites);
-        NativeExplorationProfile.ValidateUri(resolvedItemBitmaps);
+        NativeContentDependencies.ValidateUri(resolvedWorld);
+        NativeContentDependencies.ValidateUri(resolvedDialogue);
+        NativeContentDependencies.ValidateUri(resolvedAudio);
+        NativeContentDependencies.ValidateUri(resolvedCutscene);
+        NativeContentDependencies.ValidateUri(resolvedVideo);
+        NativeContentDependencies.ValidateUri(resolvedCampaign);
+        NativeContentDependencies.ValidateUri(resolvedEnemySprites);
+        NativeContentDependencies.ValidateUri(resolvedFighterSprites);
+        NativeContentDependencies.ValidateUri(resolvedFireSprites);
+        NativeContentDependencies.ValidateUri(resolvedEffectSprites);
+        NativeContentDependencies.ValidateUri(resolvedUiSprites);
+        NativeContentDependencies.ValidateUri(resolvedItemBitmaps);
         if (language is not ("zh-Hans" or "en"))
             throw new InvalidDataException("Story language must be zh-Hans or en");
         if (!PlayerSaveStorage.IsValidNamespace(saveDirectory))

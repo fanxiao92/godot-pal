@@ -39,7 +39,7 @@ public static class NativeBattleVisualProfile
     {
         try
         {
-            NativeExplorationProfile.ValidateUri(uri);
+            NativeContentDependencies.ValidateUri(uri);
             // URI strings defer heavy leaf loading; preflight also protects external metadata references.
             ContentDependencies(new[] { uri });
             var native = LoadResource<PalBattleVisualProfile>(uri);
@@ -273,7 +273,7 @@ public static class NativeBattleVisualProfile
     {
         try
         {
-            NativeExplorationProfile.ValidateUri(uri);
+            NativeContentDependencies.ValidateUri(uri);
             ContentDependencies(new[] { uri });
             return ReadAndValidateSprite(uri);
         }
@@ -366,7 +366,7 @@ public static class NativeBattleVisualProfile
     {
         if (texture is null) return null;
         string uri = texture.ResourcePath;
-        try { NativeExplorationProfile.ValidateUri(uri); }
+        try { NativeContentDependencies.ValidateUri(uri); }
         catch (InvalidDataException error) { throw new InvalidDataException(path + ": Texture URI: " + error.Message, error); }
         int textureWidth = texture.GetWidth(), textureHeight = texture.GetHeight();
         Require(textureWidth == width && textureHeight == height, path + ": Texture dimensions must match frame Width/Height");

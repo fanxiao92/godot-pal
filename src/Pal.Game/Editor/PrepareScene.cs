@@ -63,23 +63,7 @@ public partial class PrepareScene : Node
         return frames;
     }
     // Descriptive source/coordinate metadata becomes native Variant dictionaries, not JSON strings.
-    internal static Dictionary Metadata(JsonElement element)
-    {
-        var result = new Dictionary();
-        foreach (var p in element.EnumerateObject()) result[p.Name] = Value(p.Value);
-        return result;
-    }
-    private static Variant Value(JsonElement element) => element.ValueKind switch
-    {
-        JsonValueKind.Object => Metadata(element),
-        JsonValueKind.Array => new Godot.Collections.Array(element.EnumerateArray().Select(Value)),
-        JsonValueKind.String => element.GetString()!,
-        JsonValueKind.Number => element.GetInt64(),
-        JsonValueKind.True => true,
-        JsonValueKind.False => false,
-        JsonValueKind.Null => default,
-        _ => throw new InvalidDataException("unsupported metadata value")
-    };
+    internal static Dictionary Metadata(JsonElement element) => PreparationJsonMetadata.FromJson(element);
     private void SaveNative(M1ImportBundle b)
     {
         var p = b.Palette;

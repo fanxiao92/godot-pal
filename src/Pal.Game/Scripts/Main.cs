@@ -110,6 +110,21 @@ public partial class Main : Node2D
     // session receipts never re-switch, and the failure terminal never auto-retries.
     private bool lostReloadDue;
     private bool lostReloadDone;
+    private PlayerSaveStorage? storySaveStorage;
+    /// <summary>The session's current recovery slot (#148 Decision 27): null in an independent
+    /// context; only a completed save (#224) or a completed read (#227 — always this session's
+    /// actually selected slot, never the payload's carried one) switches it. Browsing,
+    /// rejection, write failure, read failure and cancellation never do.</summary>
+    public int? CurrentRecoverySlot { get; private set; }
+    /// <summary>The gameplay content identity this session's saves bind to (#221 matrix D1):
+    /// the scene bundle hash folded with every verified resource hash, independent of
+    /// run-specific resource paths so the same content in another directory keeps its identity
+    /// and a different language package never misjudges gameplay identity (#148 Decision 15).</summary>
+    public string? SaveContentIdentity { get; private set; }
+    /// <summary>The formal chain's controlled storage adapter (tests read slots back through
+    /// this exact production instance; no second save chain exists anywhere).</summary>
+    public PlayerSaveStorage? SaveStorage => storySaveStorage;
+    public Func<PalStoryBattleView> StoryBattleViewFactory { get; set; } = () => new PalStoryBattleView();
 
     /// <summary>Configure once before entering the tree. The host owns this node, including on failure.
     /// Initialization occurs in _Ready; failed or removed scenes must be freed, not reused.</summary>

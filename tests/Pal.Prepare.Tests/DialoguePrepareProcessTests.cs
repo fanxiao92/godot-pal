@@ -150,7 +150,7 @@ public sealed class DialoguePrepareProcessTests : IDisposable
         File.WriteAllBytes(path, bytes);
     }
 
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot,
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--path", Project, "res://Editor/PrepareDialogue.tscn", "--", .. args]);
 
     private static string[] Files(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)
