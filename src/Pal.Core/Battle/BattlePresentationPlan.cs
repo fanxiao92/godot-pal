@@ -200,10 +200,9 @@ public sealed partial class BattleDataRepository
         var state = new BattleStateSnapshot(template.PartyRoleIds.ToArray(), template.PartyRoleIds[0],
             roles, equipment.Capture(), poisonRows,
             inventoryItems, data.Content.InitialCash, [], [],
-            new(0, 0, false, 0, 0, [], [])
+            new(0, 0, false, 0, 0)
             {
-                Battlefield = template.Battlefield,
-                Palette = new(paletteId, night, false, 0, null)
+                Battlefield = template.Battlefield
             });
         return new(1, DataVersion, new(template.EnemyTeamId, false, template.Battlefield,
             0, null, null, BattleSource.Story), template.RandomState, state);

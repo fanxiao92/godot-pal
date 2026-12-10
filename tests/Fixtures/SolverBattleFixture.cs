@@ -79,7 +79,7 @@ internal static class SolverBattleFixture
         var data = new BattleDataRepository(content, scripts, scripts is null ? null : new DialogueLanguagePackage("zh-Hans", []), objects);
         var state = new BattleStateSnapshot(roles.Select(r => r.RoleId).ToArray(), 0, roles, BattleEquipmentState.CreateEmpty().Capture(),
             roles.Select(r => new BattlePoisonRow(r.RoleId, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(), [], 123, [], [],
-            new(0, 0, false, 0, 0, [], []));
+            new(0, 0, false, 0, 0));
         return (new(1, data.DataVersion, new(18, boss, 0, 20, null, 22, BattleSource.Story, BattleGoal.Win),
             0x12345678, state), data);
     }

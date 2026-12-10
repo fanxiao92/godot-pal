@@ -1,26 +1,32 @@
 namespace Pal.Core.Battle;
 
-/// <summary>Setup-only entry. Acknowledgements resume the same private rule execution.
-/// The synchronous classic executor's continuation is represented by the accepted command
-/// prefix and receipt count; replay has no world side effects and consumes only private entropy.</summary>
+/// <summary>Setup-only entry. Acknowledgements and choices resume the same private rule execution.
+/// By default runs headless (presentation/audio/dialogue pauses auto-continue); pass
+/// enablePresentationPauses: true for live UI hosts.</summary>
 public sealed class BattleSession
 {
     private readonly BattleSetup setup;
     private readonly BattleDataRepository repository;
+    private readonly bool enablePresentationPauses;
     private readonly List<BattleInput> inputs = new();
+    private readonly Dictionary<int, bool> choices = new();
     private BattleExecution execution;
     private int acknowledged;
 
-    private BattleSession(BattleSetup setup, BattleDataRepository repository)
+    private BattleSession(BattleSetup setup, BattleDataRepository repository, bool enablePresentationPauses)
     {
         this.setup = BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
         this.repository = repository;
-        execution = new(this.setup, repository);
+        this.enablePresentationPauses = enablePresentationPauses;
+        execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices);
     }
 
-    public static BattleSession Start(BattleSetup setup, BattleDataRepository data) => new(setup, data);
-    public static BattleSession FromJson(string setupJson, string fixedDataJson) =>
-        Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+    public static BattleSession Start(BattleSetup setup, BattleDataRepository data, bool enablePresentationPauses = false) =>
+        new(setup, data, enablePresentationPauses);
+
+    public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses = false) =>
+        Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson), enablePresentationPauses);
+
     public BattleResult? Result => execution.Result;
     /// <summary>The exact independent input accepted by this session.</summary>
     public BattleSetup Setup => BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
@@ -36,6 +42,7 @@ public sealed class BattleSession
     public string EventHash => execution.EventHash;
     public BattlePause? PendingPause => execution.PendingPause;
     public BattleCommandCatalog QueryCommands(int partyIndex) => execution.QueryCommands(partyIndex);
+
     public void Select(BattleCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -49,6 +56,7 @@ public sealed class BattleSession
         };
         Submit(new(kind, command.PartyIndex, command.TargetSlot, command.ObjectId));
     }
+
     public void SelectAttack(int partyIndex, int enemySlot) => Submit(new("attack", partyIndex, enemySlot));
     public void SelectMagic(int partyIndex, int magicObjectId, int targetSlot = -1) =>
         Submit(new("magic", partyIndex, targetSlot, magicObjectId));
@@ -66,21 +74,36 @@ public sealed class BattleSession
 
     public bool Acknowledge(int sequence)
     {
-        if (PendingPause is not { } pause || pause.Sequence != sequence) return false;
+        if (PendingPause is not { } pause || pause.Sequence != sequence || pause.Kind == "choice") return false;
         acknowledged++;
-        var replay = new BattleExecution(setup, repository, acknowledged);
+        Replay();
+        return true;
+    }
+
+    /// <summary>Supplies the player/solver decision for a branching battle script choice (e.g. 0x000A confirmNoJump).</summary>
+    public bool SelectChoice(int sequence, bool confirmed)
+    {
+        if (PendingPause is not { Kind: "choice" } pause || pause.Sequence != sequence) return false;
+        choices[sequence] = confirmed;
+        acknowledged++;
+        Replay();
+        return true;
+    }
+
+    private void Replay()
+    {
+        var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices);
         foreach (var input in inputs)
         {
             try { replay.Accept(input); }
             catch (BattleSuspendedException) { break; }
         }
         execution = replay;
-        return true;
     }
 
     private bool Submit(BattleInput input)
     {
-        if (PendingPause is not null) throw new InvalidOperationException("A presentation receipt is pending.");
+        if (PendingPause is not null) throw new InvalidOperationException("A presentation receipt or choice is pending.");
         try
         {
             bool changed = execution.Accept(input);

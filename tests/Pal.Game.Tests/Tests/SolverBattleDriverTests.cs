@@ -157,7 +157,6 @@ public class SolverBattleDriverTests
         var session = request.Session;
         bool finalFeedback = false, controlObserved = false, resumed = false;
         int controlSequence = 0, actionSequence = 0;
-        uint controlFrame = 0, resumedFrame = 0;
         StoryBattlePresentation? resumedMode = null;
         void Observe()
         {
@@ -167,13 +166,11 @@ public class SolverBattleDriverTests
                 if (Mode()?.ToString() != "RoundBoundary") return;
                 controlObserved = true;
                 controlSequence = pause.Sequence;
-                controlFrame = session.State.Script.FrameNumber;
                 actionSequence = session.Events.Last(item => item.Kind == "action").Sequence;
             }
             else if (controlObserved && !resumed)
             {
                 resumed = true;
-                resumedFrame = session.State.Script.FrameNumber;
                 resumedMode = Mode();
             }
         }
@@ -190,7 +187,6 @@ public class SolverBattleDriverTests
             AssertThat(resumed).IsTrue();
             var controlEvent = session.Events.Single(item => item.Pause?.Sequence == controlSequence);
             AssertThat(session.Events.Any(item => item.Kind == "roundContinued" && item.Sequence > controlEvent.Sequence)).IsTrue();
-            AssertThat(resumedFrame).OverrideFailureMessage("Acknowledging a round control must not add a Basic business update.").IsEqual(controlFrame);
             // Round counts committed Core queues; the next selection has not committed one.
             AssertThat(session.Current.Round).IsEqual(1);
             AssertThat(session.Current.Phase).IsEqual(ClassicBattlePhase.Selecting);

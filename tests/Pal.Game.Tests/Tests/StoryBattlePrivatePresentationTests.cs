@@ -63,7 +63,7 @@ public class StoryBattlePrivatePresentationTests
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             request = host.Main.Dialogue!.Session!.PendingBattle!;
             AssertThat(request.Setup.RandomState).IsEqual(1u);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
             offline.SelectAttack(0, 0); offline.SelectAttack(1, 0);
             AssertThat(offline.Current.ActionQueue.Select(entry => (entry.Side, entry.ActorIndex)).ToArray())
                 .IsEqual(new[] { (ClassicBattleSide.Player, 0), (ClassicBattleSide.Enemy, 0), (ClassicBattleSide.Player, 1) });
@@ -124,7 +124,7 @@ public class StoryBattlePrivatePresentationTests
             outer = host.Main.Dialogue!.Session!;
             first = outer.PendingBattle!;
             Guid originalSource = outer.SourceRequestId!.Value;
-            var originalObject = first.Setup.State.Script.Objects.Single(row => row.Id == 1);
+            var originalObject = host.Main.Dialogue.FirstBattleWorld!.Objects.Single(row => row.Id == 1);
             AssertThat((originalObject.X, originalObject.Y, originalObject.State)).IsEqual((304, 328, 2));
             outer.BattleStarted += CaptureNext;
             host.Tap(Key.Enter);
@@ -154,16 +154,8 @@ public class StoryBattlePrivatePresentationTests
             var world = host.Main.Dialogue.FirstBattleWorld!;
             var committedObject = world.Objects.Single(row => row.Id == 1);
             AssertThat((committedObject.X, committedObject.Y, committedObject.State)).IsEqual((416, 320, 2));
-            var secondObject = second.Setup.State.Script.Objects.Single(row => row.Id == 1);
-            AssertThat((secondObject.X, secondObject.Y, secondObject.State)).IsEqual((416, 320, 2));
-            AssertThat(second.Setup.State.Script.RefreshCollisionObjects).IsFalse();
-            AssertThat(second.Setup.State.Script.Collision is not null).IsTrue();
-            var collision = second.Setup.State.Script.Collision!.Objects.Single(row => row.Id == 1);
-            AssertThat((collision.X, collision.Y, collision.State)).OverrideFailureMessage(
-                "Checked Story adjacent battle must capture the owned collision projection before synchronous continuation.")
-                .IsEqual((416, 320, 2));
             AssertThat(observed.Projection.IsExpected).IsTrue();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(first.Setup), first.Data.ExportJson());
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(first.Setup), first.Data.ExportJson(), enablePresentationPauses: true);
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -221,8 +213,9 @@ public class StoryBattlePrivatePresentationTests
             outer = host.Main.Dialogue!.Session!;
             var request = outer.PendingBattle!;
             Guid originalSource = outer.SourceRequestId!.Value;
-            AssertThat(request.Setup.State.Script.Objects.Single(row => row.Id == 1).Layer).IsEqual(0);
-            AssertThat(request.Setup.State.Script.Objects.Single(row => row.Id == 1).State).IsEqual(2);
+            var startWorldObject = host.Main.Dialogue.FirstBattleWorld!.Objects.Single(row => row.Id == 1);
+            AssertThat(startWorldObject.Layer).IsEqual((short)0);
+            AssertThat(startWorldObject.State).IsEqual((short)2);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
@@ -254,7 +247,7 @@ public class StoryBattlePrivatePresentationTests
             int returnedUpdates = host.Updates;
             await host.Wait(() => host.Updates >= returnedUpdates + 2);
             AssertThat(CaptureStoryProjection(host.Main).IsExpected).IsTrue();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -276,12 +269,10 @@ public class StoryBattlePrivatePresentationTests
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             var nextRequest = outer.PendingBattle!;
             AssertThat(ReferenceEquals(nextRequest, request)).IsFalse();
-            AssertThat(nextRequest.Setup.State.Script.Collision is not null).IsTrue();
-            var collision = nextRequest.Setup.State.Script.Collision!.Objects.Single(row => row.Id == 1);
-            AssertThat((collision.X, collision.Y, collision.State)).IsEqual((416, 320, 2));
-            AssertThat(nextRequest.Setup.State.Script.RefreshCollisionObjects).IsFalse();
-            AssertThat((nextRequest.Setup.State.Script.LeaderX, nextRequest.Setup.State.Script.LeaderY,
-                nextRequest.Setup.State.Script.LeaderDirection)).IsEqual((400, 328, 2));
+            var nextWorld = host.Main.Dialogue.FirstBattleWorld!;
+            var nextObject = nextWorld.Objects.Single(row => row.Id == 1);
+            AssertThat((nextObject.X, nextObject.Y, nextObject.State)).IsEqual((416, 320, 2));
+            AssertThat(((int)nextWorld.Leader.X, (int)nextWorld.Leader.Y, nextWorld.Leader.Direction)).IsEqual((400, 328, 2));
             host.AssertHealthy();
         }
         finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
@@ -309,92 +300,6 @@ public class StoryBattlePrivatePresentationTests
             (worldObject.X, worldObject.Y, worldObject.Direction),
             (viewObject.X, viewObject.Y, viewObject.Direction, viewObject.TriggerEntry),
             (current.Plan.CameraX, current.Plan.CameraY, current.Plan.LeaderFrameIndex, draw.FrameIndex, draw.Left, draw.Top));
-    }
-
-    [TestCase(Timeout = 60000)]
-    public async Task Checked_story_binds_Basic_and_receipts_private_wait_before_owned_world_merge()
-    {
-        using var fixture = new AuthoredStoryFixture("Win", battleBasicWait: true);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--story-profile", fixture.StoryUri, "--battle-visual-profile", fixture.VisualUri, "--battle-seed", "1"));
-        int previousMaxFps = Engine.MaxFps;
-        TriggerBattleRequest? request = null;
-        int initialStep = -1;
-        var observedPrivateSteps = new HashSet<int>();
-        bool prematureWorldWrite = false;
-        void Sample()
-        {
-            if (request is null && host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu
-                && host.Main.Dialogue?.Session?.PendingBattle is { } accepted)
-            {
-                request = accepted;
-                initialStep = accepted.Setup.State.Script.LeaderStepPhase;
-            }
-            if (request is null || !ReferenceEquals(host.Main.Dialogue?.Session?.PendingBattle, request)) return;
-            prematureWorldWrite |= host.Main.Dialogue!.FirstBattleWorld!.Leader.StepPhase != initialStep;
-            if (request.Session.PendingPause?.Kind == "sceneWait")
-                observedPrivateSteps.Add(request.Session.State.Script.LeaderStepPhase);
-        }
-        host.Main.UpdateCompleted += Sample;
-        try
-        {
-            Engine.MaxFps = 60;
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Dialogue?.Session?.PendingDisplay is not null);
-            await host.Wait(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
-            var outer = host.Main.Dialogue!.Session!;
-            var world = host.Main.Dialogue.FirstBattleWorld!;
-            AssertThat(ReferenceEquals(request, outer.PendingBattle)).IsTrue();
-            AssertThat(request!.Setup.State.Script.UpdatePolicy == BattleScriptUpdatePolicy.Basic).OverrideFailureMessage(
-                "Checked Story must bind the actual Basic battle update owner before capture.").IsTrue();
-            // Exploration idle commits alternate the source pose between 0 and 2.
-            // These are independent three-tick traces for the actually accepted input.
-            AssertThat(initialStep is 0 or 2).IsTrue();
-            int[] expectedSteps = initialStep switch
-            {
-                0 => [1, 2, 3],
-                2 => [3, 0, 1],
-                _ => throw new InvalidOperationException("Unexpected idle pose in the authored Win input.")
-            };
-            AssertThat(world.Leader.StepPhase).IsEqual(initialStep);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.TargetMenu);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.Resolving);
-            await host.Wait(() => request.Session.PendingPause?.Kind == "display"
-                && host.Main.StoryBattleMode == StoryBattlePresentation.HookDialogue);
-            AssertThat(expectedSteps.Take(2).All(observedPrivateSteps.Contains)
-                && observedPrivateSteps.All(step => step == initialStep || expectedSteps.Take(2).Contains(step))).IsTrue();
-            AssertThat(request.Session.Events.Count(item => item.Pause?.Kind == "sceneWait")).IsEqual(3);
-            AssertThat(request.Session.State.Script.LeaderStepPhase).IsEqual(expectedSteps[2]);
-            AssertThat(world.Leader.StepPhase).IsEqual(initialStep);
-            AssertThat(prematureWorldWrite).IsFalse();
-            AssertThat(request.Session.Result is null).IsTrue();
-            await host.Wait(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance);
-            host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.StoryBattle is null && outer.PendingDisplay is not null);
-            AssertThat(outer.PendingBattle is null).IsTrue();
-            AssertThat(request.Session.Result is not null).IsTrue();
-            AssertThat(request.Session.OwnsResult(request.Session.Result!)).IsTrue();
-            AssertThat(world.Leader.StepPhase).IsEqual(expectedSteps[2]);
-            AssertThat(request.Session.Result!.State.Script.LeaderStepPhase).IsEqual(expectedSteps[2]);
-            AssertThat(prematureWorldWrite).IsFalse();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
-            offline.SelectAttack(0, 0);
-            for (int step = 0; step < 100 && offline.Result is null; step++)
-            {
-                if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
-                else AssertThat(offline.Advance()).IsTrue();
-            }
-            AssertThat(offline.Result is not null).IsTrue();
-            AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result))
-                .IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
-            host.AssertHealthy();
-        }
-        finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
     }
 
     [TestCase(0, Timeout = 60000)]
@@ -458,7 +363,7 @@ public class StoryBattlePrivatePresentationTests
             AssertThat(shown79 == native79).IsTrue();
             AssertThat(outer.FadedToRed).IsTrue();
             AssertThat(outer.PendingDisplay!.Context.Color).IsEqual(42);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -563,8 +468,8 @@ public class StoryBattlePrivatePresentationTests
             var request = trigger.PendingBattle!;
             var session = request.Session;
             var outerContext = trigger.Context;
-            AssertThat(request.Setup.State.Script.Palette.PaletteId == paletteId).OverrideFailureMessage(
-                "Story setup must capture the actually bound native palette identity.").IsTrue();
+            AssertThat(host.Main.Dialogue.FirstBattleWorld!.PaletteId == paletteId).OverrideFailureMessage(
+                "Story host must retain the actually bound native palette identity.").IsTrue();
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.TargetMenu);
             AssertThat(session.Current.Phase).IsEqual(ClassicBattlePhase.Selecting);
@@ -594,7 +499,7 @@ public class StoryBattlePrivatePresentationTests
             AssertThat(trigger.PendingDisplay!.Context.Color).IsEqual(42);
             AssertThat(host.Main.Display.Session!.TextColor).IsEqual(42);
 #if DEBUG
-            var offline = BattleSession.FromJson(exported!.SetupJson, exported.FixedJson);
+            var offline = BattleSession.FromJson(exported!.SetupJson, exported.FixedJson, enablePresentationPauses: true);
             offline.SelectAttack(0, 0);
             for (int action = 0; action < 100 && offline.Result is null; action++)
             {

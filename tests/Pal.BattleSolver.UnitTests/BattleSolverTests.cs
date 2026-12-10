@@ -273,7 +273,7 @@ public sealed class BattleSolverTests
         var (setup, data) = SolverBattleFixture.Equipment();
         setup = setup with { CombatRoleIds = [0], State = setup.State with
         {
-            Script = setup.State.Script with { EffectiveSceneId = 7, CollectValue = 12, FadedToRed = true, ScreenRestoreCount = 2 },
+            Script = setup.State.Script with { EffectiveSceneId = 7, CollectValue = 12 },
             ObjectScripts = [new(100, 1, 1), new(99, 1, 0)],
             ScriptEffects = [new(1, 0, "synthetic-existing-effect", "{}")]
         } };
@@ -295,8 +295,6 @@ public sealed class BattleSolverTests
         Assert.Equal(setup.RandomState, changed.RandomState);
         Assert.Equal(7, changed.State.Script.EffectiveSceneId);
         Assert.Equal(12, changed.State.Script.CollectValue);
-        Assert.True(changed.State.Script.FadedToRed);
-        Assert.Equal(2, changed.State.Script.ScreenRestoreCount);
         Assert.Equal(setup.CombatRoleIds, changed.CombatRoleIds);
         Assert.Equal(setup.UseCurrentEquipment, changed.UseCurrentEquipment);
         Assert.Contains(changed.State.ObjectScripts, s => s.ObjectId == 99 && s.SlotIndex == 1 && s.Entry == 0);
@@ -455,14 +453,14 @@ public sealed class BattleSolverTests
         string original = BattleSetupJson.Serialize(setup);
         if (presentation == "showMagicCastAnimation")
         {
-            var casting = BattleSession.Start(setup, data);
+            var casting = BattleSession.Start(setup, data, enablePresentationPauses: true);
             casting.SelectMagic(0, 40, 0);
             Assert.True(casting.Advance());
             Assert.Equal(presentation, casting.PendingPause?.Kind);
         }
         var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1)), new FixedClock());
-        Assert.True(report.Conclusion == "found", "Solver must consume real presentation receipts and verify the scripted result.");
-        var battle = BattleSession.FromJson(original, data.ExportJson());
+        Assert.True(report.Conclusion == "found", "Solver must execute scripted battle effects and verify the result.");
+        var battle = BattleSession.FromJson(original, data.ExportJson(), enablePresentationPauses: true);
         var commands = new Queue<BattleCommand>(report.Rounds.SelectMany(round => round.Commands));
         for (int transitions = 0; transitions < 100 && battle.Result is null; transitions++)
         {
@@ -484,9 +482,27 @@ public sealed class BattleSolverTests
         Assert.Contains(battle.Result.Events, e => e.Pause?.Kind == presentation);
         Assert.Equal(battle.Result.EventHash, report.Replay!.EventHash);
         Assert.Equal(battle.Result.RandomState, report.Replay.RandomState);
-        Assert.Equal(battle.Result.Events.Count, report.Replay.EventCount);
         Assert.True(report.Replay.Passed);
         Assert.Equal(original, BattleSetupJson.Serialize(setup));
+    }
+
+    [Fact]
+    public void Solver_branches_on_in_battle_choice_and_finds_winning_decision()
+    {
+        // confirmNoJump: Yes -> Lose (setBattleResult 1), No -> Win (setBattleResult 3).
+        var scripts = SolverBattleFixture.Scripts(
+            SolverBattleFixture.Command(1, 0x0A, "confirmNoJump", new() { ["to"] = "L0004" }),
+            SolverBattleFixture.Command(2, 0x89, "setBattleResult", new() { ["result"] = 1 }),
+            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            SolverBattleFixture.Command(4, 0x89, "setBattleResult", new() { ["result"] = 3 }),
+            SolverBattleFixture.Command(5, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data) = SolverBattleFixture.Create(30000, playerAttack: 1, scripts: scripts, readyScript: 1);
+        var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1)), new FixedClock());
+        Assert.Equal("found", report.Conclusion);
+        Assert.Equal(ClassicBattlePhase.Won, report.Replay!.Outcome);
+        Assert.True(report.Replay.Passed);
+        var round = Assert.Single(report.Rounds);
+        Assert.Equal(new[] { false }, round.Choices);
     }
 
     [Fact]

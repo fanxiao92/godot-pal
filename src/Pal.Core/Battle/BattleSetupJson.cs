@@ -19,6 +19,7 @@ public static class BattleSetupJson
 
     public static string Serialize(BattleSetup setup) => Canonical(setup);
     internal static T? Read<T>(string json) => JsonSerializer.Deserialize<T>(json, Options);
+
     public static BattleSetup Deserialize(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -85,48 +86,21 @@ public static class BattleSetupJson
         Require(state.MagicDamage.Select(row => row.MagicNumber).Distinct().Count() == state.MagicDamage.Count, "state.magicDamage");
         Rows(state.PoisonLevels, "state.poisonLevels");
         Require(state.PoisonLevels.Select(row => row.PoisonId).Distinct().Count() == state.PoisonLevels.Count, "state.poisonLevels");
+        Rows(state.ScriptEffects, "state.scriptEffects");
+        Rows(state.WorldEffects, "state.worldEffects");
         Require(state.Script is not null, "state.script");
-        Rows(state.Script.Objects, "state.script.objects");
-        Require(state.Script.Objects.Select(row => row.Id).Distinct().Count() == state.Script.Objects.Count, "state.script.objects");
-        Rows(state.Script.SceneScripts, "state.script.sceneScripts");
-        Require(state.Script.SceneScripts.Select(row => row.SceneId).Distinct().Count() == state.Script.SceneScripts.Count,
-            "state.script.sceneScripts");
-        Rows(state.Script.ActiveObjectIds, "state.script.activeObjectIds");
-        Rows(state.Script.PartyTrail, "state.script.partyTrail");
-        Require(Enum.IsDefined(state.Script.UpdatePolicy), "state.script.updatePolicy");
-        Require(state.Script.Objects.All(row => row.Id is > 0 and <= 65535
-            && row.SpriteFrames is >= 0 and <= 65535 && row.SpriteNumber is >= 0 and <= 65535), "state.script.objects");
-        Require(state.Script.ActiveObjectIds.Distinct().Count() == state.Script.ActiveObjectIds.Count
-            && state.Script.ActiveObjectIds.All(id => state.Script.Objects.Any(row => row.Id == id)), "state.script.activeObjectIds");
-        Require(state.Script.DialogueContext is not null, "state.script.dialogueContext");
-        Require(state.Script.Audio is not null && state.Script.Audio.BattleMusicId >= 0
-            && (state.Script.Audio.Music is null || state.Script.Audio.Music.MusicId >= 0), "state.script.audio");
-        Rows(state.Script.SoundRequests, "state.script.soundRequests");
-        Require(state.Script.Screen is not null, "state.script.screen");
-        Rows(state.Script.Screen.BufferOperations, "state.script.screen.bufferOperations");
-        Require(state.Script.Screen.Animation.ShakeTime >= 0 && state.Script.Screen.Animation.Wave is >= 0 and <= 65535
-            && state.Script.Screen.Animation.WavePhase is >= 0 and < 32, "state.script.screen.animation");
-        Require(state.Script.Palette is not null && state.Script.Palette.PaletteId is >= 0 and <= 65535,
-            "state.script.palette");
-        Require(state.Script.DialogueContext.Box is "upper" or "lower" or "center" or "centerWindow"
-            && state.Script.DialogueContext.PortraitId is >= 0 and <= 65535
-            && state.Script.DialogueContext.Color is >= 0 and <= 65535
-            && state.Script.DialogueContext.DelayMilliseconds >= 0, "state.script.dialogueContext");
-        Rows(state.Script.Followers, "state.script.followers");
-        Rows(state.Script.PartyMemberPoses, "state.script.partyMemberPoses");
-        Rows(state.Script.SceneMaps, "state.script.sceneMaps");
-        Require(state.Script.SceneMaps.Select(row => row.SceneId).Distinct().Count() == state.Script.SceneMaps.Count,
-            "state.script.sceneMaps");
-        Rows(state.Script.PlayerSprites, "state.script.playerSprites");
-        Require(state.Script.PlayerSprites.Select(row => row.RoleId).Distinct().Count() == state.Script.PlayerSprites.Count,
-            "state.script.playerSprites");
-        if (state.Script.Collision is { } collision)
+        if (state.ExternalConditions is { } external)
         {
-            Rows(collision.MapCells, "state.script.collision.mapCells");
-            Require(collision.MapCells.Count == 16384, "state.script.collision.mapCells");
-            Rows(collision.Objects, "state.script.collision.objects");
-            Require(collision.Objects.Select(row => row.Id).Distinct().Count() == collision.Objects.Count
-                && collision.Objects.All(row => row.Id is > 0 and <= 65535), "state.script.collision.objects");
+            Rows(external.ObjectStates, "state.externalConditions.objectStates");
+            Require(external.ObjectStates.Select(row => row.ObjectId).Distinct().Count() == external.ObjectStates.Count
+                && external.ObjectStates.All(row => row.ObjectId is > 0 and <= 65535), "state.externalConditions.objectStates");
+            Rows(external.SceneTeleports, "state.externalConditions.sceneTeleports");
+            Require(external.SceneTeleports.Select(row => row.SceneId).Distinct().Count() == external.SceneTeleports.Count,
+                "state.externalConditions.sceneTeleports");
+            Rows(external.TriggerIdleCounts, "state.externalConditions.triggerIdleCounts");
+            Require(external.TriggerIdleCounts.Select(row => row.ObjectId).Distinct().Count() == external.TriggerIdleCounts.Count
+                && external.TriggerIdleCounts.All(row => row.ObjectId is > 0 and <= 65535 && row.Count >= 0),
+                "state.externalConditions.triggerIdleCounts");
         }
     }
 

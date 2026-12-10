@@ -16,7 +16,10 @@ public sealed record SearchScope(SearchBudget Budget, IReadOnlyList<string> Prun
     public string NodeDefinition { get; init; } = "From-setup search prefix reconstructions, including partial round selections; excludes input validation and independent replay.";
 }
 public sealed record SearchPhaseStop(string Phase, string StopCondition, int NodesEvaluated);
-public sealed record RoundCommands(int Round, IReadOnlyList<BattleCommand> Commands);
+public sealed record RoundCommands(int Round, IReadOnlyList<BattleCommand> Commands)
+{
+    public IReadOnlyList<bool> Choices { get; init; } = [];
+}
 public sealed record ReplayVerification(bool Passed, ClassicBattlePhase Outcome, int BranchAddress,
     string EventHash, int EventCount, uint RandomState)
 {
@@ -215,7 +218,31 @@ public sealed partial class BattleSolver
             }
             int round = battle.Current.Round;
             var rounds = prefix.Append(new RoundCommands(round, partial)).ToArray();
+            ExpandResolution(battle, prefix, round, partial, [], next, phaseGoal);
+        }
+
+        private void ExpandResolution(BattleSession battle, IReadOnlyList<RoundCommands> prefix, int round,
+            IReadOnlyList<BattleCommand> partial, IReadOnlyList<bool> roundChoices,
+            List<(IReadOnlyList<RoundCommands> Rounds, long Score)> next, BattleGoal phaseGoal)
+        {
+            var rounds = prefix.Append(new RoundCommands(round, partial) { Choices = roundChoices }).ToArray();
             FinishRound(battle, completedBoundary: checkpoint => Consider(checkpoint, rounds));
+            if (battle.PendingPause is { Kind: "choice" })
+            {
+                foreach (bool choice in new[] { true, false })
+                {
+                    CheckTime();
+                    if (nodes >= activeNodeLimit) throw new SearchStopped("node_limit");
+                    nodes++;
+                    var nextChoices = roundChoices.Append(choice).ToArray();
+                    var nextRounds = prefix.Append(new RoundCommands(round, partial) { Choices = nextChoices }).ToArray();
+                    var branched = Rebuild(prefix, partial, roundChoices: nextChoices,
+                        completedBoundary: checkpoint => Consider(checkpoint, nextRounds));
+                    ExpandResolution(branched, prefix, round, partial, nextChoices, next, phaseGoal);
+                    if (winner is not null) return;
+                }
+                return;
+            }
             bool met = battle.Result is { } result && (phaseGoal switch
             {
                 BattleGoal.Lose => result.Outcome == ClassicBattlePhase.Lost,
@@ -238,7 +265,8 @@ public sealed partial class BattleSolver
         private void Consider(BattleSession battle, IReadOnlyList<RoundCommands> rounds)
         {
             string key = string.Join(";", rounds.Select(r => r.Round + ":" + string.Join(",", r.Commands.Select(c =>
-                FormattableString.Invariant($"{(int)c.Kind}/{c.PartyIndex}/{c.TargetSlot}/{c.ObjectId}")))));
+                FormattableString.Invariant($"{(int)c.Kind}/{c.PartyIndex}/{c.TargetSlot}/{c.ObjectId}")))
+                + (r.Choices.Count == 0 ? "" : "[" + string.Join(",", r.Choices.Select(b => b ? "1" : "0")) + "]")));
             long score = goal == BattleGoal.Lose ? -battle.Current.Players.Sum(p => (long)Math.Max(0, p.Hp)) :
                 -battle.Current.Enemies.Sum(e => (long)Math.Max(0, e.Hp));
             nearMisses.RemoveAll(n => n.Key == key);
@@ -250,7 +278,8 @@ public sealed partial class BattleSolver
             nearMisses.AddRange(ranked);
         }
 
-        private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial, bool verification = false)
+        private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial,
+            bool verification = false, IReadOnlyList<bool>? roundChoices = null, Action<BattleSession>? completedBoundary = null)
         {
             var battle = BattleSession.Start(request.Setup, request.Data);
             foreach (var round in rounds)
@@ -260,25 +289,35 @@ public sealed partial class BattleSolver
                     if (!verification) CheckTime();
                     battle.Select(command);
                 }
-                FinishRound(battle, verification);
+                FinishRound(battle, verification, choices: round.Choices);
             }
             foreach (var command in partial)
             {
                 if (!verification) CheckTime();
                 battle.Select(command);
             }
+            if (roundChoices is { Count: > 0 })
+                FinishRound(battle, verification, completedBoundary: completedBoundary, choices: roundChoices);
             return battle;
         }
 
-        private void FinishRound(BattleSession battle, bool verification = false, Action<BattleSession>? completedBoundary = null)
+        private void FinishRound(BattleSession battle, bool verification = false, Action<BattleSession>? completedBoundary = null,
+            IReadOnlyList<bool>? choices = null)
         {
             int round = battle.Current.Round;
+            int choiceIndex = 0;
             while (battle.Result is null && battle.Current.SelectingPlayerIndex is null && battle.Current.Round <= round)
             {
                 if (!verification) CheckTime();
                 if (battle.PendingPause is { Kind: "roundBoundary" }) completedBoundary?.Invoke(battle);
                 if (battle.PendingPause is { Kind: "roundBoundary" } && battle.Current.Round >= budget.RoundLimit) return;
-                if (battle.PendingPause is { } pause) battle.Acknowledge(pause.Sequence);
+                if (battle.PendingPause is { Kind: "choice" } choicePause)
+                {
+                    if (choices is not null && choiceIndex < choices.Count)
+                        battle.SelectChoice(choicePause.Sequence, choices[choiceIndex++]);
+                    else return;
+                }
+                else if (battle.PendingPause is { } pause) battle.Acknowledge(pause.Sequence);
                 else if (!battle.Advance()) throw new InvalidOperationException("Battle made no progress at a round boundary.");
                 if (!verification) CheckTime();
             }

@@ -310,7 +310,7 @@ public sealed class BattleCommandCatalogTests
         var data = new BattleDataRepository(content, scripts, new Pal.Core.Dialogue.DialogueLanguagePackage("zh-Hans", []), objects);
         var state = new BattleStateSnapshot(roles.Select(r => r.RoleId).ToArray(), 0, roles, BattleEquipmentState.CreateEmpty().Capture(),
             roles.Select(r => new BattlePoisonRow(r.RoleId, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(), inventory ?? [], 10, [], [],
-            new(0, 0, false, 0, 0, [], []));
+            new(0, 0, false, 0, 0));
         return (new(1, data.DataVersion, new(18, true, 0, 20, 21, 22, BattleSource.Story, BattleGoal.Win), 123, state), data);
     }
 }

@@ -187,7 +187,7 @@ public sealed partial class DynamicEventWorld
     /// once after all live owners contain its final values.</summary>
     public event Action? WorldChanged;
     private bool applyingBattleResult;
-    private void PublishWorldChanged()
+    internal void PublishWorldChanged()
     {
         if (!applyingBattleResult) WorldChanged?.Invoke();
     }
@@ -1686,9 +1686,6 @@ public sealed class DynamicEventSession
                 objectTable: objectTable, storeZeroItems: storeZeroItems);
         trigger.MagicTable = magicTable;
         trigger.EnemyTemplates = enemyTemplates;
-        // The battle host advances its private scripts with Basic; this does not alter this
-        // dynamic session's ordinary full-scene/auto update owner.
-        trigger.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         trigger.BattlefieldMagicEffects = battlefieldMagicEffectsResolver?.Invoke(world.Battlefield);
         ScriptSessionCreated?.Invoke(trigger);
         return trigger;

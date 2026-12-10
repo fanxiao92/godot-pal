@@ -95,7 +95,6 @@ public partial class PalTriggerDialogue : Node
         Session = FirstBattleWorld is { } world
             ? new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random, world)
             : new TriggerScriptSession(resources.Events, _language, resources.BattleContent, random);
-        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 
@@ -123,7 +122,6 @@ public partial class PalTriggerDialogue : Node
             : equipmentState is null && partyPoisons is null && cashLiveState is null && inventoryLiveState is null
                 ? new TriggerScriptSession(story.Events, story.Language, story.BattleContent, random)
                 : throw new InvalidOperationException("Shared equipment, poison, cash or inventory owners require the shared story world host.");
-        Session.BattleScriptUpdates = BattleScriptUpdatePolicy.Basic;
         _display = display; display.UpdateCompleted += OnDisplayUpdated;
     }
 

@@ -391,8 +391,14 @@ public partial class Main
             AdvanceStoryEnemies(); AdvanceStoryEnemies();
             outerClock = StoryBattlePoseClock.Start(now); outerDue = false;
             storyRequest = pending;
+            var activeStoryWorld = (storyWorld ?? firstBattleWorld)!;
             storyBattleCursor = new(firstBattleWorld is null ? checkedStoryScriptUpdates : firstBattleScriptUpdates,
-                pending.Setup.State.Script.Screen, (storyWorld ?? firstBattleWorld)!.CutsceneCanvas);
+                activeStoryWorld.CaptureBattleScreen(), activeStoryWorld.CutsceneCanvas)
+            {
+                ActivePaletteId = activeStoryWorld.PaletteId,
+                ActiveNightPalette = activeStoryWorld.NightPalette,
+                NeedToFadeIn = activeStoryWorld.NeedToFadeIn
+            };
             storyView = view; battleConfirm = false; storyCancel = false; settlementPresented = false;
             if (storyWorld is not null)
             {
@@ -863,7 +869,7 @@ public partial class Main
         storyRequest = null; StoryBattleMode = null; enemyPresentation = null; playerPresentation = null; enemyIdle = null;
         storySpellPresentation = null; storyCastSegmentDriver = null;
         storySpellWasEnemy = false;
-        (storyWorld ?? firstBattleWorld)?.Audio.ExitBattle(completion.State.Script.Audio);
+        (storyWorld ?? firstBattleWorld)?.Audio.ExitBattle();
         var commitWorld = storyWorld ?? firstBattleWorld;
         var commitInteraction = Interaction;
         bool refreshAtCommit = commitWorld is not null && commitInteraction is not null && request is not null
