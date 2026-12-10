@@ -92,11 +92,47 @@ public sealed record BattleEvent(int Sequence, string Kind, ClassicBattleView Co
 public sealed record BattleScriptOutcome(int Sequence, int ScriptAddress, int Caller,
     int? ReturnEntry, bool Success, string Context);
 
+public enum BattlePauseCategory
+{
+    RoundBoundary,
+    Choice,
+    RoleHook,
+    BattleEnd,
+    MagicCastAnimation,
+    Display,
+    Transition,
+    Other
+}
+
+public static class BattlePauseKinds
+{
+    public const string RoundBoundary = "roundBoundary";
+    public const string Choice = "choice";
+    public const string RoleHook = "roleHook";
+    public const string BattleEnd = "battleEnd";
+    public const string ShowMagicCastAnimation = "showMagicCastAnimation";
+    public const string Display = "display";
+}
+
 public sealed record BattleChoicePrompt(int ScriptAddress, int YesAddress, int NoAddress);
 
 public sealed record BattlePause(int Sequence, string Kind, int ScriptAddress,
     BattleMagicCastSegmentSpec? MagicCastSegment = null, BattleDialoguePresentation? Dialogue = null,
-    BattleTransitionPresentation? Transition = null, int? Caller = null, BattleChoicePrompt? Choice = null);
+    BattleTransitionPresentation? Transition = null, int? Caller = null, BattleChoicePrompt? Choice = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public BattlePauseCategory Category => Kind switch
+    {
+        BattlePauseKinds.RoundBoundary => BattlePauseCategory.RoundBoundary,
+        BattlePauseKinds.Choice => BattlePauseCategory.Choice,
+        BattlePauseKinds.RoleHook => BattlePauseCategory.RoleHook,
+        BattlePauseKinds.BattleEnd => BattlePauseCategory.BattleEnd,
+        BattlePauseKinds.ShowMagicCastAnimation => BattlePauseCategory.MagicCastAnimation,
+        _ when Dialogue is not null => BattlePauseCategory.Display,
+        _ when Transition is not null => BattlePauseCategory.Transition,
+        _ => BattlePauseCategory.Other
+    };
+}
 
 public sealed record BattleDialoguePresentation(TriggerDialogueContext Context, DialogueMessageBlock Content);
 

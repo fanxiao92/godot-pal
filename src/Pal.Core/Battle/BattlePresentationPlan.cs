@@ -37,7 +37,7 @@ public sealed record BattlePresentationPlan(int FormatVersion, string InputSourc
             || point.MagicObjectId is < 1 or > 65535)
             || Checkpoints.Select(point => point.Name).Distinct(StringComparer.Ordinal).Count() != Checkpoints.Count)
             throw new InvalidDataException("Battle presentation checkpoints require unique names and finite native frame selectors.");
-        var replay = BattleSession.Start(setup, data);
+        var replay = BattleSession.StartHeadless(setup, data);
         int transitions = 0;
         foreach (var round in Rounds)
         {
@@ -98,7 +98,7 @@ public sealed record BattlePresentationTemplate(IReadOnlyList<int> PartyRoleIds,
         IReadOnlyList<int>? nativeBattlefieldMagicEffects)
     {
         // Authenticate the unchanged basis before generating a new, separately versioned input.
-        BattleSession.Start(basis, data);
+        BattleSession.StartHeadless(basis, data);
         if (PartyRoleIds is null || PartyRoleIds.Count is < 1 or > 3
             || PartyRoleIds.Distinct().Count() != PartyRoleIds.Count
             || PartyRoleIds.Any(id => !basis.State.Roles.Any(role => role.RoleId == id))
@@ -144,7 +144,7 @@ public sealed record BattlePresentationTemplate(IReadOnlyList<int> PartyRoleIds,
                 Script = basis.State.Script with { Battlefield = Battlefield }
             }
         };
-        var accepted = BattleSession.Start(generated, generatedData);
+        var accepted = BattleSession.StartHeadless(generated, generatedData);
         foreach (var row in Magics.Where(row => row.MagicObjectIds.Count > 0))
         {
             if (row.MagicObjectIds.Any(id => accepted.ProjectMagicVisual(id) is null))
@@ -154,7 +154,7 @@ public sealed record BattlePresentationTemplate(IReadOnlyList<int> PartyRoleIds,
                 PartyRoleIds = [row.RoleId], LeaderRoleId = row.RoleId,
                 Poisons = generated.State.Poisons.Where(poison => poison.RoleId == row.RoleId).ToArray()
             } };
-            var catalog = BattleSession.Start(single, generatedData).QueryCommands(0);
+            var catalog = BattleSession.StartHeadless(single, generatedData).QueryCommands(0);
             if (row.MagicObjectIds.Any(id => !catalog.Options.Any(option => option.Command.Kind == BattleCommandKind.Magic && option.Command.ObjectId == id)))
                 throw new InvalidDataException("Battle presentation template contains an unavailable magic command.");
         }

@@ -168,7 +168,7 @@ internal sealed class BattleExecution
         while (lifecycle.Current.Combat.PendingRoleHook is { } hook)
         {
             if (enablePresentationPauses)
-                Pause("roleHook", hook.ScriptAddress, scriptCaller: hook.RoleId);
+                Pause(BattlePauseKinds.RoleHook, hook.ScriptAddress, scriptCaller: hook.RoleId);
             var trigger = CreateScript(lifecycle.ActiveCombat!, withLifecycle: true);
             trigger.StartBattleHook();
             ResumeScript(trigger, owned: true);
@@ -179,7 +179,7 @@ internal sealed class BattleExecution
         }
         if (lifecycle.HasPendingNextRound)
         {
-            Pause("roundBoundary", 0);
+            Pause(BattlePauseKinds.RoundBoundary, 0);
             lifecycle.ContinueNextRound();
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
             Record("roundContinued");
@@ -188,7 +188,7 @@ internal sealed class BattleExecution
         {
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
             if (enablePresentationPauses)
-                Pause("battleEnd", endScript.ScriptAddress, scriptCaller: endScript.EnemySlot);
+                Pause(BattlePauseKinds.BattleEnd, endScript.ScriptAddress, scriptCaller: endScript.EnemySlot);
             var trigger = CreateScript(lifecycle.ActiveCombat!, withLifecycle: true);
             trigger.StartBattleEndScript();
             ResumeScript(trigger, owned: true);
@@ -304,7 +304,7 @@ internal sealed class BattleExecution
             {
                 if (enablePresentationPauses)
                 {
-                    Pause("display", display.MessageReferences[0].Position.SourceAddress,
+                    Pause(BattlePauseKinds.Display, display.MessageReferences[0].Position.SourceAddress,
                         dialogue: new(display.Context, display.Content));
                 }
                 while (display.Display.Current.Phase != DialogueDisplayPhase.Completed)
@@ -318,7 +318,7 @@ internal sealed class BattleExecution
     private bool PauseChoice(TriggerConfirmRequest confirm)
     {
         int seq = ++pauseCount;
-        var pause = new BattlePause(seq, "choice", confirm.Position.SourceAddress,
+        var pause = new BattlePause(seq, BattlePauseKinds.Choice, confirm.Position.SourceAddress,
             Caller: caller, Choice: new(confirm.Position.SourceAddress, confirm.YesAddress, confirm.NoAddress));
         events.Add(new(events.Count + 1, "pause", Current, CaptureState(),
             Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()), pause));
@@ -340,7 +340,7 @@ internal sealed class BattleExecution
     }
 
     private string ComputeEventHash() => BattleSetupJson.Hash(events
-        .Where(e => e.Kind != "pause" || e.Pause?.Kind is "choice" or "roundBoundary")
+        .Where(e => e.Kind != "pause" || e.Pause?.Category is BattlePauseCategory.Choice or BattlePauseCategory.RoundBoundary)
         .Select((e, i) => e with
         {
             Sequence = i + 1,

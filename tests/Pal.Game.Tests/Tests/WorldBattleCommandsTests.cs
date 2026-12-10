@@ -75,15 +75,14 @@ public class WorldBattleCommandsTests
             await host.Wait(() => !host.Main.WorldBattleActive);
             var result = request.Session.Result!;
             AssertThat(request.Session.OwnsResult(result)).IsTrue();
-            var offline = BattleSession.FromJson(accepted, fixedData, enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(accepted, fixedData);
             offline.SelectAutoBattle();
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
                 if (offline.PendingPause is { } pending) offline.Acknowledge(pending.Sequence);
                 else offline.Advance();
             }
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(result))
-                .IsEqual(System.Text.Json.JsonSerializer.Serialize(offline.Result));
+            BattleResultAssertions.AssertEquivalent(result, offline.Result);
             host.AssertHealthy();
             return (accepted, fixedData, result);
         }
@@ -362,7 +361,7 @@ public class WorldBattleCommandsTests
                 AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(95, 0, 0));
             }
             else if (red is not null) AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAutoBattle();
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -370,7 +369,7 @@ public class WorldBattleCommandsTests
                 else AssertThat(offline.Advance()).IsTrue();
             }
             AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, request.Session.Result);
             host.AssertHealthy();
         }
         finally { Engine.MaxFps = previousMaxFps; }
@@ -465,7 +464,7 @@ public class WorldBattleCommandsTests
             AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsFalse();
             AssertThat(canvas.Pixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
             AssertThat(canvas.BackupPixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAutoBattle();
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -473,7 +472,7 @@ public class WorldBattleCommandsTests
                 else AssertThat(offline.Advance()).IsTrue();
             }
             AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, request.Session.Result);
             host.AssertHealthy();
         }
         finally { Engine.MaxFps = previousMaxFps; }
@@ -539,7 +538,7 @@ public class WorldBattleCommandsTests
             AssertThat(compositor.RestoreCount).IsEqual(restores + 2); // one private restore, then the real outer restore
             AssertThat(host.Main.Dynamic.World.ScreenBackupRevision).IsEqual(1);
             AssertThat(host.Main.Dynamic.World.ScreenRestoreRevision).IsEqual(2);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAutoBattle();
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -547,7 +546,7 @@ public class WorldBattleCommandsTests
                 else AssertThat(offline.Advance()).IsTrue();
             }
             AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, request.Session.Result);
             host.AssertHealthy();
         }
         finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
@@ -627,7 +626,7 @@ public class WorldBattleCommandsTests
             AssertThat(host.Main.Dynamic.World.Audio.PersistedMusic).IsEqual(new TriggerMusicState(7, 0));
             AssertThat(host.Main.Dynamic.World.LastStopMusicRequest!.FadeSeconds).IsEqual(2);
             AssertThat(host.Main.Dynamic.World.LastCdMusicRequest!.Track).IsEqual(-1);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAutoBattle();
             for (int action = 0; action < 100 && offline.Result is null; action++)
             {
@@ -636,7 +635,7 @@ public class WorldBattleCommandsTests
             }
             AssertThat(offline.Result is not null).IsTrue();
             AssertThat(offline.Result!.EventHash).IsEqual(session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, session.Result);
             before = host.Updates;
             await host.Wait(() => host.Updates >= before + 3);
             AssertThat(host.Main.Dynamic.World.Leader.X).IsEqual(leaderBefore.X);
@@ -753,7 +752,7 @@ public class WorldBattleCommandsTests
             AssertThat(setupJson.Contains("initialRoles", StringComparison.Ordinal)).IsFalse();
             AssertThat(Path.IsPathRooted(receipt.SetupPath)).IsFalse();
             AssertThat(receipt.SetupPath.StartsWith(artifacts + "/", StringComparison.Ordinal)).IsTrue();
-            var offline = BattleSession.FromJson(setupJson, fixedJson, enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(setupJson, fixedJson);
             AssertThat(offline.Current.Players[0].Hp).IsEqual(host.Main.WorldBattle!.Current.Players[0].Hp);
             AssertThat(offline.Current.Players[0].Mp).IsEqual(50);
             AssertThat(offline.Current.Enemies[0].Hp).IsEqual(250);

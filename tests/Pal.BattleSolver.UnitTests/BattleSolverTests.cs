@@ -10,12 +10,12 @@ public sealed class BattleSolverTests
     {
         var (setup, data) = SolverBattleFixture.UndeclaredEquipment();
         string original = BattleSetupJson.Serialize(setup);
-        Assert.Equal(20, BattleSession.Start(setup, data).Current.Players[0].Attack);
+        Assert.Equal(20, BattleSession.StartHeadless(setup, data).Current.Players[0].Attack);
         var changed = data.ApplyEquipmentPlan(setup, [new(0, 0, 0)]);
         Assert.True(!changed.State.Equipment.Declared,
             "Equipment plans must preserve the declared-effect mode instead of enabling unrelated registers.");
         Assert.Equal(77, Assert.Single(changed.State.Equipment.Registers, r => r.RoleId == 0 && r.RegisterIndex == 6).Fields[17]);
-        Assert.Equal(20, BattleSession.Start(changed, data).Current.Players[0].Attack);
+        Assert.Equal(20, BattleSession.StartHeadless(changed, data).Current.Players[0].Attack);
         Assert.Equal(setup.RandomState, changed.RandomState);
         Assert.Equal(original, BattleSetupJson.Serialize(setup));
     }
@@ -86,7 +86,7 @@ public sealed class BattleSolverTests
             SolverBattleFixture.Command(1, 0x18, "equipItem", new() { ["equipPartWord"] = 14, ["itemId"] = 100 }),
             SolverBattleFixture.Command(2, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data) = SolverBattleFixture.Equipment(scripts, readyScript: 1);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         Assert.Equal(1, new Pal.Core.State.InventoryLiveState(battle.State.Inventory!).GetAmount(100));
         battle.SelectAttack(0, 0);
         int remaining = 100;
@@ -299,7 +299,7 @@ public sealed class BattleSolverTests
         Assert.Equal(setup.UseCurrentEquipment, changed.UseCurrentEquipment);
         Assert.Contains(changed.State.ObjectScripts, s => s.ObjectId == 99 && s.SlotIndex == 1 && s.Entry == 0);
         Assert.Contains(changed.State.ScriptEffects, e => e.Op == "synthetic-existing-effect");
-        var battle = BattleSession.Start(changed, data);
+        var battle = BattleSession.StartHeadless(changed, data);
         Assert.Equal(55, battle.Current.Players[0].Attack);
         Assert.Equal(10, battle.Current.Players[0].Defense);
         var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 0), EquipmentPlan: plan), new FixedClock());
@@ -355,7 +355,7 @@ public sealed class BattleSolverTests
             Assert.Null(trace.Diagnosis.FirstDeathRound);
             Assert.Null(trace.Diagnosis.ResourceExhaustionRound);
             Assert.Empty(trace.Diagnosis.FatalStates);
-            var battle = BattleSession.Start(setup, data);
+            var battle = BattleSession.StartHeadless(setup, data);
             for (int index = 0; index < trace.Rounds.Count; index++)
             {
                 foreach (var command in trace.Rounds[index].Commands) battle.Select(command);
@@ -391,7 +391,7 @@ public sealed class BattleSolverTests
         Assert.Equal(0, trace.GetProperty("diagnosis").GetProperty("enemyRemainingHp").GetInt64());
         Assert.Equal("Won", trace.GetProperty("outcome").GetString());
         Assert.Single(trace.GetProperty("rounds").EnumerateArray());
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         battle.SelectAttack(0, 0);
         while (battle.Result is null)
         {
@@ -453,14 +453,14 @@ public sealed class BattleSolverTests
         string original = BattleSetupJson.Serialize(setup);
         if (presentation == "showMagicCastAnimation")
         {
-            var casting = BattleSession.Start(setup, data, enablePresentationPauses: true);
+            var casting = BattleSession.StartPresented(setup, data);
             casting.SelectMagic(0, 40, 0);
             Assert.True(casting.Advance());
             Assert.Equal(presentation, casting.PendingPause?.Kind);
         }
         var report = new BattleSolver().Solve(new(setup, data, Budget: new(RoundLimit: 1)), new FixedClock());
         Assert.True(report.Conclusion == "found", "Solver must execute scripted battle effects and verify the result.");
-        var battle = BattleSession.FromJson(original, data.ExportJson(), enablePresentationPauses: true);
+        var battle = BattleSession.FromJsonPresented(original, data.ExportJson());
         var commands = new Queue<BattleCommand>(report.Rounds.SelectMany(round => round.Commands));
         for (int transitions = 0; transitions < 100 && battle.Result is null; transitions++)
         {
@@ -517,7 +517,7 @@ public sealed class BattleSolverTests
         var (setup, data) = SolverBattleFixture.Create(30000, boss: true, scripts: scripts, readyScript: 1);
         BattleResult Play(BattleCommand command)
         {
-            var battle = BattleSession.Start(setup, data);
+            var battle = BattleSession.StartHeadless(setup, data);
             Assert.Contains(battle.QueryCommands(0).Options, option => option.Command == command);
             battle.Select(command);
             while (battle.Result is null)
@@ -557,7 +557,7 @@ public sealed class BattleSolverTests
         var (setup, data) = SolverBattleFixture.Create(30000, scripts: scripts, readyScript: 1);
         setup = setup with { Configuration = setup.Configuration with { FleeAddress = fleeAddress } };
         string original = BattleSetupJson.Serialize(setup);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         battle.SelectAttack(0, 0);
         while (battle.Result is null)
         {
@@ -593,7 +593,7 @@ public sealed class BattleSolverTests
         Assert.Equal(1, round.Round);
         var command = Assert.Single(round.Commands);
         Assert.Equal(new BattleCommand(BattleCommandKind.Attack, 0, 0), command);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         Assert.Contains(battle.QueryCommands(command.PartyIndex).Options, option => option.Command == command);
         battle.Select(command);
         while (battle.Result is null)

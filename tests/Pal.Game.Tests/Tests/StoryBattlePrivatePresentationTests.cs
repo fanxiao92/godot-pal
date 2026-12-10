@@ -63,7 +63,7 @@ public class StoryBattlePrivatePresentationTests
             await host.Wait(() => host.Main.StoryBattleMode == StoryBattlePresentation.AttackMenu);
             request = host.Main.Dialogue!.Session!.PendingBattle!;
             AssertThat(request.Setup.RandomState).IsEqual(1u);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAttack(0, 0); offline.SelectAttack(1, 0);
             AssertThat(offline.Current.ActionQueue.Select(entry => (entry.Side, entry.ActorIndex)).ToArray())
                 .IsEqual(new[] { (ClassicBattleSide.Player, 0), (ClassicBattleSide.Enemy, 0), (ClassicBattleSide.Player, 1) });
@@ -155,7 +155,7 @@ public class StoryBattlePrivatePresentationTests
             var committedObject = world.Objects.Single(row => row.Id == 1);
             AssertThat((committedObject.X, committedObject.Y, committedObject.State)).IsEqual((416, 320, 2));
             AssertThat(observed.Projection.IsExpected).IsTrue();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(first.Setup), first.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(first.Setup), first.Data.ExportJson());
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -164,8 +164,7 @@ public class StoryBattlePrivatePresentationTests
             }
             AssertThat(offline.Result is not null).IsTrue();
             AssertThat(offline.Result!.EventHash).IsEqual(first.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result))
-                .IsEqual(System.Text.Json.JsonSerializer.Serialize(first.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, first.Session.Result);
             host.AssertHealthy();
         }
         finally
@@ -247,7 +246,7 @@ public class StoryBattlePrivatePresentationTests
             int returnedUpdates = host.Updates;
             await host.Wait(() => host.Updates >= returnedUpdates + 2);
             AssertThat(CaptureStoryProjection(host.Main).IsExpected).IsTrue();
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -256,8 +255,7 @@ public class StoryBattlePrivatePresentationTests
             }
             AssertThat(offline.Result is not null).IsTrue();
             AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result))
-                .IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, request.Session.Result);
             host.Tap(Key.Enter);
             await host.Wait(() => outer.PendingDisplay is { Content.StartMessageId: 1 }
                 && outer.SourceRequestId != originalSource);
@@ -363,7 +361,7 @@ public class StoryBattlePrivatePresentationTests
             AssertThat(shown79 == native79).IsTrue();
             AssertThat(outer.FadedToRed).IsTrue();
             AssertThat(outer.PendingDisplay!.Context.Color).IsEqual(42);
-            var offline = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson(), enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
             offline.SelectAttack(0, 0);
             for (int step = 0; step < 100 && offline.Result is null; step++)
             {
@@ -371,7 +369,7 @@ public class StoryBattlePrivatePresentationTests
                 else AssertThat(offline.Advance()).IsTrue();
             }
             AssertThat(offline.Result!.EventHash).IsEqual(request.Session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(request.Session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, request.Session.Result);
             host.AssertHealthy();
         }
         finally { host.Main.UpdateCompleted -= Sample; Engine.MaxFps = previousMaxFps; }
@@ -499,7 +497,7 @@ public class StoryBattlePrivatePresentationTests
             AssertThat(trigger.PendingDisplay!.Context.Color).IsEqual(42);
             AssertThat(host.Main.Display.Session!.TextColor).IsEqual(42);
 #if DEBUG
-            var offline = BattleSession.FromJson(exported!.SetupJson, exported.FixedJson, enablePresentationPauses: true);
+            var offline = BattleSession.FromJsonPresented(exported!.SetupJson, exported.FixedJson);
             offline.SelectAttack(0, 0);
             for (int action = 0; action < 100 && offline.Result is null; action++)
             {
@@ -508,7 +506,7 @@ public class StoryBattlePrivatePresentationTests
             }
             AssertThat(offline.Result is not null).IsTrue();
             AssertThat(offline.Result!.EventHash).IsEqual(session.Result!.EventHash);
-            AssertThat(System.Text.Json.JsonSerializer.Serialize(offline.Result)).IsEqual(System.Text.Json.JsonSerializer.Serialize(session.Result));
+            BattleResultAssertions.AssertEquivalent(offline.Result, session.Result);
 #endif
             host.AssertHealthy();
         }

@@ -1,8 +1,8 @@
 namespace Pal.Core.Battle;
 
 /// <summary>Setup-only entry. Acknowledgements and choices resume the same private rule execution.
-/// By default runs headless (presentation/audio/dialogue pauses auto-continue); pass
-/// enablePresentationPauses: true for live UI hosts.</summary>
+/// Use <see cref="StartHeadless"/> for solvers/offline replay (skips non-branching audio/visual/dialogue pauses)
+/// or <see cref="StartPresented"/> for live UI hosts.</summary>
 public sealed class BattleSession
 {
     private readonly BattleSetup setup;
@@ -21,10 +21,22 @@ public sealed class BattleSession
         execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices);
     }
 
-    public static BattleSession Start(BattleSetup setup, BattleDataRepository data, bool enablePresentationPauses = false) =>
+    public static BattleSession StartHeadless(BattleSetup setup, BattleDataRepository data) =>
+        new(setup, data, enablePresentationPauses: false);
+
+    public static BattleSession StartPresented(BattleSetup setup, BattleDataRepository data) =>
+        new(setup, data, enablePresentationPauses: true);
+
+    public static BattleSession Start(BattleSetup setup, BattleDataRepository data, bool enablePresentationPauses) =>
         new(setup, data, enablePresentationPauses);
 
-    public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses = false) =>
+    public static BattleSession FromJsonHeadless(string setupJson, string fixedDataJson) =>
+        StartHeadless(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+
+    public static BattleSession FromJsonPresented(string setupJson, string fixedDataJson) =>
+        StartPresented(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+
+    public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses) =>
         Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson), enablePresentationPauses);
 
     public BattleResult? Result => execution.Result;
@@ -74,7 +86,7 @@ public sealed class BattleSession
 
     public bool Acknowledge(int sequence)
     {
-        if (PendingPause is not { } pause || pause.Sequence != sequence || pause.Kind == "choice") return false;
+        if (PendingPause is not { } pause || pause.Sequence != sequence || pause.Category == BattlePauseCategory.Choice) return false;
         acknowledged++;
         Replay();
         return true;
@@ -83,7 +95,7 @@ public sealed class BattleSession
     /// <summary>Supplies the player/solver decision for a branching battle script choice (e.g. 0x000A confirmNoJump).</summary>
     public bool SelectChoice(int sequence, bool confirmed)
     {
-        if (PendingPause is not { Kind: "choice" } pause || pause.Sequence != sequence) return false;
+        if (PendingPause is not { Category: BattlePauseCategory.Choice } pause || pause.Sequence != sequence) return false;
         choices[sequence] = confirmed;
         acknowledged++;
         Replay();

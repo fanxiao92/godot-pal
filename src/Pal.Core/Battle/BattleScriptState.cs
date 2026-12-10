@@ -29,6 +29,32 @@ public sealed class BattleScriptContext
 
 /// <summary>Minimal battle-local script state. World mutations are emitted as declarative WorldEffects
 /// and presentation commands are emitted as ScriptEffects without carrying a world snapshot or audio/palette state machine.</summary>
+public static class BattleWorldEffects
+{
+    public static IReadOnlySet<string> SupportedOps { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        // Audio & presentation effects replayed to world / trigger globals
+        "setMusic", "stopMusic", "playCdMusic", "setBattleMusic", "playSound",
+        "shakeScreen", "waveScreen", "fadeToRed",
+        "useDayPalette", "useNightPalette", "setPalette", "toggleDayNightPalette",
+        "fadeOut", "fadeIn", "sceneFade", "fadeScene", "fadeToScene", "colorFade", "redraw",
+        "setPlayingRng", "playRng",
+        "backupScreen", "restoreScreen", "showFbp", "setDialog",
+        // Battle-domain writes with world/scene side effects
+        "setObjectScript", "setParty", "setPlayerSprite", "setBattlefield",
+        // World object, party, viewport, chase, and scene mutations
+        "setState", "setStateRange", "hide", "syncState", "setSceneScripts", "changeScene", "changeSceneMap",
+        "setAutoEntry", "setTriggerEntry", "setTriggerMode",
+        "setObjectPosition", "setObjectPositionRelativeToParty", "setObjectGesture", "setObjectFacing",
+        "setObjectLayer", "moveObject", "nullifyObject", "walkStep", "face", "walkNpcStep", "animateObject",
+        "setPartyPos", "setPartyFacing", "moveParty", "gatherParty", "setFollower",
+        "moveViewport", "pauseEnemyChasing", "speedUpEnemyChasing",
+        // Exploration multi-tick/chase opcodes recorded during battle (no-op on world replay)
+        "waitUpdate", "chasePlayer", "walkTo", "walkToSlow", "walkToFast", "walkToFastest",
+        "partyWalkToSlow", "partyWalkTo", "partyWalkToFast", "rideEventObjectSlow", "rideEventObject", "rideEventObjectFast"
+    };
+}
+
 internal sealed class BattleScriptState
 {
     private BattleScriptSnapshot state;
@@ -68,9 +94,13 @@ internal sealed class BattleScriptState
     internal void CaptureOwnedGlobals(TriggerScriptSession trigger) =>
         state = state with { ScriptSuccess = trigger.ScriptSuccess };
 
-    internal void RecordWorldEffect(TriggerCommand command, int caller) =>
+    internal void RecordWorldEffect(TriggerCommand command, int caller)
+    {
+        if (!BattleWorldEffects.SupportedOps.Contains(command.Op))
+            throw new InvalidDataException($"{command.Position}: unregistered world effect op '{command.Op}'.");
         worldEffects.Add(new(worldEffects.Count + 1, command.Position.SourceAddress, caller,
             command.Op, BattleSetupJson.Canonical(command.Content)));
+    }
 
     internal BattleScriptSnapshot Capture(int caller, int lastCaller) => state with
     {

@@ -1431,7 +1431,7 @@ public sealed partial class TriggerScriptSession
                     var data = new BattleDataRepository(_battleContent, _events, _language, ObjectTable,
                         EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems);
                     var setup = CaptureBattleSetup(data.DataVersion, configuration);
-                    var session = BattleSession.Start(setup, data, enablePresentationPauses: true);
+                    var session = BattleSession.StartPresented(setup, data);
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,
                         Next(command), command.LossAddress, command.FleeAddress, setup, data, session);
                     Phase = TriggerScriptPhase.WaitingForBattle;

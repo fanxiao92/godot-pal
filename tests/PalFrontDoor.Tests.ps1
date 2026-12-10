@@ -1011,8 +1011,12 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
     $oracleScript = Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'
     $prevOracleDir = $env:PAL_REFERENCE_RUNNER_DIR
     $prevLockEnv33 = $env:PAL_ENGINE_LOCK_PATH
+    $prevGpuPoolEnv33 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevOracleLockEnv33 = $env:PAL_ORACLE_LOCK_PATH
     try {
         $env:PAL_ENGINE_LOCK_PATH = Join-Path $workDir 'm12-oracle-test.lock'
+        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $workDir 'm12-gpu-pool'
+        $env:PAL_ORACLE_LOCK_PATH = Join-Path $workDir 'm12-oracle-mutex.lock'
         # Unset PAL_REFERENCE_RUNNER_DIR -> fail-closed
         Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue
         $unsetOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
@@ -1068,6 +1072,10 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir }
         if ($null -eq $prevLockEnv33) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
         else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv33 }
+        if ($null -eq $prevGpuPoolEnv33) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuPoolEnv33 }
+        if ($null -eq $prevOracleLockEnv33) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLockEnv33 }
     }
     Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 

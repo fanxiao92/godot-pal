@@ -2111,7 +2111,7 @@ public class NativeBattleContentTests
 
         // Same frozen native version and value input, independently executed real Session.
         // Matching results are still not interchangeable ownership receipts.
-        var foreign = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        var foreign = BattleSession.FromJsonHeadless(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
         ResolveNativeConsumer(foreign);
         AssertThat(foreign.Result!.EventHash).IsEqual(result.EventHash);
         AssertThat(battle.OwnsResult(foreign.Result)).IsFalse();

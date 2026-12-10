@@ -489,7 +489,7 @@ public partial class Main
 
     private bool EnterBattleRoundBoundary(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
     {
-        if (request.Session.PendingPause is not { Kind: "roundBoundary" } pause) return false;
+        if (request.Session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause) return false;
         cursor.PauseSequence = pause.Sequence;
         if (isStory) StoryBattleMode = StoryBattlePresentation.RoundBoundary;
         else WorldBattleMode = StoryBattlePresentation.RoundBoundary;
@@ -500,7 +500,7 @@ public partial class Main
     private void ContinueBattleRound(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
     {
         var session = request.Session;
-        if (session.PendingPause is not { Kind: "roundBoundary" } pause || pause.Sequence != cursor.PauseSequence
+        if (session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause || pause.Sequence != cursor.PauseSequence
             || !session.Acknowledge(pause.Sequence))
             throw new InvalidOperationException("Battle round-control receipt is stale.");
         ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : worldBattleAudio);
@@ -516,7 +516,7 @@ public partial class Main
         {
             if (EnterBattleRoundBoundary(request, cursor, isStory)) return true;
             // These boundaries start the private script only after feedback/settlement finishes.
-            if (pause.Kind is "roleHook" or "battleEnd")
+            if (pause.Category is BattlePauseCategory.RoleHook or BattlePauseCategory.BattleEnd)
             {
                 session.Acknowledge(pause.Sequence);
                 ConsumeBattleEvents(request, cursor, audio);

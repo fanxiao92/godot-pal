@@ -102,11 +102,11 @@ public partial class Main
             data = BattleDataRepository.ImportJson(ReadPresentationFile(input.FixedDataPath!));
         }
         // Authenticate the exact companion DataVersion through the formal entry before any battle view exists.
-        var session = BattleSession.Start(setup, data, enablePresentationPauses: true);
+        var session = BattleSession.StartPresented(setup, data);
         if (plan.Template is { } template)
         {
             (setup, data) = template.Create(setup, data, worldCampaign.GetBattlefieldMagicEffects(template.Battlefield));
-            session = BattleSession.Start(setup, data, enablePresentationPauses: true);
+            session = BattleSession.StartPresented(setup, data);
         }
         var replay = plan.Validate(setup, data);
         presentationPlan = plan;

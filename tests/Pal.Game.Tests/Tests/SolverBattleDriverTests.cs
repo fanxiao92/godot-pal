@@ -346,7 +346,7 @@ public class SolverBattleDriverTests
         AssertThat(first.Target).IsEqual(all
             ? kind == BattleCommandKind.UseItem ? BattleCommandTarget.AllAllies : BattleCommandTarget.AllEnemies
             : kind == BattleCommandKind.UseItem ? BattleCommandTarget.Ally : BattleCommandTarget.Enemy);
-        var expected = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        var expected = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
         async Task Deliver(BattleCommand command)
         {
             var option = session.QueryCommands(command.PartyIndex).Options.Single(row => row.Command == command);
@@ -398,7 +398,7 @@ public class SolverBattleDriverTests
         AssertThat(action.TargetsAlly).IsEqual(kind == BattleCommandKind.UseItem);
         AssertThat(action.AttackAll).IsEqual(all);
         if (!all) AssertThat(action.TargetIndex).IsEqual(target);
-        AssertThat(JsonSerializer.Serialize(session.Result)).IsEqual(JsonSerializer.Serialize(expected.Result));
+        BattleResultAssertions.AssertEquivalent(session.Result, expected.Result);
         AssertThat(session.Result!.EventHash).IsEqual(expected.Result!.EventHash);
         AssertThat(owner.InventoryLiveState!.GetAmount(101)).IsEqual(expected.Result.State.Inventory!.Single(row => row.ItemId == 101).Amount);
     }
@@ -512,7 +512,7 @@ public class SolverBattleDriverTests
             AssertThat(keys.Contains(cooperative ? Key.C : Key.M)).OverrideFailureMessage(
                 "Solver replay must deliver the planned magic command through its real M/C menu.").IsTrue();
             AssertThat(request.Session.OwnsResult(request.Session.Result)).IsTrue();
-            var expected = BattleSession.Start(request.Setup, request.Data);
+            var expected = BattleSession.StartPresented(request.Setup, request.Data);
             foreach (var round in independent.Rounds)
             {
                 foreach (var command in round.Commands) expected.Select(command);
@@ -523,9 +523,8 @@ public class SolverBattleDriverTests
                 }
             }
             AssertThat(expected.Result is not null).IsTrue();
-            AssertThat(JsonSerializer.Serialize(request.Session.Result)).OverrideFailureMessage(
-                "Real menu replay must match the independent replay's complete owned battle result.")
-                .IsEqual(JsonSerializer.Serialize(expected.Result));
+            BattleResultAssertions.AssertEquivalent(request.Session.Result, expected.Result,
+                "Real menu replay must match the independent replay's complete owned battle result.");
             AssertThat(Directory.GetFiles(artifacts, "battle-setup.json", SearchOption.AllDirectories).Length).IsEqual(1);
             string reportFile = Directory.GetFiles(artifacts, "solve-report.json", SearchOption.AllDirectories).Single();
             var report = JsonSerializer.Deserialize<SolveReport>(File.ReadAllText(reportFile))!;
@@ -676,7 +675,7 @@ public class SolverBattleDriverTests
             "Every world battle entry, including both walk interrupt routes, must retain its solver report.").IsEqual(1);
         var report = JsonSerializer.Deserialize<SolveReport>(File.ReadAllText(reports.Single()))!;
         AssertThat(report.Replay!.Passed).IsTrue();
-        var replay = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        var replay = BattleSession.FromJsonPresented(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
         foreach (var round in report.Rounds)
         {
             foreach (var command in round.Commands) replay.Select(command);
@@ -688,7 +687,7 @@ public class SolverBattleDriverTests
             }
         }
         AssertThat(replay.Result is not null).IsTrue();
-        AssertThat(JsonSerializer.Serialize(request.Session.Result)).IsEqual(JsonSerializer.Serialize(replay.Result));
+        BattleResultAssertions.AssertEquivalent(request.Session.Result, replay.Result);
         AssertThat(report.Goal).IsEqual(request.Setup.Configuration.Goal);
         AssertThat(report.Replay.EventHash).IsEqual(request.Session.Result!.EventHash);
     }

@@ -55,7 +55,7 @@ public sealed partial class BattleSolver
                 budget.RoundLimit < 0 || budget.CandidatesPerMember is < 1 ||
                 (request.Goal.HasValue && !Enum.IsDefined(request.Goal.Value))) return InvalidInput();
             // Validate the complete Core input even if a search budget is already exhausted.
-            _ = BattleSession.Start(request.Setup, request.Data);
+            _ = BattleSession.StartHeadless(request.Setup, request.Data);
             var plan = request.EquipmentPlan?.ToArray() ?? [];
             BattleSetup effective;
             try { effective = plan.Length == 0 ? request.Setup : request.Data.ApplyEquipmentPlan(request.Setup, plan); }
@@ -76,7 +76,7 @@ public sealed partial class BattleSolver
             }
             if (plan.Length != 0)
             {
-                try { _ = BattleSession.Start(effective, request.Data); }
+                try { _ = BattleSession.StartHeadless(effective, request.Data); }
                 catch (Exception error) when (error is ArgumentException or InvalidDataException or KeyNotFoundException or
                     InvalidOperationException or NotSupportedException or OverflowException)
                 {
@@ -227,7 +227,7 @@ public sealed partial class BattleSolver
         {
             var rounds = prefix.Append(new RoundCommands(round, partial) { Choices = roundChoices }).ToArray();
             FinishRound(battle, completedBoundary: checkpoint => Consider(checkpoint, rounds));
-            if (battle.PendingPause is { Kind: "choice" })
+            if (battle.PendingPause is { Category: BattlePauseCategory.Choice })
             {
                 foreach (bool choice in new[] { true, false })
                 {
@@ -281,7 +281,7 @@ public sealed partial class BattleSolver
         private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial,
             bool verification = false, IReadOnlyList<bool>? roundChoices = null, Action<BattleSession>? completedBoundary = null)
         {
-            var battle = BattleSession.Start(request.Setup, request.Data);
+            var battle = BattleSession.StartHeadless(request.Setup, request.Data);
             foreach (var round in rounds)
             {
                 foreach (var command in round.Commands)
@@ -309,9 +309,9 @@ public sealed partial class BattleSolver
             while (battle.Result is null && battle.Current.SelectingPlayerIndex is null && battle.Current.Round <= round)
             {
                 if (!verification) CheckTime();
-                if (battle.PendingPause is { Kind: "roundBoundary" }) completedBoundary?.Invoke(battle);
-                if (battle.PendingPause is { Kind: "roundBoundary" } && battle.Current.Round >= budget.RoundLimit) return;
-                if (battle.PendingPause is { Kind: "choice" } choicePause)
+                if (battle.PendingPause is { Category: BattlePauseCategory.RoundBoundary }) completedBoundary?.Invoke(battle);
+                if (battle.PendingPause is { Category: BattlePauseCategory.RoundBoundary } && battle.Current.Round >= budget.RoundLimit) return;
+                if (battle.PendingPause is { Category: BattlePauseCategory.Choice } choicePause)
                 {
                     if (choices is not null && choiceIndex < choices.Count)
                         battle.SelectChoice(choicePause.Sequence, choices[choiceIndex++]);

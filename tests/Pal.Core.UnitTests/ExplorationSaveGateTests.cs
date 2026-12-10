@@ -218,7 +218,7 @@ public sealed class ExplorationSaveGateTests
         var state = new BattleStateSnapshot([1], 1, [role], BattleEquipmentState.Initialize(content).Capture(),
             [new(1, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())], null, null, [], [],
             new(0, 0, false, 0, 0));
-        var battle = BattleSession.Start(new(1, data.DataVersion,
+        var battle = BattleSession.StartHeadless(new(1, data.DataVersion,
             new(18, true, 0, 0, null, null, BattleSource.Story), 0x12345678, state), data);
         Assert.Equal(ExplorationSaveRejection.BattleActive,
             Reject(gate, fixture, battle: battle));
