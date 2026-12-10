@@ -435,6 +435,62 @@ if ($LASTEXITCODE -eq 0) {
     }
 }
 
+# 12. E2E YAML battleGoal contract guard (prevents silent ContinueGame/Lost stalls on story/encounter steps).
+$e2eScenariosDir = Join-Path $root 'tests/Pal.Game.Tests/E2E/Scenarios'
+if ([IO.Directory]::Exists($e2eScenariosDir)) {
+    foreach ($yaml in @(Get-ChildItem -LiteralPath $e2eScenariosDir -File -Filter '*.yaml')) {
+        $relYaml = [IO.Path]::GetRelativePath($root, $yaml.FullName).Replace('\', '/')
+        $lines = [IO.File]::ReadAllLines($yaml.FullName, [Text.Encoding]::UTF8)
+        $stepAction = $null
+        $stepLine = 0
+        $stepIndent = -1
+        $stepBattleGoal = $null
+        $stepHasWonCondition = $false
+        $stepAutoBattle = $false
+        $flushStep = {
+            if ($null -eq $stepAction) { return }
+            if (($stepAction -ieq 'world_battle_rounds' -or $stepAction -ieq 'battle_attack_rounds') -and
+                $stepHasWonCondition -and ($stepBattleGoal -ine 'win')) {
+                $goalText = if ([string]::IsNullOrWhiteSpace($stepBattleGoal)) { '<default>' } else { $stepBattleGoal }
+                $failures.Add("[hygiene:e2e-battle-goal] ${relYaml}:$stepLine '$stepAction' requires lastOutcome == Won without 'battleGoal: win' (got '$goalText').")
+            }
+            if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and [string]::IsNullOrWhiteSpace($stepBattleGoal)) {
+                $failures.Add("[hygiene:e2e-battle-goal] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' without an explicit 'battleGoal' (e.g. 'win-or-escape').")
+            }
+        }
+        for ($li = 0; $li -lt $lines.Count; $li++) {
+            $raw = $lines[$li]
+            if ($raw -match '^\s*#' -or [string]::IsNullOrWhiteSpace($raw)) { continue }
+            if ($raw -match '^(\s*)-\s+action:\s*([A-Za-z0-9_]+)\s*$') {
+                & $flushStep
+                $stepIndent = $Matches[1].Length
+                $stepAction = $Matches[2]
+                $stepLine = $li + 1
+                $stepBattleGoal = $null
+                $stepHasWonCondition = $false
+                $stepAutoBattle = $false
+                continue
+            }
+            if ($null -ne $stepAction) {
+                $currIndent = ($raw -replace '^(\s*).*$', '$1').Length
+                if ($currIndent -le $stepIndent) {
+                    & $flushStep
+                    $stepAction = $null
+                    continue
+                }
+                if ($raw -match '^\s*battleGoal:\s*"?([A-Za-z0-9_-]+)"?\s*(?:#.*)?$') {
+                    $stepBattleGoal = $Matches[1]
+                } elseif ($raw -match '^\s*condition:\s*.*\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b') {
+                    $stepHasWonCondition = $true
+                } elseif ($raw -match '^\s*autoBattleOnEncounter:\s*true\b') {
+                    $stepAutoBattle = $true
+                }
+            }
+        }
+        & $flushStep
+    }
+}
+
 if ($failures.Count -gt 0) {
     foreach ($line in $failures) { [Console]::Error.WriteLine($line) }
     exit 1

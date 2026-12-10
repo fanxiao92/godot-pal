@@ -20,7 +20,10 @@ Read only the reference needed for the active branch:
 1. **External `.pck` first (no `PAL_RAW_DATA_DIR` or `assets prepare` required)** — per [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md):
    - Check `$env:PAL_ASSETS_PACK_DIR`, `<worktree>/.artifacts/asset-packs`, or a user-supplied `--assets-pck-dir <dir>` containing both `pal-assets.pck` and `pal-audio.pck`.
    - Run `./pal.ps1 test e2e --gpu --assets-pck-dir <dir> --scenario <name|path> --out <fresh-dir>` directly (or rely on `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs` auto-detection).
-2. **Raw-data fallback**: only require `PAL_RAW_DATA_DIR` and `./pal.ps1 assets prepare` when no external `.pck` directory is available, or when explicitly running `./pal.ps1 assets prepare` / `./pal.ps1 assets audit` (Layer A raw MKF closure audit).
+2. **Checkpoint `contentIdentity` & golden cache isolation**:
+   - Relay checkpoints bind to the active asset pack's `contentIdentity` (`BundleSha256`). When switching `.pck` bundles, regenerate predecessor checkpoints against the active pack; `load_checkpoint` fails fast on mismatch.
+   - When regenerating upstream checkpoints (e.g. C1 `S5`) without mutating shared local goldens in `%LOCALAPPDATA%\godot-pal-cache`, scope the run with a temporary `$env:PAL_CACHE_DIR` under `.artifacts/`.
+3. **Raw-data fallback**: only require `PAL_RAW_DATA_DIR` and `./pal.ps1 assets prepare` when no external `.pck` directory is available, or when explicitly running `./pal.ps1 assets prepare` / `./pal.ps1 assets audit` (Layer A raw MKF closure audit).
 
 ## Convergence Loop
 
