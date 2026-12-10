@@ -55,14 +55,7 @@
             Action = 'none'
         }
 
-        # 3) Long-running agent (Node/TS) -> dedicated LRA test target.
-        @{
-            Name = 'lra-tests'
-            Paths = @('tools/long-running-agent/**')
-            Targets = @('lra')
-        }
-
-        # 4) Production .NET projects -> expanded via static .csproj reverse ProjectReference closure.
+        # 3) Production .NET projects -> expanded via static .csproj reverse ProjectReference closure.
         @{
             Name = 'project-pal-core'
             Paths = @('src/Pal.Core/**')
