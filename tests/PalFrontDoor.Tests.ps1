@@ -135,11 +135,6 @@ try {
     Assert-SetEqual @('extract-unit', 'extract-integration', 'prepare') $selExtract.Targets 'Pal.Extract -> extract-unit, extract-integration, prepare'
     Pass 'affected selection: Pal.Extract -> extract-unit, extract-integration, prepare'
 
-    $selLra = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/long-running-agent/policy.ts')
-    Assert-Equal 'targeted' $selLra.Mode 'LRA -> targeted'
-    Assert-SetEqual @('lra') $selLra.Targets 'LRA -> lra'
-    Pass 'affected selection: LRA -> lra target'
-
     $selLinked = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Fixtures/BattleContextTestFixture.cs')
     Assert-Equal 'targeted' $selLinked.Mode 'BattleContextTestFixture -> targeted'
     Assert-SetEqual @('core-unit', 'prepare', 'game:*') $selLinked.Targets 'BattleContextTestFixture -> core-unit, prepare, game:*'
@@ -1529,11 +1524,6 @@ Write-Output ($out | ConvertTo-Json -Compress)
     Assert-True $noProcFnMatch.Success 'Assert-NoRunningGodotProcess helper must remain defined'
     Assert-True ($noProcFnMatch.Value -match 'Select-Object\s+Id,\s*ProcessName') 'Assert-NoRunningGodotProcess must strictly project Id, ProcessName only'
     Assert-True ($noProcFnMatch.Value -notmatch 'CommandLine|MainModule|Stop-Process|taskkill|\.Kill\(') 'Assert-NoRunningGodotProcess must never read command lines or kill processes'
-
-    $lraProcPath = Join-Path $repoRoot 'tools/long-running-agent/engine-processes.ps1'
-    $lraProcText = [IO.File]::ReadAllText($lraProcPath, $utf8)
-    Assert-True ($lraProcText -match 'Select-Object\s+Id,\s*ProcessName') 'tools/long-running-agent/engine-processes.ps1 must preserve PID+ProcessName privacy boundary'
-    Assert-True ($lraProcText -notmatch 'CommandLine|MainModule|Stop-Process|taskkill|\.Kill\(') 'tools/long-running-agent/engine-processes.ps1 must never read command lines or kill processes'
 
     # Companion scripts & pal.ps1 wiring checks
     $inspectText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'), $utf8)

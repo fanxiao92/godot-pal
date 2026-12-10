@@ -203,7 +203,6 @@ try {
     Put 'ARCHITECTURE.md' '# Architecture'
     [void][IO.Directory]::CreateDirectory((Join-Path $root '.agents'))
     [void][IO.Directory]::CreateDirectory((Join-Path $root '.claude'))
-    [void][IO.Directory]::CreateDirectory((Join-Path $root 'signals'))
     Put 'src/Pal.Core/Pal.Core.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="3.3.4" /><AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" /><ProjectReference Include="../../tools/Pal.Analyzers/Pal.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" /></ItemGroup></Project>'
     Check 'Harness-4 allowlisted root entries, BannedApiAnalyzers, AdditionalFiles, and Pal.Analyzers reference accepted' 0 'PASS unit-boundary: core'
     Reset-Fixture

@@ -218,7 +218,6 @@ if ($AllDocs) {
         $rel = [IO.Path]::GetRelativePath($root, $doc).Replace('\', '/')
         if ($rel -match '^docs/archive/.+/.+\.md$') { continue }
         if ($rel -match '^docs/generated/.+\.md$' -and $rel -ne 'docs/generated/capabilities-ledger.md') { continue }
-        if ($rel -match '^signals/.+\.md$') { continue }
         $failures.Add("[hygiene:orphan-doc] Unreachable active markdown document: $rel (link it from AGENTS.md, README.md, ARCHITECTURE.md, or docs/README.md)")
     }
 }
