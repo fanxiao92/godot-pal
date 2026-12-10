@@ -50,7 +50,8 @@ internal sealed record BattleContentTables(IReadOnlyList<BattleRoleSnapshot> Rol
     IReadOnlyList<int> PanelDeclaredRoles, IReadOnlyList<InventorySlot> Inventory,
     IReadOnlyList<BattleEquipMenuBinding> EquipMenu, IReadOnlyList<BattleUseMenuBinding> UseMenu,
     IReadOnlyList<BattleMagicMenuBinding> MagicMenu, IReadOnlyList<BattleShopObjectBinding> ShopObjects,
-    IReadOnlyList<BattleShopStoreBinding> Stores, uint? Cash, IReadOnlyList<BattleMagicRecord> Magics, bool IsFullRoster)
+    IReadOnlyList<BattleShopStoreBinding> Stores, uint? Cash, IReadOnlyList<BattleMagicRecord> Magics, bool IsFullRoster,
+    IReadOnlyList<int>? BoundEquipmentBattleSpriteIds = null)
 {
     internal static BattleContentTables Capture(TriggerBattleContent content) => new(
         content.InitialRoles.Values.OrderBy(r => r.RoleId).ToArray(), content.Players, content.GrowthByRole,
@@ -58,9 +59,10 @@ internal sealed record BattleContentTables(IReadOnlyList<BattleRoleSnapshot> Rol
         content.PanelDeclaredRoles.Order().ToArray(), content.InitialInventory, content.EquipMenu, content.UseMenu,
         content.MagicMenu, content.ShopObjects.Values.OrderBy(s => s.ObjectId).ToArray(),
         content.Stores.Values.OrderBy(s => s.StoreId).ToArray(), content.InitialCash,
-        content.CreateMagicTable().CaptureRecords(), content.IsFullRoster);
+        content.CreateMagicTable().CaptureRecords(), content.IsFullRoster,
+        content.BoundEquipmentBattleSpriteIds.Count == 0 ? null : content.BoundEquipmentBattleSpriteIds.Order().ToArray());
 
     internal TriggerBattleContent Restore() => new(Roles, Players, Growth, Teams, RoleEquipment,
         EquipmentObjects, PanelDeclaredRoles, Inventory, EquipMenu, UseMenu, MagicMenu, ShopObjects,
-        Stores, Cash, Magics, IsFullRoster);
+        Stores, Cash, Magics, IsFullRoster, BoundEquipmentBattleSpriteIds);
 }

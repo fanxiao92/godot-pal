@@ -738,6 +738,74 @@ public sealed class BattleSolverTests
             $"Expected lethal overkill shortfall > 1 HP, got {trace.Diagnosis.SurvivalShortfallHpLowerBound}.");
     }
 
+    [Fact]
+    public void Negative_signed_16bit_base_damage_magic_is_not_classified_as_damaging()
+    {
+        // In DATA.MKF, BaseDamage is an unsigned 16-bit WORD where values >= 32768 (e.g. 64537 == (short)-999)
+        // represent negative/non-damaging effects rather than high-damage offensive spells.
+        var (setup, _) = SolverBattleFixture.Create();
+        var content = new TriggerBattleContent(
+            [setup.State.Roles[0]],
+            [new ClassicBattlePlayer(0, 100, 100, 20, 10, 20)],
+            new Dictionary<int, ClassicBattleGrowthData> { [0] = new(Enumerable.Repeat(100, 100).ToArray(), []) },
+            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 100, 10, 10, 10, 1)] },
+            magics:
+            [
+                new BattleMagicRecord(1, 64537), // unchecked((short)64537) == -999
+                new BattleMagicRecord(2, 120)    // +120
+            ]);
+        const int usableToEnemyInBattle = (1 << 1) | (1 << 3);
+        var objects = new Pal.Core.State.RuntimeObjectUnionTable([
+            new Pal.Core.State.ObjectUnionRecord(0, Pal.Core.State.ObjectUnionKind.Undetermined),
+            new Pal.Core.State.ObjectUnionRecord(1, Pal.Core.State.ObjectUnionKind.Magic,
+                Magic: new(1, 0, 0, 0, usableToEnemyInBattle)),
+            new Pal.Core.State.ObjectUnionRecord(2, Pal.Core.State.ObjectUnionKind.Magic,
+                Magic: new(2, 0, 0, 0, usableToEnemyInBattle))
+        ]);
+        var repo = new BattleDataRepository(content, objects: objects);
+        var summaries = repo.GetMagicSummaries();
+        Assert.Equal(0, summaries[1].BaseDamage);
+        Assert.Equal(120, summaries[2].BaseDamage);
+    }
+
+    [Fact]
+    public void Restart_without_event_states_matches_full_start_outcome_and_final_hp()
+    {
+        var (setup, data) = SolverBattleFixture.Create(enemyHp: 60, enemyAttack: 10, playerAttack: 35);
+        var full = BattleSession.Start(setup, data);
+        var fast = BattleSession.Start(setup, data).Restart(captureEventStates: false);
+
+        static void PlayToEnd(BattleSession session)
+        {
+            int guard = 200;
+            while (session.Result is null && --guard > 0)
+            {
+                if (session.PendingPause is { } pause)
+                {
+                    Assert.True(session.Acknowledge(pause.Sequence));
+                    continue;
+                }
+                if (session.Current.Phase == ClassicBattlePhase.Selecting)
+                {
+                    for (int i = 0; i < session.Current.Players.Count; i++)
+                        if (session.Current.Players[i].Hp > 0)
+                            session.SelectAttack(i, 0);
+                    continue;
+                }
+                Assert.True(session.Advance());
+            }
+            Assert.True(guard > 0);
+        }
+
+        PlayToEnd(full);
+        PlayToEnd(fast);
+
+        Assert.Equal(full.Result!.Outcome, fast.Result!.Outcome);
+        Assert.Equal(full.RandomState, fast.RandomState);
+        Assert.Equal(full.Current.Players.Select(p => (p.Hp, p.Mp)), fast.Current.Players.Select(p => (p.Hp, p.Mp)));
+        Assert.Equal(full.Current.Enemies.Select(e => e.Hp), fast.Current.Enemies.Select(e => e.Hp));
+    }
+
     private sealed class DeadlineClock : ISolverClock
     {
         private int reads;

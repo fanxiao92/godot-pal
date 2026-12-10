@@ -1,0 +1,1123 @@
+name: c2-suzhou
+version: "1"
+description: "M13-1 (#399) C2 strict real-GPU relay from C1 S5 through Suzhou, Lin family castle and Hidden Dragon Cave to the C2_END checkpoint."
+requiredScope: full
+usePolicyDriver: true
+requireGolden: false
+timeoutSeconds: 870
+tolerancePercent: 1.0
+phases:
+  - name: C2-S0
+    battleCapacity: 10
+    saveNamespace: "user://t3-e2e-c2-s0"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c2-s0
+      - --settings-path
+      - user://t3-e2e-c2-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: S5
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: Down
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: Enter
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 22 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 25000
+      - action: assert
+        assertions:
+          - "world.mapId == 18"
+          - "party.count == 2"
+          - "party.leaderRoleId == 0"
+          - "world.object.396.state == 2"
+      - action: capture
+        name: "c2-s0-01-suzhou-approach"
+        segmentName: C2-S0
+        expectedGoal: "Scene 22 Suzhou approach, continuing the real C1 S5 save before the first encounter"
+        settleFrames: 2
+
+      # Scene 22: Obj396/script5628 enables Obj398/script5636 at the same position.
+      # Obj398 leads to the first plot battle (script5721, Team21).
+      - action: walk_to
+        targetX: 912
+        targetY: 1032
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 90000
+      - action: assert
+        assertions:
+          - "worldBattle.enemyCount == 1"
+          - "party.count == 2"
+      - action: capture
+        name: "c2-s0-02-first-encounter-battle"
+        segmentName: C2-S0
+        expectedGoal: "Scene 22 first plot battle, Team21, with the two-member campaign party and real battle HUD"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.completedCount >= 1 && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.object.405.state == 1 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 90000
+
+      # Obj405/script5844 enables Obj404's script5818. Talking to Obj404 then
+      # redirects Obj405 to5894; its second encounter arms Obj404/script5948.
+      - action: walk_to
+        targetX: 1376
+        targetY: 384
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 960
+        targetY: 1008
+        objectId: 404
+        interactOnArrival: true
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1376
+        targetY: 384
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+
+      # Returning to Obj404 now triggers script5948 -> Team22 at5950.
+      - action: walk_to
+        targetX: 960
+        targetY: 1008
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 45000
+      - action: assert
+        assertions:
+          - "worldBattle.enemyCount == 2"
+      - action: capture
+        name: "c2-s0-03-second-encounter-battle"
+        segmentName: C2-S0
+        expectedGoal: "Scene 22 second plot battle, Team22, before the scripted injury and recovery"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.completedCount >= 2 && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      # Script5955 places the party in Obj397's touch range. Script5981 runs
+      # automatically;399 becomes active at6020, and6171 restores both party members.
+      - action: advance_dialogue
+        condition: "world.object.399.state == 1 && world.object.398.state == 0 && party.count == 2 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 120000
+      - action: capture
+        name: "c2-s0-04-approach-recovery"
+        segmentName: C2-S0
+        expectedGoal: "Scene 22 after the injury and recovery story, with both party members restored"
+        settleFrames: 2
+
+      # Obj395/script6191 -> Scene23. Obj415/script5624 -> Scene24.
+      - action: walk_to
+        targetX: 1472
+        targetY: 336
+        condition: "world.sceneId == 23 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 60000
+      - action: capture
+        name: "c2-s0-05-suzhou-city"
+        segmentName: C2-S0
+        expectedGoal: "Scene 23 Suzhou city entered through the real Scene22 exit"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 880
+        targetY: 1080
+        condition: "world.sceneId == 24 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+
+      # Scene24 Obj454/script6420 -> Scene26 inn; Obj494/script6523 -> Scene29.
+      - action: walk_to
+        targetX: 1088
+        targetY: 800
+        condition: "world.sceneId == 26 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+      - action: capture
+        name: "c2-s0-06-suzhou-inn"
+        segmentName: C2-S0
+        expectedGoal: "Scene 26 Suzhou inn, reached from the city with the inherited party and inventory"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 464
+        targetY: 696
+        condition: "world.sceneId == 29 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 45000
+
+      # Scene29 Obj525/script6756 -> Team23 at6766 -> Scene27 overnight at6777.
+      - action: walk_to
+        targetX: 944
+        targetY: 792
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 45000
+      - action: assert
+        assertions:
+          - "worldBattle.enemyCount == 3"
+      - action: capture
+        name: "c2-s0-07-inn-plot-battle"
+        segmentName: C2-S0
+        expectedGoal: "Scene 29 inn plot battle, Team23, including the three-enemy layout and real HUD"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.completedCount >= 3 && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 27 && world.enteringScene == false && world.object.508.state == 1 && party.count == 1 && compositor.fadeStep == -1 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 120000
+      - action: capture
+        name: "c2-s0-08-inn-next-morning"
+        segmentName: C2-S0
+        expectedGoal: "Scene 27 after the complete inn overnight story, with the next-morning interaction available"
+        settleFrames: 2
+
+      # Obj508/script6969 rejoins Ling'er at6988 and restores the inn exit at6989.
+      - action: walk_to
+        targetX: 640
+        targetY: 320
+        objectId: 508
+        interactOnArrival: true
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 25000
+      - action: advance_dialogue
+        condition: "world.object.508.state == 0 && world.object.509.state == 0 && party.count == 2 && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "world.sceneId == 27"
+          - "world.nightPalette == false"
+          - "party.count == 2"
+          - "worldBattle.completedCount >= 3"
+          - "worldBattle.lastOutcome == Won"
+      - action: capture
+        name: "c2-s0-09-inn-party-reunited"
+        segmentName: C2-S0
+        expectedGoal: "Scene 27 safe checkpoint after the overnight story and Ling'er rejoining, ready to continue to Lin family castle"
+        settleFrames: 2
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: C2-S0
+        slot: 1
+
+  - name: C2-S1
+    battleCapacity: 10
+    saveNamespace: "user://t3-e2e-c2-s1"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c2-s1
+      - --settings-path
+      - user://t3-e2e-c2-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C2-S0"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 27 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      - action: assert
+        assertions:
+          - "party.count == 2"
+          - "party.leaderRoleId == 0"
+      # Leave the overnight room through Obj503, descend stairs480, then exit493.
+      - action: walk_to
+        targetX: 576
+        targetY: 496
+        condition: "world.sceneId == 26 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: probe_dump
+        name: "c2-s1-inn-upstairs-boundary"
+      - action: assert
+        assertions:
+          - "world.sceneId == 26"
+          - "world.mapId == 26"
+          - "leader.x == 1136"
+          - "leader.y == 632"
+      # Static pathfinding cannot cross the stair script's movement connection.
+      # Touch480 at (800,544) runs35682..35708: twelve moves totaling (+96,+96).
+      # Wait for its downstairs terminal state, not merely arrival at the trigger.
+      # Unexpected scenes terminate movement so the following assertion fails clearly.
+      - action: walk_to
+        targetX: 800
+        targetY: 544
+        condition: "world.sceneId == 26 && leader.x == 896 && leader.y == 640 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 26"
+        timeoutMs: 60000
+      - action: probe_dump
+        name: "c2-s1-inn-downstairs-boundary"
+      - action: assert
+        assertions:
+          - "world.sceneId == 26"
+          - "world.mapId == 26"
+          - "leader.x == 896"
+          - "leader.y == 640"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: walk_to
+        targetX: 1008
+        targetY: 840
+        condition: "world.sceneId != 26"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "world.sceneId == 24"
+      # The exterior arrival script opens dialogue before returning control to exploration.
+      - action: advance_dialogue
+        condition: "world.sceneId == 24 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: probe_dump
+        name: "c2-s1-inn-exterior-boundary"
+      - action: assert
+        assertions:
+          - "world.sceneId == 24"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Store4: Obj427/script6379 -> showBuyMenu6392. Items [93,86,78,92,76].
+      # Eight fruit92 (25 each, HP/MP +20) and two wine86 (80 each, HP/MP +15 plus poison551 cure), total360.
+      # Also reserve900 for Store6 item227, replacing225 (+12 vs +2 defense).
+      - action: assert
+        assertions:
+          - "party.cash >= 1260"
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 3
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 1
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1040
+        targetY: 872
+        objectId: 427
+        interactOnArrival: true
+        timeoutMs: 30000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 1
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "shop.active == false"
+          - "ui.shopViewVisible == false"
+      - action: capture
+        name: "c2-s1-01-suzhou-supplies"
+        segmentName: "C2-S1"
+        expectedGoal: "Real Suzhou Store4 purchases completed before entering the Lin family tournament"
+        settleFrames: 2
+      # Obj457/script6624 enters Scene32; Obj543/script6597 opens Store6.
+      - action: walk_to
+        targetX: 1328
+        targetY: 680
+        condition: "world.sceneId == 32 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 688
+        targetY: 680
+        condition: "world.sceneId == 32 && leader.x == 688 && leader.y == 680 && dynamic.phase == Exploring && dynamic.triggerActive == false"
+        timeoutMs: 30000
+      # Obj543 is behind the blocked counter: mode3 allows the real search sample8.
+      # Face northwest against blocked (672,672), then search across to (656,648).
+      - action: key_hold
+        key: "Left"
+        condition: "leader.direction == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      # shop_interact advances the shopkeeper's greeting before the buy menu opens.
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 2
+        timeoutMs: 20000
+      - action: advance_dialogue
+        condition: "dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring"
+        timeoutMs: 15000
+      - action: menu_equip_item
+        objectId: 227
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: capture
+        name: "c2-s1-equipment-upgrade"
+        segmentName: "C2-S1"
+        expectedGoal: "Bought item227 through Store6 and equipped Xiaoyao through the real equipment menu"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 880
+        targetY: 760
+        condition: "world.sceneId == 24 && world.enteringScene == false && dynamic.triggerActive == false"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 704
+        targetY: 448
+        condition: "world.sceneId == 33 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1200
+        targetY: 760
+        objectId: 551
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 120000
+      - action: assert
+        assertions:
+          - "party.count == 1"
+          - "party.leaderRoleId == 0"
+          - "worldBattle.enemyCount == 1"
+      - action: capture
+        name: "c2-s1-02-tournament-battle"
+        segmentName: "C2-S1"
+        expectedGoal: "Real Team24 tournament duel with Xiaoyao fighting alone and native battle HUD"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      # 8117 -> Scene35; its onEnter8212 continues the audience automatically to Scene39.
+      - action: advance_dialogue
+        condition: "world.sceneId == 39 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 150000
+      - action: capture
+        name: "c2-s1-03-lin-family-guest-room"
+        segmentName: "C2-S1"
+        expectedGoal: "Tournament and Lin family audience complete; Scene39 guest room reached through the real script"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 1392
+        targetY: 1176
+        condition: "world.sceneId == 36 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 464
+        targetY: 872
+        condition: "world.sceneId == 37 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1024
+        targetY: 624
+        objectId: 602
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.object.591.state == 2 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      - action: capture
+        name: "c2-s1-04-linger-room"
+        segmentName: "C2-S1"
+        expectedGoal: "First room conversation complete and the courtyard's next story contact is enabled"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 1136
+        targetY: 472
+        condition: "world.sceneId == 36 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1440
+        targetY: 464
+        objectId: 591
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.object.595.state == 2 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # Obj595's touch script8648 opens three lines of dialogue before changing to search mode.
+      - action: walk_to
+        targetX: 1488
+        targetY: 776
+        objectId: 595
+        condition: "dialogue.active == true || world.sceneId != 36"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "world.sceneId == 36"
+          - "dialogue.active == true"
+      - action: advance_dialogue
+        condition: "world.sceneId == 36 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # Obj574 is moved by script8623; track its actual position rather than the baseline coordinates.
+      - action: walk_to
+        targetX: 1584
+        targetY: 808
+        condition: "world.sceneId == 35 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1264
+        objectId: 574
+        interactOnArrival: true
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.object.597.state == 2 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 688
+        targetY: 1128
+        condition: "world.sceneId == 36 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 704
+        targetY: 752
+        objectId: 597
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "party.count == 2 && world.object.597.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      - action: capture
+        name: "c2-s1-05-yueru-night-party"
+        segmentName: "C2-S1"
+        expectedGoal: "Lin Yueru joins Xiaoyao for the courtyard night investigation through script8825"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 464
+        targetY: 872
+        condition: "world.sceneId == 37 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1072
+        targetY: 696
+        objectId: 603
+        condition: "dynamic.triggerActive == true || dialogue.active == true || worldBattle.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 90000
+      - action: capture
+        name: "c2-s1-06-serpent-story-battle"
+        segmentName: "C2-S1"
+        expectedGoal: "Team25 scripted serpent encounter; the enemy's real turn hook ends the encounter via EnemyEscape"
+        settleFrames: 2
+      # Enemy502 turn hook41069 calls EnemyEscape; production maps this to Won without killing32767HP.
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 120000
+        maxRounds: 100
+      - action: advance_dialogue
+        condition: "world.sceneId == 40 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 150000
+      - action: assert
+        assertions:
+          - "world.mapId == 35"
+          - "party.count == 1"
+          - "party.leaderRoleId == 0"
+          - "world.object.634.state == 2"
+          - "worldBattle.active == false"
+      - action: capture
+        name: "c2-s1-07-linger-missing"
+        segmentName: "C2-S1"
+        expectedGoal: "Lin family night story completed, Ling'er missing, and Xiaoyao alone at Scene40 before the next recruitment contact"
+        settleFrames: 2
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C2-S1"
+        slot: 1
+
+  - name: C2-S2
+    battleCapacity: 40
+    saveNamespace: "user://t3-e2e-c2-s2"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c2-s2
+      - --settings-path
+      - user://t3-e2e-c2-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C2-S1"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 40 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      - action: assert
+        assertions:
+          - "world.mapId == 35"
+          - "party.count == 1"
+          - "party.leaderRoleId == 0"
+          - "world.object.634.state == 2"
+      - action: walk_to
+        targetX: 784
+        targetY: 888
+        objectId: 634
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "party.count == 2 && party.leaderRoleId == 2 && world.object.634.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: capture
+        name: "c2-s2-01-yueru-rejoins"
+        segmentName: "C2-S2"
+        expectedGoal: "Real Scene40 conversation recruits Yueru as leader; both living party members continue toward the cave"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 192
+        targetY: 240
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 90000
+        condition: "world.sceneId == 43 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: walk_to
+        targetX: 400
+        targetY: 696
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        condition: "dialogue.active == true || world.sceneId == 45"
+      - action: advance_dialogue
+        condition: "world.sceneId == 45 && party.count == 2 && party.leaderRoleId == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      - action: capture
+        name: "c2-s2-02-hidden-dragon-cave-entry"
+        segmentName: "C2-S2"
+        expectedGoal: "Scene45 Hidden Dragon Cave entry after its actual entrance script restores Xiaoyao as leader"
+        settleFrames: 2
+      # Follow the real cave connections; each portal is the first exit on its BFS route.
+      # The first Scene42 landing is a separate corridor:674 ->47 ->756 reaches the boss side.
+      # Scene45 Obj702 -> Scene47 (1504,1376).
+      - action: walk_to
+        targetX: 1344
+        targetY: 592
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 240000
+        maxRounds: 250
+        condition: "world.sceneId == 47 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 45 && world.sceneId != 47"
+      - action: assert
+        assertions:
+          - "world.sceneId == 47 && world.mapId == 70"
+          - "leader.x == 1504 && leader.y == 1376"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Scene47 Obj747 -> Scene46 (272,1448).
+      - action: walk_to
+        targetX: 1440
+        targetY: 768
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        maxRounds: 250
+        condition: "world.sceneId == 46 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 47 && world.sceneId != 46"
+      - action: assert
+        assertions:
+          - "world.sceneId == 46 && world.mapId == 41"
+          - "leader.x == 272 && leader.y == 1448"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: capture
+        name: "c2-s2-cave-scene-46"
+        segmentName: "C2-S2"
+        expectedGoal: "Real cave traversal reached Scene46 through Obj747, with the living party and safe exploration restored"
+        settleFrames: 2
+      # Scene46 Obj726 -> Scene47 (800,1632).
+      - action: walk_to
+        targetX: 1184
+        targetY: 288
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 240000
+        maxRounds: 250
+        condition: "world.sceneId == 47 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 46 && world.sceneId != 47"
+      - action: assert
+        assertions:
+          - "world.sceneId == 47 && world.mapId == 70"
+          - "leader.x == 800 && leader.y == 1632"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Scene47 Obj752 -> Scene41 (1776,1848).
+      - action: walk_to
+        targetX: 528
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        maxRounds: 250
+        condition: "world.sceneId == 41 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 47 && world.sceneId != 41"
+      - action: assert
+        assertions:
+          - "world.sceneId == 41 && world.mapId == 42"
+          - "leader.x == 1776 && leader.y == 1848"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: capture
+        name: "c2-s2-cave-scene-41"
+        segmentName: "C2-S2"
+        expectedGoal: "Real cave traversal reached Scene41 through Obj752, with the living party and safe exploration restored"
+        settleFrames: 2
+      # Scene41 Obj637 -> Scene47 (1664,1696).
+      - action: walk_to
+        targetX: 528
+        targetY: 952
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 240000
+        maxRounds: 250
+        condition: "world.sceneId == 47 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 41 && world.sceneId != 47"
+      - action: assert
+        assertions:
+          - "world.sceneId == 47 && world.mapId == 70"
+          - "leader.x == 1664 && leader.y == 1696"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Scene47 Obj754 -> Scene42 (448,816).
+      - action: walk_to
+        targetX: 1552
+        targetY: 1544
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        maxRounds: 250
+        condition: "world.sceneId == 42 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 47 && world.sceneId != 42"
+      - action: assert
+        assertions:
+          - "world.sceneId == 42 && world.mapId == 131"
+          - "leader.x == 448 && leader.y == 816"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Scene42 Obj674 -> Scene47 (640,1024).
+      - action: walk_to
+        targetX: 1376
+        targetY: 864
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 240000
+        maxRounds: 250
+        condition: "world.sceneId == 47 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 42 && world.sceneId != 47"
+      - action: assert
+        assertions:
+          - "world.sceneId == 47 && world.mapId == 70"
+          - "leader.x == 640 && leader.y == 1024"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      # Scene47 Obj756 -> Scene42 (1152,944).
+      - action: walk_to
+        targetX: 176
+        targetY: 1112
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        maxRounds: 250
+        condition: "world.sceneId == 42 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1 || world.sceneId != 47 && world.sceneId != 42"
+      - action: assert
+        assertions:
+          - "world.sceneId == 42 && world.mapId == 131"
+          - "leader.x == 1152 && leader.y == 944"
+          - "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: walk_to
+        targetX: 816
+        targetY: 776
+        objectId: 672
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+        maxRounds: 250
+        condition: "dialogue.active == true"
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "party.count == 2"
+          - "party.leaderRoleId == 0"
+          - "worldBattle.enemyCount == 1"
+      - action: capture
+        name: "c2-s2-03-snake-demon-battle"
+        segmentName: "C2-S2"
+        expectedGoal: "Hidden Dragon Cave Team45 snake demon boss battle with the real Xiaoyao/Yueru party"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 42 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 768
+        targetY: 672
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 60000
+        condition: "world.sceneId == 48 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+      - action: capture
+        name: "c2-s2-04-hidden-cave-interior"
+        segmentName: "C2-S2"
+        expectedGoal: "Scene48 cave interior entered through the real doorway after defeating Team45"
+        settleFrames: 2
+      # Obj762 is a mandatory entrance conversation en route to the fox; consume it explicitly.
+      - action: walk_to
+        targetX: 1088
+        targetY: 736
+        objectId: 762
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+        condition: "dialogue.active == true"
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1440
+        targetY: 304
+        objectId: 761
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+        condition: "dialogue.active == true"
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 90000
+      - action: capture
+        name: "c2-s2-05-fox-demon-battle"
+        segmentName: "C2-S2"
+        expectedGoal: "Hidden Dragon Cave Team44 fox demon boss battle with native battle UI and the real party"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 48 && world.object.761.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      # Approach and face the real door, use key289 (script39749), then interact to execute9662.
+      - action: walk_to
+        targetX: 464
+        targetY: 984
+        objectId: 758
+        interactOnArrival: true
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: menu_use_item
+        objectId: 289
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 464
+        targetY: 984
+        objectId: 758
+        interactOnArrival: true
+        timeoutMs: 30000
+        condition: "world.object.758.state == 1 && dynamic.triggerActive == false"
+      - action: advance_dialogue
+        condition: "world.object.758.state == 1 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: capture
+        name: "c2-s2-06-cave-exit-unlocked"
+        segmentName: "C2-S2"
+        expectedGoal: "Both cave bosses defeated and the exit door opened through the acquired real key and event interaction"
+        settleFrames: 2
+      - action: walk_to
+        targetX: 448
+        targetY: 976
+        timeoutMs: 60000
+        condition: "world.sceneId == 49"
+      # Scene49's real onEnter10708 contains mandatory arrival dialogue.
+      - action: advance_dialogue
+        condition: "world.sceneId == 49 && world.object.791.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: assert
+        assertions:
+          - "world.sceneId == 49"
+          - "party.count == 2"
+          - "party.leaderRoleId == 0"
+          - "world.object.761.state == 0"
+          - "world.object.758.state == 1"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: capture
+        name: "c2-s2-07-c2-complete"
+        segmentName: "C2-S2"
+        expectedGoal: "C2 completed without seeded saves or direct scene changes; Scene49 reached from the unlocked Hidden Dragon Cave exit"
+        settleFrames: 2
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C2_END"
+        slot: 1

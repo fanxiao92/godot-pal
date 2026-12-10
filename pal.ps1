@@ -101,7 +101,7 @@ Docs & Skills:
   See docs/README.md for verification matrix, M13 scope, live capability ledger, and e2e-verify / change-verify skills.
 
 Common Options:
-  --project <name>       test unit: core|extract|solver; test integration: extract|solver|prepare
+  --project <name>       test unit: core|analyzers|extract|solver; test integration: extract|solver|prepare
   --category <name>      test game: GdUnit [TestCategory] (repeatable)
   --filter <expr>        Test filter expression
   --base <ref>           test affected: git base ref (default merge-base origin/main HEAD)
@@ -434,19 +434,26 @@ function Invoke-UnitTarget {
         [hashtable]$State
     )
     $selected = switch ($ProjectScope) {
-        'core'    { @(
-            @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
-            @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' }
-        ) }
-        'solver' { @(@{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }) }
-        'extract' { @(@{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }) }
-        ''        { @(
+        'core'      {
+            if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+                @(@{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' })
+            } else {
+                @(
+                    @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
+                    @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' }
+                )
+            }
+        }
+        'analyzers' { @(@{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' }) }
+        'solver'    { @(@{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }) }
+        'extract'   { @(@{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' }) }
+        ''          { @(
             @{ Name = 'Pal.Core.UnitTests'; Path = 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj'; Package = 'Pal.Core' },
             @{ Name = 'Pal.Analyzers.Tests'; Path = 'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj'; Package = 'Pal.Analyzers' },
             @{ Name = 'Pal.Extract.UnitTests'; Path = 'tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj'; Package = 'Pal.Extract' },
             @{ Name = 'Pal.BattleSolver.UnitTests'; Path = 'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj'; Package = 'Pal.BattleSolver' }
         ) }
-        default   { throw "Unknown unit project '$ProjectScope'. Allowed: core, extract, solver." }
+        default     { throw "Unknown unit project '$ProjectScope'. Allowed: core, analyzers, extract, solver." }
     }
     foreach ($item in $selected) {
         Invoke-DotnetTestStep -Name $item.Name -ProjectRelPath $item.Path -ArtifactsDir $ArtifactsDir `

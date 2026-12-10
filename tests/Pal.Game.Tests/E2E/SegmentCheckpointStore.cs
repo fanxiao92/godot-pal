@@ -141,6 +141,7 @@ public static class SegmentCheckpointStore
     {
         ArgumentNullException.ThrowIfNull(main);
         var (meta, bytes) = LoadVerifiedCheckpoint(checkpointDir, predecessorSegment);
+        ValidateCheckpointContentIdentity(bytes, main.SaveContentIdentity, predecessorSegment);
         var storage = !string.IsNullOrWhiteSpace(saveNamespace)
             ? new PlayerSaveStorage(saveNamespace)
             : main.SaveStorage ?? throw new InvalidOperationException("ImportIntoSaveSlot requires Main.SaveStorage or an explicit saveNamespace.");
@@ -148,6 +149,23 @@ public static class SegmentCheckpointStore
         if (!result.Published)
             throw new IOException($"Failed to write Segment Checkpoint '{predecessorSegment}' into slot {targetSlot}: {result.Reason}");
         return meta;
+    }
+
+    internal static void ValidateCheckpointContentIdentity(byte[] saveBytes, string? activeContentIdentity, string segmentName)
+    {
+        if (string.IsNullOrWhiteSpace(activeContentIdentity)) return;
+        using var doc = JsonDocument.Parse(saveBytes);
+        if (!doc.RootElement.TryGetProperty("contentIdentity", out var prop) || prop.ValueKind != JsonValueKind.String)
+            return;
+        string? checkpointIdentity = prop.GetString();
+        if (!string.IsNullOrWhiteSpace(checkpointIdentity)
+            && !string.Equals(checkpointIdentity, activeContentIdentity, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Segment Checkpoint '{segmentName}' contentIdentity mismatch " +
+                $"(checkpoint={checkpointIdentity}, activeAssets={activeContentIdentity}). " +
+                "Regenerate the predecessor checkpoint against the active asset pack before running this scenario.");
+        }
     }
 
     private static string SanitizeSegmentName(string name)

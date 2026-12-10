@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Godot;
 using Pal.BattleSolver;
@@ -30,6 +31,10 @@ public sealed partial class GameplayDriver
     private int EnemyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedTargetSlot : main.StoryBattleSelectedTargetSlot;
     private int AllyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedAllySlot : main.StoryBattleSelectedAllySlot;
 
+    private static readonly Regex ExpectedLastOutcomeRegex = new(
+        @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*(?<outcome>[A-Za-z]+)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     private async Task RunSolvedBattlesAsync(PlaytestAction action, ulong deadline, string condition)
     {
         while (true)
@@ -38,8 +43,22 @@ public sealed partial class GameplayDriver
             if (AcceptedBattle is { } request && !verifiedBattles.Contains(request.Id))
             {
                 if (!ReferenceEquals(PresentedBattle, request.Session)) { await awaitFrame(); continue; }
-                await SolveAndReplayBattleAsync(request, action, deadline);
+                ClassicBattlePhase actualOutcome = await SolveAndReplayBattleAsync(request, action, deadline);
                 verifiedBattles.Add(request.Id);
+                if (AcceptedBattle is null
+                    && !string.IsNullOrWhiteSpace(condition)
+                    && ExpectedLastOutcomeRegex.Match(condition) is { Success: true } match)
+                {
+                    string expectedOutcome = match.Groups["outcome"].Value;
+                    if (!string.Equals(actualOutcome.ToString(), expectedOutcome, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string effectiveGoal = action.BattleGoal ?? request.Setup.Configuration.Goal.ToString();
+                        throw new InvalidOperationException(
+                            $"Battle outcome mismatch: team={request.Setup.Configuration.EnemyTeamId}, " +
+                            $"battleGoal={effectiveGoal}, expectedOutcome={expectedOutcome}, actualOutcome={actualOutcome}, " +
+                            $"condition=\"{condition}\". Hint: set 'battleGoal: win' explicitly when requiring lastOutcome == Won.");
+                    }
+                }
             }
             var snapshot = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
             if (AcceptedBattle is null && snapshot.Evaluate(condition, out var diagnostic))
@@ -51,7 +70,7 @@ public sealed partial class GameplayDriver
         }
     }
 
-    private async Task SolveAndReplayBattleAsync(TriggerBattleRequest request, PlaytestAction action, ulong deadline)
+    private async Task<ClassicBattlePhase> SolveAndReplayBattleAsync(TriggerBattleRequest request, PlaytestAction action, ulong deadline)
     {
         var owner = ReferenceEquals(main.Dynamic?.Trigger?.PendingBattle, request) ? main.Dynamic!.Trigger!
             : ReferenceEquals(main.Dialogue?.Session?.PendingBattle, request) ? main.Dialogue!.Session!
@@ -158,6 +177,7 @@ public sealed partial class GameplayDriver
             runBudget.CompleteBattle(request.Id, Time.GetTicksMsec());
             completedBattleOwner = (owner.CallId, request.Id);
             scenarioResult?.Assertions.Add($"[solver_battle] outcome={actual.Outcome} eventHash={actual.EventHash}");
+            return actual.Outcome;
         }
         catch (Exception error)
         {

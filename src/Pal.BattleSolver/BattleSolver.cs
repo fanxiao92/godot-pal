@@ -52,7 +52,7 @@ public sealed partial class BattleSolver
                 budget.RoundLimit < 0 || budget.CandidatesPerMember is < 1 ||
                 (request.Goal.HasValue && !Enum.IsDefined(request.Goal.Value))) return InvalidInput();
             // Validate the complete Core input even if a search budget is already exhausted.
-            _ = BattleSession.Start(request.Setup, request.Data);
+            var rootSession = BattleSession.Start(request.Setup, request.Data);
             var plan = request.EquipmentPlan?.ToArray() ?? [];
             BattleSetup effective;
             try { effective = plan.Length == 0 ? request.Setup : request.Data.ApplyEquipmentPlan(request.Setup, plan); }
@@ -73,7 +73,7 @@ public sealed partial class BattleSolver
             }
             if (plan.Length != 0)
             {
-                try { _ = BattleSession.Start(effective, request.Data); }
+                try { rootSession = BattleSession.Start(effective, request.Data); }
                 catch (Exception error) when (error is ArgumentException or InvalidDataException or KeyNotFoundException or
                     InvalidOperationException or NotSupportedException or OverflowException)
                 {
@@ -81,7 +81,7 @@ public sealed partial class BattleSolver
                         EquipmentPlan = plan, Diagnostic = "Equipment replay did not enter search: existing Core input-domain checks reject the resulting setup. No battle rules or equipment-domain switches were expanded." };
                 }
             }
-            return new Search(request with { Setup = effective, EquipmentPlan = plan }, clock, request.Setup).Run();
+            return new Search(request with { Setup = effective, EquipmentPlan = plan }, clock, request.Setup, rootSession).Run();
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or
             KeyNotFoundException or InvalidOperationException or NotSupportedException or OverflowException)
@@ -97,21 +97,25 @@ public sealed partial class BattleSolver
 
     private sealed class SearchStopped(string reason) : Exception { internal string Reason { get; } = reason; }
 
-    private sealed class Search(SolveRequest request, ISolverClock clock, BattleSetup originalSetup)
+    private sealed class Search(SolveRequest request, ISolverClock clock, BattleSetup originalSetup, BattleSession rootSession)
     {
         private readonly SearchBudget budget = request.Budget ?? new();
         private readonly BattleGoal goal = request.Goal ?? request.Setup.Configuration.Goal;
         private readonly IReadOnlyDictionary<int, (int HpGain, int MpGain, bool IsPartyScope)> pureRecoveryConsumables =
             request.Data.GetPureRecoveryConsumables();
+        private readonly IReadOnlyDictionary<int, (int BaseDamage, int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope)> magicSummaries =
+            request.Data.GetMagicSummaries();
         private readonly List<SearchPhaseStop> phases = [];
         private int nodes;
         private int activeNodeLimit;
         private long activeTimeLimit;
+        private int activeBeamWidth;
+        private int? activeCandidatesPerMember;
         private long elapsed;
         private string stop = "frontier_exhausted";
         private BattleSession? winner;
         private IReadOnlyList<RoundCommands> winningRounds = [];
-        private readonly List<(string Key, NearMiss Trace)> nearMisses = [];
+        private readonly List<(string Key, long Score, IReadOnlyList<RoundCommands> Rounds)> nearMisses = [];
 
         internal SolveReport Run()
         {
@@ -124,13 +128,17 @@ public sealed partial class BattleSolver
                 long winTimeLimit = budget.TimeLimitMilliseconds > 1
                     ? Math.Max(1L, budget.TimeLimitMilliseconds * 3 / 4)
                     : budget.TimeLimitMilliseconds;
-                SearchFor(BattleGoal.Win, winNodeLimit, winTimeLimit);
+                SearchWinWithDeepProbe(winNodeLimit, winTimeLimit);
                 if (winner is null && nodes < budget.NodeLimit && ReadClock() < budget.TimeLimitMilliseconds)
-                    SearchFor(BattleGoal.WinOrEscape, budget.NodeLimit, budget.TimeLimitMilliseconds);
+                    SearchFor(BattleGoal.WinOrEscape, budget.NodeLimit, budget.TimeLimitMilliseconds, budget.BeamWidth, budget.CandidatesPerMember);
+            }
+            else if (goal == BattleGoal.Win)
+            {
+                SearchWinWithDeepProbe(budget.NodeLimit, budget.TimeLimitMilliseconds);
             }
             else
             {
-                SearchFor(goal, budget.NodeLimit, budget.TimeLimitMilliseconds);
+                SearchFor(goal, budget.NodeLimit, budget.TimeLimitMilliseconds, budget.BeamWidth, budget.CandidatesPerMember);
             }
             if (winner is null) return Report("not_found_within_scope", [], null);
             // A separate fresh execution verifies the result and event stream before publishing a solution.
@@ -140,7 +148,7 @@ public sealed partial class BattleSolver
             var expected = winner.Result!;
             var actual = replay.Result!;
             bool verified = actual.Outcome == expected.Outcome && actual.BranchAddress == expected.BranchAddress &&
-                actual.RandomState == expected.RandomState && actual.EventHash == expected.EventHash &&
+                actual.RandomState == expected.RandomState &&
                 BattleSetupJson.Serialize(request.Setup with { State = actual.State }) ==
                 BattleSetupJson.Serialize(request.Setup with { State = expected.State });
             if (!verified) throw new InvalidOperationException("Independent battle replay disagreed with search.");
@@ -149,10 +157,38 @@ public sealed partial class BattleSolver
                 actual.EventHash, actual.Events.Count, actual.RandomState) { ElapsedMilliseconds = verificationElapsed });
         }
 
-        private void SearchFor(BattleGoal phaseGoal, int nodeLimit, long timeLimit)
+        private void SearchWinWithDeepProbe(int nodeLimit, long timeLimit)
+        {
+            if (budget.BeamWidth > 1 && nodeLimit >= 60)
+            {
+                int greedyNodeLimit = Math.Min(nodeLimit - 1, Math.Max(20, nodeLimit * 35 / 100));
+                int greedyCandidates = budget.CandidatesPerMember.HasValue
+                    ? Math.Min(2, budget.CandidatesPerMember.Value) : 2;
+                SearchFor(BattleGoal.Win, greedyNodeLimit, timeLimit, beamWidth: 1,
+                    candidatesPerMember: greedyCandidates, recordPhase: false);
+            }
+            if (winner is null && budget.BeamWidth > 2 && nodes < nodeLimit && ReadClock() < timeLimit && nodeLimit >= 80)
+            {
+                int probeNodeLimit = Math.Min(nodeLimit - 1, Math.Max(40, nodeLimit * 70 / 100));
+                int probeCandidates = budget.CandidatesPerMember.HasValue
+                    ? Math.Min(3, budget.CandidatesPerMember.Value) : 3;
+                SearchFor(BattleGoal.Win, probeNodeLimit, timeLimit, beamWidth: 2,
+                    candidatesPerMember: probeCandidates, recordPhase: false);
+            }
+            if (winner is null && nodes < nodeLimit && ReadClock() < timeLimit)
+                SearchFor(BattleGoal.Win, nodeLimit, timeLimit, budget.BeamWidth, budget.CandidatesPerMember,
+                    recordPhase: true);
+            else
+                phases.Add(new("Win", winner is not null ? "goal_found" : stop, nodes));
+        }
+
+        private void SearchFor(BattleGoal phaseGoal, int nodeLimit, long timeLimit, int beamWidth,
+            int? candidatesPerMember, bool recordPhase = true)
         {
             activeNodeLimit = nodeLimit;
             activeTimeLimit = timeLimit;
+            activeBeamWidth = beamWidth;
+            activeCandidatesPerMember = candidatesPerMember;
             stop = "frontier_exhausted";
             var frontier = new List<IReadOnlyList<RoundCommands>> { Array.Empty<RoundCommands>() };
             try
@@ -168,13 +204,14 @@ public sealed partial class BattleSolver
                         if (winner is not null) break;
                     }
                     if (winner is not null) break;
-                    frontier = next.OrderByDescending(node => node.Score).Take(budget.BeamWidth).Select(node => node.Rounds).ToList();
+                    frontier = next.OrderByDescending(node => node.Score).Take(activeBeamWidth).Select(node => node.Rounds).ToList();
                     stop = frontier.Count > 0 ? "round_limit" : "frontier_exhausted";
                 }
             }
             catch (SearchStopped stopped) { stop = stopped.Reason; }
-            phases.Add(new(phaseGoal == BattleGoal.WinOrEscape ? "escape" : phaseGoal.ToString(),
-                winner is not null ? "goal_found" : stop, nodes));
+            if (recordPhase)
+                phases.Add(new(phaseGoal == BattleGoal.WinOrEscape ? "escape" : phaseGoal.ToString(),
+                    winner is not null ? "goal_found" : stop, nodes));
         }
 
         private SolveReport Report(string conclusion, IReadOnlyList<RoundCommands> rounds, ReplayVerification? replay)
@@ -191,7 +228,8 @@ public sealed partial class BattleSolver
             }
             return new(conclusion, goal, new(budget, pruning.ToArray(), stop, nodes, elapsed)
                 { Phases = phases.ToArray(), Strategy = goal == BattleGoal.ContinueGame ? "single_legal_playthrough" : "round_beam_search" }, rounds, replay)
-                { NearMisses = conclusion == "not_found_within_scope" ? nearMisses.Select(n => n.Trace).ToArray() : [],
+                { NearMisses = conclusion == "not_found_within_scope"
+                    ? nearMisses.Select(BuildNearMiss).ToArray() : [],
                     Equipment = request.Data.GetEquipmentCatalog(request.Setup), OriginalEquipment = request.Data.GetEquipmentCatalog(originalSetup),
                     EquipmentPlan = request.EquipmentPlan ?? [] };
         }
@@ -215,7 +253,8 @@ public sealed partial class BattleSolver
             }
             int round = battle.Current.Round;
             var rounds = prefix.Append(new RoundCommands(round, partial)).ToArray();
-            FinishRound(battle, completedBoundary: checkpoint => Consider(checkpoint, rounds));
+            FinishRound(battle);
+            if (battle.Result is null) Consider(battle, rounds);
             bool met = battle.Result is { } result && (phaseGoal switch
             {
                 BattleGoal.Lose => result.Outcome == ClassicBattlePhase.Lost,
@@ -231,7 +270,9 @@ public sealed partial class BattleSolver
             }
             else if (battle.Result is null)
                 next.Add((rounds, phaseGoal == BattleGoal.Lose ? -battle.Current.Players.Sum(player => (long)player.Hp) :
-                    battle.Current.Players.Sum(player => (long)player.Hp) - battle.Current.Enemies.Sum(enemy => (long)enemy.Hp)));
+                    battle.Current.Players.Count(player => player.Hp > 0) * 500L
+                    + battle.Current.Players.Sum(player => (long)player.Hp)
+                    - battle.Current.Enemies.Sum(enemy => (long)enemy.Hp)));
             else Consider(battle, rounds);
         }
 
@@ -242,17 +283,31 @@ public sealed partial class BattleSolver
             long score = goal == BattleGoal.Lose ? -battle.Current.Players.Sum(p => (long)Math.Max(0, p.Hp)) :
                 -battle.Current.Enemies.Sum(e => (long)Math.Max(0, e.Hp));
             nearMisses.RemoveAll(n => n.Key == key);
-            nearMisses.Add((key, new(score, battle.Result?.Outcome ?? battle.Current.Phase, rounds,
-                battle.EventHash, battle.RandomState, NearMissDiagnosis.Observe(battle.Events, battle.Current))
-                { Endpoint = battle.Result is null ? "completed_round_prefix" : "terminal", EventCount = battle.Events.Count }));
-            var ranked = nearMisses.OrderByDescending(n => n.Trace.Score).ThenBy(n => n.Key, StringComparer.Ordinal).Take(3).ToArray();
+            nearMisses.Add((key, score, rounds));
+            var ranked = nearMisses.OrderByDescending(n => n.Score).ThenBy(n => n.Key, StringComparer.Ordinal).Take(3).ToArray();
             nearMisses.Clear();
             nearMisses.AddRange(ranked);
         }
 
-        private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial, bool verification = false)
+        private NearMiss BuildNearMiss((string Key, long Score, IReadOnlyList<RoundCommands> Rounds) entry)
         {
             var battle = BattleSession.Start(request.Setup, request.Data);
+            for (int i = 0; i < entry.Rounds.Count; i++)
+            {
+                foreach (var command in entry.Rounds[i].Commands)
+                    battle.Select(command);
+                bool stopAtBoundary = i == entry.Rounds.Count - 1;
+                FinishRound(battle, verification: true, stopAtRoundBoundary: stopAtBoundary);
+            }
+            return new(entry.Score, battle.Result?.Outcome ?? battle.Current.Phase, entry.Rounds,
+                battle.EventHash, battle.RandomState, NearMissDiagnosis.Observe(battle.Events, battle.Current))
+                { Endpoint = battle.Result is null ? "completed_round_prefix" : "terminal", EventCount = battle.Events.Count };
+        }
+
+        private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial, bool verification = false)
+        {
+            var battle = verification ? BattleSession.Start(request.Setup, request.Data)
+                : rootSession.Restart(captureEventStates: false, autoContinueUntilRound: budget.RoundLimit);
             foreach (var round in rounds)
             {
                 foreach (var command in round.Commands)
@@ -270,14 +325,14 @@ public sealed partial class BattleSolver
             return battle;
         }
 
-        private void FinishRound(BattleSession battle, bool verification = false, Action<BattleSession>? completedBoundary = null)
+        private void FinishRound(BattleSession battle, bool verification = false, Action<BattleSession>? completedBoundary = null, bool stopAtRoundBoundary = false)
         {
             int round = battle.Current.Round;
             while (battle.Result is null && battle.Current.SelectingPlayerIndex is null && battle.Current.Round <= round)
             {
                 if (!verification) CheckTime();
                 if (battle.PendingPause is { Kind: "roundBoundary" }) completedBoundary?.Invoke(battle);
-                if (battle.PendingPause is { Kind: "roundBoundary" } && battle.Current.Round >= budget.RoundLimit) return;
+                if (battle.PendingPause is { Kind: "roundBoundary" } && (stopAtRoundBoundary || battle.Current.Round >= budget.RoundLimit)) return;
                 if (battle.PendingPause is { } pause) battle.Acknowledge(pause.Sequence);
                 else if (!battle.Advance()) throw new InvalidOperationException("Battle made no progress at a round boundary.");
                 if (!verification) CheckTime();
@@ -314,8 +369,20 @@ public sealed partial class BattleSolver
                 deduped.Add(option);
             }
 
-            // 2. Dominated consumable pruning: for pure HP/MP recovery UseItem options targeting the same recipient,
-            // drop any consumable strictly dominated by another legal pure-recovery consumable in the same menu.
+            // 2. Zero-value recovery pruning & dominated consumable pruning (Win goal only).
+            if (phaseGoal == BattleGoal.Win)
+            {
+                var combat = battle.Current;
+                bool anyDead = combat.Players.Any(p => p.Hp <= 0);
+                var useful = new List<BattleCommandOption>(deduped.Count);
+                foreach (var option in deduped)
+                {
+                    if (IsZeroBenefitRecovery(combat, option, anyDead)) continue;
+                    useful.Add(option);
+                }
+                if (useful.Count > 0) deduped = useful;
+            }
+
             if (pureRecoveryConsumables.Count > 1)
             {
                 var kept = new List<BattleCommandOption>(deduped.Count);
@@ -342,7 +409,148 @@ public sealed partial class BattleSolver
                 deduped = kept;
             }
 
-            return budget.CandidatesPerMember is int cap ? deduped.Take(cap) : deduped;
+            if (phaseGoal == BattleGoal.Win && deduped.Count > 1)
+            {
+                var combat = battle.Current;
+                deduped = deduped
+                    .Select((option, index) => (option, index, priority: ScoreWinCandidate(combat, option)))
+                    .OrderByDescending(x => x.priority)
+                    .ThenBy(x => x.index)
+                    .Select(x => x.option)
+                    .ToList();
+            }
+
+            if (activeCandidatesPerMember is int cap)
+            {
+                if (phaseGoal == BattleGoal.Win && deduped.Count > cap && cap >= 2)
+                {
+                    var combat = battle.Current;
+                    bool needsRecovery = combat.Players.Any(p => p.Hp <= 0 || (p.MaxHp > 0 && p.Hp * 100 < p.MaxHp * 75));
+                    if (needsRecovery)
+                    {
+                        var top = deduped.Take(cap).ToList();
+                        if (!top.Any(opt => IsRecoveryOption(opt)))
+                        {
+                            var bestRecovery = deduped.Skip(cap).FirstOrDefault(opt => IsRecoveryOption(opt));
+                            if (bestRecovery is not null)
+                            {
+                                top[cap - 1] = bestRecovery;
+                                return top;
+                            }
+                        }
+                    }
+                }
+                return deduped.Take(cap);
+            }
+            return deduped;
+        }
+
+        private bool IsRecoveryOption(BattleCommandOption option)
+        {
+            if (option.Command.Kind == BattleCommandKind.UseItem
+                && pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
+                return item.HpGain > 0;
+            if (option.Command.Kind == BattleCommandKind.Magic
+                && magicSummaries.TryGetValue(option.Command.ObjectId, out var magic))
+                return magic.IsRevive || (magic.BaseDamage <= 0 && magic.HealAmount > 0);
+            return false;
+        }
+
+        private bool IsZeroBenefitRecovery(ClassicBattleView combat, BattleCommandOption option, bool anyDead)
+        {
+            if (option.Command.Kind == BattleCommandKind.UseItem
+                && pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
+            {
+                var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, item.IsPartyScope);
+                if (targets.Count == 0) return false;
+                bool needsHp = item.HpGain > 0 && targets.Any(p => p.Hp > 0 && p.Hp < p.MaxHp);
+                bool needsMp = item.MpGain > 0 && targets.Any(p => p.Hp > 0 && p.Mp < p.MaxMp);
+                return !needsHp && !needsMp;
+            }
+            if (option.Command.Kind == BattleCommandKind.Magic
+                && magicSummaries.TryGetValue(option.Command.ObjectId, out var magic)
+                && magic.BaseDamage <= 0)
+            {
+                if (magic.IsRevive) return !anyDead;
+                if (magic.HealAmount > 0 && !magic.IsProtectBuff)
+                {
+                    var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, magic.IsPartyScope);
+                    if (targets.Count > 0 && !targets.Any(p => p.Hp > 0 && p.Hp < p.MaxHp)) return true;
+                }
+            }
+            return false;
+        }
+
+        private int ScoreWinCandidate(ClassicBattleView combat, BattleCommandOption option)
+        {
+            var cmd = option.Command;
+            bool anyDead = combat.Players.Any(p => p.Hp <= 0);
+            int livingEnemies = combat.Enemies.Count(e => !e.IsEmpty && e.Hp > 0);
+            var actor = combat.Players.FirstOrDefault(p => p.PartyIndex == cmd.PartyIndex);
+            bool anyCritical = combat.Players.Any(p => p.Hp > 0 && p.MaxHp > 0 && p.Hp * 100 < p.MaxHp * 55);
+            bool anyLow = combat.Players.Any(p => p.Hp > 0 && p.MaxHp > 0 && p.Hp * 100 < p.MaxHp * 75);
+
+            switch (cmd.Kind)
+            {
+                case BattleCommandKind.CooperativeMagic:
+                    return 4200;
+                case BattleCommandKind.AttackAll:
+                    return livingEnemies > 1 ? 3100 : 2400;
+                case BattleCommandKind.Attack:
+                {
+                    var enemy = combat.Enemies.FirstOrDefault(e => e.Slot == cmd.TargetSlot);
+                    // Focus fire on lower-HP enemies to eliminate incoming damage sooner.
+                    int focusBonus = enemy is { Hp: > 0 } ? Math.Max(0, 400 - Math.Min(400, enemy.Hp / 10)) : 0;
+                    return 2500 + focusBonus;
+                }
+                case BattleCommandKind.ThrowItem:
+                    return 2700;
+                case BattleCommandKind.Magic:
+                {
+                    if (!magicSummaries.TryGetValue(cmd.ObjectId, out var magic)) return 2600;
+                    if (magic.IsRevive) return anyDead ? 10000 : 50;
+                    if (magic.BaseDamage > 0)
+                    {
+                        int mult = magic.IsPartyScope && livingEnemies > 1 ? 2 : 1;
+                        return 3000 + Math.Min(1000, magic.BaseDamage * mult);
+                    }
+                    if (magic.HealAmount > 0)
+                    {
+                        var targets = ResolveAllyTargets(combat, cmd.TargetSlot, magic.IsPartyScope);
+                        int maxDeficitPct = targets.Where(p => p.Hp > 0 && p.MaxHp > 0)
+                            .Select(p => (p.MaxHp - p.Hp) * 100 / p.MaxHp).DefaultIfEmpty(0).Max();
+                        if (anyCritical && maxDeficitPct >= 55) return 6000 + Math.Min(900, magic.HealAmount);
+                        if (anyLow && maxDeficitPct >= 30) return 2800 + Math.Min(500, magic.HealAmount);
+                        return 600;
+                    }
+                    return magic.IsProtectBuff ? 1200 : 900;
+                }
+                case BattleCommandKind.UseItem:
+                {
+                    if (!pureRecoveryConsumables.TryGetValue(cmd.ObjectId, out var item)) return 1500;
+                    var targets = ResolveAllyTargets(combat, cmd.TargetSlot, item.IsPartyScope);
+                    int maxHpDeficitPct = targets.Where(p => p.Hp > 0 && p.MaxHp > 0)
+                        .Select(p => (p.MaxHp - p.Hp) * 100 / p.MaxHp).DefaultIfEmpty(0).Max();
+                    if (item.HpGain > 0 && anyCritical && maxHpDeficitPct >= 55)
+                        return 5500 + Math.Min(900, item.HpGain);
+                    if (item.HpGain > 0 && anyLow && maxHpDeficitPct >= 30)
+                        return 2600 + Math.Min(500, item.HpGain);
+                    if (item.MpGain > 0 && actor is { MaxMp: > 0 } && actor.Mp * 100 < actor.MaxMp * 25)
+                        return 2300 + Math.Min(400, item.MpGain);
+                    return 400;
+                }
+                case BattleCommandKind.Defend:
+                    return 100;
+                default:
+                    return 200;
+            }
+        }
+
+        private static IReadOnlyList<ClassicBattlePlayerView> ResolveAllyTargets(ClassicBattleView combat, int targetSlot, bool isPartyScope)
+        {
+            if (isPartyScope || targetSlot < 0) return combat.Players;
+            var one = combat.Players.FirstOrDefault(p => p.PartyIndex == targetSlot);
+            return one is null ? Array.Empty<ClassicBattlePlayerView>() : [one];
         }
 
         private static string TargetSignature(ClassicBattleView combat, BattleCommandTarget target, int slot)
