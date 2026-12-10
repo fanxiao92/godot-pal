@@ -1214,7 +1214,7 @@ public sealed partial class ClassicBattleSession
         if (!equipmentAgrees || !statusesValid || !poisonsValid
             || p.DyingScript is < 0 or > 65535 || p.FriendDeathScript is < 0 or > 65535
             || p.CoveredByRoleId is < 0 or > 5 || !Word(p.CooperativeMagic))
-            throw new InvalidDataException("Classic combat does not yet support statuses, poisons or an unbound equipment battle-sprite override; equipment requires its declared closure and cover must name a role 0..5.");
+            throw new InvalidDataException("Classic combat does not yet support statuses, poisons or an equipment battle-sprite override (unbound); equipment requires its declared closure and cover must name a role 0..5.");
     }
 
     private static void ValidateEnemy(ClassicBattleEnemy e, bool enableCombatScripts = false)
