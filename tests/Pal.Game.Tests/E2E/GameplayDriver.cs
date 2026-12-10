@@ -601,11 +601,12 @@ public sealed partial class GameplayDriver
                     return;
                 }
 
-                // Pause walking automatically if a trigger/dialogue/scene transition interrupted us
+                // Pause walking automatically if a trigger/dialogue/scene transition/Returning phase interrupted us
                 if (snap.DialogueActive || snap.WorldEnteringScene || snap.DynamicTriggerActive
-                    || snap.WorldBattleActive || snap.BattleActive || snap.ShopActive || snap.WorldConfirmActive)
+                    || snap.WorldBattleActive || snap.BattleActive || snap.ShopActive || snap.WorldConfirmActive
+                    || (snap.DynamicPhase is not null && snap.DynamicPhase != "Exploring"))
                 {
-                    if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; }
+                    if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; await awaitFrame(); continue; }
                     if (Time.GetTicksMsec() > stepDeadline)
                         throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) interrupted by active event/transition at ({snap.LeaderX},{snap.LeaderY}).");
                     if ((snap.WorldBattleActive || snap.BattleActive)
@@ -706,7 +707,14 @@ public sealed partial class GameplayDriver
                 Key desiredKey = DirectionToKey(plan.NextDir);
                 if (heldKey != desiredKey)
                 {
-                    if (heldKey is Key oldKey) { sendKey(oldKey, false); await awaitFrame(); }
+                    if (heldKey is Key oldKey)
+                    {
+                        sendKey(oldKey, false);
+                        heldKey = null;
+                        await awaitFrame();
+                        // Replan from the completed update instead of sending a stale direction.
+                        continue;
+                    }
                     sendKey(desiredKey, true);
                     heldKey = desiredKey;
                 }
