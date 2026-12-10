@@ -437,6 +437,14 @@ public sealed partial class GameplayDriver
                 scenarioResult?.Assertions.Add($"[menu_use_item] objectId={itemObjId}");
                 return null;
             }
+            case "menu_cast_magic":
+            {
+                if (action.ObjectId is not int magicObjId || magicObjId <= 0)
+                    throw new InvalidDataException("menu_cast_magic requires a positive objectId.");
+                await CastMagicViaMenuAsync(magicObjId, action.TargetSlot, stepDeadline);
+                scenarioResult?.Assertions.Add($"[menu_cast_magic] objectId={magicObjId} roleSlot={action.TargetSlot}");
+                return null;
+            }
             case "menu_equip_item":
             {
                 if (action.ObjectId is not int equipObjId || equipObjId <= 0)
@@ -1026,6 +1034,82 @@ public sealed partial class GameplayDriver
         while (menu.Mode == ExplorationMenuMode.ItemScript)
         {
             if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out running ItemScript for {objectId}.");
+            var snap = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
+            if (snap.DialogueActive && (snap.DialoguePhase == "WaitingForAdvance" || (ticks & 7) == 0))
+                await tapKey(Key.Enter);
+            else
+                await awaitFrame();
+            ticks++;
+        }
+        await CloseMenuAsync(stepDeadline);
+    }
+
+    private async Task CastMagicViaMenuAsync(int objectId, int targetPartyIndex, ulong stepDeadline)
+    {
+        await OpenMenuPageAsync(ExplorationMenuPage.Magic, stepDeadline);
+        var menu = main.Menu!;
+        while (menu.Mode is not (ExplorationMenuMode.MagicCasters or ExplorationMenuMode.MagicList))
+        {
+            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException("Timed out entering Magic menu.");
+            await awaitFrame();
+        }
+        if (menu.Mode == ExplorationMenuMode.MagicCasters)
+        {
+            int casterIndex = Math.Clamp(targetPartyIndex, 0, Math.Max(0, menu.Party.Count - 1));
+            while (menu.SelectedMagicCaster != casterIndex)
+            {
+                if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting magic caster slot {casterIndex}.");
+                await tapKey(menu.SelectedMagicCaster < casterIndex ? Key.Down : Key.Up);
+            }
+            await tapKey(Key.Enter);
+            while (menu.Mode == ExplorationMenuMode.MagicCasters)
+            {
+                if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException("Timed out confirming magic caster.");
+                await awaitFrame();
+            }
+        }
+
+        var rows = menu.MagicListView();
+        int targetRow = -1;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].ObjectId == objectId) { targetRow = i; break; }
+        }
+        if (targetRow < 0)
+            throw new InvalidOperationException($"Magic objectId={objectId} not found in ExplorationMenu MagicListView.");
+        if (!rows[targetRow].Enabled)
+            throw new InvalidOperationException($"Magic objectId={objectId} is disabled in ExplorationMenu MagicListView.");
+
+        while (menu.SelectedMagic != objectId)
+        {
+            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting magic {objectId}.");
+            int curRow = -1;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].ObjectId == menu.SelectedMagic) { curRow = i; break; }
+            }
+            await tapKey(curRow >= 0 && curRow < targetRow ? Key.Down : Key.Up);
+        }
+
+        await tapKey(Key.Enter);
+        for (int f = 0; f < 6 && menu.Mode == ExplorationMenuMode.MagicList; f++)
+            await awaitFrame();
+        if (menu.Mode == ExplorationMenuMode.MagicTargets)
+        {
+            int clampedRole = Math.Clamp(targetPartyIndex, 0, Math.Max(0, menu.Party.Count - 1));
+            while (menu.SelectedMagicTarget != clampedRole)
+            {
+                if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting magic target role {clampedRole}.");
+                await tapKey(menu.SelectedMagicTarget < clampedRole ? Key.Down : Key.Up);
+            }
+            await tapKey(Key.Enter);
+            await awaitFrame();
+        }
+
+        int ticks = 0;
+        while (menu.Mode is ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess)
+        {
+            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out casting magic {objectId}.");
             var snap = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());
             if (snap.DialogueActive && (snap.DialoguePhase == "WaitingForAdvance" || (ticks & 7) == 0))
                 await tapKey(Key.Enter);

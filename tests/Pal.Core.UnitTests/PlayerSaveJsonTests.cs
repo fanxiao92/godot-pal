@@ -355,6 +355,7 @@ public sealed class PlayerSaveJsonTests
         PlayerSaveV2 legacy = PlayerSaveJson.Decode(Bytes(Fixture.LiteralJson), Fixture.Identity);
         Assert.Equal(2, legacy.FormatVersion);
         Assert.All(legacy.Roles, r => Assert.Null(r.SpriteNum));
+        Assert.All(legacy.Roles, r => Assert.Null(r.BattleSprite));
         Assert.All(legacy.World.Objects, o => Assert.Null(o.Layer));
         Assert.Null(legacy.World.PartyOffsetX);
         Assert.Null(legacy.World.PartyOffsetY);
@@ -364,7 +365,8 @@ public sealed class PlayerSaveJsonTests
         var rolesWithSprites = baseSave.Roles.Select((r, idx) => new PlayerSaveRole(
             r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp, r.PrimaryExperience, r.HiddenExperience,
             r.Equipment, r.Magics, r.CoveredByRoleId, r.Attack, r.MagicPower, r.Defense, r.Dexterity, r.FleeRate,
-            spriteNum: idx == 0 ? 21 : idx == 1 ? 0 : null)).ToArray();
+            spriteNum: idx == 0 ? 21 : idx == 1 ? 0 : null,
+            battleSprite: idx == 1 ? 1 : idx == 2 ? 2 : null)).ToArray();
         var objectsWithLayers = new[]
         {
             new PlayerSaveObject(60, 1450, 898, 2, 1, 1, 0, 1, 392, 0, 5, 11, layer: 16),
@@ -386,6 +388,9 @@ public sealed class PlayerSaveJsonTests
         Assert.Equal(21, decoded.Roles[0].SpriteNum);
         Assert.Equal(0, decoded.Roles[1].SpriteNum);
         Assert.Null(decoded.Roles[2].SpriteNum);
+        Assert.Null(decoded.Roles[0].BattleSprite);
+        Assert.Equal(1, decoded.Roles[1].BattleSprite);
+        Assert.Equal(2, decoded.Roles[2].BattleSprite);
         Assert.Equal(16, decoded.World.Objects[0].Layer);
         Assert.Equal(-4, decoded.World.Objects[1].Layer);
         Assert.Equal(128, decoded.World.PartyOffsetX);

@@ -149,7 +149,8 @@ public sealed class ExplorationSaveGate
                 Experience(role.PrimaryExperience),
                 role.HiddenExperience.ToDictionary(pair => pair.Key, pair => Experience(pair.Value), StringComparer.Ordinal),
                 role.Equipment, role.Magics, role.CoveredByRoleId,
-                role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate, spriteNum);
+                role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate, spriteNum,
+                role.BattleSprite);
         }).ToArray();
         var inventoryRows = inventory.Slots
             .Where(slot => slot.ItemId != 0)

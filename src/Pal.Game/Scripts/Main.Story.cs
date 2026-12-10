@@ -1204,14 +1204,21 @@ public partial class Main
         // fail-closed inside the plans (#148 Decision 19/24).
         var magicClosure = new HashSet<int>(content.MagicMenu.Select(binding => binding.ObjectId));
         foreach (var role in content.InitialRoles.Values)
+        {
             foreach (int magic in role.Magics)
                 if (magic != 0) magicClosure.Add(magic);
+            if (role.CooperativeMagic > 0)
+                magicClosure.Add(role.CooperativeMagic);
+        }
+        foreach (var growth in content.GrowthByRole.Values)
+            foreach (var lum in growth.LevelUpMagics)
+                if (lum.MagicId != 0) magicClosure.Add(lum.MagicId);
         var itemClosure = new HashSet<int>(content.UseMenu.Select(binding => binding.ObjectId));
         foreach (int objectId in content.ShopObjects.Keys) itemClosure.Add(objectId);
         foreach (var row in content.InitialInventory)
             if (row.ItemId != 0) itemClosure.Add(row.ItemId);
         var roles = PlayerSaveRestorePlan.Build(save, new PlayerSaveRestoreContent(
-            content.EquipmentObjects, magicClosure, itemClosure, new Dictionary<int, int>()));
+            content.EquipmentObjects, magicClosure, itemClosure, new Dictionary<int, int>(), content.InitialRoles));
         var world = PlayerSaveWorldRestorePlan.BuildWorld(save, new PlayerSaveWorldRestoreContent(
             storyWorld!.SceneId, checkedStory.Exploration.Rules, checkedStory.Exploration.Leader), roles);
         bool equipmentPage = content.EquipMenu.Count > 0;

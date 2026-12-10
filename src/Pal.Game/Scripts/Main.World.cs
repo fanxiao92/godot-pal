@@ -74,7 +74,8 @@ public partial class Main
     private IReadOnlyList<BattleEquipMenuBinding>? worldEquipMenu;
     private IReadOnlyDictionary<int, BattleEquipmentObject>? worldEquipmentObjects;
 
-    private TriggerScriptSession? ActiveWorldTriggerScript => worldMenuScript ?? dynamicSession?.Trigger;
+    /// <summary>Active world trigger script, giving priority to menu item/magic scripts while running.</summary>
+    public TriggerScriptSession? ActiveWorldTriggerScript => worldMenuScript ?? dynamicSession?.Trigger;
 
     private sealed class WorldTransitionDriver(Guid transitionId, ScreenTransitionSession session, uint startedAtMs)
     {
@@ -141,7 +142,7 @@ public partial class Main
         var roles = newGame.RoleLiveState;
         var cash = newGame.CashLiveState;
         var inventory = newGame.InventoryLiveState;
-        var restoreContent = manifest.BuildSaveRestoreContent();
+        var restoreContent = manifest.BuildSaveRestoreContent(worldCampaign?.BattleContent);
         var equipment = BattleEquipmentState.Initialize(
             roles.Roles.Keys.Order().Select(id => roles.Roles[id].Equipment).ToArray(),
             restoreContent.EquipmentObjects);
@@ -1622,7 +1623,7 @@ public partial class Main
     private void CommitWorldLoadedSession(int slot, PlayerSaveV2 save)
     {
         var manifest = worldManifest!;
-        var restoreContent = manifest.BuildSaveRestoreContent();
+        var restoreContent = manifest.BuildSaveRestoreContent(worldCampaign?.BattleContent);
         var roles = PlayerSaveRestorePlan.Build(save, restoreContent);
 
         int targetSceneId = save.World.SceneId;
@@ -1787,6 +1788,7 @@ public partial class Main
         }
 
         var content = worldCampaign.BattleContent;
+        var worldMagicMenu = worldCampaign.BuildMagicMenuContext(roles);
         var entries = new List<ExplorationMenuEntry>
         {
             new(ExplorationMenuPage.Status, ExplorationMenuSession.StatusEntryWord),
@@ -1795,7 +1797,7 @@ public partial class Main
             entries.Add(new(ExplorationMenuPage.Equipment, ExplorationMenuSession.EquipmentEntryWord));
         if (content.UseMenu.Count > 0)
             entries.Add(new(ExplorationMenuPage.Items, ExplorationMenuSession.ItemsEntryWord));
-        if (content.MagicMenu.Count > 0)
+        if (worldMagicMenu.Count > 0)
             entries.Add(new(ExplorationMenuPage.Magic, ExplorationMenuSession.MagicEntryWord));
         entries.Add(new(ExplorationMenuPage.System, ExplorationMenuSession.SystemEntryWord));
 
@@ -1816,6 +1818,9 @@ public partial class Main
             foreach (int eqId in r.Equipment)
                 if (eqId != 0 && !words.ContainsKey(eqId))
                     words[eqId] = $"Item{eqId}";
+            foreach (int magicId in r.Magics)
+                if (magicId != 0 && !words.ContainsKey(magicId))
+                    words[magicId] = $"Magic{magicId}";
             foreach (var poisonSlot in poisons.Slots(roleId))
                 if (poisonSlot.PoisonId != 0 && !words.ContainsKey(poisonSlot.PoisonId))
                     words[poisonSlot.PoisonId] = $"Poison{poisonSlot.PoisonId}";
@@ -1834,7 +1839,7 @@ public partial class Main
             equipmentObjects: worldEquipMenu is { Count: > 0 } ? worldEquipmentObjects : null,
             inventory: effectiveInventory,
             useMenu: content.UseMenu.Count > 0 ? content.UseMenu : null,
-            magicMenu: content.MagicMenu.Count > 0 ? content.MagicMenu : null,
+            magicMenu: worldMagicMenu.Count > 0 ? worldMagicMenu : null,
             systemSettings: ToMenuAudioSettings(desktopSettings),
             systemLabels: ResolveWorldSystemMenuLabels());
     }

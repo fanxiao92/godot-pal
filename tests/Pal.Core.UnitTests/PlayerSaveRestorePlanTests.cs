@@ -232,6 +232,48 @@ public sealed class PlayerSaveRestorePlanTests
             panel: (20, 19, 18, 17, 16), hidden: (15, 25))).Message);
     }
 
+    [Fact]
+    public void Restores_battleSprite_and_baseline_role_metadata_from_baseline_or_save_override()
+    {
+        var fixture = new RestoreFixture();
+        var baselines = new Dictionary<int, BattleRoleSnapshot>
+        {
+            [0] = new(0, 1, 150, 150, 100, 100, new(0, 1, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 2, 33, 20, 32, 28, 32)
+            { Avatar = 1, BattleSprite = 0, SpriteNum = 2, NameWord = 36, CooperativeMagic = 386 },
+            [1] = new(1, 5, 240, 240, 240, 240, new(0, 5, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 0, 20, 64, 28, 55, 18)
+            { Avatar = 11, BattleSprite = 1, SpriteNum = 3, NameWord = 37, CooperativeMagic = 381 },
+            [2] = new(2, 3, 220, 220, 80, 80, new(0, 3, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 0, 38, 22, 35, 36, 28)
+            { Avatar = 21, BattleSprite = 2, SpriteNum = 7, NameWord = 38, CooperativeMagic = 339 },
+        };
+        var patchedRoles = fixture.Save.Roles.Select(r =>
+            r.RoleId == 2
+                ? new PlayerSaveRole(r.RoleId, r.Level, r.Hp, r.MaxHp, r.Mp, r.MaxMp, r.PrimaryExperience,
+                    r.HiddenExperience, r.Equipment, r.Magics, r.CoveredByRoleId, r.Attack, r.MagicPower,
+                    r.Defense, r.Dexterity, r.FleeRate, spriteNum: 9, battleSprite: 6)
+                : r).ToArray();
+        var save = new PlayerSaveV2(fixture.Save.FormatVersion, fixture.Save.SaveSlot, fixture.Save.SavedTimes,
+            fixture.Save.ContentIdentity, patchedRoles, fixture.Save.PartyRoleIds,
+            fixture.Save.Inventory, fixture.Save.Cash, fixture.Save.World);
+        var content = fixture.Content with { BaselineRoles = baselines };
+
+        var candidate = PlayerSaveRestorePlan.Build(save, content);
+
+        // Omitted battleSprite/spriteNum fall back to BaselineRoles (preventing role 1 from becoming sprite 0),
+        // while explicit saved battleSprite/spriteNum take precedence over baseline.
+        Assert.Equal((11, 1, 3, 37, 381), (
+            candidate.Roles.Roles[1].Avatar,
+            candidate.Roles.Roles[1].BattleSprite,
+            candidate.Roles.Roles[1].SpriteNum,
+            candidate.Roles.Roles[1].NameWord,
+            candidate.Roles.Roles[1].CooperativeMagic));
+        Assert.Equal((21, 6, 9, 38, 339), (
+            candidate.Roles.Roles[2].Avatar,
+            candidate.Roles.Roles[2].BattleSprite,
+            candidate.Roles.Roles[2].SpriteNum,
+            candidate.Roles.Roles[2].NameWord,
+            candidate.Roles.Roles[2].CooperativeMagic));
+    }
+
     /// <summary>A 32-word learned-magic row with the given leading words and 0 holes elsewhere.</summary>
     private static int[] MagicsRow(params int[] leading)
     {

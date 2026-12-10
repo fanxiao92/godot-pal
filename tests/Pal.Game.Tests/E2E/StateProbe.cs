@@ -175,7 +175,7 @@ public sealed class ProbeSnapshot
     {
         var exp = main.Exploration;
         var pendingDisplay = main.Dialogue?.Session?.PendingDisplay
-            ?? main.Dynamic?.Trigger?.PendingDisplay;
+            ?? main.ActiveWorldTriggerScript?.PendingDisplay;
         var displayPhase = pendingDisplay?.Display.Current.Phase
             ?? main.Display?.Current?.Phase;
         var visibleLen = pendingDisplay?.Display.Current.VisibleText.Length
