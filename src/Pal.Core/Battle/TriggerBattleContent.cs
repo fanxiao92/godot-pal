@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using Pal.Core.State;
@@ -79,6 +80,9 @@ public sealed class TriggerBattleContent
     /// <summary>True when this content carries the full campaign roster (1..6 roles) and projects
     /// the active 1..3 party roles from DynamicEventWorld.PartyRoles at battle start.</summary>
     public bool IsFullRoster { get; }
+    /// <summary>Equipment replacement sprite IDs whose presentation resources are explicitly bound
+    /// by the host. This immutable capability does not follow from combat-script support.</summary>
+    [JsonIgnore] public IReadOnlySet<int> BoundEquipmentBattleSpriteIds { get; }
 
     /// <summary>Creates a mutable BattleMagicTable seeded from <see cref="Magics"/>.</summary>
     public BattleMagicTable CreateMagicTable() => new(Magics.Select(m => new BattleMagicRecord(
@@ -111,7 +115,8 @@ public sealed class TriggerBattleContent
         IReadOnlyList<BattleShopStoreBinding>? stores = null,
         uint? initialCash = null,
         IReadOnlyList<BattleMagicRecord>? magics = null,
-        bool allowFullRoster = false)
+        bool allowFullRoster = false,
+        IReadOnlyCollection<int>? boundEquipmentBattleSpriteIds = null)
     {
         ArgumentNullException.ThrowIfNull(roles); ArgumentNullException.ThrowIfNull(players);
         ArgumentNullException.ThrowIfNull(growth); ArgumentNullException.ThrowIfNull(teams);
@@ -123,6 +128,9 @@ public sealed class TriggerBattleContent
             || !growth.Keys.ToHashSet().SetEquals(players.Select(x => x.RoleId)) || growth.Values.Any(x => x is null))
             throw new InvalidDataException($"roles[0], players[0] and growth[0] require unique matching RoleId keys and one to {maxRoles} roles.");
         IsFullRoster = allowFullRoster;
+        BoundEquipmentBattleSpriteIds = (boundEquipmentBattleSpriteIds ?? []).ToFrozenSet();
+        if (BoundEquipmentBattleSpriteIds.Any(id => id is < 1 or > 65535))
+            throw new InvalidDataException("Bound equipment battle sprite IDs must be nonzero WORD values (1..65535).");
         var byId = roles.ToDictionary(x => x.RoleId);
         foreach (var (player, index) in players.Select((x, i) => (x, i)))
             if (byId[player.RoleId].Hp != player.Hp || byId[player.RoleId].MaxHp != player.MaxHp)
@@ -321,7 +329,7 @@ public sealed class TriggerBattleContent
             SettledPlayers(roles, useCurrentEquipment: equipmentState is not null, partyRoleIds: partyRoleIds),
             Enemies(enemyTeamId), GrowthForParty(partyRoleIds),
             equipmentState ?? BattleEquipmentState.Initialize(this),
-            enableCombatScripts);
+            enableCombatScripts, BoundEquipmentBattleSpriteIds);
     }
 
     private static T Single<T>(IEnumerable<T> source) => source.Count() == 1 ? source.Single()

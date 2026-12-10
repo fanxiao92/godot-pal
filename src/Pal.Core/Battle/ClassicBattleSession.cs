@@ -116,11 +116,12 @@ public sealed partial class ClassicBattleSession
 
     internal ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment,
         bool isBossBattle, Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript,
-        bool enableCombatScripts = false, Func<int, int, int>? runEnemyScript = null)
+        bool enableCombatScripts = false, Func<int, int, int>? runEnemyScript = null,
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(random);
-        Validate(definition, equipment, enableCombatScripts);
+        Validate(definition, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         this.random = random;
         this.isBossBattle = isBossBattle;
         this.readRoleHookScript = readRoleHookScript;
@@ -771,7 +772,7 @@ public sealed partial class ClassicBattleSession
                 : readRoleHookScript(players[i], ClassicBattleHookKind.Dying);
             if (dyingScript != 0)
                 return Hook(new(ClassicBattleHookKind.Dying, i, players[i].RoleId, dyingScript));
-            return true; // fight.c 880: the crossing itself ends the check even without a script.
+            return false; // fight.c 880: the crossing itself ends the check even without a script, without arming a hook.
         }
         return false;
     }
@@ -1173,29 +1174,32 @@ public sealed partial class ClassicBattleSession
 
     internal static void Validate(ClassicBattleDefinition definition) => Validate(definition, null, false);
 
-    internal static void Validate(ClassicBattleDefinition definition, BattleEquipmentState? equipment, bool enableCombatScripts = false)
+    internal static void Validate(ClassicBattleDefinition definition, BattleEquipmentState? equipment, bool enableCombatScripts = false,
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
         if (definition.Players is not { Count: >= 1 and <= 3 } || definition.Enemies is not { Count: >= 1 and <= 5 }
             || definition.Players.Any(p => p is null) || definition.Enemies.Any(e => e is null)
             || definition.Players.Select(p => p.RoleId).Distinct().Count() != definition.Players.Count
             || !definition.Enemies.Any(e => !e.IsEmpty))
             throw new InvalidDataException("Classic combat requires one to three living players with distinct roles and one to five enemy slots with at least one non-empty enemy.");
-        foreach (var p in definition.Players) ValidatePlayer(p, equipment, enableCombatScripts);
+        foreach (var p in definition.Players) ValidatePlayer(p, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         foreach (var e in definition.Enemies) ValidateEnemy(e, enableCombatScripts);
     }
 
-    private static void ValidatePlayer(ClassicBattlePlayer p, BattleEquipmentState? equipment, bool enableCombatScripts = false)
+    private static void ValidatePlayer(ClassicBattlePlayer p, BattleEquipmentState? equipment, bool enableCombatScripts = false,
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
         if (p.RoleId is < 0 or > 5 || p.Hp is < 1 or > 32767 || p.MaxHp is < 1 or > 65535 || p.Hp > p.MaxHp
             || !Word(p.Attack) || !Word(p.Defense) || !Word(p.Dexterity) || !Word(p.MagicPower) || !Word(p.FleeRate))
             throw new InvalidDataException("Classic combat has invalid or unsupported player numeric data (current HP must be 1..32767).");
         // A declared closure carries the formal equipment semantics; without one, zero equipment is
-        // still the only supported domain. The battle chain binds one authored base sprite, so an
-        // equipment battle-sprite override is an unsupported dependency rejected before side effects.
+        // still the only supported domain. A replacement sprite also requires its exact effective
+        // ID to be bound by the presentation host; unbound replacements fail before side effects.
         bool equipmentAgrees = equipment is not { Declared: true }
             ? Zero(p.Equipment, 6)
             : p.Equipment is { Count: 6 } && p.Equipment.SequenceEqual(equipment.Equipment(p.RoleId))
-                && !equipment.OverridesBattleSprite(p.RoleId);
+                && (!equipment.OverridesBattleSprite(p.RoleId)
+                    || boundEquipmentBattleSpriteIds?.Contains(equipment.BattleSprite(p.RoleId, 0)) == true);
         bool statusesValid = enableCombatScripts
             ? (p.Statuses is not null && (p.Statuses.Count == 0 || p.Statuses.Count == BattleEquipmentState.StatusCount) && p.Statuses.All(Word))
             : Zero(p.Statuses, 9);
@@ -1210,7 +1214,7 @@ public sealed partial class ClassicBattleSession
         if (!equipmentAgrees || !statusesValid || !poisonsValid
             || p.DyingScript is < 0 or > 65535 || p.FriendDeathScript is < 0 or > 65535
             || p.CoveredByRoleId is < 0 or > 5 || !Word(p.CooperativeMagic))
-            throw new InvalidDataException("Classic combat does not yet support statuses, poisons or an equipment battle-sprite override; equipment requires its declared closure and cover must name a role 0..5.");
+            throw new InvalidDataException("Classic combat does not yet support statuses, poisons or an unbound equipment battle-sprite override; equipment requires its declared closure and cover must name a role 0..5.");
     }
 
     private static void ValidateEnemy(ClassicBattleEnemy e, bool enableCombatScripts = false)

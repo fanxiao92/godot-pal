@@ -1721,6 +1721,9 @@ public sealed class DynamicEventSession
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
+                // Search/touch parks a request before the host presents the scene and starts it.
+                // Rendering may take longer than one tick; keep the world frozen until then.
+                if (PendingTrigger is not null && Trigger is null) return false;
                 return UpdateTriggerTick(ticksMilliseconds);
             case DynamicEventPhase.Returning:
                 if (unchecked((int)(returnDeadline - ticksMilliseconds)) > 0) return false;

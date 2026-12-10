@@ -69,10 +69,11 @@ public sealed class ClassicBattleLifecycleSession
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
         BattleEquipmentState? equipment, bool runEnemyBattleEndScripts, bool isBossBattle,
         Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript, CashLiveState? cashLiveState = null,
-        bool enableCombatScripts = false, Func<ClassicBattleSession, int, int, int>? runEnemyScript = null)
+        bool enableCombatScripts = false, Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
         ArgumentNullException.ThrowIfNull(random);
-        Validate(roles, players, enemies, growth, equipment, enableCombatScripts);
+        Validate(roles, players, enemies, growth, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         // A declared battle-end script is only executable through its capable host (the trigger
         // battle executor that preflighted the closure); direct construction still rejects it.
         battleEndScripts = enemies.Select((enemy, slot) => (enemy, slot)).Where(x => x.enemy.BattleEndScript != 0)
@@ -83,7 +84,8 @@ public sealed class ClassicBattleLifecycleSession
         ClassicBattleSession? combat = null;
         Func<int, int, int>? boundEnemyScript = runEnemyScript is null ? null : (addr, slot) => runEnemyScript(combat!, addr, slot);
         combat = new ClassicBattleSession(new(players.Select(x => x with { Hp = Math.Max(1, byId[x.RoleId].Hp) }).ToArray(), enemies),
-            random, equipment, isBossBattle, readRoleHookScript, enableCombatScripts, boundEnemyScript);
+            random, equipment, isBossBattle, readRoleHookScript, enableCombatScripts, boundEnemyScript,
+            boundEquipmentBattleSpriteIds);
         this.roles = byId.ToDictionary(x => x.Key, x => new BattleRoleState(x.Value));
         this.growth = growth.ToDictionary(x => x.Key, x => new ClassicBattleGrowthData(
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
@@ -628,13 +630,15 @@ public sealed class ClassicBattleLifecycleSession
 
     internal static void Validate(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
-        BattleEquipmentState? equipment = null, bool enableCombatScripts = false)
+        BattleEquipmentState? equipment = null, bool enableCombatScripts = false,
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
         var content = new TriggerBattleContent(roles, players, growth,
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [0] = enemies });
         foreach (var player in content.Players)
             ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment);
-        ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies), equipment, enableCombatScripts);
+        ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies),
+            equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
     }
 
     private static void ValidateGrowthDomain(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleGrowthData growth,

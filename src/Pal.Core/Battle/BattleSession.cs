@@ -7,20 +7,29 @@ public sealed class BattleSession
 {
     private readonly BattleSetup setup;
     private readonly BattleDataRepository repository;
+    private readonly bool captureEventStates;
+    private readonly int? autoContinueUntilRound;
     private readonly List<BattleInput> inputs = new();
     private BattleExecution execution;
     private int acknowledged;
 
-    private BattleSession(BattleSetup setup, BattleDataRepository repository)
+    private BattleSession(BattleSetup setup, BattleDataRepository repository, bool alreadyDetached = false,
+        bool captureEventStates = true, int? autoContinueUntilRound = null)
     {
-        this.setup = BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
+        this.setup = alreadyDetached ? setup : BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
         this.repository = repository;
-        execution = new(this.setup, repository);
+        this.captureEventStates = captureEventStates;
+        this.autoContinueUntilRound = autoContinueUntilRound;
+        execution = new(this.setup, repository, captureEventStates: captureEventStates, autoContinueUntilRound: autoContinueUntilRound);
     }
 
     public static BattleSession Start(BattleSetup setup, BattleDataRepository data) => new(setup, data);
     public static BattleSession FromJson(string setupJson, string fixedDataJson) =>
         Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+    /// <summary>Starts a fresh independent execution from this session's already-validated,
+    /// detached setup snapshot without repeating JSON round-trip validation.</summary>
+    public BattleSession Restart(bool captureEventStates = true, int? autoContinueUntilRound = null) =>
+        new(setup, repository, alreadyDetached: true, captureEventStates: captureEventStates, autoContinueUntilRound: autoContinueUntilRound);
     public BattleResult? Result => execution.Result;
     /// <summary>The exact independent input accepted by this session.</summary>
     public BattleSetup Setup => BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
@@ -68,7 +77,7 @@ public sealed class BattleSession
     {
         if (PendingPause is not { } pause || pause.Sequence != sequence) return false;
         acknowledged++;
-        var replay = new BattleExecution(setup, repository, acknowledged);
+        var replay = new BattleExecution(setup, repository, acknowledged, captureEventStates, autoContinueUntilRound);
         foreach (var input in inputs)
         {
             try { replay.Accept(input); }

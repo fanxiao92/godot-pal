@@ -539,8 +539,8 @@ public sealed partial class BattleEquipmentState
         return sprite;
     }
 
-    /// <summary>True when any equipment battle-sprite register replaces the base sprite; the battle
-    /// chain has no authored replacement sprite, so combat rejects such closures before side effects.</summary>
+    /// <summary>True when any equipment battle-sprite register replaces the base sprite; combat
+    /// requires the presentation host to bind the final effective replacement before side effects.</summary>
     public bool OverridesBattleSprite(int roleId)
     {
         Role(roleId);

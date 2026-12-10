@@ -53,6 +53,35 @@ public sealed partial class BattleDataRepository
         }
         return result;
     }
+
+    /// <summary>Magic command summaries derived strictly from fixed object, magic, and script tables.</summary>
+    public IReadOnlyDictionary<int, (int BaseDamage, int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope)> GetMagicSummaries()
+    {
+        var result = new Dictionary<int, (int, int, bool, bool, bool)>();
+        if (data.Objects is null) return result;
+        var magicByNumber = data.Content.Magics.ToDictionary(m => m.MagicNumber);
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Magic is not { } magic) continue;
+            short signedDamage = magicByNumber.TryGetValue(magic.MagicId, out var rec) ? unchecked((short)rec.BaseDamage) : (short)0;
+            int baseDamage = magic.IsUsableToEnemy && signedDamage > 0 ? signedDamage : 0;
+            bool isPartyScope = magic.IsApplyToAll;
+            int healAmount = 0;
+            bool isRevive = false;
+            bool isProtectBuff = false;
+            int effectScript = magic.ScriptOnSuccess > 0 ? magic.ScriptOnSuccess : magic.ScriptOnUse;
+            if (data.Scripts is not null && effectScript > 0)
+            {
+                var summary = data.Scripts.SummarizeSupportScript(effectScript);
+                healAmount = summary.HealAmount;
+                isRevive = summary.IsRevive;
+                isProtectBuff = summary.IsProtectBuff;
+                isPartyScope |= summary.IsPartyScope;
+            }
+            result[record.ObjectId] = (baseDamage, healAmount, isRevive, isProtectBuff, isPartyScope);
+        }
+        return result;
+    }
 }
 
 internal sealed class BattleFixedData
@@ -81,7 +110,7 @@ internal sealed class BattleFixedData
             content.PanelDeclaredRoles.ToArray(), content.InitialInventory, content.EquipMenu, content.UseMenu,
             content.MagicMenu, content.ShopObjects.Values.ToArray(),
             content.Stores.Values.Select(store => store with { Items = Array.AsReadOnly(store.Items.ToArray()) }).ToArray(), content.InitialCash,
-            content.CreateMagicTable().CaptureRecords(), content.IsFullRoster);
+            content.CreateMagicTable().CaptureRecords(), content.IsFullRoster, content.BoundEquipmentBattleSpriteIds);
         Scripts = scripts;
         Language = language;
         Objects = objects is null ? null : new(objects.Records);

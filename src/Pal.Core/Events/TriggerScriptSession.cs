@@ -678,7 +678,8 @@ public sealed partial class TriggerScriptSession
         var hookPlayer = _battleScriptState is null ? _battleContent!.Players[hook.PartyIndex]
             : _battleContent!.Players.Single(player => player.RoleId == hook.RoleId);
         int? hookName = hookPlayer.NameObjectId is null ? null
-            : _battleScriptState is null ? hookPlayer.NameObjectId : _roleLiveState!.Roles[hook.RoleId].NameWord;
+            : _battleScriptState is null ? hookPlayer.NameObjectId
+            : (_roleLiveState!.Roles[hook.RoleId].NameWord is int nw and > 0 ? nw : hookPlayer.NameObjectId);
         _battleHookOwner = (_world is not null || _battleScriptState is not null) && hookName is int nameObjectId
             ? new CapturedBattleHookOwner(nameObjectId, hook.Kind == ClassicBattleHookKind.FriendDeath ? 0 : 1, hook.ScriptAddress)
             : null;
