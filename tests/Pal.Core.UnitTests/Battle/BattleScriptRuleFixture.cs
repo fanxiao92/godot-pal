@@ -19,7 +19,7 @@ internal static class BattleScriptRuleFixture
         var poisonRows = party.Select(role => new BattlePoisonRow(role,
             Enumerable.Repeat(new PoisonSlot(0, 0), PartyPoisonState.Capacity).ToArray())).ToArray();
         var context = new BattleScriptContext(new(party, party[0], roles.Roles.Values.ToArray(), equipment.Capture(),
-            poisonRows, null, null, [], [], new(0, 0, false, caller, caller, [], [])));
+            poisonRows, null, null, [], [], new(0, 0, false, caller, caller)));
         var battle = new ClassicBattleLifecycleSession(content.InitialRoles.Values.ToArray(), content.Players,
             content.EnemyTeams[18], content.GrowthByRole, random, equipment, runEnemyBattleEndScripts: true,
             isBossBattle: isBossBattle);

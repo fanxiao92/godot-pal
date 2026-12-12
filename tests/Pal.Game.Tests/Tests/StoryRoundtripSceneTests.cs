@@ -2535,7 +2535,7 @@ public class StoryRoundtripSceneTests
                     && main.Dialogue.FirstBattleWorld is { } world)
                 {
                     AssertThat(world.Objects.Single(o => o.Id == 1).TriggerIdleCount).IsEqual(0);
-                    hookCounters.Add(running.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+                    hookCounters.Add(running.State.ExternalConditions!.TriggerIdleCounts.Single(c => c.ObjectId == 1).Count);
                 }
             }))
         {

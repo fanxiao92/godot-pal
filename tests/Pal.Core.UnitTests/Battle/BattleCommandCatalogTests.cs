@@ -11,7 +11,7 @@ public sealed class BattleCommandCatalogTests
     public void Physical_choices_are_canonical_slot_commands_and_querying_is_observational()
     {
         var (setup, data) = Input();
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         string before = System.Text.Json.JsonSerializer.Serialize(new { battle.Current, battle.State, battle.Events });
         var expected = new BattleCommand[]
         {
@@ -29,7 +29,7 @@ public sealed class BattleCommandCatalogTests
         Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(new { battle.Current, battle.State, battle.Events }));
         foreach (var command in expected)
         {
-            var fresh = BattleSession.Start(setup, data);
+            var fresh = BattleSession.StartHeadless(setup, data);
             Assert.Null(Record.Exception(() => fresh.Select(command)));
             Assert.Null(fresh.Current.SelectingPlayerIndex);
         }
@@ -59,7 +59,7 @@ public sealed class BattleCommandCatalogTests
             expected.Add(new(BattleCommandKind.Magic, 0, -1, 42));
             expected.Add(new(BattleCommandKind.Magic, 0, -1, 43));
         }
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         if (silenced)
         {
             battle.SelectDefend(0);
@@ -75,7 +75,7 @@ public sealed class BattleCommandCatalogTests
         Assert.True(expected.SequenceEqual(actual.Select(o => o.Command)),
             "Magic catalog must match learned battle flags, current MP, silence, and canonical enemy/ally/all targets.");
         foreach (var command in expected)
-            Assert.Null(Record.Exception(() => BattleSession.Start(setup, data).Select(command)));
+            Assert.Null(Record.Exception(() => BattleSession.StartHeadless(setup, data).Select(command)));
         var rejected = new BattleCommand[] { new(BattleCommandKind.Magic, 0, 0, 39), new(BattleCommandKind.Magic, 0, 0, 44),
             new(BattleCommandKind.Magic, 0, 0, 45), new(BattleCommandKind.Magic, 0, 0, 42),
             new(BattleCommandKind.Magic, 0, -1, 41), new(BattleCommandKind.Magic, 0, 2, 40) };
@@ -87,7 +87,7 @@ public sealed class BattleCommandCatalogTests
             Assert.Equal(before, System.Text.Json.JsonSerializer.Serialize(new { battle.Current, battle.State, battle.Events }));
         }
         var emptyLearned = setup with { State = setup.State with { Roles = setup.State.Roles.Select(r => r with { Magics = new int[32] }).ToArray() } };
-        var noMagic = BattleSession.Start(emptyLearned, data);
+        var noMagic = BattleSession.StartHeadless(emptyLearned, data);
         Assert.DoesNotContain(noMagic.QueryCommands(0).Options, o => o.Command.Kind == BattleCommandKind.Magic);
         Assert.Throws<InvalidOperationException>(() => noMagic.SelectMagic(0, 40, 0));
     }
@@ -106,13 +106,13 @@ public sealed class BattleCommandCatalogTests
             new(BattleCommandKind.ThrowItem, 0, 0, 51), new(BattleCommandKind.ThrowItem, 0, 1, 51),
             new(BattleCommandKind.UseItem, 0, 0, 52), new(BattleCommandKind.ThrowItem, 0, 0, 52), new(BattleCommandKind.ThrowItem, 0, 1, 52),
             new(BattleCommandKind.UseItem, 0, -1, 53), new(BattleCommandKind.ThrowItem, 0, -1, 53)];
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         var actual = battle.QueryCommands(0).Options.Where(o => o.Command.Kind is BattleCommandKind.UseItem or BattleCommandKind.ThrowItem).ToArray();
         Assert.True(expected.SequenceEqual(actual.Select(o => o.Command)),
             "Item catalog must expose owned use and throw separately, retain in-use WORDs, and use only flag-declared all targets.");
         foreach (var command in expected)
         {
-            var fresh = BattleSession.Start(setup, data);
+            var fresh = BattleSession.StartHeadless(setup, data);
             fresh.Select(command);
             Assert.Equal(stock, fresh.State.Inventory);
             for (int action = 0; action < 4 && fresh.Current.LastAction?.ItemObjectId != command.ObjectId; action++) Assert.True(fresh.Advance());
@@ -143,13 +143,13 @@ public sealed class BattleCommandCatalogTests
         if (all) equipment.SetEffectRegisterField(0, 6, 65, 42);
         setup = setup with { State = setup.State with { Equipment = equipment.Capture(),
             Roles = setup.State.Roles.Select(r => r with { CooperativeMagic = 41 }).ToArray() } };
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         BattleCommand[] expected = all
             ? [new(BattleCommandKind.AttackAll), new(BattleCommandKind.CooperativeMagic), new(BattleCommandKind.Defend), new(BattleCommandKind.Flee)]
             : [new(BattleCommandKind.AttackAll), new(BattleCommandKind.CooperativeMagic, 0, 0), new(BattleCommandKind.CooperativeMagic, 0, 1), new(BattleCommandKind.Defend), new(BattleCommandKind.Flee)];
         Assert.True(expected.SequenceEqual(battle.QueryCommands(0).Options.Select(o => o.Command)),
             "Equipment catalog must expose canonical attack-all and the last nonzero cooperative override, even when its HP cost exceeds HP and MP.");
-        foreach (var command in expected) Assert.Null(Record.Exception(() => BattleSession.Start(setup, data).Select(command)));
+        foreach (var command in expected) Assert.Null(Record.Exception(() => BattleSession.StartHeadless(setup, data).Select(command)));
         Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, 0));
         Assert.Throws<InvalidOperationException>(() => battle.Select(new(BattleCommandKind.CooperativeMagic, 0, all ? 0 : -1)));
         battle.Select(expected[1]);
@@ -164,7 +164,7 @@ public sealed class BattleCommandCatalogTests
     {
         var (setup, data) = Input(objects: Objects(new Dictionary<int, ObjectUnionRecord> { [50] = Item(50, 9) }),
             inventory: [new(50, 1, 1)], partyCount: 3);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         for (int actor = 0; actor < 3; actor++)
         {
             var command = new BattleCommand(BattleCommandKind.UseItem, actor, 0, 50);
@@ -190,7 +190,7 @@ public sealed class BattleCommandCatalogTests
     public void Boss_flee_is_selectable_but_fails_and_repeated_queries_do_not_change_replay_entropy()
     {
         var (setup, data) = Input();
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         battle.SelectFlee(0);
         for (int action = 0; action < 8 && battle.Current.Phase != ClassicBattlePhase.Selecting; action++)
         {
@@ -203,7 +203,7 @@ public sealed class BattleCommandCatalogTests
         Assert.Null(battle.Result);
         BattleResult Replay(bool inspect)
         {
-            var session = BattleSession.Start(setup, data);
+            var session = BattleSession.StartHeadless(setup, data);
             if (inspect) for (int i = 0; i < 10; i++) Assert.Equal(4, session.QueryCommands(0).Options.Count);
             session.SelectAutoBattle();
             Assert.Empty(session.QueryCommands(0).Options);
@@ -228,7 +228,7 @@ public sealed class BattleCommandCatalogTests
         ClassicBattleEnemy[] enemies = [new ClassicBattleEnemy(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true },
             new(7, 1, 1, 10, 10, 10, 1), new ClassicBattleEnemy(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true }, new(7, 1, 1000, 10, 10, 10, 1)];
         var (setup, data) = Input(enemies: enemies);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         Assert.Equal(new[] { 1, 3 }, battle.QueryCommands(0).Options.Where(o => o.Command.Kind == BattleCommandKind.Attack).Select(o => o.Command.TargetSlot));
         foreach (int invalid in new[] { -1, 0, 2, 4, 7 }) Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, invalid));
         battle.SelectAttack(0, 1);
@@ -258,7 +258,7 @@ public sealed class BattleCommandCatalogTests
         var (setup, data) = Input([41], [new(11, 0, type: 4)], Objects(new Dictionary<int, ObjectUnionRecord>
             { [41] = Magic(41, 11, 2), [50] = new(50, ObjectUnionKind.Item, Item: new(0, 0, 1, 0, 0, 0, 1)) }),
             scripts: scripts, inventory: [new(50, 1, 0)], partyCount: 2);
-        var battle = BattleSession.Start(setup, data);
+        var battle = BattleSession.StartHeadless(setup, data);
         Assert.Contains(battle.QueryCommands(0).Options, o => o.Command == new BattleCommand(BattleCommandKind.UseItem, 0, 1, 50));
         Assert.Equal(100, battle.Current.Players[1].Hp);
         battle.SelectItem(0, 50, 0);
@@ -310,7 +310,7 @@ public sealed class BattleCommandCatalogTests
         var data = new BattleDataRepository(content, scripts, new Pal.Core.Dialogue.DialogueLanguagePackage("zh-Hans", []), objects);
         var state = new BattleStateSnapshot(roles.Select(r => r.RoleId).ToArray(), 0, roles, BattleEquipmentState.CreateEmpty().Capture(),
             roles.Select(r => new BattlePoisonRow(r.RoleId, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(), inventory ?? [], 10, [], [],
-            new(0, 0, false, 0, 0, [], []));
+            new(0, 0, false, 0, 0));
         return (new(1, data.DataVersion, new(18, true, 0, 20, 21, 22, BattleSource.Story, BattleGoal.Win), 123, state), data);
     }
 }

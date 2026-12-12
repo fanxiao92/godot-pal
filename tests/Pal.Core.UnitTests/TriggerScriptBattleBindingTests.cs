@@ -1974,7 +1974,7 @@ public sealed class TriggerScriptBattleBindingTests
         var party = content.Players.Select(player => player.RoleId).ToArray();
         var context = new BattleScriptContext(new(party, party[0], roles.Roles.Values.ToArray(), equipment.Capture(),
             party.Select(role => new BattlePoisonRow(role, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(),
-            null, cash.Cash, [], [], new(0, 0, false, 28, 28, [], [])));
+            null, cash.Cash, [], [], new(0, 0, false, 28, 28)));
         var battle = ClassicBattleLifecycleSession.CreateWithCombatScripts(content.InitialRoles.Values.ToArray(), content.Players,
             content.EnemyTeams[18], content.GrowthByRole, random, equipment,
             runEnemyBattleEndScripts: true, isBossBattle: true, cashLiveState: cash);

@@ -197,7 +197,7 @@ public sealed partial class GameplayDriver
 
     private BattleResult ReplayBattlePlan(TriggerBattleRequest request, SolveReport report, ulong deadline)
     {
-        var replay = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        var replay = BattleSession.FromJsonHeadless(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
         foreach (var round in report.Rounds)
         {
             foreach (var command in round.Commands) { CheckBattleDeadline(deadline); replay.Select(command); }

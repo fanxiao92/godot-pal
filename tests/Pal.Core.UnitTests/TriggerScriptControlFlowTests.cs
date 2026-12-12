@@ -869,7 +869,7 @@ public class TriggerScriptControlFlowTests
         SelectHookRound(battle.Session);
         Receipt(battle.Session, "roleHook", 8, 1);
         PrivateDisplay(battle.Session, 14, 1, 11);
-        Assert.Equal(1, battle.Session.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Assert.Equal(1, battle.Session.State.ExternalConditions!.TriggerIdleCounts.Single(c => c.ObjectId == 1).Count);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
         Receipt(battle.Session, "display", 14, 1);
         AssertOuterParked(script, battle, random);
@@ -920,7 +920,7 @@ public class TriggerScriptControlFlowTests
         Receipt(battle.Session, "roleHook", 8, 1);
         PrivateDisplay(battle.Session, 11, 1, 11);
         Assert.Equal(1, script.ReturnEntry);
-        Assert.Equal(0, battle.Session.State.Script.Objects.Single(o => o.Id == 1).TriggerIdleCount);
+        Assert.Null(battle.Session.State.ExternalConditions);
         Assert.Equal(0, world.Objects.Single(o => o.Id == 1).TriggerIdleCount);
         Receipt(battle.Session, "display", 11, 1);
         AssertOuterParked(script, battle, random);

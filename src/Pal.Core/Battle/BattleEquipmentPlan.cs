@@ -112,8 +112,11 @@ public sealed partial class BattleDataRepository
                     .Select(p => new BattleObjectScript(p.Key.ObjectId, p.Key.SlotIndex, p.Value)).ToArray(),
                 MagicDamage = magics.CaptureRecords().Select(m => new BattleMagicDamage(m.MagicNumber, m.BaseDamage)).ToArray(),
                 Script = context.State.Capture(caller, lastCaller),
+                ExternalConditions = context.State.CaptureExternalConditions(),
                 ScriptEffects = setup.State.ScriptEffects.Concat(context.State.Effects.Select((e, index) =>
-                    e with { Sequence = setup.State.ScriptEffects.Count + index + 1 })).ToArray()
+                    e with { Sequence = setup.State.ScriptEffects.Count + index + 1 })).ToArray(),
+                WorldEffects = setup.State.WorldEffects.Concat(context.State.WorldEffects.Select((e, index) =>
+                    e with { Sequence = setup.State.WorldEffects.Count + index + 1 })).ToArray()
             };
             return BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup with { State = state, RandomState = random.CurrentState }));
         }
@@ -145,7 +148,6 @@ public sealed partial class BattleDataRepository
             var trigger = TriggerScriptSession.ForBattleScript(fixedData.Scripts, fixedData.Language, fixedData.Content,
                 random, roles, context, caller, lastCaller, cash: cash, inventory: inventory, equipment: equipment,
                 poisons: poisons, objects: fixedData.Objects, storeZeroItems: fixedData.StoreZeroItems);
-            trigger.RestoreSetupOwnedGlobals(context.State);
             trigger.MagicTable = magics;
             trigger.EnemyTemplates = fixedData.EnemyTemplates;
             trigger.BattlefieldMagicEffects = fixedData.BattlefieldMagicEffects;
@@ -171,16 +173,13 @@ public sealed partial class BattleDataRepository
                 }
                 else if (trigger.PendingTransition is { } transition)
                 {
-                    if (transition.RngPlayback is not null) context.State.CompleteRngPlayback();
                     trigger.AcknowledgeTransition(transition.Id);
                 }
                 else if (trigger.PendingSceneWait is { } wait)
                 {
-                    context.State.StepSceneWait(wait);
-                    trigger.AcknowledgeSceneWait(wait.Id);
+                    while (wait.FramesRemaining > 0)
+                        trigger.AcknowledgeSceneWait(wait.Id);
                 }
-                else if (trigger.PendingMovement is { } movement)
-                    trigger.AcknowledgeMovement(movement.Id, context.State.StepMovement(movement));
                 else throw new EquipmentPlanRejectedException(EquipmentPlanRejection.InteractiveDecision);
             }
             caller = trigger.Caller;
