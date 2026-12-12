@@ -674,6 +674,69 @@ function Resolve-E2EScenarioFiles {
     return @($resolved)
 }
 
+function Resolve-E2ELayerCProfiles {
+    param(
+        [string]$ScenarioOpt,
+        [string[]]$ScenarioFiles
+    )
+    if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
+        return @('title', 'battle', 'menu')
+    }
+    $validDomains = @('title', 'menu', 'battle')
+    $union = [Collections.Generic.List[string]]::new()
+    foreach ($file in @($ScenarioFiles)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Layer C contract resolution failed: scenario YAML not found: $file"
+        }
+        $lines = [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8)
+        $declared = [Collections.Generic.List[string]]::new()
+        $foundKey = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            if ($line -match '^consumedAssetsProfiles\s*:\s*(.*)$') {
+                $foundKey = $true
+                $rest = ($Matches[1] -replace '#.*$', '').Trim()
+                if ($rest -match '^\[(.*)\]$') {
+                    foreach ($item in ($Matches[1] -split ',')) {
+                        $tok = $item.Trim().Trim("'", '"').ToLowerInvariant()
+                        if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                    }
+                } elseif ([string]::IsNullOrWhiteSpace($rest)) {
+                    for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                        if ($lines[$j] -match '^\s+-\s*(.+)$') {
+                            $tok = ($Matches[1] -replace '#.*$', '').Trim().Trim("'", '"').ToLowerInvariant()
+                            if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                        } elseif ($lines[$j] -match '^\s*($|#)') {
+                            continue
+                        } else {
+                            break
+                        }
+                    }
+                } else {
+                    $tok = $rest.Trim("'", '"').ToLowerInvariant()
+                    if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                }
+                break
+            }
+        }
+        if (-not $foundKey -or $declared.Count -eq 0) {
+            throw "Layer C contract violation: E2E scenario '$file' must explicitly declare non-empty consumedAssetsProfiles (combination of title/menu/battle)."
+        }
+        foreach ($d in $declared) {
+            if ($d -notin $validDomains) {
+                throw "Layer C contract violation: E2E scenario '$file' declares unsupported consumedAssetsProfiles entry '$d' (expected title/menu/battle)."
+            }
+            if (-not $union.Contains($d)) {
+                $union.Add($d)
+            }
+        }
+    }
+    if ($union.Count -eq 0) {
+        throw "Layer C contract violation: no consumedAssetsProfiles resolved for scenarios."
+    }
+    return @($union)
+}
+
 function Invoke-E2ETarget {
     param(
         [switch]$Gpu,
@@ -916,15 +979,17 @@ function Invoke-E2ETarget {
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $consumedAssetsPath = Join-Path $ArtifactsDir 'consumed-assets.json'
     $gateScript = Join-Path $script:RepoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
-    $gateProfile = if ($ScenarioOpt -eq 'all') { 'all' } elseif ($ScenarioOpt -match 'title') { 'title' } elseif ($ScenarioOpt -match 'battle') { 'battle' } elseif ($ScenarioOpt -match 'menu') { 'menu' } else { 'summary' }
+    $gateProfiles = @(Resolve-E2ELayerCProfiles -ScenarioOpt $ScenarioOpt -ScenarioFiles $scenarioFiles)
+    $gateProfileLabel = if ($gateProfiles.Count -eq 3) { 'all' } else { ($gateProfiles -join '+') }
     if (Test-Path -LiteralPath $consumedAssetsPath -PathType Leaf) {
-        if (Test-Path -LiteralPath $gateScript -PathType Leaf) {
-            & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profile $gateProfile
-            if ($LASTEXITCODE -ne 0) {
-                throw "Layer C consumed-assets gate failed for profile '$gateProfile' (exit $LASTEXITCODE)."
-            }
+        if (-not (Test-Path -LiteralPath $gateScript -PathType Leaf)) {
+            throw "Layer C consumed-assets gate script missing: $gateScript"
         }
-    } elseif ($gateProfile -ne 'summary' -and $e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
+        & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profiles ($gateProfiles -join ',')
+        if ($LASTEXITCODE -ne 0) {
+            throw "Layer C consumed-assets gate failed for profile '$gateProfileLabel' (exit $LASTEXITCODE)."
+        }
+    } elseif ($e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
         throw "Layer C consumed-assets gate failed: expected sanitized consumed-assets.json at $consumedAssetsPath after passing E2E scenarios."
     }
     $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })

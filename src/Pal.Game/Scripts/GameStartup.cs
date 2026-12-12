@@ -40,7 +40,7 @@ public partial class GameStartup : Main
         GetWindow().MinSize = new Vector2I(320, 200);
         if (argumentError is not null)
         {
-            Fail(StartupDiagnostics.Format(null, null, null, argumentError.Message));
+            Fail(StartupDiagnostics.Format("launch", GameSceneConfiguration.DefaultAssetRootUri, argumentError.Message));
             return;
         }
 
@@ -60,7 +60,7 @@ public partial class GameStartup : Main
         }
         catch (Exception error)
         {
-            Fail(error.Message);
+            Fail(StartupDiagnostics.Format("pck-mount", GameSceneConfiguration.DefaultAssetRootUri, error.Message));
             return;
         }
 

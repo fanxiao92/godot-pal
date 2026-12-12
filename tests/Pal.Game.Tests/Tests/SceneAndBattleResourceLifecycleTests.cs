@@ -77,7 +77,6 @@ public class SceneAndBattleResourceLifecycleTests
 
                 var scene1Scope = host.Main.ActiveScene!;
                 var scene1MapNode = scene1Scope.MapScene;
-                AssertThat(scene1Scope.LegacyTextureCount).IsEqual(0);
                 AssertThat(scene1Scope.IndexedTextureCount).IsGreater(0);
 
                 var leaderCmd = host.Main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
@@ -99,7 +98,6 @@ public class SceneAndBattleResourceLifecycleTests
 
                 var scene3Scope = host.Main.ActiveScene!;
                 var scene3MapNode = scene3Scope.MapScene;
-                AssertThat(scene3Scope.LegacyTextureCount).IsEqual(0);
                 var scene3LeaderCmd = host.Main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
                 var scene3LeaderTex = scene3Scope.IndexedTextureFor(scene3LeaderCmd);
                 AssertThat(ReferenceEquals(scene1LeaderTex, scene3LeaderTex)).IsTrue();
@@ -116,7 +114,6 @@ public class SceneAndBattleResourceLifecycleTests
                 AssertThat(host.Main.LastSceneSwitchMs).IsGreaterEqual(0.0);
                 AssertThat(manifest.ResidentIndexedTextureBuildCount).IsEqual(initialBuilds);
                 AssertThat(manifest.ResidentIndexedTextureCacheHits).IsGreater(hitsAfterTwoSwitches);
-                AssertThat(host.Main.ActiveScene!.LegacyTextureCount).IsEqual(0);
 
                 finalScope = host.Main.ActiveScene!;
                 finalMapNode = finalScope.MapScene;
@@ -151,8 +148,6 @@ public class SceneAndBattleResourceLifecycleTests
             view.AttachCompositor(sharedCompositor);
             view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
 
-            // R4: Route C skips legacy RGBA8 background/player/enemy/attack-effect textures
-            AssertThat(view.LegacyRgbaTextureCount).IsEqual(0);
             AssertThat(view.IndexedTextureCount).IsGreater(0);
             AssertThat(ReferenceEquals(view.Compositor, sharedCompositor)).IsTrue();
 
@@ -235,7 +230,6 @@ public class SceneAndBattleResourceLifecycleTests
                 AssertThat(ReferenceEquals(battleView.Compositor, worldCompositor)).IsTrue();
                 AssertThat(worldCompositor.Visible).IsTrue();
                 AssertThat(worldCompositor.BattleSpriteCount).IsGreater(0);
-                AssertThat(battleView.LegacyRgbaTextureCount).IsEqual(0);
                 AssertThat(battleView.IndexedTextureCount).IsGreater(0);
 
                 // Attack -> Target -> Confirm -> Settlement -> Confirm -> Exit battle

@@ -257,11 +257,15 @@ public class WorldBattleVisualClosureTests
         var campaign = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
-            effectSpritesDirectory: fixture.EffectSpritesDirUri);
+            enemySpritesDirectory: fixture.RootUri + "/EnemySprites",
+            fighterSpritesDirectory: fixture.RootUri + "/FighterSprites",
+            effectSpritesDirectory: fixture.EffectSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
 
         // Without equipment: role 1 uses base BattleSprite=2 -> attackIdx[2]=2 (frames 6..8), preIdx[2]=2 (frames 35..44)
-        var visualBase = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette);
+        var visualBase = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, dummyFbp);
         AssertThat(visualBase.Players[1].AttackEffectIndex).IsEqual(2);
         AssertThat(visualBase.Players[1].AttackEffectFrames.Select(f => f.Index).ToArray()).IsEqual(new[] { 6, 7, 8 });
         AssertThat(visualBase.Players[1].PreMagicEffectIndex).IsEqual(2);
@@ -284,7 +288,7 @@ public class WorldBattleVisualClosureTests
             ],
             new Dictionary<int, BattleEquipmentObject> { [210] = new(210, effects) });
 
-        var visualEquipped = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, equipment: equipState);
+        var visualEquipped = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, dummyFbp, equipment: equipState);
         AssertThat(visualEquipped.Players[1].AttackEffectIndex).IsEqual(3);
         AssertThat(visualEquipped.Players[1].AttackEffectFrames.Select(f => f.Index).ToArray()).IsEqual(new[] { 9, 10, 11 });
         AssertThat(visualEquipped.Players[1].PreMagicEffectIndex).IsEqual(3);
@@ -368,16 +372,18 @@ public class WorldBattleVisualClosureTests
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
 
         // 1. Configured directories with present sprites -> succeeds
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
         var configured = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
             enemySpritesDirectory: fixture.EnemySpritesDirUri,
-            fighterSpritesDirectory: fixture.FighterSpritesDirUri);
-        var okVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 1, palette);
+            fighterSpritesDirectory: fixture.FighterSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
+        var okVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 1, palette, dummyFbp);
         AssertThat(okVisual.Teams[1].EnemySlots[0].EnemySprite!.Frames.Count).IsGreater(0);
 
         // 2. Configured enemy dir with legal 0-byte ABC.MKF chunk 0 -> does NOT throw, produces 0-frame sprite, skipped by view
-        var emptyChunkVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 2, palette);
+        var emptyChunkVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 2, palette, dummyFbp);
         AssertThat(emptyChunkVisual.Teams[2].EnemySlots[0].EnemySprite!.Frames.Count).IsEqual(0);
 
         var view = new PalStoryBattleView();
@@ -400,18 +406,17 @@ public class WorldBattleVisualClosureTests
         }
 
         // 3. Configured enemy dir with missing non-empty chunk 2 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([0], enemyTeamId: 3, palette))
+        AssertThrown(() => configured.BuildBattleVisualProfile([0], enemyTeamId: 3, palette, dummyFbp))
             .IsInstanceOf<InvalidDataException>();
 
         // 4. Configured fighter dir with missing fighter sprite 1 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([1], enemyTeamId: 1, palette))
+        AssertThrown(() => configured.BuildBattleVisualProfile([1], enemyTeamId: 1, palette, dummyFbp))
             .IsInstanceOf<InvalidDataException>();
 
-        // 5. Unconfigured directories -> synthetic fallback succeeds for both missing enemy 2 and fighter 1
-        var synthetic = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
-        var synthVisual = synthetic.BuildBattleVisualProfile([1], enemyTeamId: 3, palette);
-        AssertThat(synthVisual.Players[0].PlayerSprite.Frames.Count).IsGreater(0);
-        AssertThat(synthVisual.Teams[3].EnemySlots[0].EnemySprite!.Frames.Count).IsGreater(0);
+        // 5. Unconfigured directories -> fail-closed InvalidDataException (no synthetic fallback)
+        var unconfigured = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
+        AssertThrown(() => unconfigured.BuildBattleVisualProfile([1], enemyTeamId: 3, palette, dummyFbp))
+            .IsInstanceOf<InvalidDataException>();
     }
 
     [TestCase(Timeout = 60000)]
@@ -613,11 +618,15 @@ public class WorldBattleVisualClosureTests
             includeEffectSprite60Frames: true);
 
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
         var campaign = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
-            effectSpritesDirectory: fixture.EffectSpritesDirUri);
-        var visual = campaign.BuildBattleVisualProfile([0], enemyTeamId: 1, palette);
+            enemySpritesDirectory: fixture.RootUri + "/EnemySprites",
+            fighterSpritesDirectory: fixture.RootUri + "/FighterSprites",
+            effectSpritesDirectory: fixture.EffectSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
+        var visual = campaign.BuildBattleVisualProfile([0], enemyTeamId: 1, palette, dummyFbp);
 
         var view = new PalStoryBattleView();
         try
@@ -987,6 +996,7 @@ public class WorldBattleVisualClosureTests
                     }, $"Dialogue/Dialogue/Prompt-{p:D2}.tres");
                 }
             }
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

@@ -74,10 +74,39 @@ public class TitleDefaultLaunchAndResetTests
         await host.AwaitFrame();
         AssertThat(host.Failures.Count).IsEqual(1);
         AssertThat(host.Main.Failure).IsNotNull();
-        AssertThat(host.Main.Failure!.Contains("WorldManifest.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure!.StartsWith($"Startup failed (mode=campaign-title, assets-root={missingRoot}):", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("WorldManifest.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("UiSprite/Sprites/9.res", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("EffectSprite/Sprites/10.res", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("FireEffects/Sprites/*.res", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Failure.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(host.Main.Dynamic).IsNull();
         AssertThat(host.Main.WorldTitleMenu).IsNull();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task DirectCampaignLaunchUnconditionallyValidatesAllElevenDomainsAndReportsUnifiedDiagnostics()
+    {
+        using var fixture = Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.Create().Build();
+        string uiSpritePath = Path.Combine(fixture.DiskRoot, "UiSprite", "Sprites", "9.res");
+        File.Delete(uiSpritePath);
+
+        var directConfig = fixture.CreateConfiguration(titleMenu: false);
+        using var host = new ResetTestHost(directConfig);
+        await host.AwaitFrame();
+        AssertThat(host.Failures.Count).IsEqual(1);
+        AssertThat(host.Main.Failure).IsNotNull();
+        AssertThat(host.Main.Failure!.StartsWith($"Startup failed (mode=campaign, assets-root={fixture.RootUri}):", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Failure.Contains("UiSprite/Sprites/9.res", StringComparison.Ordinal)).IsTrue();
+        AssertThat(host.Main.Dynamic).IsNull();
+    }
+
+    [TestCase]
+    public void IndexedTextureFactoryRejectsIncompleteFrameWithoutFallback()
+    {
+        var incomplete = new PalFrame { Index = 0, Width = 8, Height = 8, Indices = [], Alpha = [] };
+        AssertThrown(() => Pal.Game.Rendering.PalIndexedTextureFactory.CreateRg8FromFrame(incomplete))
+            .IsInstanceOf<InvalidDataException>();
     }
 
     [TestCase(Timeout = 40000)]
@@ -183,7 +212,9 @@ public class TitleDefaultLaunchAndResetTests
     [TestCase]
     public void PalDialogueDisplayClearDropsActiveSession()
     {
-        var display = new PalDialogueDisplay();
+        using var paletteController = new Pal.Game.Rendering.PalLutPaletteController();
+        using var uiLut = new Pal.Game.Rendering.PalUiLutContext(paletteController);
+        var display = new PalDialogueDisplay(uiLut);
         try
         {
             AssertThat(display.Session).IsNull();
@@ -269,6 +300,7 @@ public class TitleDefaultLaunchAndResetTests
             inputDir = Path.Combine(Path.GetTempPath(), "pal-reset-cutscene-in-" + id);
             OutputUri = outputUri ?? ("res://Assets/RuntimeTests/reset-cutscene-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
+            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
             Directory.CreateDirectory(Path.Combine(inputDir, "fbp"));
@@ -452,6 +484,7 @@ public class TitleDefaultLaunchAndResetTests
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)

@@ -87,23 +87,19 @@ public partial class Main
     {
         int FireFrames(int effect)
         {
-            var sprite = worldCampaign!.LoadBattleFireSprite(effect);
-            if (sprite is not null) { worldBattleView!.RegisterFireEffectSprite(effect, sprite); return Math.Max(1, sprite.Frames.Count); }
-            if (worldCampaign.FireSpritesDirectory is not null) throw new System.IO.InvalidDataException("Native battle fire sprite is missing.");
-            return 1;
+            var sprite = worldCampaign!.LoadBattleFireSprite(effect)
+                ?? throw new System.IO.InvalidDataException($"Native battle fire sprite {effect} is missing.");
+            worldBattleView!.RegisterFireEffectSprite(effect, sprite);
+            return Math.Max(1, sprite.Frames.Count);
         }
         int? count = null;
         for (BattleMagicVisualSpec? part = spec; part is not null; part = part.FollowUpVisual)
         {
             if (part.Type != BattleMagicType.Summon) { FireFrames(part.Effect); continue; }
-            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex);
-            if (sprite is not null)
-            {
-                worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
-                if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
-            }
-            else if (worldCampaign.FighterSpritesDirectory is not null)
-                throw new System.IO.InvalidDataException("Native battle summon sprite is missing.");
+            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex)
+                ?? throw new System.IO.InvalidDataException($"Native battle summon sprite {part.SummonSpriteChunkIndex} is missing.");
+            worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
+            if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
         }
         return CreateNativeSpellPresentation(worldBattleVisual!, worldBattleTeam!, spec,
             casterIsPlayer, targetSlot, combat, now, count, FireFrames, baseScreenWave: worldBattleBaseScreenWave);

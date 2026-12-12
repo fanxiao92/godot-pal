@@ -25,6 +25,8 @@ foreach ($dir in @('src/Pal.Game', 'tests/Pal.Game.Tests')) {
 }
 Copy-Item -LiteralPath (Join-Path $root 'GodotPal.sln') -Destination (Join-Path $fakeRoot 'GodotPal.sln')
 Copy-Item -LiteralPath (Join-Path $root 'tests/affected-map.psd1') -Destination (Join-Path $fakeRoot 'tests/affected-map.psd1')
+[void][IO.Directory]::CreateDirectory((Join-Path $fakeRoot 'scripts'))
+Copy-Item -LiteralPath (Join-Path $root 'scripts/Test-ConsumedAssetsGate.ps1') -Destination (Join-Path $fakeRoot 'scripts/Test-ConsumedAssetsGate.ps1')
 foreach ($line in Get-Content -LiteralPath (Join-Path $root 'GodotPal.sln')) {
     if ($line -match '^Project\(.*\) = "[^"]+", "([^"]+\.csproj)"') {
         $relative = $Matches[1].Replace('\', '/')
@@ -69,6 +71,9 @@ if ($env:PAL_LINT_TEST_TRX -eq '1' -and $args[0] -eq 'test' -and [int]$env:PAL_L
         @{ Scenario=$scenario; PhaseIndex=[int]$env:PAL_E2E_PHASE_INDEX; Status='passed'; ProbePassed=$true;
             DurationSec=0.001; Frames=@(); L1Passed=$true; L1Anomalies=@() } | ConvertTo-Json -Depth 5 |
             Set-Content -LiteralPath (Join-Path $resultDir "$scenario.phase$($env:PAL_E2E_PHASE_INDEX).json")
+        @{ formatVersion=1; categories=@{ fbp=@{ '2'=1 }; uiSlice=@{ '0'=1; '18'=1; '40'=1; '44'=1; '66'=1; '69'=1 } };
+            uiSpriteSummary=@{ totalTrackedFrames=71; litCount=6; litFrames=@(0,18,40,44,66,69); unlitFrames=@() } } |
+            ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $env:PAL_E2E_ARTIFACTS_DIR 'consumed-assets.json')
     }
 }
 if ($args[0] -like '*Pal.SolveBattle.dll' -and [int]$env:PAL_LINT_TEST_EXIT -eq 0) {
@@ -209,6 +214,7 @@ try {
         @'
 name: budget-scenario
 timeoutSeconds: "90"
+consumedAssetsProfiles: [menu]
 battleCapacity: "41"
 phases:
   - name: shared-inherited
@@ -228,13 +234,13 @@ phases:
             $testCalls[1] -match ' -- RunConfiguration.TestSessionTimeout=7605000(?: |$)') 'each phase must transport its checked shared-capacity wallclock to the real VSTest argv, including capacity greater than 40'
         Assert-True (@($result.Calls | Where-Object { $_ -match '^dotnet build .*Rebuild' }).Count -eq 1) 'no-build must still lint once before loading the copied pinned YAML dependency'
         $singleYaml = Join-Path $evidence 'budget-single.yaml'
-        "name: budget-single`ntimeoutSeconds: 90`nbattleCapacity: 0`nsteps: []" | Set-Content -LiteralPath $singleYaml
+        "name: budget-single`nconsumedAssetsProfiles: [menu]`ntimeoutSeconds: 90`nbattleCapacity: 0`nsteps: []" | Set-Content -LiteralPath $singleYaml
         $single = Invoke-TestPal @('test', 'e2e', '--gpu', '--scenario', $singleYaml)
         $singleCalls = @($single.Calls | Where-Object { $_ -match '^dotnet test ' })
         Assert-True ($single.Code -eq 0 -and $singleCalls.Count -eq 1 -and
             $singleCalls[0] -match ' -- RunConfiguration.TestSessionTimeout=900000(?: |$)') 'a single YAML mapping with no battle capacity must retain the existing non-battle session bound'
         $onePhaseYaml = Join-Path $evidence 'budget-one-phase.yaml'
-        "name: budget-one-phase`ntimeoutSeconds: 90`nbattleCapacity: 1`nphases:`n  - name: only`n    steps: []" | Set-Content -LiteralPath $onePhaseYaml
+        "name: budget-one-phase`nconsumedAssetsProfiles: [menu]`ntimeoutSeconds: 90`nbattleCapacity: 1`nphases:`n  - name: only`n    steps: []" | Set-Content -LiteralPath $onePhaseYaml
         $onePhase = Invoke-TestPal @('test', 'e2e', '--gpu', '--scenario', $onePhaseYaml)
         $onePhaseCalls = @($onePhase.Calls | Where-Object { $_ -match '^dotnet test ' })
         Assert-True ($onePhase.Code -eq 0 -and $onePhaseCalls.Count -eq 1 -and

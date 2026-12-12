@@ -167,15 +167,13 @@ public partial class Main
             compositor = new PalOffscreenCompositor();
             compositor.Palette.SetPalette(paletteRgb);
             var palette = compositor.Palette.CopyActiveColors();
+            var uiLut = new PalUiLutContext(compositor.Palette);
 
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: false);
+            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
-            string? dialogueDir = ResourceLoader.Exists($"{selected.WorldDialogueDirectory}/Font.tres")
-                ? selected.WorldDialogueDirectory
-                : null;
-            var language = LoadWorldDialogueResources(dialogueDir, selected.Language, palette, out display);
+            var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, uiLut, out display);
             if (worldCampaign is not null)
                 (worldEquipMenu, worldEquipmentObjects) = worldCampaign.BuildEquipMenuContext(manifest.Events);
             else
@@ -192,8 +190,8 @@ public partial class Main
             compositor.SubmitScenePlan(initialPlan, scope.IndexedTextureFor);
 
             var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
-            var uiLut = new PalUiLutContext(compositor.Palette);
-            var uiSheet = worldCampaign?.LoadUiSpriteSheet();
+            var uiSheet = worldCampaign!.LoadUiSpriteSheet()
+                ?? throw new InvalidDataException("Canonical campaign requires gpSpriteUI (DATA.MKF chunk 9).");
             display?.BindResources(uiSheet, compositor.Palette);
             var confirmView = new PalConfirmDialogView(uiLut);
             confirmView.BindResources(uiSheet);
@@ -303,7 +301,7 @@ public partial class Main
     }
 
     private DialogueLanguagePackage LoadWorldDialogueResources(
-        string? dialogueDirectory, string languageId, Color[] palette, out PalDialogueDisplay? display)
+        string? dialogueDirectory, string languageId, Color[] palette, PalUiLutContext uiLut, out PalDialogueDisplay? display)
     {
         if (string.IsNullOrWhiteSpace(dialogueDirectory))
         {
@@ -348,7 +346,7 @@ public partial class Main
         dynamicPalette = palette.ToArray();
         dynamicBoundDisplay = Guid.Empty;
 
-        var dlgDisplay = new PalDialogueDisplay();
+        var dlgDisplay = new PalDialogueDisplay(uiLut);
         BindWorldDialogueDisplay(dlgDisplay);
         display = dlgDisplay;
         return langRes.ToCorePackage();
@@ -614,7 +612,7 @@ public partial class Main
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
             // Phase 1: load & validate new ActiveSceneScope fail-closed before touching current scope
             bool routeC = worldCompositor is not null;
-            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, palette: null, buildLegacyTextures: !routeC);
+            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId);
             candidate.MapScene.Visible = false;
             try
             {
@@ -630,10 +628,7 @@ public partial class Main
                     });
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                if (routeC)
-                    ValidateIndexedPlanTextures(candidate, previewPlan);
-                else
-                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                ValidateIndexedPlanTextures(candidate, previewPlan);
             }
             catch
             {
@@ -660,16 +655,13 @@ public partial class Main
         {
             // Phase 1: load & validate reloaded map fail-closed
             bool routeC = worldCompositor is not null;
-            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, palette: null, buildLegacyTextures: !routeC);
+            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId);
             candidate.MapScene.Visible = false;
             try
             {
                 var previewRules = candidate.Rules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                if (routeC)
-                    ValidateIndexedPlanTextures(candidate, previewPlan);
-                else
-                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                ValidateIndexedPlanTextures(candidate, previewPlan);
             }
             catch
             {
@@ -1051,7 +1043,7 @@ public partial class Main
                 if (sid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(sid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
+                    worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
             foreach (int followerSid in world.Followers)
@@ -1059,7 +1051,7 @@ public partial class Main
                 if (followerSid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(followerSid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
+                    worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
             world.AcknowledgePlayerSpriteReload();
@@ -1349,7 +1341,7 @@ public partial class Main
     {
         if (dynamicFont is null || worldPalette is null) return;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView)) return;
-        menuView = new PalMenuView(worldUiLutContext) { ZIndex = 150 };
+        menuView = new PalMenuView(worldUiLutContext!) { ZIndex = 150 };
         menuView.BindResources(
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
@@ -1691,7 +1683,7 @@ public partial class Main
         var loadSwitchWatch = Stopwatch.StartNew();
         var restoredPaletteRgb = manifest.LoadPaletteRgb(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);
         bool routeC = worldCompositor is not null;
-        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, palette: null, buildLegacyTextures: !routeC);
+        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -1719,10 +1711,7 @@ public partial class Main
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            if (routeC)
-                ValidateIndexedPlanTextures(candidateScope, restoredPlan);
-            else
-                candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
+            ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
         }
         catch

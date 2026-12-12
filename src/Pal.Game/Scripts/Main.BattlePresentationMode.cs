@@ -10,6 +10,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.State;
 using Pal.Game.Profiles;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 using Pal.Game.Battle;
 
@@ -79,9 +80,17 @@ public partial class Main
         worldCampaign = NativeCampaignData.Load(selected.CampaignData, selected.Language,
             selected.BattleEnemySprites, selected.BattleFighterSprites, selected.BattleFireSprites,
             selected.BattleEffectSprites, selected.ItemBitmaps, events, selected.BattleUiSprites);
-        var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out var display);
+        worldCompositor = new PalOffscreenCompositor();
+        worldCompositor.Palette.SetPalette(palette);
+        AddChild(worldCompositor);
+        worldUiLutContext = new PalUiLutContext(worldCompositor.Palette);
+        var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, worldUiLutContext, out var display);
         Display = display;
-        if (display is not null) AddChild(display);
+        if (display is not null)
+        {
+            display.BindResources(worldCampaign.LoadUiSpriteSheet(), worldCompositor.Palette);
+            AddChild(display);
+        }
         BattleSetup setup;
         BattleDataRepository data;
         if (presentationNativeMetadata is not null)

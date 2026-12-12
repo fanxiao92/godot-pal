@@ -868,9 +868,8 @@ public sealed class NativeCampaignData
             {
                 BattleSpriteLoadResolution.UseLoaded => loadedFighter!,
                 BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(effectiveBattleSprite),
-                BattleSpriteLoadResolution.UseSyntheticFallback => CreateFallbackSprite(effectiveBattleSprite, frameCount: 12),
                 _ => throw new InvalidDataException(
-                    $"Missing required fighter battle sprite {effectiveBattleSprite} (role {roleId}) in configured directory '{FighterSpritesDirectory}'."),
+                    $"Missing required fighter battle sprite {effectiveBattleSprite} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
             };
 
             BattleEffectSlice atkSlice = BattleEffectIndexResolver.ResolveAttackSlice(effectiveBattleSprite, Data.BattleEffectAttackIndices);
@@ -935,9 +934,8 @@ public sealed class NativeCampaignData
             {
                 BattleSpriteLoadResolution.UseLoaded => loadedEnemy!,
                 BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(e.Id),
-                BattleSpriteLoadResolution.UseSyntheticFallback => CreateFallbackSprite(e.Id, frameCount: Math.Max(1, idleFrames + magicFrames + attackFrames)),
                 _ => throw new InvalidDataException(
-                    $"Missing required enemy battle sprite {e.Id} in configured directory '{EnemySpritesDirectory}'."),
+                    $"Missing required enemy battle sprite {e.Id} in directory '{EnemySpritesDirectory ?? "<unconfigured>"}'."),
             };
 
             visualSlots[slot] = new CheckedBattleVisualEnemySlot(
@@ -953,27 +951,22 @@ public sealed class NativeCampaignData
             if (e.MagicId > 0) RegisterMagicVisual(e.MagicId);
         }
 
-        byte[] bgIndices;
-        string bgSourceIdentity;
-        if (battleBackground is not null)
+        if (battleBackground is null)
         {
-            if (battleBackground.Width != PalFbpImage.ExpectedWidth
-                || battleBackground.Height != PalFbpImage.ExpectedHeight
-                || battleBackground.Indices is null
-                || battleBackground.Indices.Length != PalFbpImage.ExpectedByteLength)
-            {
-                throw new InvalidDataException(
-                    $"Battle background FBP {battleBackground.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
-            }
+            throw new InvalidDataException(
+                "Battle visual profile requires a valid 320x200 battlefield FBP image; synthetic blank fallback is forbidden.");
+        }
+        if (battleBackground.Width != PalFbpImage.ExpectedWidth
+            || battleBackground.Height != PalFbpImage.ExpectedHeight
+            || battleBackground.Indices is null
+            || battleBackground.Indices.Length != PalFbpImage.ExpectedByteLength)
+        {
+            throw new InvalidDataException(
+                $"Battle background FBP {battleBackground.FbpId} must be {PalFbpImage.ExpectedWidth}x{PalFbpImage.ExpectedHeight} ({PalFbpImage.ExpectedByteLength} bytes).");
+        }
 
-            bgIndices = battleBackground.Indices.ToArray();
-            bgSourceIdentity = $"fbp:{battleBackground.FbpId}";
-        }
-        else
-        {
-            bgIndices = new byte[PalFbpImage.ExpectedByteLength];
-            bgSourceIdentity = string.Empty;
-        }
+        byte[] bgIndices = battleBackground.Indices.ToArray();
+        string bgSourceIdentity = $"fbp:{battleBackground.FbpId}";
 
         var bg = new PalDialogueIndexedImage
         {
@@ -1133,30 +1126,6 @@ public sealed class NativeCampaignData
             FrameCount = 0,
             Frames = new Godot.Collections.Array<PalFrame>(),
         };
-
-    private static PalSprite CreateFallbackSprite(int spriteId, int frameCount)
-    {
-        var frames = new Godot.Collections.Array<PalFrame>();
-        for (int i = 0; i < frameCount; i++)
-        {
-            frames.Add(new PalFrame
-            {
-                Index = i,
-                SourceOffset = 0,
-                Width = 1,
-                Height = 1,
-                Indices = [0],
-                Alpha = [0],
-            });
-        }
-        return new PalSprite
-        {
-            SpriteId = Math.Max(0, spriteId),
-            DecodedByteLength = frameCount,
-            FrameCount = frameCount,
-            Frames = frames,
-        };
-    }
 
     private static ClassicBattleEnemy EmptyEnemySlot() =>
         new(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true };

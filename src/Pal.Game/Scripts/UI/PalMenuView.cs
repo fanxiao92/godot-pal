@@ -73,15 +73,14 @@ public sealed partial class PalMenuView : Node2D
     public (int ObjectId, int Bitmap, int Width, int Height)? PresentedItemBitmap =>
         presentedItemBitmap is { } bitmap ? (bitmap.ObjectId, bitmap.Bitmap, bitmap.Frame.Width, bitmap.Frame.Height) : null;
 
-    public PalMenuView() : this(null) { }
-
-    public PalMenuView(PalUiLutContext? sharedLutContext)
+    public PalMenuView(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalMenuView";
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        ownsLutContext = false;
+        lutContext = sharedLutContext;
 
         fullscreenFbpRect = new TextureRect
         {
@@ -186,8 +185,6 @@ public sealed partial class PalMenuView : Node2D
 
         this.menu = menu;
         this.itemBitmaps = itemBitmaps;
-        if (lutContext.UsesLocalFallbackLut)
-            lutContext.SetFallbackPalette(palette);
         SelectedBlinkSlot = SelectedBlinkClock.ComputeSlot(nowMs);
         lutContext.SetSelectedBlinkSlot(SelectedBlinkSlot);
 
@@ -578,37 +575,36 @@ public sealed partial class PalMenuView : Node2D
         textBuffer.Commit();
     }
 
+    private PalUiSpriteSheet RequireUiSpriteSheet() =>
+        uiSpriteSheet ?? throw new InvalidOperationException("PalMenuView requires bound gpSpriteUI (PalUiSpriteSheet) before presenting.");
+
     private void EmitNineSlice(int style, Rect2I rect)
     {
-        if (uiSpriteSheet is null)
-            return;
+        var sheet = RequireUiSpriteSheet();
         int rows = Math.Max(1, (rect.Size.Y - 16) / 16);
         int cols = Math.Max(1, (rect.Size.X - 16) / 16);
-        activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(uiSpriteSheet, rect.Position, rows, cols, style));
+        activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, rect.Position, rows, cols, style));
     }
 
     private void EmitSingleLine(Rect2I rect)
     {
-        if (uiSpriteSheet is null)
-            return;
+        var sheet = RequireUiSpriteSheet();
         int length = Math.Max(1, (rect.Size.X - 16) / 16);
-        activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, rect.Position, length));
+        activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, rect.Position, length));
     }
 
     private void EmitCursor(int cursorFrame, int x, int y, List<(Texture2D, Vector2)> slices)
     {
         RenderedCursorFrame = cursorFrame;
-        if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(cursorFrame, out var slice))
-            slices.Add((slice.Texture, new Vector2(x, y)));
+        var slice = RequireUiSpriteSheet().GetSlice(cursorFrame);
+        slices.Add((slice.Texture, new Vector2(x, y)));
     }
 
     private void EmitItemPreviewBox(int x, int y, List<(Texture2D, Vector2)> slices)
     {
-        if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.ItemPreviewBox, out var slice))
-        {
-            slices.Add((slice.Texture, new Vector2(x, y)));
-            HasItemPreviewBox70 = true;
-        }
+        var slice = RequireUiSpriteSheet().GetSlice(PalUiSpriteSheet.ItemPreviewBox);
+        slices.Add((slice.Texture, new Vector2(x, y)));
+        HasItemPreviewBox70 = true;
     }
 
     private void EmitDescriptionBox(PalDialogueFont font)
@@ -623,15 +619,14 @@ public sealed partial class PalMenuView : Node2D
     private void EmitFraction(int current, int max, int x, int y, int digitBase, List<(Texture2D, Vector2)> slices)
     {
         EmitDigits(current, 4, x, y, digitBase, slices);
-        if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(SpriteSlash, out var slash))
-            slices.Add((slash.Texture, new Vector2(x + 26, y)));
+        var slash = RequireUiSpriteSheet().GetSlice(SpriteSlash);
+        slices.Add((slash.Texture, new Vector2(x + 26, y)));
         EmitDigits(max, 4, x + 34, y, digitBase, slices);
     }
 
     private void EmitDigits(int value, int maxDigits, int originX, int originY, int digitBase, List<(Texture2D, Vector2)> slices)
     {
-        if (uiSpriteSheet is null)
-            return;
+        var sheet = RequireUiSpriteSheet();
         int clamped = Math.Clamp(value, 0, 9999);
         Span<int> digits = stackalloc int[4];
         int count = 0;
@@ -645,11 +640,9 @@ public sealed partial class PalMenuView : Node2D
         for (int i = 0; i < count; i++)
         {
             int d = digits[count - 1 - i];
-            if (uiSpriteSheet.TryGetSlice(digitBase + d, out var slice))
-            {
-                slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
-                RenderedNumberDigitCount++;
-            }
+            var slice = sheet.GetSlice(digitBase + d);
+            slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
+            RenderedNumberDigitCount++;
         }
     }
 

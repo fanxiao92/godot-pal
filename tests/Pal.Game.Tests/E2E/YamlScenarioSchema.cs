@@ -20,6 +20,8 @@ public sealed class YamlScenarioDocument
     public double TolerancePercent { get; set; } = 1.0;
     /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
     public bool RequireGolden { get; set; } = true;
+    /// <summary>Explicit Layer C consumed-asset domain contracts covered by this scenario (any non-empty combination of title, menu, battle).</summary>
+    public List<string> ConsumedAssetsProfiles { get; set; } = new();
     /// <summary>When true, YamlE2ERunner executes each session via ScriptedYamlPolicy + GameplayDriver.</summary>
     public bool UsePolicyDriver { get; set; } = false;
     /// <summary>Optional checkpoint directory override for segment checkpoint relay.</summary>
@@ -72,6 +74,18 @@ public sealed class YamlScenarioDocument
         var parsed = deserializer.Deserialize<YamlScenarioDocument>(yamlText)
             ?? throw new System.IO.InvalidDataException("YAML scenario deserialized to null.");
         ValidateStepContracts(parsed);
+        if (parsed.ConsumedAssetsProfiles is { Count: > 0 })
+        {
+            foreach (string profile in parsed.ConsumedAssetsProfiles)
+            {
+                if (profile is null || !(string.Equals(profile, "title", System.StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(profile, "menu", System.StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(profile, "battle", System.StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidDataException($"Unsupported consumedAssetsProfiles entry '{profile}'. Expected one of: title, menu, battle.");
+                }
+            }
+        }
         return parsed;
     }
 

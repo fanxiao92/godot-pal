@@ -17,10 +17,27 @@ namespace Pal.Game.Tests;
 [TestCategory("Dialogue")]
 public class DialogueDisplayFixtureTests
 {
+    private static ISceneRunner LoadDisplayRunner()
+    {
+        var paletteController = new Pal.Game.Rendering.PalLutPaletteController();
+        var lutContext = new Pal.Game.Rendering.PalUiLutContext(paletteController);
+        var display = new PalDialogueDisplay(lutContext)
+        {
+            Name = "DialogueDisplayFixture",
+        };
+        var bg = new PalDialoguePaletteSurface { Name = "IndexedBackground" };
+        display.AddChild(bg);
+        display.TreeExiting += () =>
+        {
+            lutContext.Dispose();
+            paletteController.Dispose();
+        };
+        return ISceneRunner.Load(display, true);
+    }
     [TestCase(Timeout = 15000)]
     public async Task Native_language_resources_render_wait_for_input_and_recover_in_default_and_explicit_english()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = runner.Scene() as PalDialogueDisplay;
         AssertThat(display is not null).IsTrue();
         var chinese = CreateLanguage("zh-Hans", "synthetic-fixture-zh", "A)");
@@ -69,7 +86,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Native_speaker_title_stays_separate_from_body_and_is_cleared_on_completion()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         display.Start(CreateLanguage("zh-Hans", "synthetic-fixture-title", "A\\B-@:", "B)"),
             CreateFont(),
@@ -97,7 +114,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Key.Escape, Timeout = 15000)]
     public async Task Owned_press_is_released_when_checks_after_the_real_update_throw(Key key)
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
@@ -137,7 +154,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Starting_search_held_before_attachment_does_not_accelerate_the_first_actual_update()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         Send(runner, Key.Space, true);
         try
@@ -159,7 +176,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Fresh_short_tap_latches_skip_across_body_lines_without_consuming_the_wait()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "$12" + new string('A', 100), "BB");
         DialogueDisplaySnapshot? firstLineCompleted = null, nextUpdate = null;
@@ -187,7 +204,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Key.Pageup, Timeout = 15000)]
     public async Task Mapped_non_confirm_short_press_advances_the_wait_on_a_real_update(Key key)
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         DialogueDisplaySnapshot? updated = null;
@@ -206,7 +223,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Unmapped_echo_and_right_control_do_not_advance_but_left_control_does()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         DialogueDisplaySnapshot? updated = null;

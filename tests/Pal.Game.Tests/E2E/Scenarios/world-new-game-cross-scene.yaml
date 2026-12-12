@@ -1,6 +1,8 @@
 name: world-new-game-cross-scene
 version: "1"
 description: "M8-A representative real multi-scene storyline: Scene 1 normal New Game -> Scene 2 (Yuhang Inn 2F) onEnter + Aunt Li autoScript -> real cross-scene transition to Scene 4 (Inn 1F) -> PlayerSaveV2 cross-process restart restore & cross-scene event object state persistence."
+requireGolden: true
+consumedAssetsProfiles: [menu]
 timeoutSeconds: 180
 battleCapacity: 0
 tolerancePercent: 1.0
@@ -61,13 +63,13 @@ phases:
       - action: capture
         name: "02-scene4-inn-lobby"
         settleFrames: 3
-      # Save PlayerSaveV2 to Slot 1 via formal System menu (Escape -> Down -> Enter -> Enter -> Enter)
+      # Save PlayerSaveV2 to Slot 1 via formal System menu (Escape -> Up -> Enter -> Enter -> Enter)
       - action: key_tap
         key: Escape
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait
@@ -113,7 +115,7 @@ phases:
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait

@@ -159,7 +159,8 @@ public class CutsceneTitleAndEndingTests
         using var cutscenes = new SyntheticCutsceneFixture();
         var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
         var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
-        var overlay = new PalTitleMenuOverlay();
+        using var uiLut = new Pal.Game.Rendering.PalUiLutContext(compositor.Palette);
+        var overlay = new PalTitleMenuOverlay(uiLut);
         using var player = new PalCutscenePlayer(compositor, manifest);
         try
         {
@@ -649,6 +650,7 @@ public class CutsceneTitleAndEndingTests
             inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
             OutputUri = outputUri ?? ("res://Assets/RuntimeTests/cutscene-test-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
+            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
             Directory.CreateDirectory(Path.Combine(inputDir, "fbp"));
@@ -935,6 +937,7 @@ public class CutsceneTitleAndEndingTests
                 manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             }
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)

@@ -61,7 +61,7 @@ public sealed partial class ClassicBattleSession
         }
     }
 
-    /// <summary>The manual player boundary. Legacy script/AI Select methods retain their compatibility domain.</summary>
+    /// <summary>The manual player command selection boundary.</summary>
     public void SelectPlayerCommand(BattleCommand command)
     {
         ArgumentNullException.ThrowIfNull(command);

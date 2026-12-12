@@ -680,7 +680,8 @@ public static class YamlE2ERunner
                             }
                             if (Time.GetTicksMsec() > stepDeadline)
                                 throw new TimeoutException($"advance_ending timed out: {diag}");
-                            bool pressAny = snap.EndingWaitingForKey && !cond.Contains("ending.waitingForKey", StringComparison.Ordinal);
+                            bool pressAny = (main.WorldCutscenePlayer?.IsVideoPlaying == true)
+                                || (snap.EndingWaitingForKey && !cond.Contains("ending.waitingForKey", StringComparison.Ordinal));
                             main.StepWorldEndingForHost(stepMs, anyKeyPressed: pressAny);
                             await AwaitFrame();
                         }

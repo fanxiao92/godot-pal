@@ -450,6 +450,7 @@ public class WorldMenuAndConfirmTests
                     Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
                 }, $"Dialogue/Dialogue/Prompt-{i:D2}.tres");
             }
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

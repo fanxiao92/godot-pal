@@ -45,17 +45,16 @@ public sealed partial class PalConfirmDialogView : Node2D
     public PalIndexedTextBuffer TextBuffer => textBuffer;
     public int SelectedBlinkSlot => lutContext.SelectedBlinkSlot;
 
-    public PalConfirmDialogView() : this(null) { }
-
-    public PalConfirmDialogView(PalUiLutContext? sharedLutContext)
+    public PalConfirmDialogView(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalConfirmDialogView";
         ZIndex = 210;
         TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        ownsLutContext = false;
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "ConfirmBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -105,8 +104,6 @@ public sealed partial class PalConfirmDialogView : Node2D
         this.font = font;
         if (uiSpriteSheet is not null)
             uiSheet = uiSpriteSheet;
-        if (lutContext.UsesLocalFallbackLut && palette is { Length: 256 })
-            lutContext.SetFallbackPalette(palette);
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
 
         SelectionIsYes = selectionIsYes;

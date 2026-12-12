@@ -3,6 +3,7 @@ version: "1"
 description: "M12-7 (#381) C1 Yuhang Town S3-S5 strict serial relay consuming S2 checkpoint on real GPU via ScriptedYamlPolicy + GameplayDriver + SegmentCheckpointStore."
 usePolicyDriver: true
 requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
 timeoutSeconds: 720
 tolerancePercent: 1.0
 phases:

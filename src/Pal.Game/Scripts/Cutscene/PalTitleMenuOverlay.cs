@@ -63,18 +63,17 @@ public partial class PalTitleMenuOverlay : Node2D
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
 
-    public PalTitleMenuOverlay() : this(null) { }
-
-    public PalTitleMenuOverlay(PalUiLutContext? sharedLutContext)
+    public PalTitleMenuOverlay(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalTitleMenuOverlay";
         ZIndex = 120;
         Position = Vector2.Zero;
         TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        ownsLutContext = false;
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "TitleBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -116,7 +115,7 @@ public partial class PalTitleMenuOverlay : Node2D
         }
     }
 
-    public void BindExternalPalette(PalLutPaletteController? palette)
+    public void BindExternalPalette(PalLutPaletteController palette)
     {
         lutContext.BindExternalPalette(palette);
     }
@@ -130,8 +129,6 @@ public partial class PalTitleMenuOverlay : Node2D
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
-        if (lutContext.UsesLocalFallbackLut && activePalette.Length == 256)
-            lutContext.SetFallbackPalette(activePalette);
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(nowMs));
 
         bool showMain = snapshot.Phase == TitleMenuPhase.MainMenu && !snapshot.IsPlayingVideo;

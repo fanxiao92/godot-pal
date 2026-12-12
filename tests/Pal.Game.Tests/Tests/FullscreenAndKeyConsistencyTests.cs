@@ -712,6 +712,7 @@ public class FullscreenAndKeyConsistencyTests
             cutsceneManifest.FbpImageUris[0] = RootUri + "/Cutscenes/Fbp-0.res";
             cutsceneManifest.FbpImageUris[2] = RootUri + "/Cutscenes/Fbp-2.res";
             Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

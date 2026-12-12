@@ -211,17 +211,17 @@ public class WorldCampaignHostTests
             ]
             """;
         using var fixture = new SyntheticWorldCampaignFixture(obj1Trigger: 0, commandsJson: commandsJson);
-        var campaign = Pal.Game.Profiles.NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
+        var campaign = Pal.Game.Profiles.NativeCampaignData.Load(
+            fixture.CampaignDataUri,
+            "zh-Hans",
+            enemySpritesDirectory: fixture.RootUri + "/EnemySprites",
+            fighterSpritesDirectory: fixture.RootUri + "/FighterSprites",
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
         var palette = Enumerable.Range(0, 256).Select(i => new Color(i / 255f, 0.2f, 0.4f, 1f)).ToArray();
 
-        // Fallback when battleBackground is omitted
-        var fallbackVisual = campaign.BuildBattleVisualProfile([0], 1, palette);
-        var fallbackBg = fallbackVisual.Teams[1].Background;
-        AssertThat(fallbackBg.Width).IsEqual(PalFbpImage.ExpectedWidth);
-        AssertThat(fallbackBg.Height).IsEqual(PalFbpImage.ExpectedHeight);
-        AssertThat(fallbackBg.PaletteIndices.Length).IsEqual(PalFbpImage.ExpectedByteLength);
-        AssertThat(fallbackBg.PaletteIndices.All(b => b == 0)).IsTrue();
-        AssertThat(fallbackBg.Alpha.All(a => a == 255)).IsTrue();
+        // Missing battleBackground fails closed (no synthetic all-zero fallback)
+        AssertThrown(() => campaign.BuildBattleVisualProfile([0], 1, palette))
+            .IsInstanceOf<InvalidDataException>();
 
         // Real FBP background binding with defensive copy
         byte[] sourceIndices = Enumerable.Range(0, PalFbpImage.ExpectedByteLength).Select(i => (byte)((i % 251) + 1)).ToArray();
@@ -582,6 +582,7 @@ public class WorldCampaignHostTests
                 Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
                 CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.tres";
             }
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

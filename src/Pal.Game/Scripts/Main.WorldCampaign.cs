@@ -136,26 +136,18 @@ public partial class Main
     /// <summary>Located failure reason if the latest 0x004E lost-reload could not restore.</summary>
     public string? WorldLostReloadFailure { get; private set; }
 
-    private static string? ResolveOptionalDomainDir(GameSceneConfiguration selected, string domainUri) =>
-        (selected.TitleMenu && string.Equals(selected.AssetRootUri, GameSceneConfiguration.DefaultAssetRootUri, StringComparison.Ordinal))
-        || DirAccess.DirExistsAbsolute(domainUri)
-            ? domainUri
-            : null;
-
     private void InitializeWorldCampaign(GameSceneConfiguration selected, TriggerEventCollection? events = null)
     {
-        worldCampaign = ResourceLoader.Exists(selected.CampaignData)
-            ? NativeCampaignData.Load(
-                selected.CampaignData,
-                selected.Language,
-                ResolveOptionalDomainDir(selected, selected.BattleEnemySprites),
-                ResolveOptionalDomainDir(selected, selected.BattleFighterSprites),
-                ResolveOptionalDomainDir(selected, selected.BattleFireSprites),
-                ResolveOptionalDomainDir(selected, selected.BattleEffectSprites),
-                ResolveOptionalDomainDir(selected, selected.ItemBitmaps),
-                events,
-                ResolveOptionalDomainDir(selected, selected.BattleUiSprites))
-            : null;
+        worldCampaign = NativeCampaignData.Load(
+            selected.CampaignData,
+            selected.Language,
+            selected.BattleEnemySprites,
+            selected.BattleFighterSprites,
+            selected.BattleFireSprites,
+            selected.BattleEffectSprites,
+            selected.ItemBitmaps,
+            events,
+            selected.BattleUiSprites);
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
         WorldBattleSpellCompletions = 0;
@@ -471,7 +463,7 @@ public partial class Main
 
             if (dynamicFont is not null && worldPalette is not null)
             {
-                shopView = new PalShopView(worldUiLutContext) { ZIndex = 150 };
+                shopView = new PalShopView(worldUiLutContext!) { ZIndex = 150 };
                 shopView.BindResources(worldUiSpriteSheet);
                 AddChild(shopView);
                 PresentWorldShop();
@@ -541,20 +533,18 @@ public partial class Main
 
         if (worldBattleRequest is null)
         {
-            if (dynamicSession.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
+            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
                 return false;
             if (worldCampaign is null)
                 throw new InvalidDataException("World 0x0007 startBattle requires --campaign-data.");
 
             var world = dynamicSession.World;
             var palette = worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
-            Pal.Game.Resources.PalFbpImage? battleBackground = null;
-            if (worldCutsceneManifest is not null)
-            {
-                battleBackground = worldCutsceneManifest.LoadFbpImage(world.Battlefield)
-                    ?? throw new InvalidDataException(
-                        $"World battle requires battlefield FBP {world.Battlefield} in configured cutscene manifest '{worldCutsceneManifest.ManifestUri}'.");
-            }
+            var manifest = worldCutsceneManifest
+                ?? throw new InvalidDataException("World battle requires configured cutscene manifest.");
+            Pal.Game.Resources.PalFbpImage battleBackground = manifest.LoadFbpImage(world.Battlefield)
+                ?? throw new InvalidDataException(
+                    $"World battle requires battlefield FBP {world.Battlefield} in configured cutscene manifest '{manifest.ManifestUri}'.");
             var visual = worldCampaign.BuildBattleVisualProfile(
                 pending.Session.Current.Players.Select(player => player.RoleId).ToArray(),
                 pending.EnemyTeamId,
@@ -1064,8 +1054,7 @@ public partial class Main
                 maxHps,
                 visual,
                 pending.EnemyTeamId,
-                playerNames,
-                requireNativeUiSprites: !string.IsNullOrEmpty(worldCampaign.UiSpritesDirectory));
+                playerNames);
         }
         catch { view.ReleaseTextures(); view.Free(); throw; }
         audio.EnterBattle();

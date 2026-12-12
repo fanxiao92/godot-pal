@@ -2083,6 +2083,75 @@ PrepareSignature = "$Signature"
     Assert-True (($badGateOut -join "`n") -match 'uiSlice#18') 'Layer C gate failure must name missing asset uiSlice#18'
     Pass 'M14-10 Layer C consumed-assets gate positive pass, gpSpriteUI coverage summary, and 0-hit red-light fail-closed'
 
+    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2-suzhou), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
+    $scenariosDir40 = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
+    $expectedScenarios40 = @(
+        @{ name = 'world-new-game-cross-scene';    golden = 'true';  profiles = @('menu');                    canonical = $true },
+        @{ name = 'm9a-rendering-and-audio';       golden = 'true';  profiles = @('menu');                    canonical = $true },
+        @{ name = 'm9b-title-cutscene-and-ending'; golden = 'true';  profiles = @('title', 'menu');           canonical = $true },
+        @{ name = 'c1-yuhang-s0-s2';               golden = 'false'; profiles = @('title', 'menu');           canonical = $true },
+        @{ name = 'c1-yuhang-s3-s5';               golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $true },
+        @{ name = 'c2-suzhou';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
+    )
+    $allYamlFiles40 = @(Get-ChildItem -LiteralPath $scenariosDir40 -Filter '*.yaml' | Select-Object -ExpandProperty BaseName | Sort-Object)
+    $expectedAllNames40 = @($expectedScenarios40 | ForEach-Object { $_.name } | Sort-Object)
+    Assert-Equal ($expectedAllNames40 -join ',') ($allYamlFiles40 -join ',') "Unexpected YAML files in E2E/Scenarios"
+
+    # Parse Resolve-E2EScenarioFiles and Resolve-E2ELayerCProfiles directly from pal.ps1 via AST
+    $palAst40 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'pal.ps1'), [ref]$null, [ref]$null)
+    foreach ($fnName40 in @('Resolve-E2EScenarioFiles', 'Resolve-E2ELayerCProfiles')) {
+        $fnAst40 = $palAst40.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName40 }, $true) | Select-Object -First 1
+        Assert-True ($null -ne $fnAst40) "pal.ps1 must define $fnName40"
+        . ([ScriptBlock]::Create($fnAst40.Extent.Text))
+    }
+
+    $resolvedDefaultScenarios40 = @(Resolve-E2EScenarioFiles -RepositoryRoot $repoRoot -ScenarioOpt '' | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    $expectedCanonicalNames40 = @($expectedScenarios40 | Where-Object { $_.canonical } | ForEach-Object { $_.name })
+    Assert-Equal ($expectedCanonicalNames40 -join ',') ($resolvedDefaultScenarios40 -join ',') 'Default test e2e must resolve the exact 5 canonical scenarios'
+
+    # Omitted --scenario ('') and 'all' MUST enforce full 'title','battle','menu' (zero silent summary bypass)
+    $omittedProfiles40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt '' -ScenarioFiles @())
+    Assert-Equal 'battle,menu,title' (($omittedProfiles40 | Sort-Object) -join ',') 'Omitted --scenario must enforce full Layer C all contract'
+    $allProfiles40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt 'all' -ScenarioFiles @())
+    Assert-Equal 'battle,menu,title' (($allProfiles40 | Sort-Object) -join ',') '--scenario all must enforce full Layer C all contract'
+
+    foreach ($spec40 in $expectedScenarios40) {
+        $yamlPath40 = Join-Path $scenariosDir40 "$($spec40.name).yaml"
+        Assert-True (Test-Path -LiteralPath $yamlPath40 -PathType Leaf) "Scenario YAML missing: $yamlPath40"
+        $yamlText40 = [IO.File]::ReadAllText($yamlPath40, $utf8)
+        Assert-True ($yamlText40 -match "(?m)^requireGolden:\s*$($spec40.golden)\s*$") "$($spec40.name).yaml must declare requireGolden: $($spec40.golden)"
+        $resolved40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt $spec40.name -ScenarioFiles @($yamlPath40))
+        Assert-Equal (($spec40.profiles | Sort-Object) -join ',') (($resolved40 | Sort-Object) -join ',') "$($spec40.name).yaml Layer C profiles mismatch"
+    }
+
+    # Missing or invalid consumedAssetsProfiles in a YAML must fail closed
+    $missingLayerCYaml = Join-Path $workDir 'missing-layer-c.yaml'
+    [IO.File]::WriteAllText($missingLayerCYaml, "name: missing-layer-c`nversion: `"1`"`n", $utf8)
+    $missingLayerCThrew = $false
+    try { [void](Resolve-E2ELayerCProfiles -ScenarioOpt 'missing-layer-c' -ScenarioFiles @($missingLayerCYaml)) } catch { $missingLayerCThrew = $true }
+    Assert-True $missingLayerCThrew 'YAML missing consumedAssetsProfiles must fail closed'
+
+    $badLayerCYaml = Join-Path $workDir 'bad-layer-c.yaml'
+    [IO.File]::WriteAllText($badLayerCYaml, "name: bad-layer-c`nconsumedAssetsProfiles: [bogus]`n", $utf8)
+    $badLayerCThrew = $false
+    try { [void](Resolve-E2ELayerCProfiles -ScenarioOpt 'bad-layer-c' -ScenarioFiles @($badLayerCYaml)) } catch { $badLayerCThrew = $true }
+    Assert-True $badLayerCThrew 'YAML with invalid consumedAssetsProfiles domain must fail closed'
+
+    # Test-ConsumedAssetsGate.ps1 -Profiles combination check
+    $comboGatePass = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $goodConsumed -Profiles 'title,menu' 2>&1
+    Assert-Equal 0 $LASTEXITCODE "Layer C gate -Profiles title,menu must pass on goodConsumed; output: $($comboGatePass -join ' ')"
+    $comboGateFail = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $badConsumed -Profiles 'title,menu' 2>&1
+    Assert-Equal 1 $LASTEXITCODE 'Layer C gate -Profiles title,menu must fail when uiSlice#69 is missing'
+
+    # Inspect-PalWorld.ps1 fails closed on missing external .pck via -AssetsPckDir
+    $inspectScript40 = Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'
+    $missingInspectDir40 = Join-Path $workDir 'inspect-missing-pck'
+    [void][IO.Directory]::CreateDirectory($missingInspectDir40)
+    $inspectMissingRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4', '-AssetsPckDir', $missingInspectDir40)
+    Assert-True ($inspectMissingRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with missing .pck must fail closed'
+    Assert-True ((Normalize-Diag $inspectMissingRes40.StdErr) -match '\./pal\.ps1 assets pack') "Inspect-PalWorld.ps1 missing .pck error must prompt ./pal.ps1 assets pack; stderr=$($inspectMissingRes40.StdErr)"
+    Pass 'M15-4 5-scenario canonical E2E lock, Layer C hard gate (zero summary bypass), and Inspect-PalWorld .pck fail-closed'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

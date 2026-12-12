@@ -122,21 +122,28 @@ public partial class Main : Node2D
     {
         if (initializationAttempted || exited || Failure is not null) return;
         initializationAttempted = true;
-        string? selectedProfilePath = null;
+        string mode = "unconfigured";
+        string? assetsRoot = null;
         try
         {
             var selected = configuration ?? throw new InvalidOperationException("Configure the scene before entering the tree.");
+            assetsRoot = selected.AssetRootUri;
 #if DEBUG
-            if (selected.BattlePresentation is not null) { InitializeBattlePresentation(selected); return; }
+            if (selected.BattlePresentation is not null)
+            {
+                mode = "battle-presentation";
+                InitializeBattlePresentation(selected);
+                return;
+            }
 #endif
-            selectedProfilePath = selected.WorldManifest;
-            ValidateDefaultLaunchRequiredAssets(selected);
+            mode = selected.TitleMenu ? "campaign-title" : "campaign";
+            ValidateRequiredCanonicalAssets(selected);
             InitializeWorld(selected);
             return;
         }
         catch (Exception e)
         {
-            Fail(StartupDiagnostics.Format(selectedProfilePath, null, null, e.Message));
+            Fail(StartupDiagnostics.Format(mode, assetsRoot, e.Message));
         }
     }
 

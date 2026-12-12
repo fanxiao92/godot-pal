@@ -1268,6 +1268,7 @@ public class WorldBattleCommandsTests
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
             Save(campaign, "CampaignData/PalCampaignData.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

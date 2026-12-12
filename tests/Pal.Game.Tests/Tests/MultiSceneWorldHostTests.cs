@@ -840,6 +840,7 @@ public class MultiSceneWorldHostTests
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = scene2OnTeleport, WEventObjectIndex = 2, NextEventObjectIndex = 3, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 3, MapId = 2, WScriptOnEnter = scene3OnEnter, WScriptOnTeleport = scene3OnTeleport, WEventObjectIndex = 3, NextEventObjectIndex = 4, Selected = true, SpriteIds = [12], SceneResourceUri = RootUri + "/Scenes/Scene-3.tres" });
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)

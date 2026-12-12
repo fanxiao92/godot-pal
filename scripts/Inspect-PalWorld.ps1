@@ -1,4 +1,4 @@
-# Read-only local T3Real world/script/map inspector with global engine serial lock & hard timeout.
+# Read-only local canonical .pck world/script/map inspector with global engine serial lock & hard timeout.
 # Usage:
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Scene 4
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Script 2499 -Count 40
@@ -17,7 +17,8 @@ param(
     [int]$Team = -1,
     [int]$Magic = 0,
     [int]$TimeoutSeconds = 30,
-    [string]$GodotPath = ''
+    [string]$GodotPath = '',
+    [string]$AssetsPckDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -30,6 +31,26 @@ Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
 if ($Scene -le 0 -and $Script -le 0 -and $Map -le 0 -and $Team -lt 0 -and $Magic -le 0) {
     throw 'Specify at least one of -Scene <id>, -Script <entry>, -Map <id> -From "x,y" -To "x,y", -Team <id>, or -Magic <objId>.'
 }
+
+# Unified 3-tier external .pck discovery priority (fail-closed, zero cross-tier fallback):
+# 1) -AssetsPckDir  2) PAL_ASSETS_PACK_DIR  3) <repoRoot>/.artifacts/asset-packs
+$packSource = 'default-worktree'
+$resolvedPackDir = Join-Path $repoRoot '.artifacts/asset-packs'
+if (-not [string]::IsNullOrWhiteSpace($AssetsPckDir)) {
+    $packSource = '-AssetsPckDir'
+    $resolvedPackDir = $AssetsPckDir
+} elseif (-not [string]::IsNullOrWhiteSpace($env:PAL_ASSETS_PACK_DIR)) {
+    $packSource = 'PAL_ASSETS_PACK_DIR'
+    $resolvedPackDir = $env:PAL_ASSETS_PACK_DIR
+}
+$resolvedPackDir = [IO.Path]::GetFullPath($resolvedPackDir)
+$assetsPackPath = Join-Path $resolvedPackDir 'pal-assets.pck'
+if (-not (Test-Path -LiteralPath $assetsPackPath -PathType Leaf)) {
+    throw "External asset pack not found via ${packSource}: $assetsPackPath. Run './pal.ps1 assets pack' (with PAL_RAW_DATA_DIR set) or pass -AssetsPckDir <dir>."
+}
+$audioPackPath = Join-Path $resolvedPackDir 'pal-audio.pck'
+$escapedAssetsPackPath = $assetsPackPath.Replace('\', '/').Replace("'", "\'")
+$escapedAudioPackPath = $audioPackPath.Replace('\', '/').Replace("'", "\'")
 
 $gdLines = [Collections.Generic.List[string]]::new()
 $gdLines.Add('extends SceneTree')
@@ -44,6 +65,12 @@ $gdLines.Add('        else: y += 1')
 $gdLines.Add('    if x < 0 or x >= 64 or y < 0 or y >= 128: return true')
 $gdLines.Add('    return (cells[(y * 64 + x) * 2 + h] & 0x2000) != 0')
 $gdLines.Add('func _init():')
+$gdLines.Add("    if not ProjectSettings.load_resource_pack('$escapedAssetsPackPath', true):")
+$gdLines.Add("        push_error('Failed to mount external asset pack: $escapedAssetsPackPath'); quit(1); return")
+if (Test-Path -LiteralPath $audioPackPath -PathType Leaf) {
+    $gdLines.Add("    if not ProjectSettings.load_resource_pack('$escapedAudioPackPath', true):")
+    $gdLines.Add("        push_error('Failed to mount external audio pack: $escapedAudioPackPath'); quit(1); return")
+}
 
 if ($Scene -gt 0) {
     $gdLines.Add("    var s = ResourceLoader.load('res://Assets/Pal/World/Scenes/Scene-$Scene.res')")

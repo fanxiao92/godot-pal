@@ -610,6 +610,7 @@ public class RealAssetSoakLifecycleTests
 
     private static void RequireRealFullAssetsPrepared()
     {
+        GameProjectMount.EnsureMounted(includeRealAssets: true);
         var defaults = GameSceneConfiguration.Default;
         string dialogueDir = defaults.WorldDialogueDirectory.TrimEnd('/');
         string[] required =

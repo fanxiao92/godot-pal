@@ -48,15 +48,14 @@ public sealed partial class PalShopView : Node2D
     public (int ObjectId, int Bitmap, int Width, int Height)? PresentedItemBitmap =>
         presentedItemBitmap is { } bitmap ? (bitmap.ObjectId, bitmap.Bitmap, bitmap.Frame.Width, bitmap.Frame.Height) : null;
 
-    public PalShopView() : this(null) { }
-
-    public PalShopView(PalUiLutContext? sharedLutContext)
+    public PalShopView(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalShopView";
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        ownsLutContext = false;
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "ShopBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -107,8 +106,6 @@ public sealed partial class PalShopView : Node2D
 
         this.shop = shop;
         this.itemBitmaps = itemBitmaps;
-        if (lutContext.UsesLocalFallbackLut)
-            lutContext.SetFallbackPalette(palette);
         SelectedBlinkSlot = SelectedBlinkClock.ComputeSlot(nowMs);
         lutContext.SetSelectedBlinkSlot(SelectedBlinkSlot);
 
@@ -126,6 +123,8 @@ public sealed partial class PalShopView : Node2D
             CommitLayers(slices);
             return;
         }
+        var sheet = uiSpriteSheet
+            ?? throw new InvalidOperationException("PalShopView requires bound gpSpriteUI (PalUiSpriteSheet) before presenting.");
 
         bool isBuyMode = shop.Mode is ExplorationShopMode.BuyList or ExplorationShopMode.BuyConfirm;
         bool isConfirm = shop.Mode is ExplorationShopMode.BuyConfirm or ExplorationShopMode.SellConfirm;
@@ -222,12 +221,9 @@ public sealed partial class PalShopView : Node2D
         {
             var leftRect = new Rect2I(92, 118, 60, 26);
             var rightRect = new Rect2I(166, 118, 60, 26);
-            if (uiSpriteSheet is not null)
-            {
-                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, leftRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
-                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, rightRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
-                ConfirmBoxCount = 2;
-            }
+            activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, leftRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
+            activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, rightRect.Position, length: 3, PalUiBoxDrawer.DefaultShadowOffset));
+            ConfirmBoxCount = 2;
             textBuffer.DrawText(font, confirmNoText, leftRect.Position.X + 12, leftRect.Position.Y + 4,
                 confirmIndex == 0 ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
             textBuffer.DrawText(font, confirmYesText, rightRect.Position.X + 12, rightRect.Position.Y + 4,
@@ -246,8 +242,8 @@ public sealed partial class PalShopView : Node2D
 
     private void EmitYellowDigits(int value, int maxDigits, int originX, int originY, List<(Texture2D, Vector2)> slices)
     {
-        if (uiSpriteSheet is null)
-            return;
+        var sheet = uiSpriteSheet
+            ?? throw new InvalidOperationException("PalShopView requires bound gpSpriteUI (PalUiSpriteSheet).");
         int clamped = Math.Clamp(value, 0, 99999);
         Span<int> digits = stackalloc int[5];
         int count = 0;
@@ -261,7 +257,7 @@ public sealed partial class PalShopView : Node2D
         for (int i = 0; i < count; i++)
         {
             int d = digits[count - 1 - i];
-            if (uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.YellowDigitsStart + d, out var slice))
+            if (sheet.TryGetSlice(PalUiSpriteSheet.YellowDigitsStart + d, out var slice))
             {
                 slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
                 RenderedNumberDigitCount++;

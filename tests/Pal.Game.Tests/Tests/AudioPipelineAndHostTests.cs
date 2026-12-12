@@ -552,6 +552,7 @@ public class AudioPipelineAndHostTests
             inputDir = Path.Combine(Path.GetTempPath(), "pal-audio-game-test-" + id);
             OutputUri = outputUri ?? ("res://Assets/RuntimeTests/audio-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
+            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "bgm"));
             Directory.CreateDirectory(Path.Combine(inputDir, "sfx"));
@@ -790,6 +791,7 @@ public class AudioPipelineAndHostTests
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)

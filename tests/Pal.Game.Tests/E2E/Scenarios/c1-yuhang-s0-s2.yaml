@@ -3,6 +3,7 @@ version: "1"
 description: "M12-6 (#380) C1 Yuhang Town S0-S2 strict serial relay on real GPU via ScriptedYamlPolicy + GameplayDriver + SegmentCheckpointStore."
 usePolicyDriver: true
 requireGolden: false
+consumedAssetsProfiles: [title, menu]
 timeoutSeconds: 240
 tolerancePercent: 1.0
 phases:
@@ -536,6 +537,7 @@ phases:
       - action: walk_to
         targetX: 1824
         targetY: 944
+        battleGoal: win-or-escape
         condition: "world.sceneId == 18 && world.enteringScene == false && dynamic.triggerActive == false"
         timeoutMs: 135000
       - action: capture

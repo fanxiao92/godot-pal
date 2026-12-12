@@ -1063,7 +1063,7 @@ public class NativeBattleContentTests
         };
         var enemy = initial.Teams[18] with
         {
-            Id = 65535, Level = 65535, Hp = 65535, Attack = -32768, Defense = 32767, Dexterity = -123,
+            Id = 65535, ObjectId = 65535, Level = 65535, Hp = 65535, MaxHealth = 65535, Attack = -32768, Defense = 32767, Dexterity = -123,
             PhysicalResistance = 65535, Statuses = Enumerable.Range(20, 9).ToArray(), Poisons = [9, 10],
             TurnStartScript = 11, ReadyScript = 12, BattleEndScript = 13, MagicId = 14, DualMove = 15,
             AttackEquivItem = 16, AttackEquivItemRate = 17, Experience = 18, Cash = 19

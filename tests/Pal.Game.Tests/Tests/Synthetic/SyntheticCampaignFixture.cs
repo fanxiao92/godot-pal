@@ -78,6 +78,142 @@ public sealed class SyntheticCampaignFixture : IDisposable
     /// minimal copyright-free data across all 11 required formal domains.</summary>
     public static SyntheticCampaignBuilder Create() => new();
 
+    /// <summary>Materializes minimal valid resources for any of the 11 required formal domains that
+    /// are not already present under <paramref name="assetRootUri"/> (for specialized test fixtures
+    /// that author only a subset of domains such as custom World scenes or custom CampaignData).</summary>
+    public static void EnsureMissingDomains(string assetRootUri)
+    {
+        string root = assetRootUri.TrimEnd('/');
+        string diskRoot = ProjectSettings.GlobalizePath(root);
+        Directory.CreateDirectory(diskRoot);
+
+        // 2. Dialogue
+        if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Font.tres"))
+            Save(root, SyntheticFont.Create(["开始新游戏", "读取进度", "存储进度", "系统", "状态", "道具", "法术", "装备", "是", "否"], DefaultSourceIdentity), "Dialogue/Dialogue/Font.tres");
+        foreach (string lang in new[] { "zh-Hans", "en" })
+        {
+            if (!Godot.FileAccess.FileExists($"{root}/Dialogue/Dialogue/Language.{lang}.tres"))
+            {
+                Save(root, new PalDialogueLanguage
+                {
+                    FormatVersion = 1,
+                    Language = lang,
+                    SourceIdentity = DefaultSourceIdentity,
+                }, $"Dialogue/Dialogue/Language.{lang}.tres");
+            }
+        }
+        for (int promptFrame = 0; promptFrame < 3; promptFrame++)
+        {
+            string rel = $"Dialogue/Dialogue/Prompt-{promptFrame:D2}.tres";
+            if (!Godot.FileAccess.FileExists($"{root}/{rel}"))
+                Save(root, SyntheticIndexedFrame.CreateDialogueImage(16, 16, (byte)(10 + promptFrame), DefaultSourceIdentity), rel);
+        }
+
+        // 3. Audio
+        if (!Godot.FileAccess.FileExists($"{root}/Audio/PalAudioManifest.tres"))
+        {
+            string bgmRel = "Audio/Bgm/bgm_0001.res";
+            string bgmUri = $"{root}/{bgmRel}";
+            Save(root, SyntheticAudio.CreateRixTrack(1, SyntheticAudio.DefaultRixSampleRate, DefaultSourceIdentity), bgmRel);
+            var audioManifest = new PalAudioManifest
+            {
+                FormatVersion = 2,
+                BundleSha256 = DefaultSourceIdentity,
+            };
+            audioManifest.BgmTracks.Add(new PalAudioTrackRecord
+            {
+                TrackId = 1,
+                StreamUri = bgmUri,
+                SampleRate = SyntheticAudio.DefaultRixSampleRate,
+                SampleCount = 0,
+                LoopEnabled = true,
+                LoopBeginSample = 0,
+                LoopEndSample = 0,
+                SourceArchive = "mus.mkf",
+                SourceSha256 = DefaultSourceIdentity,
+                WavSha256 = DefaultSourceIdentity,
+                Format = "rix",
+            });
+            audioManifest.BgmStreamUris[1] = bgmUri;
+            Save(root, audioManifest, "Audio/PalAudioManifest.tres");
+        }
+
+        // 4. Cutscenes
+        if (!Godot.FileAccess.FileExists($"{root}/Cutscenes/PalCutsceneManifest.tres"))
+        {
+            var cutsceneManifest = new PalCutsceneManifest
+            {
+                FormatVersion = 1,
+                BundleSha256 = DefaultSourceIdentity,
+            };
+            string fbpRel = "Cutscenes/Fbp/fbp_0000.res";
+            Save(root, new PalFbpImage
+            {
+                FbpId = 0,
+                Width = PalFbpImage.ExpectedWidth,
+                Height = PalFbpImage.ExpectedHeight,
+                Indices = Enumerable.Repeat((byte)1, PalFbpImage.ExpectedByteLength).ToArray(),
+                SourceArchive = "fbp.mkf",
+                SourceSha256 = DefaultSourceIdentity,
+                IndicesSha256 = DefaultSourceIdentity,
+            }, fbpRel);
+            cutsceneManifest.FbpImageUris[0] = $"{root}/{fbpRel}";
+            Save(root, cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+        }
+
+        // 5. CampaignData
+        if (!Godot.FileAccess.FileExists($"{root}/CampaignData/PalCampaignData.tres"))
+        {
+            var defaultSpec = new SyntheticCampaignSpec();
+            var campaign = new PalCampaignData
+            {
+                FormatVersion = 1,
+                Profile = "faithful",
+                ObjectVariant = "win95",
+                SourceSha256 = DefaultSourceIdentity,
+                LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
+                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+            };
+            foreach (PalCampaignRole role in defaultSpec.Roles) campaign.Roles.Add(CloneRole(role));
+            foreach (PalCampaignEnemy enemy in defaultSpec.Enemies) campaign.Enemies.Add(CloneEnemy(enemy));
+            foreach (PalCampaignEnemyTeam team in defaultSpec.EnemyTeams) campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = team.TeamId, Enemies = team.Enemies.ToArray() });
+            foreach (PalCampaignObject obj in defaultSpec.Objects) campaign.Objects.Add(new PalCampaignObject { ObjectId = obj.ObjectId, View = obj.View, RawWords = obj.RawWords.ToArray() });
+            Save(root, campaign, "CampaignData/PalCampaignData.tres");
+        }
+
+        // 6. UiSprite
+        if (!Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.res") && !Godot.FileAccess.FileExists($"{root}/UiSprite/Sprites/9.tres"))
+            Save(root, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
+
+        // 7. EffectSprite
+        if (!Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.res") && !Godot.FileAccess.FileExists($"{root}/EffectSprite/Sprites/10.tres"))
+            Save(root, SyntheticIndexedFrame.CreateSprite(10, frameCount: 4, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
+
+        // 8..11. Sprite/Bitmap directories
+        if (!HasAnySpriteFile(Path.Combine(diskRoot, "FireEffects", "Sprites")))
+            Save(root, SyntheticIndexedFrame.CreateSprite(0, frameCount: 4, width: 24, height: 24, baseColorIndex: 40), "FireEffects/Sprites/0.res");
+        if (!HasAnySpriteFile(Path.Combine(diskRoot, "FighterSprites", "Sprites")))
+        {
+            for (int fid = 0; fid <= 4; fid++)
+                Save(root, SyntheticIndexedFrame.CreateSprite(fid, frameCount: 11, width: 24, height: 32, baseColorIndex: 50), $"FighterSprites/Sprites/{fid}.res");
+        }
+        if (!HasAnySpriteFile(Path.Combine(diskRoot, "EnemySprites", "Sprites")))
+        {
+            for (int eid = 1; eid <= 2; eid++)
+                Save(root, SyntheticIndexedFrame.CreateSprite(eid, frameCount: 4, width: 32, height: 32, baseColorIndex: 60), $"EnemySprites/Sprites/{eid}.res");
+        }
+        if (!HasAnySpriteFile(Path.Combine(diskRoot, "ItemBitmaps", "Sprites")))
+            Save(root, SyntheticIndexedFrame.CreateSprite(1, frameCount: 1, width: 24, height: 24, baseColorIndex: 70), "ItemBitmaps/Sprites/1.res");
+    }
+
+    private static bool HasAnySpriteFile(string diskDir)
+    {
+        if (!Directory.Exists(diskDir)) return false;
+        return Directory.EnumerateFiles(diskDir, "*.res").Any()
+            || Directory.EnumerateFiles(diskDir, "*.tres").Any();
+    }
+
     /// <summary>Builds a <see cref="GameSceneConfiguration"/> pointing at all 11 required formal domains
     /// of this fixture.</summary>
     public GameSceneConfiguration CreateConfiguration(

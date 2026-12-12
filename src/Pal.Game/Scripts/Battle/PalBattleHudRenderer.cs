@@ -56,16 +56,15 @@ public partial class PalBattleHudLayer : Node2D
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
 
-    public PalBattleHudLayer() : this(null) { }
-
-    public PalBattleHudLayer(PalUiLutContext? sharedLutContext)
+    public PalBattleHudLayer(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalBattleHudLayer";
         ZIndex = 10;
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        ownsLutContext = false;
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "BattleHudBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -118,7 +117,7 @@ public partial class PalBattleHudLayer : Node2D
         AddChild(textRect);
     }
 
-    public void BindExternalPalette(PalLutPaletteController? palette)
+    public void BindExternalPalette(PalLutPaletteController palette)
     {
         lutContext.BindExternalPalette(palette);
     }
