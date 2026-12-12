@@ -1076,10 +1076,11 @@ public sealed class NativeCampaignData
         {
             if (Path.GetExtension(file) is not (".res" or ".tres")
                 || !int.TryParse(Path.GetFileNameWithoutExtension(file), out int spriteId)
-                || spriteId is < 0 or > 65535 || sprites.ContainsKey(spriteId)) continue;
+                || spriteId is < 1 or > 65535 || sprites.ContainsKey(spriteId)) continue;
             string uri = ResolveSpriteUri(directory.TrimEnd('/'), spriteId);
             if (uri.Length == 0) continue;
-            var sprite = NativeBattleVisualProfile.LoadSprite(uri);
+            var sprite = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            if (sprite is null) continue;
             if (sprite.SpriteId != spriteId)
                 throw new InvalidDataException($"{uri}: fighter sprite ID {sprite.SpriteId} differs from resource ID {spriteId}.");
             sprites.Add(spriteId, sprite);
