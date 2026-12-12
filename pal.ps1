@@ -94,8 +94,12 @@ Commands:
   solve-battle           Solve one exported setup (or --batch manifest); emit path-free JSON report(s)
                          --input <battle-setup.json> [--data <fixed-data.json>] [--equipment-plan <plan.json>]
                          [--goal win|lose|win-or-escape|continue-game] [--beam-width N]
-                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>]
+                         [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--summary] [--out <report.json>]
                          --batch <manifest.json> --out <fresh-directory>
+
+  inspect                Pure-.NET read-only world/script/map/corpus query (no Godot lock, no disk writes)
+                         [--raw-dir <dir>] [--scene <id>] [--scene-graph <from..to>] [--script <entry> [--count N] [--include-dialog]]
+                         [--walk-check <sceneId> --from x,y --to x,y [--interact]] [--team <id>] [--magic <objId>] [--corpus-audit]
 
 Docs & Skills:
   See docs/README.md for verification matrix, M13 scope, live capability ledger, and e2e-verify / change-verify skills.
@@ -819,6 +823,21 @@ function Invoke-E2ETarget {
             $phaseIndices = @(0..($phaseCount - 1))
         }
 
+        if ($phaseCount -gt 1) {
+            # Remove stale single-phase TRX artifacts from earlier runs in the same --out directory.
+            $staleSingleRaw = Join-Path $ArtifactsDir "raw/e2e-$scenarioName"
+            $staleSingleTrx = Join-Path $ArtifactsDir "trx/e2e-$scenarioName.trx"
+            if (Test-Path -LiteralPath $staleSingleRaw) { Remove-Item -LiteralPath $staleSingleRaw -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $staleSingleTrx) { Remove-Item -LiteralPath $staleSingleTrx -Force -ErrorAction SilentlyContinue }
+        }
+        foreach ($pIdx in $phaseIndices) {
+            $stepTag = if ($phaseCount -gt 1) { "e2e-$scenarioName-phase$pIdx" } else { "e2e-$scenarioName" }
+            $staleRaw = Join-Path $ArtifactsDir "raw/$stepTag"
+            $staleTrx = Join-Path $ArtifactsDir "trx/$stepTag.trx"
+            if (Test-Path -LiteralPath $staleRaw) { Remove-Item -LiteralPath $staleRaw -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path -LiteralPath $staleTrx) { Remove-Item -LiteralPath $staleTrx -Force -ErrorAction SilentlyContinue }
+        }
+
         foreach ($phaseIdx in $phaseIndices) {
             $stepName = if ($phaseCount -gt 1) { "e2e-$scenarioName-phase$phaseIdx" } else { "e2e-$scenarioName" }
             $prevEnv = @{
@@ -1074,18 +1093,26 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
         [void](Write-RunSummaryJson -ArtifactsDir $summaryDirectory -Summary $summary)
         if ($ErrorMsg) { [Console]::Error.WriteLine($ErrorMsg) }
     }
+    $emitSummary = $false
     try {
-        for ($i = 1; $i -lt $CliArgs.Count; $i += 2) {
+        for ($i = 1; $i -lt $CliArgs.Count;) {
             $token = $CliArgs[$i]
             if (-not $token.StartsWith('--')) { throw 'option' }
             $key = $token.Substring(2)
+            if ($key -ceq 'summary') {
+                if ($emitSummary) { throw 'option' }
+                $emitSummary = $true
+                $i += 1
+                continue
+            }
             if ($key -cnotin $allowed -or $i + 1 -ge $CliArgs.Count -or [string]::IsNullOrWhiteSpace($CliArgs[$i + 1]) -or
                 $CliArgs[$i + 1].StartsWith('--') -or -not $options.TryAdd($key, $CliArgs[$i + 1])) { throw 'option' }
             if ($key -eq 'repo-root') { $script:RepoRoot = [IO.Path]::GetFullPath($options[$key]) }
+            $i += 2
         }
         if ($options.ContainsKey('input') -eq $options.ContainsKey('batch')) { throw 'input' }
         if ($options.ContainsKey('batch')) {
-            if (-not $options.ContainsKey('out') -or @($options.Keys | Where-Object { $_ -notin @('batch', 'out', 'repo-root') }).Count -gt 0) { throw 'batch' }
+            if ($emitSummary -or -not $options.ContainsKey('out') -or @($options.Keys | Where-Object { $_ -notin @('batch', 'out', 'repo-root') }).Count -gt 0) { throw 'batch' }
         }
         if ($options.ContainsKey('goal') -and $options['goal'] -cnotin @('win', 'lose', 'win-or-escape', 'continue-game')) { throw 'goal' }
         foreach ($key in @('beam-width', 'node-limit', 'time-limit-ms', 'round-limit', 'candidate-limit')) {
@@ -1107,6 +1134,7 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
             $solverArguments.Add($options[$key])
         }
     }
+    if ($emitSummary) { $solverArguments.Add('--summary') }
     $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
     Write-SolveBattleStage -Phase 'build-enter'
     & dotnet build $project --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
@@ -1126,6 +1154,38 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
     }
     Write-SolveBattleRunSummary -Status 'passed' -NativeExitCode 0
     exit 0
+}
+if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'inspect') {
+    $inspectUsage = 'Use inspect [--raw-dir <dir>] [--scene <id>] [--scene-graph <from..to>] [--script <entry> [--count N] [--include-dialog]] [--walk-check <sceneId> --from x,y --to x,y [--interact]] [--team <id>] [--magic <objId>] [--corpus-audit].'
+    $rawDir = ''
+    $forwarded = [Collections.Generic.List[string]]::new()
+    for ($i = 1; $i -lt $CliArgs.Count; $i++) {
+        $tok = $CliArgs[$i]
+        if ($tok -eq '--raw-dir') {
+            if ($i + 1 -ge $CliArgs.Count -or [string]::IsNullOrWhiteSpace($CliArgs[$i + 1])) {
+                [Console]::Error.WriteLine("inspect: --raw-dir requires a directory path. $inspectUsage")
+                exit 1
+            }
+            $rawDir = $CliArgs[++$i]
+            continue
+        }
+        $forwarded.Add($tok)
+    }
+    if ($forwarded.Contains('--help')) {
+        Write-Output $inspectUsage
+        exit 0
+    }
+    if ([string]::IsNullOrWhiteSpace($rawDir)) { $rawDir = [string]$env:PAL_RAW_DATA_DIR }
+    if ([string]::IsNullOrWhiteSpace($rawDir) -or -not (Test-Path -LiteralPath $rawDir -PathType Container)) {
+        [Console]::Error.WriteLine("inspect: raw MKF directory is required via --raw-dir <dir> or PAL_RAW_DATA_DIR. $inspectUsage")
+        exit 1
+    }
+    $extractProject = Join-Path $script:RepoRoot 'tools/Pal.Extract/Pal.Extract.csproj'
+    & dotnet build $extractProject --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    $extractDll = Join-Path $script:RepoRoot 'tools/Pal.Extract/bin/Debug/net10.0/Pal.Extract.dll'
+    & dotnet $extractDll query-world --input $rawDir @forwarded
+    exit $LASTEXITCODE
 }
 $parsed = $null
 try {
@@ -1632,7 +1692,7 @@ try {
         }
         default {
             $state.Status = 'error'
-            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report, solve-battle."
+            throw "Unknown command '$cmd'. Expected: lint, test, ci, godot, assets, package, report, solve-battle, inspect."
         }
     }
 } catch {
