@@ -10,7 +10,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
   - Input: `key_tap`, `key_hold`, `wait`
   - Dialogue & prompts: `advance_dialogue`, `world_confirm`, `advance_ending`, `skip_cutscene`
   - Movement & commerce: `walk_to`, `shop_interact`
-  - Menus: `menu_save`, `menu_load`, `menu_use_item`, `menu_equip_item`
+  - Menus: `menu_save`, `menu_load`, `menu_use_item`, `menu_equip_item`, `menu_cast_magic`
   - Battles: `battle_attack_rounds`, `world_battle_rounds` (driven via in-process `Pal.BattleSolver` + real menu input)
   - Verification & capture: `checkpoint`, `probe_dump`, `assert`, `capture`
   - There are no synthetic "auto-level" or "auto-party" primitives; scenario changes must compose real world interactions.
@@ -34,10 +34,13 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 2. **Separate functional failure from liveness/timeout**:
    - Observed the expected `UpdateCompleted` boundary but landed in the wrong state/position/flag -> **functional/script defect** (fix the scenario navigation or production bug).
    - Never observed the required production boundary before a wait/run timeout -> **liveness/timeout anomaly**; preserve the exact wait identity, input/update counts, and raw logs, and stop rather than extending waits or retrying blindly.
-3. **Avoid brittle timing**:
+3. **Preflight coordinates & static guards before GPU runs**:
+   - Use pure-.NET `./pal.ps1 inspect` (no Godot lock, no disk writes) to query `--scene-graph <from..to>`, verify walkability + `FindSearchTarget` 13-sample rays via `--walk-check <sceneId> --from x,y --to x,y --interact`, and scan retail script/magic anomalies via `--corpus-audit` before spending GPU time.
+   - Never reference `worldBattle.active` or `battle.active` inside a `walk_to` `condition` when `autoBattleOnEncounter: true` (this skips `RunSolvedBattlesAsync` and is rejected statically by `YamlScenarioSchema` and `check-arch`).
+4. **Avoid brittle timing**:
    - Anchor steps on observable game state (`assert`, `advance_dialogue`, `walk_to`, `checkpoint`) instead of fixed frame delays.
    - For time-advancing animations (red fade, RNG cutscenes, screen wave, palette/interlaced fades), `wait` for an observable converged or visible state probe (e.g. `storyRedFadeStep >= 32`, `cutscene.rngFramesPresented >= 16`) before `capture` instead of relying on `settleFrames`.
    - Remember that `PAL_WaitForKey` accepts direction keys to advance `WaitingForAdvance` dialogues once the 100ms window elapses; do not send stray directional taps during active dialogues unless intentionally advancing.
-4. **Verify after minimal edits**:
+5. **Verify after minimal edits**:
    - Record what changed (e.g., corrected target tile, added `world_confirm`, fixed shop buy sequence) before re-running into a fresh `--out` directory.
    - Respect the 3-attempt cap per stable problem ID and stop immediately on crashes, aborts, or timeouts.

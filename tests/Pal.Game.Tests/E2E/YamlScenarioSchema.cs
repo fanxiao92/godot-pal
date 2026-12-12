@@ -76,6 +76,10 @@ public sealed class YamlScenarioDocument
         @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    private static readonly Regex WalkToBattleActiveRegex = new(
+        @"\b(?:worldBattle|battle)\.active\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     private static void ValidateStepContracts(YamlScenarioDocument doc)
     {
         IEnumerable<YamlScenarioStep> AllSteps()
@@ -115,6 +119,17 @@ public sealed class YamlScenarioDocument
                 throw new InvalidDataException(
                     $"Scenario '{doc.Name}' step #{index} ('walk_to') enables 'autoBattleOnEncounter: true' " +
                     "without an explicit 'battleGoal'. Set 'battleGoal: win-or-escape' (or 'win') explicitly.");
+            }
+
+            if (string.Equals(action, "walk_to", StringComparison.OrdinalIgnoreCase)
+                && step.AutoBattleOnEncounter
+                && !string.IsNullOrWhiteSpace(step.Condition)
+                && WalkToBattleActiveRegex.IsMatch(step.Condition))
+            {
+                throw new InvalidDataException(
+                    $"Scenario '{doc.Name}' step #{index} ('walk_to') enables 'autoBattleOnEncounter: true' " +
+                    "while referencing 'worldBattle.active' or 'battle.active' in condition, which skips auto-battle " +
+                    "solving and deadlocks. Remove the battle.active token from walk_to.condition or disable autoBattleOnEncounter.");
             }
         }
     }

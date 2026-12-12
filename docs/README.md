@@ -15,6 +15,7 @@
 | **T1 / T2 `game`** | `./pal.ps1 ci game` | 固定版 Godot headless + GdUnit4 | 4 个互斥串行分区（`ProfilesPrepare`、`WorldAndCutscene` 含 `Dialogue`、`Process`、`Runtime`），覆盖全量 `Pal.Game.Tests` 且每宿主保持 `600s` / `blame-hang 2m` 上限 |
 | **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 外部只读 `.pck`（`--assets-pck-dir` / `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs`，**无需 `PAL_RAW_DATA_DIR`**）或共享散文件缓存 | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 9 场景，以 `pal.ps1` 为准）、层 C 运行时消费门禁（`consumed-assets.json`）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
 | **层 A 实料审计** | `./pal.ps1 assets audit [--scope full\|default]` | 本地原始 MKF（`PAL_RAW_DATA_DIR`）+ 已准备产物 | 核对 98 柔情版 15 个 MKF 归档注册、固定归档逐块 `Audited`/`Exempt` 与索引池 100% 准备闭环（仅 `assets prepare` 与 `assets audit` 需要 `PAL_RAW_DATA_DIR`） |
+| **纯 .NET 静态查询** | `./pal.ps1 inspect`（`--scene-graph` / `--walk-check --interact` / `--corpus-audit`） | 本地原始 MKF（`--raw-dir` 或 `PAL_RAW_DATA_DIR`） | 零 Godot 锁、零落盘只读查询场景转移图、复用 `Pal.Core` `StaticSceneRules` 预检寻路与 `FindSearchTarget` 13 点射线、扫描全剧本 `setParty`/`setStateRange`/法术绑定语料 |
 
 **改动 → 必跑层速查**：
 - 纯文档 / Skill：`./pal.ps1 test check-arch`（若改动前门/导出器，补跑 `./pal.ps1 ci dotnet`）。
@@ -37,6 +38,7 @@
 ## 3. 活跃文档、Skill 与代码真源导航
 
 - [AGENTS.md](../AGENTS.md) — 仓库核心工程硬约束。
+- [CODING_STANDARDS.md](../CODING_STANDARDS.md) — `/code-review` Standards 轴的判断性审查规则（确定性规则见 `Pal.Analyzers` 与 `Test-RepoHygiene.ps1`）。
 - [`.agents/skills/e2e-verify/SKILL.md`](../.agents/skills/e2e-verify/SKILL.md) — T3 GPU E2E 收敛循环与战斗表现模式入口：
   - [战斗与表现参考](../.agents/skills/e2e-verify/references/battle.md)
   - [场景探索参考](../.agents/skills/e2e-verify/references/exploration.md)

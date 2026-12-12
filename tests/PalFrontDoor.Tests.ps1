@@ -2197,6 +2197,44 @@ PrepareSignature = "$Signature"
     Assert-True (($badGateOut -join "`n") -match 'uiSlice#18') 'Layer C gate failure must name missing asset uiSlice#18'
     Pass 'M14-10 Layer C consumed-assets gate positive pass, gpSpriteUI coverage summary, and 0-hit red-light fail-closed'
 
+    # Case 47: M13-2 retro guardrails (walk_to battle.active deadlock hygiene, pal.ps1 inspect CLI, solve-battle --summary/--batch guard)
+    $retroDir = Join-Path $workDir 'retro-47'
+    $retroScenarios = Join-Path $retroDir 'tests/Pal.Game.Tests/E2E/Scenarios'
+    [void][IO.Directory]::CreateDirectory($retroScenarios)
+    $deadlockYaml = Join-Path $retroScenarios 'deadlock-walk.yaml'
+    [IO.File]::WriteAllText($deadlockYaml, @"
+name: deadlock-walk
+version: "1"
+steps:
+  - action: walk_to
+    targetX: 160
+    targetY: 112
+    autoBattleOnEncounter: true
+    battleGoal: win-or-escape
+    condition: "worldBattle.active == false"
+"@, $utf8)
+    $hygieneScript = Join-Path $repoRoot 'scripts/Test-RepoHygiene.ps1'
+    $deadlockRes = Invoke-PowerShellScript -ScriptPath $hygieneScript -Arguments @('-RepositoryRoot', $retroDir)
+    Assert-True ($deadlockRes.ExitCode -ne 0) 'Test-RepoHygiene must reject walk_to autoBattleOnEncounter with worldBattle.active in condition'
+    Assert-True ($deadlockRes.StdErr -match '\[hygiene:e2e-walk-battle-deadlock\]') "Expected deadlock diagnostic; got: $($deadlockRes.StdErr)"
+
+    $inspHelp = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'pal.ps1') -Arguments @('inspect', '--help')
+    Assert-Equal 0 $inspHelp.ExitCode "pal.ps1 inspect --help must exit 0; stderr=$($inspHelp.StdErr)"
+    Assert-True ($inspHelp.StdOut -match '--corpus-audit') 'pal.ps1 inspect --help must list --corpus-audit'
+
+    $prevRaw47 = $env:PAL_RAW_DATA_DIR
+    try {
+        Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        $inspMissing = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'pal.ps1') -Arguments @('inspect', '--scene', '1')
+        Assert-Equal 1 $inspMissing.ExitCode 'pal.ps1 inspect without raw MKF dir must fail closed (exit 1)'
+    } finally {
+        if ($null -eq $prevRaw47) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue } else { $env:PAL_RAW_DATA_DIR = $prevRaw47 }
+    }
+
+    $sbSummaryBatch = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'pal.ps1') -Arguments @('solve-battle', '--summary', '--batch', (Join-Path $retroDir 'b.json'), '--out', (Join-Path $retroDir 'out'))
+    Assert-Equal 1 $sbSummaryBatch.ExitCode 'pal.ps1 solve-battle --summary --batch must fail closed (exit 1)'
+    Pass 'M13-2 retro guardrails: walk_to battle.active deadlock check, pal.ps1 inspect CLI, and solve-battle --summary guard'
+
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."
 } finally {

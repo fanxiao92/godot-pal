@@ -36,7 +36,8 @@ Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Pre
    - **Engine error** (`engine`): `L1` anomaly, runtime exception, shader/resource error, or native failure.
    - **Visual** (`visual`): `L2` visibility/compositor failure or `L3`/golden pixel diff above tolerance.
 3. **Record and fix**: write down the concrete root cause, evidence artifact path, stable problem ID, and the exact change before re-running. **Never re-run without a concrete change.**
-4. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and `L1–L3` results together.
+4. **Review before full relay**: when convergence modified production or driver C# code, run `/code-review` after per-phase passes and resolve findings before launching the final multi-phase `--scope full` relay.
+5. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and `L1–L3` results together.
 
 ## Bounded Retry & Hard Stops
 
