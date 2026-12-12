@@ -294,7 +294,7 @@ public sealed class NativeWorldManifest
         return copy;
     }
 
-    public PlayerSaveRestoreContent BuildSaveRestoreContent()
+    public PlayerSaveRestoreContent BuildSaveRestoreContent(TriggerBattleContent? battleContent = null)
     {
         var equipmentObjects = new Dictionary<int, BattleEquipmentObject>();
         var magicObjects = new HashSet<int>();
@@ -327,11 +327,35 @@ public sealed class NativeWorldManifest
         {
             foreach (int m in role.Magics)
                 if (m != 0) magicObjects.Add(m);
+            if (role.CooperativeMagic > 0)
+                magicObjects.Add(role.CooperativeMagic);
             foreach (int eq in role.Equipment)
                 if (eq != 0 && !equipmentObjects.ContainsKey(eq))
                     equipmentObjects[eq] = new BattleEquipmentObject(eq, zeroEffects);
         }
-        return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels);
+        if (battleContent is not null)
+        {
+            foreach (var role in battleContent.InitialRoles.Values)
+            {
+                foreach (int m in role.Magics)
+                    if (m != 0) magicObjects.Add(m);
+                if (role.CooperativeMagic > 0)
+                    magicObjects.Add(role.CooperativeMagic);
+            }
+            foreach (var growth in battleContent.GrowthByRole.Values)
+                foreach (var lum in growth.LevelUpMagics)
+                    if (lum.MagicId != 0) magicObjects.Add(lum.MagicId);
+            foreach (var binding in battleContent.MagicMenu)
+                if (binding.ObjectId != 0) magicObjects.Add(binding.ObjectId);
+            foreach (var binding in battleContent.UseMenu)
+                if (binding.ObjectId != 0) itemObjects.Add(binding.ObjectId);
+            foreach (int objectId in battleContent.ShopObjects.Keys)
+                if (objectId != 0) itemObjects.Add(objectId);
+            foreach (var row in battleContent.InitialInventory)
+                if (row.ItemId != 0) itemObjects.Add(row.ItemId);
+        }
+        var baselineRoles = Campaign.InitialRoles.ToDictionary(role => role.RoleId);
+        return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels, baselineRoles);
     }
 
     /// <summary>Promotes Undetermined records in <see cref="ObjectTable"/> using non-conflicting

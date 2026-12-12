@@ -338,6 +338,36 @@ public sealed class BattleSetupEntryTests
     }
 
     [Fact]
+    public void Script_setParty_deduplicates_repeated_role_slots_preserving_order()
+    {
+        var scripts = Scripts(
+            Command(1, 0x75, "setParty", new() { ["roleId0"] = 1, ["roleId1"] = 6, ["roleId2"] = 1 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var mapCells = new uint[16384];
+        var world = DynamicEventWorld.ForHost(new StaticSceneRules(new SceneMap(2, mapCells), []),
+            new StaticLeader(160, 112, 0, 0, 0, 3, new SceneSprite(17, [new SceneFrame(0, 20, 30)])),
+            2, 0, 0, new RoleLiveState(setup.State.Roles), [0]);
+        var state = setup.State with
+        {
+            Script = setup.State.Script with
+            {
+                LeaderX = 160,
+                LeaderY = 112,
+                PartyTrail = world.PartyTrail.ToArray(),
+                PartyMemberPoses = world.PartyMemberPoses.ToArray()
+            }
+        };
+        var battle = BattleSession.Start(setup with { State = state }, data);
+        battle.SelectMagic(0, 40, 0);
+        Exception? rejected = Record.Exception(() => battle.Advance());
+        Assert.Null(rejected);
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.Equal(new[] { 0, 5 }, result.State.PartyRoleIds);
+        Assert.Equal(new[] { 0, 5 }, result.State.Poisons.Select(p => p.RoleId));
+    }
+
+    [Fact]
     public void Battle_dialogue_waits_for_receipt_and_keeps_clear_parts_and_delayed_replay_deterministic()
     {
         var scripts = Scripts(

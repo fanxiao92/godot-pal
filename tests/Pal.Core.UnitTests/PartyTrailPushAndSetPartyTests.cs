@@ -319,6 +319,27 @@ public class PartyTrailPushAndSetPartyTests
         Assert.Empty(session.World.PartyMemberPoses);
     }
 
+    [Fact]
+    public void SetParty_0x0075_deduplicates_repeated_role_slots_while_preserving_order()
+    {
+        var (session, poisons) = CreateSession(
+            commands:
+            [
+                EndKeep(0),
+                SetPartyCmd(1, 5, 6, 5), // retail L4125 pattern -> roles [4, 5] without throwing on poisons
+                EndKeep(2)
+            ],
+            onEnter: 1);
+
+        session.World.EnteringScene = true;
+        Assert.True(session.Update(100));
+
+        Assert.Equal([4, 5], session.World.PartyRoles);
+        Assert.Equal([4, 5], poisons.PartyRoleIds);
+        Assert.Single(session.World.PartyMemberPoses);
+        Assert.Equal(5, session.World.PartyMemberPoses[0].RoleOrSpriteId);
+    }
+
     private static (DynamicEventSession Session, PartyPoisonState Poisons) CreateSession(
         JsonObject[] commands,
         int onEnter,

@@ -733,6 +733,27 @@ public sealed class RetailVerbsTests
     }
 
     [Fact]
+    public void SetStateRange_empty_range_is_noop_and_preserves_objects()
+    {
+        var fixture = Fixture(revive: false);
+        var commands = fixture.EventFile["commands"]!.AsArray();
+        var rangeCmd = (JsonObject)commands[5]!;
+        rangeCmd["fromEventObjectId"] = 1051;
+        rangeCmd["toEventObjectId"] = 0;
+        rangeCmd["state"] = 0;
+        var src = (JsonObject)rangeCmd["source"]!;
+        src["operands"] = new JsonArray(1051, 0, 0);
+
+        var events = fixture.Load();
+        var session = new DynamicEventSession(Rules(), Leader(), events, Language(), Entry(events), 2, 0, 0);
+        session.InitializePartyVitals(0, 1, 150, 100, 100);
+        session.InitializePartyVitals(1, 28, 240, 10, 240);
+        RunTrigger(session);
+        Assert.Equal(1, Assert.Single(session.World.Objects, o => o.Id == 29).State);
+        Assert.Equal(1, Assert.Single(session.World.Objects, o => o.Id == 30).State);
+    }
+
+    [Fact]
     public void Party_vital_verbs_reject_when_the_host_did_not_supply_the_profile()
     {
         var events = Fixture(revive: false).Load();

@@ -714,6 +714,53 @@ public sealed class NativeCampaignData
         return (equipMenu, equipObjects);
     }
 
+    /// <summary>Builds exploration magic-menu bindings from <see cref="BattleContent"/> plus any
+    /// runtime-promoted or role/growth-learned magic objects (e.g. level-up spells like 344 whose
+    /// retail record view stayed undetermined due to unrelated script hints).</summary>
+    public IReadOnlyList<BattleMagicMenuBinding> BuildMagicMenuContext(RoleLiveState? liveRoles = null)
+    {
+        var bindings = BattleContent.MagicMenu.ToDictionary(b => b.ObjectId);
+        var costByMagicNum = new Dictionary<int, int>();
+        foreach (var magic in BattleContent.Magics)
+            costByMagicNum[magic.MagicNumber] = magic.CostMp;
+
+        var candidates = new HashSet<int>();
+        foreach (var obj in objectsById.Values)
+        {
+            if (obj.ObjectId is < 1 or > 65535) continue;
+            bool isMagic = (ObjectTable is not null && ObjectTable.TryGet(obj.ObjectId, out var objRec) && objRec!.Kind == ObjectUnionKind.Magic)
+                || string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase);
+            if (isMagic) candidates.Add(obj.ObjectId);
+        }
+        foreach (var role in BattleContent.InitialRoles.Values)
+        {
+            foreach (int magicId in role.Magics)
+                if (magicId is >= 1 and <= 65535) candidates.Add(magicId);
+            if (role.CooperativeMagic is >= 1 and <= 65535)
+                candidates.Add(role.CooperativeMagic);
+        }
+        foreach (var growth in BattleContent.GrowthByRole.Values)
+            foreach (var lum in growth.LevelUpMagics)
+                if (lum.MagicId is >= 1 and <= 65535) candidates.Add(lum.MagicId);
+        if (liveRoles is not null)
+        {
+            for (int roleId = 0; roleId < liveRoles.Roles.Count; roleId++)
+                foreach (int magicId in liveRoles.Roles[roleId].Magics)
+                    if (magicId is >= 1 and <= 65535) candidates.Add(magicId);
+        }
+
+        foreach (int id in candidates)
+        {
+            if (bindings.ContainsKey(id) || !objectsById.TryGetValue(id, out var obj)) continue;
+            int costMp = costByMagicNum.TryGetValue(obj.MagicNumber, out int c) ? c : 0;
+            bool usableOutsideBattle = (obj.MagicFlags & (1 << 0)) != 0;
+            bool applyToAll = (obj.MagicFlags & (1 << 4)) != 0;
+            bindings[id] = new BattleMagicMenuBinding(id, costMp, applyToAll, usableOutsideBattle);
+        }
+
+        return bindings.Values.OrderBy(b => b.ObjectId).ToArray();
+    }
+
     /// <summary>Returns prepared BALL item bitmaps keyed by ObjectId when --item-bitmaps is configured,
     /// or null when no item-bitmaps directory was supplied.</summary>
     public IReadOnlyDictionary<int, PalSprite>? LoadItemBitmapsForObjects(IEnumerable<int> objectIds)

@@ -103,7 +103,7 @@ public sealed partial class GameplayDriver
             BattleGoal? goal = ParseBattleGoal(action.BattleGoal);
             ulong solveStartedAt = Time.GetTicksMsec();
             if (solveStartedAt >= deadline) throw new TimeoutException("The accepted battle has no wallclock remaining for solving.");
-            searchBudget = new SearchBudget(BeamWidth: 16, NodeLimit: 1000,
+            searchBudget = new SearchBudget(BeamWidth: 16, NodeLimit: 4000,
                 TimeLimitMilliseconds: Math.Min(5000L, checked((long)(deadline - solveStartedAt))), RoundLimit: allowance.RoundLimit);
             report = new Pal.BattleSolver.BattleSolver().Solve(new(request.Setup, request.Data, goal, searchBudget), new BattleSolverClock());
         }
