@@ -29,7 +29,7 @@ public static class PlayerSaveJson
         "roleId", "level", "hp", "maxHp", "mp", "maxMp", "primaryExperience", "hiddenExperience",
         "equipment", "magics", "coveredByRoleId", "attack", "magicPower", "defense", "dexterity", "fleeRate",
     };
-    private static readonly string[] RoleOptionalFields = { "spriteNum" };
+    private static readonly string[] RoleOptionalFields = { "spriteNum", "battleSprite" };
     private static readonly string[] ExperienceFields = { "value", "level", "count" };
     private static readonly string[] InventorySlotFields = { "itemId", "amount", "amountInUse" };
     private static readonly string[] LeaderFields = { "x", "y", "direction", "layer", "stepPhase" };
@@ -94,6 +94,8 @@ public static class PlayerSaveJson
                 writer.WriteNumber("fleeRate", role.FleeRate);
                 if (role.SpriteNum is { } spriteNum)
                     writer.WriteNumber("spriteNum", spriteNum);
+                if (role.BattleSprite is { } battleSprite)
+                    writer.WriteNumber("battleSprite", battleSprite);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -409,6 +411,9 @@ public static class PlayerSaveJson
         int? spriteNum = element.TryGetProperty("spriteNum", out JsonElement spriteNumElement)
             ? Integer(spriteNumElement, path + ".spriteNum")
             : null;
+        int? battleSprite = element.TryGetProperty("battleSprite", out JsonElement battleSpriteElement)
+            ? Integer(battleSpriteElement, path + ".battleSprite")
+            : null;
         return new PlayerSaveRole(
             Integer(element.GetProperty("roleId"), path + ".roleId"),
             Integer(element.GetProperty("level"), path + ".level"),
@@ -426,7 +431,8 @@ public static class PlayerSaveJson
             Integer(element.GetProperty("defense"), path + ".defense"),
             Integer(element.GetProperty("dexterity"), path + ".dexterity"),
             Integer(element.GetProperty("fleeRate"), path + ".fleeRate"),
-            spriteNum);
+            spriteNum,
+            battleSprite);
     }
 
     private static PlayerSaveWorld World(JsonElement element)
