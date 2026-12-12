@@ -1150,8 +1150,19 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
         }
     }
     $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
+    $projectAssets = Join-Path (Split-Path $project -Parent) 'obj/project.assets.json'
+    $buildArgs = [Collections.Generic.List[string]]::new()
+    $buildArgs.Add('build')
+    $buildArgs.Add($project)
+    $buildArgs.Add('--configuration')
+    $buildArgs.Add('Debug')
+    $buildArgs.Add('--nologo')
+    $buildArgs.Add('--verbosity')
+    $buildArgs.Add('quiet')
+    $buildArgs.Add('--disable-build-servers')
+    if ([IO.File]::Exists($projectAssets)) { $buildArgs.Add('--no-restore') }
     Write-SolveBattleStage -Phase 'build-enter'
-    & dotnet build $project --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    & dotnet @buildArgs | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
     $buildExit = $LASTEXITCODE
     Write-SolveBattleStage -Phase 'build-returned' -NativeExitCode $buildExit
     if ($buildExit -ne 0) {
