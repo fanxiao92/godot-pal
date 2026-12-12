@@ -609,17 +609,18 @@ try {
         $defaultPackSummary = Join-Path $packDefaultRepo '.artifacts/asset-packs/run-summary.json'
         Assert-True (Test-Path -LiteralPath $defaultPackSummary -PathType Leaf) 'assets pack default --out must resolve to .artifacts/asset-packs/'
 
-        # Anti-regression: canonical E2E YAML scenarios must exist (5 files) and never reference retired res://Assets/T3Real/
+        # Anti-regression: canonical E2E YAML scenarios must exist (5 files) and never reference retired virtual root
         $canonicalMatch = [regex]::Match($palText, '\$canonical\s*=\s*@\((?<body>[^)]*)\)')
         Assert-True $canonicalMatch.Success 'pal.ps1 must define the canonical E2E scenario list'
         $canonicalNames = @([regex]::Matches($canonicalMatch.Groups['body'].Value, '''([^'']+)''') | ForEach-Object { $_.Groups[1].Value })
         Assert-Equal 5 $canonicalNames.Count "Expected 5 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
+        $retiredVirtualRoot = 'res://Assets/' + 'T3Real/'
         $scenariosRoot = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
         foreach ($canonName in $canonicalNames) {
             $yamlFile = Join-Path $scenariosRoot "$canonName.yaml"
             Assert-True (Test-Path -LiteralPath $yamlFile -PathType Leaf) "Canonical E2E scenario file not found: $yamlFile"
             $yamlText = [IO.File]::ReadAllText($yamlFile, $utf8)
-            Assert-True ($yamlText -notmatch 'res://Assets/T3Real/') "Canonical E2E scenario $canonName.yaml must not reference retired res://Assets/T3Real/"
+            Assert-True ($yamlText -notmatch [regex]::Escape($retiredVirtualRoot)) "Canonical E2E scenario $canonName.yaml must not reference retired $retiredVirtualRoot"
         }
     } finally {
         if ($null -eq $prevRawPack) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
@@ -870,8 +871,12 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
     $oracleScript = Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'
     $prevOracleDir = $env:PAL_REFERENCE_RUNNER_DIR
     $prevLockEnv33 = $env:PAL_ENGINE_LOCK_PATH
+    $prevGpuSlotDir33 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevOracleLock33 = $env:PAL_ORACLE_LOCK_PATH
     try {
         $env:PAL_ENGINE_LOCK_PATH = Join-Path $workDir 'm12-oracle-test.lock'
+        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $workDir 'm12-oracle-gpu-slots'
+        $env:PAL_ORACLE_LOCK_PATH = Join-Path $workDir 'm12-oracle-mutex.lock'
         # Unset PAL_REFERENCE_RUNNER_DIR -> fail-closed
         Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue
         $unsetOracleRes = Invoke-PowerShellScript -ScriptPath $oracleScript -Arguments @('-Action', 'status', '-RepositoryRoot', $repoRoot)
@@ -927,6 +932,10 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir }
         if ($null -eq $prevLockEnv33) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
         else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv33 }
+        if ($null -eq $prevGpuSlotDir33) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuSlotDir33 }
+        if ($null -eq $prevOracleLock33) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock33 }
     }
     Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 

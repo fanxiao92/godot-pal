@@ -17,8 +17,9 @@ namespace Pal.Analyzers;
 /// PAL0007 (require CacheMode.IgnoreDeep and forbid manual ResourceCache registration in Pal.Game, Editor and Game.Tests),
 /// PAL0008 (no new System.Text.Json offline parsing in Pal.Game runtime),
 /// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
-/// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly), and
-/// PAL0011 (PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging).</summary>
+/// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly),
+/// PAL0012 (no Dispose() inside Godot Node._ExitTree()), and
+/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -33,6 +34,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string PresentationRandomAndQuitId = "PAL0009";
     public const string SilentCatchAndPlatformAttrId = "PAL0010";
     public const string ExitTreeDisposeForbiddenId = "PAL0012";
+    public const string RuntimeCmdlineArgsForbiddenId = "PAL0013";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
@@ -146,6 +148,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor RuntimeCmdlineArgsForbiddenRule = new(
+        id: RuntimeCmdlineArgsForbiddenId,
+        title: "Command-line argument reading is forbidden in Pal.Game runtime outside GameStartup and Editor",
+        messageFormat: "违规事实：运行时代码 {0} 调用了命令行读取 API '{1}'。架构理由：生产客户端单一入口仅允许 GameStartup 解析唯一 --assets-pck-dir 参数，禁止在业务运行时私自读取命令行参数防调试开关回流。自修复指引：请通过 GameSceneConfiguration 显式结构化配置传入参数，勿在运行时直接读取命令行。",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -158,7 +168,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             RuntimeOfflineJsonForbiddenRule,
             PresentationRandomAndQuitRule,
             SilentCatchAndPlatformAttrRule,
-            ExitTreeDisposeForbiddenRule);
+            ExitTreeDisposeForbiddenRule,
+            RuntimeCmdlineArgsForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -808,6 +819,23 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                         "SceneTree.Quit",
                         "业务与过场/结局脚本不得直接调用 GetTree().Quit()，否则会强杀同进程自动化测试宿主。",
                         "请发出完成/退出信号交由顶层宿主或 GameStartup 决定是否退出进程。"));
+                }
+            }
+
+            // 3. PAL0013: Forbid OS.GetCmdlineArgs / OS.GetCmdlineUserArgs / Environment.GetCommandLineArgs
+            // in Pal.Game runtime outside GameStartup and Editor.
+            if (!IsInNamespace(callerNs, "Pal.Game.Editor")
+                && ((owner == "Godot.OS" && method.Name is "GetCmdlineArgs" or "GetCmdlineUserArgs")
+                    || (owner == "System.Environment" && method.Name == "GetCommandLineArgs")))
+            {
+                var enclosingClass = invocation.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+                if (enclosingClass?.Identifier.ValueText != "GameStartup")
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        RuntimeCmdlineArgsForbiddenRule,
+                        invocation.GetLocation(),
+                        callerNs,
+                        $"{owner}.{method.Name}"));
                 }
             }
         }

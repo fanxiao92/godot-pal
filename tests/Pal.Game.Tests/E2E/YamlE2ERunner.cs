@@ -541,14 +541,14 @@ public static class YamlE2ERunner
                     }
                     case "set_wave":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_wave requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_wave requires world mode.");
                         world.SetScreenWave(step.Level, step.Progression);
                         await AwaitFrame();
                         break;
                     }
                     case "set_shake":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_shake requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_shake requires world mode.");
                         int times = step.Level > 0 ? Math.Max(1, step.Repeat) : 0;
                         world.SetScreenShake(times, step.Level);
                         await AwaitFrame();
@@ -556,14 +556,14 @@ public static class YamlE2ERunner
                     }
                     case "set_night_palette":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires world mode.");
                         world.SetNightPalette(step.Night);
                         await AwaitFrame();
                         break;
                     }
                     case "apply_color_fade":
                     {
-                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("apply_color_fade requires --world-manifest Route C compositor.");
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("apply_color_fade requires world Route C compositor.");
                         var currentRgb = comp.Palette.CopyActivePalette();
                         var spec = ScreenTransitionSpec.ColorFade(
                             (byte)Math.Clamp(step.ColorIndex, 0, 255),
@@ -580,7 +580,7 @@ public static class YamlE2ERunner
                     }
                     case "backup_screen":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("backup_screen requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("backup_screen requires world mode.");
                         world.RequestScreenBackup();
                         await AwaitFrame();
                         // Ensure UpdateMode.Once GPU copy has rendered before subsequent steps mutate the scene.
@@ -589,42 +589,42 @@ public static class YamlE2ERunner
                     }
                     case "restore_screen":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("restore_screen requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("restore_screen requires world mode.");
                         world.RequestScreenRestore();
                         await AwaitFrame();
                         break;
                     }
                     case "set_fade_step":
                     {
-                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("set_fade_step requires --world-manifest Route C compositor.");
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("set_fade_step requires world Route C compositor.");
                         comp.SetFadeStep(step.Step);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_play_bgm":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_bgm requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_bgm requires world mode.");
                         world.Audio.PlayMusic(step.BgmId, step.Loop, step.FadeSeconds);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_play_sfx":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_sfx requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_sfx requires world mode.");
                         world.Audio.PlaySound(step.SfxId);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_stop_bgm":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_stop_bgm requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_stop_bgm requires world mode.");
                         world.Audio.PlayMusic(0, false, 0.0);
                         await AwaitFrame();
                         break;
                     }
                     case "play_rng":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("play_rng requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("play_rng requires world mode.");
                         var player = main.WorldCutscenePlayer ?? throw new InvalidOperationException("play_rng requires PalCutscenePlayer.");
                         var spec = new RngPlaybackSpec(step.RngId, step.StartFrame, step.EndFrame, Math.Max(1, step.SpeedFps), IsSkippable: true);
                         bool started = player.StartRngPlayback(spec, world.CutsceneCanvas, needToFadeIn: false);
@@ -641,7 +641,7 @@ public static class YamlE2ERunner
                     }
                     case "rng_dialog_backup":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_dialog_backup requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_dialog_backup requires world mode.");
                         world.CutsceneCanvas.Backup();
                         world.RequestScreenBackup();
                         await AwaitFrame();
@@ -649,7 +649,7 @@ public static class YamlE2ERunner
                     }
                     case "rng_restore_and_clear":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_restore_and_clear requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_restore_and_clear requires world mode.");
                         var player = main.WorldCutscenePlayer ?? throw new InvalidOperationException("rng_restore_and_clear requires PalCutscenePlayer.");
                         world.CutsceneCanvas.Restore();
                         world.RequestScreenRestore();
@@ -661,7 +661,7 @@ public static class YamlE2ERunner
                     case "trigger_ending":
                     {
                         if (!main.StartWorldEndingForHost(step.RngId))
-                            throw new InvalidOperationException("trigger_ending failed to start 0x00A0 ending on --world-manifest host.");
+                            throw new InvalidOperationException("trigger_ending failed to start 0x00A0 ending on world host.");
                         await AwaitFrame();
                         break;
                     }

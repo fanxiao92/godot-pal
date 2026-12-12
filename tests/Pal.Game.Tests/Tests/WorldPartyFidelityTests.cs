@@ -9,7 +9,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A6 (#334) Game integration tests on --world-manifest verifying:
+/// <summary>M10-A6 (#334) Game integration tests on formal world mode verifying:
 /// - 0x0075 setParty alone (without 0x0098) triggers resident sprite loading and refreshes exploration menu members.
 /// - Manual multi-member walking updates PartyTrail and renders the trailing party member following around turns.</summary>
 [TestSuite, RequireGodotRuntime]

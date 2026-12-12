@@ -164,7 +164,7 @@ phases:
       - action: wait
         condition: "updates >= 1 && world.sceneId == 1"
         timeoutMs: 20000
-      # Direct --world-manifest automation mode: trigger 0x00A0 WIN95 ending sequence on real CutsceneManifest
+      # Direct world automation mode: trigger 0x00A0 WIN95 ending sequence on real CutsceneManifest
       - action: trigger_ending
         rngId: 0
       - action: assert

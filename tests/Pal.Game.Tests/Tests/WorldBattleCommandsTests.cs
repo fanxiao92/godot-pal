@@ -16,7 +16,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A8 (#336) formal --world-manifest + --campaign-data Game integration tests verifying
+/// <summary>M10-A8 (#336) formal world + campaign-data Game integration tests verifying
 /// first-class player Magic, Item, and Auto-Battle commands, target selection, resource consumption,
 /// effect execution, and battle settlement return.</summary>
 [TestSuite, RequireGodotRuntime]

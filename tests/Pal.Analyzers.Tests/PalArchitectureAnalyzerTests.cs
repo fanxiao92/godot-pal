@@ -630,4 +630,94 @@ public sealed class PalArchitectureAnalyzerTests
         var goodDiags = await AnalyzeAsync("Pal.Game", api, good);
         Assert.DoesNotContain(goodDiags, d => d.Id == PalArchitectureAnalyzer.ExitTreeDisposeForbiddenId);
     }
+
+    [Fact]
+    public async Task PAL0013_forbids_cmdline_reads_in_PalGame_runtime_outside_GameStartup_and_Editor()
+    {
+        const string godotStub = """
+            namespace Godot {
+                public static class OS {
+                    public static string[] GetCmdlineArgs() => System.Array.Empty<string>();
+                    public static string[] GetCmdlineUserArgs() => System.Array.Empty<string>();
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game;
+            public sealed class Main
+            {
+                public string[] ReadAll()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    return Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        var pal13 = bad.Where(d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId).ToArray();
+        Assert.Equal(3, pal13.Length);
+        Assert.All(pal13, d =>
+        {
+            Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+            Assert.Contains("自修复指引", d.GetMessage());
+        });
+
+        var goodStartup = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game;
+            public sealed class GameStartup
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodStartup, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+
+        var goodEditor = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game.Editor;
+            public sealed class PackExternalAssets
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodEditor, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+
+        var goodTests = await AnalyzeAsync("Pal.Game.Tests",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game.Tests;
+            public sealed class Harness
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodTests, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+    }
 }

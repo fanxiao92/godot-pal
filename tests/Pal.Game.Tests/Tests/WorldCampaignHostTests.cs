@@ -15,7 +15,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A4 (#332) formal --world-manifest + --campaign-data integration tests:
+/// <summary>M10-A4 (#332) formal world + campaign-data integration tests:
 /// - CLI validation &amp; backward compatibility
 /// - 0x0007 battle trigger -> win/flee -> resumes post-battle script
 /// - 0x0026/0x0027 shop buy/sell &amp; cancel -> updates cash/inventory &amp; resumes script

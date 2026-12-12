@@ -27,7 +27,7 @@ namespace Pal.Game.Tests;
 /// - Optional AVI->OGV graceful fallback (headless, missing ffmpeg, missing AVI)
 /// - WIN95 intro sequence (1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2)
 ///   and Title Main Menu ("新的故事" New Game + "旧的回忆" 5-slot Load Save)
-/// - Zero-breaking --world-manifest direct automation entry compatibility
+/// - Zero-breaking direct world automation entry compatibility
 /// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003B-0x003D(RngWord!=0) / 0x0005 dialog RNG coordination
 /// - 0x00A0 ending completion: automation host emits EndingCompleted and stops without GetTree().Quit();
 ///   title-menu host emits EndingCompleted and returns to Title Main Menu.</summary>

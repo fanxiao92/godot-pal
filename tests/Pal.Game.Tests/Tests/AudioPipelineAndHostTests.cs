@@ -25,7 +25,7 @@ namespace Pal.Game.Tests;
 /// - Offline PrepareAudio -> binary AudioStreamWav (.res) + PalAudioManifest.tres checked roundtrip
 /// - Seamless BGM forward loop bounds and mono 16-bit PCM fidelity
 /// - PalAudioHost BGM fade-in/out volume, track switching, mute toggles, and concurrent SFX pool
-/// - Main (--world-manifest + --audio-manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
+/// - Main (world + audio manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
 /// - ClassicBattleLifecycleSession attached to AudioStateMachine + PalAudioHost emitting battle BGM and implicit SFX probes.</summary>
 [TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
 [TestCategory("Audio")]

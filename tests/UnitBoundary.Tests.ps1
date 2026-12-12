@@ -95,6 +95,9 @@ try {
     [IO.Directory]::CreateDirectory((Join-Path $root 'scratch')) | Out-Null
     Check 'unexpected root directory rejected' 1 '[boundary:root-files] Unexpected root directory: scratch'
     Reset-Fixture
+    [IO.Directory]::CreateDirectory((Join-Path $root 'samples')) | Out-Null
+    Check 'retired samples root directory rejected' 1 '[boundary:root-files] Unexpected root directory: samples'
+    Reset-Fixture
     $caseFailures = [Collections.Generic.List[string]]::new()
     Put 'tests/forbidden.cs' 'class Forbidden { static string Leak = File.ReadAllText("outside unit sources"); }'
     Put 'tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj' '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include="../../src/Pal.Core/Pal.Core.csproj" /><compile Include="../forbidden.cs" Link="Leak.cs" /></ItemGroup></Project>'

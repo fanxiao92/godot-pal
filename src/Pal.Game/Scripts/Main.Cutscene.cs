@@ -19,7 +19,7 @@ using Pal.Game.Rendering;
 namespace Pal.Game;
 
 /// <summary>M9-9 (#314) cutscene player, WIN95 intro/Title Main Menu, RNG/dialog coordination,
-/// and 0x00A0 ending host wiring for --world-manifest.</summary>
+/// and 0x00A0 ending host wiring for canonical world mode.</summary>
 public partial class Main
 {
     private enum TitleInputKey { Up, Down, Confirm, Cancel }
@@ -44,9 +44,9 @@ public partial class Main
     private uint worldEndingLastTickMs;
     private bool pendingWorldEndingAnyKey;
 
-    /// <summary>Active Route C cutscene player in --world-manifest mode.</summary>
+    /// <summary>Active Route C cutscene player in canonical world mode.</summary>
     public PalCutscenePlayer? WorldCutscenePlayer => worldCutscenePlayer;
-    /// <summary>Loaded native PalCutsceneManifest in --world-manifest mode, if configured.</summary>
+    /// <summary>Loaded native PalCutsceneManifest in canonical world mode, if configured.</summary>
     public NativeCutsceneManifest? WorldCutsceneManifest => worldCutsceneManifest;
     /// <summary>Active WIN95 Title Main Menu controller when launched with --title-menu.</summary>
     public PalTitleMenuController? WorldTitleMenu => worldTitleMenu;
@@ -60,7 +60,7 @@ public partial class Main
     public bool WorldEndingCompleted { get; private set; }
     /// <summary>How many 0x00A0 ending sequences have completed in this host.</summary>
     public int WorldEndingCompletedCount { get; private set; }
-    /// <summary>True when a 0x00A0 ending completed in direct --world-manifest automation mode and the host stopped without calling GetTree().Quit().</summary>
+    /// <summary>True when a 0x00A0 ending completed in direct world automation mode and the host stopped without calling GetTree().Quit().</summary>
     public bool WorldEndingStopped { get; private set; }
     /// <summary>Raised when a 0x00A0 ending sequence completes (both in title-menu mode and automation mode).</summary>
     public event Action? EndingCompleted;
@@ -551,7 +551,7 @@ public partial class Main
         }
     }
 
-    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active --world-manifest host.</summary>
+    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active world host.</summary>
     public bool StartWorldEndingForHost(int rngId = 0)
     {
         if (worldCutscenePlayer is null || dynamicSession is null || worldEndingRequest is not null || WorldEndingStopped)
@@ -605,7 +605,7 @@ public partial class Main
         }
         else
         {
-            // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
+            // Direct world automation host: stop cleanly without calling GetTree().Quit()
             WorldEndingStopped = true;
         }
     }

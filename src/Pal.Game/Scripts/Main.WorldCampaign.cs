@@ -91,7 +91,7 @@ public partial class Main
     private bool worldLostReloadDue;
     private bool worldLostReloadDone;
 
-    /// <summary>Loaded native PalCampaignData adapter in --world-manifest mode, or null if not configured.</summary>
+    /// <summary>Loaded native PalCampaignData adapter in canonical world mode, or null if not configured.</summary>
     public NativeCampaignData? WorldCampaign => worldCampaign;
     /// <summary>True while a 0x0007 world battle is active.</summary>
     public bool WorldBattleActive => worldBattleRequest is not null;
@@ -129,9 +129,9 @@ public partial class Main
     public int WorldBattleSpellCompletions { get; private set; }
     /// <summary>Total completed 0x0092 MagicCastSegment animations in world battles.</summary>
     public int WorldBattleCastSegmentCompletions { get; private set; }
-    /// <summary>Number of 0x004E lost-reload requests registered in --world-manifest mode.</summary>
+    /// <summary>Number of 0x004E lost-reload requests registered in canonical world mode.</summary>
     public int WorldLostReloadDiagnostics { get; private set; }
-    /// <summary>Number of 0x004E lost-reload restores completed in --world-manifest mode.</summary>
+    /// <summary>Number of 0x004E lost-reload restores completed in canonical world mode.</summary>
     public int WorldLostReloadCompletions { get; private set; }
     /// <summary>Located failure reason if the latest 0x004E lost-reload could not restore.</summary>
     public string? WorldLostReloadFailure { get; private set; }

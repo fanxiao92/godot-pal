@@ -14,7 +14,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A5 (#333) formal --world-manifest + --campaign-data + --world-dialogue-dir
+/// <summary>M10-A5 (#333) formal world + campaign-data + dialogue integration tests
 /// integration tests verifying:
 /// - Visible PalMenuView opening, navigating Status / Equipment / Items / Magic / System, and closing
 /// - Main-quest item use (0x0084 placeUsedItem), consumable item use, equipment equip/swap, and exploration magic cast

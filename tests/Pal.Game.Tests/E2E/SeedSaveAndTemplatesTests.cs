@@ -22,7 +22,7 @@ namespace Pal.Game.Tests.E2E;
 ///   + PlayerSaveContract after substituting a 64-hex SHA256 for __ACTIVE_MANIFEST_SHA256__;
 /// - YAML schema parses requiredScope and seed_save step parameters;
 /// - seed_save injects live Main.SaveContentIdentity and loads through the real Title Menu and System Menu
-///   on a synthetic --world-manifest;
+///   on a synthetic world root;
 /// - Content identity mismatch is rejected fail-closed by both Title Menu Load and System Menu Load;
 /// - StateProbe captures and evaluates perf.* monitors (staticMemoryBytes, orphanNodeCount, nodeCount,
 ///   videoMemBytes, gcHeapBytes).</summary>

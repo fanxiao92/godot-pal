@@ -22,7 +22,7 @@ using Pal.Game.UI;
 
 namespace Pal.Game;
 
-/// <summary>M8-7 (#291) multi-scene runtime host for --world-manifest:
+/// <summary>M8-7 (#291) multi-scene runtime host for canonical world mode:
 /// - Normal New Game directly from PalWorldManifest.tres + native event .tres (zero MKF / JSON)
 /// - Two-phase atomic scene switch (ActiveSceneScope fail-closed load -> deterministic unload -> CommitSceneChange)
 /// - 0x0099 hot map reload (CommitMapReload without onEnter)
@@ -84,15 +84,15 @@ public partial class Main
         public uint LastTickMs { get; set; } = startedAtMs;
     }
 
-    /// <summary>Loaded NativeWorldManifest in --world-manifest mode.</summary>
+    /// <summary>Loaded NativeWorldManifest in canonical world mode.</summary>
     public NativeWorldManifest? WorldManifest => worldManifest;
-    /// <summary>Currently active on-demand scene scope in --world-manifest mode.</summary>
+    /// <summary>Currently active on-demand scene scope in canonical world mode.</summary>
     public ActiveSceneScope? ActiveScene => worldActiveScene;
-    /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
+    /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in canonical world mode.</summary>
     public PalOffscreenCompositor? WorldCompositor => worldCompositor;
-    /// <summary>Shared live wallet in --world-manifest mode.</summary>
+    /// <summary>Shared live wallet in canonical world mode.</summary>
     public CashLiveState? WorldCash => worldCash;
-    /// <summary>Shared live inventory in --world-manifest mode.</summary>
+    /// <summary>Shared live inventory in canonical world mode.</summary>
     public InventoryLiveState? WorldInventory => worldInventory;
     /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
     public ScreenTransitionSession? ActiveWorldTransition =>
@@ -122,7 +122,7 @@ public partial class Main
     /// <summary>True while a 0x000A confirm dialog is actively parked and awaiting Yes/No input.</summary>
     public bool WorldConfirmDialogActive =>
         ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
-    /// <summary>Visible 98-style confirm box node for 0x000A prompts in --world-manifest mode.</summary>
+    /// <summary>Visible 98-style confirm box node for 0x000A prompts in canonical world mode.</summary>
     public PalConfirmDialogView? WorldConfirmDialogView => worldConfirmDialogView;
     /// <summary>Current cursor selection of the 0x000A confirm dialog (true = Yes, false = No).</summary>
     public bool WorldConfirmSelectionIsYes { get; private set; } = true;
