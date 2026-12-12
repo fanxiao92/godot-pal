@@ -501,12 +501,12 @@ foreach ($retiredDir in @('samples', 'src/Pal.Game/Samples', 'src/Pal.Core/Legac
     }
 }
 
-$retiredLiterals = @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest')
+$retiredLiterals = @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest', 'assets prepare')
 $retiredLiteralRegex = [regex]::new((($retiredLiterals | ForEach-Object { [regex]::Escape($_) }) -join '|'), [Text.RegularExpressions.RegexOptions]::Compiled)
-$literalScanExts = @('.cs', '.ps1', '.psm1', '.psd1', '.yaml', '.yml', '.json', '.gd', '.tscn', '.tres', '.cfg', '.csproj')
+$literalScanExts = @('.cs', '.ps1', '.psm1', '.psd1', '.yaml', '.yml', '.json', '.gd', '.tscn', '.tres', '.cfg', '.csproj', '.md')
 $literalScanFiles = [Collections.Generic.List[string]]::new()
 if ([IO.File]::Exists($palFile)) { $literalScanFiles.Add($palFile) }
-foreach ($scanRootRel in @('src', 'tests', 'scripts', 'tools')) {
+foreach ($scanRootRel in @('src', 'tests', 'scripts', 'tools', '.agents/skills')) {
     $scanRootAbs = Join-Path $root $scanRootRel
     if (-not [IO.Directory]::Exists($scanRootAbs)) { continue }
     foreach ($f in @(Get-ChildItem -LiteralPath $scanRootAbs -Recurse -File | Where-Object {
@@ -519,9 +519,10 @@ foreach ($litFile in $literalScanFiles) {
     $relLit = [IO.Path]::GetRelativePath($root, $litFile).Replace('\', '/')
     if ($relLit -in @('scripts/Test-RepoHygiene.ps1', 'tests/RepoHygiene.Tests.ps1')) { continue }
     $litText = [IO.File]::ReadAllText($litFile, [Text.Encoding]::UTF8)
-    $lm = $retiredLiteralRegex.Match($litText)
-    if ($lm.Success) {
+    foreach ($lm in $retiredLiteralRegex.Matches($litText)) {
+        if ($relLit -eq 'tests/PalFrontDoor.Tests.ps1' -and $lm.Value -eq 'assets prepare') { continue }
         $failures.Add("[hygiene:retired-literal] $relLit references retired M15 contract literal '$($lm.Value)'")
+        break
     }
 }
 

@@ -1,5 +1,5 @@
 # Headless external native .pck asset packer (M11-3 #359, ADR-0010).
-# Intentionally named Pack-ExternalAssets.ps1 (not Prepare-*.ps1) to stay distinct from assets prepare wrappers.
+# Intentionally named Pack-ExternalAssets.ps1 (not Prepare-*.ps1) to stay distinct from legacy prepare wrappers.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][string]$SourceDir,

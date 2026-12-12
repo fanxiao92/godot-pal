@@ -720,4 +720,50 @@ public sealed class PalArchitectureAnalyzerTests
             """);
         Assert.DoesNotContain(goodTests, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
     }
+
+    [Fact]
+    public async Task Pal0014_Forbids_UiSprite_TryGetSlice_In_Game_Runtime_Outside_PalUiSpriteSheet_And_Editor()
+    {
+        const string uiStub = """
+            namespace Pal.Game.Rendering
+            {
+                public readonly record struct PalUiSlice(int Width, int Height);
+                public sealed class PalUiSpriteSheet
+                {
+                    public PalUiSlice GetSlice(int index) => TryGetSlice(index, out var s) ? s : default;
+                    public bool TryGetSlice(int index, out PalUiSlice slice) { slice = default; return true; }
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            uiStub,
+            """
+            using Pal.Game.Rendering;
+            namespace Pal.Game.UI;
+            public sealed class PalShopView
+            {
+                public bool Draw(PalUiSpriteSheet sheet) => sheet.TryGetSlice(19, out _);
+            }
+            """);
+        var pal14 = bad.Where(d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId).ToArray();
+        Assert.Single(pal14);
+        Assert.Equal(DiagnosticSeverity.Error, pal14[0].Severity);
+        Assert.Contains("GetSlice", pal14[0].GetMessage());
+
+        var goodSelf = await AnalyzeAsync("Pal.Game", uiStub);
+        Assert.DoesNotContain(goodSelf, d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId);
+
+        var goodTests = await AnalyzeAsync("Pal.Game.Tests",
+            uiStub,
+            """
+            using Pal.Game.Rendering;
+            namespace Pal.Game.Tests;
+            public sealed class UiTests
+            {
+                public bool Check(PalUiSpriteSheet sheet) => sheet.TryGetSlice(0, out _);
+            }
+            """);
+        Assert.DoesNotContain(goodTests, d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId);
+    }
 }

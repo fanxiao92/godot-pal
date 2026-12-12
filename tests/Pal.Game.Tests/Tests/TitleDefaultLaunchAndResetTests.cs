@@ -23,7 +23,7 @@ namespace Pal.Game.Tests;
 /// <summary>M10-A10 (#338) verification:
 /// - Zero-argument default launch resolves to 98柔情版 Intro &amp; Title Menu with full T3Real asset paths;
 /// - Strict 98 fidelity: Title Menu exposes only NewGame ("新的故事") and LoadGame ("旧的回忆");
-/// - Missing required native assets on default launch fail cleanly with `./pal.ps1 assets prepare --scope full` hint;
+/// - Missing required native assets on default launch fail cleanly with `./pal.ps1 assets pack` hint;
 /// - Structured GameSceneConfiguration entries remain 100% preserved;
 /// - 0x00A0 ending -> return to Title Menu -> second New Game completely resets recovery slot, scene/map counters,
 ///   dialogue display, cutscene player, party, cash, inventory, music, shop, and battle state.</summary>

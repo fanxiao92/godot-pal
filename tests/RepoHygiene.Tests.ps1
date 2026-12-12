@@ -97,12 +97,16 @@ try {
         Check "retired prepare script $retiredPrep rejected" 1 '\[hygiene:retired-script\]'
     }
 
-    foreach ($retiredLit in @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest')) {
+    foreach ($retiredLit in @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest', 'assets prepare')) {
         Reset-Fixture
         Put 'src/Pal.Game/Scripts/Leak.cs' "namespace Pal.Game; class Leak { const string X = `"$retiredLit`"; }`n"
         Put 'src/Pal.Game/Scripts/Leak.cs.uid' "uid://1234"
         Check "retired contract literal $retiredLit rejected" 1 '\[hygiene:retired-literal\]'
     }
+
+    Reset-Fixture
+    Put '.agents/skills/sample/SKILL.md' "# Sample`nRun ./pal.ps1 assets prepare`n"
+    Check 'retired literal inside .agents/skills rejected' 1 '\[hygiene:retired-literal\]'
 } finally {
     if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 }

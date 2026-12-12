@@ -35,7 +35,7 @@ public sealed partial class GameplayDriver
         @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*(?<outcome>[A-Za-z]+)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    private async Task RunSolvedBattlesAsync(PlaytestAction action, ulong deadline, string condition)
+    private async Task RunSolvedBattlesAsync(PlaytestAction action, ulong deadline, string condition, bool failFastOnUnexpectedLoss = false)
     {
         while (true)
         {
@@ -58,6 +58,20 @@ public sealed partial class GameplayDriver
                             $"battleGoal={effectiveGoal}, expectedOutcome={expectedOutcome}, actualOutcome={actualOutcome}, " +
                             $"condition=\"{condition}\". Hint: set 'battleGoal: win' explicitly when requiring lastOutcome == Won.");
                     }
+                }
+                else if (failFastOnUnexpectedLoss
+                    && AcceptedBattle is null
+                    && actualOutcome == ClassicBattlePhase.Lost
+                    && !string.Equals(action.BattleGoal, "lose", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "loss", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "continue", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "continue-game", StringComparison.OrdinalIgnoreCase))
+                {
+                    string effectiveGoal = action.BattleGoal ?? request.Setup.Configuration.Goal.ToString();
+                    throw new InvalidOperationException(
+                        $"Unexpected battle loss during walk_to({action.TargetX},{action.TargetY}): " +
+                        $"team={request.Setup.Configuration.EnemyTeamId}, battleGoal={effectiveGoal}, actualOutcome={actualOutcome}. " +
+                        "Hint: set 'battleGoal: win-or-escape' or 'battleGoal: win' on walk_to if this patrol battle must not lose (or 'battleGoal: continue' if loss is intentional).");
                 }
             }
             var snapshot = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());

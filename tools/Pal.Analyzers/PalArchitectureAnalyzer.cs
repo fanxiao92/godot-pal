@@ -18,8 +18,9 @@ namespace Pal.Analyzers;
 /// PAL0008 (no new System.Text.Json offline parsing in Pal.Game runtime),
 /// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
 /// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly),
-/// PAL0012 (no Dispose() inside Godot Node._ExitTree()), and
-/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor).</summary>
+/// PAL0012 (no Dispose() inside Godot Node._ExitTree()),
+/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor), and
+/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -35,6 +36,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string SilentCatchAndPlatformAttrId = "PAL0010";
     public const string ExitTreeDisposeForbiddenId = "PAL0012";
     public const string RuntimeCmdlineArgsForbiddenId = "PAL0013";
+    public const string RuntimeUiSpriteTryGetSliceForbiddenId = "PAL0014";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
@@ -156,6 +158,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor RuntimeUiSpriteTryGetSliceForbiddenRule = new(
+        id: RuntimeUiSpriteTryGetSliceForbiddenId,
+        title: "Do not silently skip missing UI sprite slices with TryGetSlice in Pal.Game runtime",
+        messageFormat: "违规事实：运行时代码 {0} 调用了 {1}。架构理由：正式外部 .pck 契约要求 71 帧 UiSprite 完整就位，视图层使用 TryGetSlice 会静默跳过缺帧掩盖资源缺陷（ADR-0017）。自修复指引：请改用严格 fail-closed 的 PalUiSpriteSheet.GetSlice(frameIndex)。",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -169,7 +179,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             PresentationRandomAndQuitRule,
             SilentCatchAndPlatformAttrRule,
             ExitTreeDisposeForbiddenRule,
-            RuntimeCmdlineArgsForbiddenRule);
+            RuntimeCmdlineArgsForbiddenRule,
+            RuntimeUiSpriteTryGetSliceForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -833,6 +844,23 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
                         RuntimeCmdlineArgsForbiddenRule,
+                        invocation.GetLocation(),
+                        callerNs,
+                        $"{owner}.{method.Name}"));
+                }
+            }
+
+            // 4. PAL0014: Forbid PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime
+            // outside PalUiSpriteSheet itself and Editor.
+            if (!IsInNamespace(callerNs, "Pal.Game.Editor")
+                && owner == "Pal.Game.Rendering.PalUiSpriteSheet"
+                && method.Name == "TryGetSlice")
+            {
+                var enclosingClass = invocation.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+                if (enclosingClass?.Identifier.ValueText != "PalUiSpriteSheet")
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        RuntimeUiSpriteTryGetSliceForbiddenRule,
                         invocation.GetLocation(),
                         callerNs,
                         $"{owner}.{method.Name}"));

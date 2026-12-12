@@ -1559,7 +1559,7 @@ try {
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown assets subcommand '$sub'. Expected: pack, status, audit, inspect. (Legacy 'assets prepare' is retired; use './pal.ps1 assets pack'.)"
+                    throw "Unknown assets subcommand '$sub'. Expected: pack, status, audit, inspect. (Use './pal.ps1 assets pack'.)"
                 }
             }
         }
