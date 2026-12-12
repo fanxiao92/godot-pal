@@ -21,7 +21,6 @@ public sealed partial class PalConfirmDialogView : Node2D
     private const int TextOffsetY = 9;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedTextBuffer textBuffer;
     private readonly TextureRect textRect;
@@ -53,7 +52,6 @@ public sealed partial class PalConfirmDialogView : Node2D
         TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
 
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "ConfirmBoxLayer" };
@@ -173,8 +171,6 @@ public sealed partial class PalConfirmDialogView : Node2D
         if (disposing)
         {
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

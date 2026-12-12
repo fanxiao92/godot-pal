@@ -20,7 +20,6 @@ public sealed partial class PalShopView : Node2D
     public const byte HighlightTextPaletteIndex = SelectedBlinkClock.SentinelPaletteIndex;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer sliceLayer;
     private readonly PalIndexedTextBuffer textBuffer;
@@ -54,7 +53,6 @@ public sealed partial class PalShopView : Node2D
         Name = "PalShopView";
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "ShopBoxLayer" };
@@ -178,8 +176,7 @@ public sealed partial class PalShopView : Node2D
         PalMenuView.ValidateTexts(font, lines.Concat(statusLabels).Append(confirmNoText).Append(confirmYesText));
 
         // 1. Buy/Sell list box (gpSpriteUI 9..17) + cursor 69
-        if (uiSpriteSheet is not null)
-            activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(uiSpriteSheet, new Vector2I(100, 8), rows: 9, columns: 12, style: 1));
+        activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(100, 8), rows: 9, columns: 12, style: 1));
 
         int firstVisible = Math.Max(0, selectedIndex - 4);
         int visibleCount = Math.Min(9, Math.Max(0, lines.Length - firstVisible));
@@ -191,18 +188,16 @@ public sealed partial class PalShopView : Node2D
             if (isSel)
             {
                 RenderedCursorFrame = PalUiSpriteSheet.CursorActive;
-                if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.CursorActive, out var cursor))
-                    slices.Add((cursor.Texture, new Vector2(108, y + 4)));
+                var cursor = sheet.GetSlice(PalUiSpriteSheet.CursorActive);
+                slices.Add((cursor.Texture, new Vector2(108, y + 4)));
             }
             textBuffer.DrawText(font, lines[idx], 120, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
         }
 
         // 2. Item preview box (gpSpriteUI 70) + RG8 BALL bitmap
-        if (uiSpriteSheet is not null && uiSpriteSheet.TryGetSlice(PalUiSpriteSheet.ItemPreviewBox, out var previewSlice))
-        {
-            slices.Add((previewSlice.Texture, new Vector2(14, 12)));
-            HasItemPreviewBox70 = true;
-        }
+        var previewSlice = sheet.GetSlice(PalUiSpriteSheet.ItemPreviewBox);
+        slices.Add((previewSlice.Texture, new Vector2(14, 12)));
+        HasItemPreviewBox70 = true;
         if (presentedItemBitmap is { } itemBitmap)
             slices.Add((GetOrCreateBallTexture(itemBitmap.ObjectId, itemBitmap.Frame), new Vector2(22, 18)));
 
@@ -210,8 +205,7 @@ public sealed partial class PalShopView : Node2D
         for (int i = 0; i < statusLabels.Length; i++)
         {
             int y = 96 + i * 34;
-            if (uiSpriteSheet is not null)
-                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(uiSpriteSheet, new Vector2I(8, y), length: 4));
+            activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I(8, y), length: 4));
             textBuffer.DrawText(font, statusLabels[i], 14, y + 4, NormalTextPaletteIndex);
             EmitYellowDigits(statusValues[i], 5, 50, y + 8, slices);
         }
@@ -257,11 +251,9 @@ public sealed partial class PalShopView : Node2D
         for (int i = 0; i < count; i++)
         {
             int d = digits[count - 1 - i];
-            if (sheet.TryGetSlice(PalUiSpriteSheet.YellowDigitsStart + d, out var slice))
-            {
-                slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
-                RenderedNumberDigitCount++;
-            }
+            var slice = sheet.GetSlice(PalUiSpriteSheet.YellowDigitsStart + d);
+            slices.Add((slice.Texture, new Vector2(originX + (start + i) * 6, originY)));
+            RenderedNumberDigitCount++;
         }
     }
 
@@ -290,8 +282,6 @@ public sealed partial class PalShopView : Node2D
         {
             ballRg8Cache.Clear();
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

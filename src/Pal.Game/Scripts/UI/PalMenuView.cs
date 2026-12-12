@@ -31,7 +31,6 @@ public sealed partial class PalMenuView : Node2D
     public const int SpriteSlash = 39;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly TextureRect fullscreenFbpRect;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer sliceLayer;
@@ -79,7 +78,6 @@ public sealed partial class PalMenuView : Node2D
         Name = "PalMenuView";
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         fullscreenFbpRect = new TextureRect
@@ -711,8 +709,6 @@ public sealed partial class PalMenuView : Node2D
             ballRg8Cache.Clear();
             portraitRg8Cache.Clear();
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

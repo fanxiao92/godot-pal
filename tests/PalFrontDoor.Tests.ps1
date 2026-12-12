@@ -1135,7 +1135,7 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         Assert-True ($fullAuditRes.StdOut -notmatch 'secret-audit-raw-dir' -and $fullAuditRes.StdOut -notmatch 'secret-audit-pck-dir') 'assets audit --json must not leak private paths'
         $fullAuditObj = $fullAuditRes.StdOut | ConvertFrom-Json
         Assert-Equal 2 ([int]$fullAuditObj.formatVersion) 'assets audit must emit formatVersion 2'
-        Assert-Equal 'full' ([string]$fullAuditObj.scope) 'assets audit must report full closure scope'
+        Assert-Equal $null $fullAuditObj.PSObject.Properties['scope'] 'assets audit must not emit retired scope field'
         Assert-True ([bool]$fullAuditObj.passed) 'assets audit must pass on complete synthetic dual .pck'
 
         # Unregistered MKF in PAL_RAW_DATA_DIR -> fail-closed
@@ -2092,7 +2092,7 @@ PrepareSignature = "$Signature"
     Assert-True (($badGateOut -join "`n") -match 'uiSlice#18') 'Layer C gate failure must name missing asset uiSlice#18'
     Pass 'M14-10 Layer C consumed-assets gate positive pass, gpSpriteUI coverage summary, and 0-hit red-light fail-closed'
 
-    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2-suzhou), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
+    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2-suzhou, c3-baihe-yangzhou), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
     $scenariosDir40 = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
     $expectedScenarios40 = @(
         @{ name = 'world-new-game-cross-scene';    golden = 'true';  profiles = @('menu');                    canonical = $true },
@@ -2100,7 +2100,8 @@ PrepareSignature = "$Signature"
         @{ name = 'm9b-title-cutscene-and-ending'; golden = 'true';  profiles = @('title', 'menu');           canonical = $true },
         @{ name = 'c1-yuhang-s0-s2';               golden = 'false'; profiles = @('title', 'menu');           canonical = $true },
         @{ name = 'c1-yuhang-s3-s5';               golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $true },
-        @{ name = 'c2-suzhou';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
+        @{ name = 'c2-suzhou';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c3-baihe-yangzhou';             golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
     )
     $allYamlFiles40 = @(Get-ChildItem -LiteralPath $scenariosDir40 -Filter '*.yaml' | Select-Object -ExpandProperty BaseName | Sort-Object)
     $expectedAllNames40 = @($expectedScenarios40 | ForEach-Object { $_.name } | Sort-Object)
@@ -2152,13 +2153,33 @@ PrepareSignature = "$Signature"
     $comboGateFail = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $badConsumed -Profiles 'title,menu' 2>&1
     Assert-Equal 1 $LASTEXITCODE 'Layer C gate -Profiles title,menu must fail when uiSlice#69 is missing'
 
-    # Inspect-PalWorld.ps1 fails closed on missing external .pck via -AssetsPckDir
+    # Inspect-PalWorld.ps1 delegates to Resolve-T3ExternalAssetPackConfig and fails closed on missing/partial/whitespace .pck overrides
     $inspectScript40 = Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'
+    $inspectText40 = [IO.File]::ReadAllText($inspectScript40, $utf8)
+    Assert-True ($inspectText40 -match 'Resolve-T3ExternalAssetPackConfig') 'Inspect-PalWorld.ps1 must reuse Resolve-T3ExternalAssetPackConfig'
     $missingInspectDir40 = Join-Path $workDir 'inspect-missing-pck'
     [void][IO.Directory]::CreateDirectory($missingInspectDir40)
     $inspectMissingRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4', '-AssetsPckDir', $missingInspectDir40)
     Assert-True ($inspectMissingRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with missing .pck must fail closed'
     Assert-True ((Normalize-Diag $inspectMissingRes40.StdErr) -match '\./pal\.ps1 assets pack') "Inspect-PalWorld.ps1 missing .pck error must prompt ./pal.ps1 assets pack; stderr=$($inspectMissingRes40.StdErr)"
+    # Partial pack dir (pal-assets.pck present, pal-audio.pck missing) must fail closed
+    $partialInspectDir40 = Join-Path $workDir 'inspect-partial-pck'
+    [void][IO.Directory]::CreateDirectory($partialInspectDir40)
+    [IO.File]::WriteAllText((Join-Path $partialInspectDir40 'pal-assets.pck'), 'stub', $utf8)
+    $inspectPartialRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4', '-AssetsPckDir', $partialInspectDir40)
+    Assert-True ($inspectPartialRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with missing pal-audio.pck must fail closed'
+    Assert-True ((Normalize-Diag $inspectPartialRes40.StdErr) -match 'pal-audio\.pck') "Inspect-PalWorld.ps1 missing pal-audio.pck error must name pal-audio.pck; stderr=$($inspectPartialRes40.StdErr)"
+    # Whitespace-only PAL_ASSETS_PACK_DIR must fail closed (never fall back to default)
+    $prevInspectEnv40 = $env:PAL_ASSETS_PACK_DIR
+    try {
+        $env:PAL_ASSETS_PACK_DIR = '   '
+        $inspectWsRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4')
+        Assert-True ($inspectWsRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with whitespace-only PAL_ASSETS_PACK_DIR must fail closed'
+        Assert-True ((Normalize-Diag $inspectWsRes40.StdErr) -match 'PAL_ASSETS_PACK_DIR cannot be empty') "Inspect-PalWorld.ps1 whitespace env error must fail closed; stderr=$($inspectWsRes40.StdErr)"
+    } finally {
+        if ($null -eq $prevInspectEnv40) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevInspectEnv40 }
+    }
     Pass 'M15-4 5-scenario canonical E2E lock, Layer C hard gate (zero summary bypass), and Inspect-PalWorld .pck fail-closed'
 
     $completed = $true

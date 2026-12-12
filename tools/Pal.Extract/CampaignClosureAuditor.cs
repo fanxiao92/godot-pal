@@ -71,7 +71,6 @@ public sealed record CampaignClosureAvailability(
 
 public sealed record CampaignClosureReport(
     int FormatVersion,
-    string Scope,
     int SceneCount,
     int ScriptInstructionCount,
     bool Passed,
@@ -288,7 +287,6 @@ public static partial class CampaignClosureAuditor
             {
                 return new CampaignClosureReport(
                     FormatVersion,
-                    "full",
                     SceneCount: 0,
                     ScriptInstructionCount: 0,
                     Passed: false,
@@ -1000,7 +998,6 @@ public static partial class CampaignClosureAuditor
 
         return new CampaignClosureReport(
             FormatVersion,
-            "full",
             totalSceneCount,
             scriptInstructionCount,
             passed,
@@ -1093,7 +1090,6 @@ public static partial class CampaignClosureAuditor
         {
             ["formatVersion"] = report.FormatVersion,
             ["command"] = "audit-campaign-closure",
-            ["scope"] = report.Scope,
             ["sceneCount"] = report.SceneCount,
             ["scriptInstructionCount"] = report.ScriptInstructionCount,
             ["passed"] = report.Passed,
@@ -1114,7 +1110,7 @@ public static partial class CampaignClosureAuditor
         ArgumentNullException.ThrowIfNull(report);
         var sb = new StringBuilder();
         sb.AppendLine(FormattableString.Invariant(
-            $"Campaign Closure Audit (v{report.FormatVersion}, scope={report.Scope}): {(report.Passed ? "PASS" : "FAIL")} (scenes={report.SceneCount}, scripts={report.ScriptInstructionCount}, required={report.TotalRequired}, found={report.TotalFound}, missing={report.TotalMissing}, violations={report.StructuralViolations.Count})"));
+            $"Campaign Closure Audit (v{report.FormatVersion}): {(report.Passed ? "PASS" : "FAIL")} (scenes={report.SceneCount}, scripts={report.ScriptInstructionCount}, required={report.TotalRequired}, found={report.TotalFound}, missing={report.TotalMissing}, violations={report.StructuralViolations.Count})"));
         foreach (string violation in report.StructuralViolations)
             sb.AppendLine($"  ! VIOLATION: {violation}");
         foreach (var cat in report.Categories)

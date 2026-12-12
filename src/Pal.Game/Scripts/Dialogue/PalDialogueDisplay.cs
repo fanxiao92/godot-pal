@@ -22,7 +22,6 @@ public partial class PalDialogueDisplay : Control
     private const byte TitleColorIndex = 0x8C;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer portraitLayer;
     private readonly PalIndexedDrawLayer promptLayer;
@@ -66,7 +65,6 @@ public partial class PalDialogueDisplay : Control
     {
         ArgumentNullException.ThrowIfNull(sharedLutContext);
         TextureFilter = TextureFilterEnum.Nearest;
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "DialogueBoxLayer" };
@@ -436,8 +434,6 @@ public partial class PalDialogueDisplay : Control
         {
             rg8ImageCache.Clear();
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

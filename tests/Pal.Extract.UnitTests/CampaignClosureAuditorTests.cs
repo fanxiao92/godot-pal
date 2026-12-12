@@ -29,7 +29,6 @@ public sealed class CampaignClosureAuditorTests
 
         Assert.True(report.Passed, CampaignClosureAuditor.FormatSummary(report));
         Assert.Equal(2, report.FormatVersion);
-        Assert.Equal("full", report.Scope);
         Assert.Equal(300, report.SceneCount);
         Assert.Equal(0, report.TotalMissing);
         Assert.Equal(report.TotalRequired, report.TotalFound);
@@ -55,7 +54,7 @@ public sealed class CampaignClosureAuditorTests
         string jsonText = CampaignClosureAuditor.ToJson(report).ToJsonString();
         string summaryText = CampaignClosureAuditor.FormatSummary(report);
         Assert.Contains("\"formatVersion\":2", jsonText);
-        Assert.Contains("\"scope\":\"full\"", jsonText);
+        Assert.DoesNotContain("\"scope\":", jsonText);
         Assert.Contains("\"sceneCount\":300", jsonText);
         Assert.Contains("\"totalMissing\":0", jsonText);
         Assert.Contains("PASS", summaryText);

@@ -35,7 +35,6 @@ public partial class PalTitleMenuOverlay : Node2D
     private static readonly string[] DefaultSlotLabels = ["进度一", "进度二", "进度三", "进度四", "进度五"];
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedTextBuffer textBuffer;
     private readonly TextureRect textRect;
@@ -72,7 +71,6 @@ public partial class PalTitleMenuOverlay : Node2D
         TextureFilter = TextureFilterEnum.Nearest;
         Visible = false;
 
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "TitleBoxLayer" };
@@ -268,8 +266,6 @@ public partial class PalTitleMenuOverlay : Node2D
         if (disposing)
         {
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -36,7 +36,6 @@ public partial class PalBattleHudLayer : Node2D
     public const byte HighlightTextPaletteIndex = 0x2F;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer defaultSliceLayer;
     private readonly PalIndexedDrawLayer dimmedSliceLayer;
@@ -63,7 +62,6 @@ public partial class PalBattleHudLayer : Node2D
         ZIndex = 10;
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = false;
         lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "BattleHudBoxLayer" };
@@ -416,8 +414,6 @@ public partial class PalBattleHudLayer : Node2D
         if (disposing)
         {
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

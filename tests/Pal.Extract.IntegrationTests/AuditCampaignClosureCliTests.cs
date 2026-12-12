@@ -80,13 +80,13 @@ public sealed class AuditCampaignClosureCliTests : IDisposable
         var result = await CliProcess.Run(root, "audit-campaign-closure", "--raw", rawDir, "--prepared", preparedDir, "--output", reportPath);
 
         Assert.True(result.ExitCode == 0, $"stdout={result.Stdout}\nstderr={result.Stderr}");
-        Assert.Contains("Campaign Closure Audit (v2, scope=full): PASS", result.Stdout);
+        Assert.Contains("Campaign Closure Audit (v2): PASS", result.Stdout);
         Assert.True(File.Exists(reportPath));
 
         string rawJsonText = File.ReadAllText(reportPath);
         JsonObject json = JsonNode.Parse(rawJsonText)!.AsObject();
         Assert.Equal(2, json["formatVersion"]!.GetValue<int>());
-        Assert.Equal("full", json["scope"]!.GetValue<string>());
+        Assert.False(json.ContainsKey("scope"));
         Assert.True(json["passed"]!.GetValue<bool>());
         Assert.Equal(2, json["sceneCount"]!.GetValue<int>());
         Assert.Equal(0, json["totalMissing"]!.GetValue<int>());
