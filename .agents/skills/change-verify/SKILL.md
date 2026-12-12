@@ -15,6 +15,7 @@ Route every change to the minimum sufficient verification tier through `./pal.ps
   ```
   Rules are driven by `tests/affected-map.psd1` and static `.csproj` reverse `ProjectReference` closures.
 - **Run T0 (local fast feedback)**:
+  - **Inner-loop iteration**: target a single test project/class with `./pal.ps1 test unit --project <core|analyzers|extract|solver> --filter <ClassOrMethod>` (seconds per cycle) before running the full suite as the final gate.
   - Pure docs -> `test affected` exits `0` (no-op); still run `./pal.ps1 test check-arch` when changing docs, skills, or ledger exporters so links, hygiene, and guardrails are verified.
   - `src/Pal.Core`, `tools/Pal.Extract`, `src/Pal.BattleSolver`, `tools/Pal.SolveBattle`, or `pal.ps1`/`scripts/` -> `./pal.ps1 ci dotnet` (includes syntax, unit boundary, repo hygiene, map self-check, capability ledger check, `PalFrontDoor.Tests.ps1`, and all pure-.NET unit + CLI integration suites).
   - Prepare scripts or native resource profiles -> `./pal.ps1 ci prepare`.

@@ -105,7 +105,7 @@ public sealed class NativeCampaignData
     private readonly Dictionary<int, PalCampaignEnemy> enemiesById;
     private readonly Dictionary<int, PalCampaignBattleField> battleFieldsById;
     private readonly Dictionary<int, PalSprite> enemySpriteCache = new();
-    private readonly Dictionary<int, PalSprite> fighterSpriteCache = new();
+    private readonly Dictionary<int, PalSprite> fighterSpriteCache;
     private readonly Dictionary<int, PalSprite> fireSpriteCache = new();
     private readonly Dictionary<int, PalSprite> itemBitmapCache = new();
     private readonly Dictionary<int, BattleMagicVisualSpec?> magicVisualCache = new();
@@ -146,7 +146,8 @@ public sealed class NativeCampaignData
         string? fireSpritesDirectory,
         string? effectSpritesDirectory,
         string? itemBitmapsDirectory,
-        string? uiSpritesDirectory)
+        string? uiSpritesDirectory,
+        Dictionary<int, PalSprite>? preloadedFighterSprites = null)
     {
         CampaignDataUri = campaignDataUri;
         Data = data;
@@ -159,6 +160,7 @@ public sealed class NativeCampaignData
         this.objectsById = objectsById;
         this.enemiesById = enemiesById;
         this.battleFieldsById = battleFieldsById;
+        fighterSpriteCache = preloadedFighterSprites ?? new Dictionary<int, PalSprite>();
         EnemySpritesDirectory = enemySpritesDirectory?.TrimEnd('/');
         FighterSpritesDirectory = fighterSpritesDirectory?.TrimEnd('/');
         FireSpritesDirectory = fireSpritesDirectory?.TrimEnd('/');
@@ -498,6 +500,12 @@ public sealed class NativeCampaignData
             magicMenu.Add(new BattleMagicMenuBinding(obj.ObjectId, costMp, applyToAll, usableOutsideBattle));
         }
 
+        var fighterSprites = LoadBoundFighterSprites(fighterSpritesDirectory);
+        int[] boundEquipmentBattleSprites = fighterSprites
+            .Where(pair => pair.Key is >= 1 and <= 65535 && pair.Value.Frames is not null
+                && Enumerable.Range(0, 10).All(index => pair.Value.Frames.Any(frame => frame.Index == index)))
+            .Select(pair => pair.Key).ToArray();
+
         var battleContent = new TriggerBattleContent(
             roleSnapshots,
             players,
@@ -509,7 +517,8 @@ public sealed class NativeCampaignData
             shopObjects: shopObjects.Values.ToArray(),
             stores: stores,
             magics: magics,
-            allowFullRoster: true);
+            allowFullRoster: true,
+            boundEquipmentBattleSpriteIds: boundEquipmentBattleSprites);
 
         int[] storeZeroItems = data.GetAlchemyItems().Where(id => id is >= 1 and <= 65535).ToArray();
         var enemyTemplates = new BattleEnemyTemplateTable(enemyTemplatesList);
@@ -532,7 +541,8 @@ public sealed class NativeCampaignData
             fireSpritesDirectory,
             effectSpritesDirectory,
             itemBitmapsDirectory,
-            uiSpritesDirectory);
+            uiSpritesDirectory,
+            fighterSprites);
     }
 
     private static Dictionary<int, string> ResolveEffectiveObjectViews(
@@ -702,6 +712,53 @@ public sealed class NativeCampaignData
             equipObjects[obj.ObjectId] = equipObj;
         }
         return (equipMenu, equipObjects);
+    }
+
+    /// <summary>Builds exploration magic-menu bindings from <see cref="BattleContent"/> plus any
+    /// runtime-promoted or role/growth-learned magic objects (e.g. level-up spells like 344 whose
+    /// retail record view stayed undetermined due to unrelated script hints).</summary>
+    public IReadOnlyList<BattleMagicMenuBinding> BuildMagicMenuContext(RoleLiveState? liveRoles = null)
+    {
+        var bindings = BattleContent.MagicMenu.ToDictionary(b => b.ObjectId);
+        var costByMagicNum = new Dictionary<int, int>();
+        foreach (var magic in BattleContent.Magics)
+            costByMagicNum[magic.MagicNumber] = magic.CostMp;
+
+        var candidates = new HashSet<int>();
+        foreach (var obj in objectsById.Values)
+        {
+            if (obj.ObjectId is < 1 or > 65535) continue;
+            bool isMagic = (ObjectTable is not null && ObjectTable.TryGet(obj.ObjectId, out var objRec) && objRec!.Kind == ObjectUnionKind.Magic)
+                || string.Equals(obj.View, "magic", StringComparison.OrdinalIgnoreCase);
+            if (isMagic) candidates.Add(obj.ObjectId);
+        }
+        foreach (var role in BattleContent.InitialRoles.Values)
+        {
+            foreach (int magicId in role.Magics)
+                if (magicId is >= 1 and <= 65535) candidates.Add(magicId);
+            if (role.CooperativeMagic is >= 1 and <= 65535)
+                candidates.Add(role.CooperativeMagic);
+        }
+        foreach (var growth in BattleContent.GrowthByRole.Values)
+            foreach (var lum in growth.LevelUpMagics)
+                if (lum.MagicId is >= 1 and <= 65535) candidates.Add(lum.MagicId);
+        if (liveRoles is not null)
+        {
+            for (int roleId = 0; roleId < liveRoles.Roles.Count; roleId++)
+                foreach (int magicId in liveRoles.Roles[roleId].Magics)
+                    if (magicId is >= 1 and <= 65535) candidates.Add(magicId);
+        }
+
+        foreach (int id in candidates)
+        {
+            if (bindings.ContainsKey(id) || !objectsById.TryGetValue(id, out var obj)) continue;
+            int costMp = costByMagicNum.TryGetValue(obj.MagicNumber, out int c) ? c : 0;
+            bool usableOutsideBattle = (obj.MagicFlags & (1 << 0)) != 0;
+            bool applyToAll = (obj.MagicFlags & (1 << 4)) != 0;
+            bindings[id] = new BattleMagicMenuBinding(id, costMp, applyToAll, usableOutsideBattle);
+        }
+
+        return bindings.Values.OrderBy(b => b.ObjectId).ToArray();
     }
 
     /// <summary>Returns prepared BALL item bitmaps keyed by ObjectId when --item-bitmaps is configured,
@@ -1002,6 +1059,33 @@ public sealed class NativeCampaignData
         if (uri.Length > 0)
             effectSpriteCache = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         return effectSpriteCache;
+    }
+
+    private static Dictionary<int, PalSprite> LoadBoundFighterSprites(string? directory)
+    {
+        var sprites = new Dictionary<int, PalSprite>();
+        if (string.IsNullOrEmpty(directory)) return sprites;
+        string spriteDirectory = $"{directory.TrimEnd('/')}/Sprites";
+        IEnumerable<string> files = ResourceLoader.ListDirectory(spriteDirectory);
+        // ResourceLoader supplies original names from exported packs. Newly saved native
+        // resources can also live in a loose overlay that the pack's directory listing omits.
+        string looseDirectory = ProjectSettings.GlobalizePath(spriteDirectory);
+        if (Directory.Exists(looseDirectory))
+            files = files.Concat(Directory.EnumerateFiles(looseDirectory).Select(file => Path.GetFileName(file)));
+        foreach (string file in files.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal))
+        {
+            if (Path.GetExtension(file) is not (".res" or ".tres")
+                || !int.TryParse(Path.GetFileNameWithoutExtension(file), out int spriteId)
+                || spriteId is < 1 or > 65535 || sprites.ContainsKey(spriteId)) continue;
+            string uri = ResolveSpriteUri(directory.TrimEnd('/'), spriteId);
+            if (uri.Length == 0) continue;
+            var sprite = ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            if (sprite is null) continue;
+            if (sprite.SpriteId != spriteId)
+                throw new InvalidDataException($"{uri}: fighter sprite ID {sprite.SpriteId} differs from resource ID {spriteId}.");
+            sprites.Add(spriteId, sprite);
+        }
+        return sprites;
     }
 
     private static PalSprite? LoadSpriteCached(string? directory, int chunkId, Dictionary<int, PalSprite> cache)

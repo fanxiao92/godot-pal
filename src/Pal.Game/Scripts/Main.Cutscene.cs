@@ -310,7 +310,7 @@ public partial class Main
         var roles = newGame.RoleLiveState;
         var cash = newGame.CashLiveState;
         var inventory = newGame.InventoryLiveState;
-        var restoreContent = manifest.BuildSaveRestoreContent();
+        var restoreContent = manifest.BuildSaveRestoreContent(worldCampaign?.BattleContent);
         var equipment = BattleEquipmentState.Initialize(
             roles.Roles.Keys.Order().Select(id => roles.Roles[id].Equipment).ToArray(),
             restoreContent.EquipmentObjects);

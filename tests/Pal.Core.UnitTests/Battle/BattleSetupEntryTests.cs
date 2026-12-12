@@ -308,6 +308,22 @@ public sealed class BattleSetupEntryTests
     }
 
     [Fact]
+    public void Script_setParty_deduplicates_repeated_role_slots_preserving_order()
+    {
+        var scripts = Scripts(
+            Command(1, 0x75, "setParty", new() { ["roleId0"] = 1, ["roleId1"] = 6, ["roleId2"] = 1 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Exception? rejected = Record.Exception(() => battle.Advance());
+        Assert.Null(rejected);
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.Equal(new[] { 0, 5 }, result.State.PartyRoleIds);
+        Assert.Equal(new[] { 0, 5 }, result.State.Poisons.Select(p => p.RoleId));
+    }
+
+    [Fact]
     public void Battle_dialogue_waits_for_receipt_and_keeps_clear_parts_and_delayed_replay_deterministic()
     {
         var scripts = Scripts(

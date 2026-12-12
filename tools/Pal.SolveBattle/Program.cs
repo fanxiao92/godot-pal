@@ -9,7 +9,7 @@ return SolverCommand.Run(args);
 
 internal static class SolverCommand
 {
-    private const string Usage = "Use --input <battle-setup.json> [--data <data-hash.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--out <report.json>], or --batch <manifest.json> --out <report-directory>.";
+    private const string Usage = "Use --input <battle-setup.json> [--data <data-hash.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--summary] [--out <report.json>], or --batch <manifest.json> --out <report-directory>.";
     private static readonly string[] Allowed = ["input", "data", "equipment-plan", "batch", "goal", "beam-width", "node-limit", "time-limit-ms", "round-limit", "candidate-limit", "out"];
     private static readonly JsonSerializerOptions InputOptions = new()
     {
@@ -22,18 +22,31 @@ internal static class SolverCommand
     internal static int Run(string[] arguments)
     {
         Dictionary<string, string> options = new(StringComparer.Ordinal);
+        bool emitSummary = false;
         SolveReport report;
         try
         {
-            for (int i = 0; i < arguments.Length; i += 2)
+            for (int i = 0; i < arguments.Length;)
             {
                 string key = arguments[i].StartsWith("--", StringComparison.Ordinal) ? arguments[i][2..] : "";
+                if (key == "summary")
+                {
+                    if (emitSummary) throw new ArgumentException();
+                    emitSummary = true;
+                    i += 1;
+                    continue;
+                }
                 if (!Allowed.Contains(key) || i + 1 >= arguments.Length || string.IsNullOrWhiteSpace(arguments[i + 1]) ||
                     arguments[i + 1].StartsWith("--", StringComparison.Ordinal) || !options.TryAdd(key, arguments[i + 1]))
                     throw new ArgumentException();
+                i += 2;
             }
             if (options.ContainsKey("input") == options.ContainsKey("batch")) throw new ArgumentException();
-            if (options.ContainsKey("batch")) return RunBatch(options);
+            if (options.ContainsKey("batch"))
+            {
+                if (emitSummary) throw new ArgumentException();
+                return RunBatch(options);
+            }
             BattleGoal? goal = options.TryGetValue("goal", out string? value) ? value switch
             {
                 "win" => BattleGoal.Win, "lose" => BattleGoal.Lose,
@@ -74,6 +87,15 @@ internal static class SolverCommand
                 json = SolveReportJson.Serialize(report);
                 Console.Error.WriteLine("Report could not be written. Choose a writable --out <report.json>.");
             }
+        }
+        if (emitSummary)
+        {
+            string outcome = report.Replay?.Outcome.ToString() ?? "none";
+            string verified = (report.Replay?.Passed ?? false) ? "true" : "false";
+            Console.Error.WriteLine(
+                $"[solve-summary] conclusion={report.Conclusion} outcome={outcome} rounds={report.Rounds.Count} " +
+                $"nodes={report.Scope.NodesEvaluated} elapsedMs={report.Scope.ElapsedMilliseconds} " +
+                $"stop={report.Scope.StopCondition} verified={verified}");
         }
         Console.WriteLine(json);
         return report.Conclusion == "invalid_input" ? 1 : 0;

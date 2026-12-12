@@ -229,7 +229,7 @@ public static class YamlE2ERunner
                     defaultSaveNamespace: session.SaveNamespace,
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
-                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main, runner, dl));
+                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main.GetViewport(), runner, dl));
             if (doc.UsePolicyDriver)
             {
                 var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
@@ -500,7 +500,7 @@ public static class YamlE2ERunner
                             : step.Name;
                         int settle = Math.Max(0, step.SettleFrames);
                         for (int i = 0; i < settle; i++) await AwaitFrame();
-                        var image = await CaptureNextFramePostDrawAsync(main, runner, deadline);
+                        var image = await CaptureNextFramePostDrawAsync(main.GetViewport(), runner, deadline);
                         double tol = step.TolerancePercent ?? doc.TolerancePercent;
                         bool requireGolden = step.RequireGolden ?? doc.RequireGolden;
                         var cmp = GoldenComparator.CompareOrUpdate(
@@ -841,24 +841,35 @@ public static class YamlE2ERunner
         }
     }
 
-    private static async Task<Image> CaptureNextFramePostDrawAsync(Main main, ISceneRunner runner, ulong deadline)
+    internal static async Task<Image> CaptureNextFramePostDrawAsync(Viewport viewport, ISceneRunner runner, ulong deadline)
     {
         Image? captured = null;
+        Exception? captureError = null;
         void OnPostDraw()
         {
-            if (captured is not null) return;
-            captured = main.GetViewport().GetTexture().GetImage();
+            if (captured is not null || captureError is not null) return;
+            try { captured = viewport.GetTexture().GetImage(); }
+            catch (Exception ex) { captureError = ex; }
         }
         RenderingServer.FramePostDraw += OnPostDraw;
         try
         {
-            while (captured is null)
+            // Submit deferred CanvasItem redraws before requesting a GPU frame. Natural drawing
+            // may pause while process frames continue; capture must not depend on window focus.
+            await runner.AwaitIdleFrame();
+            if (Time.GetTicksMsec() > deadline)
+                throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
+            if (captured is null && captureError is null)
+                RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
+            while (captured is null && captureError is null)
             {
                 if (Time.GetTicksMsec() > deadline)
                     throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
                 await runner.AwaitIdleFrame();
             }
-            return captured;
+            if (captureError is not null)
+                throw new InvalidOperationException("FramePostDraw screenshot readback failed.", captureError);
+            return captured!;
         }
         finally
         {

@@ -476,7 +476,13 @@ try {
 
     # Verify test e2e forwards --scope to T3 scope validation
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
-    $e2eScopeRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--out', $e2eScopeOut)
+    $prevGpuLockDirScope = $env:PAL_GPU_SLOT_LOCK_DIR
+    try {
+        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $workDir 'e2e-bad-scope-gpu-slots'
+        $e2eScopeRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--out', $e2eScopeOut)
+    } finally {
+        if ($null -eq $prevGpuLockDirScope) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuLockDirScope }
+    }
     Assert-Equal 1 $e2eScopeRes.ExitCode 'test e2e --gpu --scope bogus must exit 1'
     Assert-True ($e2eScopeRes.StdErr -match 'Unsupported T3 assets scope') 'test e2e must forward --scope to Resolve-T3PrepareScope'
 
@@ -2052,9 +2058,11 @@ PrepareSignature = "$Signature"
 
     $prevEnvPck38 = $env:PAL_ASSETS_PACK_DIR
     $prevRaw38 = $env:PAL_RAW_DATA_DIR
+    $prevGpuLock38 = $env:PAL_GPU_SLOT_LOCK_DIR
     try {
         Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
         Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $pckRoot38 'gpu-slots'
 
         # 38a. Explicit CLI dir resolves cleanly, extracts PrepareSignature, and maps GoldensDir from raw:sha256-...
         $cfgCli = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -ExplicitPackDir $validPckDir38 -EnvPackDir $null -Scope 'full'
@@ -2160,6 +2168,8 @@ PrepareSignature = "$Signature"
         else { $env:PAL_ASSETS_PACK_DIR = $prevEnvPck38 }
         if ($null -eq $prevRaw38) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_RAW_DATA_DIR = $prevRaw38 }
+        if ($null -eq $prevGpuLock38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuLock38 }
     }
     Pass 'External read-only .pck front-door resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility'
 

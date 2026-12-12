@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -64,8 +66,57 @@ public sealed class YamlScenarioDocument
             .WithNamingConvention(CamelCaseNamingConvention.Instance)
             .IgnoreUnmatchedProperties()
             .Build();
-        return deserializer.Deserialize<YamlScenarioDocument>(yamlText)
+        var parsed = deserializer.Deserialize<YamlScenarioDocument>(yamlText)
             ?? throw new System.IO.InvalidDataException("YAML scenario deserialized to null.");
+        ValidateStepContracts(parsed);
+        return parsed;
+    }
+
+    private static readonly Regex LastOutcomeWonRegex = new(
+        @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static void ValidateStepContracts(YamlScenarioDocument doc)
+    {
+        IEnumerable<YamlScenarioStep> AllSteps()
+        {
+            foreach (var s in doc.Steps) yield return s;
+            foreach (var session in doc.Sessions)
+                foreach (var s in session.Steps) yield return s;
+            foreach (var phase in doc.Phases)
+            {
+                foreach (var s in phase.Steps) yield return s;
+                foreach (var session in phase.Sessions)
+                    foreach (var s in session.Steps) yield return s;
+            }
+        }
+
+        int index = 0;
+        foreach (var step in AllSteps())
+        {
+            index++;
+            string action = step.Action?.Trim() ?? "";
+            if ((string.Equals(action, "world_battle_rounds", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(action, "battle_attack_rounds", StringComparison.OrdinalIgnoreCase))
+                && !string.IsNullOrWhiteSpace(step.Condition)
+                && LastOutcomeWonRegex.IsMatch(step.Condition)
+                && !string.Equals(step.BattleGoal?.Trim(), "win", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"Scenario '{doc.Name}' step #{index} ('{action}') requires 'lastOutcome == Won' in condition " +
+                    $"but declares battleGoal='{step.BattleGoal ?? "<default>"}'. Set 'battleGoal: win' explicitly " +
+                    "so battles with a loss branch cannot settle as Lost.");
+            }
+
+            if (string.Equals(action, "walk_to", StringComparison.OrdinalIgnoreCase)
+                && step.AutoBattleOnEncounter
+                && string.IsNullOrWhiteSpace(step.BattleGoal))
+            {
+                throw new InvalidDataException(
+                    $"Scenario '{doc.Name}' step #{index} ('walk_to') enables 'autoBattleOnEncounter: true' " +
+                    "without an explicit 'battleGoal'. Set 'battleGoal: win-or-escape' (or 'win') explicitly.");
+            }
+        }
     }
 
     private static void ValidateBudgetScalar(YamlMappingNode mapping, string key, int minimum)

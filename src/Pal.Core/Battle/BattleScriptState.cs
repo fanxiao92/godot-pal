@@ -240,7 +240,7 @@ internal sealed class BattleScriptState
             case "setParty":
             {
                 int[] nextParty = new[] { command.Role0, command.Role1, command.Role2 }
-                    .Where(role => role != 0).Select(role => role - 1).ToArray();
+                    .Where(role => role != 0).Select(role => role - 1).Distinct().ToArray();
                 if (nextParty.Length == 0) nextParty = [0];
                 context.PartyPoisons?.ResetForPartyChange(nextParty);
                 PartyRoles = Array.AsReadOnly(nextParty);

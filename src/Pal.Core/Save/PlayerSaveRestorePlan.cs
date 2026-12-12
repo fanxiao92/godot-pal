@@ -10,7 +10,8 @@ public sealed record PlayerSaveRestoreContent(
     IReadOnlyDictionary<int, BattleEquipmentObject> EquipmentObjects,
     IReadOnlySet<int> MagicObjects,
     IReadOnlySet<int> ItemObjects,
-    IReadOnlyDictionary<int, int> PoisonLevels);
+    IReadOnlyDictionary<int, int> PoisonLevels,
+    IReadOnlyDictionary<int, BattleRoleSnapshot>? BaselineRoles = null);
 
 /// <summary>The role-domain restore candidate: freshly constructed live owners seeded from one
 /// decoded v2 snapshot (D2–D9).</summary>
@@ -36,7 +37,7 @@ public static class PlayerSaveRestorePlan
         ValidateContentClosures(save, content);
 
         var ordered = save.Roles.OrderBy(role => role.RoleId).ToArray();
-        var roles = new RoleLiveState(ordered.Select(RoleRecord).ToArray());
+        var roles = new RoleLiveState(ordered.Select(role => RoleRecord(role, content.BaselineRoles)).ToArray());
         var equipment = BattleEquipmentState.Initialize(
             ordered.Select(role => role.Equipment).ToArray(), content.EquipmentObjects);
 
@@ -64,14 +65,29 @@ public static class PlayerSaveRestorePlan
                 throw new InvalidDataException($"$.inventory.itemId: item object {slot.ItemId} is not in the prepared item closure.");
     }
 
-    private static BattleRoleSnapshot RoleRecord(PlayerSaveRole role) => new(
-        role.RoleId, role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
-        new BattleExperienceSnapshot(role.PrimaryExperience.Value, role.PrimaryExperience.Level, role.PrimaryExperience.Count),
-        role.HiddenExperience.ToDictionary(pair => pair.Key,
-            pair => new BattleExperienceSnapshot(pair.Value.Value, pair.Value.Level, pair.Value.Count), StringComparer.Ordinal),
-        role.Equipment, role.Magics, new int[PlayerSaveContract.RoleStatusCount], role.CoveredByRoleId,
-        role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate)
+    private static BattleRoleSnapshot RoleRecord(
+        PlayerSaveRole role,
+        IReadOnlyDictionary<int, BattleRoleSnapshot>? baselineRoles)
     {
-        SpriteNum = role.SpriteNum ?? 0,
-    };
+        BattleRoleSnapshot? baseline = baselineRoles is not null && baselineRoles.TryGetValue(role.RoleId, out var row)
+            ? row
+            : null;
+        return new(
+            role.RoleId, role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
+            new BattleExperienceSnapshot(role.PrimaryExperience.Value, role.PrimaryExperience.Level, role.PrimaryExperience.Count),
+            role.HiddenExperience.ToDictionary(pair => pair.Key,
+                pair => new BattleExperienceSnapshot(pair.Value.Value, pair.Value.Level, pair.Value.Count), StringComparer.Ordinal),
+            role.Equipment, role.Magics, new int[PlayerSaveContract.RoleStatusCount], role.CoveredByRoleId,
+            role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate)
+        {
+            Avatar = baseline?.Avatar ?? 0,
+            BattleSprite = role.BattleSprite ?? baseline?.BattleSprite ?? 0,
+            SpriteNum = role.SpriteNum ?? baseline?.SpriteNum ?? 0,
+            NameWord = baseline?.NameWord ?? 0,
+            AttackAll = baseline?.AttackAll ?? 0,
+            PoisonResistance = baseline?.PoisonResistance ?? 0,
+            WalkFrames = baseline?.WalkFrames ?? 0,
+            CooperativeMagic = baseline?.CooperativeMagic ?? 0,
+        };
+    }
 }

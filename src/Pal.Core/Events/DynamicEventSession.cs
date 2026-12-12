@@ -1206,11 +1206,12 @@ public sealed partial class DynamicEventWorld
     }
 
     /// <summary>script.c 0x0075: replace the party with operand+1 roles (0 = empty); the empty
-    /// party keeps role0 (the reference's Dream 2.11 behavior). Arms PendingPlayerSpriteReload
-    /// and bumps PartyCompositionVersion so hosts reload sprites and refresh party menus.</summary>
+    /// party keeps role0 (the reference's Dream 2.11 behavior). Distinct order-preserving
+    /// roles keep poison/equipment/battle role-id invariants valid on repeated slots (e.g. L4125 [5,6,5]).
+    /// Arms PendingPlayerSpriteReload and bumps PartyCompositionVersion so hosts reload sprites and refresh party menus.</summary>
     internal void SetParty(int role0, int role1, int role2)
     {
-        var roles = new[] { role0, role1, role2 }.Where(r => r != 0).Select(r => r - 1).ToArray();
+        var roles = new[] { role0, role1, role2 }.Where(r => r != 0).Select(r => r - 1).Distinct().ToArray();
         PartyRoles = Array.AsReadOnly(roles.Length > 0 ? roles : [0]);
         PendingPlayerSpriteReload = true;
         PartyCompositionVersion++;
@@ -1243,11 +1244,16 @@ public sealed partial class DynamicEventWorld
         PublishWorldChanged();
     }
 
-    /// <summary>script.c 0x009A: one signed state word for a contiguous object-ID range.</summary>
+    /// <summary>script.c 0x009A: one signed state word for a contiguous object-ID range.
+    /// Empty ranges (from &gt; to, e.g. shared @3065 with to=0) run zero loop iterations like script.c.</summary>
     internal void SetStateRange(int fromEventObjectId, int toEventObjectId, int state, TriggerPosition position)
     {
-        if (fromEventObjectId == 0 || toEventObjectId < fromEventObjectId)
-            throw new InvalidDataException($"{position}: setStateRange requires a nonempty object-ID range.");
+        if (fromEventObjectId < 0 || toEventObjectId < 0)
+            throw new InvalidDataException($"{position}: setStateRange object IDs must be non-negative.");
+        if (toEventObjectId < fromEventObjectId)
+            return;
+        if (fromEventObjectId == 0)
+            throw new InvalidDataException($"{position}: setStateRange requires a 1-based object-ID range.");
         for (int id = fromEventObjectId; id <= toEventObjectId; id++) Require(id, position).State = state;
         PublishWorldChanged();
     }
@@ -1718,6 +1724,9 @@ public sealed class DynamicEventSession
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
+                // Search/touch parks a request before the host presents the scene and starts it.
+                // Rendering may take longer than one tick; keep the world frozen until then.
+                if (PendingTrigger is not null && Trigger is null) return false;
                 return UpdateTriggerTick(ticksMilliseconds);
             case DynamicEventPhase.Returning:
                 if (unchecked((int)(returnDeadline - ticksMilliseconds)) > 0) return false;

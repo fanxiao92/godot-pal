@@ -118,6 +118,90 @@ public sealed partial class MidbattleRoleHookTests
     }
 
     [Fact]
+    public void Enemy_strike_crossing_dying_threshold_with_zero_dying_script_on_last_action_settles_round_cleanly()
+    {
+        // Enemy acts LAST in the round (Dex 1 vs players' Dex 100), crosses role1's dying threshold,
+        // and role1 has DyingScript == 0. DetectRoleHook must return false so SettleRoundOrFinish
+        // still runs and transitions back to Selecting instead of leaving Resolving at queue.Count.
+        var definition = new ClassicBattleDefinition(
+            [new ClassicBattlePlayer(0, 200, 200, 40, 20, 100) { CoveredByRoleId = 2 },
+             new ClassicBattlePlayer(1, 60, 240, 20, 0, 100) { CoveredByRoleId = 0, DyingScript = 0 }],
+            [new ClassicBattleEnemy(7, 0, 500, 8, 0, 1, 1)]);
+        Draw[] strikeRole1 = [I(1, 2, 1), I(0, 5, 1), F(1f, 1.125f, 1), I(2, 3, 2)];
+        var random = new ScriptedRandom([.. Queue3, .. Strike, .. strikeRole1, .. EnemyHit1, .. Queue3]);
+        var session = new ClassicBattleSession(definition, random);
+        session.SelectAttack(0, 0);
+        session.SelectAttack(1, 0);
+        Assert.True(session.ResolveNextAction()); // player 0
+        Assert.True(session.ResolveNextAction()); // player 1
+        Assert.True(session.ResolveNextAction()); // enemy (last action) crosses dying threshold with DyingScript == 0
+        Assert.Null(session.Current.PendingRoleHook);
+        Assert.Equal(16, session.Current.Players[1].Hp);
+        Assert.Equal(ClassicBattlePhase.Selecting, session.Current.Phase);
+        // Next round must start cleanly without IndexOutOfRangeException.
+        session.SelectAttack(0, 0);
+        session.SelectAttack(1, 0);
+        Assert.Equal(ClassicBattlePhase.Resolving, session.Current.Phase);
+        random.AssertExhausted();
+    }
+
+    [Fact]
+    public void Role_hook_writeback_falls_back_to_NameObjectId_when_loaded_role_NameWord_is_zero()
+    {
+        // Loaded saves can carry NameWord == 0 on BattleRoleSnapshot. When a mid-battle role hook
+        // finishes and advances its script word, TriggerScriptSession must fall back to NameObjectId
+        // (1..65535) instead of writing objectId == 0 into world.objectScripts.
+        var fixture = Fixture();
+        var original = Content(60);
+        var players = original.Players
+            .Select(p => p.RoleId == 1
+                ? p with { NameObjectId = 37, Hp = 60, MaxHp = 240, Defense = 0, CoveredByRoleId = 0, DyingScript = 5 }
+                : p with { NameObjectId = 36, Hp = 60, MaxHp = 240, Defense = 0, CoveredByRoleId = 1, DyingScript = 5 })
+            .ToArray();
+        var roles = original.InitialRoles.Values
+            .Select(r => r with { NameWord = 0, Hp = 60, MaxHp = 240, Defense = 0, CoveredByRoleId = r.RoleId == 0 ? 1 : 0 })
+            .ToArray();
+        var roleLiveState = new RoleLiveState(roles);
+        var content = new TriggerBattleContent(roles, players, original.GrowthByRole, original.EnemyTeams, allowFullRoster: true);
+        var world = DynamicEventWorld.ForHost(
+            new Pal.Core.Exploration.StaticSceneRules(new Pal.Core.Exploration.SceneMap(1, new uint[16384]), []),
+            new Pal.Core.Exploration.StaticLeader(64, 64, 0, 1, 1, 1,
+                new Pal.Core.Exploration.SceneSprite(1, [new Pal.Core.Exploration.SceneFrame(0, 16, 16)])),
+            1, 1, 1, roleLiveState, [0, 1]);
+        using var random = OriginalBattleRandom.FromState(12345u);
+        var script = TriggerScriptSession.ForSharedRoles(fixture.Load(), Language(), content, random,
+            roleLiveState, world);
+        script.StartAtAddress(1, 28);
+        var battle = script.PendingBattle!.Session;
+        battle.SelectAttack(0, 0);
+        battle.SelectAttack(1, 0);
+        int guard = 100;
+        bool sawHookDisplay = false;
+        while (battle.Result is null && --guard > 0)
+        {
+            if (battle.PendingPause is { } pause)
+            {
+                if (pause.Kind == "display") sawHookDisplay = true;
+                Assert.True(battle.Acknowledge(pause.Sequence));
+                continue;
+            }
+            if (battle.Current.Phase == ClassicBattlePhase.Selecting)
+            {
+                for (int i = 0; i < battle.Current.Players.Count; i++)
+                    if (battle.Current.Players[i].Hp > 0)
+                        battle.SelectAttack(i, 0);
+                continue;
+            }
+            Assert.True(battle.Advance());
+        }
+        Assert.True(guard > 0);
+        Assert.True(sawHookDisplay, "Expected dying role hook to fire and publish a display pause.");
+        Assert.NotNull(battle.Result);
+        Assert.DoesNotContain(battle.Result!.State.ObjectScripts, s => s.ObjectId == 0);
+        Assert.Contains(battle.Result.State.ObjectScripts, s => (s.ObjectId == 36 || s.ObjectId == 37) && s.SlotIndex == 1);
+    }
+
+    [Fact]
     public void Selected_entry_preflights_every_hook_branch_and_accepts_nonzero_scripts()
     {
         var events = Fixture().Load();

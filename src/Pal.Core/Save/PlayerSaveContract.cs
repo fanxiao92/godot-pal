@@ -131,11 +131,15 @@ public sealed class PlayerSaveRole
     /// <summary>Optional M10-A9 role sprite override (PLAYERROLES rgwSpriteNum / 0x0065).
     /// Null in older M7/M8/M9 v2 saves that omit it; restore falls back to static baseline.</summary>
     public int? SpriteNum { get; }
+    /// <summary>Optional role battle-sprite override (PLAYERROLES rgwSpriteNumInBattle / 0x001A field 1).
+    /// Null in older v2 saves that omit it; restore falls back to static baseline.</summary>
+    public int? BattleSprite { get; }
 
     public PlayerSaveRole(int roleId, int level, int hp, int maxHp, int mp, int maxMp,
         PlayerSaveExperience primaryExperience, IReadOnlyDictionary<string, PlayerSaveExperience> hiddenExperience,
         IReadOnlyList<int> equipment, IReadOnlyList<int> magics, int coveredByRoleId,
-        int attack, int magicPower, int defense, int dexterity, int fleeRate, int? spriteNum = null)
+        int attack, int magicPower, int defense, int dexterity, int fleeRate, int? spriteNum = null,
+        int? battleSprite = null)
     {
         if (roleId is < 0 or >= PlayerSaveContract.RoleCount)
             throw new InvalidDataException("$.roles.roleId: expected 0..5 (MAX_PLAYER_ROLES).");
@@ -164,6 +168,8 @@ public sealed class PlayerSaveRole
             throw new InvalidDataException("$.roles.panel: permanent base panel words must be WORDs (0..65535).");
         if (spriteNum is < 0 or > 65535)
             throw new InvalidDataException("$.roles.spriteNum: expected a WORD (0..65535).");
+        if (battleSprite is < 0 or > 65535)
+            throw new InvalidDataException("$.roles.battleSprite: expected a WORD (0..65535).");
         RoleId = roleId;
         Level = level;
         Hp = hp;
@@ -182,6 +188,7 @@ public sealed class PlayerSaveRole
         Dexterity = dexterity;
         FleeRate = fleeRate;
         SpriteNum = spriteNum;
+        BattleSprite = battleSprite;
     }
 }
 

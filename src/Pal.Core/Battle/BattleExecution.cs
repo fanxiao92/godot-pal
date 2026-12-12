@@ -25,20 +25,26 @@ internal sealed class BattleExecution
     private readonly int acknowledged;
     private readonly bool enablePresentationPauses;
     private readonly IReadOnlyDictionary<int, bool> choiceDecisions;
+    private readonly bool captureEventStates;
+    private readonly int? autoContinueUntilRound;
     private int pauseCount;
     private int caller, lastCaller;
     private readonly BattleScriptState scriptState;
     private readonly BattleScriptContext scriptContext;
 
     internal BattleExecution(BattleSetup setup, BattleDataRepository repository, int acknowledged = 0,
-        bool enablePresentationPauses = false, IReadOnlyDictionary<int, bool>? choiceDecisions = null)
+        bool enablePresentationPauses = false, IReadOnlyDictionary<int, bool>? choiceDecisions = null,
+        bool captureEventStates = true, int? autoContinueUntilRound = null)
     {
         ArgumentNullException.ThrowIfNull(setup);
         ArgumentNullException.ThrowIfNull(repository);
-        this.setup = BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
+        // BattleSession owns the detached, validated BattleSetup snapshot; BattleExecution never mutates it.
+        this.setup = setup;
         this.acknowledged = acknowledged;
         this.enablePresentationPauses = enablePresentationPauses;
         this.choiceDecisions = choiceDecisions ?? new Dictionary<int, bool>();
+        this.captureEventStates = captureEventStates;
+        this.autoContinueUntilRound = autoContinueUntilRound;
         data = repository.Resolve(this.setup.DataVersion);
         var state = this.setup.State;
         caller = state.Script.Caller;
@@ -68,7 +74,8 @@ internal sealed class BattleExecution
             data.Content.GrowthForParty(combatRoles),
             random, equipment, runEnemyBattleEndScripts: true, isBossBattle: this.setup.Configuration.IsBoss,
             readRoleHookScript: ReadRoleHookScript, cashLiveState: cash, enableCombatScripts: true,
-            runEnemyScript: (combat, address, slot) => RunScript(address, slot, combat).NextEntry);
+            runEnemyScript: (combat, address, slot) => RunScript(address, slot, combat).NextEntry,
+            boundEquipmentBattleSpriteIds: data.Content.BoundEquipmentBattleSpriteIds);
         lifecycle.BindMagicContext(data.Objects, magics, data.BattlefieldMagicEffects);
         lifecycle.BindPoisonContext(poisons,
             (address, role) => RunScript(address, role, lifecycle.ActiveCombat!).NextEntry,
@@ -99,7 +106,7 @@ internal sealed class BattleExecution
             Statuses = role.Statuses, Magics = role.Magics, AttackAll = role.AttackAll != 0,
             CooperativeMagic = role.CooperativeMagic, CoveredByRoleId = role.CoveredByRoleId,
             PoisonResistance = role.PoisonResistance, ElementalResistance = role.ElementalResistance,
-            NameObjectId = fixedPlayer.NameObjectId is null ? null : role.NameWord
+            NameObjectId = fixedPlayer.NameObjectId is null ? null : (role.NameWord > 0 ? role.NameWord : fixedPlayer.NameObjectId)
         };
     }
 
@@ -122,7 +129,8 @@ internal sealed class BattleExecution
         int slot = kind == ClassicBattleHookKind.FriendDeath ? 0 : 1;
         int fallback = kind == ClassicBattleHookKind.FriendDeath ? player.FriendDeathScript : player.DyingScript;
         if (player.NameObjectId is null) return fallback;
-        int name = roles.Roles[player.RoleId].NameWord;
+        int roleName = roles.Roles[player.RoleId].NameWord;
+        int name = roleName > 0 ? roleName : player.NameObjectId.Value;
         return objectScripts.GetValueOrDefault((name, slot),
             data.Objects?.GetPlayer(name) is not null ? data.Objects.GetScriptSlot(name, slot) : fallback);
     }
@@ -135,7 +143,7 @@ internal sealed class BattleExecution
     public ClassicBattleView Current => lifecycle.Current.Combat;
     public BattleStateSnapshot State => CaptureState();
     internal uint RandomState => random.CurrentState;
-    internal string EventHash => Result?.EventHash ?? ComputeEventHash();
+    internal string EventHash => Result?.EventHash ?? (captureEventStates ? ComputeEventHash() : "");
     public IReadOnlyList<BattleEvent> Events => events.AsReadOnly();
     public BattleCommandCatalog QueryCommands(int partyIndex) =>
         PendingPause is null && Result is null ? lifecycle.QueryCommands(partyIndex) : BattleCommandCatalog.Empty;
@@ -209,7 +217,7 @@ internal sealed class BattleExecution
             var frozenEvents = Array.AsReadOnly(events.ToArray());
             Result = new(completion.Outcome, Current.ScriptBattleResult, branch, CaptureState(), random.CurrentState,
                 completion.ExperienceGranted, completion.CashGranted, lifecycle.VictorySettlement,
-                frozenEvents, ComputeEventHash())
+                frozenEvents, captureEventStates ? ComputeEventHash() : "")
                 { ScriptOutcomes = Array.AsReadOnly(scriptOutcomes.ToArray()) };
         }
         return true;
@@ -236,6 +244,7 @@ internal sealed class BattleExecution
             var cmd = data.Scripts.CommandAt(source.Position.SourceAddress);
             if (op is "setDialog" or "restoreScreen")
                 scriptState.RecordWorldEffect(cmd, trigger.Caller);
+            if (!captureEventStates) return;
             var instruction = new BattleScriptEffect(events.Count + 1, source.Position.SourceAddress, op,
                 BattleSetupJson.Canonical(data.Scripts.GetCommandContent(source.Position.SourceAddress)))
             {
@@ -320,7 +329,7 @@ internal sealed class BattleExecution
         int seq = ++pauseCount;
         var pause = new BattlePause(seq, BattlePauseKinds.Choice, confirm.Position.SourceAddress,
             Caller: caller, Choice: new(confirm.Position.SourceAddress, confirm.YesAddress, confirm.NoAddress));
-        events.Add(new(events.Count + 1, "pause", Current, CaptureState(),
+        events.Add(new(events.Count + 1, "pause", Current, captureEventStates ? CaptureState() : setup.State,
             Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()), pause));
         if (choiceDecisions.TryGetValue(seq, out bool decision)) return decision;
         PendingPause = pause;
@@ -332,9 +341,11 @@ internal sealed class BattleExecution
         int? scriptCaller = null)
     {
         var pause = new BattlePause(++pauseCount, kind, address, segment, dialogue, transition, scriptCaller ?? caller);
-        events.Add(new(events.Count + 1, "pause", Current, CaptureState(),
+        events.Add(new(events.Count + 1, "pause", Current, captureEventStates ? CaptureState() : setup.State,
             Array.Empty<BattleSfxEvent>(), pause));
-        if (pauseCount <= acknowledged) return;
+        bool canAutoContinue = autoContinueUntilRound is int maxRound
+            && (kind != BattlePauseKinds.RoundBoundary || Current.Round < maxRound);
+        if (canAutoContinue || pauseCount <= acknowledged) return;
         PendingPause = pause;
         throw new BattleSuspendedException();
     }
@@ -367,7 +378,7 @@ internal sealed class BattleExecution
             .Select(p => new BattlePoisonLevel(p.Key, p.Value)).ToArray())
     };
 
-    private void Record(string kind) => events.Add(new(events.Count + 1, kind, Current, CaptureState(),
+    private void Record(string kind) => events.Add(new(events.Count + 1, kind, Current, captureEventStates ? CaptureState() : setup.State,
         Array.AsReadOnly(lifecycle.DrainSfxEvents().ToArray()))
     {
         RawActionDamage = Current.LastAction?.Attacker == ClassicBattleSide.Enemy ? lifecycle.LastEnemyStrikeRawDamage : 0

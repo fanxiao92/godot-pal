@@ -8,17 +8,23 @@ public sealed class BattleSession
     private readonly BattleSetup setup;
     private readonly BattleDataRepository repository;
     private readonly bool enablePresentationPauses;
+    private readonly bool captureEventStates;
+    private readonly int? autoContinueUntilRound;
     private readonly List<BattleInput> inputs = new();
     private readonly Dictionary<int, bool> choices = new();
     private BattleExecution execution;
     private int acknowledged;
 
-    private BattleSession(BattleSetup setup, BattleDataRepository repository, bool enablePresentationPauses)
+    private BattleSession(BattleSetup setup, BattleDataRepository repository, bool enablePresentationPauses,
+        bool alreadyDetached = false, bool captureEventStates = true, int? autoContinueUntilRound = null)
     {
-        this.setup = BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
+        this.setup = alreadyDetached ? setup : BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
         this.repository = repository;
         this.enablePresentationPauses = enablePresentationPauses;
-        execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices);
+        this.captureEventStates = captureEventStates;
+        this.autoContinueUntilRound = autoContinueUntilRound;
+        execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices,
+            captureEventStates, autoContinueUntilRound);
     }
 
     public static BattleSession StartHeadless(BattleSetup setup, BattleDataRepository data) =>
@@ -39,6 +45,11 @@ public sealed class BattleSession
     public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses) =>
         Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson), enablePresentationPauses);
 
+    /// <summary>Starts a fresh independent execution from this session's already-validated,
+    /// detached setup snapshot without repeating JSON round-trip validation.</summary>
+    public BattleSession Restart(bool captureEventStates = true, int? autoContinueUntilRound = null) =>
+        new(setup, repository, enablePresentationPauses, alreadyDetached: true,
+            captureEventStates: captureEventStates, autoContinueUntilRound: autoContinueUntilRound);
     public BattleResult? Result => execution.Result;
     /// <summary>The exact independent input accepted by this session.</summary>
     public BattleSetup Setup => BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
@@ -104,7 +115,8 @@ public sealed class BattleSession
 
     private void Replay()
     {
-        var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices);
+        var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices,
+            captureEventStates, autoContinueUntilRound);
         foreach (var input in inputs)
         {
             try { replay.Accept(input); }
