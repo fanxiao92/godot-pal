@@ -48,6 +48,26 @@ public sealed class AssetConsumptionRegistryTests
         Assert.Contains(errors, e => e.Contains("test.untracked-exempt", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("src/Pal.Core/Legacy/Foo.cs", "Foo", "Legacy/")]
+    [InlineData("src/Pal.Game/Samples/Bar.cs", "Bar", "Samples/")]
+    [InlineData("src/Pal.Game/Editor/PrepareWorld.cs", "PrepareWorld", "Editor/")]
+    public void Registry_rejects_consumed_anchor_under_Legacy_Samples_or_Editor(
+        string anchorPath, string anchorSymbol, string expectedSegment)
+    {
+        string root = FindRepoRoot();
+        var broken = AssetConsumptionRegistry.Entries.ToList();
+        broken.Add(new AssetConsumptionEntry(
+            "test.forbidden-anchor", "Test", "TEST", "0", AssetConsumptionStatus.Consumed,
+            anchorPath, anchorSymbol, null, "test"));
+
+        var errors = AssetConsumptionRegistry.Validate(root, broken);
+        Assert.Contains(errors, e =>
+            e.Contains("test.forbidden-anchor", StringComparison.Ordinal)
+            && e.Contains("forbidden anchor path", StringComparison.OrdinalIgnoreCase)
+            && e.Contains(expectedSegment, StringComparison.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public void RenderMarkdown_is_deterministic_lf_and_copyright_free()
     {

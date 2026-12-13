@@ -81,11 +81,10 @@ Commands:
         locate           Resolve & verify pinned Godot executable version
         import           Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests
 
-  assets prepare         Prepare T3 shared real-asset cache (default) or wrap scripts/Prepare-*.ps1 (--kind); --scope full auto-runs assets audit
-         pack            Pack prepared T3Real shared cache into external pal-assets.pck / pal-audio.pck
-         audit           Layer A local real-asset closure audit (formatVersion 2; --scope full|default, supports --json)
-         status          Show shared T3 asset & golden cache status
-         inspect         Redacted MKF archive & T3 cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
+  assets pack            Stage from PAL_RAW_DATA_DIR, run Layer A closure audit, and pack pal-assets.pck / pal-audio.pck
+         status          Validate canonical external .pck directory, native manifests, PrepareSignature & golden cache
+         audit           Layer A pure-.NET GDPC closure audit of dual .pck packs against PAL_RAW_DATA_DIR (supports --json)
+         inspect         Redacted MKF archive & staging cache inspection (requires PAL_RAW_DATA_DIR; supports --json)
 
   package win64          Build & audit Windows x64 pure-engine shell .zip, SHA256SUMS.txt, pck-manifest.txt & 3 headless smokes
 
@@ -120,19 +119,12 @@ Common Options:
   --resume-from <frame>  test e2e: load local dev checkpoint for <frame> and resume after that capture
   --gpu                  test e2e: real GPU mode (required for T3 E2E)
   --update-golden        test e2e: explicitly create/refresh local golden screenshots & manifest
-  --assets-pck-dir <dir> test e2e: mount external read-only .pck directory directly (overrides PAL_ASSETS_PACK_DIR; fail-closed)
+  --assets-pck-dir <dir> assets status/audit, test e2e: external .pck directory (overrides PAL_ASSETS_PACK_DIR; fail-closed)
   --godot-path <path>    Explicit Godot executable path (overrides GODOT_BIN)
   --platform <p>         godot install: auto|win64|linux
   --destination <dir>    godot install / install-templates: target directory
-  --kind <name>          assets prepare: scene|dialogue|battle-data|battle-context|fire-effects|item-bitmaps|campaign-data|story|world|audio|cutscenes
-  --mode <name>          assets prepare (fire-effects): fire|effect|summon|abc|f (default fire)
-  --scope <name>         assets prepare/status/pack/audit, test e2e: default (prepare:v4) or full (prepare:v4-full; default for pack/audit)
+  --out-dir <dir>        assets pack: output directory for .pck files (default .artifacts/asset-packs)
   --only <name>          assets pack: assets|audio|all (default all)
-  --input <path>         assets prepare: input package directory
-  --output <path>        assets prepare: output Assets directory
-  --static-resources <p> assets prepare (battle-context): static resources directory
-  --static-profile <p>   assets prepare (battle-context): static profile .tres path
-  --battle-resources <p> assets prepare (battle-context): optional battle resources directory
   --from <dir>           report: artifact directory (repeatable)
   --format <fmt>         report: pr-comment|summary (default pr-comment)
   --version <ver>        package win64: package version tag (default v0.0.0-dev.<short-sha>)
@@ -154,8 +146,7 @@ function Parse-Options {
     $multi = @{ category = [Collections.Generic.List[string]]::new(); from = [Collections.Generic.List[string]]::new() }
     $valueOptions = @(
         'project', 'category', 'filter', 'base', 'scenario', 'phase', 'resume-from', 'godot-path',
-        'assets-pck-dir', 'out', 'platform', 'destination', 'kind', 'mode', 'scope', 'only', 'input', 'output',
-        'static-resources', 'static-profile', 'battle-resources',
+        'assets-pck-dir', 'out', 'out-dir', 'platform', 'destination', 'only',
         'from', 'format', 'version', 'repo-root'
     )
     $switchOptions = @('explain', 'all', 'coverage', 'blame-hang', 'no-build', 'gpu', 'update-golden', 'dev-snapshot', 'update', 'json', 'help', 'include-real-assets')
@@ -645,15 +636,11 @@ function Resolve-E2EScenarioFiles {
     )
     $scenariosDir = Join-Path $RepositoryRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
     $canonical = @(
-        'boot-and-explore',
-        'real-dialogue-bilingual',
-        'battle-closure',
-        'save-load-restore',
-        'dynamic-scene',
         'world-new-game-cross-scene',
         'm9a-rendering-and-audio',
         'm9b-title-cutscene-and-ending',
-        'm9b-battle-spell-vfx'
+        'c1-yuhang-s0-s2',
+        'c1-yuhang-s3-s5'
     )
     if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
         $list = [Collections.Generic.List[string]]::new()
@@ -691,6 +678,69 @@ function Resolve-E2EScenarioFiles {
     return @($resolved)
 }
 
+function Resolve-E2ELayerCProfiles {
+    param(
+        [string]$ScenarioOpt,
+        [string[]]$ScenarioFiles
+    )
+    if ([string]::IsNullOrWhiteSpace($ScenarioOpt) -or $ScenarioOpt -ieq 'all') {
+        return @('title', 'battle', 'menu')
+    }
+    $validDomains = @('title', 'menu', 'battle')
+    $union = [Collections.Generic.List[string]]::new()
+    foreach ($file in @($ScenarioFiles)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            throw "Layer C contract resolution failed: scenario YAML not found: $file"
+        }
+        $lines = [IO.File]::ReadAllLines($file, [Text.Encoding]::UTF8)
+        $declared = [Collections.Generic.List[string]]::new()
+        $foundKey = $false
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $line = $lines[$i]
+            if ($line -match '^consumedAssetsProfiles\s*:\s*(.*)$') {
+                $foundKey = $true
+                $rest = ($Matches[1] -replace '#.*$', '').Trim()
+                if ($rest -match '^\[(.*)\]$') {
+                    foreach ($item in ($Matches[1] -split ',')) {
+                        $tok = $item.Trim().Trim("'", '"').ToLowerInvariant()
+                        if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                    }
+                } elseif ([string]::IsNullOrWhiteSpace($rest)) {
+                    for ($j = $i + 1; $j -lt $lines.Count; $j++) {
+                        if ($lines[$j] -match '^\s+-\s*(.+)$') {
+                            $tok = ($Matches[1] -replace '#.*$', '').Trim().Trim("'", '"').ToLowerInvariant()
+                            if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                        } elseif ($lines[$j] -match '^\s*($|#)') {
+                            continue
+                        } else {
+                            break
+                        }
+                    }
+                } else {
+                    $tok = $rest.Trim("'", '"').ToLowerInvariant()
+                    if (-not [string]::IsNullOrWhiteSpace($tok)) { $declared.Add($tok) }
+                }
+                break
+            }
+        }
+        if (-not $foundKey -or $declared.Count -eq 0) {
+            throw "Layer C contract violation: E2E scenario '$file' must explicitly declare non-empty consumedAssetsProfiles (combination of title/menu/battle)."
+        }
+        foreach ($d in $declared) {
+            if ($d -notin $validDomains) {
+                throw "Layer C contract violation: E2E scenario '$file' declares unsupported consumedAssetsProfiles entry '$d' (expected title/menu/battle)."
+            }
+            if (-not $union.Contains($d)) {
+                $union.Add($d)
+            }
+        }
+    }
+    if ($union.Count -eq 0) {
+        throw "Layer C contract violation: no consumedAssetsProfiles resolved for scenarios."
+    }
+    return @($union)
+}
+
 function Invoke-E2ETarget {
     param(
         [switch]$Gpu,
@@ -702,7 +752,6 @@ function Invoke-E2ETarget {
         [string]$Filter = '',
         [switch]$NoBuild,
         [string]$GodotPathOpt,
-        [string]$ScopeOpt = 'default',
         [AllowNull()][object]$AssetsPckDirOpt = $null,
         [Parameter(Mandatory)][string]$ArtifactsDir,
         [Parameter(Mandatory)][hashtable]$State
@@ -719,23 +768,17 @@ function Invoke-E2ETarget {
     Invoke-WithPalEngineSerialLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
     Invoke-WithPalGpuSlotLock -OwnerLabel 'test-e2e' -RepositoryRoot $script:RepoRoot -ScriptBlock {
     $e2eBody = {
-    $packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $script:RepoRoot -ExplicitPackDir $AssetsPckDirOpt -Scope $ScopeOpt
-    $assetSourceLabel = if ($packConfig.Enabled) { "external-pck:$($packConfig.Source)" } else { 'shared-cache' }
-    if ($packConfig.Enabled) {
-        $cacheInfo = $packConfig
-        [void][IO.Directory]::CreateDirectory($cacheInfo.GoldensDir)
-        Write-Host "==> Using external read-only .pck asset packs ($($packConfig.Source); shared cache prepare & T3Real link skipped)"
-    } else {
-        $cacheInfo = Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $GodotPathOpt -Scope $ScopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
-    }
+    $packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $script:RepoRoot -ExplicitPackDir $AssetsPckDirOpt
+    $assetSourceLabel = "external-pck:$($packConfig.Source)"
+    $cacheInfo = $packConfig
+    [void][IO.Directory]::CreateDirectory($cacheInfo.GoldensDir)
+    Write-Host "==> Using canonical external read-only .pck asset packs ($($packConfig.Source))"
 
     $prevAssetsPackDir = $env:PAL_ASSETS_PACK_DIR
     try {
-        if ($packConfig.Enabled) {
-            $env:PAL_ASSETS_PACK_DIR = $packConfig.PackDir
-        }
+        $env:PAL_ASSETS_PACK_DIR = $packConfig.PackDir
+    Invoke-PalLintOnce
     $godot = Resolve-ReadyGodotBinary -ExplicitPath $GodotPathOpt
-    if ($packConfig.Enabled) { Invoke-PalLintOnce }
     if (-not [string]::IsNullOrWhiteSpace($Filter)) {
         $filteredSw = [Diagnostics.Stopwatch]::StartNew()
         $filteredStatus = 'passed'
@@ -770,7 +813,6 @@ function Invoke-E2ETarget {
             filter       = $Filter
             assetSource  = $assetSourceLabel
             cacheKey     = $cacheInfo.CacheKey
-            scope        = $cacheInfo.Scope
             updateGolden = [bool]$UpdateGolden
             l1Passed     = $l1Passed
             l1Anomalies  = $l1List
@@ -867,7 +909,6 @@ function Invoke-E2ETarget {
                 $env:PAL_E2E_AUDIO_MANIFEST = $cacheInfo.AudioManifestUri
                 $env:PAL_E2E_CUTSCENE_MANIFEST = $cacheInfo.CutsceneManifestUri
                 $env:PAL_E2E_CAMPAIGN_DATA = $cacheInfo.CampaignDataUri
-                $env:PAL_E2E_SCOPE = $cacheInfo.Scope
 
                 Invoke-DotnetTestStep -Name $stepName `
                     -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
@@ -957,16 +998,17 @@ function Invoke-E2ETarget {
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $consumedAssetsPath = Join-Path $ArtifactsDir 'consumed-assets.json'
     $gateScript = Join-Path $script:RepoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
-    $scenarioKey = if ($ScenarioOpt -eq 'all') { 'all' } elseif (-not [string]::IsNullOrWhiteSpace($ScenarioOpt)) { [IO.Path]::GetFileNameWithoutExtension($ScenarioOpt) } else { '' }
-    $gateProfile = if ($scenarioKey -eq 'all') { 'all' } elseif ($scenarioKey -match 'title') { 'title' } elseif ($scenarioKey -match 'battle') { 'battle' } elseif ($scenarioKey -match 'menu') { 'menu' } else { 'summary' }
+    $gateProfiles = @(Resolve-E2ELayerCProfiles -ScenarioOpt $ScenarioOpt -ScenarioFiles $scenarioFiles)
+    $gateProfileLabel = if ($gateProfiles.Count -eq 3) { 'all' } else { ($gateProfiles -join '+') }
     if (Test-Path -LiteralPath $consumedAssetsPath -PathType Leaf) {
-        if (Test-Path -LiteralPath $gateScript -PathType Leaf) {
-            & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profile $gateProfile
-            if ($LASTEXITCODE -ne 0) {
-                throw "Layer C consumed-assets gate failed for profile '$gateProfile' (exit $LASTEXITCODE)."
-            }
+        if (-not (Test-Path -LiteralPath $gateScript -PathType Leaf)) {
+            throw "Layer C consumed-assets gate script missing: $gateScript"
         }
-    } elseif ($gateProfile -ne 'summary' -and $e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
+        & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profiles ($gateProfiles -join ',')
+        if ($LASTEXITCODE -ne 0) {
+            throw "Layer C consumed-assets gate failed for profile '$gateProfileLabel' (exit $LASTEXITCODE)."
+        }
+    } elseif ($e2eScenarios.Count -gt 0 -and (@($e2eScenarios | Where-Object { $_.status -ne 'passed' }).Count -eq 0)) {
         throw "Layer C consumed-assets gate failed: expected sanitized consumed-assets.json at $consumedAssetsPath after passing E2E scenarios."
     }
     $l1List = @(if ($State.ContainsKey('L1Anomalies')) { $State.L1Anomalies })
@@ -974,7 +1016,6 @@ function Invoke-E2ETarget {
         mode         = 'yaml'
         assetSource  = $assetSourceLabel
         cacheKey     = $cacheInfo.CacheKey
-        scope        = $cacheInfo.Scope
         updateGolden = [bool]$UpdateGolden
         l1Passed     = ($null -eq $firstFailure) -and ($l1List.Count -eq 0)
         l1Anomalies  = $l1List
@@ -1137,8 +1178,19 @@ if ($CliArgs.Count -gt 0 -and $CliArgs[0] -eq 'solve-battle') {
     }
     if ($emitSummary) { $solverArguments.Add('--summary') }
     $project = Join-Path $script:RepoRoot 'tools/Pal.SolveBattle/Pal.SolveBattle.csproj'
+    $projectAssets = Join-Path (Split-Path $project -Parent) 'obj/project.assets.json'
+    $buildArgs = [Collections.Generic.List[string]]::new()
+    $buildArgs.Add('build')
+    $buildArgs.Add($project)
+    $buildArgs.Add('--configuration')
+    $buildArgs.Add('Debug')
+    $buildArgs.Add('--nologo')
+    $buildArgs.Add('--verbosity')
+    $buildArgs.Add('quiet')
+    $buildArgs.Add('--disable-build-servers')
+    if ([IO.File]::Exists($projectAssets)) { $buildArgs.Add('--no-restore') }
     Write-SolveBattleStage -Phase 'build-enter'
-    & dotnet build $project --configuration Debug --nologo --verbosity quiet --disable-build-servers | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
+    & dotnet @buildArgs | ForEach-Object { [Console]::Error.WriteLine([string]$_) }
     $buildExit = $LASTEXITCODE
     Write-SolveBattleStage -Phase 'build-returned' -NativeExitCode $buildExit
     if ($buildExit -ne 0) {
@@ -1381,7 +1433,6 @@ try {
                     $scenarioOpt = if ($parsed.Flags.ContainsKey('scenario')) { [string]$parsed.Flags['scenario'] } else { '' }
                     $phaseOpt = if ($parsed.Flags.ContainsKey('phase')) { [string]$parsed.Flags['phase'] } else { '' }
                     $resumeFromOpt = if ($parsed.Flags.ContainsKey('resume-from')) { [string]$parsed.Flags['resume-from'] } else { '' }
-                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
                     $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { $null }
                     Invoke-E2ETarget -Gpu:$parsed.Flags.ContainsKey('gpu') `
                         -UpdateGolden:$parsed.Flags.ContainsKey('update-golden') `
@@ -1389,7 +1440,7 @@ try {
                         -DevSnapshot:$parsed.Flags.ContainsKey('dev-snapshot') `
                         -ResumeFromOpt $resumeFromOpt `
                         -Filter $filterOpt -NoBuild:$parsed.Flags.ContainsKey('no-build') `
-                        -GodotPathOpt $godotOpt -ScopeOpt $scopeOpt `
+                        -GodotPathOpt $godotOpt `
                         -AssetsPckDirOpt $assetsPckDirOpt `
                         -ArtifactsDir $artifactsDir -State $state
                 }
@@ -1456,10 +1507,9 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio+Dialogue (M10 heavy world/soak + dialogue fixtures),
-                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle, so no single process
-                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux
-                    # or exceeds the 600s per-host test timeout.
+                    # Run the full non-RealAssets/non-E2E Pal.Game.Tests suite in a single Godot session.
+                    # PAL0007 enforces ResourceLoader.CacheMode.IgnoreDeep across Pal.Game and Pal.Game.Tests,
+                    # preventing Godot 4.7.2's ResourceCache GC finalizer crash without session partitioning.
                     Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         $prevCiGameAssetsPackDir = $env:PAL_ASSETS_PACK_DIR
@@ -1467,22 +1517,10 @@ try {
                             Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
                             Ensure-GodotImportCache -GodotPathOpt $godotOpt
                             $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
+                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
                                 -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                                 -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene|TestCategory=Dialogue)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                                -Filter 'TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         } finally {
                             if ($null -eq $prevCiGameAssetsPackDir) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
                             else { $env:PAL_ASSETS_PACK_DIR = $prevCiGameAssetsPackDir }
@@ -1534,139 +1572,52 @@ try {
         }
         'assets' {
             switch ($sub) {
-                'prepare' {
-                    $kind = if ($parsed.Flags.ContainsKey('kind')) { [string]$parsed.Flags['kind'] } else { '' }
-                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
-                    if (-not $kind) {
-                        $info = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-prepare' -RepositoryRoot $script:RepoRoot -ScriptBlock {
-                            Initialize-T3Assets -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -Scope $scopeOpt -BeforeResourceLoad { Invoke-PalLintOnce }
-                        }
-                        $hitText = if ($info.PreparedNow) { 'built and cached' } else { 'cache hit' }
-                        Write-Output "T3 shared asset cache ready: $($info.CacheKey) ($hitText, worktree=$($info.LinkMode))"
-                        if ($info.Scope -eq 'full') {
-                            Write-Host '==> Running Layer A full closure audit after assets prepare --scope full'
-                            Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -Scope 'full' -ArtifactsDir $artifactsDir
-                        }
-                        break
-                    }
-                    $scriptMap = @{
-                        'scene'          = 'scripts/Prepare-GameScene.ps1'
-                        'dialogue'       = 'scripts/Prepare-DialoguePackage.ps1'
-                        'battle-data'    = 'scripts/Prepare-BattleData.ps1'
-                        'battle-context' = 'scripts/Prepare-BattleContext.ps1'
-                        'fire-effects'   = 'scripts/Prepare-FireEffects.ps1'
-                        'item-bitmaps'   = 'scripts/Prepare-ItemBitmaps.ps1'
-                        'campaign-data'  = 'scripts/Prepare-CampaignData.ps1'
-                        'story'          = 'scripts/Prepare-StoryPackage.ps1'
-                        'world'          = 'scripts/Prepare-World.ps1'
-                        'audio'          = 'scripts/Prepare-Audio.ps1'
-                        'cutscenes'      = 'scripts/Prepare-Cutscenes.ps1'
-                    }
-                    if (-not $scriptMap.ContainsKey($kind)) {
-                        $state.Status = 'error'
-                        throw "assets prepare --kind must be one of <$($scriptMap.Keys -join '|')>."
-                    }
-                    if (-not $parsed.Flags.ContainsKey('input') -or -not $parsed.Flags.ContainsKey('output')) {
-                        $state.Status = 'error'
-                        throw 'assets prepare requires --input <dir> and --output <dir>.'
-                    }
-                    $prepArgs = @('-InputPath', [string]$parsed.Flags['input'], '-OutputPath', [string]$parsed.Flags['output'])
-                    if ($parsed.Flags.ContainsKey('mode')) {
-                        if ($kind -ne 'fire-effects') {
-                            $state.Status = 'error'
-                            throw "Option '--mode' is only supported for assets prepare --kind fire-effects."
-                        }
-                        $modeOpt = ([string]$parsed.Flags['mode']).Trim().ToLowerInvariant()
-                        if ($modeOpt -notin @('fire', 'effect', 'summon', 'abc', 'f')) {
-                            $state.Status = 'error'
-                            throw "assets prepare --kind fire-effects --mode must be one of <fire|effect|summon|abc|f>."
-                        }
-                        $prepArgs += @('-Mode', $modeOpt)
-                    }
-                    if ($kind -eq 'battle-context') {
-                        if (-not $parsed.Flags.ContainsKey('static-resources') -or -not $parsed.Flags.ContainsKey('static-profile')) {
-                            $state.Status = 'error'
-                            throw 'assets prepare --kind battle-context requires --static-resources <dir> and --static-profile <path>.'
-                        }
-                        $prepArgs += @('-StaticResources', [string]$parsed.Flags['static-resources'], '-StaticProfile', [string]$parsed.Flags['static-profile'])
-                        if ($parsed.Flags.ContainsKey('battle-resources')) {
-                            $prepArgs += @('-BattleResources', [string]$parsed.Flags['battle-resources'])
-                        }
-                    }
-                    if ($godotOpt) { $prepArgs += @('-GodotPath', $godotOpt) }
-                    Invoke-PalLintOnce
-                    Invoke-WithPalEngineSerialLock -OwnerLabel "assets-prepare-$kind" -RepositoryRoot $script:RepoRoot -ScriptBlock {
-                        & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot $scriptMap[$kind]) @prepArgs
-                        if ($LASTEXITCODE -ne 0) { throw "Asset preparation '$kind' failed with exit code $LASTEXITCODE." }
-                    }
-                }
-                'status' {
-                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'default' }
-                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot -Scope $scopeOpt
-                    if (-not $info.Configured) {
-                        Write-Output 'T3 shared asset cache: PAL_RAW_DATA_DIR not configured (set PAL_RAW_DATA_DIR to enable T3).'
-                    } else {
-                        $assetState = if ($info.AssetsHit) { 'HIT' } else { 'MISS' }
-                        $goldenState = if ($info.GoldensHit) { 'HIT' } else { 'MISS' }
-                        Write-Output "T3 shared asset cache: key=$($info.CacheKey) assets=$assetState goldens=$goldenState (private paths omitted)"
-                    }
-                }
-                'inspect' {
-                    Invoke-AssetsInspect -RepositoryRoot $script:RepoRoot -AsJson:$parsed.Flags.ContainsKey('json')
-                }
-                'audit' {
-                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
-                    Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -Scope $scopeOpt -ArtifactsDir $artifactsDir -AsJson:$parsed.Flags.ContainsKey('json')
-                }
                 'pack' {
-                    $scopeOpt = if ($parsed.Flags.ContainsKey('scope')) { [string]$parsed.Flags['scope'] } else { 'full' }
                     $onlyOpt = if ($parsed.Flags.ContainsKey('only')) { ([string]$parsed.Flags['only']).Trim().ToLowerInvariant() } else { 'all' }
                     if ($onlyOpt -notin @('assets', 'audio', 'all')) {
                         $state.Status = 'error'
                         throw "assets pack --only must be one of <assets|audio|all>, got '$onlyOpt'."
                     }
-                    $scopeInfo = Resolve-T3PrepareScope -Scope $scopeOpt
-                    $prepareHint = "./pal.ps1 assets prepare --scope $($scopeInfo.Scope)"
-                    $info = Get-T3CacheInfo -RepositoryRoot $script:RepoRoot -Scope $scopeInfo.Scope
-                    if (-not $info.Configured) {
-                        $state.Status = 'error'
-                        throw "Cannot pack external assets: PAL_RAW_DATA_DIR is not configured or does not exist. Set PAL_RAW_DATA_DIR and run ``$prepareHint`` first."
+                    $packOutDir = if ($parsed.Flags.ContainsKey('out-dir')) {
+                        Resolve-PathUnderRoot -Root $script:RepoRoot -Path ([string]$parsed.Flags['out-dir'])
+                    } else {
+                        [IO.Path]::GetFullPath((Join-Path $script:RepoRoot '.artifacts/asset-packs'))
                     }
-                    if (-not $info.AssetsHit) {
-                        $state.Status = 'error'
-                        throw "Cannot pack external assets: T3 shared asset cache for scope '$($scopeInfo.Scope)' ($($info.CacheKey)) is not prepared. Run ``$prepareHint`` first."
+                    $stagingInfo = Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack-stage' -RepositoryRoot $script:RepoRoot -ScriptBlock {
+                        Initialize-T3Staging -RepositoryRoot $script:RepoRoot -GodotPath $godotOpt -BeforeResourceLoad { Invoke-PalLintOnce }
                     }
-                    $rawFileHashes = Get-T3RawArchiveMap -RawDataDir (Get-T3RawDataDirectory)
-                    $subdomainPlan = Get-T3SubdomainPlan -ScopeInfo $scopeInfo -RawFileHashes $rawFileHashes
-                    $missingSubdomains = [Collections.Generic.List[string]]::new()
-                    foreach ($sd in $subdomainPlan) {
-                        $isAudioSub = ([string]$sd.Name -ieq 'audio')
-                        $needed = ($onlyOpt -eq 'all') -or ($onlyOpt -eq 'audio' -and $isAudioSub) -or ($onlyOpt -eq 'assets' -and -not $isAudioSub)
-                        if (-not $needed) { continue }
-                        if (-not (Test-T3SubdomainCacheHit -AssetsDir $info.AssetsDir -Subdomain $sd)) {
-                            $missingSubdomains.Add([string]$sd.Name)
-                        }
-                    }
-                    if ($missingSubdomains.Count -gt 0) {
-                        $state.Status = 'error'
-                        throw "Cannot pack external assets: T3 shared cache for scope '$($scopeInfo.Scope)' is missing or stale required subdomain(s): $($missingSubdomains -join ', '). Run ``$prepareHint`` first."
-                    }
+                    Write-Host "==> Running mandatory Layer A full closure audit on internal staging before writing .pck (cutsceneVideos=$($stagingInfo.CutsceneVideosStatus))"
+                    Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -PreparedDir $stagingInfo.StagingDir -ArtifactsDir $artifactsDir
                     $packArgs = @(
-                        '-SourceDir', $info.AssetsDir,
-                        '-OutDir', $artifactsDir,
+                        '-SourceDir', $stagingInfo.StagingDir,
+                        '-OutDir', $packOutDir,
                         '-Only', $onlyOpt,
-                        '-PrepareSignature', $info.CacheKey
+                        '-PrepareSignature', $stagingInfo.PrepareSignature
                     )
                     if ($godotOpt) { $packArgs += @('-GodotPath', $godotOpt) }
-                    Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'assets-pack' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         & pwsh -NoProfile -NonInteractive -File (Join-Path $script:RepoRoot 'scripts/Pack-ExternalAssets.ps1') @packArgs
                         if ($LASTEXITCODE -ne 0) { throw "External asset packing failed with exit code $LASTEXITCODE." }
                     }
+                    $stageText = if ($stagingInfo.PreparedNow) { "staged($($stagingInfo.RebuiltSubdomains.Count) rebuilt)" } else { 'staging-hit' }
+                    Write-Output "Canonical external asset packs ready: signature=$($stagingInfo.PrepareSignature) only=$onlyOpt staging=$stageText cutsceneVideos=$($stagingInfo.CutsceneVideosStatus) (private paths omitted)"
+                }
+                'status' {
+                    $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { $null }
+                    $packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $script:RepoRoot -ExplicitPackDir $assetsPckDirOpt
+                    $goldenState = if ($packConfig.GoldensHit) { 'HIT' } else { 'MISS' }
+                    Write-Output "Canonical asset packs: status=READY source=$($packConfig.Source) signature=$($packConfig.PrepareSignature) packs=$($packConfig.Packs -join ',') goldens=$goldenState (private paths omitted)"
+                }
+                'audit' {
+                    $assetsPckDirOpt = if ($parsed.Flags.ContainsKey('assets-pck-dir')) { [string]$parsed.Flags['assets-pck-dir'] } else { $null }
+                    Invoke-AssetsAudit -RepositoryRoot $script:RepoRoot -AssetsPckDir $assetsPckDirOpt -ArtifactsDir $artifactsDir -AsJson:$parsed.Flags.ContainsKey('json')
+                }
+                'inspect' {
+                    Invoke-AssetsInspect -RepositoryRoot $script:RepoRoot -AsJson:$parsed.Flags.ContainsKey('json')
                 }
                 default {
                     $state.Status = 'error'
-                    throw "Unknown assets subcommand '$sub'. Expected: prepare, status, inspect, pack, audit."
+                    throw "Unknown assets subcommand '$sub'. Expected: pack, status, audit, inspect. (Use './pal.ps1 assets pack'.)"
                 }
             }
         }

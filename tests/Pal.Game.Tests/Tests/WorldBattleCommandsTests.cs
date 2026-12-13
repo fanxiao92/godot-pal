@@ -16,7 +16,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A8 (#336) formal --world-manifest + --campaign-data Game integration tests verifying
+/// <summary>M10-A8 (#336) formal world + campaign-data Game integration tests verifying
 /// first-class player Magic, Item, and Auto-Battle commands, target selection, resource consumption,
 /// effect execution, and battle settlement return.</summary>
 [TestSuite, RequireGodotRuntime]
@@ -41,14 +41,13 @@ public class WorldBattleCommandsTests
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
-        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true);
         using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5, startOnEnter: true);
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true, outputUri: fixture.RootUri + "/Cutscenes");
         int previousMaxFps = Engine.MaxFps;
         async Task<(string Setup, string Data, BattleResult Result)> Play(int heldUpdates, bool skip)
         {
-            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-                "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
-                "--cutscene-manifest", cutscenes.ManifestUri, "--battle-seed", "1"));
+            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+                assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
             var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
             string accepted = BattleSetupJson.Serialize(request.Session.Setup);
@@ -250,8 +249,8 @@ public class WorldBattleCommandsTests
     {
         using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true,
             authorRole: role => role.CooperativeMagic = cooperativeMagic);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
         host.Tap(Key.Enter);
         await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
@@ -302,8 +301,8 @@ public class WorldBattleCommandsTests
             commands[3] = JsonNode.Parse("""{"label":"L0003","op":"delay","delayUnits":2,"next":"L0004","source":{"index":3,"opcode":133,"operands":[2,0,0]}}""");
         }
         using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5, distinctNightPalette: true);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
         try
         {
@@ -394,7 +393,6 @@ public class WorldBattleCommandsTests
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
             ]
             """;
-        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true);
         string selectedCommands = commands;
         if (fadeBeforeRng)
         {
@@ -405,10 +403,9 @@ public class WorldBattleCommandsTests
             selectedCommands = input.ToJsonString();
         }
         using var fixture = new SyntheticBattleCommandsFixture(1, selectedCommands, battleEndScript: 5, rngDialogue: true);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
-            "--dialogue-directory", fixture.RootUri + "/Dialogue", "--cutscene-manifest", cutscenes.ManifestUri,
-            "--battle-seed", "1"));
+        using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true, outputUri: fixture.RootUri + "/Cutscenes");
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
         try
         {
@@ -498,8 +495,8 @@ public class WorldBattleCommandsTests
             ]
             """;
         using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
         bool sawShake = false, sawWave = false;
         void Sample()
@@ -573,8 +570,8 @@ public class WorldBattleCommandsTests
             ]
             """;
         using var fixture = new SyntheticBattleCommandsFixture(1, commands, battleEndScript: 5);
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         bool sawFade = false, sawCompletedFade = false, sawPrivateFade = false;
         ScreenTransitionSession? firstFade = null;
         int previousMaxFps = Engine.MaxFps;
@@ -662,26 +659,16 @@ public class WorldBattleCommandsTests
             bool rejected = false;
             try
             {
-                GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
-                    "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", invalid);
+                GameSceneConfiguration.Create(assetRootUri: "res://Tests", titleMenu: false)
+                    .WithBattleExportDirectory(invalid);
             }
             catch (InvalidDataException) { rejected = true; }
             AssertThat(rejected).OverrideFailureMessage(
                 "Battle export must reject unsafe path before file output: " + invalid).IsTrue();
         }
-        var valid = GameSceneConfiguration.FromArguments("--world-manifest", "res://Tests/WorldManifest.tres",
-            "--campaign-data", "res://Tests/CampaignData.tres", "--battle-export-directory", ".artifacts/422-424/safe_export.1");
+        var valid = GameSceneConfiguration.Create(assetRootUri: "res://Tests", titleMenu: false)
+            .WithBattleExportDirectory(".artifacts/422-424/safe_export.1");
         AssertThat(valid.BattleExportDirectory).IsEqual(".artifacts/422-424/safe_export.1");
-        foreach (string[] selection in new[]
-        {
-            new[] { "--story-profile", "res://Tests/Story.tres", "--battle-visual-profile", "res://Tests/Visual.tres" },
-            new[] { "--m4-first-battle-profile", "res://Tests/First.tres" },
-        })
-        {
-            var diagnostic = GameSceneConfiguration.FromArguments(selection.Concat(new[]
-                { "--battle-export-directory", ".artifacts/427/accepted-export" }).ToArray());
-            AssertThat(diagnostic.BattleExportDirectory).IsEqual(".artifacts/427/accepted-export");
-        }
     }
 
     [TestCase(Timeout = 60000)]
@@ -701,9 +688,9 @@ public class WorldBattleCommandsTests
         using var fixture = new SyntheticBattleCommandsFixture(1, commands);
         string artifacts = ".artifacts/422-424/game-export/" + Guid.NewGuid().ToString("N");
         string saves = "user://battle-setup-export-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments("--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1", "--save-directory", saves,
-            "--battle-export-directory", artifacts);
+        var selection = GameSceneConfiguration.Create(
+                assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1)
+            .WithBattleExportDirectory(artifacts);
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         bool sampled = false;
         BattleSetupExportReceipt? receipt = null;
@@ -824,12 +811,12 @@ public class WorldBattleCommandsTests
 
         using var fixture = new SyntheticBattleCommandsFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a8-battle-cmds-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -926,12 +913,12 @@ public class WorldBattleCommandsTests
             partyRoleIds: [0, 1],
             enemyTeamIds: [1, 1, 1]);
         string saveRoot = "user://m12-8b-battle-hud-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -1011,9 +998,8 @@ public class WorldBattleCommandsTests
     {
         using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true);
         string saves = "user://catalog-routes-" + Guid.NewGuid().ToString("N");
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
-            "--battle-seed", "1", "--save-directory", saves));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1));
         int maxFps = Engine.MaxFps;
         try
         {
@@ -1068,9 +1054,8 @@ public class WorldBattleCommandsTests
     {
         using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true, throwOnly: true);
         string saves = "user://catalog-throw-only-" + Guid.NewGuid().ToString("N");
-        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri,
-            "--battle-seed", "1", "--save-directory", saves));
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1));
         int maxFps = Engine.MaxFps;
         try
         {
@@ -1109,8 +1094,8 @@ public class WorldBattleCommandsTests
     {
         private const string FakeSha = "3333333333333333333333333333333333333333333333333333333333333333";
         public string RootUri { get; } = "res://Assets/RuntimeTests/WorldBattleCmds-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         private readonly Action<Resource, string>? onSaved;
 
         public SyntheticBattleCommandsFixture(
@@ -1132,14 +1117,14 @@ public class WorldBattleCommandsTests
             {
                 var font = new PalDialogueFont { SourceIdentity = FakeSha };
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
-                Save(font, "Dialogue/Font.tres");
+                Save(font, "Dialogue/Dialogue/Font.tres");
                 var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
                 language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
                     Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
-                Save(language, "Dialogue/Language.zh-Hans.tres");
+                Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
                 for (int i = 0; i < 3; i++)
                     Save(new PalDialogueIndexedImage { Width = 8, Height = 8, PaletteIndices = new byte[64],
-                        Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Prompt-{i:00}.tres");
+                        Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Dialogue/Prompt-{i:00}.tres");
             }
 
             byte[] dayRgb = Enumerable.Range(0, 256).SelectMany(i => new[] { (byte)((i * 3) & 255), (byte)40, (byte)80 }).ToArray();
@@ -1226,7 +1211,7 @@ public class WorldBattleCommandsTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = startOnEnter ? obj1Trigger : 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             var campaign = new PalCampaignData
             {
@@ -1281,7 +1266,8 @@ public class WorldBattleCommandsTests
             campaign.WordsZhHans[38] = "林月如";
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

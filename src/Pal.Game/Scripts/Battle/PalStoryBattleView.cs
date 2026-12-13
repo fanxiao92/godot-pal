@@ -48,18 +48,12 @@ public partial class PalStoryBattleView : Node2D
     private BattleHudCommand? activeHudCommand;
     private CheckedBattleVisualProfile visual = null!;
     private CheckedBattleVisualTeam team = null!;
-    private readonly List<ImageTexture> owned = new();
-    // Instance-local observation runs only after this view owns the native texture.
-    public Action<int?, ImageTexture>? TextureOwned { get; init; }
-    public int TextureReferenceCount => owned.Count + frames.Count + effects.Count + indexedNumberTextures.Count;
-    public int LegacyRgbaTextureCount => (background is not null ? 1 : 0) + frames.Count + effects.Count;
+    public int TextureReferenceCount => indexedNumberTextures.Count;
     public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
         + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
         + indexedPreMagicEffects.Count + indexedFireEffects.Count + indexedSummonFrames.Count
         + indexedConfusedHitEffects.Count + indexedNumberTextures.Count
         + (uiSpriteSheet?.CachedSliceCount ?? 0);
-    private readonly Dictionary<(bool Player, int Slot, int Frame, int Shift), ImageTexture> frames = new();
-    private ImageTexture? background;
 
     // Route C 8-bit indexed LUT & offscreen wave/shake/fade compositor (#309/#315).
     private PalOffscreenCompositor? compositor;
@@ -94,9 +88,9 @@ public partial class PalStoryBattleView : Node2D
     private int activeWavePhase;
     private int[] idleFrames = [];
     private int[] idleCounters = [];
-    private readonly Dictionary<(int Member, int Frame), ImageTexture> effects = new();
     private readonly Dictionary<(StoryNumberColor Color, int Digit), ImageTexture> indexedNumberTextures = new();
     private PalUiSpriteSheet? uiSpriteSheet;
+    private PalUiLutContext? hudLutContext;
     private PalBattleHudLayer? hudLayer;
     private int targetArrowTick;
     public bool HasNativeUiSprites => uiSpriteSheet is not null
@@ -145,39 +139,6 @@ public partial class PalStoryBattleView : Node2D
             indexedSummonFrames[(chunkIndex, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
 
-    internal static void ValidateUi(CheckedStoryProfile story)
-    {
-        foreach (int id in new[] { AttackWord, TargetWord, MissWord, CriticalWord, HpWord, BoostWord,
-            ExpWord, CashWord, LevelUpWord, LearnedMagicWord, EscapeFailWord })
-        {
-            if (!story.SelectedWords.TryGetValue(id, out string? text) || string.IsNullOrWhiteSpace(text))
-                throw new InvalidDataException($"Story battle UI requires nonempty WORD {id}.");
-            ValidateText(story.Font, text);
-        }
-        ValidateText(story.Font, "0123456789:/ ");
-    }
-
-    private static void ValidateText(PalDialogueFont font, string text)
-    {
-        foreach (var rune in text.EnumerateRunes()) if (rune.Value != ' ') _ = font.GetGlyph(rune.Value).IsSet(0, 0);
-    }
-
-    public void Initialize(CheckedStoryProfile story, CheckedBattleVisualProfile visual, int enemyTeamId)
-    {
-        ArgumentNullException.ThrowIfNull(story);
-        string[] playerNames = story.BattleContent.Players.Select((p, idx) =>
-            p.NameObjectId is int nameId && story.SelectedWords.TryGetValue(nameId, out string? n) && !string.IsNullOrWhiteSpace(n)
-                ? n : $"P{idx + 1}").ToArray();
-        Initialize(
-            story.Palette,
-            story.Font,
-            story.SelectedWords,
-            story.BattleContent.Players.Select(p => p.MaxHp).ToArray(),
-            visual,
-            enemyTeamId,
-            playerNames);
-    }
-
     public void Initialize(
         IReadOnlyList<Color> palette,
         PalDialogueFont? font,
@@ -185,8 +146,7 @@ public partial class PalStoryBattleView : Node2D
         int[] playerMaxHps,
         CheckedBattleVisualProfile visual,
         int enemyTeamId,
-        IReadOnlyList<string>? playerNames = null,
-        bool requireNativeUiSprites = false)
+        IReadOnlyList<string>? playerNames = null)
     {
         ArgumentNullException.ThrowIfNull(palette);
         ArgumentNullException.ThrowIfNull(words);
@@ -201,14 +161,6 @@ public partial class PalStoryBattleView : Node2D
         this.visual = visual;
         team = visual.Teams[enemyTeamId];
 
-        // Route C (PalOffscreenCompositor) renders battle background, actors, and attack FX from RG8
-        // indexed textures. Skip redundant legacy RGBA8 sprite/background construction when Route C
-        // is active (external compositor attached or no legacy TextureOwned observer is installed).
-        if (compositor is null && TextureOwned is not null)
-        {
-            BuildLegacyRgbaTextures();
-        }
-
         // All battle floating numbers and UI slices are indexed RG8 rendered via shared 256x1 LUT.
         foreach (var (color, group) in new[] { (StoryNumberColor.Yellow, visual.YellowNumberFrames),
             (StoryNumberColor.Blue, visual.BlueNumberFrames), (StoryNumberColor.Cyan, visual.CyanNumberFrames) })
@@ -219,49 +171,13 @@ public partial class PalStoryBattleView : Node2D
                     frame.Width, frame.Height, frame.Indices, frame.Alpha);
             }
 
-        if (visual.UiSprite is not null)
-        {
-            uiSpriteSheet = new PalUiSpriteSheet(visual.UiSprite);
-            PalBattleHudLayer.ValidateRequiredBattleUiSlices(uiSpriteSheet);
-        }
-        else if (requireNativeUiSprites)
-        {
+        if (visual.UiSprite is null)
             throw new InvalidDataException("Battle HUD requires gpSpriteUI (DATA.MKF chunk 9) slices; synthetic fallback is forbidden.");
-        }
+        uiSpriteSheet = new PalUiSpriteSheet(visual.UiSprite);
+        PalBattleHudLayer.ValidateRequiredBattleUiSlices(uiSpriteSheet);
 
         InitializeRouteCResources();
         ZIndex = 100; TextureFilter = TextureFilterEnum.Nearest;
-    }
-
-    private void BuildLegacyRgbaTextures()
-    {
-        background = Texture(team.Background.Width, team.Background.Height, team.Background.PaletteIndices, team.Background.Alpha);
-        // Each member owns a texture set keyed by party position; shared sprites stay distinct bindings.
-        for (int member = 0; member < visual.Players.Count; member++)
-            foreach (var frame in visual.Players[member].PlayerSprite.Frames)
-            {
-                frames.Add((true, member, frame.Index, 0), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
-                if (frame.Index == 4)
-                    frames.Add((true, member, frame.Index, 6), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha, 6));
-            }
-        for (int slot = 0; slot < team.EnemySlots.Count; slot++)
-        {
-            // #141: a numeric-empty runtime slot owns no sprite, frames or textures; it keeps its
-            // slot position/identity for the party-order arrays and never draws.
-            if (team.EnemySlots[slot].IsEmpty) continue;
-            foreach (var frame in team.EnemySlots[slot].EnemySprite!.Frames)
-            {
-                frames.Add((false, slot, frame.Index, 0), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha, enemySlot: slot));
-                frames.Add((false, slot, frame.Index, 6), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha, 6, enemySlot: slot));
-            }
-        }
-        // Per-role effect frames: the acting member's own resolved table group (fight.c:2029).
-        for (int member = 0; member < visual.Players.Count; member++)
-            for (int i = 0; i < visual.Players[member].AttackEffectFrames.Count; i++)
-            {
-                var frame = visual.Players[member].AttackEffectFrames[i];
-                effects.Add((member, i), Texture(frame.Width, frame.Height, frame.Indices, frame.Alpha));
-            }
     }
 
     private void InitializeRouteCResources()
@@ -326,26 +242,15 @@ public partial class PalStoryBattleView : Node2D
 
         if (hudLayer is null)
         {
-            hudLayer = new PalBattleHudLayer();
+            hudLutContext?.Dispose();
+            hudLutContext = new PalUiLutContext(compositor.Palette);
+            hudLayer = new PalBattleHudLayer(hudLutContext);
             AddChild(hudLayer);
         }
-        hudLayer.BindExternalPalette(compositor.Palette);
-    }
-
-    private ImageTexture Texture(int width, int height, byte[] indices, byte[] alpha, int shift = 0, int? enemySlot = null)
-    {
-        var bytes = new byte[indices.Length * 4];
-        for (int i = 0; i < indices.Length; i++)
+        else
         {
-            Color c = battlePalette[StoryEnemyAttackPresentation.ShiftIndex(indices[i], shift)];
-            bytes[i * 4] = (byte)Mathf.RoundToInt(c.R * 255); bytes[i * 4 + 1] = (byte)Mathf.RoundToInt(c.G * 255);
-            bytes[i * 4 + 2] = (byte)Mathf.RoundToInt(c.B * 255); bytes[i * 4 + 3] = alpha[i];
+            hudLayer.BindExternalPalette(compositor.Palette);
         }
-        var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, bytes);
-        var result = ImageTexture.CreateFromImage(image);
-        owned.Add(result);
-        TextureOwned?.Invoke(enemySlot, result);
-        return result;
     }
 
     public void Present(ClassicBattleView combat, StoryBattlePresentation mode, IReadOnlyList<StoryEnemyIdleState> enemyIdle,
@@ -1023,37 +928,10 @@ public partial class PalStoryBattleView : Node2D
 
     public override void _Draw()
     {
-        if (combat is null) return;
-        var shown = DrawSnapshot;
-
         // Route C PalOffscreenCompositor (ZIndex = -1) renders background, wave, Y-sorted indexed
-        // sprites with dynamic color_shift (0..10), fade-in, and vertical shake. Fallback only if detached.
-        if (compositor is null && background is not null)
-        {
-            DrawTexture(background, Vector2.Zero);
-            foreach (var entry in shown.SortedSprites)
-            {
-                if (entry.Kind == StoryBattleSpriteKind.Enemy)
-                    Sprite(false, entry.Frame, entry.Position, entry.ColorShift, entry.SlotOrIndex);
-                else if (entry.Kind == StoryBattleSpriteKind.Player)
-                    Sprite(true, entry.Frame, entry.Position, entry.ColorShift, entry.SlotOrIndex);
-                else if (entry.Kind == StoryBattleSpriteKind.AttackEffect
-                    && effects.TryGetValue((entry.SlotOrIndex, entry.Frame), out var fxTex))
-                    DrawTexture(fxTex, entry.Position - new Vector2(fxTex.GetWidth() / 2, fxTex.GetHeight()));
-            }
-        }
-
+        // sprites with dynamic color_shift (0..10), fade-in, and vertical shake.
         // All battlefield indicators (gpSpriteUI 66..69), battle HUD, and floating numbers
         // are rendered via Route C RG8 + shared 256x1 LUT in PalBattleHudLayer.
-    }
-
-    private void Sprite(bool player, int frame, Vector2 bottomCenter, int shift = 0, int slot = 0)
-    {
-        if (!frames.TryGetValue((player, slot, frame, shift), out var texture)
-            && !frames.TryGetValue((player, 0, frame, shift), out texture)
-            && !frames.TryGetValue((player, 0, 0, 0), out texture))
-            return;
-        DrawTexture(texture, bottomCenter - new Vector2(texture.GetWidth() / 2, texture.GetHeight()));
     }
 
     public override void _ExitTree() { ReleaseTextures(); }
@@ -1061,9 +939,6 @@ public partial class PalStoryBattleView : Node2D
     public void ReleaseTextures()
     {
         // Drop C# references to RefCounted ImageTextures without calling .Dispose().
-        owned.Clear();
-        frames.Clear();
-        effects.Clear();
         indexedNumberTextures.Clear();
         uiSpriteSheet = null;
         if (hudLayer is not null && GodotObject.IsInstanceValid(hudLayer))
@@ -1073,7 +948,8 @@ public partial class PalStoryBattleView : Node2D
             hudLayer.Free();
         }
         hudLayer = null;
-        background = null;
+        hudLutContext?.Dispose();
+        hudLutContext = null;
         indexedBackground = null;
         backgroundRg8Buffer.Dispose();
         indexedPlayerFrames.Clear();

@@ -25,7 +25,7 @@ namespace Pal.Game.Tests;
 /// - Offline PrepareAudio -> binary AudioStreamWav (.res) + PalAudioManifest.tres checked roundtrip
 /// - Seamless BGM forward loop bounds and mono 16-bit PCM fidelity
 /// - PalAudioHost BGM fade-in/out volume, track switching, mute toggles, and concurrent SFX pool
-/// - Main (--world-manifest + --audio-manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
+/// - Main (world + audio manifest) executing all 5 audio opcodes (0x0043/0x0045/0x0047/0x0077/0x00A3)
 /// - ClassicBattleLifecycleSession attached to AudioStateMachine + PalAudioHost emitting battle BGM and implicit SFX probes.</summary>
 [TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
 [TestCategory("Audio")]
@@ -39,7 +39,7 @@ public class AudioPipelineAndHostTests
             sfxSpecs: [(45, 22050, 1102), (78, 11025, 551)]);
 
         var manifest = NativeAudioManifest.Load(audio.ManifestUri);
-        AssertThat(manifest.Manifest.FormatVersion).IsEqual(1);
+        AssertThat(manifest.Manifest.FormatVersion).IsEqual(2);
         AssertThat(manifest.Manifest.BundleSha256).IsEqual(audio.PrepareResult.BundleSha256);
         AssertThat(manifest.BgmTracksById.Count).IsEqual(2);
         AssertThat(manifest.SfxTracksById.Count).IsEqual(2);
@@ -321,22 +321,23 @@ public class AudioPipelineAndHostTests
         //   L0005: 0x00A3 playCdMusic(track=7, musicId=9)  -> CD unavailable, falls back to RIX 9
         //   L0006: 0x0077 stopMusic(fadeUnits=1)           -> clears persisted music, starts 1.5s fade-out
         //   L0007: end keep
-        using var audio = new SyntheticAudioFixture(
-            bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410)],
-            sfxSpecs: [(45, 22050, 1102)]);
-
         using var worldFixture = new AudioWorldFixture(
             scene1OnEnter: 1,
             obj1Trigger: 5,
             commandsJson: BuildFiveAudioOpcodesCommands());
 
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 1102)],
+            outputUri: worldFixture.AssetRootUri + "/Audio");
+
         string saveRoot = "user://m9-audio-opcodes-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", worldFixture.ManifestUri,
-            "--audio-manifest", audio.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "19");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: worldFixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 19);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -544,12 +545,14 @@ public class AudioPipelineAndHostTests
 
         public SyntheticAudioFixture(
             (int Id, int SampleRate, int SampleCount, int LoopBegin, int LoopEnd)[] bgmSpecs,
-            (int Id, int SampleRate, int SampleCount)[] sfxSpecs)
+            (int Id, int SampleRate, int SampleCount)[] sfxSpecs,
+            string? outputUri = null)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-audio-game-test-" + id);
-            OutputUri = "res://Assets/RuntimeTests/audio-" + id;
+            OutputUri = outputUri ?? ("res://Assets/RuntimeTests/audio-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
+            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "bgm"));
             Directory.CreateDirectory(Path.Combine(inputDir, "sfx"));
@@ -688,12 +691,13 @@ public class AudioPipelineAndHostTests
     private sealed class AudioWorldFixture : IDisposable
     {
         private const string FakeSha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-        public string RootUri { get; }
+        public string AssetRootUri { get; }
+        public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
 
         public AudioWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson)
         {
-            RootUri = "res://Assets/RuntimeTests/audio-world-" + Guid.NewGuid().ToString("N");
+            AssetRootUri = "res://Assets/RuntimeTests/audio-world-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
             var pal0Day = new PalPalette
@@ -787,6 +791,7 @@ public class AudioPipelineAndHostTests
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)
@@ -850,7 +855,7 @@ public class AudioPipelineAndHostTests
 
         public void Dispose()
         {
-            string full = ProjectSettings.GlobalizePath(RootUri);
+            string full = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(full)) Directory.Delete(full, true);
         }
     }

@@ -117,8 +117,7 @@ public static class YamlE2ERunner
         if (session.CleanupSaveBefore && !string.IsNullOrWhiteSpace(session.SaveNamespace))
             CleanupSaveNamespace(session.SaveNamespace);
 
-        var effectiveArgs = ResolveSessionArgs(session.Args);
-        var config = GameSceneConfiguration.FromArguments(effectiveArgs);
+        var config = BuildConfiguration(session);
         var main = new Main();
         int updates = 0;
         int endingSignals = 0;
@@ -145,14 +144,6 @@ public static class YamlE2ERunner
         var origSize = window.Size;
         var origFocus = window.GuiGetFocusOwner();
         var heldKeys = new HashSet<Key>();
-        bool legacyVisualDemo = false, legacyVisualDemoRecorded = false;
-        void BeginLegacyVisualDemo()
-        {
-            legacyVisualDemo = true;
-            if (legacyVisualDemoRecorded) return;
-            legacyVisualDemoRecorded = true;
-            result.VerificationSessions.Add(E2EVerificationOrigin.LegacyVisualDemo(session.Name));
-        }
 
         ISceneRunner? runner = null;
         try
@@ -508,8 +499,7 @@ public static class YamlE2ERunner
                             artifactsDir, goldenDir, updateGolden, commitSha,
                             allowBlackFrame: step.AllowBlackFrame,
                             requireGolden: requireGolden);
-                        cmp.Verification = legacyVisualDemo ? E2EVerificationOrigin.LegacyVisualDemo(session.Name)
-                            : E2EVerificationOrigin.Capture(main, session.Name);
+                        cmp.Verification = E2EVerificationOrigin.Capture(main, session.Name);
                         result.Frames.Add(cmp);
                         // Also dump probe state alongside capture for 1:1 traceability
                         var snap = ProbeSnapshot.Capture(main, updates, endingSignals);
@@ -551,14 +541,14 @@ public static class YamlE2ERunner
                     }
                     case "set_wave":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_wave requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_wave requires world mode.");
                         world.SetScreenWave(step.Level, step.Progression);
                         await AwaitFrame();
                         break;
                     }
                     case "set_shake":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_shake requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_shake requires world mode.");
                         int times = step.Level > 0 ? Math.Max(1, step.Repeat) : 0;
                         world.SetScreenShake(times, step.Level);
                         await AwaitFrame();
@@ -566,14 +556,14 @@ public static class YamlE2ERunner
                     }
                     case "set_night_palette":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("set_night_palette requires world mode.");
                         world.SetNightPalette(step.Night);
                         await AwaitFrame();
                         break;
                     }
                     case "apply_color_fade":
                     {
-                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("apply_color_fade requires --world-manifest Route C compositor.");
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("apply_color_fade requires world Route C compositor.");
                         var currentRgb = comp.Palette.CopyActivePalette();
                         var spec = ScreenTransitionSpec.ColorFade(
                             (byte)Math.Clamp(step.ColorIndex, 0, 255),
@@ -590,7 +580,7 @@ public static class YamlE2ERunner
                     }
                     case "backup_screen":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("backup_screen requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("backup_screen requires world mode.");
                         world.RequestScreenBackup();
                         await AwaitFrame();
                         // Ensure UpdateMode.Once GPU copy has rendered before subsequent steps mutate the scene.
@@ -599,42 +589,42 @@ public static class YamlE2ERunner
                     }
                     case "restore_screen":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("restore_screen requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("restore_screen requires world mode.");
                         world.RequestScreenRestore();
                         await AwaitFrame();
                         break;
                     }
                     case "set_fade_step":
                     {
-                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("set_fade_step requires --world-manifest Route C compositor.");
+                        var comp = main.WorldCompositor ?? throw new InvalidOperationException("set_fade_step requires world Route C compositor.");
                         comp.SetFadeStep(step.Step);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_play_bgm":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_bgm requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_bgm requires world mode.");
                         world.Audio.PlayMusic(step.BgmId, step.Loop, step.FadeSeconds);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_play_sfx":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_sfx requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_play_sfx requires world mode.");
                         world.Audio.PlaySound(step.SfxId);
                         await AwaitFrame();
                         break;
                     }
                     case "audio_stop_bgm":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_stop_bgm requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("audio_stop_bgm requires world mode.");
                         world.Audio.PlayMusic(0, false, 0.0);
                         await AwaitFrame();
                         break;
                     }
                     case "play_rng":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("play_rng requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("play_rng requires world mode.");
                         var player = main.WorldCutscenePlayer ?? throw new InvalidOperationException("play_rng requires PalCutscenePlayer.");
                         var spec = new RngPlaybackSpec(step.RngId, step.StartFrame, step.EndFrame, Math.Max(1, step.SpeedFps), IsSkippable: true);
                         bool started = player.StartRngPlayback(spec, world.CutsceneCanvas, needToFadeIn: false);
@@ -651,7 +641,7 @@ public static class YamlE2ERunner
                     }
                     case "rng_dialog_backup":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_dialog_backup requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_dialog_backup requires world mode.");
                         world.CutsceneCanvas.Backup();
                         world.RequestScreenBackup();
                         await AwaitFrame();
@@ -659,7 +649,7 @@ public static class YamlE2ERunner
                     }
                     case "rng_restore_and_clear":
                     {
-                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_restore_and_clear requires --world-manifest mode.");
+                        var world = main.Dynamic?.World ?? throw new InvalidOperationException("rng_restore_and_clear requires world mode.");
                         var player = main.WorldCutscenePlayer ?? throw new InvalidOperationException("rng_restore_and_clear requires PalCutscenePlayer.");
                         world.CutsceneCanvas.Restore();
                         world.RequestScreenRestore();
@@ -671,7 +661,7 @@ public static class YamlE2ERunner
                     case "trigger_ending":
                     {
                         if (!main.StartWorldEndingForHost(step.RngId))
-                            throw new InvalidOperationException("trigger_ending failed to start 0x00A0 ending on --world-manifest host.");
+                            throw new InvalidOperationException("trigger_ending failed to start 0x00A0 ending on world host.");
                         await AwaitFrame();
                         break;
                     }
@@ -690,126 +680,11 @@ public static class YamlE2ERunner
                             }
                             if (Time.GetTicksMsec() > stepDeadline)
                                 throw new TimeoutException($"advance_ending timed out: {diag}");
-                            bool pressAny = snap.EndingWaitingForKey && !cond.Contains("ending.waitingForKey", StringComparison.Ordinal);
+                            bool pressAny = (main.WorldCutscenePlayer?.IsVideoPlaying == true)
+                                || (snap.EndingWaitingForKey && !cond.Contains("ending.waitingForKey", StringComparison.Ordinal));
                             main.StepWorldEndingForHost(stepMs, anyKeyPressed: pressAny);
                             await AwaitFrame();
                         }
-                        break;
-                    }
-                    case "battle_demo_spell":
-                    {
-                        BeginLegacyVisualDemo();
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_spell requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_spell requires captured PalStoryBattleView.");
-                        if (main.AudioHost is not null) view.AttachAudio(main.Dynamic?.World?.Audio);
-
-                        int spriteFrameCount = 1;
-                        if (!string.IsNullOrWhiteSpace(step.FireEffectUri))
-                        {
-                            var fireSprite = ResourceLoader.Load<PalSprite>(step.FireEffectUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                                ?? throw new InvalidDataException($"Could not load FIRE PalSprite: {step.FireEffectUri}");
-                            view.RegisterFireEffectSprite(step.EffectId, fireSprite);
-                            spriteFrameCount = Math.Max(1, fireSprite.Frames.Count);
-                        }
-                        if (!string.IsNullOrWhiteSpace(step.SummonSpriteUri))
-                        {
-                            var summonSprite = ResourceLoader.Load<PalSprite>(step.SummonSpriteUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-                                ?? throw new InvalidDataException($"Could not load F.MKF summon PalSprite: {step.SummonSpriteUri}");
-                            view.RegisterSummonSprite(step.SummonChunk, summonSprite);
-                        }
-
-                        var magicType = Enum.TryParse<BattleMagicType>(step.MagicType ?? "Normal", ignoreCase: true, out var parsedType)
-                            ? parsedType : BattleMagicType.Normal;
-                        var spec = new BattleMagicVisualSpec(
-                            MagicObjectId: 300 + step.EffectId,
-                            MagicNumber: Math.Max(1, step.EffectId),
-                            Type: magicType,
-                            Effect: step.EffectId,
-                            XOffset: 0,
-                            YOffset: 0,
-                            LayerOffset: (short)step.LayerOffset,
-                            SummonEffect: step.SummonChunk >= 10 ? step.SummonChunk - 10 : 0,
-                            Speed: 2,
-                            KeepEffect: step.KeepEffect ? 0xFFFF : 0,
-                            FireDelay: 0,
-                            EffectTimes: (short)(magicType == BattleMagicType.Summon ? 4 : 0),
-                            Shake: step.Shake,
-                            Wave: step.Wave,
-                            SoundId: (short)step.SfxId);
-
-                        var combat = battle.Current;
-                        var playerPos = Enumerable.Range(0, combat.Players.Count)
-                            .Select(i => new Vector2(210 - i * 32, 165 - i * 16)).ToArray();
-                        var enemyPos = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(i => new Vector2(88 + i * 48, 108 + i * 12)).ToArray();
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-
-                        uint t = 1000u;
-                        var spellDriver = new StoryBattleSpellPresentation(
-                            spec, step.CasterIsPlayer, step.TargetSlot, spriteFrameCount, playerPos, enemyPos, startedAtMs: t);
-                        int advanceSteps = step.Step < 0 ? Math.Max(0, spec.ComputeTotalFrames(spriteFrameCount) - 1) : step.Step;
-                        main.SetProcess(false);
-                        if (advanceSteps > 0)
-                        {
-                            // Present frame 0 first so wSound triggers on frame 0
-                            view.Present(combat, StoryBattlePresentation.Feedback, idle, spellPresentation: spellDriver.Current, wavePhase: 4);
-                            for (int i = 0; i < advanceSteps && !spellDriver.IsCompleted; i++)
-                            {
-                                t += 70u;
-                                spellDriver.Advance(t);
-                            }
-                        }
-                        view.Present(combat, StoryBattlePresentation.Feedback, idle, spellPresentation: spellDriver.Current, wavePhase: 4);
-                        await AwaitFrame();
-                        break;
-                    }
-                    case "battle_demo_0x0092":
-                    {
-                        BeginLegacyVisualDemo();
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_demo_0x0092 requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_demo_0x0092 requires captured PalStoryBattleView.");
-                        var combat = battle.Current;
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-
-                        var castSpec = new BattleMagicCastSegmentSpec(
-                            PartyIndex: 0,
-                            RoleId: 0,
-                            IncludePreMagicAnim: true,
-                            PreMagicFrames: BattleMagicCastSegmentSpec.CanonicalPreMagicFrames,
-                            PreMagicSoundId: step.SfxId,
-                            PostPreMagicPlayerFrame: BattleMagicCastSegmentSpec.CanonicalPostPreMagicFrame,
-                            PartyColorShiftSteps: BattleMagicCastSegmentSpec.CanonicalColorShiftSteps,
-                            RequiresBackupScreen: true,
-                            RequiresUpdateFighters: true,
-                            FadeOuterPasses: BattleSpellFrameClock.BattleFadeOuterPasses,
-                            FadeInterleavePhases: BattleSpellFrameClock.BattleFadeInterleavePhases,
-                            FadeStepMs: BattleSpellFrameClock.BattleFadeStepMs);
-                        uint t = 5000u;
-                        var castDriver = new StoryBattleMagicCastDriver(Guid.NewGuid(), castSpec, combat.Players.Count, startedAtMs: t);
-                        int advanceSteps = Math.Max(0, step.Step);
-                        for (int i = 0; i < advanceSteps && !castDriver.IsCompleted; i++)
-                        {
-                            t += 40u;
-                            castDriver.Advance(t);
-                        }
-                        main.SetProcess(false);
-                        view.Present(combat, StoryBattlePresentation.HookDialogue, idle, castSegmentPresentation: castDriver.Current);
-                        await AwaitFrame();
-                        break;
-                    }
-                    case "battle_clear_spell":
-                    {
-                        legacyVisualDemo = false;
-                        var battle = main.StoryBattle ?? throw new InvalidOperationException("battle_clear_spell requires active story battle.");
-                        var view = activeBattleView ?? throw new InvalidOperationException("battle_clear_spell requires captured PalStoryBattleView.");
-                        var combat = battle.Current;
-                        var idle = Enumerable.Range(0, combat.Enemies.Count)
-                            .Select(_ => new StoryEnemyIdleState(0, 0)).ToArray();
-                        view.Present(combat, StoryBattlePresentation.AttackMenu, idle);
-                        main.SetProcess(true);
-                        await AwaitFrame();
                         break;
                     }
                     default:
@@ -957,61 +832,31 @@ public static class YamlE2ERunner
         return writeResult;
     }
 
-    public static string[] ResolveSessionArgs(
-        IReadOnlyList<string> sessionArgs,
-        string? envAudioManifest = null,
-        string? envCutsceneManifest = null,
-        string? envVideoDirectory = null)
+    public static GameSceneConfiguration BuildConfiguration(YamlScenarioSession session)
     {
-        var merged = new List<string>(sessionArgs.Count + 6);
-        merged.AddRange(sessionArgs);
+        ArgumentNullException.ThrowIfNull(session);
+        string assetRootUri = string.IsNullOrWhiteSpace(session.AssetRootUri)
+            ? GameSceneConfiguration.DefaultAssetRootUri
+            : session.AssetRootUri;
+        string language = string.IsNullOrWhiteSpace(session.Language)
+            ? "zh-Hans"
+            : session.Language;
+        string saveDirectory = !string.IsNullOrWhiteSpace(session.SaveDirectory)
+            ? session.SaveDirectory
+            : !string.IsNullOrWhiteSpace(session.SaveNamespace)
+                ? session.SaveNamespace
+                : "user://saves";
+        string settingsPath = string.IsNullOrWhiteSpace(session.SettingsPath)
+            ? DesktopSettingsStorage.DefaultPath
+            : session.SettingsPath;
 
-        string audioManifest = envAudioManifest ?? OS.GetEnvironment("PAL_E2E_AUDIO_MANIFEST") ?? "";
-        if (!string.IsNullOrWhiteSpace(audioManifest))
-        {
-            bool supportsAudioManifest = merged.Any(a =>
-                a is "--world-manifest" or "--story-profile" or "--dynamic-profile" or "--battle-presentation-setup");
-            bool alreadyHasAudioManifest = merged.Any(a =>
-                string.Equals(a, "--audio-manifest", StringComparison.Ordinal));
-            if (supportsAudioManifest && !alreadyHasAudioManifest
-                && (envAudioManifest is not null || ResourceLoader.Exists(audioManifest)))
-            {
-                merged.Add("--audio-manifest");
-                merged.Add(audioManifest);
-            }
-        }
-
-        bool isWorldMode = merged.Any(a => string.Equals(a, "--world-manifest", StringComparison.Ordinal));
-        if (isWorldMode)
-        {
-            string cutsceneManifest = envCutsceneManifest ?? OS.GetEnvironment("PAL_E2E_CUTSCENE_MANIFEST") ?? "";
-            if (!string.IsNullOrWhiteSpace(cutsceneManifest))
-            {
-                bool alreadyHasCutscene = merged.Any(a =>
-                    string.Equals(a, "--cutscene-manifest", StringComparison.Ordinal));
-                if (!alreadyHasCutscene
-                    && (envCutsceneManifest is not null || ResourceLoader.Exists(cutsceneManifest)))
-                {
-                    merged.Add("--cutscene-manifest");
-                    merged.Add(cutsceneManifest);
-                }
-            }
-
-            string videoDir = envVideoDirectory ?? OS.GetEnvironment("PAL_E2E_VIDEO_DIRECTORY") ?? "";
-            if (!string.IsNullOrWhiteSpace(videoDir))
-            {
-                bool alreadyHasVideoDir = merged.Any(a =>
-                    string.Equals(a, "--video-directory", StringComparison.Ordinal));
-                if (!alreadyHasVideoDir
-                    && (envVideoDirectory is not null || DirAccess.DirExistsAbsolute(videoDir)))
-                {
-                    merged.Add("--video-directory");
-                    merged.Add(videoDir);
-                }
-            }
-        }
-
-        return merged.ToArray();
+        return GameSceneConfiguration.Create(
+            assetRootUri: assetRootUri,
+            titleMenu: session.TitleMenu,
+            language: language,
+            saveDirectory: saveDirectory,
+            settingsPath: settingsPath,
+            battleSeed: session.BattleSeed);
     }
 
     private static Key ParseKey(string? name) => (name ?? "").Trim().ToLowerInvariant() switch

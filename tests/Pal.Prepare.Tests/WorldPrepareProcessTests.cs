@@ -42,7 +42,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
             "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Overwrite", "true"],
             _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "0"],
         };
-        var result = await PrepareProcessTests.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Script, .. args]);
+        var result = await PrepareProcessRunner.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Script, .. args]);
         Assert.Equal(2, result.ExitCode);
         Assert.Contains("Prepare-World argument error:", result.Text);
         Assert.False(Directory.Exists(output));
@@ -106,7 +106,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
             SyntheticWorldBundle.Write(projectInput);
             var before = Snapshot(projectInput);
             string unavailableGodot = Path.Combine(root, "godot-must-not-start.exe");
-            var result = await PrepareProcessTests.Run("pwsh",
+            var result = await PrepareProcessRunner.Run("pwsh",
                 "-NoProfile", "-NonInteractive", "-File", Script,
                 "-InputPath", Path.Combine(projectInput, "..", Path.GetFileName(projectInput)),
                 "-OutputPath", output, "-GodotPath", unavailableGodot);
@@ -176,7 +176,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
         // Separate Godot process loads only native .tres resources with source inputs removed.
         Directory.Move(Input, Input + "-offline");
         Directory.Move(EventsInput, EventsInput + "-offline");
-        var loaded = await PrepareProcessTests.Run(Godot,
+        var loaded = await PrepareProcessRunner.Run(Godot,
             "--headless", "--path", Path.Combine(repo, "src", "Pal.Game"),
             "--script", Path.Combine(repo, "tests", "Fixtures", "VerifyNativeWorld.gd"),
             "--", "--native-root", uriA);
@@ -207,8 +207,8 @@ public sealed class WorldPrepareProcessTests : IDisposable
         return normalized;
     }
 
-    private Task<PrepareProcessTests.Result> RunPrepare(string inputPath, string outputPath, params string[] extra) =>
-        PrepareProcessTests.Run("pwsh", [
+    private Task<PrepareProcessRunner.Result> RunPrepare(string inputPath, string outputPath, params string[] extra) =>
+        PrepareProcessRunner.Run("pwsh", [
             "-NoProfile", "-NonInteractive", "-File", Script,
             "-InputPath", inputPath, "-OutputPath", outputPath, "-GodotPath", Godot, .. extra
         ]);
@@ -221,7 +221,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
     private static async Task CreateDirectoryLink(string link, string target)
     {
         if (!OperatingSystem.IsWindows()) { Directory.CreateSymbolicLink(link, target); return; }
-        var result = await PrepareProcessTests.Run("cmd.exe", "/c", "mklink", "/J", link, target);
+        var result = await PrepareProcessRunner.Run("cmd.exe", "/c", "mklink", "/J", link, target);
         Assert.True(result.ExitCode == 0, result.Text);
     }
 

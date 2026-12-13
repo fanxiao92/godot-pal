@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -9,79 +8,31 @@ using GdUnit4;
 using Godot;
 using Pal.Core;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M11-1 (#357) Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
-/// mounting, PalAssetPackManifest .tres FormatVersion=1 validation, ascending pal-patch-*.pck ordering,
-/// and headless fail-closed exit (never blocking on OS.Alert).</summary>
+/// <summary>Game integration tests verifying real PckPacker + ProjectSettings.LoadResourcePack
+/// mounting under <c>res://Assets/Pal/...</c>, versionless <see cref="PalAssetPackManifest"/>
+/// validation, ascending <c>pal-patch-*.pck</c> ordering, single-CLI <c>--assets-pck-dir</c>
+/// fail-closed gating, and headless fail-closed exit (never blocking on OS.Alert).</summary>
 [TestSuite, RequireGodotRuntime]
 [TestCategory("Process")]
 public class ExternalAssetPackMountTests
 {
     [TestCase(Timeout = 20000)]
-    public void Native_import_missing_output_cannot_borrow_a_consumer_file()
+    public async Task UnsupportedCliArgumentFailsClosedInGameStartup()
     {
-        using var fixture = new NativeImportFixture();
-        fixture.WriteConsumerStale();
-        string package = fixture.Package("missing", null);
-        InvalidDataException? failure = null;
-        try { GameProjectMount.MountNativeImports(package); }
-        catch (InvalidDataException error) { failure = error; }
-        AssertThat(failure is not null).IsTrue();
-        AssertThat(failure!.Message.Contains("missing from its output", StringComparison.Ordinal)).IsTrue();
-        AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(Encoding.UTF8.GetBytes("stale"))).IsTrue();
-    }
+        using var staging = new SyntheticPackDirectoryFixture();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        campaign.BuildPckPair(staging.DirectoryPath, "sig-cli-reject");
 
-    [TestCase(Timeout = 20000)]
-    public void Native_import_declared_bytes_replace_stale_without_replacing_other_pack_entries()
-    {
-        using var fixture = new NativeImportFixture();
-        fixture.WriteConsumerStale();
-        fixture.MountStalePack();
-        byte[] canonical = Encoding.UTF8.GetBytes("declared canonical import");
-        string package = fixture.Package("canonical", canonical);
-        File.WriteAllText(Path.Combine(package, fixture.MarkerName), "unrelated replacement must not mount");
-        GameProjectMount.MountNativeImports(package);
-        AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(canonical)).IsTrue();
-        AssertThat(Encoding.UTF8.GetString(Godot.FileAccess.GetFileAsBytes("res://" + fixture.MarkerName))).IsEqual("keep unrelated");
-    }
-
-    [TestCase(false, Timeout = 20000)]
-    [TestCase(true, Timeout = 20000)]
-    public void Native_import_duplicate_declarations_deduplicate_or_reject_conflicting_bytes(bool conflict)
-    {
-        using var fixture = new NativeImportFixture();
-        byte[] canonical = Encoding.UTF8.GetBytes("canonical");
-        string first = fixture.Package("first", canonical);
-        string second = fixture.Package("second", conflict ? Encoding.UTF8.GetBytes("conflict") : canonical);
-        InvalidDataException? failure = null;
-        try { GameProjectMount.MountNativeImports(first, second); }
-        catch (InvalidDataException error) { failure = error; }
-        if (conflict)
-        {
-            AssertThat(failure is not null).IsTrue();
-            AssertThat(failure!.Message.Contains("Conflicting native import dependency", StringComparison.Ordinal)).IsTrue();
-        }
-        else
-        {
-            AssertThat(failure).IsNull();
-            AssertThat(Godot.FileAccess.GetFileAsBytes(fixture.ResourceUri).SequenceEqual(canonical)).IsTrue();
-        }
-    }
-
-    [TestCase("res://.godot/imported/../escape.ctex", Timeout = 20000)]
-    [TestCase("/outside/absolute.ctex", Timeout = 20000)]
-    public void Native_import_paths_cannot_escape_the_declared_import_directory(string uri)
-    {
-        using var fixture = new NativeImportFixture();
-        string package = fixture.Package("unsafe", null);
-        File.WriteAllText(Path.Combine(package, "pixel.png.import"), $"[remap]\npath=\"{uri}\"\n");
-        InvalidDataException? failure = null;
-        try { GameProjectMount.MountNativeImports(package); }
-        catch (InvalidDataException error) { failure = error; }
-        AssertThat(failure is not null).IsTrue();
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath, "--title-menu");
+        AssertThat(result.ExitCode).IsEqual(1);
+        AssertThat(result.Text.Contains("Unsupported launch arguments", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("--assets-pck-dir", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
     [TestCase(Timeout = 20000)]
@@ -106,7 +57,6 @@ public class ExternalAssetPackMountTests
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-test");
 
@@ -117,86 +67,66 @@ public class ExternalAssetPackMountTests
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
-    [TestCase(Timeout = 25000)]
+    [TestCase(Timeout = 30000)]
     public async Task ValidRequiredPacksAndOptionalPatchesMountAndStartCleanly()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        staging.WriteValidBasePacks();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-mount");
         // Optional patch without manifest -> allowed
-        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/T3Real/Packs/patch01-marker.txt", "p1");
-        // Optional patch with valid FormatVersion=2 manifest -> allowed
+        staging.WriteDataPackWithoutManifest("pal-patch-01-nomani.pck", "res://Assets/Pal/Packs/patch01-marker.txt", "p1");
+        // Optional patch with valid versionless manifest -> allowed
         staging.WritePack(
             "pal-patch-02-valid.pck",
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.PatchPackKind,
             prepareSignature: "sig-patch-02");
 
-        using var fixture = new NativeProfileFixture();
-        fixture.SavePacked();
-
-        var result = await MainProcessTests.RunMain(
-            "--assets-pck-dir", staging.DirectoryPath,
-            "--m2-resources", fixture.ResourceRoot,
-            "--m2-profile", fixture.Uri);
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
 
         AssertThat(result.ExitCode).IsEqual(0);
-        AssertThat(result.Text.Contains("PAL_MAP_LOADED:", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PAL_WORLD_MANIFEST_LOADED:", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY:Core ready", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("ERROR:", StringComparison.Ordinal)).IsFalse();
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task RequiredPackWithUnsupportedFormatVersionFailsClosed()
+    public async Task RequiredPackWithMismatchedPackKindFailsClosed()
     {
         using var staging = new SyntheticPackDirectoryFixture();
         staging.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 1,
-            packKind: ExternalAssetPackPolicy.AssetsPackKind,
-            prepareSignature: "sig-v1");
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-bad-kind");
         staging.WritePack(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-audio");
 
-        using var fixture = new NativeProfileFixture();
-        fixture.SavePacked();
-
-        var result = await MainProcessTests.RunMain(
-            "--assets-pck-dir", staging.DirectoryPath,
-            "--m2-resources", fixture.ResourceRoot,
-            "--m2-profile", fixture.Uri);
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
 
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-assets.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
     [TestCase(Timeout = 20000)]
-    public async Task OptionalPatchPackWithUnsupportedFormatVersionFailsClosed()
+    public async Task OptionalPatchPackWithMismatchedPackKindFailsClosed()
     {
         using var staging = new SyntheticPackDirectoryFixture();
-        staging.WriteValidBasePacks();
+        using var campaign = SyntheticCampaignFixture.Create().Build();
+        campaign.BuildPckPair(staging.DirectoryPath, "sig-synthetic-badpatch");
         staging.WritePack(
-            "pal-patch-01-badver.pck",
-            formatVersion: 99,
-            packKind: ExternalAssetPackPolicy.PatchPackKind,
+            "pal-patch-01-badkind.pck",
+            packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-bad");
 
-        using var fixture = new NativeProfileFixture();
-        fixture.SavePacked();
-
-        var result = await MainProcessTests.RunMain(
-            "--assets-pck-dir", staging.DirectoryPath,
-            "--m2-resources", fixture.ResourceRoot,
-            "--m2-profile", fixture.Uri);
+        var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
 
         AssertThat(result.ExitCode).IsEqual(1);
-        AssertThat(result.Text.Contains("pal-patch-01-badver.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("FormatVersion 99", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("pal-patch-01-badkind.pck", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
@@ -214,7 +144,6 @@ public class ExternalAssetPackMountTests
 
         staging.WritePackWithExtraFiles(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-synthetic-e2e",
             extraFiles: new Dictionary<string, string>
@@ -223,7 +152,6 @@ public class ExternalAssetPackMountTests
             });
         staging.WritePackWithExtraFiles(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-synthetic-e2e",
             extraFiles: new Dictionary<string, string>
@@ -233,7 +161,6 @@ public class ExternalAssetPackMountTests
 
         GameProjectMount.EnsureMounted(includeRealAssets: true, externalAssetsPackDir: staging.DirectoryPath);
 
-        AssertThat(GameProjectMount.LastMountUsedLooseRealAssetZip).IsFalse();
         AssertThat(GameProjectMount.MountedExternalPackDir)
             .IsEqual(Path.TrimEndingDirectorySeparator(Path.GetFullPath(staging.DirectoryPath)));
 
@@ -260,10 +187,10 @@ public class ExternalAssetPackMountTests
             cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         AssertThat(assetsManifest).IsNotNull();
         AssertThat(audioManifest).IsNotNull();
-        AssertThat(assetsManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
-        AssertThat(audioManifest!.FormatVersion).IsEqual(ExternalAssetPackPolicy.SupportedFormatVersion);
-        AssertThat(assetsManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AssetsPackKind);
-        AssertThat(audioManifest.PackKind).IsEqual(ExternalAssetPackPolicy.AudioPackKind);
+        AssertThat(assetsManifest!.PackKind).IsEqual(ExternalAssetPackPolicy.AssetsPackKind);
+        AssertThat(audioManifest!.PackKind).IsEqual(ExternalAssetPackPolicy.AudioPackKind);
+        AssertThat(assetsManifest.PrepareSignature).IsEqual("sig-synthetic-e2e");
+        AssertThat(audioManifest.PrepareSignature).IsEqual("sig-synthetic-e2e");
 
         // Verify PAL_ASSETS_PACK_DIR env var resolution in GameProjectMount
         string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
@@ -271,8 +198,7 @@ public class ExternalAssetPackMountTests
         {
             System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, staging.DirectoryPath);
             var envLoc = GameProjectMount.ResolveExternalPackLocation(explicitAssetsPackDir: null);
-            AssertThat(envLoc).IsNotNull();
-            AssertThat(envLoc!.Source).IsEqual(ExternalAssetPackSource.EnvironmentVariable);
+            AssertThat(envLoc.Source).IsEqual(ExternalAssetPackSource.EnvironmentVariable);
             AssertThat(envLoc.LocationPath).IsEqual(staging.DirectoryPath);
         }
         finally
@@ -282,7 +208,7 @@ public class ExternalAssetPackMountTests
     }
 
     [TestCase(Timeout = 25000)]
-    public void GameProjectMount_FailsClosedOnMissingPackOrIncompatibleManifestVersion()
+    public void GameProjectMount_FailsClosedOnMissingPackOrInvalidManifest()
     {
         // 1. Missing explicit directory
         string missingDir = Path.Combine(
@@ -302,7 +228,6 @@ public class ExternalAssetPackMountTests
         using var missingAudio = new SyntheticPackDirectoryFixture();
         missingAudio.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AssetsPackKind,
             prepareSignature: "sig-missing-audio");
         InvalidDataException? missingAudioErr = null;
@@ -314,91 +239,34 @@ public class ExternalAssetPackMountTests
         AssertThat(missingAudioErr).IsNotNull();
         AssertThat(missingAudioErr!.Message.Contains("pal-audio.pck", StringComparison.Ordinal)).IsTrue();
 
-        // 3. Incompatible FormatVersion = 1 via PAL_ASSETS_PACK_DIR env var
-        using var badVersion = new SyntheticPackDirectoryFixture();
-        badVersion.WritePack(
+        // 3. Mismatched PackKind via PAL_ASSETS_PACK_DIR env var
+        using var badKind = new SyntheticPackDirectoryFixture();
+        badKind.WritePack(
             ExternalAssetPackPolicy.AssetsPackFileName,
-            formatVersion: 1,
-            packKind: ExternalAssetPackPolicy.AssetsPackKind,
-            prepareSignature: "sig-v1");
-        badVersion.WritePack(
+            packKind: ExternalAssetPackPolicy.AudioPackKind,
+            prepareSignature: "sig-bad-kind");
+        badKind.WritePack(
             ExternalAssetPackPolicy.AudioPackFileName,
-            formatVersion: 2,
             packKind: ExternalAssetPackPolicy.AudioPackKind,
             prepareSignature: "sig-audio");
 
         string? prevEnv = System.Environment.GetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable);
-        InvalidDataException? badVersionErr = null;
+        InvalidDataException? badKindErr = null;
         try
         {
-            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, badVersion.DirectoryPath);
+            System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, badKind.DirectoryPath);
             GameProjectMount.EnsureMounted(includeRealAssets: true);
         }
-        catch (InvalidDataException ex) { badVersionErr = ex; }
+        catch (InvalidDataException ex) { badKindErr = ex; }
         finally
         {
             System.Environment.SetEnvironmentVariable(ExternalAssetPackPolicy.EnvDirVariable, prevEnv);
         }
-        AssertThat(badVersionErr).IsNotNull();
-        AssertThat(badVersionErr!.Message.Contains("FormatVersion 1", StringComparison.Ordinal)).IsTrue();
-        AssertThat(badVersionErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badKindErr).IsNotNull();
+        AssertThat(badKindErr!.Message.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badKindErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
     }
 
-    private sealed class NativeImportFixture : IDisposable
-    {
-        private readonly string root = Path.Combine(Path.GetTempPath(), "pal-native-import-test-" + Guid.NewGuid().ToString("N"));
-        private readonly string fileName = "native-import-" + Guid.NewGuid().ToString("N") + ".ctex";
-        private string? consumerFile;
-        internal string MarkerName { get; } = "native-import-marker-" + Guid.NewGuid().ToString("N") + ".txt";
-        internal string ResourceUri => "res://.godot/imported/" + fileName;
-
-        internal string Package(string name, byte[]? bytes)
-        {
-            string package = Path.Combine(root, name);
-            Directory.CreateDirectory(package);
-            File.WriteAllText(Path.Combine(package, "pixel.png.import"), $"[remap]\npath=\"{ResourceUri}\"\n[deps]\ndest_files=[\"{ResourceUri}\"]\n");
-            if (bytes is not null)
-            {
-                string imported = Path.Combine(package, ".godot", "imported");
-                Directory.CreateDirectory(imported);
-                File.WriteAllBytes(Path.Combine(imported, fileName), bytes);
-            }
-            return package;
-        }
-
-        internal void WriteConsumerStale()
-        {
-            consumerFile = Path.Combine(GameProjectMount.TestProjectRoot, ".godot", "imported", fileName);
-            AssertThat(File.Exists(consumerFile)).IsFalse();
-            Directory.CreateDirectory(Path.GetDirectoryName(consumerFile)!);
-            File.WriteAllBytes(consumerFile, Encoding.UTF8.GetBytes("stale"));
-        }
-
-        internal void MountStalePack()
-        {
-            string pack = Path.Combine(Path.GetTempPath(), "pal-native-import-stale-" + Guid.NewGuid().ToString("N") + ".zip");
-            using (var archive = ZipFile.Open(pack, ZipArchiveMode.Create))
-            {
-                using (var writer = new StreamWriter(archive.CreateEntry(ResourceUri["res://".Length..]).Open())) writer.Write("stale pack");
-                using (var writer = new StreamWriter(archive.CreateEntry(MarkerName).Open())) writer.Write("keep unrelated");
-            }
-            AssertThat(ProjectSettings.LoadResourcePack(pack, replaceFiles: true)).IsTrue();
-            AppDomain.CurrentDomain.ProcessExit += (_, _) =>
-            {
-                if (File.Exists(pack)) try { File.Delete(pack); } catch (IOException) { }
-            };
-        }
-
-        public void Dispose()
-        {
-            if (consumerFile is not null && File.Exists(consumerFile)) File.Delete(consumerFile);
-            string absolute = Path.GetFullPath(root, Path.GetTempPath());
-            string expectedParent = Path.GetFullPath(Path.GetTempPath(), GameProjectMount.TestProjectRoot).TrimEnd(Path.DirectorySeparatorChar);
-            if (!absolute.StartsWith(expectedParent + Path.DirectorySeparatorChar + "pal-native-import-test-", StringComparison.Ordinal))
-                throw new InvalidOperationException("Synthetic native import cleanup escaped its owned directory.");
-            if (Directory.Exists(absolute)) Directory.Delete(absolute, recursive: true);
-        }
-    }
     private sealed class SyntheticPackDirectoryFixture : IDisposable
     {
         private readonly string rootPath;
@@ -420,33 +288,17 @@ public class ExternalAssetPackMountTests
             File.WriteAllText(Path.Combine(baseDir, ".gdignore"), string.Empty, Encoding.UTF8);
         }
 
-        public void WriteValidBasePacks()
-        {
-            WritePack(
-                ExternalAssetPackPolicy.AssetsPackFileName,
-                formatVersion: 2,
-                packKind: ExternalAssetPackPolicy.AssetsPackKind,
-                prepareSignature: "sig-assets");
-            WritePack(
-                ExternalAssetPackPolicy.AudioPackFileName,
-                formatVersion: 2,
-                packKind: ExternalAssetPackPolicy.AudioPackKind,
-                prepareSignature: "sig-audio");
-        }
-
         public void WritePack(
             string packFileName,
-            int formatVersion,
             string packKind,
             string prepareSignature,
             string? manifestResUri = null)
         {
-            WritePackWithExtraFiles(packFileName, formatVersion, packKind, prepareSignature, extraFiles: null, manifestResUri: manifestResUri);
+            WritePackWithExtraFiles(packFileName, packKind, prepareSignature, extraFiles: null, manifestResUri: manifestResUri);
         }
 
         public void WritePackWithExtraFiles(
             string packFileName,
-            int formatVersion,
             string packKind,
             string prepareSignature,
             IReadOnlyDictionary<string, string>? extraFiles,
@@ -459,7 +311,6 @@ public class ExternalAssetPackMountTests
                 "[ext_resource type=\"Script\" path=\"res://Scripts/Resources/PalAssetPackManifest.cs\" id=\"1_script\"]\n\n" +
                 "[resource]\n" +
                 "script = ExtResource(\"1_script\")\n" +
-                $"FormatVersion = {formatVersion}\n" +
                 $"PackKind = \"{packKind}\"\n" +
                 $"PrepareSignature = \"{prepareSignature}\"\n";
             var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);

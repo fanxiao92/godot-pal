@@ -22,7 +22,6 @@ public partial class PalDialogueDisplay : Control
     private const byte TitleColorIndex = 0x8C;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer portraitLayer;
     private readonly PalIndexedDrawLayer promptLayer;
@@ -62,13 +61,11 @@ public partial class PalDialogueDisplay : Control
     public DialogueDisplaySession? Session => _session;
     public DialogueDisplaySnapshot? Current => _session?.Current;
 
-    public PalDialogueDisplay() : this(null) { }
-
-    public PalDialogueDisplay(PalUiLutContext? sharedLutContext)
+    public PalDialogueDisplay(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         TextureFilter = TextureFilterEnum.Nearest;
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "DialogueBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -204,9 +201,8 @@ public partial class PalDialogueDisplay : Control
         _portraitId = portraitId;
         _session = session;
         _lastPaletteRotation = 0;
-        if (lutContext.UsesLocalFallbackLut)
-            lutContext.SetFallbackPalette(_activePalette);
-        lutContext.SetSelectedBlinkSlot(0);
+        if (!lutContext.IsDisposed)
+            lutContext.SetSelectedBlinkSlot(0);
         ActivePaletteChanged?.Invoke(_activePalette.ToArray());
         FocusMode = FocusModeEnum.All;
         if (IsInsideTree())
@@ -244,18 +240,16 @@ public partial class PalDialogueDisplay : Control
             {
                 _lastPaletteRotation = _session.Current.PaletteRotation;
                 _activePalette = CreateActivePalette();
-                if (lutContext.UsesLocalFallbackLut)
-                    lutContext.SetFallbackPalette(_activePalette);
-                lutContext.SetSelectedBlinkSlot(_lastPaletteRotation % SelectedBlinkClock.SlotCount);
+                if (!lutContext.IsDisposed)
+                    lutContext.SetSelectedBlinkSlot(_lastPaletteRotation % SelectedBlinkClock.SlotCount);
                 ActivePaletteChanged?.Invoke(_activePalette.ToArray());
             }
             if (_session.Current.Phase == DialogueDisplayPhase.Completed && _lastPaletteRotation != 0)
             {
                 _lastPaletteRotation = 0;
                 _activePalette = _palette.ToArray();
-                if (lutContext.UsesLocalFallbackLut)
-                    lutContext.SetFallbackPalette(_activePalette);
-                lutContext.SetSelectedBlinkSlot(0);
+                if (!lutContext.IsDisposed)
+                    lutContext.SetSelectedBlinkSlot(0);
                 ActivePaletteChanged?.Invoke(_activePalette.ToArray());
             }
             ApplySnapshot();
@@ -440,8 +434,6 @@ public partial class PalDialogueDisplay : Control
         {
             rg8ImageCache.Clear();
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

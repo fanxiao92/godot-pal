@@ -8,6 +8,7 @@
 param(
     [Parameter(Mandatory)][string]$ConsumedJsonPath,
     [ValidateSet('title', 'battle', 'menu', 'all', 'summary', 'custom')][string]$Profile = 'all',
+    [string[]]$Profiles = @(),
     [string]$ContractJsonPath = ''
 )
 
@@ -45,6 +46,7 @@ function Get-HitCount {
 
 $required = New-Object System.Collections.Generic.List[object]
 
+$effectiveProfileLabel = $Profile
 if (-not [string]::IsNullOrWhiteSpace($ContractJsonPath)) {
     if (-not (Test-Path -LiteralPath $ContractJsonPath -PathType Leaf)) {
         Write-Error "Custom contract JSON not found: $ContractJsonPath"
@@ -58,9 +60,29 @@ if (-not [string]::IsNullOrWhiteSpace($ContractJsonPath)) {
             minHits  = if ($req.PSObject.Properties['minHits']) { [int]$req.minHits } else { 1 }
         })
     }
-} elseif ($Profile -ne 'summary') {
-    $profiles = if ($Profile -eq 'all') { @('title', 'battle', 'menu') } else { @($Profile) }
-    foreach ($p in $profiles) {
+} elseif ($Profiles.Count -gt 0 -or $Profile -ne 'summary') {
+    $rawList = if ($Profiles.Count -gt 0) { @($Profiles) } elseif ($Profile -eq 'all') { @('title', 'battle', 'menu') } else { @($Profile) }
+    $expanded = New-Object System.Collections.Generic.List[string]
+    foreach ($item in $rawList) {
+        foreach ($token in @($item -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })) {
+            if ($token -eq 'all') {
+                foreach ($d in @('title', 'battle', 'menu')) {
+                    if (-not $expanded.Contains($d)) { $expanded.Add($d) }
+                }
+            } elseif ($token -in @('title', 'battle', 'menu')) {
+                if (-not $expanded.Contains($token)) { $expanded.Add($token) }
+            } else {
+                Write-Error "Unsupported Layer C consumed-assets profile: '$token'. Expected one of: title, battle, menu, all."
+                exit 1
+            }
+        }
+    }
+    if ($expanded.Count -eq 0) {
+        Write-Error "Layer C consumed-assets gate requires at least one domain profile (title, battle, menu)."
+        exit 1
+    }
+    $effectiveProfileLabel = if ($expanded.Count -eq 3) { 'all' } else { ($expanded -join '+') }
+    foreach ($p in $expanded) {
         switch ($p) {
             'title' {
                 $required.Add([pscustomobject]@{ category = 'fbp'; id = 2; minHits = 1 })
@@ -94,9 +116,9 @@ $unlitFrames = if ($doc.uiSpriteSummary -and $doc.uiSpriteSummary.unlitFrames) {
 Write-Host "Layer C Consumed Assets Coverage: gpSpriteUI $litCount/$totalTracked lit; unlit=[$($unlitFrames -join ',')]"
 
 if ($failures.Count -gt 0) {
-    Write-Error "Layer C consumed-assets gate FAILED (profile=$Profile): missing required hits: $($failures -join ', ')"
+    Write-Error "Layer C consumed-assets gate FAILED (profile=$effectiveProfileLabel): missing required hits: $($failures -join ', ')"
     exit 1
 }
 
-Write-Host "PASS Layer C consumed-assets gate (profile=$Profile, checked=$($required.Count) required asset contracts)."
+Write-Host "PASS Layer C consumed-assets gate (profile=$effectiveProfileLabel, checked=$($required.Count) required asset contracts)."
 exit 0

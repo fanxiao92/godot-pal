@@ -8,9 +8,8 @@ using Pal.Core.State;
 namespace Pal.Game.Rendering;
 
 /// <summary>Shared Route C UI 256x1 LUT shader context for overlay UI nodes (#415 / M14-4).
-/// Binds to an external <see cref="PalLutPaletteController"/> (e.g. <see cref="PalOffscreenCompositor.Palette"/>)
-/// when hosted inside the main compositor, and automatically falls back to a local 256x1 LUT texture
-/// when instantiated in standalone unit test fixtures without an external compositor.
+/// Always binds to an external <see cref="PalLutPaletteController"/> (e.g. <see cref="PalOffscreenCompositor.Palette"/>);
+/// local fallback LUTs are forbidden.
 /// Overlay UI materials never pass through <c>BackupIndexViewport</c> and never mutate raw palette slots.</summary>
 public sealed class PalUiLutContext : IDisposable
 {
@@ -20,7 +19,6 @@ public sealed class PalUiLutContext : IDisposable
     private readonly Shader uiLutShader;
     private readonly List<ShaderMaterial> managedMaterials = new();
     private PalLutPaletteController? externalPalette;
-    private PalLutPaletteController? localFallbackPalette;
     private bool disposed;
 
     /// <summary>Shared default material for normal RG8 UI slices (color_shift=0, no mono tint, no blink).</summary>
@@ -32,24 +30,23 @@ public sealed class PalUiLutContext : IDisposable
     /// <summary>Shared text material for batched indexed text buffers with dynamic 0xF9 sentinel blink.</summary>
     public ShaderMaterial SharedTextMaterial { get; }
 
-    /// <summary>True when no external compositor palette is bound and the local 256x1 fallback LUT is active.</summary>
-    public bool UsesLocalFallbackLut => externalPalette is null;
-
-    /// <summary>Currently active 256x1 RGBA8 LUT texture (external compositor LUT or local fallback LUT).</summary>
+    /// <summary>Currently active 256x1 RGBA8 LUT texture.</summary>
     public ImageTexture ActiveLutTexture => GetActiveController().LutTexture;
 
-    /// <summary>Currently bound <see cref="PalLutPaletteController"/> (external or local fallback).</summary>
+    /// <summary>Currently bound <see cref="PalLutPaletteController"/>.</summary>
     public PalLutPaletteController ActivePaletteController => GetActiveController();
+
+    /// <summary>True after <see cref="Dispose"/> has been called.</summary>
+    public bool IsDisposed => disposed;
 
     /// <summary>Current <c>selected_blink_slot</c> uniform on <see cref="SharedTextMaterial"/> (<c>-1</c> or <c>0..5</c>).</summary>
     public int SelectedBlinkSlot { get; private set; }
 
-    public PalUiLutContext(PalLutPaletteController? externalPalette = null)
+    public PalUiLutContext(PalLutPaletteController externalPalette)
     {
+        ArgumentNullException.ThrowIfNull(externalPalette);
         uiLutShader = LoadUiLutShader();
         this.externalPalette = externalPalette;
-        if (this.externalPalette is null)
-            localFallbackPalette = new PalLutPaletteController();
 
         SharedDefaultMaterial = CreateManagedMaterial(colorShift: 0, monoColorIndex: -1, selectedBlinkSlot: -1, shadowOnly: false, shadowAlpha: 0.5f);
         SharedShadowMaterial = CreateManagedMaterial(colorShift: 0, monoColorIndex: -1, selectedBlinkSlot: -1, shadowOnly: true, shadowAlpha: 0.5f);
@@ -57,40 +54,17 @@ public sealed class PalUiLutContext : IDisposable
         SelectedBlinkSlot = 0;
     }
 
-    /// <summary>Binds an external <see cref="PalLutPaletteController"/> (or passes <c>null</c> to fall back
-    /// to the local 256x1 LUT texture) and rebinds <c>palette_lut</c> on all managed UI materials.</summary>
-    public void BindExternalPalette(PalLutPaletteController? palette)
+    /// <summary>Rebinds an external <see cref="PalLutPaletteController"/> and updates <c>palette_lut</c>
+    /// on all managed UI materials.</summary>
+    public void BindExternalPalette(PalLutPaletteController palette)
     {
         ThrowIfDisposed();
+        ArgumentNullException.ThrowIfNull(palette);
         externalPalette = palette;
-        if (externalPalette is null && localFallbackPalette is null)
-            localFallbackPalette = new PalLutPaletteController();
 
         var lut = ActiveLutTexture;
         for (int i = 0; i < managedMaterials.Count; i++)
             managedMaterials[i].SetShaderParameter("palette_lut", lut);
-    }
-
-    /// <summary>Updates the local fallback 256x1 LUT palette when running without an external compositor.
-    /// No-op when an external compositor palette is bound.</summary>
-    public void SetFallbackPalette(ReadOnlySpan<PaletteRgb> palette)
-    {
-        ThrowIfDisposed();
-        if (externalPalette is not null)
-            return;
-        localFallbackPalette ??= new PalLutPaletteController();
-        localFallbackPalette.SetPalette(palette);
-    }
-
-    /// <summary>Updates the local fallback 256x1 LUT palette from Godot <see cref="Color"/> entries
-    /// when running without an external compositor.</summary>
-    public void SetFallbackPalette(ReadOnlySpan<Color> colors)
-    {
-        ThrowIfDisposed();
-        if (externalPalette is not null)
-            return;
-        localFallbackPalette ??= new PalLutPaletteController();
-        localFallbackPalette.SetPalette(colors);
     }
 
     /// <summary>Updates the <c>selected_blink_slot</c> uniform on <see cref="SharedTextMaterial"/>
@@ -137,10 +111,7 @@ public sealed class PalUiLutContext : IDisposable
     private PalLutPaletteController GetActiveController()
     {
         ThrowIfDisposed();
-        if (externalPalette is not null)
-            return externalPalette;
-        localFallbackPalette ??= new PalLutPaletteController();
-        return localFallbackPalette;
+        return externalPalette ?? throw new InvalidOperationException("PalUiLutContext has no bound external palette controller.");
     }
 
     private void ThrowIfDisposed()
@@ -157,8 +128,6 @@ public sealed class PalUiLutContext : IDisposable
             managedMaterials[i].SetShaderParameter("palette_lut", default);
         managedMaterials.Clear();
         externalPalette = null;
-        localFallbackPalette?.Dispose();
-        localFallbackPalette = null;
     }
 
     private static Shader LoadUiLutShader()

@@ -33,7 +33,7 @@ public sealed class RepositoryResourceContractTests
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(76, files.Length);
+        Assert.Equal(72, files.Length);
 
         string[] coreRootFiles = Directory.GetFiles(Path.Combine(root, "src", "Pal.Core"), "*.cs")
             .Select(Path.GetFileName)
@@ -51,19 +51,12 @@ public sealed class RepositoryResourceContractTests
     }
 
     [Fact]
-    public void TriggerDialogue_fixture_remains_strictly_synthetic_ASCII_without_retail_CJK_content()
+    public void Legacy_static_fixtures_and_samples_directories_are_retired()
     {
         string root = OpcodeRegistryCompletenessTests.FindRepositoryRootForTests();
-        string fixtureDir = Path.Combine(root, "tests", "Pal.Game.Tests", "Tests", "Fixtures", "TriggerDialogue");
-        foreach (string file in Directory.GetFiles(fixtureDir))
-        {
-            string ext = Path.GetExtension(file);
-            if (ext is not (".json" or ".tres")) continue;
-            string text = File.ReadAllText(file);
-            Assert.False(Regex.IsMatch(text, @"[\u4E00-\u9FFF]"), $"TriggerDialogue fixture {Path.GetFileName(file)} must not contain CJK retail text.");
-        }
-
-        string indexJson = File.ReadAllText(Path.Combine(fixtureDir, "index.json"));
-        Assert.Contains(new string('a', 64), indexJson, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(root, "tests", "Pal.Game.Tests", "Tests", "Fixtures")));
+        Assert.False(Directory.Exists(Path.Combine(root, "src", "Pal.Game", "Samples")));
+        Assert.False(Directory.Exists(Path.Combine(root, "src", "Pal.Core", "Legacy")));
+        Assert.False(Directory.Exists(Path.Combine(root, "samples")));
     }
 }

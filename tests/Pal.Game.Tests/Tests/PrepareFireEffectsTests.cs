@@ -48,22 +48,15 @@ public class PrepareFireEffectsTests
             AssertThat(fireMapping.Keys.Order().SequenceEqual(new[] { 1, 3 })).IsTrue();
             AssertThat(summonMapping.Keys.SequenceEqual(new[] { 10 })).IsTrue();
 
-            string yaml = Path.Combine(ProjectSettings.GlobalizePath("res://"), "E2E", "Scenarios", "m9b-battle-spell-vfx.yaml");
-            var document = YamlScenarioDocument.Parse(File.ReadAllText(yaml));
-            var spells = document.ResolveSessionsForPhase(0)[0].Steps
-                .Where(step => !string.IsNullOrWhiteSpace(step.FireEffectUri)).ToArray();
-            AssertThat(spells.Length).IsEqual(2);
-            string uri = contract switch
+            string relUri = contract switch
             {
-                0 => spells[0].FireEffectUri!,
-                1 => spells[1].FireEffectUri!,
-                _ => spells[1].SummonSpriteUri!,
+                0 => "/FireEffects/Sprites/1.res",
+                1 => "/FireEffects/Sprites/3.res",
+                _ => "/FighterSprites/Sprites/10.res",
             };
-            const string realRoot = "res://Assets/T3Real";
-            AssertThat(uri.StartsWith(realRoot + "/", StringComparison.Ordinal)).IsTrue();
-            string generated = root + uri[realRoot.Length..];
+            string generated = root + relUri;
             AssertThat(Godot.FileAccess.FileExists(generated))
-                .OverrideFailureMessage("Canonical spell YAML URI must resolve to its generated native sprite: " + uri)
+                .OverrideFailureMessage("Generated native sprite resource must exist: " + generated)
                 .IsTrue();
             var sprite = NativeBattleVisualProfile.LoadSprite(generated);
             AssertThat(sprite.SpriteId).IsEqual(contract switch { 0 => 1, 1 => 3, _ => 10 });

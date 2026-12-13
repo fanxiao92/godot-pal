@@ -1,0 +1,300 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Dialogue;
+using Pal.Core.Exploration;
+using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+/// <summary>M15-2 (#455): Formal World + SyntheticCampaignFixture coverage for Godot input
+/// priority/alias/echo/focus boundaries, walk-frame toggle, collision facing without slide,
+/// and bilingual dialogue load/switch + held-key handoff (migrated from legacy Exploration/Npc slices).</summary>
+[TestSuite, RequireGodotRuntime]
+[TestCategory("World")]
+public class WorldInputAndDialogueBoundaryTests
+{
+    [TestCase(Timeout = 20000)]
+    public async Task Direction_groups_use_latest_press_priority_and_release_fallback()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        // Start at (160, 112). Hold Right (East: +16, +8) -> then also press Up (North: +16, -8).
+        host.Press(Key.Right);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > 160, "initial east movement");
+        short xBeforeNorth = host.Main.Exploration!.Leader.X;
+        short yBeforeNorth = host.Main.Exploration!.Leader.Y;
+
+        host.Press(Key.Up);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.Y < yBeforeNorth, "latest-press north priority");
+        AssertThat(host.Main.Exploration!.Leader.Direction).IsEqual(2); // North
+
+        // Release Up while Right is still held -> must fall back to East (+16, +8)
+        short xAfterNorth = host.Main.Exploration!.Leader.X;
+        short yAfterNorth = host.Main.Exploration!.Leader.Y;
+        host.Release(Key.Up);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > xAfterNorth && host.Main.Exploration!.Leader.Y > yAfterNorth,
+            "release fallback to east");
+        AssertThat(host.Main.Exploration!.Leader.Direction).IsEqual(3); // East
+        host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Arrow_and_WASD_aliases_keep_independent_held_keys()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        host.Press(Key.Right);
+        host.Press(Key.D);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > 160, "alias east start");
+
+        // Release Arrow Right while D is still held -> must continue walking East
+        host.Release(Key.Right);
+        short xMid = host.Main.Exploration!.Leader.X;
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > xMid, "D still drives east after Right release");
+
+        // Release D -> must stop moving
+        host.Release(Key.D);
+        await host.AwaitUpdates(2);
+        short xStopped = host.Main.Exploration!.Leader.X;
+        await host.AwaitUpdates(2);
+        AssertThat(host.Main.Exploration!.Leader.X).IsEqual(xStopped);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Key_echo_storm_does_not_reorder_or_corrupt_movement()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        host.Press(Key.Right);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > 160, "initial east before echo storm");
+        short yBefore = host.Main.Exploration!.Leader.Y;
+        host.Press(Key.Up);
+        // Send repeated echo events for Right while Up is active (must NOT steal priority from Up)
+        for (int i = 0; i < 6; i++)
+            host.SendRaw(Key.Right, pressed: true, echo: true);
+
+        await host.WaitFor(() => host.Main.Exploration!.Leader.Y < yBefore, "north stays active during Right echo storm");
+        AssertThat(host.Main.Exploration!.Leader.Direction).IsEqual(2);
+        host.Release(Key.Up);
+        host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Window_focus_signals_do_not_freeze_exploration_or_clear_held_input()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        host.Press(Key.Right);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > 160, "move before focus out");
+        short xBeforeFocusOut = host.Main.Exploration!.Leader.X;
+
+        host.Main.Notification((int)Node.NotificationWMWindowFocusOut);
+        host.Main.Notification((int)Node.NotificationApplicationFocusOut);
+
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > xBeforeFocusOut, "movement continues after focus out");
+        host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Blocked_neighbor_turns_leader_without_sliding_or_displacement()
+    {
+        // Leader starts at (160, 112). Event object 1 is at (144, 120) with State=1 (blocking South).
+        // Also block East neighbor (176, 120) via map Blocked cell:
+        // cell(x, y, h) for (176, 120): x = 176/32 = 5, y = 120/16 = 7, h = 1 (since 176%32=16, 120%16=8) -> index = (7*64 + 5)*2 + 1 = 907.
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithBlockedCell(mapId: 1, cellIndex: (7 * 64 + 5) * 2 + 1)
+            .Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)160, (short)112));
+
+        // Hold Right against blocked map cell -> turns East (3) without displacement
+        host.Press(Key.Right);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.Direction == 3, "turn east against blocked map cell");
+        await host.AwaitUpdates(2);
+        AssertThat(host.Main.Exploration!.Leader.Direction).IsEqual(3);
+        AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)160, (short)112));
+        host.Release(Key.Right);
+
+        // Hold Down against blocking event object 1 -> turns South (0) without displacement
+        host.Press(Key.Down);
+        await host.WaitFor(() => host.Main.Exploration!.Leader.Direction == 0, "turn south against blocking event object");
+        await host.AwaitUpdates(2);
+        AssertThat(host.Main.Exploration!.Leader.Direction).IsEqual(0);
+        AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)160, (short)112));
+        host.Release(Key.Down);
+        host.AssertHealthy();
+    }
+
+    [TestCase(0, Timeout = 20000)]
+    [TestCase(4, Timeout = 20000)]
+    public async Task WalkFrames_baseline_selects_three_or_four_frame_stride(int walkFrames)
+    {
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithRoles(roles => roles[0].WalkFrames = walkFrames)
+            .Build();
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration());
+
+        var observedFrames = new HashSet<int>();
+        void Capture()
+        {
+            if (host.Main.Exploration is { IsWalking: true } && host.Main.WorldRenderPlan is { } plan)
+                observedFrames.Add(plan.LeaderFrameIndex);
+        }
+        host.Main.UpdateCompleted += Capture;
+        try
+        {
+            host.Press(Key.Right);
+            await host.WaitFor(() => host.Main.Exploration!.Leader.X >= 224, "walk several steps for frame stride");
+            host.Release(Key.Right);
+        }
+        finally { host.Main.UpdateCompleted -= Capture; }
+
+        int expectedStride = walkFrames == 4 ? 4 : 3;
+        // East direction index = 3 -> base frame = 3 * stride
+        int expectedBase = 3 * expectedStride;
+        AssertThat(observedFrames.All(f => f >= expectedBase && f < expectedBase + expectedStride)).IsTrue();
+        AssertThat(observedFrames.Count).IsGreaterEqual(2);
+        host.AssertHealthy();
+    }
+
+    [TestCase("zh-Hans", "合成双语测试", Timeout = 20000)]
+    [TestCase("en", "Synthetic bilingual", Timeout = 20000)]
+    public async Task Bilingual_dialogue_loads_selected_language_and_preserves_held_direction_on_return(
+        string language, string expectedText)
+    {
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(commandsJson)
+            .WithEventObject1Trigger(1)
+            .WithDialogueMessages("zh-Hans", list =>
+            {
+                list.Clear();
+                list.Add(new PalDialogueMessageRange
+                {
+                    StartMessageId = 1,
+                    EndMessageId = 1,
+                    Entries = [new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "合成双语测试" }],
+                });
+            })
+            .WithDialogueMessages("en", list =>
+            {
+                list.Clear();
+                list.Add(new PalDialogueMessageRange
+                {
+                    StartMessageId = 1,
+                    EndMessageId = 1,
+                    Entries = [new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "Synthetic bilingual" }],
+                });
+            })
+            .Build();
+
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: language));
+        AssertThat(host.Main.SelectedLanguage).IsEqual(language);
+        await host.AwaitUpdates(1);
+
+        // Trigger event object 1 (facing South at (144,120))
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.Display?.Current?.Phase == DialogueDisplayPhase.WaitingForAdvance,
+            "dialogue waiting for advance");
+        AssertThat(host.Main.Display!.Current!.VisibleText).IsEqual(expectedText);
+
+        // Hold Right before advancing dialogue -> after dialogue completes, held Right moves leader East
+        host.Press(Key.Right);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.Display?.Current?.Phase is null or DialogueDisplayPhase.Completed,
+            "dialogue completed");
+        await host.WaitFor(() => host.Main.Exploration!.Leader.X > 160,
+            "held Right moves leader after dialogue return");
+        host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
+    internal sealed class WorldBoundaryHost : IDisposable
+    {
+        private readonly ISceneRunner runner;
+        private readonly HashSet<Key> held = [];
+        public Main Main { get; }
+        public int UpdateCount { get; private set; }
+
+        public WorldBoundaryHost(GameSceneConfiguration config)
+        {
+            Main = new Main();
+            Main.Configure(config);
+            Main.UpdateCompleted += OnUpdated;
+            runner = ISceneRunner.Load(Main, autoFree: true);
+            AssertHealthy();
+        }
+
+        private void OnUpdated() => UpdateCount++;
+
+        public void AssertHealthy() => AssertThat(Main.Failure).IsNull();
+
+        public void Press(Key key)
+        {
+            held.Add(key);
+            SceneRunnerInput.Send(runner, key, pressed: true);
+        }
+
+        public void Release(Key key)
+        {
+            SceneRunnerInput.Send(runner, key, pressed: false);
+            held.Remove(key);
+        }
+
+        public void Tap(Key key)
+        {
+            Press(key);
+            Release(key);
+        }
+
+        public void SendRaw(Key key, bool pressed, bool echo = false) =>
+            SceneRunnerInput.Send(runner, key, pressed, echo);
+
+        public async Task WaitFor(Func<bool> predicate, string reason, int timeoutMs = 10000)
+        {
+            ulong start = Time.GetTicksMsec();
+            while (!predicate())
+            {
+                AssertHealthy();
+                if (Time.GetTicksMsec() - start > (ulong)timeoutMs)
+                    throw new TimeoutException($"Timed out waiting for: {reason}");
+                await runner.SimulateFrames(1, 20);
+            }
+        }
+
+        public async Task AwaitUpdates(int count, int timeoutMs = 10000)
+        {
+            int target = UpdateCount + count;
+            await WaitFor(() => UpdateCount >= target, $"{count} production updates", timeoutMs);
+        }
+
+        public void Dispose()
+        {
+            foreach (Key key in held.ToArray())
+                Release(key);
+            Main.UpdateCompleted -= OnUpdated;
+            runner.Dispose();
+        }
+    }
+}

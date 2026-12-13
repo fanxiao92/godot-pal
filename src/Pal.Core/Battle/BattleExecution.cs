@@ -112,8 +112,8 @@ internal sealed class BattleExecution
 
     private ClassicBattleEnemy ProjectEnemy(ClassicBattleEnemy enemy)
     {
-        int objectId = enemy.ObjectId == 0 ? enemy.Id : enemy.ObjectId;
-        if (enemy.ObjectId == 0 && data.Objects?.GetEnemy(objectId) is null) return enemy;
+        if (enemy.IsEmpty) return enemy;
+        int objectId = enemy.ObjectId;
         int Entry(int slot, int fallback) => objectScripts.GetValueOrDefault((objectId, slot),
             data.Objects?.GetEnemy(objectId) is not null ? data.Objects.GetScriptSlot(objectId, slot) : fallback);
         return enemy with

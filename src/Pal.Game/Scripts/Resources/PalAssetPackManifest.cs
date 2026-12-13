@@ -8,8 +8,7 @@ namespace Pal.Game.Resources;
 [GlobalClass]
 public partial class PalAssetPackManifest : Resource
 {
-    // PAL0006: keep C# defaults at 0 / "" so Godot .tres serialization always emits explicit keys.
-    [Export] public int FormatVersion { get; set; } = 0;
+    // PAL0006: keep C# defaults at "" so Godot .tres serialization always emits explicit keys.
     [Export] public string PackKind { get; set; } = "";
     [Export] public string PrepareSignature { get; set; } = "";
 }

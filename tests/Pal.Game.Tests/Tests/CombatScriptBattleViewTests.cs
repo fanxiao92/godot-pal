@@ -8,6 +8,7 @@ using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -74,16 +75,16 @@ public class CombatScriptBattleViewTests
     [TestCase(Timeout = 30000)]
     public void PalStoryBattleView_reflects_hiding_blowOffset_autoBattle_boostStat_and_enemyDivide()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var checkedVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var checkedVisual = fixture.Load();
         int teamId = 0;
         foreach (int id in checkedVisual.Teams.Keys) { teamId = id; break; }
 
         var view = new PalStoryBattleView();
         try
         {
-            view.Initialize(checkedStory, checkedVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
             var player = new ClassicBattlePlayer(0, 100, 100, 40, 20, 20);
             var enemy = new ClassicBattleEnemy(7, 2, 90, 15, 10, 12, 1) { ObjectId = 200, MaxHealth = 90 };
             var battle = ClassicBattleSession.CreateWithCombatScripts(new([player], [enemy]), new FixedRandom());

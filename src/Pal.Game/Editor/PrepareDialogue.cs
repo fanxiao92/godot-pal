@@ -40,7 +40,10 @@ public partial class PrepareDialogue : Node
             byte[] indexBytes = File.ReadAllBytes(Path.Combine(input, "index.json"));
             using JsonDocument index = JsonDocument.Parse(indexBytes);
             JsonElement root = index.RootElement;
-            Properties(root, "formatVersion", "defaultLanguage", "languages", "messageReferences");
+            if (root.TryGetProperty("fontCodepointClasses", out _))
+                Properties(root, "formatVersion", "defaultLanguage", "languages", "messageReferences", "fontCodepointClasses");
+            else
+                Properties(root, "formatVersion", "defaultLanguage", "languages", "messageReferences");
             Require(Int(root, "formatVersion") == 1 && Text(root, "defaultLanguage") == "zh-Hans"
                 && Text(root, "messageReferences") == "original-start-message-id-and-span", "unsupported dialogue package manifest");
             Require(root.GetProperty("languages").EnumerateArray().Select(x => x.GetString()).Order().SequenceEqual(new[] { "en", "zh-Hans" }.Order()), "dialogue language set mismatch");

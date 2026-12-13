@@ -14,14 +14,14 @@ public sealed class YamlScenarioDocument
     public string Name { get; set; } = "";
     public string Version { get; set; } = "1";
     public string Description { get; set; } = "";
-    /// <summary>Optional asset prepare scope requirement (e.g. "default" or "full").</summary>
-    public string? RequiredScope { get; set; }
     public int TimeoutSeconds { get; set; } = 90;
     /// <summary>Explicit default capacity for each phase, shared by all its sessions.</summary>
     public int? BattleCapacity { get; set; }
     public double TolerancePercent { get; set; } = 1.0;
     /// <summary>When false, capture steps run L3 pixel inspection and write Diagnostic Bundle without failing on missing golden images (for pre-L4 review runs).</summary>
     public bool RequireGolden { get; set; } = true;
+    /// <summary>Explicit Layer C consumed-asset domain contracts covered by this scenario (any non-empty combination of title, menu, battle).</summary>
+    public List<string> ConsumedAssetsProfiles { get; set; } = new();
     /// <summary>When true, YamlE2ERunner executes each session via ScriptedYamlPolicy + GameplayDriver.</summary>
     public bool UsePolicyDriver { get; set; } = false;
     /// <summary>Optional checkpoint directory override for segment checkpoint relay.</summary>
@@ -37,8 +37,13 @@ public sealed class YamlScenarioDocument
     /// <summary>Optional multi-session list inside a single process (e.g. zh-Hans then en).</summary>
     public List<YamlScenarioSession> Sessions { get; set; } = new();
 
-    /// <summary>Single-session shorthand: Main CLI arguments.</summary>
-    public List<string> Args { get; set; } = new();
+    /// <summary>Single-session structured runtime configuration fields.</summary>
+    public string? AssetRootUri { get; set; }
+    public bool TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
 
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
@@ -69,6 +74,18 @@ public sealed class YamlScenarioDocument
         var parsed = deserializer.Deserialize<YamlScenarioDocument>(yamlText)
             ?? throw new System.IO.InvalidDataException("YAML scenario deserialized to null.");
         ValidateStepContracts(parsed);
+        if (parsed.ConsumedAssetsProfiles is { Count: > 0 })
+        {
+            foreach (string profile in parsed.ConsumedAssetsProfiles)
+            {
+                if (profile is null || !(string.Equals(profile, "title", System.StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(profile, "menu", System.StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(profile, "battle", System.StringComparison.OrdinalIgnoreCase)))
+                {
+                    throw new InvalidDataException($"Unsupported consumedAssetsProfiles entry '{profile}'. Expected one of: title, menu, battle.");
+                }
+            }
+        }
         return parsed;
     }
 
@@ -155,7 +172,12 @@ public sealed class YamlScenarioDocument
                 new()
                 {
                     Name = string.IsNullOrWhiteSpace(phase.Name) ? $"phase-{phaseIndex}" : phase.Name,
-                    Args = phase.Args,
+                    AssetRootUri = phase.AssetRootUri ?? AssetRootUri,
+                    TitleMenu = phase.TitleMenu ?? TitleMenu,
+                    Language = phase.Language ?? Language,
+                    SaveDirectory = phase.SaveDirectory ?? SaveDirectory,
+                    SettingsPath = phase.SettingsPath ?? SettingsPath,
+                    BattleSeed = phase.BattleSeed ?? BattleSeed,
                     SaveNamespace = phase.SaveNamespace,
                     CleanupSaveBefore = phase.CleanupSaveBefore,
                     CleanupSaveAfter = phase.CleanupSaveAfter,
@@ -170,7 +192,12 @@ public sealed class YamlScenarioDocument
             new()
             {
                 Name = Name,
-                Args = Args,
+                AssetRootUri = AssetRootUri,
+                TitleMenu = TitleMenu,
+                Language = Language,
+                SaveDirectory = SaveDirectory,
+                SettingsPath = SettingsPath,
+                BattleSeed = BattleSeed,
                 SaveNamespace = SaveNamespace,
                 CleanupSaveBefore = CleanupSaveBefore,
                 CleanupSaveAfter = CleanupSaveAfter,
@@ -203,7 +230,12 @@ public sealed class YamlScenarioPhase
     public string Name { get; set; } = "";
     public int? BattleCapacity { get; set; }
     public List<YamlScenarioSession> Sessions { get; set; } = new();
-    public List<string> Args { get; set; } = new();
+    public string? AssetRootUri { get; set; }
+    public bool? TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
     public bool CleanupSaveAfter { get; set; }
@@ -213,7 +245,12 @@ public sealed class YamlScenarioPhase
 public sealed class YamlScenarioSession
 {
     public string Name { get; set; } = "";
-    public List<string> Args { get; set; } = new();
+    public string? AssetRootUri { get; set; }
+    public bool TitleMenu { get; set; }
+    public string? Language { get; set; }
+    public string? SaveDirectory { get; set; }
+    public string? SettingsPath { get; set; }
+    public ulong? BattleSeed { get; set; }
     public string? SaveNamespace { get; set; }
     public bool CleanupSaveBefore { get; set; }
     public bool CleanupSaveAfter { get; set; }
@@ -229,8 +266,7 @@ public sealed class YamlScenarioStep
     /// backup_screen, restore_screen, set_fade_step,
     /// audio_play_bgm, audio_play_sfx, audio_stop_bgm,
     /// play_rng, rng_dialog_backup, rng_restore_and_clear,
-    /// trigger_ending, advance_ending,
-    /// battle_demo_spell, battle_demo_0x0092, battle_clear_spell.
+    /// trigger_ending, advance_ending.
     /// </summary>
     public string Action { get; set; } = "";
     public string? Name { get; set; }

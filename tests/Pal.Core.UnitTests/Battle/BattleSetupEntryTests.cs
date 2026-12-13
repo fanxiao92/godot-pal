@@ -1500,35 +1500,34 @@ public sealed class BattleSetupEntryTests
     }
 
     [Theory]
-    [InlineData("template")]
+    [InlineData("zero-object")]
     [InlineData("object")]
     [InlineData("typed")]
-    public void Enemy_template_ID_does_not_alias_a_player_name_object_script_bank(string identity)
+    public void Enemy_object_identity_requires_positive_object_id_and_binds_script_bank(string identity)
     {
         var scripts = Scripts(Command(3, 0, "end", new() { ["mode"] = "keep" }),
             Command(5, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data, _) = Input(scripts,
-            enemy: new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { ObjectId = identity == "object" ? 7 : 0 },
+            enemy: new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { ObjectId = identity == "zero-object" ? 0 : 7 },
             enemyObjectScript: identity == "typed" ? 3 : 0);
         setup = setup with { State = setup.State with { ObjectScripts = [new(7, 1, 5)] } };
+        if (identity == "zero-object")
+        {
+            Assert.Throws<InvalidDataException>(() => BattleSession.StartPresented(setup, data));
+            return;
+        }
         var battle = BattleSession.StartPresented(setup, data);
         battle.SelectAttack(0, 0);
         Assert.True(battle.Advance());
-        if (identity == "template")
-            Assert.True(battle.PendingPause is null && battle.Result is not null,
-                "Template enemy IDs must not consume unrelated global object script slots.");
-        else
-        {
-            Assert.Equal(("battleEnd", 5), (battle.PendingPause!.Kind, battle.PendingPause.ScriptAddress));
-            Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
-            Assert.NotNull(battle.Result);
-            var zero = setup with { State = setup.State with { ObjectScripts = [new(7, 1, 0)] } };
-            var disabled = BattleSession.StartPresented(zero, data);
-            disabled.SelectAttack(0, 0);
-            Assert.True(disabled.Advance());
-            Assert.Null(disabled.PendingPause);
-            Assert.NotNull(disabled.Result);
-        }
+        Assert.Equal(("battleEnd", 5), (battle.PendingPause!.Kind, battle.PendingPause.ScriptAddress));
+        Assert.True(battle.Acknowledge(battle.PendingPause.Sequence));
+        Assert.NotNull(battle.Result);
+        var zero = setup with { State = setup.State with { ObjectScripts = [new(7, 1, 0)] } };
+        var disabled = BattleSession.StartPresented(zero, data);
+        disabled.SelectAttack(0, 0);
+        Assert.True(disabled.Advance());
+        Assert.Null(disabled.PendingPause);
+        Assert.NotNull(disabled.Result);
     }
 
     [Theory]

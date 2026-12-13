@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
@@ -9,6 +10,7 @@ using Pal.Core.Exploration;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -50,11 +52,12 @@ public class SceneAndBattleResourceLifecycleTests
             commandsJson: commandsJson);
 
         string saveRoot = "user://m10-b3-scene-reuse-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         double orphansBefore = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         Map.ActiveSceneScope? finalScope = null;
@@ -74,7 +77,6 @@ public class SceneAndBattleResourceLifecycleTests
 
                 var scene1Scope = host.Main.ActiveScene!;
                 var scene1MapNode = scene1Scope.MapScene;
-                AssertThat(scene1Scope.LegacyTextureCount).IsEqual(0);
                 AssertThat(scene1Scope.IndexedTextureCount).IsGreater(0);
 
                 var leaderCmd = host.Main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
@@ -96,7 +98,6 @@ public class SceneAndBattleResourceLifecycleTests
 
                 var scene3Scope = host.Main.ActiveScene!;
                 var scene3MapNode = scene3Scope.MapScene;
-                AssertThat(scene3Scope.LegacyTextureCount).IsEqual(0);
                 var scene3LeaderCmd = host.Main.WorldRenderPlan!.Commands.First(c => c.Source == SceneDrawSource.Leader);
                 var scene3LeaderTex = scene3Scope.IndexedTextureFor(scene3LeaderCmd);
                 AssertThat(ReferenceEquals(scene1LeaderTex, scene3LeaderTex)).IsTrue();
@@ -113,7 +114,6 @@ public class SceneAndBattleResourceLifecycleTests
                 AssertThat(host.Main.LastSceneSwitchMs).IsGreaterEqual(0.0);
                 AssertThat(manifest.ResidentIndexedTextureBuildCount).IsEqual(initialBuilds);
                 AssertThat(manifest.ResidentIndexedTextureCacheHits).IsGreater(hitsAfterTwoSwitches);
-                AssertThat(host.Main.ActiveScene!.LegacyTextureCount).IsEqual(0);
 
                 finalScope = host.Main.ActiveScene!;
                 finalMapNode = finalScope.MapScene;
@@ -133,9 +133,9 @@ public class SceneAndBattleResourceLifecycleTests
     [TestCase(Timeout = 30000)]
     public async Task RouteC_battle_skips_redundant_rgba8_and_clears_shared_compositor_sprites_and_effects_on_exit()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var checkedVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var checkedVisual = fixture.Load();
         int teamId = checkedVisual.Teams.Keys.First();
 
         var sharedCompositor = new PalOffscreenCompositor();
@@ -146,10 +146,8 @@ public class SceneAndBattleResourceLifecycleTests
         try
         {
             view.AttachCompositor(sharedCompositor);
-            view.Initialize(checkedStory, checkedVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
 
-            // R4: Route C skips legacy RGBA8 background/player/enemy/attack-effect textures
-            AssertThat(view.LegacyRgbaTextureCount).IsEqual(0);
             AssertThat(view.IndexedTextureCount).IsGreater(0);
             AssertThat(ReferenceEquals(view.Compositor, sharedCompositor)).IsTrue();
 
@@ -210,12 +208,12 @@ public class SceneAndBattleResourceLifecycleTests
 
         using var fixture = new WorldCampaignHostTests.SyntheticWorldCampaignFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-b3-world-battle-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         double orphansBefore = Performance.GetMonitor(Performance.Monitor.ObjectOrphanNodeCount);
         try
@@ -232,7 +230,6 @@ public class SceneAndBattleResourceLifecycleTests
                 AssertThat(ReferenceEquals(battleView.Compositor, worldCompositor)).IsTrue();
                 AssertThat(worldCompositor.Visible).IsTrue();
                 AssertThat(worldCompositor.BattleSpriteCount).IsGreater(0);
-                AssertThat(battleView.LegacyRgbaTextureCount).IsEqual(0);
                 AssertThat(battleView.IndexedTextureCount).IsGreater(0);
 
                 // Attack -> Target -> Confirm -> Settlement -> Confirm -> Exit battle

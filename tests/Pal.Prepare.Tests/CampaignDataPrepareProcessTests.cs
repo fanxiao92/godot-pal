@@ -54,31 +54,6 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.Equal(before, File.ReadAllBytes(Source));
     }
 
-    [Fact]
-    public async Task Existing_battle_slice_still_prepares_cleanly_alongside_campaign_data()
-    {
-        var campaignResult = await Editor("--campaign-input", Input, "--campaign-output", output);
-        Assert.True(campaignResult.ExitCode == 0, campaignResult.Text);
-        Assert.Contains(Marker, campaignResult.Text);
-
-        string battleInput = Path.Combine(root, "battle-slice-in");
-        string battleOutput = Path.Combine(Project, "Assets", "PrepareTests", "BattleSlice-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(battleInput);
-        File.Copy(Path.Combine(repo, "tests", "Fixtures", "ModernBattleData", "battle-data.json"), Path.Combine(battleInput, "battle-data.json"));
-        try
-        {
-            var battleResult = await PrepareProcessTests.Run(Godot,
-                ["--headless", "--path", Project, "res://Editor/PrepareBattleData.tscn", "--", "--battle-input", battleInput, "--battle-output", battleOutput]);
-            Assert.True(battleResult.ExitCode == 0, battleResult.Text);
-            Assert.Contains("PAL_PREPARE_BATTLE_DATA:BattleContent.tres", battleResult.Text);
-            Assert.True(File.Exists(Path.Combine(battleOutput, "BattleContent.tres")));
-        }
-        finally
-        {
-            if (Directory.Exists(battleOutput)) Directory.Delete(battleOutput, true);
-        }
-    }
-
     [Theory]
     [InlineData("missing")]
     [InlineData("duplicate")]
@@ -112,10 +87,10 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(output));
     }
 
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot,
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--path", Project, "res://Editor/PrepareCampaignData.tscn", "--", .. args]);
 
-    private Task<PrepareProcessTests.Result> Wrapper(params string[] args) => PrepareProcessTests.Run("pwsh",
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
         ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-CampaignData.ps1"), .. args]);
 
     private static void WriteSyntheticRawArchives(string dir)

@@ -1,5 +1,5 @@
 # Windows x64 pure-engine shell exporter, zero-copyright GDPC/Zip auditor, and headless smoke runner (M11-4 #360, ADR-0010).
-# Intentionally named Package-Win64.ps1 (not Prepare-*.ps1) to stay distinct from assets prepare wrappers.
+# Intentionally named Package-Win64.ps1 (not Prepare-*.ps1) to stay distinct from legacy prepare wrappers.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [string]$Version = '',
@@ -141,8 +141,7 @@ directory are mounted automatically in ascending filename order.
 From the godot-pal repository root, set PAL_RAW_DATA_DIR to your local original
 game data directory, then run:
 
-  pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets prepare --scope full
-  pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets pack --scope full
+  pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets pack
 
 Output files will be written to `.artifacts/asset-packs/`.
 

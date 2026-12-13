@@ -76,7 +76,7 @@ try {
     # 1. Help & CLI routing
     $helpRes = Invoke-Pal @('--help')
     Assert-Equal 0 $helpRes.ExitCode 'pal --help should exit 0'
-    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'report' -and $helpRes.StdOut -match 'solve-battle') 'help output must include the public solve-battle command'
+    Assert-True ($helpRes.StdOut -match 'test affected' -and $helpRes.StdOut -match 'ci\s+dotnet' -and $helpRes.StdOut -match 'godot install' -and $helpRes.StdOut -match 'assets pack' -and $helpRes.StdOut -match 'report' -and $helpRes.StdOut -match 'solve-battle') 'help output must include the public solve-battle command'
     Pass 'help lists the public commands including solve-battle'
 
     # 2. Unknown command -> exit 1 + run-summary.json with status=error and errorMsg
@@ -132,8 +132,8 @@ try {
 
     $selExtract = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tools/Pal.Extract/Program.cs')
     Assert-Equal 'targeted' $selExtract.Mode 'Pal.Extract -> targeted'
-    Assert-SetEqual @('extract-unit', 'extract-integration', 'prepare') $selExtract.Targets 'Pal.Extract -> extract-unit, extract-integration, prepare'
-    Pass 'affected selection: Pal.Extract -> extract-unit, extract-integration, prepare'
+    Assert-SetEqual @('extract-unit', 'extract-integration', 'prepare', 'game:*') $selExtract.Targets 'Pal.Extract -> extract-unit, extract-integration, prepare, game:*'
+    Pass 'affected selection: Pal.Extract -> extract-unit, extract-integration, prepare, game:*'
 
     $selLinked = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Fixtures/BattleContextTestFixture.cs')
     Assert-Equal 'targeted' $selLinked.Mode 'BattleContextTestFixture -> targeted'
@@ -145,12 +145,12 @@ try {
     Assert-SetEqual @('game:*', 'prepare') $selProfiles.Targets 'Game Profiles (also under src/Pal.Game/**) -> game:*, prepare'
     Pass 'affected selection: Game Profiles -> game:*, prepare'
 
-    $selMenuTest = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/MenuSceneTests.cs')
+    $selMenuTest = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/WorldMenuAndConfirmTests.cs')
     Assert-Equal 'targeted' $selMenuTest.Mode 'single Game test file -> targeted'
-    Assert-SetEqual @('game:Menu') $selMenuTest.Targets 'MenuSceneTests.cs -> game:Menu'
-    $selMultiCat = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/ExplorationSceneTests.cs')
+    Assert-SetEqual @('game:MultiScene') $selMenuTest.Targets 'WorldMenuAndConfirmTests.cs -> game:MultiScene'
+    $selMultiCat = Resolve-AffectedSelection -RepositoryRoot $repoRoot -ChangedFiles @('tests/Pal.Game.Tests/Tests/PalMapSceneTests.cs')
     Assert-Equal 'targeted' $selMultiCat.Mode 'multi-category Game test file -> targeted'
-    Assert-SetEqual @('game:Exploration', 'game:Smoke') $selMultiCat.Targets 'comma-separated [TestCategory] must preserve all categories'
+    Assert-SetEqual @('game:Smoke', 'game:Map') $selMultiCat.Targets 'comma-separated [TestCategory] must preserve all categories'
     Pass 'affected selection: single Game test file narrows to all its TestCategories'
 
     foreach ($fullPath in @('GodotPal.sln', 'src/Pal.Core/Pal.Core.csproj', 'tests/unit.runsettings', 'src/Pal.Game/project.godot', 'pal.ps1', 'tests/affected-map.psd1', '.github/workflows/ci.yml', '.gitignore')) {
@@ -308,173 +308,61 @@ try {
     Assert-True ([string]$repErrSum.errorMsg -match '--from') 'report error summary must contain errorMsg'
     Pass 'report error persists errorMsg to run-summary.json'
 
-    # 9. assets status, missing PAL_RAW_DATA_DIR, battle-context flag validation, and T3 report rendering
+    # 9. Retired assets prepare/--scope, staging plan/hash isolation, CutsceneVideos conditional domain, and T3 report rendering
     $prevRaw = $env:PAL_RAW_DATA_DIR
+    $prevPck9 = $env:PAL_ASSETS_PACK_DIR
     try {
         Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
+        $cleanRepo9 = Join-Path $workDir 'assets-status-clean-repo'
+        [void][IO.Directory]::CreateDirectory($cleanRepo9)
         $assetsOut = Join-Path $workDir 'assets-status-out'
-        $assetsRes = Invoke-Pal @('assets', 'status', '--out', $assetsOut)
-        Assert-Equal 0 $assetsRes.ExitCode 'assets status must exit 0'
-        $missingRawOut = Join-Path $workDir 'assets-missing-raw-out'
-        $missingRawRes = Invoke-Pal @('assets', 'prepare', '--out', $missingRawOut)
-        Assert-Equal 1 $missingRawRes.ExitCode 'assets prepare without PAL_RAW_DATA_DIR must exit 1'
-        Assert-True ($missingRawRes.StdErr -match 'PAL_RAW_DATA_DIR') 'missing PAL_RAW_DATA_DIR error must name PAL_RAW_DATA_DIR'
+        $assetsRes = Invoke-Pal @('assets', 'status', '--repo-root', $cleanRepo9, '--out', $assetsOut)
+        Assert-Equal 1 $assetsRes.ExitCode 'assets status without .pck packs must fail-closed with exit 1'
+        Assert-True ($assetsRes.StdErr -match '\./pal\.ps1 assets pack') "assets status missing packs error must hint ./pal.ps1 assets pack; got: $($assetsRes.StdErr)"
+
+        $retiredPrepOut = Join-Path $workDir 'assets-prepare-retired-out'
+        $retiredPrepRes = Invoke-Pal @('assets', 'prepare', '--out', $retiredPrepOut)
+        Assert-Equal 1 $retiredPrepRes.ExitCode 'retired assets prepare must exit 1'
+        Assert-True ($retiredPrepRes.StdErr -match 'Unknown assets subcommand' -and $retiredPrepRes.StdErr -match '\./pal\.ps1 assets pack') "retired assets prepare must guide to assets pack; got: $($retiredPrepRes.StdErr)"
     } finally {
         if ($null -ne $prevRaw) { $env:PAL_RAW_DATA_DIR = $prevRaw }
+        if ($null -ne $prevPck9) { $env:PAL_ASSETS_PACK_DIR = $prevPck9 }
     }
-    $bcOut = Join-Path $workDir 'assets-bc-out'
-    $bcRes = Invoke-Pal @('assets', 'prepare', '--kind', 'battle-context', '--input', 'a', '--output', 'b', '--out', $bcOut)
-    Assert-Equal 1 $bcRes.ExitCode 'battle-context without --static-resources/--static-profile must exit 1'
-    Assert-True ($bcRes.StdErr -match '--static-resources' -and $bcRes.StdErr -match '--static-profile') 'battle-context error must name required static flags'
-
-    # Verify cutscenes kind and fire-effects --mode signature forwarding
-    Assert-True ($helpRes.StdOut -match 'cutscenes' -and $helpRes.StdOut -match '--mode') 'help output must document cutscenes kind and --mode option'
-    $cutOut = Join-Path $workDir 'assets-cutscenes-out'
-    $cutRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--out', $cutOut)
-    Assert-Equal 1 $cutRes.ExitCode 'cutscenes without --input/--output must exit 1'
-    Assert-True ($cutRes.StdErr -match '--input' -and $cutRes.StdErr -match '--output') 'cutscenes error must name required --input/--output flags (proving kind is accepted)'
-    $badModeOut = Join-Path $workDir 'assets-bad-mode-out'
-    $badModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'fire-effects', '--input', 'a', '--output', 'b', '--mode', 'bogus', '--out', $badModeOut)
-    Assert-Equal 1 $badModeRes.ExitCode 'fire-effects with invalid --mode must exit 1'
-    Assert-True ($badModeRes.StdErr -match 'fire\|effect\|summon\|abc\|f') 'invalid --mode error must list allowed values'
-    $wrongKindModeOut = Join-Path $workDir 'assets-wrong-kind-mode-out'
-    $wrongKindModeRes = Invoke-Pal @('assets', 'prepare', '--kind', 'cutscenes', '--input', 'a', '--output', 'b', '--mode', 'fire', '--out', $wrongKindModeOut)
-    Assert-Equal 1 $wrongKindModeRes.ExitCode '--mode on non-fire-effects kind must exit 1'
-    Assert-True ($wrongKindModeRes.StdErr -match 'fire-effects') 'misplaced --mode error must name fire-effects'
 
     $t3Dir = Join-Path $workDir 't3-rep-source'
     [void][IO.Directory]::CreateDirectory($t3Dir)
-    # Verify prepare:v4 / prepare:v4-full cache key isolation, audio scope, raw archive hashing (mus/sounds/rng), and --scope validation
+    # Verify single staging subdomain plan (no prepare:v4 prefix, no scope split, no legacy scene4/story-packages/summon-sprites)
     Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
-    $defScope = Resolve-T3PrepareScope -Scope 'default'
-    Assert-Equal 'v4' $defScope.VersionTag 'default T3 prepare scope must use v4'
-    Assert-Equal 'v4-r2' $defScope.CacheDirSuffix 'default T3 prepare scope must salt cache dir to v4-r2 for lossless native role metadata'
-    Assert-Equal $true $defScope.IncludeLegacySlices 'default T3 prepare scope must retain legacy Scene4 and authored story slices'
-    Assert-Equal $false $defScope.IncludeFullCampaignDomains 'default T3 prepare scope must skip heavy full-campaign-only domains'
-    Assert-Equal '1,2,3,4,5,6' $defScope.ScenesArg 'default T3 prepare scope must select default E2E scenes 1..6'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.BgmIdsArg) -and $defScope.BgmIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit BGM subset'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.SfxIdsArg) -and $defScope.SfxIdsArg -ne 'all') 'default T3 prepare scope must select T3-hit SFX subset'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($defScope.CutsceneRngIds) -and $defScope.CutsceneRngIds -ne 'all') 'default T3 prepare scope must select fast RNG subset'
-    Assert-Equal 'default' $defScope.CutsceneFbpIds 'default T3 prepare scope must use default FBP baseline (0..4, 59..77)'
-    Assert-Equal 'default' $defScope.CutsceneMgoIds 'default T3 prepare scope must use default cutscene-only MGO baseline'
-    Assert-Equal $false $defScope.TranscodeVideos 'default T3 prepare scope must skip heavy AVI transcode'
-    $fullScope = Resolve-T3PrepareScope -Scope 'full'
-    Assert-Equal 'v4-full' $fullScope.VersionTag 'full T3 prepare scope must use v4-full'
-    Assert-Equal 'v4-full-r2' $fullScope.CacheDirSuffix 'full T3 prepare scope must salt cache dir to v4-full-r2'
-    Assert-Equal $true $fullScope.IncludeLegacySlices 'full T3 prepare scope must retain Scene4 and authored story slices as a superset for canonical E2E and assets pack'
-    Assert-Equal $true $fullScope.IncludeFullCampaignDomains 'full T3 prepare scope must enable full campaign domains (ABC/BALL/CampaignData)'
-    Assert-Equal 'all' $fullScope.ScenesArg 'full T3 prepare scope must select all scenes'
-    Assert-Equal 'all' $fullScope.BgmIdsArg 'full T3 prepare scope must select all BGM tracks'
-    Assert-Equal 'all' $fullScope.SfxIdsArg 'full T3 prepare scope must select all SFX tracks'
-    Assert-Equal 'all' $fullScope.CutsceneRngIds 'full T3 prepare scope must select all RNG cutscenes'
-    Assert-Equal 'all' $fullScope.CutsceneFbpIds 'full T3 prepare scope must select all FBP bitmaps'
-    Assert-Equal 'default' $fullScope.CutsceneMgoIds 'full T3 prepare scope must export only the 5 cutscene-dedicated MGO sprites without duplicating world MGOs'
-    Assert-Equal $true $fullScope.TranscodeVideos 'full T3 prepare scope must enable optional AVI->OGV transcode'
-
-    # Verify per-subdomain incremental cache plan, isolation, and hit/miss behavior
     $subRawHashes = @{
         'sss.mkf' = 'sss.mkf|4|aaaa'; 'data.mkf' = 'data.mkf|4|bbbb'; 'map.mkf' = 'map.mkf|4|cccc'
         'gop.mkf' = 'gop.mkf|4|dddd'; 'mgo.mkf' = 'mgo.mkf|4|eeee'; 'pat.mkf' = 'pat.mkf|4|ffff'
         'rgm.mkf' = 'rgm.mkf|4|1111'; 'm_chs.slf' = 'm_chs.slf|4|2222'; 'm_eng.slf' = 'm_eng.slf|4|3333'
         'mus.mkf' = 'mus.mkf|4|4444'; 'sounds.mkf' = 'sounds.mkf|4|5555'
     }
-    $defPlan = Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes
-    $defPlanNames = @($defPlan | ForEach-Object { $_.Name })
-    Assert-True ('scene4' -in $defPlanNames -and 'story-packages' -in $defPlanNames) 'default plan must include legacy scene4 and story-packages'
-    Assert-True ('fighter-sprites' -in $defPlanNames) 'default plan must include unified fighter-sprites (F.MKF 0..18)'
-    Assert-True ('summon-sprites' -notin $defPlanNames) 'default plan must omit deprecated summon-sprites subdomain'
-    Assert-True ('campaign-data' -notin $defPlanNames -and 'enemy-sprites' -notin $defPlanNames) 'default plan must omit full-only domains'
-
-    $fullPlan = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $subRawHashes
+    $fullPlan = Get-T3SubdomainPlan -RawFileHashes $subRawHashes
     $fullPlanNames = @($fullPlan | ForEach-Object { $_.Name })
-    Assert-True ('scene4' -in $fullPlanNames -and 'events' -in $fullPlanNames -and 'scene4-profiles' -in $fullPlanNames -and 'story-packages' -in $fullPlanNames) 'full plan must include Scene4, Events, and story-packages alongside full campaign domains'
-    Assert-True ('summon-sprites' -notin $fullPlanNames) 'full plan must omit deprecated summon-sprites subdomain'
-    Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'full plan must include all campaign domains'
+    Assert-True ('events' -notin $fullPlanNames -and 'scene4' -notin $fullPlanNames -and 'scene4-profiles' -notin $fullPlanNames -and 'story-packages' -notin $fullPlanNames) 'staging plan must omit retired events, Scene4, and story-packages'
+    Assert-True ('summon-sprites' -notin $fullPlanNames) 'staging plan must omit deprecated summon-sprites subdomain'
+    Assert-True ('world' -in $fullPlanNames -and 'dialogue' -in $fullPlanNames -and 'audio' -in $fullPlanNames -and 'cutscenes' -in $fullPlanNames -and 'cutscene-videos' -in $fullPlanNames -and 'fire-effects' -in $fullPlanNames -and 'effect-sprite' -in $fullPlanNames -and 'ui-sprite' -in $fullPlanNames -and 'enemy-sprites' -in $fullPlanNames -and 'fighter-sprites' -in $fullPlanNames -and 'item-bitmaps' -in $fullPlanNames -and 'campaign-data' -in $fullPlanNames) 'staging plan must include all 12 canonical domains'
 
-    # Frozen r2 synthetic identities (aligned with M14-2 Win95AssetBaseline default scope and fighter-sprites unification):
-    # only the authored equipment serialization contract migrates.
-    $expectedDefaultIdentities = @(
-        'scene4=9b9618b805970fb9', 'events=b33c48465c9b5a06', 'dialogue=f3f759395f2eeaa5',
-        'scene4-profiles=0d264c93bb332f77', 'world=8399af1f48c60624', 'audio=22a296c30450b4bd',
-        'cutscenes=4aa561cac72f0ca0', 'fire-effects=e03fc77878c4707f', 'effect-sprite=4718c877d550ec66',
-        'ui-sprite=f0244e9954b8ba47', 'fighter-sprites=28d900c657d77116'
-    )
-    $expectedFullIdentities = @(
-        'scene4=8630a390d6e04df3', 'events=22c8d2c1f7570fbb', 'dialogue=7122f1c1a5bd1312', 'scene4-profiles=884c3e2e277e56b4',
-        'world=6fbc38a6ab730591', 'audio=fdb8641d4ad0c8bd',
-        'cutscenes=31f85c8b0df35de5', 'cutscene-videos=9a180b9064fc49bc', 'fire-effects=b65b02fc84934a47',
-        'effect-sprite=704b3df816daf7bd', 'ui-sprite=63aef2f6730c798c',
-        'enemy-sprites=ecc99281d4cb0025', 'fighter-sprites=7e865d74066b7863', 'item-bitmaps=3d490ad7887797d7',
-        'campaign-data=6134a7c1c78a3da4', 'story-packages=b0c7083fc7c6aa76'
-    )
-    Assert-SetEqual $expectedDefaultIdentities @($defPlan | Where-Object Name -ne 'story-packages' | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'equipment serialization migration must retain every unrelated default r2 domain identity'
-    Assert-SetEqual $expectedFullIdentities @($fullPlan | ForEach-Object { "$($_.Name)=$($_.Hash)" }) 'full r2 plan must retain every campaign identity and include Scene4/Events/story-packages'
-    Write-Host 'CHECK story-packages producer serialization contract'
-    $storySub = @($defPlan | Where-Object Name -eq 'story-packages')[0]
-    Assert-Equal '2ca2d27b8e73f735' $storySub.Hash 'story-packages must encode lossless equipment WORD serialization'
-    $storyCache = Join-Path $workDir 't3-story-serialization-cache'
-    foreach ($reqMarker in @($storySub.RequiredMarkerRelPaths)) {
-        $markerPath = Join-Path $storyCache $reqMarker
-        [void][IO.Directory]::CreateDirectory((Split-Path -Path $markerPath -Parent))
-        [IO.File]::WriteAllText($markerPath, "synthetic native story marker`n", $utf8)
-    }
-    $legacyStorySub = $storySub.Clone()
-    $legacyStorySub.Hash = '7a55a165fd85dc73'
-    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $legacyStorySub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $legacyStorySub) 'the old authored contract stamp must remain independently readable'
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the old authored contract stamp must be dirty for equipment WORD serialization'
-    Write-T3SubdomainStamp -AssetsDir $storyCache -Subdomain $storySub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storySub) 'the current authored contract must hit after its producer stamp is written'
-    $storyAgain = @(Get-T3SubdomainPlan -ScopeInfo $defScope -RawFileHashes $subRawHashes | Where-Object Name -eq 'story-packages')[0]
-    Assert-Equal $storySub.Hash $storyAgain.Hash 'the current authored producer contract must be stable'
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'the stable current authored contract must keep its cache hit'
-    [IO.File]::Delete((Join-Path $storyCache 'BattleStory/Story/Story.tres'))
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $storyCache -Subdomain $storyAgain) 'missing BattleStory/Story/Story.tres must invalidate story-packages cache hit'
-    Pass 'story-packages producer serialization revision preserves unrelated domains and rejects only the old contract or missing BattleStory'
     $subCacheDir = Join-Path $workDir 't3-subdomain-cache'
     [void][IO.Directory]::CreateDirectory((Join-Path $subCacheDir 'Audio'))
     [IO.File]::WriteAllText((Join-Path $subCacheDir 'Audio/PalAudioManifest.tres'), "stub`n", $utf8)
     $audioSub = @($fullPlan | Where-Object { $_.Name -eq 'audio' })[0]
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must miss before stamp written'
-    Write-T3SubdomainStamp -AssetsDir $subCacheDir -Subdomain $audioSub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must hit after stamp written'
+    Assert-Equal $false (Test-T3SubdomainCacheHit -StagingDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must miss before stamp written'
+    Write-T3SubdomainStamp -StagingDir $subCacheDir -Subdomain $audioSub
+    Assert-Equal $true (Test-T3SubdomainCacheHit -StagingDir $subCacheDir -Subdomain $audioSub) 'audio subdomain must hit after stamp written'
     $mutatedHashes = $subRawHashes.Clone()
     $mutatedHashes['mus.mkf'] = 'mus.mkf|4|9999'
-    $fullPlanMut = Get-T3SubdomainPlan -ScopeInfo $fullScope -RawFileHashes $mutatedHashes
+    $fullPlanMut = Get-T3SubdomainPlan -RawFileHashes $mutatedHashes
     $audioSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'audio' })[0]
     $worldSubOrig = @($fullPlan | Where-Object { $_.Name -eq 'world' })[0]
     $worldSubMut = @($fullPlanMut | Where-Object { $_.Name -eq 'world' })[0]
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
+    Assert-Equal $false (Test-T3SubdomainCacheHit -StagingDir $subCacheDir -Subdomain $audioSubMut) 'mutating mus.mkf must invalidate audio subdomain'
     Assert-Equal $worldSubOrig.Hash $worldSubMut.Hash 'mutating mus.mkf must NOT invalidate unrelated world subdomain'
 
-    $scene4Sub = @($defPlan | Where-Object { $_.Name -eq 'scene4' })[0]
-    $scene4Layout = Join-Path $workDir 't3-native-scene4-layout'
-    [void][IO.Directory]::CreateDirectory((Join-Path $scene4Layout 'Scene4/Scenes'))
-    $nativeScene = Join-Path $scene4Layout 'Scene4/Scenes/Scene.tscn'
-    [IO.File]::WriteAllText($nativeScene, "[gd_scene format=3]`n", $utf8)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Exploration.tres'), "native profile`n", $utf8)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/NpcInteraction.tres'), "native interaction`n", $utf8)
-    Write-T3SubdomainStamp -AssetsDir $scene4Layout -Subdomain $scene4Sub
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'prepared native Scene4 nested scene and profiles must hit without rebuilding the parent directory'
-    $spriteDir = Join-Path $scene4Layout 'Scene4/Sprites/2'
-    [void][IO.Directory]::CreateDirectory($spriteDir)
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 must not report cache-hit/ready while its declared ctex dependency is missing'
-    $importDir = Join-Path $scene4Layout 'Scene4/.godot/imported'
-    [void][IO.Directory]::CreateDirectory($importDir)
-    [IO.File]::WriteAllText((Join-Path $importDir 'synthetic-native-scene4.ctex'), "synthetic imported bytes`n", $utf8)
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native Scene4 with its complete declared imported dependency must remain a cache hit'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/../escape.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject parent traversal'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"/outside/synthetic.ctex`"`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'native import declarations must reject arbitrary absolute paths'
-    [IO.File]::WriteAllText((Join-Path $spriteDir '0.png.import'), "[remap]`npath=`"res://.godot/imported/synthetic-native-scene4.ctex`"`n[deps]`ndest_files=[`"res://.godot/imported/synthetic-native-scene4.ctex`"]`n", $utf8)
-    Assert-Equal $true (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'repeated declarations of the same complete native import must remain valid'
-    [IO.File]::Delete($nativeScene)
-    [IO.File]::WriteAllText((Join-Path $scene4Layout 'Scene4/Scene.tscn'), "wrong root decoy`n", $utf8)
-    Assert-Equal $false (Test-T3SubdomainCacheHit -AssetsDir $scene4Layout -Subdomain $scene4Sub) 'a root Scene4 decoy must not satisfy the native nested scene marker'
-
-    # Verify test e2e forwards --scope to T3 scope validation
+    # Verify retired --scope flag fails closed on test e2e and assets status
     $e2eScopeOut = Join-Path $workDir 'e2e-bad-scope-out'
     $prevGpuLockDirScope = $env:PAL_GPU_SLOT_LOCK_DIR
     try {
@@ -484,7 +372,7 @@ try {
         if ($null -eq $prevGpuLockDirScope) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue } else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuLockDirScope }
     }
     Assert-Equal 1 $e2eScopeRes.ExitCode 'test e2e --gpu --scope bogus must exit 1'
-    Assert-True ($e2eScopeRes.StdErr -match 'Unsupported T3 assets scope') 'test e2e must forward --scope to Resolve-T3PrepareScope'
+    Assert-True ($e2eScopeRes.StdErr -match 'Unknown option: --scope') "retired --scope must fail-closed as unknown option; got: $($e2eScopeRes.StdErr)"
 
     # Verify mus.mkf, sounds.mkf, and rng.mkf affect Get-T3RawDataHash
     $hashDir = Join-Path $workDir 't3-hash-raw'
@@ -505,7 +393,23 @@ try {
     $badScopeOut = Join-Path $workDir 'assets-bad-scope-out'
     $badScopeRes = Invoke-Pal @('assets', 'status', '--scope', 'bogus', '--out', $badScopeOut)
     Assert-Equal 1 $badScopeRes.ExitCode 'assets status --scope bogus must exit 1'
-    Assert-True ($badScopeRes.StdErr -match 'Unsupported T3 assets scope') 'invalid --scope must report clear error'
+    Assert-True ($badScopeRes.StdErr -match 'Unknown option: --scope') 'retired --scope must report Unknown option'
+
+    # Verify Prepare-CutsceneVideos.ps1 conditional domain: no 1..6.avi -> legal skip (exit 0); present AVI + missing ffmpeg -> fail-closed (exit 1)
+    $cvNoAviRaw = Join-Path $workDir 'cv-no-avi-raw'
+    $cvNoAviOut = Join-Path $workDir 'cv-no-avi-out'
+    [void][IO.Directory]::CreateDirectory($cvNoAviRaw)
+    $cvSkipRes = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Prepare-CutsceneVideos.ps1') -Arguments @('-AviInputPath', $cvNoAviRaw, '-OutputPath', $cvNoAviOut)
+    Assert-Equal 0 $cvSkipRes.ExitCode "Prepare-CutsceneVideos without 1..6.avi must legally skip with exit 0; stderr=$($cvSkipRes.StdErr)"
+    Assert-True ($cvSkipRes.StdOut -match 'skipped=true;reason=no-avi-files') "Prepare-CutsceneVideos skip must emit skipped=true; stdout=$($cvSkipRes.StdOut)"
+
+    $cvWithAviRaw = Join-Path $workDir 'cv-with-avi-raw'
+    $cvWithAviOut = Join-Path $workDir 'cv-with-avi-out'
+    [void][IO.Directory]::CreateDirectory($cvWithAviRaw)
+    [IO.File]::WriteAllBytes((Join-Path $cvWithAviRaw '1.avi'), [byte[]]@(0, 1, 2, 3))
+    $cvFailRes = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'scripts/Prepare-CutsceneVideos.ps1') -Arguments @('-AviInputPath', $cvWithAviRaw, '-OutputPath', $cvWithAviOut, '-FfmpegPath', (Join-Path $workDir 'definitely-missing-ffmpeg.exe'))
+    Assert-Equal 1 $cvFailRes.ExitCode 'Prepare-CutsceneVideos with 1.avi and missing ffmpeg must fail-closed with exit 1'
+    Assert-True ($cvFailRes.StdErr -match 'ffmpeg') "missing ffmpeg error must mention ffmpeg; got: $($cvFailRes.StdErr)"
     $t3Sum = [ordered]@{
         command = 'test e2e'
         status = 'passed'
@@ -595,7 +499,7 @@ try {
     }
     Assert-True $driftThrew 'tampered isolated ledger copy must throw drift error'
     Assert-True ($driftMsg -match 'check-ledger --update') "drift error must include regeneration command; got: $driftMsg"
-    Assert-True ($helpRes.StdOut -match 'prepare:v4') 'pal.ps1 --help must reflect current T3PrepareVersion (prepare:v4)'
+    Assert-True ($helpRes.StdOut -notmatch 'prepare:v4') 'pal.ps1 --help must not mention retired prepare:v4 prefix'
     Pass 'test check-ledger passes when synced and detects drift on isolated copy'
 
     # Case 23: assets inspect fails cleanly when PAL_RAW_DATA_DIR is unset, and outputs pure redacted JSON on synthetic MKF fixture
@@ -649,20 +553,19 @@ try {
     Assert-True ($archRes.Stdout -match 'PASS check-arch') "check-arch stdout must report PASS; got: $($archRes.Stdout)"
     Pass 'test check-arch runs syntax, boundary, hygiene, map, ledger, and guardrail build end-to-end'
 
-    # Case 26: every scripts/Prepare-*.ps1 (except optional Prepare-CutsceneVideos.ps1) is registered in pal.ps1 assets prepare
+    # Case 26: every scripts/Prepare-*.ps1 is wired in scripts/pal/T3Assets.psm1 internal staging pipeline
     $palText = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
-    $excludedPrepareScripts = @('Prepare-CutsceneVideos.ps1')
+    $t3AssetsText = [IO.File]::ReadAllText((Join-Path $repoRoot 'scripts/pal/T3Assets.psm1'), $utf8)
     $prepareScripts = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -Filter 'Prepare-*.ps1' | Select-Object -ExpandProperty Name)
     Assert-True ($prepareScripts.Count -gt 0) 'scripts/Prepare-*.ps1 must exist'
-    $missingFromPal = @()
+    $missingFromStaging = @()
     foreach ($psName in $prepareScripts) {
-        if ($psName -in $excludedPrepareScripts) { continue }
-        if ($palText -notmatch [regex]::Escape("scripts/$psName")) {
-            $missingFromPal += $psName
+        if ($t3AssetsText -notmatch [regex]::Escape("scripts/$psName")) {
+            $missingFromStaging += $psName
         }
     }
-    Assert-Equal 0 $missingFromPal.Count "Unregistered Prepare-*.ps1 in pal.ps1 assets prepare: $($missingFromPal -join ', ')"
-    Pass 'all scripts/Prepare-*.ps1 entrypoints are registered in pal.ps1 assets prepare'
+    Assert-Equal 0 $missingFromStaging.Count "Unregistered Prepare-*.ps1 in T3Assets.psm1 staging pipeline: $($missingFromStaging -join ', ')"
+    Pass 'all scripts/Prepare-*.ps1 entrypoints are registered in T3Assets.psm1 staging pipeline'
 
     # Case 27: every Godot.NET.Sdk project under src/ and tests/ must reference Pal.Analyzers as an Analyzer
     $godotProjects = @()
@@ -685,8 +588,8 @@ try {
     Assert-Equal 0 $missingAnalyzer.Count "Godot.NET.Sdk project(s) missing Pal.Analyzers reference: $($missingAnalyzer -join ', ')"
     Pass 'all Godot.NET.Sdk projects reference Pal.Analyzers as an Analyzer'
 
-    # Case 28: assets pack CLI contract, defaults, invalid --only/--scope, and unprepared cache fail-closed
-    Assert-True ($helpRes.StdOut -match 'assets prepare' -and $helpRes.StdOut -match 'pack\s+Pack prepared' -and $helpRes.StdOut -match '--only') 'help output must document assets pack and --only'
+    # Case 28: assets pack CLI contract, defaults, invalid --only/--scope, and canonical E2E YAML hygiene
+    Assert-True ($helpRes.StdOut -match 'assets pack' -and $helpRes.StdOut -match '--only' -and $helpRes.StdOut -match '--out-dir') 'help output must document assets pack, --only, and --out-dir'
 
     $badOnlyOut = Join-Path $workDir 'assets-pack-bad-only'
     $badOnlyRes = Invoke-Pal @('assets', 'pack', '--only', 'bogus', '--out', $badOnlyOut)
@@ -698,81 +601,38 @@ try {
     $badPackScopeOut = Join-Path $workDir 'assets-pack-bad-scope'
     $badPackScopeRes = Invoke-Pal @('assets', 'pack', '--scope', 'bogus', '--out', $badPackScopeOut)
     Assert-Equal 1 $badPackScopeRes.ExitCode 'assets pack --scope bogus must exit 1'
-    Assert-True ($badPackScopeRes.StdErr -match 'Unsupported T3 assets scope') "invalid --scope error must report unsupported scope; got: $($badPackScopeRes.StdErr)"
+    Assert-True ($badPackScopeRes.StdErr -match 'Unknown option: --scope') "retired --scope must report Unknown option; got: $($badPackScopeRes.StdErr)"
 
     $prevRawPack = $env:PAL_RAW_DATA_DIR
-    $prevCachePack = $env:PAL_CACHE_DIR
     try {
-        # Unset PAL_RAW_DATA_DIR + default --out -> writes run-summary.json under .artifacts/asset-packs/ and hints --scope full
+        # Unset PAL_RAW_DATA_DIR + default --out -> writes run-summary.json under .artifacts/asset-packs/
         Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
         $packDefaultRepo = Join-Path $workDir 'assets-pack-default-root'
         [void][IO.Directory]::CreateDirectory($packDefaultRepo)
         $noRawPackRes = Invoke-Pal @('assets', 'pack', '--repo-root', $packDefaultRepo)
         Assert-Equal 1 $noRawPackRes.ExitCode 'assets pack without PAL_RAW_DATA_DIR must exit 1'
-        Assert-True ($noRawPackRes.StdErr -match 'PAL_RAW_DATA_DIR' -and $noRawPackRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unconfigured assets pack must mention PAL_RAW_DATA_DIR and prepare --scope full; got: $($noRawPackRes.StdErr)"
+        Assert-True ($noRawPackRes.StdErr -match 'PAL_RAW_DATA_DIR') "unconfigured assets pack must mention PAL_RAW_DATA_DIR; got: $($noRawPackRes.StdErr)"
         $defaultPackSummary = Join-Path $packDefaultRepo '.artifacts/asset-packs/run-summary.json'
         Assert-True (Test-Path -LiteralPath $defaultPackSummary -PathType Leaf) 'assets pack default --out must resolve to .artifacts/asset-packs/'
 
-        # Configured PAL_RAW_DATA_DIR + empty PAL_CACHE_DIR -> unprepared cache fail-closed
-        $packCacheRoot = Join-Path $workDir 'assets-pack-empty-cache'
-        [void][IO.Directory]::CreateDirectory($packCacheRoot)
-        $env:PAL_RAW_DATA_DIR = $hashDir
-        $env:PAL_CACHE_DIR = $packCacheRoot
-        $unprepOut = Join-Path $workDir 'assets-pack-unprepared'
-        $unprepRes = Invoke-Pal @('assets', 'pack', '--out', $unprepOut)
-        Assert-Equal 1 $unprepRes.ExitCode 'assets pack with unprepared cache must exit 1'
-        Assert-True ($unprepRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unprepared cache error must prompt ./pal.ps1 assets prepare --scope full; got: $($unprepRes.StdErr)"
-
-        # cache-manifest.json exists but required subdomain stamps/markers are missing -> fail-closed
-        # Omitting --only defaults to 'all' (must report both non-audio e.g. 'world' and 'audio' missing)
-        $cacheInfoForPack = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'full'
-        [void][IO.Directory]::CreateDirectory($cacheInfoForPack.AssetsDir)
-        [IO.File]::WriteAllText((Join-Path $cacheInfoForPack.AssetsDir 'cache-manifest.json'), "{}`n", $utf8)
-        $staleAllOut = Join-Path $workDir 'assets-pack-stale-all'
-        $staleAllRes = Invoke-Pal @('assets', 'pack', '--out', $staleAllOut)
-        Assert-Equal 1 $staleAllRes.ExitCode 'assets pack (default --only all) with missing subdomains must exit 1'
-        Assert-True ($staleAllRes.StdErr -match 'world' -and $staleAllRes.StdErr -match 'audio' -and $staleAllRes.StdErr -match 'story-packages' -and $staleAllRes.StdErr -match 'scene4' -and $staleAllRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "default --only all missing subdomains error must name world, audio, story-packages, scene4, and prepare command; got: $($staleAllRes.StdErr)"
-
-        $staleOut = Join-Path $workDir 'assets-pack-stale'
-        $staleRes = Invoke-Pal @('assets', 'pack', '--only', 'audio', '--out', $staleOut)
-        Assert-Equal 1 $staleRes.ExitCode 'assets pack with missing required subdomain must exit 1'
-        Assert-True ($staleRes.StdErr -match 'audio' -and $staleRes.StdErr -notmatch '\bworld\b' -and $staleRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "missing audio subdomain error must name audio (not world) and prepare command; got: $($staleRes.StdErr)"
-
-        # Anti-regression: every res://Assets/T3Real/<Subdir> referenced by canonical E2E YAML scenarios
-        # must be covered by full-scope subdomain plan outputs (so assets pack never omits BattleStory/Scene4/etc.)
-        $fullProducedSubdirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        foreach ($sd in @(Get-T3SubdomainPlan -ScopeInfo (Resolve-T3PrepareScope -Scope 'full') -RawFileHashes $subRawHashes)) {
-            [void]$fullProducedSubdirs.Add([string]$sd.Subdir)
-            if ($sd.Contains('ProducedSubdirs') -and $null -ne $sd.ProducedSubdirs) {
-                foreach ($extraDir in @($sd.ProducedSubdirs)) {
-                    [void]$fullProducedSubdirs.Add([string]$extraDir)
-                }
-            }
-        }
+        # Anti-regression: canonical E2E YAML scenarios must exist (5 files) and never reference retired virtual root
         $canonicalMatch = [regex]::Match($palText, '\$canonical\s*=\s*@\((?<body>[^)]*)\)')
         Assert-True $canonicalMatch.Success 'pal.ps1 must define the canonical E2E scenario list'
         $canonicalNames = @([regex]::Matches($canonicalMatch.Groups['body'].Value, '''([^'']+)''') | ForEach-Object { $_.Groups[1].Value })
-        Assert-True ($canonicalNames.Count -ge 9) "Expected at least 9 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
+        Assert-Equal 5 $canonicalNames.Count "Expected 5 canonical E2E scenarios in pal.ps1; got $($canonicalNames.Count)"
+        $retiredVirtualRoot = 'res://Assets/' + 'T3Real/'
         $scenariosRoot = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
-        $referencedT3Subdirs = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($canonName in $canonicalNames) {
             $yamlFile = Join-Path $scenariosRoot "$canonName.yaml"
             Assert-True (Test-Path -LiteralPath $yamlFile -PathType Leaf) "Canonical E2E scenario file not found: $yamlFile"
             $yamlText = [IO.File]::ReadAllText($yamlFile, $utf8)
-            foreach ($m in [regex]::Matches($yamlText, 'res://Assets/T3Real/([A-Za-z0-9_-]+)')) {
-                [void]$referencedT3Subdirs.Add($m.Groups[1].Value)
-            }
+            Assert-True ($yamlText -notmatch [regex]::Escape($retiredVirtualRoot)) "Canonical E2E scenario $canonName.yaml must not reference retired $retiredVirtualRoot"
         }
-        Assert-True ($referencedT3Subdirs.Contains('BattleStory') -and $referencedT3Subdirs.Contains('LostReloadStory') -and $referencedT3Subdirs.Contains('DynamicStory') -and $referencedT3Subdirs.Contains('Scene4')) 'canonical E2E scenarios must exercise BattleStory, LostReloadStory, DynamicStory, and Scene4'
-        $uncoveredSubdirs = @($referencedT3Subdirs | Where-Object { -not $fullProducedSubdirs.Contains($_) } | Sort-Object)
-        Assert-Equal 0 $uncoveredSubdirs.Count "Canonical E2E T3Real subdirectory(ies) missing from full-scope prepare/pack plan: $($uncoveredSubdirs -join ', ')"
     } finally {
         if ($null -eq $prevRawPack) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_RAW_DATA_DIR = $prevRawPack }
-        if ($null -eq $prevCachePack) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
-        else { $env:PAL_CACHE_DIR = $prevCachePack }
     }
-    Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and unprepared fail-closed'
+    Pass 'assets pack CLI parsing, default .artifacts/asset-packs output, invalid --only/--scope, and canonical E2E YAML hygiene'
 
     # Case 29: godot install-templates CLI contract, static SHA512, idempotent skip, SHA512 mismatch fail-closed, and export_presets.cfg hygiene
     Assert-True ($helpRes.StdOut -match 'install-templates') 'help output must document godot install-templates'
@@ -1017,11 +877,11 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
     $oracleScript = Join-Path $repoRoot 'scripts/Compare-ReferenceOracle.ps1'
     $prevOracleDir = $env:PAL_REFERENCE_RUNNER_DIR
     $prevLockEnv33 = $env:PAL_ENGINE_LOCK_PATH
-    $prevGpuPoolEnv33 = $env:PAL_GPU_SLOT_LOCK_DIR
-    $prevOracleLockEnv33 = $env:PAL_ORACLE_LOCK_PATH
+    $prevGpuSlotDir33 = $env:PAL_GPU_SLOT_LOCK_DIR
+    $prevOracleLock33 = $env:PAL_ORACLE_LOCK_PATH
     try {
         $env:PAL_ENGINE_LOCK_PATH = Join-Path $workDir 'm12-oracle-test.lock'
-        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $workDir 'm12-gpu-pool'
+        $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $workDir 'm12-oracle-gpu-slots'
         $env:PAL_ORACLE_LOCK_PATH = Join-Path $workDir 'm12-oracle-mutex.lock'
         # Unset PAL_REFERENCE_RUNNER_DIR -> fail-closed
         Remove-Item Env:PAL_REFERENCE_RUNNER_DIR -ErrorAction SilentlyContinue
@@ -1078,32 +938,33 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         else { $env:PAL_REFERENCE_RUNNER_DIR = $prevOracleDir }
         if ($null -eq $prevLockEnv33) { Remove-Item Env:PAL_ENGINE_LOCK_PATH -ErrorAction SilentlyContinue }
         else { $env:PAL_ENGINE_LOCK_PATH = $prevLockEnv33 }
-        if ($null -eq $prevGpuPoolEnv33) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
-        else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuPoolEnv33 }
-        if ($null -eq $prevOracleLockEnv33) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue }
-        else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLockEnv33 }
+        if ($null -eq $prevGpuSlotDir33) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuSlotDir33 }
+        if ($null -eq $prevOracleLock33) { Remove-Item Env:PAL_ORACLE_LOCK_PATH -ErrorAction SilentlyContinue }
+        else { $env:PAL_ORACLE_LOCK_PATH = $prevOracleLock33 }
     }
     Pass 'M12-5 out-of-repo Reference Oracle boundary, serial lock, and L4ReviewContract validation'
 
-    # Case 34-M14-8: M14-8 Layer A assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook
-    Assert-True ($helpRes.StdOut -match 'audit\s+Layer A local real-asset closure audit') 'help output must document assets audit'
-    Assert-True ($palText -match 'if \(\$info\.Scope -eq ''full''\)\s*\{[\s\S]*?Invoke-AssetsAudit') 'assets prepare --scope full must automatically invoke Invoke-AssetsAudit'
+    # Case 34-M14-8: Layer A pure-.NET GDPC assets audit (--assets-pck-dir), sanitization, fail-closed, and assets pack pre-pack audit gate
+    Assert-True ($helpRes.StdOut -match 'audit\s+Layer A pure-\.NET GDPC closure audit') 'help output must document Layer A GDPC assets audit'
+    Assert-True ($palText -match 'Invoke-AssetsAudit -RepositoryRoot \$script:RepoRoot -PreparedDir \$stagingInfo\.StagingDir[\s\S]*?Pack-ExternalAssets\.ps1') 'assets pack must run mandatory Layer A Invoke-AssetsAudit on staging BEFORE Pack-ExternalAssets.ps1'
 
     $badAuditScopeOut = Join-Path $workDir 'assets-audit-bad-scope'
     $badAuditScopeRes = Invoke-Pal @('assets', 'audit', '--scope', 'bogus', '--out', $badAuditScopeOut)
     Assert-Equal 1 $badAuditScopeRes.ExitCode 'assets audit --scope bogus must exit 1'
-    Assert-True ($badAuditScopeRes.StdErr -match 'Unsupported T3 assets scope') "invalid audit --scope must report unsupported scope; got: $($badAuditScopeRes.StdErr)"
+    Assert-True ($badAuditScopeRes.StdErr -match 'Unknown option: --scope') "retired audit --scope must report Unknown option; got: $($badAuditScopeRes.StdErr)"
 
     $prevRawAudit = $env:PAL_RAW_DATA_DIR
-    $prevCacheAudit = $env:PAL_CACHE_DIR
+    $prevPckAudit = $env:PAL_ASSETS_PACK_DIR
     try {
         Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue
+        Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
         $noRawAuditOut = Join-Path $workDir 'assets-audit-no-raw'
         $noRawAuditRes = Invoke-Pal @('assets', 'audit', '--out', $noRawAuditOut)
         Assert-Equal 1 $noRawAuditRes.ExitCode 'assets audit without PAL_RAW_DATA_DIR must exit 1'
         Assert-True ($noRawAuditRes.StdErr -match 'PAL_RAW_DATA_DIR') "unset PAL_RAW_DATA_DIR audit error must mention PAL_RAW_DATA_DIR; got: $($noRawAuditRes.StdErr)"
 
-        # Build synthetic 15-MKF raw directory + prepared cache for both default and full scopes
+        # Build synthetic 15-MKF raw directory + synthetic dual .pck (pure .NET GDPC)
         function Write-SynthMkf {
             param([string]$Dir, [string]$Name, [object[]]$Chunks)
             $ms = [IO.MemoryStream]::new()
@@ -1126,10 +987,59 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
             $ms.Dispose()
         }
 
+        function Write-SynthAuditGdpc {
+            param([string]$OutPath, [hashtable]$Entries)
+            $utf8NoBom = [Text.UTF8Encoding]::new($false)
+            $ms = [IO.MemoryStream]::new()
+            $bw = [IO.BinaryWriter]::new($ms, $utf8NoBom, $true)
+            try {
+                $bw.Write([Text.Encoding]::ASCII.GetBytes('GDPC'))
+                $bw.Write([uint32]3) # GDPC v3
+                $bw.Write([uint32]4); $bw.Write([uint32]7); $bw.Write([uint32]2)
+                $bw.Write([uint32]0) # flags
+                $bw.Write([uint64]0) # file_base
+                $dirOffsetPos = $ms.Position
+                $bw.Write([uint64]0) # dir_offset placeholder
+                for ($r = 0; $r -lt 16; $r++) { $bw.Write([uint32]0) }
+
+                $records = [Collections.Generic.List[object]]::new()
+                foreach ($k in @($Entries.Keys | Sort-Object)) {
+                    $bytes = $utf8NoBom.GetBytes([string]$Entries[$k])
+                    $offset = [uint64]$ms.Position
+                    $bw.Write($bytes)
+                    $records.Add(@{ Path = $k; Offset = $offset; Size = [uint64]$bytes.Length })
+                }
+
+                $dirOffset = [uint64]$ms.Position
+                $bw.Write([uint32]$records.Count)
+                foreach ($rec in $records) {
+                    $pathBytes = $utf8NoBom.GetBytes($rec.Path)
+                    $paddedLen = [int]([Math]::Ceiling($pathBytes.Length / 4.0) * 4)
+                    $bw.Write([uint32]$paddedLen)
+                    $bw.Write($pathBytes)
+                    for ($p = $pathBytes.Length; $p -lt $paddedLen; $p++) { $bw.Write([byte]0) }
+                    $bw.Write([uint64]$rec.Offset)
+                    $bw.Write([uint64]$rec.Size)
+                    $bw.Write((New-Object byte[] 16))
+                    $bw.Write([uint32]0)
+                }
+
+                $ms.Position = $dirOffsetPos
+                $bw.Write([uint64]$dirOffset)
+                $bw.Flush()
+                [IO.File]::WriteAllBytes($OutPath, $ms.ToArray())
+            } finally {
+                $bw.Dispose()
+                $ms.Dispose()
+            }
+        }
+
         $auditRaw = Join-Path $workDir 'secret-audit-raw-dir'
-        $auditCacheRoot = Join-Path $workDir 'secret-audit-cache-root'
+        $auditPckDir = Join-Path $workDir 'secret-audit-pck-dir'
+        $auditCleanRepo = Join-Path $workDir 'secret-audit-clean-repo'
         [void][IO.Directory]::CreateDirectory($auditRaw)
-        [void][IO.Directory]::CreateDirectory($auditCacheRoot)
+        [void][IO.Directory]::CreateDirectory($auditPckDir)
+        [void][IO.Directory]::CreateDirectory($auditCleanRepo)
 
         function Write-U16 {
             param([byte[]]$Buffer, [int]$Offset, [uint16]$Value)
@@ -1184,87 +1094,68 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'child-step' -RepositoryRoot `$Root -
         [IO.File]::WriteAllText((Join-Path $auditRaw 'm_eng.slf'), "[BEGIN MESSAGE]`n[END MESSAGE]`n", $utf8)
 
         $env:PAL_RAW_DATA_DIR = $auditRaw
-        $env:PAL_CACHE_DIR = $auditCacheRoot
 
-        # Unprepared cache -> fail-closed prompting ./pal.ps1 assets prepare --scope full
-        $unprepAuditOut = Join-Path $workDir 'assets-audit-unprepared'
-        $unprepAuditRes = Invoke-Pal @('assets', 'audit', '--out', $unprepAuditOut)
-        Assert-Equal 1 $unprepAuditRes.ExitCode 'assets audit with unprepared cache must exit 1'
-        Assert-True ($unprepAuditRes.StdErr -match '\./pal\.ps1 assets prepare --scope full') "unprepared audit error must prompt prepare --scope full; got: $($unprepAuditRes.StdErr)"
+        # Missing .pck packs -> fail-closed prompting ./pal.ps1 assets pack
+        $unprepAuditOut = Join-Path $workDir 'assets-audit-unpacked'
+        $unprepAuditRes = Invoke-Pal @('assets', 'audit', '--repo-root', $auditCleanRepo, '--out', $unprepAuditOut)
+        Assert-Equal 1 $unprepAuditRes.ExitCode 'assets audit without .pck packs must exit 1'
+        Assert-True ($unprepAuditRes.StdErr -match '\./pal\.ps1 assets pack') "unpacked audit error must prompt ./pal.ps1 assets pack; got: $($unprepAuditRes.StdErr)"
 
-        # Populate synthetic prepared cache for default scope (hardcoded baseline only) and full scope
-        $defAuditInfo = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'default'
-        $fullAuditInfo = Get-T3CacheInfo -RepositoryRoot $repoRoot -Scope 'full'
-        function Seed-AuditPreparedDir {
-            param([string]$Dir, [bool]$IncludeFull)
-            [void][IO.Directory]::CreateDirectory($Dir)
-            [IO.File]::WriteAllText((Join-Path $Dir 'cache-manifest.json'), "{}`n", $utf8)
-            $files = @(
-                'World/Palettes/Palette-0.tres',
-                'Cutscenes/Fbp/fbp_0000.res',
-                'Cutscenes/Fbp/fbp_0002.res',
-                'UiSprite/Sprites/9.res',
-                'EffectSprite/Sprites/10.res',
-                'Dialogue/Dialogue/Prompt-00.tres',
-                'FighterSprites/Sprites/0.res',
-                'FighterSprites/Sprites/1.res',
-                'FighterSprites/Sprites/2.res',
-                'FighterSprites/Sprites/3.res',
-                'FighterSprites/Sprites/4.res',
-                'FighterSprites/Sprites/5.res'
-            )
-            if ($IncludeFull) {
-                $files += @(
-                    'World/Maps/Map-1.tres', 'World/Maps/Map-2.tres', 'World/Maps/Map-50.tres',
-                    'World/Sprites/Sprite-1.tres', 'World/Sprites/Sprite-2.tres', 'World/Sprites/Sprite-3.tres',
-                    'World/Sprites/Sprite-4.tres', 'World/Sprites/Sprite-5.tres', 'World/Sprites/Sprite-6.tres',
-                    'World/Sprites/Sprite-10.tres'
-                )
-            }
-            foreach ($rel in $files) {
-                $p = Join-Path $Dir $rel
-                [void][IO.Directory]::CreateDirectory((Split-Path $p -Parent))
-                [IO.File]::WriteAllText($p, "stub`n", $utf8)
-            }
-            if ($IncludeFull) {
-                $cd = Join-Path $Dir 'CampaignData/PalCampaignData.tres'
-                [void][IO.Directory]::CreateDirectory((Split-Path $cd -Parent))
-                [IO.File]::WriteAllText($cd, "[gd_resource type=`"Resource`" format=3]`nStoreId = 0`n", $utf8)
-            }
+        # Build valid dual .pck pair for pure-.NET GDPC audit
+        $auditAssetsEntries = @{
+            'res://Assets/Pal/Packs/pal-assets.manifest.tres' = "[gd_resource type=`"Resource`" format=3]`n[resource]`nPackKind = `"assets`"`nPrepareSignature = `"raw:sha256-0123456789abcdef`"`n"
+            'res://Assets/Pal/World/Palettes/Palette-0.tres'  = "stub`n"
+            'res://Assets/Pal/Cutscenes/Fbp/fbp_0000.res'     = "stub`n"
+            'res://Assets/Pal/Cutscenes/Fbp/fbp_0002.res'     = "stub`n"
+            'res://Assets/Pal/UiSprite/Sprites/9.res'         = "stub`n"
+            'res://Assets/Pal/EffectSprite/Sprites/10.res'    = "stub`n"
+            'res://Assets/Pal/Dialogue/Dialogue/Prompt-00.tres' = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/0.res'   = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/1.res'   = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/2.res'   = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/3.res'   = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/4.res'   = "stub`n"
+            'res://Assets/Pal/FighterSprites/Sprites/5.res'   = "stub`n"
+            'res://Assets/Pal/World/Maps/Map-1.tres'          = "stub`n"
+            'res://Assets/Pal/World/Maps/Map-2.tres'          = "stub`n"
+            'res://Assets/Pal/World/Maps/Map-50.tres'         = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-1.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-2.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-3.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-4.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-5.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-6.tres'    = "stub`n"
+            'res://Assets/Pal/World/Sprites/Sprite-10.tres'   = "stub`n"
+            'res://Assets/Pal/CampaignData/PalCampaignData.tres' = "[gd_resource type=`"Resource`" format=3]`nStoreId = 0`n"
         }
+        $auditAudioEntries = @{
+            'res://Assets/Pal/Packs/pal-audio.manifest.tres' = "[gd_resource type=`"Resource`" format=3]`n[resource]`nPackKind = `"audio`"`nPrepareSignature = `"raw:sha256-0123456789abcdef`"`n"
+            'res://Assets/Pal/Audio/PalAudioManifest.tres'   = "stub`n"
+        }
+        Write-SynthAuditGdpc -OutPath (Join-Path $auditPckDir 'pal-assets.pck') -Entries $auditAssetsEntries
+        Write-SynthAuditGdpc -OutPath (Join-Path $auditPckDir 'pal-audio.pck') -Entries $auditAudioEntries
 
-        Seed-AuditPreparedDir -Dir $defAuditInfo.AssetsDir -IncludeFull:$false
-        Seed-AuditPreparedDir -Dir $fullAuditInfo.AssetsDir -IncludeFull:$true
-
-        $defAuditOut = Join-Path $workDir 'assets-audit-default-ok'
-        $defAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'default', '--json', '--out', $defAuditOut)
-        Assert-Equal 0 $defAuditRes.ExitCode "assets audit --scope default --json must exit 0; stderr=$($defAuditRes.StdErr)"
-        Assert-True ($defAuditRes.StdOut -notmatch 'secret-audit-raw-dir' -and $defAuditRes.StdOut -notmatch 'secret-audit-cache-root') 'assets audit --json must not leak private paths'
-        $defAuditObj = $defAuditRes.StdOut | ConvertFrom-Json
-        Assert-Equal 2 ([int]$defAuditObj.formatVersion) 'assets audit must emit formatVersion 2'
-        Assert-Equal 'default' ([string]$defAuditObj.scope) 'assets audit --scope default must report default scope'
-        Assert-True ([bool]$defAuditObj.passed) 'assets audit --scope default must pass on complete hardcoded baseline'
-
-        $fullAuditOut = Join-Path $workDir 'assets-audit-full-ok'
-        $fullAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'full', '--json', '--out', $fullAuditOut)
-        Assert-Equal 0 $fullAuditRes.ExitCode "assets audit --scope full --json must exit 0; stderr=$($fullAuditRes.StdErr)"
+        $fullAuditOut = Join-Path $workDir 'assets-audit-pck-ok'
+        $fullAuditRes = Invoke-Pal @('assets', 'audit', '--assets-pck-dir', $auditPckDir, '--json', '--out', $fullAuditOut)
+        Assert-Equal 0 $fullAuditRes.ExitCode "assets audit --assets-pck-dir --json must exit 0; stderr=$($fullAuditRes.StdErr)"
+        Assert-True ($fullAuditRes.StdOut -notmatch 'secret-audit-raw-dir' -and $fullAuditRes.StdOut -notmatch 'secret-audit-pck-dir') 'assets audit --json must not leak private paths'
         $fullAuditObj = $fullAuditRes.StdOut | ConvertFrom-Json
-        Assert-Equal 2 ([int]$fullAuditObj.formatVersion) 'assets audit full must emit formatVersion 2'
-        Assert-Equal 'full' ([string]$fullAuditObj.scope) 'assets audit --scope full must report full scope'
-        Assert-True ([bool]$fullAuditObj.passed) 'assets audit --scope full must pass on complete closure'
+        Assert-Equal 2 ([int]$fullAuditObj.formatVersion) 'assets audit must emit formatVersion 2'
+        Assert-Equal $null $fullAuditObj.PSObject.Properties['scope'] 'assets audit must not emit retired scope field'
+        Assert-True ([bool]$fullAuditObj.passed) 'assets audit must pass on complete synthetic dual .pck'
 
         # Unregistered MKF in PAL_RAW_DATA_DIR -> fail-closed
         Write-SynthMkf -Dir $auditRaw -Name 'EXTRA.MKF' -Chunks @($one)
         $rogueAuditOut = Join-Path $workDir 'assets-audit-rogue'
-        $rogueAuditRes = Invoke-Pal @('assets', 'audit', '--scope', 'default', '--out', $rogueAuditOut)
+        $rogueAuditRes = Invoke-Pal @('assets', 'audit', '--assets-pck-dir', $auditPckDir, '--out', $rogueAuditOut)
         Assert-Equal 1 $rogueAuditRes.ExitCode 'assets audit with unregistered MKF must fail-closed with exit 1'
     } finally {
         if ($null -eq $prevRawAudit) { Remove-Item Env:PAL_RAW_DATA_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_RAW_DATA_DIR = $prevRawAudit }
-        if ($null -eq $prevCacheAudit) { Remove-Item Env:PAL_CACHE_DIR -ErrorAction SilentlyContinue }
-        else { $env:PAL_CACHE_DIR = $prevCacheAudit }
+        if ($null -eq $prevPckAudit) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevPckAudit }
     }
-    Pass 'M14-8 assets audit (--scope full|default), sanitization, fail-closed, and prepare --scope full auto-audit hook'
+    Pass 'Layer A pure-.NET GDPC assets audit, sanitization, fail-closed, and assets pack pre-pack audit gate'
 
     # Case 34: Global shared cache write lock (exclusive on write contention; T3 cache-hit read-only path does NOT acquire write lock)
     $prevCacheLockEnv = $env:PAL_CACHE_WRITE_LOCK_PATH
@@ -1313,12 +1204,11 @@ Exit-PalSharedCacheWriteLock
         $env:PAL_RAW_DATA_DIR = $fakeRaw34
         $env:PAL_CACHE_DIR = $fakeCache34
 
-        $scopeInfo34 = Resolve-T3PrepareScope -Scope 'default'
         $rawMap34 = Get-T3RawArchiveMap -RawDataDir $fakeRaw34
-        $cacheInfo34 = Get-T3CacheInfo -RepositoryRoot $fakeWt34 -Scope 'default' -RequireRawData
-        $plan34 = Get-T3SubdomainPlan -ScopeInfo $scopeInfo34 -RawFileHashes $rawMap34
-        [void][IO.Directory]::CreateDirectory((Join-Path $cacheInfo34.AssetsDir '.stamps'))
-        [IO.File]::WriteAllText((Join-Path $cacheInfo34.AssetsDir 'cache-manifest.json'), '{"formatVersion":4}', $utf8)
+        $cacheInfo34 = Get-T3StagingInfo -RepositoryRoot $fakeWt34 -RequireRawData
+        $plan34 = Get-T3SubdomainPlan -RawFileHashes $rawMap34
+        [void][IO.Directory]::CreateDirectory((Join-Path $cacheInfo34.StagingDir '.stamps'))
+        [IO.File]::WriteAllText((Join-Path $cacheInfo34.StagingDir 'cache-manifest.json'), '{"format":"pal-staging"}', $utf8)
         foreach ($sd in $plan34) {
             $markerRels = [Collections.Generic.List[string]]::new()
             if (-not [string]::IsNullOrWhiteSpace($sd.MarkerRelPath)) {
@@ -1332,7 +1222,7 @@ Exit-PalSharedCacheWriteLock
                 }
             }
             foreach ($rel in $markerRels) {
-                $mFull = Join-Path $cacheInfo34.AssetsDir $rel
+                $mFull = Join-Path $cacheInfo34.StagingDir $rel
                 if ($rel -match '\.[A-Za-z0-9]+$') {
                     [void][IO.Directory]::CreateDirectory((Split-Path -Path $mFull -Parent))
                     [IO.File]::WriteAllText($mFull, 'marker', $utf8)
@@ -1341,7 +1231,7 @@ Exit-PalSharedCacheWriteLock
                 }
             }
             $stampJson = (@{ name = $sd.Name; subdir = $sd.Subdir; hash = $sd.Hash; updatedAtUtc = '2026-12-07T00:00:00Z' } | ConvertTo-Json -Compress) + "`n"
-            [IO.File]::WriteAllText((Join-Path (Join-Path $cacheInfo34.AssetsDir '.stamps') "$($sd.Name).json"), $stampJson, $utf8)
+            [IO.File]::WriteAllText((Join-Path (Join-Path $cacheInfo34.StagingDir '.stamps') "$($sd.Name).json"), $stampJson, $utf8)
         }
 
         $t3InitScript = Join-Path $workDir 'try-t3-init.ps1'
@@ -1351,7 +1241,7 @@ Remove-Item Env:PAL_CACHE_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
 Remove-Item Env:PAL_CACHE_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
 Import-Module '$commonPathEsc34' -Force
 Import-Module '$t3PathEsc34' -Force
-`$res = Initialize-T3Assets -RepositoryRoot `$Root -Scope 'default'
+`$res = Initialize-T3Staging -RepositoryRoot `$Root
 Write-Output ("preparedNow=" + `$res.PreparedNow)
 "@, $utf8)
 
@@ -1361,16 +1251,16 @@ Write-Output ("preparedNow=" + `$res.PreparedNow)
             Assert-True ($cRes.ExitCode -ne 0) 'contending cache writer must fail-closed when shared cache write lock is held'
             Assert-True ($cRes.StdErr -match 'Global shared cache write lock is already held' -and $cRes.StdErr -match 'cache-writer-test') "cache write lock error must report owner; got: $($cRes.StdErr)"
 
-            # Cache-HIT read-only Initialize-T3Assets MUST succeed without acquiring the write lock!
+            # Staging-HIT read-only Initialize-T3Staging MUST succeed without acquiring the write lock!
             $hitRes = Invoke-PowerShellScript -ScriptPath $t3InitScript -Arguments @('-Root', $fakeWt34)
-            Assert-Equal 0 $hitRes.ExitCode "cache-hit Initialize-T3Assets must not acquire shared cache write lock; stderr=$($hitRes.StdErr)"
-            Assert-True ($hitRes.StdOut -match 'preparedNow=False') "cache-hit Initialize-T3Assets must report preparedNow=False; got: $($hitRes.StdOut)"
+            Assert-Equal 0 $hitRes.ExitCode "staging-hit Initialize-T3Staging must not acquire shared cache write lock; stderr=$($hitRes.StdErr)"
+            Assert-True ($hitRes.StdOut -match 'preparedNow=False') "staging-hit Initialize-T3Staging must report preparedNow=False; got: $($hitRes.StdOut)"
 
-            # Remove one stamp to force a cache-MISS -> MUST fail closed on shared cache write lock before building/launching Godot!
-            Remove-Item -LiteralPath (Join-Path (Join-Path $cacheInfo34.AssetsDir '.stamps') 'world.json') -Force
+            # Remove one stamp to force a staging-MISS -> MUST fail closed on shared cache write lock before building/launching Godot!
+            Remove-Item -LiteralPath (Join-Path (Join-Path $cacheInfo34.StagingDir '.stamps') 'world.json') -Force
             $missRes = Invoke-PowerShellScript -ScriptPath $t3InitScript -Arguments @('-Root', $fakeWt34)
-            Assert-True ($missRes.ExitCode -ne 0) 'cache-miss Initialize-T3Assets must fail-closed when shared cache write lock is held'
-            Assert-True ($missRes.StdErr -match 'Global shared cache write lock is already held' -and $missRes.StdErr -match 'cache-writer-test') "cache-miss must report shared cache write lock contention; got: $($missRes.StdErr)"
+            Assert-True ($missRes.ExitCode -ne 0) 'staging-miss Initialize-T3Staging must fail-closed when shared cache write lock is held'
+            Assert-True ($missRes.StdErr -match 'Global shared cache write lock is already held' -and $missRes.StdErr -match 'cache-writer-test') "staging-miss must report shared cache write lock contention; got: $($missRes.StdErr)"
         }
     } finally {
         if ($null -eq $prevCacheLockEnv) { Remove-Item Env:PAL_CACHE_WRITE_LOCK_PATH -ErrorAction SilentlyContinue }
@@ -1517,7 +1407,7 @@ Write-Output ($out | ConvertTo-Json -Compress)
     # Case 37: Static guardrails for unified script process guard, user:// isolation wiring, and process privacy / no auto-kill
     $prepareScripts37 = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'scripts') -File -Filter 'Prepare-*.ps1' |
         Where-Object { $_.Name -ne 'Prepare-CutsceneVideos.ps1' })
-    Assert-True ($prepareScripts37.Count -ge 11) "expected at least 11 Godot-invoking Prepare-*.ps1 scripts; found $($prepareScripts37.Count)"
+    Assert-True ($prepareScripts37.Count -ge 7) "expected at least 7 Godot-invoking Prepare-*.ps1 scripts; found $($prepareScripts37.Count)"
     foreach ($psFile in $prepareScripts37) {
         $text = [IO.File]::ReadAllText($psFile.FullName, $utf8)
         Assert-True ($text -notmatch '\bGet-Process\b') "$($psFile.Name) must not contain an inline global Get-Process Godot hard block"
@@ -1558,7 +1448,7 @@ Write-Output ($out | ConvertTo-Json -Compress)
 
     $palText37 = [IO.File]::ReadAllText((Join-Path $repoRoot 'pal.ps1'), $utf8)
     $palLockLines = @([regex]::Matches($palText37, '(?m)^[^#\r\n]*Invoke-WithPalEngineSerialLock[^\r\n]*') | ForEach-Object { $_.Value.Trim() })
-    Assert-True ($palLockLines.Count -ge 9) "expected at least 9 Invoke-WithPalEngineSerialLock call sites in pal.ps1; got $($palLockLines.Count)"
+    Assert-True ($palLockLines.Count -ge 8) "expected at least 8 Invoke-WithPalEngineSerialLock call sites in pal.ps1; got $($palLockLines.Count)"
     foreach ($lockLine in $palLockLines) {
         Assert-True ($lockLine -match '-RepositoryRoot') "pal.ps1 lock call must pass -RepositoryRoot: $lockLine"
     }
@@ -1655,7 +1545,7 @@ Invoke-WithPalGpuSlotLock -OwnerLabel `$Owner -RepositoryRoot `$Root -ScriptBloc
                 try {
                     Remove-Item Env:PAL_GPU_SLOT_LOCK_HELD_PATH -ErrorAction SilentlyContinue
                     Remove-Item Env:PAL_GPU_SLOT_LOCK_TOKEN -ErrorAction SilentlyContinue
-                    $e2eFullRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt38C, '--out', $e2eFullOut)
+                    $e2eFullRes = Invoke-Pal @('test', 'e2e', '--gpu', '--assets-pck-dir', (Join-Path $workDir 'missing-pck-38'), '--repo-root', $wt38C, '--out', $e2eFullOut)
                     Assert-Equal 1 $e2eFullRes.ExitCode 'pal.ps1 test e2e --gpu must fail-closed when all GPU slots are full'
                     Assert-True ((Normalize-Diag $e2eFullRes.StdErr) -match 'All GPU concurrency slots are occupied') "pal.ps1 test e2e --gpu must report GPU slot contention; got: $($e2eFullRes.StdErr)"
                 } finally {
@@ -1677,7 +1567,7 @@ Invoke-WithPalEngineSerialLock -OwnerLabel 'headless-game-test' -RepositoryRoot 
                 Assert-True ($hlRes.StdOut -match 'headless-ok') 'headless worktree body must execute when GPU slots are full'
 
                 $statusWhileFullOut = Join-Path $workDir 'status-while-gpu-full'
-                $statusWhileFullRes = Invoke-Pal @('assets', 'status', '--out', $statusWhileFullOut)
+                $statusWhileFullRes = Invoke-Pal @('assets', 'status', '--assets-pck-dir', $auditPckDir, '--out', $statusWhileFullOut)
                 Assert-Equal 0 $statusWhileFullRes.ExitCode "assets status must succeed when GPU slots are full; stderr=$($statusWhileFullRes.StdErr)"
 
                 # Release holder B and verify slot 1 becomes available
@@ -1774,16 +1664,16 @@ Invoke-WithPalGoldenWriteLock -OwnerLabel 'golden-contender' -RepositoryRoot `$R
             try {
                 Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
                 Remove-Item Env:PAL_GOLDEN_WRITE_LOCK_TOKEN -ErrorAction SilentlyContinue
-                $updRes = Invoke-Pal @('test', 'e2e', '--gpu', '--update-golden', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $updOut)
+                $updRes = Invoke-Pal @('test', 'e2e', '--gpu', '--update-golden', '--assets-pck-dir', (Join-Path $workDir 'missing-pck-39'), '--repo-root', $wt39B, '--out', $updOut)
                 Assert-Equal 1 $updRes.ExitCode 'concurrent pal.ps1 test e2e --gpu --update-golden must fail-closed'
                 Assert-True ((Normalize-Diag $updRes.StdErr) -match 'Global golden frame write lock is already held') "concurrent --update-golden must report golden write lock contention; got: $($updRes.StdErr)"
 
-                # Regular read-only pal.ps1 test e2e --gpu (WITHOUT --update-golden) does NOT acquire golden write lock -> reaches scope check!
+                # Regular read-only pal.ps1 test e2e --gpu (WITHOUT --update-golden) does NOT acquire golden write lock -> reaches pack check!
                 $roOut = Join-Path $workDir 'e2e-readonly-golden'
-                $roRes = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt39B, '--out', $roOut)
-                Assert-Equal 1 $roRes.ExitCode 'read-only test e2e --gpu --scope bogus exits 1 on bogus scope'
+                $roRes = Invoke-Pal @('test', 'e2e', '--gpu', '--assets-pck-dir', (Join-Path $workDir 'missing-pck-39'), '--repo-root', $wt39B, '--out', $roOut)
+                Assert-Equal 1 $roRes.ExitCode 'read-only test e2e --gpu with missing --assets-pck-dir exits 1 on pack validation'
                 $roErr = Normalize-Diag $roRes.StdErr
-                Assert-True ($roErr -match 'Unsupported T3 assets scope' -and $roErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
+                Assert-True ($roErr -match '--assets-pck-dir' -and $roErr -notmatch 'golden frame write lock') "read-only test e2e --gpu must NOT acquire golden write lock; got: $($roRes.StdErr)"
             } finally {
                 if ($null -ne $prevHeldTmp) { $env:PAL_GOLDEN_WRITE_LOCK_HELD_PATH = $prevHeldTmp }
                 if ($null -ne $prevTokTmp) { $env:PAL_GOLDEN_WRITE_LOCK_TOKEN = $prevTokTmp }
@@ -1872,7 +1762,7 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
                 Remove-Item Env:PAL_ORACLE_LOCK_HELD_PATH -ErrorAction SilentlyContinue
                 Remove-Item Env:PAL_ORACLE_LOCK_TOKEN -ErrorAction SilentlyContinue
                 $e2eBlockedOut = Join-Path $workDir 'e2e-blocked-by-oracle'
-                $e2eBlocked = Invoke-Pal @('test', 'e2e', '--gpu', '--scope', 'bogus', '--repo-root', $wt40B, '--out', $e2eBlockedOut)
+                $e2eBlocked = Invoke-Pal @('test', 'e2e', '--gpu', '--assets-pck-dir', (Join-Path $workDir 'missing-pck-40'), '--repo-root', $wt40B, '--out', $e2eBlockedOut)
                 Assert-Equal 1 $e2eBlocked.ExitCode 'pal.ps1 test e2e --gpu must fail-closed while Reference Oracle holds exclusive mutex'
                 Assert-True ((Normalize-Diag $e2eBlocked.StdErr) -match 'Reference Oracle exclusive mutex') "pal.ps1 test e2e --gpu blocked by Oracle must name Reference Oracle; got: $($e2eBlocked.StdErr)"
 
@@ -2009,7 +1899,7 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
     }
 
     function New-SyntheticManifestTres {
-        param([int]$FormatVersion, [string]$PackKind, [string]$Signature = 'raw:sha256-0123456789abcdef + prepare:v4-full')
+        param([string]$PackKind, [string]$Signature = 'raw:sha256-0123456789abcdef')
         return @"
 [gd_resource type="Resource" script_class="PalAssetPackManifest" load_steps=2 format=3]
 
@@ -2017,7 +1907,6 @@ Invoke-WithPalReferenceOracleLock -OwnerLabel 'oracle-contender' -RepositoryRoot
 
 [resource]
 script = ExtResource("1_script")
-FormatVersion = $FormatVersion
 PackKind = "$PackKind"
 PrepareSignature = "$Signature"
 "@
@@ -2026,35 +1915,33 @@ PrepareSignature = "$Signature"
     $pckRoot38 = Join-Path $workDir 'pck-38'
     $validPckDir38 = Join-Path $pckRoot38 'valid-packs'
     $missingAudioDir38 = Join-Path $pckRoot38 'missing-audio'
-    $badVerDir38 = Join-Path $pckRoot38 'bad-version'
+    $badKindDir38 = Join-Path $pckRoot38 'bad-kind'
     $wtLocal38 = Join-Path $pckRoot38 'wt-local'
     $wtClean38 = Join-Path $pckRoot38 'wt-clean'
-    foreach ($d in @($validPckDir38, $missingAudioDir38, $badVerDir38, (Join-Path $wtLocal38 '.artifacts/asset-packs'), (Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real'), $wtClean38)) {
+    foreach ($d in @($validPckDir38, $missingAudioDir38, $badKindDir38, (Join-Path $wtLocal38 '.artifacts/asset-packs'), $wtClean38)) {
         [void][IO.Directory]::CreateDirectory($d)
     }
 
-    # Build valid dual base packs (FormatVersion=2)
+    # Build valid dual base packs (canonical res://Assets/Pal, versionless manifest)
     Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-assets.pck') -Entries @{
-        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'assets')
+        'res://Assets/Pal/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -PackKind 'assets')
     }
     Write-SyntheticGdpcPack -OutPath (Join-Path $validPckDir38 'pal-audio.pck') -Entries @{
-        'res://Assets/T3Real/Packs/pal-audio.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 2 -PackKind 'audio')
+        'res://Assets/Pal/Packs/pal-audio.manifest.tres' = (New-SyntheticManifestTres -PackKind 'audio')
     }
 
     # Build missing-audio dir
     Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $missingAudioDir38 'pal-assets.pck')
 
-    # Build incompatible FormatVersion=1 dir
-    Write-SyntheticGdpcPack -OutPath (Join-Path $badVerDir38 'pal-assets.pck') -Entries @{
-        'res://Assets/T3Real/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -FormatVersion 1 -PackKind 'assets')
+    # Build mismatched PackKind dir (pal-assets.pck claiming PackKind='audio')
+    Write-SyntheticGdpcPack -OutPath (Join-Path $badKindDir38 'pal-assets.pck') -Entries @{
+        'res://Assets/Pal/Packs/pal-assets.manifest.tres' = (New-SyntheticManifestTres -PackKind 'audio')
     }
-    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $badVerDir38 'pal-audio.pck')
+    Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $badKindDir38 'pal-audio.pck')
 
     # Populate worktree-local conventional .artifacts/asset-packs
     Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-assets.pck')
     Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-audio.pck') -Destination (Join-Path $wtLocal38 '.artifacts/asset-packs/pal-audio.pck')
-    $sentinelPath38 = Join-Path $wtLocal38 'src/Pal.Game/Assets/T3Real/sentinel.txt'
-    [IO.File]::WriteAllText($sentinelPath38, 'keep-untouched', $utf8)
 
     $prevEnvPck38 = $env:PAL_ASSETS_PACK_DIR
     $prevRaw38 = $env:PAL_RAW_DATA_DIR
@@ -2065,43 +1952,43 @@ PrepareSignature = "$Signature"
         $env:PAL_GPU_SLOT_LOCK_DIR = Join-Path $pckRoot38 'gpu-slots'
 
         # 38a. Explicit CLI dir resolves cleanly, extracts PrepareSignature, and maps GoldensDir from raw:sha256-...
-        $cfgCli = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -ExplicitPackDir $validPckDir38 -EnvPackDir $null -Scope 'full'
+        $cfgCli = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -ExplicitPackDir $validPckDir38 -EnvPackDir $null
         Assert-Equal $true $cfgCli.Enabled 'valid explicit --assets-pck-dir must enable external pck mode'
         Assert-Equal 'cli' $cfgCli.Source 'explicit dir source must be cli'
         Assert-Equal ([IO.Path]::GetFullPath($validPckDir38)) $cfgCli.PackDir 'resolved PackDir must match explicit dir'
         Assert-True ($cfgCli.GoldensDir -match 'goldens[\\/]+0123456789abcdef$') "GoldensDir must derive from PrepareSignature raw hash; got: $($cfgCli.GoldensDir)"
 
         # 38b. PAL_ASSETS_PACK_DIR env var resolves cleanly
-        $cfgEnv = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $validPckDir38 -Scope 'default'
+        $cfgEnv = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $validPckDir38
         Assert-Equal $true $cfgEnv.Enabled 'valid PAL_ASSETS_PACK_DIR must enable external pck mode'
         Assert-Equal 'env' $cfgEnv.Source 'env dir source must be env'
 
         # 38c. Worktree-local .artifacts/asset-packs auto-detection when complete dual base pack exists
-        $cfgLocal = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -EnvPackDir $null -Scope 'default'
+        $cfgLocal = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -EnvPackDir $null
         Assert-Equal $true $cfgLocal.Enabled 'complete worktree-local .artifacts/asset-packs must auto-enable external pck mode'
         Assert-Equal 'worktree-local' $cfgLocal.Source 'worktree-local source must be worktree-local'
 
-        # 38d. Clean worktree without explicit dir/env or local packs falls back to shared cache (backward compatible)
-        $cfgClean = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $null -Scope 'default'
-        Assert-Equal $false $cfgClean.Enabled 'clean worktree without packs must keep shared-cache path'
-        Assert-Equal 'shared-cache' $cfgClean.Source 'clean worktree source must be shared-cache'
+        # 38d. Clean worktree without explicit dir/env or local packs MUST fail-closed (zero loose-file fallback)
+        $cleanErr38 = ''
+        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtClean38 -EnvPackDir $null) } catch { $cleanErr38 = $_.Exception.Message }
+        Assert-True ($cleanErr38 -match '\./pal\.ps1 assets pack') "clean worktree without packs must fail-closed and hint ./pal.ps1 assets pack; got: $cleanErr38"
 
-        # 38e. Incomplete worktree-local dir (only pal-assets.pck) does NOT auto-enable external pck mode
+        # 38e. Incomplete worktree-local dir (only pal-assets.pck) MUST fail-closed
         $wtPartial38 = Join-Path $pckRoot38 'wt-partial'
         [void][IO.Directory]::CreateDirectory((Join-Path $wtPartial38 '.artifacts/asset-packs'))
         Copy-Item -LiteralPath (Join-Path $validPckDir38 'pal-assets.pck') -Destination (Join-Path $wtPartial38 '.artifacts/asset-packs/pal-assets.pck')
-        $cfgPartial = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtPartial38 -EnvPackDir $null -Scope 'default'
-        Assert-Equal $false $cfgPartial.Enabled 'incomplete worktree-local packs must not auto-enable external pck mode'
+        $partialErr38 = ''
+        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtPartial38 -EnvPackDir $null) } catch { $partialErr38 = $_.Exception.Message }
+        Assert-True ($partialErr38 -match 'pal-audio\.pck') "incomplete worktree-local packs must fail-closed naming pal-audio.pck; got: $partialErr38"
 
-        # 38f. Front-door test e2e --gpu --assets-pck-dir <valid> skips Initialize-T3Assets (no PAL_RAW_DATA_DIR needed) and preserves src/Pal.Game/Assets/T3Real
+        # 38f. Front-door test e2e --gpu --assets-pck-dir <valid> does not require PAL_RAW_DATA_DIR and proceeds to lint
         $fakeGodotMissing38 = Join-Path $pckRoot38 'missing-godot-sentinel.exe'
         $skipCacheOut38 = Join-Path $workDir 'e2e-pck-skip-cache-out'
         $skipCacheRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $validPckDir38, '--godot-path', $fakeGodotMissing38, '--out', $skipCacheOut38)
-        Assert-Equal 1 $skipCacheRes38.ExitCode 'expected exit 1 only from sentinel missing godot binary'
-        Assert-True ($skipCacheRes38.StdOut -match 'Using external read-only \.pck asset packs \(cli; shared cache prepare & T3Real link skipped\)') "expected external pck banner; stdout=$($skipCacheRes38.StdOut)"
-        Assert-True ((Normalize-Diag $skipCacheRes38.StdErr) -match 'Configured Godot executable not found') "expected failure at Godot resolution after skipping shared cache; stderr=$($skipCacheRes38.StdErr)"
+        Assert-Equal 1 $skipCacheRes38.ExitCode 'expected exit 1 only from fake repo lint guard'
+        Assert-True ($skipCacheRes38.StdOut -match 'Using canonical external read-only \.pck asset packs \(cli\)') "expected canonical external pck banner; stdout=$($skipCacheRes38.StdOut)"
+        Assert-True ((Normalize-Diag $skipCacheRes38.StdErr) -match 'lint failed|Configured Godot executable not found') "expected failure only after pack resolution; stderr=$($skipCacheRes38.StdErr)"
         Assert-True ($skipCacheRes38.StdErr -notmatch 'PAL_RAW_DATA_DIR') 'external pck mode must not require PAL_RAW_DATA_DIR'
-        Assert-Equal 'keep-untouched' ([IO.File]::ReadAllText($sentinelPath38, $utf8)) 'external pck mode must not overwrite src/Pal.Game/Assets/T3Real'
 
         # 38g. Front-door fail-closed: missing explicit --assets-pck-dir
         $missingDir38 = Join-Path $pckRoot38 'does-not-exist'
@@ -2118,12 +2005,12 @@ PrepareSignature = "$Signature"
         $missAudioErr38 = Normalize-Diag $missAudioRes38.StdErr
         Assert-True ($missAudioErr38 -match 'pal-audio\.pck' -and $missAudioErr38 -match 'will not fall back') "missing audio diagnostic incomplete: $($missAudioRes38.StdErr)"
 
-        # 38i. Front-door fail-closed: incompatible manifest FormatVersion = 1 (expected 2)
-        $badVerOut38 = Join-Path $workDir 'e2e-pck-bad-ver-out'
-        $badVerRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $badVerDir38, '--out', $badVerOut38)
-        Assert-Equal 1 $badVerRes38.ExitCode 'incompatible manifest FormatVersion must fail-closed with exit 1'
-        $badVerErr38 = Normalize-Diag $badVerRes38.StdErr
-        Assert-True ($badVerErr38 -match 'FormatVersion 1' -and $badVerErr38 -match 'expected 2' -and $badVerErr38 -match '\./pal\.ps1 assets pack') "bad version diagnostic incomplete: $($badVerRes38.StdErr)"
+        # 38i. Front-door fail-closed: mismatched PackKind ('audio' in pal-assets.pck)
+        $badKindOut38 = Join-Path $workDir 'e2e-pck-bad-kind-out'
+        $badKindRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', $badKindDir38, '--out', $badKindOut38)
+        Assert-Equal 1 $badKindRes38.ExitCode 'mismatched manifest PackKind must fail-closed with exit 1'
+        $badKindErr38 = Normalize-Diag $badKindRes38.StdErr
+        Assert-True ($badKindErr38 -match "PackKind 'audio'" -and $badKindErr38 -match "expected 'assets'" -and $badKindErr38 -match '\./pal\.ps1 assets pack') "bad PackKind diagnostic incomplete: $($badKindRes38.StdErr)"
 
         # 38j. Front-door fail-closed: invalid PAL_ASSETS_PACK_DIR never falls back to worktree-local packs
         $env:PAL_ASSETS_PACK_DIR = $missingDir38
@@ -2135,7 +2022,7 @@ PrepareSignature = "$Signature"
 
         # 38k. Fail-closed on explicit empty --assets-pck-dir "", whitespace PAL_ASSETS_PACK_DIR "   ", and truncated/corrupt GDPC .pck
         $emptyCliErr = ''
-        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -ExplicitPackDir '' -EnvPackDir $null -Scope 'default') } catch { $emptyCliErr = $_.Exception.Message }
+        try { [void](Resolve-T3ExternalAssetPackConfig -RepositoryRoot $wtLocal38 -ExplicitPackDir '' -EnvPackDir $null) } catch { $emptyCliErr = $_.Exception.Message }
         Assert-True ($emptyCliErr -match '--assets-pck-dir cannot be empty' -and $emptyCliErr -match 'will not fall back') "empty ExplicitPackDir must fail-closed; got: $emptyCliErr"
 
         $emptyCliRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtLocal38, '--assets-pck-dir', '', '--out', (Join-Path $workDir 'e2e-pck-empty-cli-out'))
@@ -2154,15 +2041,15 @@ PrepareSignature = "$Signature"
         $truncHeader38[4] = 3 # GDPC v3 but only 40 bytes (< 108 minimum)
         [IO.File]::WriteAllBytes($truncPckPath38, $truncHeader38)
         $truncErr = ''
-        try { [void](Read-ExternalAssetPackManifest -PackPath $truncPckPath38 -ManifestUri 'res://Assets/T3Real/Packs/pal-assets.manifest.tres') } catch { $truncErr = $_.Exception.Message }
+        try { [void](Read-ExternalAssetPackManifest -PackPath $truncPckPath38 -ManifestUri 'res://Assets/Pal/Packs/pal-assets.manifest.tres') } catch { $truncErr = $_.Exception.Message }
         Assert-True ($truncErr -match 'truncated' -and $truncErr -match 'GDPC v3') "truncated GDPC must emit clean formatted diagnostic; got: $truncErr"
 
-        # 38l. Backward compatibility: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> hits existing PAL_RAW_DATA_DIR shared cache path
+        # 38l. Single canonical .pck gate: no --assets-pck-dir, no PAL_ASSETS_PACK_DIR, no worktree-local packs -> fail-closed prompting ./pal.ps1 assets pack
         Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
-        $compatOut38 = Join-Path $workDir 'e2e-pck-compat-out'
+        $compatOut38 = Join-Path $workDir 'e2e-pck-missing-local-out'
         $compatRes38 = Invoke-Pal @('test', 'e2e', '--gpu', '--repo-root', $wtClean38, '--out', $compatOut38)
-        Assert-Equal 1 $compatRes38.ExitCode 'shared-cache fallback without PAL_RAW_DATA_DIR must exit 1'
-        Assert-True ((Normalize-Diag $compatRes38.StdErr) -match 'PAL_RAW_DATA_DIR is not set') "backward-compatible path must require PAL_RAW_DATA_DIR; stderr=$($compatRes38.StdErr)"
+        Assert-Equal 1 $compatRes38.ExitCode 'test e2e without any .pck packs must fail-closed with exit 1'
+        Assert-True ((Normalize-Diag $compatRes38.StdErr) -match '\./pal\.ps1 assets pack') "missing packs error must prompt ./pal.ps1 assets pack; stderr=$($compatRes38.StdErr)"
     } finally {
         if ($null -eq $prevEnvPck38) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_ASSETS_PACK_DIR = $prevEnvPck38 }
@@ -2171,7 +2058,7 @@ PrepareSignature = "$Signature"
         if ($null -eq $prevGpuLock38) { Remove-Item Env:PAL_GPU_SLOT_LOCK_DIR -ErrorAction SilentlyContinue }
         else { $env:PAL_GPU_SLOT_LOCK_DIR = $prevGpuLock38 }
     }
-    Pass 'External read-only .pck front-door resolution, fail-closed validation, worktree-local auto-detect, and shared-cache backward compatibility'
+    Pass 'Canonical external read-only .pck 3-tier resolution, fail-closed validation, and zero loose-file fallback'
 
     # Case 39: M14-10 Layer C consumed-assets gate (pass on full contract + red-light fail-closed on 0 hits)
     $layerCGate = Join-Path $repoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
@@ -2252,6 +2139,96 @@ steps:
     $sbSummaryBatch = Invoke-PowerShellScript -ScriptPath (Join-Path $repoRoot 'pal.ps1') -Arguments @('solve-battle', '--summary', '--batch', (Join-Path $retroDir 'b.json'), '--out', (Join-Path $retroDir 'out'))
     Assert-Equal 1 $sbSummaryBatch.ExitCode 'pal.ps1 solve-battle --summary --batch must fail closed (exit 1)'
     Pass 'M13-2 retro guardrails: walk_to battle.active deadlock check, pal.ps1 inspect CLI, and solve-battle --summary guard'
+
+    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2-suzhou, c3-baihe-yangzhou), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
+    $scenariosDir40 = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
+    $expectedScenarios40 = @(
+        @{ name = 'world-new-game-cross-scene';    golden = 'true';  profiles = @('menu');                    canonical = $true },
+        @{ name = 'm9a-rendering-and-audio';       golden = 'true';  profiles = @('menu');                    canonical = $true },
+        @{ name = 'm9b-title-cutscene-and-ending'; golden = 'true';  profiles = @('title', 'menu');           canonical = $true },
+        @{ name = 'c1-yuhang-s0-s2';               golden = 'false'; profiles = @('title', 'menu');           canonical = $true },
+        @{ name = 'c1-yuhang-s3-s5';               golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $true },
+        @{ name = 'c2-suzhou';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c3-baihe-yangzhou';             golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
+    )
+    $allYamlFiles40 = @(Get-ChildItem -LiteralPath $scenariosDir40 -Filter '*.yaml' | Select-Object -ExpandProperty BaseName | Sort-Object)
+    $expectedAllNames40 = @($expectedScenarios40 | ForEach-Object { $_.name } | Sort-Object)
+    Assert-Equal ($expectedAllNames40 -join ',') ($allYamlFiles40 -join ',') "Unexpected YAML files in E2E/Scenarios"
+
+    # Parse Resolve-E2EScenarioFiles and Resolve-E2ELayerCProfiles directly from pal.ps1 via AST
+    $palAst40 = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'pal.ps1'), [ref]$null, [ref]$null)
+    foreach ($fnName40 in @('Resolve-E2EScenarioFiles', 'Resolve-E2ELayerCProfiles')) {
+        $fnAst40 = $palAst40.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fnName40 }, $true) | Select-Object -First 1
+        Assert-True ($null -ne $fnAst40) "pal.ps1 must define $fnName40"
+        . ([ScriptBlock]::Create($fnAst40.Extent.Text))
+    }
+
+    $resolvedDefaultScenarios40 = @(Resolve-E2EScenarioFiles -RepositoryRoot $repoRoot -ScenarioOpt '' | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    $expectedCanonicalNames40 = @($expectedScenarios40 | Where-Object { $_.canonical } | ForEach-Object { $_.name })
+    Assert-Equal ($expectedCanonicalNames40 -join ',') ($resolvedDefaultScenarios40 -join ',') 'Default test e2e must resolve the exact 5 canonical scenarios'
+
+    # Omitted --scenario ('') and 'all' MUST enforce full 'title','battle','menu' (zero silent summary bypass)
+    $omittedProfiles40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt '' -ScenarioFiles @())
+    Assert-Equal 'battle,menu,title' (($omittedProfiles40 | Sort-Object) -join ',') 'Omitted --scenario must enforce full Layer C all contract'
+    $allProfiles40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt 'all' -ScenarioFiles @())
+    Assert-Equal 'battle,menu,title' (($allProfiles40 | Sort-Object) -join ',') '--scenario all must enforce full Layer C all contract'
+
+    foreach ($spec40 in $expectedScenarios40) {
+        $yamlPath40 = Join-Path $scenariosDir40 "$($spec40.name).yaml"
+        Assert-True (Test-Path -LiteralPath $yamlPath40 -PathType Leaf) "Scenario YAML missing: $yamlPath40"
+        $yamlText40 = [IO.File]::ReadAllText($yamlPath40, $utf8)
+        Assert-True ($yamlText40 -match "(?m)^requireGolden:\s*$($spec40.golden)\s*$") "$($spec40.name).yaml must declare requireGolden: $($spec40.golden)"
+        $resolved40 = @(Resolve-E2ELayerCProfiles -ScenarioOpt $spec40.name -ScenarioFiles @($yamlPath40))
+        Assert-Equal (($spec40.profiles | Sort-Object) -join ',') (($resolved40 | Sort-Object) -join ',') "$($spec40.name).yaml Layer C profiles mismatch"
+    }
+
+    # Missing or invalid consumedAssetsProfiles in a YAML must fail closed
+    $missingLayerCYaml = Join-Path $workDir 'missing-layer-c.yaml'
+    [IO.File]::WriteAllText($missingLayerCYaml, "name: missing-layer-c`nversion: `"1`"`n", $utf8)
+    $missingLayerCThrew = $false
+    try { [void](Resolve-E2ELayerCProfiles -ScenarioOpt 'missing-layer-c' -ScenarioFiles @($missingLayerCYaml)) } catch { $missingLayerCThrew = $true }
+    Assert-True $missingLayerCThrew 'YAML missing consumedAssetsProfiles must fail closed'
+
+    $badLayerCYaml = Join-Path $workDir 'bad-layer-c.yaml'
+    [IO.File]::WriteAllText($badLayerCYaml, "name: bad-layer-c`nconsumedAssetsProfiles: [bogus]`n", $utf8)
+    $badLayerCThrew = $false
+    try { [void](Resolve-E2ELayerCProfiles -ScenarioOpt 'bad-layer-c' -ScenarioFiles @($badLayerCYaml)) } catch { $badLayerCThrew = $true }
+    Assert-True $badLayerCThrew 'YAML with invalid consumedAssetsProfiles domain must fail closed'
+
+    # Test-ConsumedAssetsGate.ps1 -Profiles combination check
+    $comboGatePass = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $goodConsumed -Profiles 'title,menu' 2>&1
+    Assert-Equal 0 $LASTEXITCODE "Layer C gate -Profiles title,menu must pass on goodConsumed; output: $($comboGatePass -join ' ')"
+    $comboGateFail = & pwsh -NoProfile -NonInteractive -File $layerCGate -ConsumedJsonPath $badConsumed -Profiles 'title,menu' 2>&1
+    Assert-Equal 1 $LASTEXITCODE 'Layer C gate -Profiles title,menu must fail when uiSlice#69 is missing'
+
+    # Inspect-PalWorld.ps1 delegates to Resolve-T3ExternalAssetPackConfig and fails closed on missing/partial/whitespace .pck overrides
+    $inspectScript40 = Join-Path $repoRoot 'scripts/Inspect-PalWorld.ps1'
+    $inspectText40 = [IO.File]::ReadAllText($inspectScript40, $utf8)
+    Assert-True ($inspectText40 -match 'Resolve-T3ExternalAssetPackConfig') 'Inspect-PalWorld.ps1 must reuse Resolve-T3ExternalAssetPackConfig'
+    $missingInspectDir40 = Join-Path $workDir 'inspect-missing-pck'
+    [void][IO.Directory]::CreateDirectory($missingInspectDir40)
+    $inspectMissingRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4', '-AssetsPckDir', $missingInspectDir40)
+    Assert-True ($inspectMissingRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with missing .pck must fail closed'
+    Assert-True ((Normalize-Diag $inspectMissingRes40.StdErr) -match '\./pal\.ps1 assets pack') "Inspect-PalWorld.ps1 missing .pck error must prompt ./pal.ps1 assets pack; stderr=$($inspectMissingRes40.StdErr)"
+    # Partial pack dir (pal-assets.pck present, pal-audio.pck missing) must fail closed
+    $partialInspectDir40 = Join-Path $workDir 'inspect-partial-pck'
+    [void][IO.Directory]::CreateDirectory($partialInspectDir40)
+    [IO.File]::WriteAllText((Join-Path $partialInspectDir40 'pal-assets.pck'), 'stub', $utf8)
+    $inspectPartialRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4', '-AssetsPckDir', $partialInspectDir40)
+    Assert-True ($inspectPartialRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with missing pal-audio.pck must fail closed'
+    Assert-True ((Normalize-Diag $inspectPartialRes40.StdErr) -match 'pal-audio\.pck') "Inspect-PalWorld.ps1 missing pal-audio.pck error must name pal-audio.pck; stderr=$($inspectPartialRes40.StdErr)"
+    # Whitespace-only PAL_ASSETS_PACK_DIR must fail closed (never fall back to default)
+    $prevInspectEnv40 = $env:PAL_ASSETS_PACK_DIR
+    try {
+        $env:PAL_ASSETS_PACK_DIR = '   '
+        $inspectWsRes40 = Invoke-PowerShellScript -ScriptPath $inspectScript40 -Arguments @('-Scene', '4')
+        Assert-True ($inspectWsRes40.ExitCode -ne 0) 'Inspect-PalWorld.ps1 with whitespace-only PAL_ASSETS_PACK_DIR must fail closed'
+        Assert-True ((Normalize-Diag $inspectWsRes40.StdErr) -match 'PAL_ASSETS_PACK_DIR cannot be empty') "Inspect-PalWorld.ps1 whitespace env error must fail closed; stderr=$($inspectWsRes40.StdErr)"
+    } finally {
+        if ($null -eq $prevInspectEnv40) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
+        else { $env:PAL_ASSETS_PACK_DIR = $prevInspectEnv40 }
+    }
+    Pass 'M15-4 5-scenario canonical E2E lock, Layer C hard gate (zero summary bypass), and Inspect-PalWorld .pck fail-closed'
 
     $completed = $true
     Write-Host "PASS PalFrontDoor regression: $passedCount cases."

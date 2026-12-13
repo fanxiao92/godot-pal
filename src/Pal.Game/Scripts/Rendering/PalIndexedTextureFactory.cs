@@ -20,19 +20,15 @@ public static class PalIndexedTextureFactory
             throw new ArgumentOutOfRangeException(nameof(frame), "PalFrame dimensions must be positive.");
 
         long expected = (long)frame.Width * frame.Height;
-        if (frame.Indices is not null && frame.Alpha is not null
-            && frame.Indices.Length == expected && frame.Alpha.Length == expected)
+        if (frame.Indices is null || frame.Alpha is null
+            || frame.Indices.Length != expected || frame.Alpha.Length != expected)
         {
-            return CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+            throw new System.IO.InvalidDataException(
+                $"PalFrame {frame.Index} ({frame.Width}x{frame.Height}) requires {expected} palette index bytes and {expected} alpha bytes; " +
+                $"got Indices={frame.Indices?.Length ?? -1}, Alpha={frame.Alpha?.Length ?? -1}.");
         }
 
-        // Defensive fallback for minimal synthetic frames that lack raw Indices/Alpha arrays:
-        // emit an opaque zero-index RG8 texture of the exact frame dimensions.
-        var emptyRg = new byte[checked((int)(expected * 2))];
-        for (int i = 0; i < expected; i++)
-            emptyRg[i * 2 + 1] = 255;
-        var fallbackImg = Image.CreateFromData(frame.Width, frame.Height, false, Image.Format.Rg8, emptyRg);
-        return ImageTexture.CreateFromImage(fallbackImg);
+        return CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
     }
 
     /// <summary>Constructs an RG8 ImageTexture directly from raw 8-bit palette indices and optional alpha bytes

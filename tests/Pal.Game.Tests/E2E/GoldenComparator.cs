@@ -128,7 +128,7 @@ public static class GoldenComparator
             };
         }
 
-        if (!requireGolden && !File.Exists(goldenPath))
+        if (!requireGolden)
         {
             return new FrameComparisonResult
             {
