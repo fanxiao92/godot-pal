@@ -22,20 +22,20 @@ public sealed partial class GameplayDriver
     private (Guid CallId, Guid RequestId)? completedBattleOwner;
 
     private TriggerBattleRequest? AcceptedBattle => PlaytestRunBudget.FindAcceptedBattle(main);
-    private BattleSession? PresentedBattle => main.WorldBattle ?? main.StoryBattle;
-    private StoryBattlePresentation? BattleMenu => main.WorldBattle is not null ? main.WorldBattleMode : main.StoryBattleMode;
-    private IReadOnlyList<int> MagicChoices => main.WorldBattle is not null ? main.WorldBattleMagicChoices : main.StoryBattleMagicChoices;
-    private IReadOnlyList<int> ItemChoices => main.WorldBattle is not null ? main.WorldBattleItemChoices : main.StoryBattleItemChoices;
-    private int MagicIndex => main.WorldBattle is not null ? main.WorldBattleSelectedMagicIndex : main.StoryBattleSelectedMagicIndex;
-    private int ItemIndex => main.WorldBattle is not null ? main.WorldBattleSelectedItemIndex : main.StoryBattleSelectedItemIndex;
-    private int EnemyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedTargetSlot : main.StoryBattleSelectedTargetSlot;
-    private int AllyTarget => main.WorldBattle is not null ? main.WorldBattleSelectedAllySlot : main.StoryBattleSelectedAllySlot;
+    private BattleSession? PresentedBattle => main.WorldBattle;
+    private StoryBattlePresentation? BattleMenu => main.WorldBattleMode;
+    private IReadOnlyList<int> MagicChoices => main.WorldBattleMagicChoices;
+    private IReadOnlyList<int> ItemChoices => main.WorldBattleItemChoices;
+    private int MagicIndex => main.WorldBattleSelectedMagicIndex;
+    private int ItemIndex => main.WorldBattleSelectedItemIndex;
+    private int EnemyTarget => main.WorldBattleSelectedTargetSlot;
+    private int AllyTarget => main.WorldBattleSelectedAllySlot;
 
     private static readonly Regex ExpectedLastOutcomeRegex = new(
         @"\b(?:worldBattle|battle)\.lastOutcome\s*==\s*(?<outcome>[A-Za-z]+)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
-    private async Task RunSolvedBattlesAsync(PlaytestAction action, ulong deadline, string condition)
+    private async Task RunSolvedBattlesAsync(PlaytestAction action, ulong deadline, string condition, bool failFastOnUnexpectedLoss = false)
     {
         while (true)
         {
@@ -58,6 +58,20 @@ public sealed partial class GameplayDriver
                             $"battleGoal={effectiveGoal}, expectedOutcome={expectedOutcome}, actualOutcome={actualOutcome}, " +
                             $"condition=\"{condition}\". Hint: set 'battleGoal: win' explicitly when requiring lastOutcome == Won.");
                     }
+                }
+                else if (failFastOnUnexpectedLoss
+                    && AcceptedBattle is null
+                    && actualOutcome == ClassicBattlePhase.Lost
+                    && !string.Equals(action.BattleGoal, "lose", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "loss", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "continue", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(action.BattleGoal, "continue-game", StringComparison.OrdinalIgnoreCase))
+                {
+                    string effectiveGoal = action.BattleGoal ?? request.Setup.Configuration.Goal.ToString();
+                    throw new InvalidOperationException(
+                        $"Unexpected battle loss during walk_to({action.TargetX},{action.TargetY}): " +
+                        $"team={request.Setup.Configuration.EnemyTeamId}, battleGoal={effectiveGoal}, actualOutcome={actualOutcome}. " +
+                        "Hint: set 'battleGoal: win-or-escape' or 'battleGoal: win' on walk_to if this patrol battle must not lose (or 'battleGoal: continue' if loss is intentional).");
                 }
             }
             var snapshot = ProbeSnapshot.Capture(main, getUpdates(), getEndingSignals());

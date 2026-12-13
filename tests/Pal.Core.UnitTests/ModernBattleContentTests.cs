@@ -849,7 +849,7 @@ public sealed class ModernBattleContentTests
     {
         var content = ModernBattleContent.Parse(Data().ToJsonString());
         var loaded = content.Teams[18];
-        var empty = loaded with { Id = 0, Hp = 0, PhysicalResistance = 0, IsEmpty = true };
+        var empty = loaded with { Id = 0, ObjectId = 0, Hp = 0, MaxHealth = 0, PhysicalResistance = 0, IsEmpty = true };
         var growth = new Dictionary<int, ClassicBattleGrowthData> { [1] = content.Growth };
         var sparse = new TriggerBattleContent([content.InitialRole], [content.Player], growth,
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [loaded, empty, loaded] });

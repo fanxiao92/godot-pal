@@ -1,4 +1,4 @@
-# Read-only local T3Real world/script/map inspector with global engine serial lock & hard timeout.
+# Read-only local canonical .pck world/script/map inspector with worktree engine lock & hard timeout.
 # Usage:
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Scene 4
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Script 2499 -Count 40
@@ -17,7 +17,8 @@ param(
     [int]$Team = -1,
     [int]$Magic = 0,
     [int]$TimeoutSeconds = 30,
-    [string]$GodotPath = ''
+    [string]$GodotPath = '',
+    [string]$AssetsPckDir = ''
 )
 
 Set-StrictMode -Version Latest
@@ -26,10 +27,16 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
+Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
 
 if ($Scene -le 0 -and $Script -le 0 -and $Map -le 0 -and $Team -lt 0 -and $Magic -le 0) {
     throw 'Specify at least one of -Scene <id>, -Script <entry>, -Map <id> -From "x,y" -To "x,y", -Team <id>, or -Magic <objId>.'
 }
+
+# Unified 3-tier external .pck discovery & validation (fail-closed, zero cross-tier fallback):
+# 1) -AssetsPckDir  2) PAL_ASSETS_PACK_DIR  3) <repoRoot>/.artifacts/asset-packs
+$explicitPackDir = if ($PSBoundParameters.ContainsKey('AssetsPckDir')) { $AssetsPckDir } else { $null }
+$packConfig = Resolve-T3ExternalAssetPackConfig -RepositoryRoot $repoRoot -ExplicitPackDir $explicitPackDir
 
 $gdLines = [Collections.Generic.List[string]]::new()
 $gdLines.Add('extends SceneTree')
@@ -44,9 +51,15 @@ $gdLines.Add('        else: y += 1')
 $gdLines.Add('    if x < 0 or x >= 64 or y < 0 or y >= 128: return true')
 $gdLines.Add('    return (cells[(y * 64 + x) * 2 + h] & 0x2000) != 0')
 $gdLines.Add('func _init():')
+foreach ($packName in $packConfig.Packs) {
+    $packFullPath = Join-Path $packConfig.PackDir $packName
+    $escapedPackPath = $packFullPath.Replace('\', '/').Replace("'", "\'")
+    $gdLines.Add("    if not ProjectSettings.load_resource_pack('$escapedPackPath', true):")
+    $gdLines.Add("        push_error('Failed to mount external asset pack: $escapedPackPath'); quit(1); return")
+}
 
 if ($Scene -gt 0) {
-    $gdLines.Add("    var s = ResourceLoader.load('res://Assets/T3Real/World/Scenes/Scene-$Scene.res')")
+    $gdLines.Add("    var s = ResourceLoader.load('res://Assets/Pal/World/Scenes/Scene-$Scene.res')")
     $gdLines.Add('    if s == null: push_error("Scene resource not found"); quit(1); return')
     $gdLines.Add("    print('=== SCENE $Scene (objects=', s.get('Objects').size(), ') ===')")
     $gdLines.Add("    for o in s.get('Objects'):")
@@ -55,7 +68,7 @@ if ($Scene -gt 0) {
 
 if ($Script -gt 0) {
     $incDlg = if ($IncludeDialog) { 'true' } else { 'false' }
-    $gdLines.Add("    var ea = ResourceLoader.load('res://Assets/T3Real/World/EventArchive.res')")
+    $gdLines.Add("    var ea = ResourceLoader.load('res://Assets/Pal/World/EventArchive.res')")
     $gdLines.Add('    if ea == null: push_error("EventArchive not found"); quit(1); return')
     $gdLines.Add("    var shared = JSON.parse_string(str(ea.get('EventFiles')['shared']))")
     $gdLines.Add("    var cmds = shared['commands']")
@@ -75,7 +88,7 @@ if ($Map -gt 0) {
     }
     $fx = [int]$fParts[0].Trim(); $fy = [int]$fParts[1].Trim()
     $tx = [int]$tParts[0].Trim(); $ty = [int]$tParts[1].Trim()
-    $gdLines.Add("    var m = ResourceLoader.load('res://Assets/T3Real/World/Maps/Map-$Map.res')")
+    $gdLines.Add("    var m = ResourceLoader.load('res://Assets/Pal/World/Maps/Map-$Map.res')")
     $gdLines.Add('    if m == null: push_error("Map resource not found"); quit(1); return')
     $gdLines.Add("    var cells = m.get('RawCells')")
     $gdLines.Add("    var start = Vector2i($fx, $fy); var goal = Vector2i($tx, $ty)")
@@ -99,7 +112,7 @@ if ($Map -gt 0) {
 }
 
 if ($Team -ge 0) {
-    $gdLines.Add("    var cd = ResourceLoader.load('res://Assets/T3Real/CampaignData/PalCampaignData.tres')")
+    $gdLines.Add("    var cd = ResourceLoader.load('res://Assets/Pal/CampaignData/PalCampaignData.tres')")
     $gdLines.Add('    if cd == null: push_error("PalCampaignData not found"); quit(1); return')
     $gdLines.Add('    var obj_by_id = {}; for o in cd.get("Objects"): obj_by_id[o.get("ObjectId")] = o')
     $gdLines.Add('    var enemy_by_id = {}; for e in cd.get("Enemies"): enemy_by_id[e.get("EnemyId")] = e')
@@ -116,7 +129,7 @@ if ($Team -ge 0) {
 }
 
 if ($Magic -gt 0) {
-    $gdLines.Add("    var cdm = ResourceLoader.load('res://Assets/T3Real/CampaignData/PalCampaignData.tres')")
+    $gdLines.Add("    var cdm = ResourceLoader.load('res://Assets/Pal/CampaignData/PalCampaignData.tres')")
     $gdLines.Add('    if cdm == null: push_error("PalCampaignData not found"); quit(1); return')
     $gdLines.Add('    var m_by_id = {}; for m in cdm.get("Magics"): m_by_id[m.get("MagicId")] = m')
     $gdLines.Add("    for o in cdm.get('Objects'):")
@@ -127,7 +140,7 @@ if ($Magic -gt 0) {
     $gdLines.Add('            var signed_dmg = raw_dmg - 65536 if raw_dmg >= 32768 else raw_dmg')
     $gdLines.Add("            print('=== MAGIC obj=$Magic magicId=', mid, ' type=', (m.get('Type') if m != null else -1), ' costMp=', (m.get('CostMp') if m != null else -1), ' baseDmg=', raw_dmg, ' (signed=', signed_dmg, ') elem=', (m.get('Elemental') if m != null else -1), ' succ=', succ, ' use=', use_s, ' flags=', flg, ' ===')")
     $gdLines.Add('            if succ > 0:')
-    $gdLines.Add("                var eam = ResourceLoader.load('res://Assets/T3Real/World/EventArchive.res')")
+    $gdLines.Add("                var eam = ResourceLoader.load('res://Assets/Pal/World/EventArchive.res')")
     $gdLines.Add('                if eam != null:')
     $gdLines.Add('                    var cmds_m = JSON.parse_string(str(eam.get("EventFiles")["shared"]))["commands"]')
     $gdLines.Add('                    for k in range(succ, min(succ + 6, cmds_m.size())):')

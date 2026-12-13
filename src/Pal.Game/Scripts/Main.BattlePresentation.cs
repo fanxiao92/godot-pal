@@ -61,7 +61,6 @@ public partial class Main
         public ScreenTransitionSpec? ResolvedScreenTransition;
         public bool ScreenTransitionResolved;
     }
-    private BattlePresentationCursor? storyBattleCursor;
     private BattlePresentationCursor? worldBattleCursor;
     private readonly ScriptUpdateClock worldBattleScriptUpdates = new(100);
     private int worldPresentedScreenBufferRevision;
@@ -97,59 +96,46 @@ public partial class Main
     {
         int FireFrames(int effect)
         {
-            var sprite = worldCampaign!.LoadBattleFireSprite(effect);
-            if (sprite is not null) { worldBattleView!.RegisterFireEffectSprite(effect, sprite); return Math.Max(1, sprite.Frames.Count); }
-            if (worldCampaign.FireSpritesDirectory is not null) throw new System.IO.InvalidDataException("Native battle fire sprite is missing.");
-            return 1;
+            var sprite = worldCampaign!.LoadBattleFireSprite(effect)
+                ?? throw new System.IO.InvalidDataException($"Native battle fire sprite {effect} is missing.");
+            worldBattleView!.RegisterFireEffectSprite(effect, sprite);
+            return Math.Max(1, sprite.Frames.Count);
         }
         int? count = null;
         for (BattleMagicVisualSpec? part = spec; part is not null; part = part.FollowUpVisual)
         {
             if (part.Type != BattleMagicType.Summon) { FireFrames(part.Effect); continue; }
-            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex);
-            if (sprite is not null)
-            {
-                worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
-                if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
-            }
-            else if (worldCampaign.FighterSpritesDirectory is not null)
-                throw new System.IO.InvalidDataException("Native battle summon sprite is missing.");
+            var sprite = worldCampaign!.LoadBattleSummonSprite(part.SummonSpriteChunkIndex)
+                ?? throw new System.IO.InvalidDataException($"Native battle summon sprite {part.SummonSpriteChunkIndex} is missing.");
+            worldBattleView!.RegisterSummonSprite(part.SummonSpriteChunkIndex, sprite);
+            if (ReferenceEquals(part, spec)) count = Math.Max(1, sprite.Frames.Count);
         }
         return CreateNativeSpellPresentation(worldBattleVisual!, worldBattleTeam!, spec,
             casterIsPlayer, targetSlot, combat, now, count, FireFrames, baseScreenWave: worldBattleBaseScreenWave);
     }
 
     /// <summary>The active battle's native cutscene presentation, separate from exploration playback.</summary>
-    public PalCutscenePlayer? ActiveBattleCutscenePlayer => storyRequest is not null
-        ? storyBattleCursor?.Cutscenes : worldBattleRequest is not null ? worldBattleCursor?.Cutscenes : null;
+    public PalCutscenePlayer? ActiveBattleCutscenePlayer => worldBattleRequest is not null ? worldBattleCursor?.Cutscenes : null;
 
-    private PalCutscenePlayer BattleCutscenes(BattlePresentationCursor cursor, bool isStory)
+    private PalCutscenePlayer BattleCutscenes(BattlePresentationCursor cursor)
     {
         if (cursor.Cutscenes is not null) return cursor.Cutscenes;
-        var compositor = (isStory ? storyView : worldBattleView)?.Compositor
+        var compositor = worldBattleView?.Compositor
             ?? throw new InvalidOperationException("Battle RNG playback requires the active native compositor.");
-        var manifest = isStory
-            ? configuration?.CutsceneManifest is { } uri ? NativeCutsceneManifest.Load(uri) : null
-            : worldCutsceneManifest;
-        return cursor.Cutscenes = new PalCutscenePlayer(compositor, manifest, configuration?.VideoDirectory);
+        return cursor.Cutscenes = new PalCutscenePlayer(compositor, worldCutsceneManifest, configuration?.VideoDirectory);
     }
 
-    private PaletteRgb[] BattlePalette(bool isStory, int paletteId, bool nightPalette)
+    private PaletteRgb[] BattlePalette(int paletteId, bool nightPalette)
     {
 #if DEBUG
         if (IsBattlePresentation) return PresentationPalette(paletteId, nightPalette);
 #endif
-        if (!isStory) return LoadWorldPaletteRgbOrDefault(paletteId, nightPalette);
-        if (story!.PaletteId != paletteId || story.PaletteNight is not bool night || night != nightPalette)
-            throw new System.IO.InvalidDataException($"Story battle screen palette {paletteId}/{(nightPalette ? "night" : "day")} is not bound by the native story profile.");
-        return story.ScreenPalette.ToArray();
+        return LoadWorldPaletteRgbOrDefault(paletteId, nightPalette);
     }
 
-    private bool StepBattleRng(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory, RngPlaybackSpec spec, uint now)
+    private bool StepBattleRng(TriggerBattleRequest request, BattlePresentationCursor cursor, RngPlaybackSpec spec, uint now)
     {
-        var player = BattleCutscenes(cursor, isStory);
-        if (isStory && player.Manifest is null)
-            throw new System.IO.InvalidDataException("Story battle RNG playback requires a bound native cutscene manifest.");
+        var player = BattleCutscenes(cursor);
         if (!cursor.RngStarted)
         {
             cursor.RngStarted = true;
@@ -162,14 +148,11 @@ public partial class Main
             if (needFade)
             {
                 cursor.NeedToFadeIn = false;
-                (isStory ? storyView! : worldBattleView!).Compositor!.Palette.SetPalette(
-                    BattlePalette(isStory, cursor.ActivePaletteId, cursor.ActiveNightPalette));
-                if (!isStory)
-                {
-                    worldAppliedPaletteId = cursor.ActivePaletteId;
-                    worldAppliedNightPalette = cursor.ActiveNightPalette;
-                    SyncWorldPaletteColorsFromLut();
-                }
+                worldBattleView!.Compositor!.Palette.SetPalette(
+                    BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
+                worldAppliedPaletteId = cursor.ActivePaletteId;
+                worldAppliedNightPalette = cursor.ActiveNightPalette;
+                SyncWorldPaletteColorsFromLut();
             }
             return !running;
         }
@@ -184,24 +167,24 @@ public partial class Main
         return player.AdvanceRngPlayback(elapsed).Completed;
     }
 
-    private bool RestorePrivateBattleBackground(bool isStory)
+    private bool RestorePrivateBattleBackground()
     {
-        var request = isStory ? storyRequest : worldBattleRequest;
-        var cursor = isStory ? storyBattleCursor : worldBattleCursor;
-        var view = isStory ? storyView : worldBattleView;
+        var request = worldBattleRequest;
+        var cursor = worldBattleCursor;
+        var view = worldBattleView;
         if (request is null || view is null || cursor?.Display is null || !ReferenceEquals(Display?.Session, cursor.Display.Display)) return false;
         if (cursor.Display.Context.PlayingRng)
-            BattleCutscenes(cursor, isStory).PresentCanvas(cursor.Canvas);
+            BattleCutscenes(cursor).PresentCanvas(cursor.Canvas);
         else
             view.Present(request.Session.Current,
-                StoryBattlePresentation.HookDialogue, isStory ? enemyIdle! : worldBattleEnemyIdle!,
-                highlightedEnemySlot: isStory ? storyTargetSlot : worldBattleTargetSlot);
+                StoryBattlePresentation.HookDialogue, worldBattleEnemyIdle!,
+                highlightedEnemySlot: worldBattleTargetSlot);
         return true;
     }
 
-    private void ConsumeBattleVisual(BattlePresentationCursor cursor, BattleVisualIntent intent, bool isStory)
+    private void ConsumeBattleVisual(BattlePresentationCursor cursor, BattleVisualIntent intent)
     {
-        var compositor = (isStory ? storyView : worldBattleView)?.Compositor
+        var compositor = worldBattleView?.Compositor
             ?? throw new InvalidOperationException("Battle screen intent requires the active native compositor.");
         switch (intent.Kind)
         {
@@ -233,50 +216,45 @@ public partial class Main
                 cursor.Canvas.Restore();
                 compositor.RestoreScreen();
                 cursor.CanvasChanged = true;
-                BattleCutscenes(cursor, isStory).PresentCanvas(cursor.Canvas);
+                BattleCutscenes(cursor).PresentCanvas(cursor.Canvas);
                 cursor.BufferRevision++;
                 break;
             case BattleVisualIntentKind.Palette:
                 cursor.ActivePaletteId = intent.Value;
-                ApplyBattlePalette(cursor, compositor, isStory);
+                ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.DayNight:
                 cursor.ActiveNightPalette = intent.NightPalette;
-                ApplyBattlePalette(cursor, compositor, isStory);
+                ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.FadeToRed:
                 var palette = compositor.Palette.CopyActivePalette();
                 var redSpec = intent.ScreenTransition ?? ScreenTransitionSpec.FadeToRed(cursor.ActivePaletteId, cursor.ActiveNightPalette);
                 cursor.LastFadeToRedSpec = redSpec;
                 cursor.FadeToRed = ScreenTransitionSession.Start(redSpec, palette, palette);
-                cursor.RedLastTick = isStory ? unchecked((uint)Time.GetTicksMsec()) : worldBattleNow;
+                cursor.RedLastTick = worldBattleNow;
                 cursor.PaletteChanged = true;
                 break;
         }
     }
 
-    private void ApplyBattlePalette(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor, bool isStory)
+    private void ApplyBattlePalette(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor)
     {
         if (cursor.NeedToFadeIn) return;
-        compositor.Palette.SetPalette(BattlePalette(isStory, cursor.ActivePaletteId, cursor.ActiveNightPalette));
+        compositor.Palette.SetPalette(BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
         cursor.PaletteChanged = true;
-        if (!isStory)
-        {
-            worldAppliedPaletteId = cursor.ActivePaletteId;
-            worldAppliedNightPalette = cursor.ActiveNightPalette;
-            SyncWorldPaletteColorsFromLut();
-        }
+        worldAppliedPaletteId = cursor.ActivePaletteId;
+        worldAppliedNightPalette = cursor.ActiveNightPalette;
+        SyncWorldPaletteColorsFromLut();
     }
 
     // Apply after the view submitted its ordinary battle frame. The view's spell shaders keep
     // their existing ownership unless an actual script has requested these global effects.
     private void PresentPrivateBattleScreenEffects(uint now)
     {
-        if (storyRequest is not null && storyBattleCursor is { } storyCursor && storyView?.Compositor is { } storyCompositor)
-            Present(storyCursor, storyCompositor, true);
         if (worldBattleRequest is not null && worldBattleCursor is { } worldCursor && worldBattleView?.Compositor is { } worldScreen)
-            Present(worldCursor, worldScreen, false);
-        void Present(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor, bool isStory)
+            Present(worldCursor, worldScreen);
+        void Present(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor)
         {
             if (cursor.FadeToRed is { IsCompleted: false } red)
             {
@@ -285,7 +263,7 @@ public partial class Main
                 if (red.Advance(elapsed).PaletteChanged)
                 {
                     compositor.Palette.SetPalette(red.CurrentPalette);
-                    if (!isStory) SyncWorldPaletteColorsFromLut();
+                    SyncWorldPaletteColorsFromLut();
                 }
             }
             if (cursor.HasShake)
@@ -318,13 +296,10 @@ public partial class Main
         for (int step = 0; step < cursor.ShakeSteps; step++) world.StepScreenShake();
         for (int step = 0; step < cursor.WaveSteps; step++) world.StepScreenWave();
     }
-    /// <summary>The private story battle's currently presented screen transition, when active.</summary>
-    public Pal.Core.State.ScreenTransitionSession? ActiveStoryBattleTransition =>
-        storyRequest is null ? null : storyBattleCursor?.Driver?.Session ?? storyBattleCursor?.FadeToRed;
+
     private bool HandlePrivateBattleAnyKey(InputEventKey key)
     {
-        var cursor = StoryBattleMode == StoryBattlePresentation.HookDialogue ? storyBattleCursor
-            : WorldBattleMode == StoryBattlePresentation.HookDialogue ? worldBattleCursor : null;
+        var cursor = WorldBattleMode == StoryBattlePresentation.HookDialogue ? worldBattleCursor : null;
         bool choice = cursor?.ChoicePending == true;
         bool rng = cursor?.Transition?.RngPlayback is not null;
         if (!choice && cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
@@ -347,16 +322,12 @@ public partial class Main
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (dynamicSession is { } dynamicRelease) dynamicRelease.Release((ExplorationKey)i);
-                else if (battle is { } battleRelease) battleRelease.Release((ExplorationKey)i);
-                else if (Interaction is { } interactionRelease) interactionRelease.Release((ExplorationKey)i);
-                else input?.Release((ExplorationKey)i);
+                dynamicSession?.Release((ExplorationKey)i);
                 break;
             }
         }
         return true;
     }
-    private ClassicBattleView StoryBattleCombat => storyBattleCursor?.PresentedCombat ?? storyRequest!.Session.Current;
     private ClassicBattleView WorldBattleCombat => worldBattleCursor?.PresentedCombat ?? worldBattleRequest!.Session.Current;
     private static bool HasBattleAction(TriggerBattleRequest request, BattlePresentationCursor cursor) =>
         request.Session.Events.Any(item => item.Kind == "action" && item.Sequence > cursor.ActionSequence);
@@ -394,7 +365,7 @@ public partial class Main
             if (item.Script?.Audio is { } intent) audio?.PresentScript(intent);
             if (item.Script?.Visual is { } visual)
             {
-                ConsumeBattleVisual(cursor, visual, ReferenceEquals(request, storyRequest));
+                ConsumeBattleVisual(cursor, visual);
                 if (visual.Kind is BattleVisualIntentKind.Palette or BattleVisualIntentKind.DayNight)
                     cursor.PaletteApplyRevision = Math.Max(0, cursor.PaletteApplyRevision) + 1;
             }
@@ -446,15 +417,15 @@ public partial class Main
     // This adapter renders the existing transition model over the current battle frame. It
     // never calls an exploration update or changes the real world's script-owned values.
     private bool StepBattleScreenTransition(TriggerBattleRequest request, BattlePresentationCursor cursor,
-        bool isStory, ScreenTransitionSpec spec, uint now)
+        ScreenTransitionSpec spec, uint now)
     {
-        var view = isStory ? storyView! : worldBattleView!;
+        var view = worldBattleView!;
         var compositor = view.Compositor
             ?? throw new InvalidOperationException("Battle screen transition requires the active native battle compositor.");
         if (cursor.Driver is null)
         {
             cursor.RestoreOverlay = false;
-            var target = BattlePalette(isStory, spec.PaletteId, spec.TargetNightPalette);
+            var target = BattlePalette(spec.PaletteId, spec.TargetNightPalette);
             if (spec.RequiresBackupBeforeStart && (spec.Kind == ScreenTransitionKind.FadeScene || !compositor.HasBackup))
                 compositor.BackupScreen();
             var model = ScreenTransitionSession.Start(spec, compositor.Palette.CopyActivePalette(), target);
@@ -473,48 +444,44 @@ public partial class Main
             compositor.SetFadeStep(Math.Clamp(cursor.Driver.Session.CurrentStep, 0, 71));
         if (step.SceneUpdatesDue > 0)
             view.Present(request.Session.Current, StoryBattlePresentation.HookDialogue,
-                isStory ? enemyIdle! : worldBattleEnemyIdle!,
-                highlightedEnemySlot: isStory ? storyTargetSlot : worldBattleTargetSlot);
+                worldBattleEnemyIdle!,
+                highlightedEnemySlot: worldBattleTargetSlot);
         if (!step.Completed) return false;
         if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene) compositor.SetFadeStep(-1);
-        if (!isStory)
-        {
-            worldAppliedPaletteId = spec.PaletteId;
-            worldAppliedNightPalette = spec.TargetNightPalette;
-            SyncWorldPaletteColorsFromLut();
-        }
+        worldAppliedPaletteId = spec.PaletteId;
+        worldAppliedNightPalette = spec.TargetNightPalette;
+        SyncWorldPaletteColorsFromLut();
         cursor.Driver = null;
         return true;
     }
 
-    private bool EnterBattleRoundBoundary(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
+    private bool EnterBattleRoundBoundary(TriggerBattleRequest request, BattlePresentationCursor cursor)
     {
         if (request.Session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause) return false;
         cursor.PauseSequence = pause.Sequence;
-        if (isStory) StoryBattleMode = StoryBattlePresentation.RoundBoundary;
-        else WorldBattleMode = StoryBattlePresentation.RoundBoundary;
+        WorldBattleMode = StoryBattlePresentation.RoundBoundary;
         if (Display is not null) { Display.ZIndex = 0; Display.SetProcess(false); }
         return true;
     }
 
-    private void ContinueBattleRound(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory)
+    private void ContinueBattleRound(TriggerBattleRequest request, BattlePresentationCursor cursor)
     {
         var session = request.Session;
         if (session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause || pause.Sequence != cursor.PauseSequence
             || !session.Acknowledge(pause.Sequence))
             throw new InvalidOperationException("Battle round-control receipt is stale.");
-        ConsumeBattleEvents(request, cursor, isStory ? (storyWorld ?? firstBattleWorld)?.Audio : worldBattleAudio);
+        ConsumeBattleEvents(request, cursor, worldBattleAudio);
         cursor.PresentedCombat = null;
     }
 
-    private bool StepBattlePause(TriggerBattleRequest request, BattlePresentationCursor cursor, bool isStory, uint now)
+    private bool StepBattlePause(TriggerBattleRequest request, BattlePresentationCursor cursor, uint now)
     {
         var session = request.Session;
-        var audio = isStory ? (storyWorld ?? firstBattleWorld)?.Audio : worldBattleAudio;
+        var audio = worldBattleAudio;
         ConsumeBattleEvents(request, cursor, audio);
         while (session.PendingPause is { } pause)
         {
-            if (EnterBattleRoundBoundary(request, cursor, isStory)) return true;
+            if (EnterBattleRoundBoundary(request, cursor)) return true;
             // These boundaries start the private script only after feedback/settlement finishes.
             if (pause.Category is BattlePauseCategory.RoleHook or BattlePauseCategory.BattleEnd)
             {
@@ -552,24 +519,14 @@ public partial class Main
                         dialogue.Context.DelayMilliseconds);
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
-                    if (isStory)
-                    {
-                        var portrait = dialogue.Context.PortraitId == 0 ? null : story!.Portraits[dialogue.Context.PortraitId];
-                        var activePalette = storyView!.Compositor!.Palette.CopyActivePalette()
-                            .Select(color => Color.Color8(color.R, color.G, color.B)).ToArray();
-                        Display.Start(cursor.Display, story!.Font, portrait, story.Prompts.ToArray(), activePalette);
-                    }
-                    else
-                    {
-                        var portrait = dialogue.Context.PortraitId == 0 ? null : dynamicPortraits![dialogue.Context.PortraitId];
-                        Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
-                    }
+                    var portrait = dialogue.Context.PortraitId == 0 ? null : dynamicPortraits![dialogue.Context.PortraitId];
+                    Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
                     Display.SetProcess(true);
                 }
                 // Ordinary dialogue keeps the battle's outer idle updates visible while its
                 // producer waits. RNG dialogue owns its canvas and restores it separately.
                 if (!dialogue.Context.PlayingRng)
-                    RestorePrivateBattleBackground(isStory);
+                    RestorePrivateBattleBackground();
                 if (cursor.Display.Display.Current.Phase != DialogueDisplayPhase.Completed) return true;
                 Display.SetProcess(false);
             }
@@ -577,15 +534,12 @@ public partial class Main
             {
                 cursor.Cast ??= new StoryBattleMagicCastDriver(Guid.NewGuid(), segment, session.Current.Players.Count, now);
                 cursor.Cast.Advance(now);
-                var view = isStory ? storyView! : worldBattleView!;
-                view.Present(session.Current, StoryBattlePresentation.HookDialogue,
-                    isStory ? enemyIdle! : worldBattleEnemyIdle!,
-                    highlightedEnemySlot: isStory ? storyTargetSlot : worldBattleTargetSlot,
+                worldBattleView!.Present(session.Current, StoryBattlePresentation.HookDialogue,
+                    worldBattleEnemyIdle!,
+                    highlightedEnemySlot: worldBattleTargetSlot,
                     castSegmentPresentation: cursor.Cast.Current);
-                if (isStory) storyCastSegmentDriver = cursor.Cast;
                 if (!cursor.Cast.IsCompleted) return true;
-                if (isStory) { StoryBattleCastSegmentCompletions++; storyCastSegmentDriver = null; }
-                else { WorldBattleCastSegmentCompletions++; }
+                WorldBattleCastSegmentCompletions++;
             }
             else if (pause.Transition is { } transition)
             {
@@ -610,11 +564,11 @@ public partial class Main
                 }
                 else if (cursor.ResolvedScreenTransition is { } screen)
                 {
-                    if (!StepBattleScreenTransition(request, cursor, isStory, screen, now)) return true;
+                    if (!StepBattleScreenTransition(request, cursor, screen, now)) return true;
                 }
                 else if (transition.RngPlayback is { } rngPlayback)
                 {
-                    if (!StepBattleRng(request, cursor, isStory, rngPlayback, now)) return true;
+                    if (!StepBattleRng(request, cursor, rngPlayback, now)) return true;
                 }
                 else
                 {

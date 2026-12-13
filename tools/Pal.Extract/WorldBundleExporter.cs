@@ -263,7 +263,7 @@ public static class WorldBundleExporter
                 int walkFrames = Word(playerRolesRaw, (384 + roleId) * 2);
                 if (spriteNum != 0) uniqueSpriteIds.Add(spriteNum);
                 partyRoleSprites.Add(new PartyRoleSpriteManifest(
-                    roleId, nameWord, spriteNum, walkFrames, SceneExporter.SpriteReference(spriteNum)));
+                    roleId, nameWord, spriteNum, walkFrames, SpriteReference(spriteNum)));
             }
 
             IReadOnlyList<int> followerSpriteIds = CollectFollowerSpriteIds(scriptRaw);
@@ -271,7 +271,7 @@ public static class WorldBundleExporter
             foreach (int spriteNum in followerSpriteIds)
             {
                 uniqueSpriteIds.Add(spriteNum);
-                followerSprites.Add(new FollowerSpriteManifest(spriteNum, SceneExporter.SpriteReference(spriteNum)!));
+                followerSprites.Add(new FollowerSpriteManifest(spriteNum, SpriteReference(spriteNum)!));
             }
 
             foreach (int spriteNum in CollectPlayerOverrideSpriteIds(scriptRaw))
@@ -683,6 +683,8 @@ public static class WorldBundleExporter
     private static int RoleWord(byte[] playerRolesRaw, int row, int roleId) =>
         Word(playerRolesRaw, (row * MaxPlayerRoles + roleId) * 2);
 
+    private static string? SpriteReference(int id) => id == 0 ? null : $"sprites/{id}.json";
+
     private static ushort Word(byte[] bytes, int offset) => BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(offset));
     private static short Signed(byte[] bytes, int offset) => BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(offset));
 
@@ -706,4 +708,19 @@ public static class WorldBundleExporter
     private sealed record FollowerSpriteManifest(int wSpriteNum, string Sprite);
     private sealed record DecodedWorldMap(int MapId, int DecodedByteLength, MapCell[] Cells, SortedDictionary<int, IndexedImage> Frames, IndexedImage? Preview);
     private sealed record ArtifactIdentity(string Path, long ByteLength, string Sha256);
+
+    internal static string? SpriteReferencePublic(int id) => SpriteReference(id);
+}
+
+internal sealed record SceneSprite(int Id, int DecodedByteLength, int FrameCount, List<IndexedImage> Frames);
+
+internal sealed record SceneObject(int Id, short sVanishTime, ushort x, ushort y, short sLayer,
+    ushort wTriggerScript, ushort wAutoScript, short sState, ushort wTriggerMode, ushort wSpriteNum,
+    ushort nSpriteFrames, ushort wDirection, ushort wCurrentFrameNum, ushort nScriptIdleFrame,
+    ushort wSpritePtrOffset, ushort nSpriteFramesAuto, ushort wScriptIdleFrameCountAuto)
+{
+    public string? Sprite => WorldBundleExporter.SpriteReferencePublic(wSpriteNum);
+    public int? InitialFrameIndex => wSpriteNum == 0 ? null : wDirection * nSpriteFrames +
+        (nSpriteFrames == 3 ? wCurrentFrameNum switch { 2 => 0, 3 => 2, _ => wCurrentFrameNum } : wCurrentFrameNum);
+    public bool InitiallyVisible => wSpriteNum != 0 && sState > 0 && sVanishTime <= 0;
 }

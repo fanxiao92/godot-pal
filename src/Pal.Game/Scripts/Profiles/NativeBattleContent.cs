@@ -19,7 +19,7 @@ public static class NativeBattleContent
     {
         try
         {
-            NativeExplorationProfile.ValidateUri(uri);
+            NativeContentDependencies.ValidateUri(uri);
             if (!ResourceLoader.Exists(uri)) throw new InvalidDataException("native battle content missing; prepare it explicitly");
             var native = ResourceLoader.Load(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalBattleContent
                 ?? throw new InvalidDataException("expected PalBattleContent");

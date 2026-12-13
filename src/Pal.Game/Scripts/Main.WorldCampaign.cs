@@ -91,7 +91,7 @@ public partial class Main
     private bool worldLostReloadDue;
     private bool worldLostReloadDone;
 
-    /// <summary>Loaded native PalCampaignData adapter in --world-manifest mode, or null if not configured.</summary>
+    /// <summary>Loaded native PalCampaignData adapter in canonical world mode, or null if not configured.</summary>
     public NativeCampaignData? WorldCampaign => worldCampaign;
     /// <summary>True while a 0x0007 world battle is active.</summary>
     public bool WorldBattleActive => worldBattleRequest is not null;
@@ -117,6 +117,8 @@ public partial class Main
     public int WorldBattleSelectedAllySlot => worldBattleAllySlot;
     /// <summary>Total completed 0x0007 world battles in this host.</summary>
     public int WorldBattlesCompleted { get; private set; }
+    public int StoryCashGranted { get; private set; }
+    public int StoryExperienceGranted { get; private set; }
     /// <summary>Outcome of the most recently completed 0x0007 world battle.</summary>
     public ClassicBattlePhase? LastWorldBattleOutcome { get; private set; }
     /// <summary>Active spell presentation snapshot during world battle Feedback, if any.</summary>
@@ -127,27 +129,25 @@ public partial class Main
     public int WorldBattleSpellCompletions { get; private set; }
     /// <summary>Total completed 0x0092 MagicCastSegment animations in world battles.</summary>
     public int WorldBattleCastSegmentCompletions { get; private set; }
-    /// <summary>Number of 0x004E lost-reload requests registered in --world-manifest mode.</summary>
+    /// <summary>Number of 0x004E lost-reload requests registered in canonical world mode.</summary>
     public int WorldLostReloadDiagnostics { get; private set; }
-    /// <summary>Number of 0x004E lost-reload restores completed in --world-manifest mode.</summary>
+    /// <summary>Number of 0x004E lost-reload restores completed in canonical world mode.</summary>
     public int WorldLostReloadCompletions { get; private set; }
     /// <summary>Located failure reason if the latest 0x004E lost-reload could not restore.</summary>
     public string? WorldLostReloadFailure { get; private set; }
 
     private void InitializeWorldCampaign(GameSceneConfiguration selected, TriggerEventCollection? events = null)
     {
-        worldCampaign = selected.CampaignData is not null
-            ? NativeCampaignData.Load(
-                selected.CampaignData,
-                selected.Language,
-                selected.BattleEnemySprites,
-                selected.BattleFighterSprites,
-                selected.BattleFireSprites,
-                selected.BattleEffectSprites,
-                selected.ItemBitmaps,
-                events,
-                selected.BattleUiSprites)
-            : null;
+        worldCampaign = NativeCampaignData.Load(
+            selected.CampaignData,
+            selected.Language,
+            selected.BattleEnemySprites,
+            selected.BattleFighterSprites,
+            selected.BattleFireSprites,
+            selected.BattleEffectSprites,
+            selected.ItemBitmaps,
+            events,
+            selected.BattleUiSprites);
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
         WorldBattleSpellCompletions = 0;
@@ -463,7 +463,7 @@ public partial class Main
 
             if (dynamicFont is not null && worldPalette is not null)
             {
-                shopView = new PalShopView(worldUiLutContext) { ZIndex = 150 };
+                shopView = new PalShopView(worldUiLutContext!) { ZIndex = 150 };
                 shopView.BindResources(worldUiSpriteSheet);
                 AddChild(shopView);
                 PresentWorldShop();
@@ -533,20 +533,18 @@ public partial class Main
 
         if (worldBattleRequest is null)
         {
-            if (dynamicSession.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
+            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
                 return false;
             if (worldCampaign is null)
                 throw new InvalidDataException("World 0x0007 startBattle requires --campaign-data.");
 
             var world = dynamicSession.World;
             var palette = worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
-            Pal.Game.Resources.PalFbpImage? battleBackground = null;
-            if (worldCutsceneManifest is not null)
-            {
-                battleBackground = worldCutsceneManifest.LoadFbpImage(world.Battlefield)
-                    ?? throw new InvalidDataException(
-                        $"World battle requires battlefield FBP {world.Battlefield} in configured cutscene manifest '{worldCutsceneManifest.ManifestUri}'.");
-            }
+            var manifest = worldCutsceneManifest
+                ?? throw new InvalidDataException("World battle requires configured cutscene manifest.");
+            Pal.Game.Resources.PalFbpImage battleBackground = manifest.LoadFbpImage(world.Battlefield)
+                ?? throw new InvalidDataException(
+                    $"World battle requires battlefield FBP {world.Battlefield} in configured cutscene manifest '{manifest.ManifestUri}'.");
             var visual = worldCampaign.BuildBattleVisualProfile(
                 pending.Session.Current.Players.Select(player => player.RoleId).ToArray(),
                 pending.EnemyTeamId,
@@ -1017,13 +1015,13 @@ public partial class Main
                 break;
 
             case StoryBattlePresentation.HookDialogue:
-                if (StepBattlePause(worldBattleRequest, worldBattleCursor!, false, now)) return true;
+                if (StepBattlePause(worldBattleRequest, worldBattleCursor!, now)) return true;
                 if (HasBattleAction(worldBattleRequest, worldBattleCursor!))
                     WorldBattleMode = StoryBattlePresentation.Resolving;
                 else HandleWorldBattleVictoryBoundary();
                 break;
             case StoryBattlePresentation.RoundBoundary:
-                ContinueBattleRound(worldBattleRequest, worldBattleCursor!, false);
+                ContinueBattleRound(worldBattleRequest, worldBattleCursor!);
                 HandleWorldBattleVictoryBoundary();
                 break;
         }        if (worldBattleView is not null && WorldBattleMode is { } activeMode)
@@ -1056,8 +1054,7 @@ public partial class Main
                 maxHps,
                 visual,
                 pending.EnemyTeamId,
-                playerNames,
-                requireNativeUiSprites: !string.IsNullOrEmpty(worldCampaign.UiSpritesDirectory));
+                playerNames);
         }
         catch { view.ReleaseTextures(); view.Free(); throw; }
         audio.EnterBattle();
@@ -1368,7 +1365,7 @@ public partial class Main
 
     private void BeginWorldBattleHook()
     {
-        if (EnterBattleRoundBoundary(worldBattleRequest!, worldBattleCursor!, false)) return;
+        if (EnterBattleRoundBoundary(worldBattleRequest!, worldBattleCursor!)) return;
         WorldBattleMode = StoryBattlePresentation.HookDialogue;
         if (Display is not null)
         {

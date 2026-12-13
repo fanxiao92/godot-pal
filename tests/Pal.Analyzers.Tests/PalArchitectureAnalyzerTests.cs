@@ -30,23 +30,6 @@ public sealed class PalArchitectureAnalyzerTests
     }
 
     [Fact]
-    public async Task PAL0001_rejects_formal_core_domain_referencing_Legacy_with_remediation()
-    {
-        var diags = await AnalyzeAsync("Pal.Core",
-            "namespace Pal.Core.Legacy; public sealed class OldSlice {}",
-            "using Pal.Core.Legacy; namespace Pal.Core.Battle; public sealed class Modern { OldSlice? _x; }");
-
-        var pal1 = diags.Where(x => x.Id == PalArchitectureAnalyzer.LayerViolationId).ToArray();
-        Assert.NotEmpty(pal1);
-        Assert.All(pal1, d =>
-        {
-            Assert.Contains("违规事实", d.GetMessage());
-            Assert.Contains("架构理由", d.GetMessage());
-            Assert.Contains("自修复指引", d.GetMessage());
-        });
-    }
-
-    [Fact]
     public async Task PAL0001_rejects_game_runtime_referencing_Editor()
     {
         var diags = await AnalyzeAsync("Pal.Game",
@@ -416,11 +399,6 @@ public sealed class PalArchitectureAnalyzerTests
     [Fact]
     public async Task PAL0001_complement_rules_cover_Audio_Cutscene_Rendering_and_frozen_M3_slice()
     {
-        var coreAudioLegacy = await AnalyzeAsync("Pal.Core",
-            "namespace Pal.Core.Legacy; public sealed class OldSlice {}",
-            "using Pal.Core.Legacy; namespace Pal.Core.Audio; public sealed class Synth { OldSlice? _x; }");
-        Assert.Contains(coreAudioLegacy, d => d.Id == PalArchitectureAnalyzer.LayerViolationId);
-
         var foundationToCutscene = await AnalyzeAsync("Pal.Core",
             "namespace Pal.Core.Cutscene; public sealed class Movie {}",
             "using Pal.Core.Cutscene; namespace Pal.Core.State; public sealed class BadState {}");
@@ -552,46 +530,6 @@ public sealed class PalArchitectureAnalyzerTests
         Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.SilentCatchAndPlatformAttrId);
     }
 
-    [Fact]
-    public async Task PAL0011_requires_sample_staging_when_calling_PrepareStoryPackage_Prepare_in_GameTests()
-    {
-        const string prepStub = """
-            namespace Pal.Game.Editor {
-                public static class PrepareStoryPackage {
-                    public static (string, string) Prepare(string input, string output) => ("a", "b");
-                }
-            }
-            namespace Pal.Game.Tests {
-                internal static class GameProjectMount {
-                    internal static System.IDisposable? StageSamplesInTestProject() => null;
-                }
-            }
-            """;
-
-        var bad = await AnalyzeAsync("Pal.Game.Tests",
-            prepStub,
-            """
-            namespace Pal.Game.Tests;
-            public sealed class UnstagedTests {
-                public void Run() => _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
-            }
-            """);
-        Assert.Single(bad, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
-
-        var good = await AnalyzeAsync("Pal.Game.Tests",
-            prepStub,
-            """
-            namespace Pal.Game.Tests;
-            public sealed class StagedTests {
-                public void Run() {
-                    using (GameProjectMount.StageSamplesInTestProject())
-                        _ = Pal.Game.Editor.PrepareStoryPackage.Prepare("in", "out");
-                }
-            }
-            """);
-        Assert.DoesNotContain(good, d => d.Id == PalArchitectureAnalyzer.CrossProjectSampleStagingId);
-    }
-
     [Theory]
     [InlineData("Pal.Game", "Pal.Game.Profiles", 0, 1)]
     [InlineData("Pal.Game", "Pal.Game.Profiles", 1, 1)]
@@ -691,5 +629,141 @@ public sealed class PalArchitectureAnalyzerTests
 
         var goodDiags = await AnalyzeAsync("Pal.Game", api, good);
         Assert.DoesNotContain(goodDiags, d => d.Id == PalArchitectureAnalyzer.ExitTreeDisposeForbiddenId);
+    }
+
+    [Fact]
+    public async Task PAL0013_forbids_cmdline_reads_in_PalGame_runtime_outside_GameStartup_and_Editor()
+    {
+        const string godotStub = """
+            namespace Godot {
+                public static class OS {
+                    public static string[] GetCmdlineArgs() => System.Array.Empty<string>();
+                    public static string[] GetCmdlineUserArgs() => System.Array.Empty<string>();
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game;
+            public sealed class Main
+            {
+                public string[] ReadAll()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    return Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        var pal13 = bad.Where(d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId).ToArray();
+        Assert.Equal(3, pal13.Length);
+        Assert.All(pal13, d =>
+        {
+            Assert.Equal(DiagnosticSeverity.Error, d.Severity);
+            Assert.Contains("自修复指引", d.GetMessage());
+        });
+
+        var goodStartup = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game;
+            public sealed class GameStartup
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodStartup, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+
+        var goodEditor = await AnalyzeAsync("Pal.Game",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game.Editor;
+            public sealed class PackExternalAssets
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineArgs();
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodEditor, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+
+        var goodTests = await AnalyzeAsync("Pal.Game.Tests",
+            godotStub,
+            """
+            using System;
+            using Godot;
+            namespace Pal.Game.Tests;
+            public sealed class Harness
+            {
+                public void Run()
+                {
+                    _ = OS.GetCmdlineUserArgs();
+                    _ = Environment.GetCommandLineArgs();
+                }
+            }
+            """);
+        Assert.DoesNotContain(goodTests, d => d.Id == PalArchitectureAnalyzer.RuntimeCmdlineArgsForbiddenId);
+    }
+
+    [Fact]
+    public async Task Pal0014_Forbids_UiSprite_TryGetSlice_In_Game_Runtime_Outside_PalUiSpriteSheet_And_Editor()
+    {
+        const string uiStub = """
+            namespace Pal.Game.Rendering
+            {
+                public readonly record struct PalUiSlice(int Width, int Height);
+                public sealed class PalUiSpriteSheet
+                {
+                    public PalUiSlice GetSlice(int index) => TryGetSlice(index, out var s) ? s : default;
+                    public bool TryGetSlice(int index, out PalUiSlice slice) { slice = default; return true; }
+                }
+            }
+            """;
+
+        var bad = await AnalyzeAsync("Pal.Game",
+            uiStub,
+            """
+            using Pal.Game.Rendering;
+            namespace Pal.Game.UI;
+            public sealed class PalShopView
+            {
+                public bool Draw(PalUiSpriteSheet sheet) => sheet.TryGetSlice(19, out _);
+            }
+            """);
+        var pal14 = bad.Where(d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId).ToArray();
+        Assert.Single(pal14);
+        Assert.Equal(DiagnosticSeverity.Error, pal14[0].Severity);
+        Assert.Contains("GetSlice", pal14[0].GetMessage());
+
+        var goodSelf = await AnalyzeAsync("Pal.Game", uiStub);
+        Assert.DoesNotContain(goodSelf, d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId);
+
+        var goodTests = await AnalyzeAsync("Pal.Game.Tests",
+            uiStub,
+            """
+            using Pal.Game.Rendering;
+            namespace Pal.Game.Tests;
+            public sealed class UiTests
+            {
+                public bool Check(PalUiSpriteSheet sheet) => sheet.TryGetSlice(0, out _);
+            }
+            """);
+        Assert.DoesNotContain(goodTests, d => d.Id == PalArchitectureAnalyzer.RuntimeUiSpriteTryGetSliceForbiddenId);
     }
 }

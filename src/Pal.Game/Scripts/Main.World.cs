@@ -22,7 +22,7 @@ using Pal.Game.UI;
 
 namespace Pal.Game;
 
-/// <summary>M8-7 (#291) multi-scene runtime host for --world-manifest:
+/// <summary>M8-7 (#291) multi-scene runtime host for canonical world mode:
 /// - Normal New Game directly from PalWorldManifest.tres + native event .tres (zero MKF / JSON)
 /// - Two-phase atomic scene switch (ActiveSceneScope fail-closed load -> deterministic unload -> CommitSceneChange)
 /// - 0x0099 hot map reload (CommitMapReload without onEnter)
@@ -84,15 +84,15 @@ public partial class Main
         public uint LastTickMs { get; set; } = startedAtMs;
     }
 
-    /// <summary>Loaded NativeWorldManifest in --world-manifest mode.</summary>
+    /// <summary>Loaded NativeWorldManifest in canonical world mode.</summary>
     public NativeWorldManifest? WorldManifest => worldManifest;
-    /// <summary>Currently active on-demand scene scope in --world-manifest mode.</summary>
+    /// <summary>Currently active on-demand scene scope in canonical world mode.</summary>
     public ActiveSceneScope? ActiveScene => worldActiveScene;
-    /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in --world-manifest mode.</summary>
+    /// <summary>Route C 320x200 8-bit indexed offscreen compositor &amp; 256x1 LUT pipeline in canonical world mode.</summary>
     public PalOffscreenCompositor? WorldCompositor => worldCompositor;
-    /// <summary>Shared live wallet in --world-manifest mode.</summary>
+    /// <summary>Shared live wallet in canonical world mode.</summary>
     public CashLiveState? WorldCash => worldCash;
-    /// <summary>Shared live inventory in --world-manifest mode.</summary>
+    /// <summary>Shared live inventory in canonical world mode.</summary>
     public InventoryLiveState? WorldInventory => worldInventory;
     /// <summary>Currently active explicit-time screen/palette transition session, if any.</summary>
     public ScreenTransitionSession? ActiveWorldTransition =>
@@ -122,7 +122,7 @@ public partial class Main
     /// <summary>True while a 0x000A confirm dialog is actively parked and awaiting Yes/No input.</summary>
     public bool WorldConfirmDialogActive =>
         ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
-    /// <summary>Visible 98-style confirm box node for 0x000A prompts in --world-manifest mode.</summary>
+    /// <summary>Visible 98-style confirm box node for 0x000A prompts in canonical world mode.</summary>
     public PalConfirmDialogView? WorldConfirmDialogView => worldConfirmDialogView;
     /// <summary>Current cursor selection of the 0x000A confirm dialog (true = Yes, false = No).</summary>
     public bool WorldConfirmSelectionIsYes { get; private set; } = true;
@@ -167,12 +167,13 @@ public partial class Main
             compositor = new PalOffscreenCompositor();
             compositor.Palette.SetPalette(paletteRgb);
             var palette = compositor.Palette.CopyActiveColors();
+            var uiLut = new PalUiLutContext(compositor.Palette);
 
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: false);
+            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
-            var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out display);
+            var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, uiLut, out display);
             if (worldCampaign is not null)
                 (worldEquipMenu, worldEquipmentObjects) = worldCampaign.BuildEquipMenuContext(manifest.Events);
             else
@@ -189,8 +190,8 @@ public partial class Main
             compositor.SubmitScenePlan(initialPlan, scope.IndexedTextureFor);
 
             var worldMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
-            var uiLut = new PalUiLutContext(compositor.Palette);
-            var uiSheet = worldCampaign?.LoadUiSpriteSheet();
+            var uiSheet = worldCampaign!.LoadUiSpriteSheet()
+                ?? throw new InvalidDataException("Canonical campaign requires gpSpriteUI (DATA.MKF chunk 9).");
             display?.BindResources(uiSheet, compositor.Palette);
             var confirmView = new PalConfirmDialogView(uiLut);
             confirmView.BindResources(uiSheet);
@@ -236,7 +237,10 @@ public partial class Main
             AddChild(compositor);
             if (display is not null) AddChild(display);
             AddChild(confirmView);
-            InitializeAudioHost(world.Audio, selected.AudioManifest);
+            string? audioManifestUri = ResourceLoader.Exists(selected.AudioManifest)
+                ? selected.AudioManifest
+                : null;
+            InitializeAudioHost(world.Audio, audioManifestUri);
             InitializeWorldCutsceneAndTitle(selected, compositor, world, saveStorage);
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
@@ -297,7 +301,7 @@ public partial class Main
     }
 
     private DialogueLanguagePackage LoadWorldDialogueResources(
-        string? dialogueDirectory, string languageId, Color[] palette, out PalDialogueDisplay? display)
+        string? dialogueDirectory, string languageId, Color[] palette, PalUiLutContext uiLut, out PalDialogueDisplay? display)
     {
         if (string.IsNullOrWhiteSpace(dialogueDirectory))
         {
@@ -342,7 +346,7 @@ public partial class Main
         dynamicPalette = palette.ToArray();
         dynamicBoundDisplay = Guid.Empty;
 
-        var dlgDisplay = new PalDialogueDisplay();
+        var dlgDisplay = new PalDialogueDisplay(uiLut);
         BindWorldDialogueDisplay(dlgDisplay);
         display = dlgDisplay;
         return langRes.ToCorePackage();
@@ -382,11 +386,47 @@ public partial class Main
     {
         if (Failure is not null || exited) return;
         WorldDialogueBackgroundRestoreCount++;
-        if (RestorePrivateBattleBackground(isStory: false)) return;
+        if (RestorePrivateBattleBackground()) return;
         if (dynamicSession?.Trigger?.Context.PlayingRng == true && worldCutscenePlayer is not null)
             worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
         else
             RenderWorldScene();
+    }
+
+    private void BindDynamicDisplay()
+    {
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request)
+        {
+            dynamicBoundDisplay = Guid.Empty;
+            return;
+        }
+        // Attaching resets the display's input presses; bind each request exactly once.
+        if (dynamicBoundDisplay == request.Id) return;
+        dynamicBoundDisplay = request.Id;
+        var display = Display!;
+        PalDialogueIndexedImage? portrait = null;
+        if (request.Context.PortraitId != 0)
+        {
+            if (dynamicPortraits is null || !dynamicPortraits.TryGetValue(request.Context.PortraitId, out portrait) || portrait is null)
+            {
+                Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {request.Context.PortraitId}.");
+                return;
+            }
+        }
+        try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
+        catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
+        if (request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
+        // A synchronously completed display still carries its restoration effect.
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
+    }
+
+    private void DynamicDisplayUpdated()
+    {
+        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        if (activeTriggerSession?.PendingDisplay is not { } request
+            || request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
+        if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
     }
 
     private bool HandleWorldInput(InputEventKey key)
@@ -572,7 +612,7 @@ public partial class Main
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
             // Phase 1: load & validate new ActiveSceneScope fail-closed before touching current scope
             bool routeC = worldCompositor is not null;
-            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId, palette: null, buildLegacyTextures: !routeC);
+            var candidate = ActiveSceneScope.Load(worldManifest!, targetSceneId, targetMapId);
             candidate.MapScene.Visible = false;
             try
             {
@@ -588,10 +628,7 @@ public partial class Main
                     });
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                if (routeC)
-                    ValidateIndexedPlanTextures(candidate, previewPlan);
-                else
-                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                ValidateIndexedPlanTextures(candidate, previewPlan);
             }
             catch
             {
@@ -618,16 +655,13 @@ public partial class Main
         {
             // Phase 1: load & validate reloaded map fail-closed
             bool routeC = worldCompositor is not null;
-            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId, palette: null, buildLegacyTextures: !routeC);
+            var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId);
             candidate.MapScene.Visible = false;
             try
             {
                 var previewRules = candidate.Rules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
-                if (routeC)
-                    ValidateIndexedPlanTextures(candidate, previewPlan);
-                else
-                    candidate.MapScene.InitializeScene(previewPlan, candidate.TextureFor);
+                ValidateIndexedPlanTextures(candidate, previewPlan);
             }
             catch
             {
@@ -1009,7 +1043,7 @@ public partial class Main
                 if (sid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(sid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
+                    worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
             foreach (int followerSid in world.Followers)
@@ -1017,7 +1051,7 @@ public partial class Main
                 if (followerSid > 0)
                 {
                     _ = worldManifest!.EnsureResidentSprite(followerSid, out var palSprite);
-                    worldActiveScene!.RegisterResidentSprite(palSprite, activePalette: null);
+                    worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
             world.AcknowledgePlayerSpriteReload();
@@ -1307,7 +1341,7 @@ public partial class Main
     {
         if (dynamicFont is null || worldPalette is null) return;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView)) return;
-        menuView = new PalMenuView(worldUiLutContext) { ZIndex = 150 };
+        menuView = new PalMenuView(worldUiLutContext!) { ZIndex = 150 };
         menuView.BindResources(
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
@@ -1572,7 +1606,7 @@ public partial class Main
     private void CompleteWorldSave(ExplorationMenuSaveRequest pending)
     {
         var gate = worldSaveGate!;
-        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, null, menu);
+        var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
             worldSaveCount + 1, worldManifest!.SaveContentIdentity);
         if (!outcome.Captured)
@@ -1649,7 +1683,7 @@ public partial class Main
         var loadSwitchWatch = Stopwatch.StartNew();
         var restoredPaletteRgb = manifest.LoadPaletteRgb(manifest.Manifest.DefaultPaletteId, save.World.NightPalette);
         bool routeC = worldCompositor is not null;
-        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId, palette: null, buildLegacyTextures: !routeC);
+        var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -1677,10 +1711,7 @@ public partial class Main
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            if (routeC)
-                ValidateIndexedPlanTextures(candidateScope, restoredPlan);
-            else
-                candidateScope.MapScene.InitializeScene(restoredPlan, candidateScope.TextureFor);
+            ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
         }
         catch

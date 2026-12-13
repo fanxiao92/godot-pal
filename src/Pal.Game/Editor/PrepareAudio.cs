@@ -65,10 +65,9 @@ public partial class PrepareAudio : Node
             string bgmDir = Path.Combine(output, "Bgm");
             string sfxDir = Path.Combine(output, "Sfx");
 
-            bool hasRixTracks = package.BgmEntries.Any(e => string.Equals(e.Format, "rix", StringComparison.Ordinal));
             var manifest = new PalAudioManifest
             {
-                FormatVersion = hasRixTracks ? 2 : 1,
+                FormatVersion = 2,
                 BundleSha256 = package.ManifestSha256,
                 EmptyBgmIds = package.EmptyBgmIds,
                 EmptySfxIds = package.EmptySfxIds,

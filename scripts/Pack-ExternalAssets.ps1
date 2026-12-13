@@ -1,12 +1,11 @@
 # Headless external native .pck asset packer (M11-3 #359, ADR-0010).
-# Intentionally named Pack-ExternalAssets.ps1 (not Prepare-*.ps1) to stay distinct from assets prepare wrappers.
+# Intentionally named Pack-ExternalAssets.ps1 (not Prepare-*.ps1) to stay distinct from legacy prepare wrappers.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][string]$SourceDir,
     [Parameter(Mandatory)][string]$OutDir,
     [string]$Only = 'all',
     [string]$PrepareSignature = 'manual',
-    [string]$ImportedDir = '',
     [string]$GodotPath = '',
     [int]$TimeoutSeconds = 1800
 )
@@ -158,10 +157,6 @@ try {
         $godotArgs = [Collections.Generic.List[string]]::new()
         foreach ($a in @('--headless', '--audio-driver', 'Dummy', '--path', $projectDir, 'res://Editor/PackExternalAssets.tscn', '--', '--source-dir', $sourceRoot, '--out-dir', $outRoot, '--only', $onlyNorm, '--prepare-signature', $PrepareSignature)) {
             $godotArgs.Add($a)
-        }
-        if (-not [string]::IsNullOrWhiteSpace($ImportedDir)) {
-            $godotArgs.Add('--imported-dir')
-            $godotArgs.Add([IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($ImportedDir)))
         }
 
         $runPack = {

@@ -12,6 +12,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Game.Cutscene;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests.E2E;
@@ -21,7 +22,7 @@ namespace Pal.Game.Tests.E2E;
 ///   + PlayerSaveContract after substituting a 64-hex SHA256 for __ACTIVE_MANIFEST_SHA256__;
 /// - YAML schema parses requiredScope and seed_save step parameters;
 /// - seed_save injects live Main.SaveContentIdentity and loads through the real Title Menu and System Menu
-///   on a synthetic --world-manifest;
+///   on a synthetic world root;
 /// - Content identity mismatch is rejected fail-closed by both Title Menu Load and System Menu Load;
 /// - StateProbe captures and evaluates perf.* monitors (staticMemoryBytes, orphanNodeCount, nodeCount,
 ///   videoMemBytes, gcHeapBytes).</summary>
@@ -93,16 +94,12 @@ public class SeedSaveAndTemplatesTests
         AssertThat(c7.Roles[0].Magics.Count >= 1).IsTrue();
         AssertThat(c7.Inventory.Count >= 1).IsTrue();
 
-        // Verify YAML schema parses requiredScope and seed_save fields cleanly
+        // Verify YAML schema parses structured config and seed_save fields cleanly
         string yaml = """
             name: m10-b1-seed-smoke
             version: "1"
-            requiredScope: full
+            titleMenu: true
             saveNamespace: "user://e2e-m10-b1-smoke"
-            args:
-              - --world-manifest
-              - res://Assets/T3Real/World/WorldManifest.tres
-              - --title-menu
             steps:
               - action: seed_save
                 template: "Templates/c1-yuhang.json"
@@ -110,7 +107,7 @@ public class SeedSaveAndTemplatesTests
                 contentIdentity: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
             """;
         var doc = YamlScenarioDocument.Parse(yaml);
-        AssertThat(doc.RequiredScope).IsEqual("full");
+        AssertThat(doc.TitleMenu).IsTrue();
         var step = doc.ResolveSessionsForPhase(0)[0].Steps[0];
         AssertThat(step.Action).IsEqual("seed_save");
         AssertThat(step.Template).IsEqual("Templates/c1-yuhang.json");
@@ -124,15 +121,14 @@ public class SeedSaveAndTemplatesTests
         string saveNs = "user://saves-b1-seed-live-" + Guid.NewGuid().ToString("N");
         try
         {
-            using var world = new SyntheticTwoSceneWorldFixture();
-            var config = GameSceneConfiguration.FromArguments(
-                "--world-manifest", world.ManifestUri,
-                "--save-directory", saveNs,
-                "--title-menu");
+            using var world = SyntheticCampaignFixture.Create()
+                .WithScenes(s => { s.Clear(); s.Add(new SyntheticSceneSpec(1, 1)); s.Add(new SyntheticSceneSpec(2, 1)); })
+                .Build();
+            var config = world.CreateConfiguration(saveDirectory: saveNs, titleMenu: true);
 
             using var host = new SeedSaveTestHost(config);
             await host.Wait(() => host.Updates >= 1);
-            AssertThat(host.Main.SaveContentIdentity).IsEqual(SyntheticTwoSceneWorldFixture.FakeSha);
+            AssertThat(host.Main.SaveContentIdentity).IsEqual(world.SourceIdentity);
 
             // Seed C1 template into Slot 1 using live Main.SaveContentIdentity
             PlayerSaveWriteResult write1 = YamlE2ERunner.SeedSaveFromTemplate(
@@ -212,11 +208,10 @@ public class SeedSaveAndTemplatesTests
         string saveNs = "user://saves-b1-mismatch-" + Guid.NewGuid().ToString("N");
         try
         {
-            using var world = new SyntheticTwoSceneWorldFixture();
-            var config = GameSceneConfiguration.FromArguments(
-                "--world-manifest", world.ManifestUri,
-                "--save-directory", saveNs,
-                "--title-menu");
+            using var world = SyntheticCampaignFixture.Create()
+                .WithScenes(s => { s.Clear(); s.Add(new SyntheticSceneSpec(1, 1)); s.Add(new SyntheticSceneSpec(2, 1)); })
+                .Build();
+            var config = world.CreateConfiguration(saveDirectory: saveNs, titleMenu: true);
 
             using var host = new SeedSaveTestHost(config);
             await host.Wait(() => host.Updates >= 1);
@@ -294,8 +289,10 @@ public class SeedSaveAndTemplatesTests
     [TestCase(Timeout = 20000)]
     public async Task StateProbe_captures_and_evaluates_perf_monitors()
     {
-        using var world = new SyntheticTwoSceneWorldFixture();
-        var config = GameSceneConfiguration.FromArguments("--world-manifest", world.ManifestUri);
+        using var world = SyntheticCampaignFixture.Create()
+            .WithScenes(s => { s.Clear(); s.Add(new SyntheticSceneSpec(1, 1)); s.Add(new SyntheticSceneSpec(2, 1)); })
+            .Build();
+        var config = world.CreateConfiguration(titleMenu: false);
         using var host = new SeedSaveTestHost(config);
         await host.Wait(() => host.Updates >= 1);
 

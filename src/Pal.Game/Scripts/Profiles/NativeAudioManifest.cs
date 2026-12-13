@@ -80,7 +80,7 @@ public sealed class NativeAudioManifest
         Require(ResourceLoader.Exists(manifestUri), manifestUri + ": native audio manifest missing; prepare audio resources explicitly");
         var manifest = ResourceLoader.Load(manifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep) as PalAudioManifest;
         Require(manifest is not null, manifestUri + ": expected PalAudioManifest");
-        Require(manifest.FormatVersion is 1 or 2, manifestUri + ": FormatVersion must be 1 or 2");
+        Require(manifest.FormatVersion == 2, manifestUri + ": FormatVersion must be 2");
         Require(IsSha256(manifest.BundleSha256), manifestUri + ": BundleSha256 must be 64 lowercase hex characters");
         Require(manifest.BgmTracks is not null && manifest.SfxTracks is not null, manifestUri + ": BgmTracks and SfxTracks are required");
         Require(manifest.BgmStreamUris is not null && manifest.SfxStreamUris is not null, manifestUri + ": BgmStreamUris and SfxStreamUris are required");

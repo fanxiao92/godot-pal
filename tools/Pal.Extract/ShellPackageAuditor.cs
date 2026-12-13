@@ -12,7 +12,8 @@ public sealed record GdpcManifest(
     uint Minor,
     uint Patch,
     uint PackFlags,
-    IReadOnlyList<GdpcEntry> Entries);
+    IReadOnlyList<GdpcEntry> Entries,
+    ulong FileBase = 0);
 
 public sealed record ShellPackageAuditResult(
     bool Passed,
@@ -73,7 +74,9 @@ public static class ShellPackageAuditor
         if ((packFlags & GdpcPackFlagEncryptedDir) != 0u)
             throw new InvalidDataException("GDPC pack directory is encrypted and cannot be audited.");
 
-        _ = br.ReadUInt64(); // file_base
+        ulong fileBase = br.ReadUInt64(); // file_base
+        if (fileBase > (ulong)stream.Length)
+            throw new InvalidDataException($"GDPC file_base {fileBase} exceeds stream length {stream.Length}.");
         long dirOffset = -1;
         if (formatVersion >= 3u)
         {
@@ -121,7 +124,37 @@ public static class ShellPackageAuditor
         }
 
         entries.Sort(static (a, b) => string.CompareOrdinal(a.Path, b.Path));
-        return new GdpcManifest(formatVersion, major, minor, patch, packFlags, entries);
+        return new GdpcManifest(formatVersion, major, minor, patch, packFlags, entries, fileBase);
+    }
+
+    public static byte[] ReadGdpcEntryBytes(Stream stream, GdpcManifest manifest, GdpcEntry entry, ulong maxBytes = 64UL * 1024UL * 1024UL)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(entry);
+        if ((entry.Flags & 1u) != 0u)
+            throw new InvalidDataException($"GDPC entry '{entry.Path}' is encrypted and cannot be read.");
+        if (entry.Size > maxBytes)
+            throw new InvalidDataException($"GDPC entry '{entry.Path}' size {entry.Size} exceeds audit limit {maxBytes}.");
+        ulong fileLen = (ulong)stream.Length;
+        if (entry.Offset > fileLen - manifest.FileBase)
+            throw new InvalidDataException($"GDPC entry '{entry.Path}' offset is out of range.");
+        ulong absOffset = manifest.FileBase + entry.Offset;
+        if (entry.Size > fileLen - absOffset)
+            throw new InvalidDataException($"GDPC entry '{entry.Path}' bounds exceed stream length.");
+
+        stream.Seek(checked((long)absOffset), SeekOrigin.Begin);
+        int len = checked((int)entry.Size);
+        byte[] buffer = new byte[len];
+        int readTotal = 0;
+        while (readTotal < len)
+        {
+            int n = stream.Read(buffer, readTotal, len - readTotal);
+            if (n <= 0)
+                throw new InvalidDataException($"Unexpected EOF while reading GDPC entry '{entry.Path}'.");
+            readTotal += n;
+        }
+        return buffer;
     }
 
     public static string? MatchForbiddenPath(string path)

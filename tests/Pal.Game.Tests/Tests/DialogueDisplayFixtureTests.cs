@@ -9,6 +9,7 @@ using Pal.Game.Dialogue;
 using Pal.Game.Resources;
 using static GdUnit4.Assertions;
 using Pal.Core.Dialogue;
+using Pal.Game.Tests.Synthetic;
 
 namespace Pal.Game.Tests;
 
@@ -16,27 +17,41 @@ namespace Pal.Game.Tests;
 [TestCategory("Dialogue")]
 public class DialogueDisplayFixtureTests
 {
+    private static ISceneRunner LoadDisplayRunner()
+    {
+        var paletteController = new Pal.Game.Rendering.PalLutPaletteController();
+        var lutContext = new Pal.Game.Rendering.PalUiLutContext(paletteController);
+        var display = new PalDialogueDisplay(lutContext)
+        {
+            Name = "DialogueDisplayFixture",
+        };
+        var bg = new PalDialoguePaletteSurface { Name = "IndexedBackground" };
+        display.AddChild(bg);
+        display.TreeExiting += () =>
+        {
+            lutContext.Dispose();
+            paletteController.Dispose();
+        };
+        return ISceneRunner.Load(display, true);
+    }
     [TestCase(Timeout = 15000)]
     public async Task Native_language_resources_render_wait_for_input_and_recover_in_default_and_explicit_english()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = runner.Scene() as PalDialogueDisplay;
         AssertThat(display is not null).IsTrue();
-        var chinese = Load<PalDialogueLanguage>("DialogueSyntheticZh.tres");
-        var english = Load<PalDialogueLanguage>("DialogueSyntheticEn.tres");
-        var font = Load<PalDialogueFont>("DialogueSyntheticFont.tres");
-        var portrait = Load<PalDialogueIndexedImage>("DialogueSyntheticPortrait.tres");
-        var prompt0 = Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt.tres");
-        var prompt1 = Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt1.tres");
-        var prompt2 = Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt2.tres");
-        var prompts = new[] { prompt0, prompt1, prompt2 };
+        var chinese = CreateLanguage("zh-Hans", "synthetic-fixture-zh", "A)");
+        var english = CreateLanguage("en", "synthetic-fixture-en", "B(");
+        var font = CreateFont();
+        var portrait = CreatePortrait();
+        var prompts = CreatePrompts();
         AssertThat(prompts.Select(prompt => prompt.PaletteIndices[0]).Distinct().Count()).IsEqual(3);
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
         palette[10] = Colors.Yellow; palette[11] = Colors.Magenta; palette[12] = Colors.Cyan;
         palette[0xF9] = Colors.Red; palette[0xFA] = Colors.Green; palette[0xFB] = Colors.Blue;
 
         var surface = runner.Scene()!.GetNode<PalDialoguePaletteSurface>("IndexedBackground");
-        surface.SetImage(Load<PalDialogueIndexedImage>("DialogueSyntheticBackground.tres"));
+        surface.SetImage(CreateBackground());
         surface.SetPalette(palette);
         display!.ActivePaletteChanged += surface.SetPalette;
         display.Start(chinese, font, portrait, prompts, palette, 61, 1, 59, 0, 79);
@@ -71,14 +86,12 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Native_speaker_title_stays_separate_from_body_and_is_cleared_on_completion()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
-        display.Start(Load<PalDialogueLanguage>("DialogueSyntheticTitle.tres"),
-            Load<PalDialogueFont>("DialogueSyntheticFont.tres"),
-            Load<PalDialogueIndexedImage>("DialogueSyntheticPortrait.tres"),
-            new[] { Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt.tres"),
-                Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt1.tres"),
-                Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt2.tres") },
+        display.Start(CreateLanguage("zh-Hans", "synthetic-fixture-title", "A\\B-@:", "B)"),
+            CreateFont(),
+            CreatePortrait(),
+            CreatePrompts(),
             Enumerable.Repeat(Colors.White, 256).ToArray(), 61, 1, 59, 0, 0x4F);
         AssertThat(display.Current!.TitleText).IsEqual("AB:");
         AssertThat(display.Current.VisibleLines.Count).IsEqual(0);
@@ -101,7 +114,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Key.Escape, Timeout = 15000)]
     public async Task Owned_press_is_released_when_checks_after_the_real_update_throw(Key key)
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         await WaitFor(runner, display, DialogueDisplayPhase.WaitingForAdvance);
@@ -129,10 +142,10 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public void Tracked_synthetic_resources_load_as_native_dialogue_resources()
     {
-        var language = Load<PalDialogueLanguage>("DialogueSyntheticZh.tres");
-        var font = Load<PalDialogueFont>("DialogueSyntheticFont.tres");
-        var portrait = Load<PalDialogueIndexedImage>("DialogueSyntheticPortrait.tres");
-        var prompt = Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt.tres");
+        var language = CreateLanguage("zh-Hans", "synthetic-fixture-zh", "A)");
+        var font = CreateFont();
+        var portrait = CreatePortrait();
+        var prompt = CreatePrompts()[0];
         AssertThat(language.ToCorePackage().Resolve(61, 1).Parts[0].Text).IsEqual("A)");
         AssertThat(font.GetGlyph('A').Width).IsEqual(8);
         portrait.Validate(); prompt.Validate();
@@ -141,7 +154,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Starting_search_held_before_attachment_does_not_accelerate_the_first_actual_update()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         Send(runner, Key.Space, true);
         try
@@ -163,7 +176,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Fresh_short_tap_latches_skip_across_body_lines_without_consuming_the_wait()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "$12" + new string('A', 100), "BB");
         DialogueDisplaySnapshot? firstLineCompleted = null, nextUpdate = null;
@@ -191,7 +204,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Key.Pageup, Timeout = 15000)]
     public async Task Mapped_non_confirm_short_press_advances_the_wait_on_a_real_update(Key key)
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         DialogueDisplaySnapshot? updated = null;
@@ -210,7 +223,7 @@ public class DialogueDisplayFixtureTests
     [TestCase(Timeout = 15000)]
     public async Task Unmapped_echo_and_right_control_do_not_advance_but_left_control_does()
     {
-        using var runner = ISceneRunner.Load("res://Tests/DialogueDisplayFixture.tscn", true);
+        using var runner = LoadDisplayRunner();
         var display = (PalDialogueDisplay)runner.Scene()!;
         StartText(display, "A");
         DialogueDisplaySnapshot? updated = null;
@@ -236,9 +249,7 @@ public class DialogueDisplayFixtureTests
         var language = new PalDialogueLanguage { Language = "en", SourceIdentity = "reference-input-fixture",
             Messages = new Array<PalDialogueMessageRange> { new() { StartMessageId = 61, EndMessageId = 62,
                 Entries = new Array<PalDialogueMessageEntry>(lines.Select(text => new PalDialogueMessageEntry { Text = text })) } } };
-        display.Start(language, Load<PalDialogueFont>("DialogueSyntheticFont.tres"),
-            Load<PalDialogueIndexedImage>("DialogueSyntheticPortrait.tres"),
-            new[] { Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt.tres"), Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt1.tres"), Load<PalDialogueIndexedImage>("DialogueSyntheticPrompt2.tres") },
+        display.Start(language, CreateFont(), CreatePortrait(), CreatePrompts(),
             Enumerable.Repeat(Colors.White, 256).ToArray(), 61, 1, 59, 0, 79);
     }
 
@@ -271,7 +282,35 @@ public class DialogueDisplayFixtureTests
         else await runner.SimulateFrames(2);
     }
 
-    private static T Load<T>(string name) where T : Resource =>
-        ResourceLoader.Load<T>($"res://Tests/Fixtures/{name}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-        ?? throw new InvalidOperationException($"Synthetic dialogue fixture is missing: {name}");
+    private static PalDialogueLanguage CreateLanguage(string lang, string identity, params string[] lines) =>
+        new()
+        {
+            Language = lang,
+            SourceIdentity = identity,
+            Messages = new Array<PalDialogueMessageRange>
+            {
+                new()
+                {
+                    StartMessageId = 61,
+                    EndMessageId = 62,
+                    Entries = new Array<PalDialogueMessageEntry>(lines.Select(text => new PalDialogueMessageEntry { Text = text })),
+                },
+            },
+        };
+
+    private static PalDialogueFont CreateFont() =>
+        SyntheticFont.Create(["A", "B", ")", "(", "\\", "-", "@", ":"]);
+
+    private static PalDialogueIndexedImage CreatePortrait() =>
+        SyntheticIndexedFrame.CreateDialogueImage(48, 48, colorIndex: 10);
+
+    private static PalDialogueIndexedImage[] CreatePrompts() =>
+    [
+        SyntheticIndexedFrame.CreateDialogueImage(16, 16, colorIndex: 10),
+        SyntheticIndexedFrame.CreateDialogueImage(16, 16, colorIndex: 11),
+        SyntheticIndexedFrame.CreateDialogueImage(16, 16, colorIndex: 12),
+    ];
+
+    private static PalDialogueIndexedImage CreateBackground() =>
+        SyntheticIndexedFrame.CreateDialogueImage(320, 200, colorIndex: 0xF9);
 }

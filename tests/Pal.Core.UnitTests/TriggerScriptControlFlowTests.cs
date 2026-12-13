@@ -1575,7 +1575,7 @@ public class TriggerScriptControlFlowTests
              new ClassicBattlePlayer(1, 60, 240, 20, 0, 100)
                 { CoveredByRoleId = 0, NameObjectId = 7, FriendDeathScript = 0, DyingScript = 8 }],
             new Dictionary<int, ClassicBattleGrowthData> { [0] = SimpleGrowth(), [1] = SimpleGrowth() },
-            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 43, 8, 0, 500, 1)] });
+            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 43, 8, 0, 500, 1) { ObjectId = 107 }] });
         var world = World(6, 7);
         var language = Text((11, "hook"));
         AssertExactHookPrefix(fixture.Load(), language, content);
