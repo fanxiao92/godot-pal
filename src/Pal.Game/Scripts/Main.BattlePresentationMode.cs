@@ -102,19 +102,16 @@ public partial class Main
             data = BattleDataRepository.ImportJson(ReadPresentationFile(input.FixedDataPath!));
         }
         // Authenticate the exact companion DataVersion through the formal entry before any battle view exists.
-        var session = BattleSession.Start(setup, data);
+        var session = BattleSession.StartPresented(setup, data);
         if (plan.Template is { } template)
         {
             (setup, data) = template.Create(setup, data, worldCampaign.GetBattlefieldMagicEffects(template.Battlefield));
-            session = BattleSession.Start(setup, data);
+            session = BattleSession.StartPresented(setup, data);
         }
         var replay = plan.Validate(setup, data);
         presentationPlan = plan;
         presentationExpectedHash = replay.EventHash;
         string backgroundUri = plan.BackgroundUri;
-        if (paletteResource.PaletteId != setup.State.Script.Palette.PaletteId
-            || (paletteResource.SelectedLighting == "night") != setup.State.Script.Palette.NightPalette)
-            throw new InvalidDataException("Battle presentation native palette does not match setup.");
         var background = ResourceLoader.Load<PalFbpImage>(backgroundUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("Battle presentation native battlefield is missing.");
         if (background.FbpId != setup.Configuration.Battlefield)
@@ -140,7 +137,6 @@ public partial class Main
             configuration.EnemyTeamId, configuration.IsBoss, configuration.NextAddress, configuration.LossAddress,
             configuration.FleeAddress, session.Setup, data, session);
         var audio = new AudioStateMachine();
-        audio.RestoreScriptState(setup.State.Script.Audio);
         worldPalette = dynamicPalette = palette;
         presentationPalette = paletteResource;
         worldAppliedPaletteId = paletteResource.PaletteId;

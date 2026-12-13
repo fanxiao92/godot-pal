@@ -512,7 +512,7 @@ public class BattlePresentationModeTests
             var state = new BattleStateSnapshot([0], 0, campaign.BattleContent.InitialRoles.Values.ToArray(),
                 BattleEquipmentState.Initialize(campaign.BattleContent).Capture(),
                 [new(0, Enumerable.Repeat(new PoisonSlot(0, 0), PartyPoisonState.Capacity).ToArray())],
-                [], 0, [], [], new(1, 0, false, 0, 0, [], []));
+                [], 0, [], [], new(1, 0, false, 0, 0));
             Setup = new(1, Data.DataVersion, new(1, false, 3, 0, null, null, BattleSource.Story), 1, state);
             artifacts = Path.Combine(ProjectSettings.GlobalizePath("res://"), ".artifacts", "presentation-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(artifacts);

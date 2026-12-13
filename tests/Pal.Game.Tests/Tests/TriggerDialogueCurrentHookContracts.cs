@@ -31,7 +31,7 @@ internal static partial class TriggerDialogueCurrentHookContracts
         var party = content.Players.Select(player => player.RoleId).ToArray();
         var context = new BattleScriptContext(new(party, party[0], roles.Roles.Values.ToArray(), equipment.Capture(),
             party.Select(role => new BattlePoisonRow(role, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(),
-            null, null, [], [], new(0, 0, false, 28, 28, [], [])));
+            null, null, [], [], new(0, 0, false, 28, 28)));
         var battle = new ClassicBattleLifecycleSession(content.InitialRoles.Values.ToArray(), content.Players,
             content.EnemyTeams[18], content.GrowthByRole, random, equipment, runEnemyBattleEndScripts: true, isBossBattle: true);
         var script = TriggerScriptSession.ForBattleScript(events, language, content, random, roles, context,
@@ -73,7 +73,7 @@ internal static partial class TriggerDialogueCurrentHookContracts
         var party = input.Content.Players.Select(player => player.RoleId).ToArray();
         var context = new BattleScriptContext(new(party, 0, initial, equipment.Capture(),
             party.Select(role => new BattlePoisonRow(role, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(),
-            null, null, bank, [], new(0, 0, false, input.Caller, input.Caller, [], [])));
+            null, null, bank, [], new(0, 0, false, input.Caller, input.Caller)));
         // Classic's public rule constructor consumes explicit hook entries. The Game/Main
         // companion independently proves Name-bank reads and 0090 changes, including FD32.
         // Project the exact selected rule addresses; do not mutate the loaded content's seeds.

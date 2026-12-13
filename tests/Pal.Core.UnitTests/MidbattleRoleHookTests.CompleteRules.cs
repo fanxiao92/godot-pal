@@ -52,7 +52,7 @@ public sealed partial class MidbattleRoleHookTests
             equipment.Capture(), party.Select(id => new BattlePoisonRow(id,
                 Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())).ToArray(), null, null,
             bank.Select(x => new BattleObjectScript(x.Key.Item1, x.Key.Item2, x.Value)).ToArray(), [],
-            new BattleScriptSnapshot(1, 0, false, 28, 28, [], [])));
+            new BattleScriptSnapshot(1, 0, false, 28, 28)));
         var battle = new ClassicBattleLifecycleSession(rows, players, content.EnemyTeams[18],
             content.GrowthByRole, random, equipment, runEnemyBattleEndScripts: true);
         var script = TriggerScriptSession.ForBattleScript(events, Language(), content, random,

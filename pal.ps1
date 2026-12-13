@@ -957,7 +957,8 @@ function Invoke-E2ETarget {
     $contactSheetRel = if (Test-Path -LiteralPath (Join-Path $ArtifactsDir 'contact-sheet.png') -PathType Leaf) { 'contact-sheet.png' } else { $null }
     $consumedAssetsPath = Join-Path $ArtifactsDir 'consumed-assets.json'
     $gateScript = Join-Path $script:RepoRoot 'scripts/Test-ConsumedAssetsGate.ps1'
-    $gateProfile = if ($ScenarioOpt -eq 'all') { 'all' } elseif ($ScenarioOpt -match 'title') { 'title' } elseif ($ScenarioOpt -match 'battle') { 'battle' } elseif ($ScenarioOpt -match 'menu') { 'menu' } else { 'summary' }
+    $scenarioKey = if ($ScenarioOpt -eq 'all') { 'all' } elseif (-not [string]::IsNullOrWhiteSpace($ScenarioOpt)) { [IO.Path]::GetFileNameWithoutExtension($ScenarioOpt) } else { '' }
+    $gateProfile = if ($scenarioKey -eq 'all') { 'all' } elseif ($scenarioKey -match 'title') { 'title' } elseif ($scenarioKey -match 'battle') { 'battle' } elseif ($scenarioKey -match 'menu') { 'menu' } else { 'summary' }
     if (Test-Path -LiteralPath $consumedAssetsPath -PathType Leaf) {
         if (Test-Path -LiteralPath $gateScript -PathType Leaf) {
             & $gateScript -ConsumedJsonPath $consumedAssetsPath -Profile $gateProfile
