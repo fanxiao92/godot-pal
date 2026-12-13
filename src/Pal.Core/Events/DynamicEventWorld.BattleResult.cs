@@ -5,9 +5,7 @@ namespace Pal.Core.Events;
 
 public sealed partial class DynamicEventWorld
 {
-    internal BattlePaletteState CaptureBattlePalette() => new(PaletteId, NightPalette, NeedToFadeIn,
-        paletteApplyRevision, PendingPaletteApply);
-    internal ScreenScriptFacts CaptureBattleScreen() => new()
+    public ScreenScriptFacts CaptureBattleScreen() => new()
     {
         Animation = CaptureScreenAnimation(), AnimationRevision = ScreenAnimationRevision, HasBackup = HasScreenBackup,
         BackupRevision = ScreenBackupRevision, RestoreRevision = ScreenRestoreRevision,
@@ -15,23 +13,16 @@ public sealed partial class DynamicEventWorld
         BufferRevision = screenBufferRevision, BufferOperations = Array.AsReadOnly(screenBufferOperations.ToArray()),
         LastFadeToRed = LastFadeToRedSpec
     };
+
     private ScreenAnimationState CaptureScreenAnimation() => new(ShakeTime, ShakeLevel,
         ScreenWave, ScreenWaveProgression, ScreenWavePhase);
+
     private void RestoreScreenAnimation(ScreenAnimationState state)
     {
         ShakeTime = state.ShakeTime; ShakeLevel = state.ShakeLevel;
         ScreenWave = state.Wave; ScreenWaveProgression = state.WaveProgression; ScreenWavePhase = state.WavePhase;
     }
-    private void RestoreBattleScreen(ScreenScriptFacts facts)
-    {
-        RestoreScreenAnimation(facts.Animation);
-        ScreenAnimationRevision = facts.AnimationRevision;
-        HasScreenBackup = facts.HasBackup; ScreenBackupRevision = facts.BackupRevision;
-        ScreenRestoreRevision = facts.RestoreRevision; ScreenRefreshRevision = facts.RefreshRevision;
-        ScreenClearRevision = facts.ClearRevision; screenBufferRevision = facts.BufferRevision;
-        screenBufferOperations.Clear(); screenBufferOperations.AddRange(facts.BufferOperations);
-        LastFadeToRedSpec = facts.LastFadeToRed;
-    }
+
     // Only the trigger owning the real session result calls this commit; no script executes here.
     internal void ApplyBattleResult(BattleResult result, TriggerEventCollection scripts, bool notify)
     {
@@ -46,59 +37,237 @@ public sealed partial class DynamicEventWorld
     {
         var state = result.State;
         var snapshot = state.Script;
-        if (snapshot.Objects.Any(row => !objectById.ContainsKey(row.Id))
-            || snapshot.PartyTrail.Count != partyTrail.Length
-            || snapshot.SceneMaps.Count != scenes.Count || snapshot.SceneMaps.Any(row => !scenes.ContainsKey(row.SceneId))
-            || snapshot.ActiveObjectIds.Any(id => !objectById.ContainsKey(id)))
-            throw new InvalidDataException("Battle result does not match the captured world objects or party trail.");
-        foreach (var row in snapshot.Objects)
-        {
-            var target = objectById[row.Id];
-            target.X = row.X; target.Y = row.Y; target.Layer = row.Layer; target.Direction = row.Direction;
-            target.CurrentFrame = row.CurrentFrame; target.State = row.State; target.VanishTime = row.VanishTime;
-            target.TriggerMode = row.TriggerMode; target.TriggerEntry = row.TriggerEntry; target.AutoEntry = row.AutoEntry;
-            target.AutoIdleCount = row.AutoIdleCount; target.TriggerIdleCount = row.TriggerIdleCount;
-        }
-        foreach (var row in snapshot.SceneScripts)
-        {
-            sceneScripts[row.SceneId] = Tuple.Create(row.OnEnter, row.OnTeleport);
-            if (scenes.TryGetValue(row.SceneId, out var scene)) { scene.OnEnter = row.OnEnter; scene.OnTeleport = row.OnTeleport; }
-        }
-        foreach (var row in snapshot.SceneMaps) scenes[row.SceneId].MapId = row.MapId;
-        SceneId = snapshot.LoadedSceneId;
-        PendingSceneChange = snapshot.SceneChange;
-        PendingMapReload = snapshot.MapReload;
-        EnteringScene = snapshot.EnteringScene;
-        activeObjects = Array.AsReadOnly(snapshot.ActiveObjectIds.Select(id => objectById[id]).ToArray());
-        playerSpriteNumbers.Clear();
-        foreach (var row in snapshot.PlayerSprites) playerSpriteNumbers[row.RoleId] = row.SpriteNum;
-        PendingPlayerSpriteReload = snapshot.PendingPlayerSpriteReload;
-        PartyCompositionVersion = snapshot.PartyCompositionVersion;
-        Audio.RestoreScriptState(snapshot.Audio);
-        LastStopMusicRequest = snapshot.LastStopMusic;
-        LastCdMusicRequest = snapshot.LastCdMusic;
-        soundRequests.Clear();
-        soundRequests.AddRange(snapshot.SoundRequests);
-        PaletteId = snapshot.Palette.PaletteId;
-        NightPalette = snapshot.Palette.NightPalette;
-        NeedToFadeIn = snapshot.Palette.NeedToFadeIn;
-        paletteApplyRevision = snapshot.Palette.ApplyRevision;
-        PendingPaletteApply = snapshot.Palette.PendingApply;
-        RestoreBattleScreen(snapshot.Screen);
-        objectScripts.Clear();
-        foreach (var row in state.ObjectScripts) objectScripts.Add((row.ObjectId, row.SlotIndex), row.Entry);
-        CollectValue = snapshot.CollectValue; AutoBattle = snapshot.AutoBattle;
-        Battlefield = snapshot.Battlefield; CurrentPlayingRng = snapshot.CurrentPlayingRng;
-        FrameNumber = snapshot.FrameNumber;
-        ChaseRange = snapshot.ChaseRange; ChaseSpeedChangeCycles = snapshot.ChaseSpeedChangeCycles;
+
+        // Upsert only battle-exported object scripts so unrelated world object scripts are preserved.
+        foreach (var row in state.ObjectScripts)
+            objectScripts[(row.ObjectId, row.SlotIndex)] = row.Entry;
+
+        CollectValue = snapshot.CollectValue;
+        AutoBattle = snapshot.AutoBattle;
+        Battlefield = snapshot.Battlefield;
         PartyRoles = Array.AsReadOnly(state.PartyRoleIds.ToArray());
-        Leader = Leader with { X = unchecked((short)snapshot.LeaderX), Y = unchecked((short)snapshot.LeaderY), Direction = snapshot.LeaderDirection,
-            Layer = unchecked((ushort)snapshot.LeaderLayer), StepPhase = snapshot.LeaderStepPhase };
-        PartyOffsetX = snapshot.PartyOffsetX; PartyOffsetY = snapshot.PartyOffsetY;
-        for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = snapshot.PartyTrail[i];
-        Followers = Array.AsReadOnly(snapshot.Followers.ToArray());
-        partyMemberPoses.Clear();
-        partyMemberPoses.AddRange(snapshot.PartyMemberPoses);
-        IsPartyWalking = snapshot.IsPartyWalking;
+
+        if (state.ExternalConditions?.TriggerIdleCounts is { Count: > 0 } counters)
+        {
+            foreach (var counter in counters)
+            {
+                if (!objectById.TryGetValue(counter.ObjectId, out var obj))
+                    throw new InvalidDataException($"Battle result references unknown event object {counter.ObjectId}.");
+                obj.TriggerIdleCount = counter.Count;
+            }
+        }
+
+        // Replay declarative world/presentation side effects in exact execution order.
+        bool rngBackupPending = false;
+        foreach (var effect in state.WorldEffects)
+            ReplayWorldEffect(effect, scripts, ref rngBackupPending);
+    }
+
+    private void ReplayWorldEffect(BattleWorldEffect effect, TriggerEventCollection scripts, ref bool rngBackupPending)
+    {
+        if (effect.ScriptAddress < 0 || effect.ScriptAddress >= scripts.InstructionCount)
+            throw new InvalidDataException($"Battle world effect references out-of-range script address {effect.ScriptAddress}.");
+        var cmd = scripts.CommandAt(effect.ScriptAddress);
+        int caller = effect.Caller;
+        int id = cmd.EventObjectId is 0 or 65535 ? caller : cmd.EventObjectId;
+        switch (effect.Op)
+        {
+            case "setState":
+                if (cmd.EventObjectId != 0) SetObjectState(id, cmd.State, cmd.Position);
+                break;
+            case "setStateRange":
+                SetStateRange(cmd.EventObjectId, cmd.ToEventObjectId, cmd.State, cmd.Position);
+                break;
+            case "hide":
+                HideObject(caller, cmd.Frames == 0 ? 800 : cmd.Frames);
+                break;
+            case "nullifyObject":
+                NullifyObject(caller, cmd.Position);
+                break;
+            case "setAutoEntry":
+                if (cmd.EventObjectId != 0) SetObjectEntry(id, cmd.Value, false, cmd.Position);
+                break;
+            case "setTriggerEntry":
+                if (cmd.EventObjectId != 0) SetObjectEntry(id, cmd.Value, true, cmd.Position);
+                break;
+            case "setTriggerMode":
+                if (cmd.EventObjectId != 0) SetTriggerMode(id, cmd.TriggerModeWord, cmd.Position);
+                break;
+            case "syncState":
+                SyncState(caller, id, cmd.State, cmd.Position);
+                break;
+            case "setObjectPosition":
+                SetObjectPosition(id, cmd.TileX, cmd.TileY, cmd.Position);
+                break;
+            case "setObjectPositionRelativeToParty":
+                SetObjectPositionRelativeToParty(id, cmd.OffsetX, cmd.OffsetY, cmd.Position);
+                break;
+            case "setObjectGesture":
+                SetGesture(caller, cmd.Frame);
+                break;
+            case "setObjectFacing":
+                if (cmd.EventObjectId != 0) SetObjectFacing(id, cmd.Direction, cmd.Frame, cmd.Position);
+                break;
+            case "setObjectLayer":
+                SetObjectLayer(id, cmd.State, cmd.Position);
+                break;
+            case "moveObject":
+                MoveObject(id, cmd.OffsetX, cmd.OffsetY, cmd.Position);
+                break;
+            case "walkStep":
+                WalkOneStep(caller, cmd.Direction, 2);
+                break;
+            case "face":
+                SetFacing(caller, cmd.Direction, cmd.Frame);
+                break;
+            case "walkNpcStep":
+                WalkNpcStep(id, cmd.OffsetX, cmd.OffsetY, cmd.Position);
+                break;
+            case "animateObject":
+                AnimateObject(id);
+                break;
+            case "setParty":
+                SetParty(cmd.Role0, cmd.Role1, cmd.Role2);
+                break;
+            case "setPartyPos":
+                SetPartyPosition(cmd.TileX, cmd.TileY, cmd.Layer);
+                break;
+            case "setPartyFacing":
+                SetPartyFacing(cmd.Direction, cmd.Frame, cmd.MemberIndex);
+                break;
+            case "moveParty":
+                MoveParty(cmd.OffsetX, cmd.OffsetY, cmd.Layer);
+                break;
+            case "gatherParty":
+                GatherParty();
+                break;
+            case "setFollower":
+                SetFollowers(cmd.Role0, cmd.Role1);
+                break;
+            case "setPlayerSprite":
+                SetPlayerSprite(cmd.Role0, cmd.Value, cmd.RunTriggers != 0);
+                break;
+            case "setSceneScripts":
+                SetSceneScripts(cmd.SceneId, cmd.OnEnter, cmd.OnTeleport);
+                break;
+            case "changeScene":
+                RequestSceneChange(cmd.SceneId);
+                break;
+            case "changeSceneMap":
+                ChangeSceneMap(cmd.SceneId, cmd.Value);
+                break;
+            case "moveViewport":
+                MoveViewport(cmd.OffsetX, cmd.OffsetY, cmd.Frames);
+                break;
+            case "pauseEnemyChasing":
+                SetChaseSpeedChange(cmd.Frames, 0);
+                break;
+            case "speedUpEnemyChasing":
+                SetChaseSpeedChange(cmd.Frames, 3);
+                break;
+            case "setObjectScript":
+                // Final settled object-script values are already persisted in BattleStateSnapshot.ObjectScripts.
+                break;
+            case "setBattlefield":
+                SetBattlefield(cmd.Frames);
+                break;
+            case "setMusic":
+                Audio.ApplySetMusic(cmd.MusicId, cmd.MusicMode);
+                break;
+            case "setBattleMusic":
+                SetBattleMusic(cmd.MusicId);
+                break;
+            case "playSound":
+                RecordSound(cmd.Position, cmd.Value);
+                break;
+            case "stopMusic":
+                RecordStopMusic(cmd.Position, cmd.Frames == 0 ? 2 : cmd.Frames * 3, cmd.Frames);
+                break;
+            case "playCdMusic":
+                RecordCdMusic(cmd.Position, cmd.Amount, cmd.MusicId);
+                break;
+            case "shakeScreen":
+                SetScreenShake(cmd.Frames, cmd.Value);
+                break;
+            case "waveScreen":
+                SetScreenWave(cmd.Value, cmd.Amount);
+                break;
+            case "fadeToRed":
+                RecordFadeToRed();
+                break;
+            case "useDayPalette":
+                SetNightPalette(false);
+                break;
+            case "useNightPalette":
+                SetNightPalette(true);
+                break;
+            case "setPalette":
+                SetPalette(cmd.Value);
+                break;
+            case "toggleDayNightPalette":
+                SetNightPalette(!NightPalette);
+                break;
+            case "fadeOut":
+                NeedToFadeIn = true;
+                break;
+            case "fadeIn":
+            case "fadeScene":
+            case "fadeToScene":
+            case "colorFade":
+                NeedToFadeIn = false;
+                break;
+            case "sceneFade":
+                NeedToFadeIn = cmd.Amount < 0;
+                break;
+            case "redraw":
+                if (rngBackupPending)
+                {
+                    CutsceneCanvas.Restore();
+                    RequestScreenRestore();
+                    rngBackupPending = false;
+                }
+                if (NeedToFadeIn) NeedToFadeIn = false;
+                break;
+            case "setPlayingRng":
+                CurrentPlayingRng = cmd.Value;
+                break;
+            case "playRng":
+                NeedToFadeIn = false;
+                break;
+            case "backupScreen":
+                RequestScreenBackup();
+                break;
+            case "restoreScreen":
+                rngBackupPending = false;
+                RequestScreenRestore();
+                break;
+            case "showFbp":
+                RequestClearScreen();
+                break;
+            case "setDialog":
+                if (cmd.RngWord != 0 && cmd.Box != "centerWindow")
+                {
+                    CutsceneCanvas.Backup();
+                    RequestScreenBackup();
+                    rngBackupPending = true;
+                }
+                break;
+            // Exploration-only multi-tick/chase opcodes: no-op on replay if emitted from battle.
+            case "waitUpdate":
+            case "walkTo":
+            case "walkToSlow":
+            case "walkToFast":
+            case "walkToFastest":
+            case "partyWalkToSlow":
+            case "partyWalkTo":
+            case "partyWalkToFast":
+            case "rideEventObjectSlow":
+            case "rideEventObject":
+            case "rideEventObjectFast":
+            case "chasePlayer":
+                break;
+            default:
+                throw new InvalidDataException($"Unsupported battle world effect '{effect.Op}'.");
+        }
     }
 }

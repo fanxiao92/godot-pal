@@ -38,6 +38,7 @@
 ## 3. 活跃文档、Skill 与代码真源导航
 
 - [AGENTS.md](../AGENTS.md) — 仓库核心工程硬约束。
+- [CODING_STANDARDS.md](../CODING_STANDARDS.md) — `/code-review` Standards 轴评审标准。
 - [`.agents/skills/e2e-verify/SKILL.md`](../.agents/skills/e2e-verify/SKILL.md) — T3 GPU E2E 收敛循环与战斗表现模式入口：
   - [战斗与表现参考](../.agents/skills/e2e-verify/references/battle.md)
   - [场景探索参考](../.agents/skills/e2e-verify/references/exploration.md)

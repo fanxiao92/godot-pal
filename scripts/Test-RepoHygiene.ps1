@@ -192,6 +192,16 @@ foreach ($doc in $docFiles) {
             }
         }
     }
+
+    if ($relDoc -ieq 'AGENTS.md') {
+        foreach ($bm in [regex]::Matches($text, '`((?:docs/[^`\s]+\.md|CODING_STANDARDS\.md|ARCHITECTURE\.md|GLOSSARY\.md))`')) {
+            $targetPath = $bm.Groups[1].Value
+            $resolvedBacktick = [IO.Path]::GetFullPath((Join-Path $dir $targetPath))
+            if (-not (Test-Path -LiteralPath $resolvedBacktick)) {
+                $failures.Add("[hygiene:broken-pointer] $relDoc references missing file '$targetPath'")
+            }
+        }
+    }
 }
 
 # 3. Orphan document reachability check (active root/docs markdown must be reachable from root entrypoints).

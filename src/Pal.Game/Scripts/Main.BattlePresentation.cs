@@ -51,6 +51,15 @@ public partial class Main
         public uint RedLastTick;
         public bool PaletteChanged;
         public int PaletteApplyRevision = -1;
+        public int ActivePaletteId;
+        public bool ActiveNightPalette;
+        public bool NeedToFadeIn;
+        public int InitialScreenAnimationRevision = screen.AnimationRevision;
+        public ScreenTransitionSpec? LastFadeToRedSpec;
+        public bool ChoicePending;
+        public bool? ChoiceDecision;
+        public ScreenTransitionSpec? ResolvedScreenTransition;
+        public bool ScreenTransitionResolved;
     }
     private BattlePresentationCursor? worldBattleCursor;
     private readonly ScriptUpdateClock worldBattleScriptUpdates = new(100);
@@ -134,14 +143,15 @@ public partial class Main
             cursor.RngSkip = false;
             cursor.CanvasChanged = true;
             ClearHeldExplorationDirections();
-            var palette = request.Session.State.Script.Palette;
-            bool running = player.StartRngPlayback(spec, cursor.Canvas, palette.NeedToFadeIn);
-            if (palette.NeedToFadeIn)
+            bool needFade = cursor.NeedToFadeIn;
+            bool running = player.StartRngPlayback(spec, cursor.Canvas, needFade);
+            if (needFade)
             {
+                cursor.NeedToFadeIn = false;
                 worldBattleView!.Compositor!.Palette.SetPalette(
-                    BattlePalette(palette.PaletteId, palette.NightPalette));
-                worldAppliedPaletteId = palette.PaletteId;
-                worldAppliedNightPalette = palette.NightPalette;
+                    BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
+                worldAppliedPaletteId = cursor.ActivePaletteId;
+                worldAppliedNightPalette = cursor.ActiveNightPalette;
                 SyncWorldPaletteColorsFromLut();
             }
             return !running;
@@ -210,19 +220,32 @@ public partial class Main
                 cursor.BufferRevision++;
                 break;
             case BattleVisualIntentKind.Palette:
-                compositor.Palette.SetPalette(BattlePalette(intent.Value, intent.NightPalette));
-                cursor.PaletteChanged = true;
-                worldAppliedPaletteId = intent.Value;
-                worldAppliedNightPalette = intent.NightPalette;
-                SyncWorldPaletteColorsFromLut();
+                cursor.ActivePaletteId = intent.Value;
+                ApplyBattlePalette(cursor, compositor);
+                break;
+            case BattleVisualIntentKind.DayNight:
+                cursor.ActiveNightPalette = intent.NightPalette;
+                ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.FadeToRed:
                 var palette = compositor.Palette.CopyActivePalette();
-                cursor.FadeToRed = ScreenTransitionSession.Start(intent.ScreenTransition!, palette, palette);
+                var redSpec = intent.ScreenTransition ?? ScreenTransitionSpec.FadeToRed(cursor.ActivePaletteId, cursor.ActiveNightPalette);
+                cursor.LastFadeToRedSpec = redSpec;
+                cursor.FadeToRed = ScreenTransitionSession.Start(redSpec, palette, palette);
                 cursor.RedLastTick = worldBattleNow;
                 cursor.PaletteChanged = true;
                 break;
         }
+    }
+
+    private void ApplyBattlePalette(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor)
+    {
+        if (cursor.NeedToFadeIn) return;
+        compositor.Palette.SetPalette(BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
+        cursor.PaletteChanged = true;
+        worldAppliedPaletteId = cursor.ActivePaletteId;
+        worldAppliedNightPalette = cursor.ActiveNightPalette;
+        SyncWorldPaletteColorsFromLut();
     }
 
     // Apply after the view submitted its ordinary battle frame. The view's spell shaders keep
@@ -269,8 +292,7 @@ public partial class Main
 
     private static void ResumePresentedScreenAnimation(DynamicEventWorld world, BattleResult result, BattlePresentationCursor cursor)
     {
-        // An outer command issued by the synchronous continuation owns its newer request.
-        if (world.ScreenAnimationRevision != result.State.Script.Screen.AnimationRevision) return;
+        if (world.ScreenAnimationRevision == cursor.InitialScreenAnimationRevision && !cursor.HasShake && !cursor.HasWave) return;
         for (int step = 0; step < cursor.ShakeSteps; step++) world.StepScreenShake();
         for (int step = 0; step < cursor.WaveSteps; step++) world.StepScreenWave();
     }
@@ -278,13 +300,19 @@ public partial class Main
     private bool HandlePrivateBattleAnyKey(InputEventKey key)
     {
         var cursor = WorldBattleMode == StoryBattlePresentation.HookDialogue ? worldBattleCursor : null;
+        bool choice = cursor?.ChoicePending == true;
         bool rng = cursor?.Transition?.RngPlayback is not null;
-        if (cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
+        if (!choice && cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
         if (key.Pressed)
         {
             if (!key.Echo)
             {
-                if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
+                if (choice)
+                {
+                    if (IsConfirmKey(key)) cursor!.ChoiceDecision = true;
+                    else if (IsCancelKey(key)) cursor!.ChoiceDecision = false;
+                }
+                else if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
                 else cursor!.AnyKey = true;
             }
             GetViewport().SetInputAsHandled();
@@ -338,8 +366,8 @@ public partial class Main
             if (item.Script?.Visual is { } visual)
             {
                 ConsumeBattleVisual(cursor, visual);
-                if (visual.Kind == BattleVisualIntentKind.Palette)
-                    cursor.PaletteApplyRevision = item.State.Script.Palette.ApplyRevision;
+                if (visual.Kind is BattleVisualIntentKind.Palette or BattleVisualIntentKind.DayNight)
+                    cursor.PaletteApplyRevision = Math.Max(0, cursor.PaletteApplyRevision) + 1;
             }
             cursor.EventSequence = item.Sequence;
         }
@@ -352,6 +380,37 @@ public partial class Main
         {
             cursor.DefeatMusic = true;
             audio?.EnterBattleDefeat();
+        }
+    }
+
+    private static ScreenTransitionSpec? ResolveBattleScreenTransition(BattlePresentationCursor cursor, BattleTransitionPresentation transition)
+    {
+        switch (transition.Kind)
+        {
+            case "fadeOut":
+                cursor.NeedToFadeIn = true;
+                return ScreenTransitionSpec.FadeOut(transition.Parameter, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "fadeIn":
+                cursor.NeedToFadeIn = false;
+                return ScreenTransitionSpec.FadeIn(transition.Parameter, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "sceneFade":
+                cursor.NeedToFadeIn = transition.Parameter < 0;
+                return ScreenTransitionSpec.SceneFade(transition.Parameter, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "fadeScene":
+                return ScreenTransitionSpec.FadeScene(transition.Parameter, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "fadeToScene":
+                return ScreenTransitionSpec.FadeToScene(cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "toggleDayNightPalette":
+                cursor.ActiveNightPalette = !cursor.ActiveNightPalette;
+                return ScreenTransitionSpec.ToggleDayNightPalette(transition.Parameter == 0, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "colorFade":
+                cursor.NeedToFadeIn = false;
+                return ScreenTransitionSpec.ColorFade(0, transition.Parameter, false, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            case "redraw" when !transition.RestoreRngBackup && cursor.NeedToFadeIn:
+                cursor.NeedToFadeIn = false;
+                return ScreenTransitionSpec.FadeIn(1, cursor.ActivePaletteId, cursor.ActiveNightPalette);
+            default:
+                return null;
         }
     }
 
@@ -398,7 +457,7 @@ public partial class Main
 
     private bool EnterBattleRoundBoundary(TriggerBattleRequest request, BattlePresentationCursor cursor)
     {
-        if (request.Session.PendingPause is not { Kind: "roundBoundary" } pause) return false;
+        if (request.Session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause) return false;
         cursor.PauseSequence = pause.Sequence;
         WorldBattleMode = StoryBattlePresentation.RoundBoundary;
         if (Display is not null) { Display.ZIndex = 0; Display.SetProcess(false); }
@@ -408,7 +467,7 @@ public partial class Main
     private void ContinueBattleRound(TriggerBattleRequest request, BattlePresentationCursor cursor)
     {
         var session = request.Session;
-        if (session.PendingPause is not { Kind: "roundBoundary" } pause || pause.Sequence != cursor.PauseSequence
+        if (session.PendingPause is not { Category: BattlePauseCategory.RoundBoundary } pause || pause.Sequence != cursor.PauseSequence
             || !session.Acknowledge(pause.Sequence))
             throw new InvalidOperationException("Battle round-control receipt is stale.");
         ConsumeBattleEvents(request, cursor, worldBattleAudio);
@@ -424,7 +483,7 @@ public partial class Main
         {
             if (EnterBattleRoundBoundary(request, cursor)) return true;
             // These boundaries start the private script only after feedback/settlement finishes.
-            if (pause.Kind is "roleHook" or "battleEnd")
+            if (pause.Category is BattlePauseCategory.RoleHook or BattlePauseCategory.BattleEnd)
             {
                 session.Acknowledge(pause.Sequence);
                 ConsumeBattleEvents(request, cursor, audio);
@@ -435,15 +494,20 @@ public partial class Main
                 cursor.PauseSequence = pause.Sequence;
                 cursor.Display = null; cursor.Transition = null; cursor.Cast = null;
                 cursor.Deadline = 0; cursor.Driver = null; cursor.AnyKey = false; cursor.RngStarted = false;
+                cursor.ChoicePending = false; cursor.ChoiceDecision = null;
+                cursor.ResolvedScreenTransition = null; cursor.ScreenTransitionResolved = false;
             }
             if (Display is not null) Display.ZIndex = 200;
-            if (pause.Kind is "movement" or "sceneWait")
+            if (pause.Choice is not null)
             {
-                if (!cursor.Updates.TakeDue(now)) return true;
-                if (!session.Acknowledge(pause.Sequence)) throw new InvalidOperationException("Battle update receipt is stale.");
+                cursor.ChoicePending = true;
+                if (cursor.ChoiceDecision is not bool decision) return true;
+                cursor.ChoicePending = false;
+                cursor.ChoiceDecision = null;
+                if (!session.SelectChoice(pause.Sequence, decision))
+                    throw new InvalidOperationException("Battle choice receipt is stale.");
                 ConsumeBattleEvents(request, cursor, audio);
-                // A late callback advances one logical update, even if another update is already parked.
-                return session.PendingPause is not null;
+                continue;
             }
             if (pause.Dialogue is { } dialogue)
             {
@@ -482,6 +546,11 @@ public partial class Main
                 cursor.Transition ??= new(Guid.NewGuid(), new("battle", "setup", pause.ScriptAddress),
                     transition.Kind, transition.Parameter, transition.ScreenTransition, transition.RngPlayback,
                     transition.RestoreRngBackup);
+                if (!cursor.ScreenTransitionResolved)
+                {
+                    cursor.ResolvedScreenTransition = transition.ScreenTransition ?? ResolveBattleScreenTransition(cursor, transition);
+                    cursor.ScreenTransitionResolved = true;
+                }
                 if (transition.Kind == "waitForAnyKey")
                 {
                     if (cursor.Deadline == 0)
@@ -493,7 +562,7 @@ public partial class Main
                     if (!cursor.AnyKey) return true;
                     cursor.AnyKey = false;
                 }
-                else if (transition.ScreenTransition is { } screen)
+                else if (cursor.ResolvedScreenTransition is { } screen)
                 {
                     if (!StepBattleScreenTransition(request, cursor, screen, now)) return true;
                 }

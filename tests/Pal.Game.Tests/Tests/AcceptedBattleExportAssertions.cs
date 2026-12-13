@@ -1,4 +1,3 @@
-#if DEBUG
 using System;
 using System.IO;
 using System.Linq;
@@ -10,6 +9,50 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
+internal static class BattleResultAssertions
+{
+    /// <summary>Asserts full BattleResult equivalence while reporting only the first differing field/event
+    /// instead of dumping hundreds of kilobytes of serialized JSON into test logs.</summary>
+    internal static void AssertEquivalent(BattleResult? actual, BattleResult? expected, string? failureMessage = null)
+    {
+        string prefix = string.IsNullOrWhiteSpace(failureMessage) ? "" : failureMessage + " ";
+        AssertThat(actual is not null).OverrideFailureMessage($"{prefix}Actual BattleResult is null.").IsTrue();
+        AssertThat(expected is not null).OverrideFailureMessage($"{prefix}Expected BattleResult is null.").IsTrue();
+        AssertThat(actual!.Outcome).OverrideFailureMessage($"{prefix}Outcome differs.").IsEqual(expected!.Outcome);
+        AssertThat(actual.ScriptResultWord).OverrideFailureMessage($"{prefix}ScriptResultWord differs.").IsEqual(expected.ScriptResultWord);
+        AssertThat(actual.BranchAddress).OverrideFailureMessage($"{prefix}BranchAddress differs.").IsEqual(expected.BranchAddress);
+        AssertThat(actual.RandomState).OverrideFailureMessage($"{prefix}RandomState differs.").IsEqual(expected.RandomState);
+        AssertThat(actual.ExperienceGranted).OverrideFailureMessage($"{prefix}ExperienceGranted differs.").IsEqual(expected.ExperienceGranted);
+        AssertThat(actual.CashGranted).OverrideFailureMessage($"{prefix}CashGranted differs.").IsEqual(expected.CashGranted);
+        AssertThat(actual.EventHash).OverrideFailureMessage($"{prefix}EventHash differs.").IsEqual(expected.EventHash);
+        AssertThat(JsonSerializer.Serialize(actual.State))
+            .OverrideFailureMessage($"{prefix}Final BattleStateSnapshot differs.")
+            .IsEqual(JsonSerializer.Serialize(expected.State));
+        AssertThat(JsonSerializer.Serialize(actual.Growth))
+            .OverrideFailureMessage($"{prefix}VictorySettlement Growth differs.")
+            .IsEqual(JsonSerializer.Serialize(expected.Growth));
+        AssertThat(JsonSerializer.Serialize(actual.ScriptOutcomes))
+            .OverrideFailureMessage($"{prefix}ScriptOutcomes differ.")
+            .IsEqual(JsonSerializer.Serialize(expected.ScriptOutcomes));
+        int count = Math.Min(actual.Events.Count, expected.Events.Count);
+        for (int i = 0; i < count; i++)
+        {
+            string actualJson = JsonSerializer.Serialize(actual.Events[i]);
+            string expectedJson = JsonSerializer.Serialize(expected.Events[i]);
+            if (!string.Equals(actualJson, expectedJson, StringComparison.Ordinal))
+            {
+                AssertThat(actualJson)
+                    .OverrideFailureMessage($"{prefix}First differing BattleEvent at index {i} (actual.Count={actual.Events.Count}, expected.Count={expected.Events.Count}).")
+                    .IsEqual(expectedJson);
+            }
+        }
+        AssertThat(actual.Events.Count)
+            .OverrideFailureMessage($"{prefix}Events.Count differs after matching prefix.")
+            .IsEqual(expected.Events.Count);
+    }
+}
+
+#if DEBUG
 internal static class AcceptedBattleExportAssertions
 {
     internal sealed record Export(string SetupJson, string FixedJson, string SetupPath);
@@ -42,7 +85,7 @@ internal static class AcceptedBattleExportAssertions
     // Battle events are observations, not an input recording.
     internal static void AssertFirstConfirmedAttacks(Export exported, BattleResult actual)
     {
-        var offline = BattleSession.FromJson(exported.SetupJson, exported.FixedJson);
+        var offline = BattleSession.FromJsonPresented(exported.SetupJson, exported.FixedJson);
         for (int input = 0; input < 3000 && offline.Result is null; input++)
         {
             if (offline.PendingPause is { } pause) AssertThat(offline.Acknowledge(pause.Sequence)).IsTrue();
@@ -53,7 +96,7 @@ internal static class AcceptedBattleExportAssertions
         }
         AssertThat(offline.Result is not null).IsTrue();
         AssertThat(offline.Result!.EventHash).IsEqual(actual.EventHash);
-        AssertThat(JsonSerializer.Serialize(offline.Result)).IsEqual(JsonSerializer.Serialize(actual));
+        BattleResultAssertions.AssertEquivalent(offline.Result, actual);
     }
 }
 #endif

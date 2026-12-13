@@ -1061,7 +1061,13 @@ public partial class Main
         view.AttachAudio(audio);
         worldBattleAudio = audio;
         worldBattleRequest = pending;
-        worldBattleCursor = new(worldBattleScriptUpdates, pending.Setup.State.Script.Screen, canvas);
+        worldBattleCursor = new(worldBattleScriptUpdates,
+            dynamicSession?.World.CaptureBattleScreen() ?? new ScreenScriptFacts(), canvas)
+        {
+            ActivePaletteId = dynamicSession?.World.PaletteId ?? worldAppliedPaletteId,
+            ActiveNightPalette = dynamicSession?.World.NightPalette ?? worldAppliedNightPalette,
+            NeedToFadeIn = dynamicSession?.World.NeedToFadeIn ?? false
+        };
         worldBattleVisual = visual;
         worldBattleTeam = team;
         worldBattleView = view;
@@ -1462,7 +1468,7 @@ public partial class Main
                 throw new InvalidOperationException("Battle presentation completion is not owned by its accepted session.");
             BattlePresentationResult = completion;
             presentationLastActionSequence = worldBattleCursor?.ActionSequence ?? 0;
-            worldBattleAudio?.ExitBattle(completion.State.Script.Audio);
+            worldBattleAudio?.ExitBattle();
             ClearWorldBattleState();
             CompleteBattlePresentationSequence();
             return;
@@ -1480,11 +1486,11 @@ public partial class Main
         {
             // This exact result's screen fact is about to be installed. A later outer opcode
             // creates another spec identity and retains its own normal presentation.
-            worldAppliedFadeToRedSpec = completion.State.Script.Screen.LastFadeToRed;
+            worldAppliedFadeToRedSpec = screenCursor.LastFadeToRedSpec;
             worldFadeToRedSession = presentedRed;
             worldFadeToRedLastTickMs = screenCursor.RedLastTick;
-            worldAppliedPaletteId = completion.State.Script.Palette.PaletteId;
-            worldAppliedNightPalette = completion.State.Script.Palette.NightPalette;
+            worldAppliedPaletteId = screenCursor.ActivePaletteId;
+            worldAppliedNightPalette = screenCursor.ActiveNightPalette;
         }
         if (screenCursor.CanvasChanged) dynamicSession!.World.CutsceneCanvas.CopyFrom(screenCursor.Canvas);
         screenCursor.Cutscenes?.Dispose();
@@ -1498,9 +1504,22 @@ public partial class Main
         }
         ClearWorldBattleState();
 
-        dynamicSession!.World.Audio.ExitBattle(completion.State.Script.Audio);
-        if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion))
-            throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
+        dynamicSession!.World.Audio.ExitBattle();
+        void CaptureCommittedFadeToRed()
+        {
+            if (screenCursor.FadeToRed is not null)
+                worldAppliedFadeToRedSpec = dynamicSession.World.LastFadeToRedSpec;
+        }
+        dynamicSession.World.WorldChanged += CaptureCommittedFadeToRed;
+        try
+        {
+            if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion))
+                throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
+        }
+        finally
+        {
+            dynamicSession.World.WorldChanged -= CaptureCommittedFadeToRed;
+        }
         if (screenCursor.PaletteApplyRevision >= 0)
             dynamicSession.World.AcknowledgePaletteApply(screenCursor.PaletteApplyRevision);
         ResumePresentedScreenAnimation(dynamicSession.World, completion, screenCursor);
