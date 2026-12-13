@@ -1447,10 +1447,9 @@ try {
                     Invoke-IntegrationTarget -ProjectScope 'prepare' -Filter '' -GodotPathOpt $godotOpt -EmitJunit -ArtifactsDir $artifactsDir -State $state
                 }
                 'game' {
-                    # Partition into four disjoint Godot sessions: Profiles+Prepare, World+Cutscene+Audio+Dialogue (M10 heavy world/soak + dialogue fixtures),
-                    # Process (child-process CLI/mount suites), and remaining Runtime/Scene/Battle, so no single process
-                    # accumulates enough RefCounted Gen2 wrappers to trigger Godot 4.7.2's mono_object_disposed_baseref GC crash on Linux
-                    # or exceeds the 600s per-host test timeout.
+                    # Run the full non-RealAssets/non-E2E Pal.Game.Tests suite in a single Godot session.
+                    # PAL0007 enforces ResourceLoader.CacheMode.IgnoreDeep across Pal.Game and Pal.Game.Tests,
+                    # preventing Godot 4.7.2's ResourceCache GC finalizer crash without session partitioning.
                     Invoke-PalLintOnce
                     Invoke-WithPalEngineSerialLock -OwnerLabel 'ci-game' -RepositoryRoot $script:RepoRoot -ScriptBlock {
                         $prevCiGameAssetsPackDir = $env:PAL_ASSETS_PACK_DIR
@@ -1458,22 +1457,10 @@ try {
                             Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue
                             Ensure-GodotImportCache -GodotPathOpt $godotOpt
                             $godot = Resolve-ReadyGodotBinary -ExplicitPath $godotOpt
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.ProfilesPrepare' `
+                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests' `
                                 -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
                                 -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter '(TestCategory=Profiles|TestCategory=Prepare)&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.WorldAndCutscene' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter '(TestCategory=MultiScene|TestCategory=Audio|TestCategory=Cutscene|TestCategory=Dialogue)&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Process' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter 'TestCategory=Process&TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
-                            Invoke-DotnetTestStep -Name 'Pal.Game.Tests.Runtime' `
-                                -ProjectRelPath 'tests/Pal.Game.Tests/Pal.Game.Tests.csproj' `
-                                -ArtifactsDir $artifactsDir -RunSettingsRelPath 'tests/Pal.Game.Tests/game.runsettings' `
-                                -Filter 'TestCategory!=Profiles&TestCategory!=Prepare&TestCategory!=MultiScene&TestCategory!=Audio&TestCategory!=Cutscene&TestCategory!=Dialogue&TestCategory!=Process&TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
+                                -Filter 'TestCategory!=RealAssets&TestCategory!=E2E' -EmitJunit -BlameHang -GodotExe $godot -State $state
                         } finally {
                             if ($null -eq $prevCiGameAssetsPackDir) { Remove-Item Env:PAL_ASSETS_PACK_DIR -ErrorAction SilentlyContinue }
                             else { $env:PAL_ASSETS_PACK_DIR = $prevCiGameAssetsPackDir }
