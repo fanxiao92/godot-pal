@@ -86,14 +86,14 @@ public sealed class BattleEffectIndexResolverTests
     }
 
     [Fact]
-    public void Battle_sprite_load_policy_enforces_conditional_fail_closed_and_legal_empty_chunk_skip()
+    public void Battle_sprite_load_policy_enforces_fail_closed_and_legal_empty_chunk_skip()
     {
-        // Unconfigured directory -> synthetic fallback for unit tests
+        // Unconfigured directory -> FailMissing (fail-closed; no synthetic fallback)
         Assert.Equal(
-            BattleSpriteLoadResolution.UseSyntheticFallback,
+            BattleSpriteLoadResolution.FailMissing,
             BattleSpriteLoadPolicy.ResolveEnemySprite(directoryConfigured: false, chunkId: 5, spriteFound: false, frameCount: 0));
         Assert.Equal(
-            BattleSpriteLoadResolution.UseSyntheticFallback,
+            BattleSpriteLoadResolution.FailMissing,
             BattleSpriteLoadPolicy.ResolveFighterSprite(directoryConfigured: false, chunkId: 2, spriteFound: false, frameCount: 0));
 
         // Configured directory + loaded non-empty sprite -> UseLoaded

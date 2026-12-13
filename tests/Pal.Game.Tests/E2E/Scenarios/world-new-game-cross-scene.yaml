@@ -1,6 +1,8 @@
 name: world-new-game-cross-scene
 version: "1"
 description: "M8-A representative real multi-scene storyline: Scene 1 normal New Game -> Scene 2 (Yuhang Inn 2F) onEnter + Aunt Li autoScript -> real cross-scene transition to Scene 4 (Inn 1F) -> PlayerSaveV2 cross-process restart restore & cross-scene event object state persistence."
+requireGolden: true
+consumedAssetsProfiles: [menu]
 timeoutSeconds: 180
 battleCapacity: 0
 tolerancePercent: 1.0
@@ -9,15 +11,8 @@ phases:
     saveNamespace: "user://t3-e2e-world-cross-scene"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-world-cross-scene
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-world-cross-scene"
     steps:
       - action: wait
         condition: "updates >= 1"
@@ -68,13 +63,13 @@ phases:
       - action: capture
         name: "02-scene4-inn-lobby"
         settleFrames: 3
-      # Save PlayerSaveV2 to Slot 1 via formal System menu (Escape -> Down -> Enter -> Enter -> Enter)
+      # Save PlayerSaveV2 to Slot 1 via formal System menu (Escape -> Up -> Enter -> Enter -> Enter)
       - action: key_tap
         key: Escape
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait
@@ -98,15 +93,8 @@ phases:
     saveNamespace: "user://t3-e2e-world-cross-scene"
     cleanupSaveBefore: false
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-world-cross-scene
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-world-cross-scene"
     steps:
       - action: wait
         condition: "updates >= 1"
@@ -127,7 +115,7 @@ phases:
       - action: wait
         condition: "menu.mode == MainMenu"
       - action: key_tap
-        key: Down
+        key: Up
       - action: key_tap
         key: Enter
       - action: wait
@@ -157,3 +145,37 @@ phases:
       - action: capture
         name: "03-restored-scene4-v2"
         settleFrames: 3
+      # Scene 4 exploration boundary (migrated from retired boot-and-explore.yaml):
+      # Walk in Scene 4 inn lobby from (1568,1504) -> (1440,1440) where NE neighbor (1456,1432) is blocked.
+      - action: key_hold
+        key: Left
+        condition: "leader.x == 1440 && leader.y == 1440"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1440"
+          - "leader.y == 1440"
+      # 1. Collision block without displacement: NE neighbor (1456,1432) is blocked.
+      - action: key_hold
+        key: Up
+        holdUpdates: 4
+        timeoutMs: 10000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1440"
+          - "leader.y == 1440"
+      # 2. Walkable exploration displacement: SE neighbor (1456,1448) is walkable.
+      - action: key_hold
+        key: Right
+        condition: "leader.x == 1456 && leader.y == 1448"
+        timeoutMs: 10000
+      - action: assert
+        assertions:
+          - "failure == null"
+          - "world.sceneId == 4"
+          - "leader.x == 1456"
+          - "leader.y == 1448"

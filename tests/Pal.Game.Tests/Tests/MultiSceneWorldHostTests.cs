@@ -64,23 +64,26 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase]
-    public void World_manifest_cli_arguments_validate_and_reject_invalid_combinations()
+    public void Game_scene_configuration_validates_root_and_rejects_invalid_options()
     {
-        var valid = GameSceneConfiguration.FromArguments(
-            "--world-manifest", "res://Assets/TestWorld/WorldManifest.tres",
-            "--story-language", "en",
-            "--save-directory", "user://m8-saves",
-            "--battle-seed", "42");
-        AssertThat(valid.WorldManifest).IsEqual("res://Assets/TestWorld/WorldManifest.tres");
+        var valid = GameSceneConfiguration.Create(
+            assetRootUri: "res://Assets/TestWorld",
+            titleMenu: false,
+            language: "en",
+            saveDirectory: "user://m8-saves",
+            battleSeed: 42);
+        AssertThat(valid.AssetRootUri).IsEqual("res://Assets/TestWorld");
+        AssertThat(valid.WorldManifest).IsEqual("res://Assets/TestWorld/World/WorldManifest.tres");
         AssertThat(valid.Language).IsEqual("en");
+        AssertThat(valid.BattleSeed).IsEqual(42UL);
 
-        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest"))
+        AssertThrown(() => GameSceneConfiguration.Create(assetRootUri: ""))
             .IsInstanceOf<InvalidDataException>();
-        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "user://Outside/WorldManifest.tres"))
+        AssertThrown(() => GameSceneConfiguration.Create(assetRootUri: "user://Outside"))
             .IsInstanceOf<InvalidDataException>();
-        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "res://Assets/W.tres", "--story-language", "fr"))
+        AssertThrown(() => GameSceneConfiguration.Create(assetRootUri: "res://Assets/TestWorld", language: "fr"))
             .IsInstanceOf<InvalidDataException>();
-        AssertThrown(() => GameSceneConfiguration.FromArguments("--world-manifest", "res://Assets/W.tres", "--save-directory", "res://bad"))
+        AssertThrown(() => GameSceneConfiguration.Create(assetRootUri: "res://Assets/TestWorld", saveDirectory: "res://bad"))
             .IsInstanceOf<InvalidDataException>();
     }
 
@@ -120,11 +123,12 @@ public class MultiSceneWorldHostTests
             commandsJson: BuildFullLoopCommandsJson());
 
         string saveRoot = "user://m8-world-loop-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "7");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 7);
 
         using var host = new WorldHost(selection);
         try
@@ -211,11 +215,12 @@ public class MultiSceneWorldHostTests
             commandsJson: BuildSaveLoadCommandsJson());
 
         string saveRoot = "user://m8-world-saveload-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new WorldHost(selection);
         try
@@ -320,11 +325,12 @@ public class MultiSceneWorldHostTests
             role0StartingEquipment: [99, 0, 0, 0, 0, 0]);
 
         string saveRoot = "user://m8-world-equip-waitkey-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new WorldHost(selection);
         try
@@ -399,11 +405,12 @@ public class MultiSceneWorldHostTests
             commandsJson: cmds.ToJsonString());
 
         string saveRoot = "user://m10-a9-saveload-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "en",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "en",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new WorldHost(selection);
         try
@@ -695,7 +702,8 @@ public class MultiSceneWorldHostTests
     internal sealed class SyntheticNativeWorldFixture : IDisposable
     {
         private const string FakeSha = "1111111111111111111111111111111111111111111111111111111111111111";
-        public string RootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");
+        public string AssetRootUri { get; } = "res://Assets/RuntimeTests/World-" + Guid.NewGuid().ToString("N");
+        public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
         private readonly Action<Resource, string>? onSaved;
 
@@ -828,6 +836,7 @@ public class MultiSceneWorldHostTests
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = scene2OnTeleport, WEventObjectIndex = 2, NextEventObjectIndex = 3, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 3, MapId = 2, WScriptOnEnter = scene3OnEnter, WScriptOnTeleport = scene3OnTeleport, WEventObjectIndex = 3, NextEventObjectIndex = 4, Selected = true, SpriteIds = [12], SceneResourceUri = RootUri + "/Scenes/Scene-3.tres" });
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)
@@ -912,7 +921,7 @@ public class MultiSceneWorldHostTests
 
         public void Dispose()
         {
-            string full = ProjectSettings.GlobalizePath(RootUri);
+            string full = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(full)) Directory.Delete(full, true);
         }
     }

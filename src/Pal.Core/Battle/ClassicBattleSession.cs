@@ -826,7 +826,7 @@ public sealed partial class ClassicBattleSession
             Enemies = Array.AsReadOnly(Enumerable.Range(0, enemyCount).Select(i => new ClassicBattleEnemyView(i, enemies[i].Id, enemyHp[i])
             {
                 IsEmpty = enemies[i].IsEmpty,
-                ObjectId = enemies[i].ObjectId == 0 && enemyObjectIds[i] == enemies[i].Id ? 0 : enemyObjectIds[i],
+                ObjectId = enemyObjectIds[i],
                 Statuses = enemyStatuses[i].Any(s => s != 0)
                     ? (IReadOnlyList<int>)Array.AsReadOnly(enemyStatuses[i].ToArray()) : Array.Empty<int>(),
                 PoisonIds = enemyPoisons[i].Any(s => s.PoisonId != 0)
@@ -1223,18 +1223,19 @@ public sealed partial class ClassicBattleSession
         // reads the enemy table, so an empty slot admits exactly the canonical all-zero spelling.
         if (e.IsEmpty)
         {
-            if (e.Id != 0 || e.Level != 0 || e.Hp != 0 || e.Attack != 0 || e.Defense != 0 || e.Dexterity != 0
+            if (e.Id != 0 || e.ObjectId != 0 || e.Level != 0 || e.Hp != 0 || e.MaxHealth != 0 || e.Attack != 0 || e.Defense != 0 || e.Dexterity != 0
                 || e.PhysicalResistance != 0 || !Zero(e.Statuses, 9) || !Zero(e.Poisons)
                 || e.TurnStartScript != 0 || e.ReadyScript != 0 || e.BattleEndScript != 0 || e.MagicId != 0
                 || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0
                 || e.Experience != 0 || e.Cash != 0)
-                throw new InvalidDataException("An empty enemy slot must be canonical: id 0, hp 0 and all-zero abilities, hooks and rewards.");
+                throw new InvalidDataException("An empty enemy slot must be canonical: id 0, objectId 0, hp 0, maxHealth 0 and all-zero abilities, hooks and rewards.");
             return;
         }
-        if (e.Id is < 1 or > 65535 || !Word(e.Level) || e.Hp is < 1 or > 32767
+        if (e.Id is < 1 or > 65535 || e.ObjectId is < 1 or > 65535 || !Word(e.Level) || e.Hp is < 1 or > 32767
+            || e.MaxHealth is < 1 or > 65535 || e.Hp > e.MaxHealth
             || !SignedWord(e.Attack) || !SignedWord(e.Defense) || !SignedWord(e.Dexterity)
             || !SignedWord(e.MagicStrength) || !Word(e.PhysicalResistance) || !Word(e.MagicId) || !Word(e.MagicRate))
-            throw new InvalidDataException("Classic combat has invalid or unsupported numeric data (current HP must be 1..32767).");
+            throw new InvalidDataException("Classic combat has invalid or unsupported numeric data (current HP must be 1..32767 and <= MaxHealth, ObjectId must be 1..65535).");
         if (!enableCombatScripts && (!Zero(e.Statuses, 9) || !Zero(e.Poisons) || e.TurnStartScript != 0 || e.ReadyScript != 0
             || e.DualMove != 0 || e.AttackEquivItem != 0 || e.AttackEquivItemRate != 0))
             throw new InvalidDataException("Classic combat does not yet support equipment, statuses, poisons, hooks, cover, attack-all, dual moves or equivalent items.");

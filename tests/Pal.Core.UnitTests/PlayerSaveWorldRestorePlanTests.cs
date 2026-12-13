@@ -204,7 +204,7 @@ public sealed class PlayerSaveWorldRestorePlanTests
         gate.NotifyProductionUpdateCommitted();
         var menu = CampaignFixture.SystemSaveMenu(bundle.RoleLiveState);
         var outcome = gate.TryCapture(gate.CreateRequest(),
-            new ExplorationSaveActivity(null, null, null, null, menu), 1, 1, "campaign/m8@sha256:abcd");
+            new ExplorationSaveActivity(null, null, null, menu), 1, 1, "campaign/m8@sha256:abcd");
         Assert.True(outcome.Captured);
         var save = outcome.Save!;
 
@@ -276,7 +276,7 @@ public sealed class PlayerSaveWorldRestorePlanTests
         var menu = CampaignFixture.SystemSaveMenu(bundle.RoleLiveState);
         // Trigger is null during stable exploration!
         var outcome = gate.TryCapture(gate.CreateRequest(),
-            new ExplorationSaveActivity(null, Trigger: null, null, null, menu), 1, 1, "campaign/m10@sha256:abcd");
+            new ExplorationSaveActivity(null, Trigger: null, null, menu), 1, 1, "campaign/m10@sha256:abcd");
         Assert.True(outcome.Captured);
 
         byte[] encoded = PlayerSaveJson.EncodeToUtf8(outcome.Save!);

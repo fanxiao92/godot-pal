@@ -361,7 +361,7 @@ public sealed class ScreenEffectOpcodesTests
         menu.Open();
         menu.Press(Pal.Core.Menu.ExplorationMenuKey.Confirm); // System
         menu.Press(Pal.Core.Menu.ExplorationMenuKey.Confirm); // Save
-        var activity = new ExplorationSaveActivity(Battle: null, Trigger: null, Dialogue: null, NpcInteraction: null, Menu: menu);
+        var activity = new ExplorationSaveActivity(Battle: null, Trigger: null, Dialogue: null, Menu: menu);
         var saveOutcome = gate.TryCapture(request, activity, saveSlot: 1, savedTimes: 1, contentIdentity: "m9-1-test");
         Assert.Equal(ExplorationSaveRejection.None, saveOutcome.Rejection);
         Assert.NotNull(saveOutcome.Save);

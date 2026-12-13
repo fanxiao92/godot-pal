@@ -59,30 +59,35 @@ if (-not (Test-PathInside -Child $resolvedOut -Parent $artifactsRoot)) {
     throw 'Compare-ReferenceOracle -OutDir must reside under gitignored .artifacts/.'
 }
 
+$oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot
+switch ($Action) {
+    'sync-save' {
+        if ([string]::IsNullOrWhiteSpace($RpgSourcePath) -or -not (Test-Path -LiteralPath $RpgSourcePath -PathType Leaf)) {
+            throw 'sync-save requires an existing -RpgSourcePath (.RPG save anchor).'
+        }
+        if ($TargetRpgName -notmatch '^[1-5]\.rpg$') {
+            throw "TargetRpgName must match ^[1-5]\.rpg$, got '$TargetRpgName'."
+        }
+    }
+    'compose-review' {
+        if ([string]::IsNullOrWhiteSpace($BundleManifest) -or -not (Test-Path -LiteralPath $BundleManifest -PathType Leaf)) {
+            throw 'compose-review requires an existing -BundleManifest (checkpoint-manifest.json).'
+        }
+    }
+}
+
 Invoke-WithPalEngineSerialLock -OwnerLabel "reference-oracle-$Action" -RepositoryRoot $repoRoot -ScriptBlock {
 Invoke-WithPalReferenceOracleLock -OwnerLabel "reference-oracle-$Action" -RepositoryRoot $repoRoot -ScriptBlock {
     switch ($Action) {
         'status' {
-            $oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot
             $hasExe = @(Get-ChildItem -LiteralPath $oracleDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'sdlpal' }).Count -gt 0
             Write-Output "Reference Oracle ready: configured=true; outsideRepo=true; runnerBinaryDetected=$hasExe (private path omitted)"
         }
         'sync-save' {
-            $oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot
-            if ([string]::IsNullOrWhiteSpace($RpgSourcePath) -or -not (Test-Path -LiteralPath $RpgSourcePath -PathType Leaf)) {
-                throw 'sync-save requires an existing -RpgSourcePath (.RPG save anchor).'
-            }
-            if ($TargetRpgName -notmatch '^[1-5]\.rpg$') {
-                throw "TargetRpgName must match ^[1-5]\.rpg$, got '$TargetRpgName'."
-            }
             Copy-Item -LiteralPath $RpgSourcePath -Destination (Join-Path $oracleDir $TargetRpgName) -Force
             Write-Output "Reference Oracle save anchor synced to slot '$TargetRpgName' (private path omitted)."
         }
         'compose-review' {
-            $oracleDir = Assert-ValidOutOfRepoOracleDir -RepoRootPath $repoRoot
-            if ([string]::IsNullOrWhiteSpace($BundleManifest) -or -not (Test-Path -LiteralPath $BundleManifest -PathType Leaf)) {
-                throw 'compose-review requires an existing -BundleManifest (checkpoint-manifest.json).'
-            }
             [void][IO.Directory]::CreateDirectory($resolvedOut)
             $bundle = [IO.File]::ReadAllText($BundleManifest, [Text.Encoding]::UTF8) | ConvertFrom-Json
             $anchors = [Collections.Generic.List[object]]::new()

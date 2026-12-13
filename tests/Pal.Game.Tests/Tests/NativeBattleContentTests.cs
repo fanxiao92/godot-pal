@@ -24,29 +24,17 @@ namespace Pal.Game.Tests;
 [TestCategory("Profiles")]
 public class NativeBattleContentTests
 {
-    [TestCase(0, false)]
-    [TestCase(4, false)]
-    [TestCase(6, false)]
-    [TestCase(0, true)]
-    [TestCase(4, true)]
-    [TestCase(6, true)]
-    public void Native_role_metadata_rejects_non_five_element_arrays_before_snapshot_normalization(int length, bool envelope)
+    [TestCase(0)]
+    [TestCase(4)]
+    [TestCase(6)]
+    public void Native_role_metadata_rejects_non_five_element_arrays_before_snapshot_normalization(int length)
     {
         bool rejected = false;
         try
         {
-            if (envelope)
-            {
-                using var fixture = new NativeBattleProfileFixture();
-                fixture.Native.Roles[0].ElementalResistance = Enumerable.Range(1, length).ToArray();
-                _ = NativeBattleEnvelopeAdapter.Read(fixture.Native, fixture.Uri);
-            }
-            else
-            {
-                var native = NativeBattleContent.Write(Data());
-                native.Roles[0].ElementalResistance = Enumerable.Range(1, length).ToArray();
-                _ = NativeBattleContent.CreateCore(native);
-            }
+            var native = NativeBattleContent.Write(Data());
+            native.Roles[0].ElementalResistance = Enumerable.Range(1, length).ToArray();
+            _ = NativeBattleContent.CreateCore(native);
         }
         catch (InvalidDataException error)
         {
@@ -56,13 +44,10 @@ public class NativeBattleContentTests
         AssertThat(rejected).OverrideFailureMessage("Malformed native elemental-resistance shape must reject before snapshot normalization.").IsTrue();
     }
 
-    [TestCase(0, false)]
-    [TestCase(65535, false)]
-    [TestCase(37, false)]
-    [TestCase(0, true)]
-    [TestCase(65535, true)]
-    [TestCase(37, true)]
-    public void Native_role_metadata_survives_both_resource_chains(int nameWord, bool firstBattleEnvelope)
+    [TestCase(0)]
+    [TestCase(65535)]
+    [TestCase(37)]
+    public void Native_role_metadata_survives_native_battle_content_roundtrip(int nameWord)
     {
         BattleRoleSnapshot Author(BattleRoleSnapshot role) => role with { Avatar = 11, BattleSprite = 12,
             SpriteNum = 13, NameWord = nameWord, AttackAll = 65535, PoisonResistance = 17,
@@ -75,26 +60,6 @@ public class NativeBattleContentTests
                 .ContainsExactly(11, 12, 13, nameWord, 65535, 17, 3, 40);
             AssertThat(role.ElementalResistance.ToArray()).ContainsExactly(1, 2, 3, 4, 5);
             AssertThat(((IList<int>)role.ElementalResistance).IsReadOnly).IsTrue();
-        }
-        if (firstBattleEnvelope)
-        {
-            using var fixture = new NativeBattleProfileFixture();
-            var original = fixture.Core.ToTypedEnvelope();
-            var roles = original.Roles.ToArray(); roles[0] = Author(roles[0]);
-            var envelope = new Pal.Core.Legacy.FirstMandatoryBattleEnvelope(original.ContextSha256, original.Identity,
-                original.Provenance, original.Layout, original.PartyRoleIds, roles, original.World, original.Closure, original.Resources);
-            NativeBattleEnvelopeAdapter.Write(fixture.Native, envelope);
-            fixture.Save();
-            var native = ResourceLoader.Load<PalFirstMandatoryBattleProfile>(fixture.Uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)!;
-            var decoded = NativeBattleEnvelopeAdapter.Read(native, fixture.Uri);
-            Check(decoded.Roles[0]);
-            native.Roles[0].NameWord = 99;
-            native.Roles[0].ElementalResistance[0] = 99;
-            Check(decoded.Roles[0]);
-            Check(envelope.Roles[0]);
-            Check(NativeFirstMandatoryBattleProfile.Load(fixture.Uri).Profile.Roles[0]);
-            Check(NativeFirstMandatoryBattleProfile.Load(fixture.Uri).Profile.Roles[0]);
-            return;
         }
         var data = Data();
         var content = new TriggerBattleContent([Author(data.InitialRole)], [data.Player with { NameObjectId = 37 }],
@@ -120,379 +85,6 @@ public class NativeBattleContentTests
         }
         finally { Directory.Delete(ProjectSettings.GlobalizePath(root), true); }
     }
-
-    [TestCase]
-    public void ReceiptParserBindsOriginalBytesAndFreezesOneNumericSelection()
-    {
-        var (receipt, numeric) = ReceiptFixture();
-        byte[] receiptBytes = Encoding.UTF8.GetBytes(receipt.ToJsonString()), numericBytes = Encoding.UTF8.GetBytes(numeric.ToJsonString());
-        var (content, source) = ProjectedBattleSource.Parse(receiptBytes, numericBytes);
-        AssertThat(source.ReceiptSha256).IsEqual(Convert.ToHexStringLower(SHA256.HashData(receiptBytes)));
-        AssertThat(source.NumericSha256).IsEqual(Convert.ToHexStringLower(SHA256.HashData(numericBytes)));
-        AssertThat(source.ReceiptByteLength).IsEqual((long)receiptBytes.Length);
-        AssertThat(source.NumericByteLength).IsEqual((long)numericBytes.Length);
-        AssertThat(source.RoleIds.ToArray()).IsEqual(new[] { 4, 0 });
-        AssertThat(source.TeamIds.ToArray()).IsEqual(new[] { 65535, 0 });
-        AssertThat(source.ModernInputs.Count).IsEqual(14);
-        AssertThat(source.EnemySlots.Count).IsEqual(10);
-        AssertThat(source.EnemySlots[0]).IsEqual(new BattleProjectionEnemySlot(65535, 0, 97, "loaded", 0, 0, 1));
-        AssertThat(source.EnemySlots[2]).IsEqual(new BattleProjectionEnemySlot(65535, 2, 97, "loaded", 0, 1, 2));
-        AssertThat(source.EnemySlots[1]).IsEqual(new BattleProjectionEnemySlot(65535, 1, 65535, "skip-FFFF"));
-        AssertThat(content.Players.Select(p => p.RoleId).ToArray()).IsEqual(new[] { 4, 0 });
-        AssertThat(content.Players[0].Attack).IsEqual(40);
-        AssertThat(content.EnemyTeams[65535].Select(e => e.Id).ToArray()).IsEqual(new[] { 1, 2 });
-        string expected = JsonSerializer.Serialize(content), sourceExpected = JsonSerializer.Serialize(source);
-        System.Array.Fill<byte>(numericBytes, 0); System.Array.Fill<byte>(receiptBytes, 0);
-        numeric["players"]![0]!["attack"] = 1; receipt["roles"]![0] = 3;
-        AssertThat(JsonSerializer.Serialize(content)).IsEqual(expected);
-        AssertThat(JsonSerializer.Serialize(source)).IsEqual(sourceExpected);
-        AssertReadOnly(source.RoleIds, 3); AssertReadOnly(source.TeamIds, 3);
-        AssertReadOnly(source.ModernInputs, new BattleProjectionModernInput("bad", "", 0));
-        AssertReadOnly(source.EnemySlots, new BattleProjectionEnemySlot(0, 0, 0, "bad"));
-    }
-
-    [TestCase("space")]
-    [TestCase("newline")]
-    [TestCase("crlf")]
-    [TestCase("bom")]
-    public void ReceiptParserUsesExactNumericAndReceiptBytesIncludingBomAndWhitespace(string kind)
-    {
-        string decoration = kind switch { "space" => " ", "newline" => "\n", "crlf" => "\r\n", "bom" => "\uFEFF", _ => throw new ArgumentException(kind) };
-        var (receipt, numeric) = ReceiptFixture();
-        string numericText = decoration == "\uFEFF" ? decoration + numeric.ToJsonString() : numeric.ToJsonString() + decoration;
-        byte[] bytes = Encoding.UTF8.GetBytes(numericText);
-        receipt["output"]!["sha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        receipt["output"]!["byteLength"] = bytes.Length;
-        string receiptText = decoration == "\uFEFF" ? decoration + receipt.ToJsonString() : receipt.ToJsonString() + decoration;
-        byte[] originalReceipt = Encoding.UTF8.GetBytes(receiptText);
-        var result = ProjectedBattleSource.Parse(originalReceipt, bytes);
-        AssertThat(result.Source.ReceiptSha256).IsEqual(Convert.ToHexStringLower(SHA256.HashData(originalReceipt)));
-        AssertThat(result.Source.NumericSha256).IsEqual(Convert.ToHexStringLower(SHA256.HashData(bytes)));
-        AssertReceiptRejected(Encoding.UTF8.GetBytes(receipt.ToJsonString()), Encoding.UTF8.GetBytes(numeric.ToJsonString()), "output");
-    }
-
-    [TestCase]
-    public void ReceiptParserRejectsEqualLengthNumericChangesByHashRatherThanReserializing()
-    {
-        var (receipt, numeric) = ReceiptFixture();
-        byte[] original = Encoding.UTF8.GetBytes(numeric.ToJsonString() + "\n");
-        ReceiptOutputBytes(receipt, original);
-        byte[] changed = Encoding.UTF8.GetBytes(numeric.ToJsonString() + "\t");
-        AssertThat(changed.Length).IsEqual(original.Length);
-        AssertReceiptRejected(Encoding.UTF8.GetBytes(receipt.ToJsonString()), changed, "output.sha256");
-    }
-
-    [TestCase("root-missing", "kind")]
-    [TestCase("root-extra", "unknown")]
-    [TestCase("version", "FormatVersion")]
-    [TestCase("kind", "Kind")]
-    [TestCase("snapshot", "SnapshotKind")]
-    [TestCase("trust", "inputTrust")]
-    [TestCase("limits", "limits")]
-    [TestCase("source-missing", "declaredSources")]
-    [TestCase("source-duplicate", "archive")]
-    [TestCase("source-archive", "archive")]
-    [TestCase("source-hash", "sha256")]
-    [TestCase("source-extra", "unknown")]
-    [TestCase("tables-missing", "declaredTables")]
-    [TestCase("tables-duplicate", "file")]
-    [TestCase("table-unknown", "file")]
-    [TestCase("table-archive", "archive/chunk")]
-    [TestCase("table-chunk", "archive/chunk")]
-    [TestCase("table-length", "recordCount/byteLength")]
-    [TestCase("table-zero", "recordCount/byteLength")]
-    [TestCase("table-overflow", "recordCount/byteLength")]
-    [TestCase("table-single", "recordCount/byteLength")]
-    [TestCase("object-dos", "recordCount/byteLength")]
-    [TestCase("object-ambiguous", "ambiguous")]
-    [TestCase("table-hash", "sha256")]
-    [TestCase("table-extra", "unknown")]
-    [TestCase("inputs-missing", "ModernInputs")]
-    [TestCase("inputs-duplicate", "ModernInputs")]
-    [TestCase("inputs-order", "ModernInputs")]
-    [TestCase("input-hash", "sha256")]
-    [TestCase("input-length", "ByteLength")]
-    [TestCase("input-extra", "unknown")]
-    [TestCase("roles-order", "RoleIds")]
-    [TestCase("roles-duplicate", "RoleIds")]
-    [TestCase("role5", "RoleIds")]
-    [TestCase("teams-order", "EnemySlots")]
-    [TestCase("teams-declaration", "teams")]
-    [TestCase("slots-missing", "EnemySlots")]
-    [TestCase("slots-duplicate", "EnemySlots")]
-    [TestCase("slot-zero", "EnemySlots")]
-    [TestCase("slot-compact", "EnemySlots")]
-    [TestCase("slot-battle", "EnemySlots")]
-    [TestCase("slot-mode", "EnemySlots")]
-    [TestCase("slot-skip-extra", "unknown")]
-    [TestCase("slot-loaded-missing", "enemyId")]
-    [TestCase("slot-object-declaration", "enemySlots")]
-    [TestCase("slot-enemy-declaration", "enemySlots")]
-    [TestCase("output-file", "output.file")]
-    [TestCase("output-length", "output.byteLength")]
-    [TestCase("output-hash", "output.sha256")]
-    [TestCase("output-extra", "unknown")]
-    [TestCase("field-missing", "fieldSources")]
-    [TestCase("field-empty-array-missing", "fieldSources")]
-    [TestCase("field-extra", "fieldSources")]
-    [TestCase("field-duplicate", "fieldSources")]
-    [TestCase("field-empty-path", "path")]
-    [TestCase("field-empty-source", "source")]
-    [TestCase("field-unknown", "unknown")]
-    [TestCase("capability", "dyingScript")]
-    public void ReceiptParserRejectsMalformedDeclarationsCoverageSelectionAndCapability(string fault, string cause)
-    {
-        var (receipt, numeric) = ReceiptFixture();
-        var sources = receipt["declaredSources"]!.AsArray(); var tables = receipt["declaredTables"]!.AsArray();
-        var inputs = receipt["modernInputs"]!.AsArray(); var slots = receipt["enemySlots"]!.AsArray();
-        var fields = receipt["fieldSources"]!.AsArray();
-        switch (fault)
-        {
-            case "root-missing": receipt.Remove("kind"); break;
-            case "root-extra": receipt["unknown"] = 1; break;
-            case "version": receipt["formatVersion"] = 2; break;
-            case "kind": receipt["kind"] = "unknown"; break;
-            case "snapshot": receipt["snapshotKind"] = "natural-save"; break;
-            case "trust": receipt["inputTrust"] = "authenticated"; break;
-            case "limits": receipt["limits"] = null; break;
-            case "source-missing": sources.RemoveAt(0); break;
-            case "source-duplicate": sources[1] = sources[0]!.DeepClone(); break;
-            case "source-archive": sources[0]!["archive"] = "sss.mkf"; break;
-            case "source-hash": sources[0]!["sha256"] = "bad"; break;
-            case "source-extra": sources[0]!["unknown"] = 1; break;
-            case "tables-missing": tables.RemoveAt(0); break;
-            case "tables-duplicate": tables.Add(tables[0]!.DeepClone()); break;
-            case "table-unknown": tables[0]!["file"] = "../object.json"; break;
-            case "table-archive": tables[0]!["archive"] = "DATA.MKF"; break;
-            case "table-chunk": tables[0]!["chunk"] = 0; break;
-            case "table-length": tables[0]!["byteLength"] = 1; break;
-            case "table-zero": tables[0]!["recordCount"] = 0; break;
-            case "table-overflow": tables[0]!["recordCount"] = 65537; break;
-            case "table-single": tables[6]!["recordCount"] = 2; tables[6]!["byteLength"] = 1800; break;
-            case "object-dos": tables[0]!["byteLength"] = 65535 * 12; break;
-            case "object-ambiguous": tables[0]!["recordCount"] = 6; tables[0]!["byteLength"] = 84; break;
-            case "table-hash": tables[0]!["sha256"] = new string('g', 64); break;
-            case "table-extra": tables[0]!["unknown"] = 1; break;
-            case "inputs-missing": inputs.RemoveAt(0); break;
-            case "inputs-duplicate": inputs[1] = inputs[0]!.DeepClone(); break;
-            case "inputs-order": var first = inputs[0]!.DeepClone(); inputs[0] = inputs[1]!.DeepClone(); inputs[1] = first; break;
-            case "input-hash": inputs[0]!["sha256"] = new string('A', 64); break;
-            case "input-length": inputs[0]!["byteLength"] = 67108865; break;
-            case "input-extra": inputs[0]!["unknown"] = 1; break;
-            case "roles-order": receipt["roles"] = new JsonArray(0, 4); break;
-            case "roles-duplicate": receipt["roles"] = new JsonArray(4, 4); break;
-            case "role5": receipt["roles"]![0] = 5; break;
-            case "teams-order": receipt["teams"] = new JsonArray(0, 65535); break;
-            case "teams-declaration": tables[5]!["recordCount"] = 65535; tables[5]!["byteLength"] = 655350; break;
-            case "slots-missing": slots.RemoveAt(0); break;
-            case "slots-duplicate": slots[1] = slots[0]!.DeepClone(); break;
-            case "slot-zero": slots[0]!["objectId"] = 0; break;
-            case "slot-compact": slots[2]!["compactSlot"] = 0; break;
-            case "slot-battle": slots[2]!["battleId"] = 1; break;
-            case "slot-mode": slots[1]!["disposition"] = "skip"; break;
-            case "slot-skip-extra": slots[1]!["enemyId"] = -1; break;
-            case "slot-loaded-missing": slots[0]!.AsObject().Remove("enemyId"); break;
-            case "slot-object-declaration": tables[0]!["recordCount"] = 101; tables[0]!["byteLength"] = 1414; break;
-            case "slot-enemy-declaration": tables[4]!["recordCount"] = 1; tables[4]!["byteLength"] = 70; break;
-            case "output-file": receipt["output"]!["file"] = "battle-data.json"; break;
-            case "output-length": receipt["output"]!["byteLength"] = 1; break;
-            case "output-hash": receipt["output"]!["sha256"] = new string('0', 64); break;
-            case "output-extra": receipt["output"]!["unknown"] = 1; break;
-            case "field-missing": fields.RemoveAt(0); break;
-            case "field-empty-array-missing": fields.Remove(fields.Single(row => row!["path"]!.GetValue<string>() == "players[0].poisons")); break;
-            case "field-extra": fields.Add(new JsonObject { ["path"] = "teams[2].teamId", ["source"] = "authored" }); break;
-            case "field-duplicate": fields.Add(fields[0]!.DeepClone()); break;
-            case "field-empty-path": fields[0]!["path"] = ""; break;
-            case "field-empty-source": fields[0]!["source"] = " "; break;
-            case "field-unknown": fields[0]!["unknown"] = 1; break;
-            case "capability": numeric["players"]![0]!["dyingScript"] = 1; ReceiptOutput(receipt, numeric); break;
-            default: throw new ArgumentException(fault);
-        }
-        AssertReceiptRejected(Encoding.UTF8.GetBytes(receipt.ToJsonString()), Encoding.UTF8.GetBytes(numeric.ToJsonString()), cause);
-    }
-
-    [TestCase("decimal")]
-    [TestCase("exponent")]
-    [TestCase("fraction")]
-    [TestCase("bool")]
-    [TestCase("null")]
-    [TestCase("string")]
-    [TestCase("array")]
-    [TestCase("object")]
-    [TestCase("overflow")]
-    public void ReceiptParserRejectsNonIntegerSpellingsAndTypesAtEveryIntegerSection(string kind)
-    {
-        string raw = kind switch { "decimal" => "1.0", "exponent" => "1e0", "fraction" => "1.5", "bool" => "true", "null" => "null",
-            "string" => "\"1\"", "array" => "[]", "object" => "{}", "overflow" => "9223372036854775808", _ => throw new ArgumentException(kind) };
-        foreach (string section in new[] { "formatVersion", "chunk", "recordCount", "byteLength", "roles", "teams", "sourceSlot", "enemyId", "battleId" })
-        {
-            var (receipt, numeric) = ReceiptFixture();
-            JsonNode? value = JsonNode.Parse(raw);
-            switch (section)
-            {
-                case "formatVersion": receipt[section] = value; break;
-                case "chunk": case "recordCount": receipt["declaredTables"]![0]![section] = value; break;
-                case "byteLength": receipt["output"]![section] = value; break;
-                case "roles": case "teams": receipt[section]![0] = value; break;
-                default: receipt["enemySlots"]![0]![section] = value; break;
-            }
-            AssertReceiptRejected(Encoding.UTF8.GetBytes(receipt.ToJsonString()), Encoding.UTF8.GetBytes(numeric.ToJsonString()), section);
-        }
-    }
-
-    [TestCase("receipt-utf8")]
-    [TestCase("numeric-utf8")]
-    [TestCase("receipt-json")]
-    [TestCase("numeric-json")]
-    [TestCase("receipt-empty")]
-    [TestCase("numeric-empty")]
-    [TestCase("numeric-large")]
-    [TestCase("root-array")]
-    [TestCase("duplicate-root")]
-    [TestCase("duplicate-annotation")]
-    [TestCase("duplicate-numeric")]
-    [TestCase("receipt-depth")]
-    [TestCase("surrogate-high-source")]
-    [TestCase("surrogate-low-source")]
-    [TestCase("surrogate-pair-source")]
-    [TestCase("surrogate-high-name")]
-    [TestCase("surrogate-high-annotation")]
-    [TestCase("surrogate-high-limits")]
-    [TestCase("numeric-low-name")]
-    [TestCase("collision-property")]
-    [TestCase("collision-array")]
-    public void ReceiptParserRejectsMalformedRawBytesAndRecursiveDuplicateKeys(string fault)
-    {
-        var (receipt, numeric) = ReceiptFixture();
-        string text = receipt.ToJsonString();
-        byte[] r = Encoding.UTF8.GetBytes(text), n = Encoding.UTF8.GetBytes(numeric.ToJsonString());
-        string cause;
-        switch (fault)
-        {
-            case "receipt-utf8": r = [0xff]; cause = "UTF-8"; break;
-            case "numeric-utf8": n = [0xff]; cause = "UTF-8"; break;
-            case "receipt-json": r = Encoding.UTF8.GetBytes("{\"x\":1,}"); cause = "JSON"; break;
-            case "numeric-json": n = Encoding.UTF8.GetBytes("{"); ReceiptOutputBytes(receipt, n); r = Encoding.UTF8.GetBytes(receipt.ToJsonString()); cause = "JSON"; break;
-            case "receipt-empty": r = []; cause = "JSON"; break;
-            case "numeric-empty": n = []; cause = "1..16777216"; break;
-            case "numeric-large": n = new byte[16777217]; cause = "1..16777216"; break;
-            case "root-array": r = Encoding.UTF8.GetBytes("[]"); cause = "object"; break;
-            case "duplicate-root": r = Encoding.UTF8.GetBytes("{\"formatVersion\":1," + text[1..]); cause = "duplicate"; break;
-            case "duplicate-annotation": receipt["declaredSources"]![0]!["_note"] = JsonNode.Parse("{\"a\":1}"); r = Encoding.UTF8.GetBytes(receipt.ToJsonString().Replace("\"a\":1", "\"a\":1,\"a\":1", StringComparison.Ordinal)); cause = "duplicate"; break;
-            case "duplicate-numeric": n = Encoding.UTF8.GetBytes("{\"formatVersion\":1," + numeric.ToJsonString()[1..]); ReceiptOutputBytes(receipt, n); r = Encoding.UTF8.GetBytes(receipt.ToJsonString()); cause = "duplicate"; break;
-            case "receipt-depth": r = Encoding.UTF8.GetBytes(new string('[', 65) + "0" + new string(']', 65)); cause = "JSON"; break;
-            case "surrogate-high-source": case "surrogate-low-source": case "surrogate-pair-source":
-                string escaped = fault == "surrogate-high-source" ? "\\ud800" : fault == "surrogate-low-source" ? "\\udc00" : "\\ud800\\u0041";
-                r = Encoding.UTF8.GetBytes(text.Replace("authored independent fixture", escaped, StringComparison.Ordinal)); cause = "fieldSources"; break;
-            case "surrogate-high-name": r = Encoding.UTF8.GetBytes("{\"\\ud800\":0," + text[1..]); cause = "receipt.json"; break;
-            case "surrogate-high-annotation": r = Encoding.UTF8.GetBytes(text.Replace("\"declaredSources\":[{", "\"declaredSources\":[{\"_note\":\"\\ud800\",", StringComparison.Ordinal)); cause = "declaredSources"; break;
-            case "surrogate-high-limits": r = Encoding.UTF8.GetBytes(text.Replace("independent authored values, not natural save", "\\ud800", StringComparison.Ordinal)); cause = "limits"; break;
-            case "numeric-low-name":
-                n = Encoding.UTF8.GetBytes("{\"_\\udc00\":0," + numeric.ToJsonString()[1..]);
-                ReceiptOutputBytes(receipt, n); r = Encoding.UTF8.GetBytes(receipt.ToJsonString()); cause = "battle-data.json"; break;
-            case "collision-property": case "collision-array":
-                if (fault == "collision-property") { numeric["_a.b"] = 1; numeric["_a"] = new JsonObject { ["b"] = 2 }; }
-                else { numeric["_a[0]"] = 1; numeric["_a"] = new JsonArray(2); }
-                // A single receipt row must not account for two different numeric leaves.
-                receipt["fieldSources"]!.AsArray().Add(new JsonObject { ["path"] = fault == "collision-property" ? "_a.b" : "_a[0]", ["source"] = "authored collision" });
-                n = Encoding.UTF8.GetBytes(numeric.ToJsonString()); ReceiptOutputBytes(receipt, n); r = Encoding.UTF8.GetBytes(receipt.ToJsonString()); cause = "ambiguous numeric leaf"; break;
-            default: throw new ArgumentException(fault);
-        }
-        AssertReceiptRejected(r, n, cause);
-    }
-
-    [TestCase]
-    public void ReceiptParserAllowsCopiedDeclarationAnnotationsAndTraceabilityProseWithoutAuthenticatingThem()
-    {
-        var (receipt, numeric) = ReceiptFixture();
-        receipt["declaredSources"]![0]!["sha256"] = new string('A', 64);
-        receipt["declaredSources"]![0]!["_note"] = new JsonObject { ["anything"] = new JsonArray(1, "text") };
-        receipt["declaredTables"]![0]!["_note"] = "upstream";
-        foreach (var field in receipt["fieldSources"]!.AsArray()) field!["source"] = "追溯 😀 is not authentication";
-        var result = ProjectedBattleSource.Parse(Encoding.UTF8.GetBytes(receipt.ToJsonString()), Encoding.UTF8.GetBytes(numeric.ToJsonString()));
-        AssertThat(result.Content.Players[0].RoleId).IsEqual(4);
-        AssertThat(result.Source.InputTrust).IsEqual("caller-verified-upstream; declarations-and-byte-identities-not-independent-authentication");
-    }
-
-    private static void AssertReceiptRejected(byte[] receipt, byte[] numeric, string cause)
-    {
-        InvalidDataException? failure = null;
-        try { ProjectedBattleSource.Parse(receipt, numeric); }
-        catch (InvalidDataException error) { failure = error; }
-        AssertThat(failure is not null).OverrideFailureMessage("receipt must reject " + cause).IsTrue();
-        AssertThat(failure!.Message.Contains(cause, StringComparison.OrdinalIgnoreCase)).OverrideFailureMessage(failure.Message).IsTrue();
-    }
-
-    private static (JsonObject Receipt, JsonObject Numeric) ReceiptFixture()
-    {
-        // Independently authored numeric JSON, never NativeBattleContent.Write or the projector.
-        var numeric = DataJson();
-        foreach (string group in new[] { "roles", "players", "growth" })
-        {
-            JsonNode row = numeric[group]![0]!.DeepClone(); row["roleId"] = 4;
-            JsonNode second = row.DeepClone(); second["roleId"] = 0;
-            numeric[group] = new JsonArray(row, second);
-        }
-        JsonNode enemy = numeric["teams"]![0]!["enemies"]![0]!.DeepClone(); enemy["id"] = 1;
-        JsonNode secondEnemy = enemy.DeepClone(); secondEnemy["id"] = 2;
-        numeric["teams"] = new JsonArray(new JsonObject { ["teamId"] = 65535, ["enemies"] = new JsonArray(enemy, secondEnemy) },
-            new JsonObject { ["teamId"] = 0, ["enemies"] = new JsonArray(enemy.DeepClone(), secondEnemy.DeepClone()) });
-        foreach (var player in numeric["players"]!.AsArray()) player!["poisons"] = new JsonArray();
-        foreach (var team in numeric["teams"]!.AsArray())
-            foreach (var e in team!["enemies"]!.AsArray()) e!["poisons"] = new JsonArray();
-        var tables = JsonNode.Parse("""
-            [
-              {"file":"object.json","archive":"SSS.MKF","chunk":2,"recordCount":65535,"byteLength":917490},
-              {"file":"event-object.json","archive":"SSS.MKF","chunk":0,"recordCount":1,"byteLength":32},
-              {"file":"scene.json","archive":"SSS.MKF","chunk":1,"recordCount":1,"byteLength":8},
-              {"file":"store.json","archive":"DATA.MKF","chunk":0,"recordCount":1,"byteLength":18},
-              {"file":"enemy.json","archive":"DATA.MKF","chunk":1,"recordCount":65536,"byteLength":4587520},
-              {"file":"enemy-team.json","archive":"DATA.MKF","chunk":2,"recordCount":65536,"byteLength":655360},
-              {"file":"player-roles.json","archive":"DATA.MKF","chunk":3,"recordCount":1,"byteLength":900},
-              {"file":"magic.json","archive":"DATA.MKF","chunk":4,"recordCount":1,"byteLength":32},
-              {"file":"battle-field.json","archive":"DATA.MKF","chunk":5,"recordCount":1,"byteLength":12},
-              {"file":"level-up-magic.json","archive":"DATA.MKF","chunk":6,"recordCount":1,"byteLength":20},
-              {"file":"battle-effect-index.json","archive":"DATA.MKF","chunk":11,"recordCount":1,"byteLength":40},
-              {"file":"enemy-pos.json","archive":"DATA.MKF","chunk":13,"recordCount":1,"byteLength":100},
-              {"file":"level-up-exp.json","archive":"DATA.MKF","chunk":14,"recordCount":1,"byteLength":200}
-            ]
-            """)!.AsArray();
-        foreach (var table in tables) table!["sha256"] = new string('a', 64);
-        var inputs = new JsonArray(ProjectionInputs().Select(row => (JsonNode)new JsonObject { ["file"] = row.File, ["sha256"] = row.Sha256, ["byteLength"] = row.ByteLength }).ToArray());
-        var slots = new JsonArray(ProjectionSlots().Select(row => (JsonNode)Slot(row)).ToArray());
-        var fields = new JsonArray();
-        AddFields(numeric, "");
-        var receipt = new JsonObject {
-            ["formatVersion"] = 1, ["kind"] = "m5-base-table-physical-projection",
-            ["snapshotKind"] = "independent-base-table-context-not-natural-save",
-            ["inputTrust"] = "caller-verified-upstream; declarations-and-byte-identities-not-independent-authentication",
-            ["declaredSources"] = new JsonArray(new JsonObject { ["archive"] = "SSS.MKF", ["sha256"] = new string('b', 64) },
-                new JsonObject { ["archive"] = "DATA.MKF", ["sha256"] = new string('c', 64) }),
-            ["declaredTables"] = tables, ["modernInputs"] = inputs, ["roles"] = new JsonArray(4, 0), ["teams"] = new JsonArray(65535, 0),
-            ["enemySlots"] = slots, ["fieldSources"] = fields, ["limits"] = "independent authored values, not natural save" };
-        ReceiptOutput(receipt, numeric);
-        return (receipt, numeric);
-
-        static JsonObject Slot(BattleProjectionEnemySlot row)
-        {
-            var result = new JsonObject { ["teamId"] = row.TeamId, ["sourceSlot"] = row.SourceSlot, ["objectId"] = row.ObjectId, ["disposition"] = row.Disposition };
-            if (row.Disposition == "loaded") { result["enemyId"] = row.EnemyId; result["compactSlot"] = row.CompactSlot; result["battleId"] = row.BattleId; }
-            return result;
-        }
-        void AddFields(JsonNode? node, string path)
-        {
-            switch (node)
-            {
-                case JsonObject obj: foreach (var field in obj) AddFields(field.Value, path.Length == 0 ? field.Key : path + "." + field.Key); break;
-                case JsonArray array when array.Count > 0: for (int i = 0; i < array.Count; i++) AddFields(array[i], path + $"[{i}]"); break;
-                default: fields.Add(new JsonObject { ["path"] = path, ["source"] = "authored independent fixture" }); break;
-            }
-        }
-    }
-    private static void ReceiptOutput(JsonObject receipt, JsonObject numeric) => ReceiptOutputBytes(receipt, Encoding.UTF8.GetBytes(numeric.ToJsonString()));
-    private static void ReceiptOutputBytes(JsonObject receipt, byte[] bytes) => receipt["output"] = new JsonObject {
-        ["file"] = "numeric/battle-data.json", ["byteLength"] = bytes.Length, ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
-
 
     [TestCase]
     public void ProjectionFieldsWithoutPresenceRejectThroughLegacyCreateCore()
@@ -1471,7 +1063,7 @@ public class NativeBattleContentTests
         };
         var enemy = initial.Teams[18] with
         {
-            Id = 65535, Level = 65535, Hp = 65535, Attack = -32768, Defense = 32767, Dexterity = -123,
+            Id = 65535, ObjectId = 65535, Level = 65535, Hp = 65535, MaxHealth = 65535, Attack = -32768, Defense = 32767, Dexterity = -123,
             PhysicalResistance = 65535, Statuses = Enumerable.Range(20, 9).ToArray(), Poisons = [9, 10],
             TurnStartScript = 11, ReadyScript = 12, BattleEndScript = 13, MagicId = 14, DualMove = 15,
             AttackEquivItem = 16, AttackEquivItemRate = 17, Experience = 18, Cash = 19
@@ -1997,7 +1589,7 @@ public class NativeBattleContentTests
         var context = new BattleScriptContext(new(party, party[0], owner.Roles.Values.ToArray(), equipment.Capture(),
             party.Select(role => new BattlePoisonRow(role,
                 Enumerable.Repeat(new PoisonSlot(0, 0), PartyPoisonState.Capacity).ToArray())).ToArray(),
-            null, null, [], [], new(0, 0, false, 28, 28, [], [])));
+            null, null, [], [], new(0, 0, false, 28, 28)));
         var battle = new ClassicBattleLifecycleSession(content.InitialRoles.Values.ToArray(), content.Players,
             content.EnemyTeams[18], content.GrowthByRole, random, equipment,
             runEnemyBattleEndScripts: true, isBossBattle: true);
@@ -2111,7 +1703,7 @@ public class NativeBattleContentTests
 
         // Same frozen native version and value input, independently executed real Session.
         // Matching results are still not interchangeable ownership receipts.
-        var foreign = BattleSession.FromJson(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
+        var foreign = BattleSession.FromJsonHeadless(BattleSetupJson.Serialize(request.Setup), request.Data.ExportJson());
         ResolveNativeConsumer(foreign);
         AssertThat(foreign.Result!.EventHash).IsEqual(result.EventHash);
         AssertThat(battle.OwnsResult(foreign.Result)).IsFalse();

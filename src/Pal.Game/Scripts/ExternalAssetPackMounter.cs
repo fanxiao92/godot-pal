@@ -7,22 +7,35 @@ using Pal.Game.Resources;
 
 namespace Pal.Game;
 
-/// <summary>Runtime adapter that discovers, mounts, and manifest-validates external native
-/// <c>.pck</c> asset packs before <see cref="Main._Ready"/> validates default launch assets
-/// (M11-1 #357, ADR-0010).</summary>
+/// <summary>Runtime adapter that discovers, mounts, and manifest-validates canonical external native
+/// <c>.pck</c> asset packs before <see cref="Main._Ready"/> validates required campaign assets
+/// (ADR-0017).</summary>
 public static class ExternalAssetPackMounter
 {
     public static ExternalAssetPackPlan Mount(
         string? cliAssetsPackDir,
         string? envAssetsPackDir,
-        string? executableDir)
+        bool isTemplateBuild,
+        string? executableDir,
+        string? worktreeLocalPackDir = null)
     {
         ExternalAssetPackLocation location = ExternalAssetPackPolicy.ResolveLocation(
             cliAssetsPackDir,
             envAssetsPackDir,
-            executableDir);
+            isTemplateBuild,
+            executableDir,
+            worktreeLocalPackDir);
 
         return MountLocation(location);
+    }
+
+    public static string? ResolveDefaultWorktreeLocalPackDir()
+    {
+        string projectDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ProjectSettings.GlobalizePath("res://")));
+        string repoRoot = Path.GetFullPath(Path.Combine(projectDir, "..", ".."));
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(
+            repoRoot,
+            ExternalAssetPackPolicy.WorktreeLocalRelativeDir.Replace('/', Path.DirectorySeparatorChar))));
     }
 
     public static ExternalAssetPackPlan MountLocation(ExternalAssetPackLocation location)
@@ -59,7 +72,6 @@ public static class ExternalAssetPackMounter
                 if (loaded is PalAssetPackManifest manifest)
                 {
                     snapshot = new ExternalAssetPackManifestSnapshot(
-                        manifest.FormatVersion,
                         manifest.PackKind ?? string.Empty,
                         manifest.PrepareSignature ?? string.Empty);
                 }

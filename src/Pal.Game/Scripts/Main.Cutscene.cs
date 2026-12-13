@@ -19,7 +19,7 @@ using Pal.Game.Rendering;
 namespace Pal.Game;
 
 /// <summary>M9-9 (#314) cutscene player, WIN95 intro/Title Main Menu, RNG/dialog coordination,
-/// and 0x00A0 ending host wiring for --world-manifest.</summary>
+/// and 0x00A0 ending host wiring for canonical world mode.</summary>
 public partial class Main
 {
     private enum TitleInputKey { Up, Down, Confirm, Cancel }
@@ -44,9 +44,9 @@ public partial class Main
     private uint worldEndingLastTickMs;
     private bool pendingWorldEndingAnyKey;
 
-    /// <summary>Active Route C cutscene player in --world-manifest mode.</summary>
+    /// <summary>Active Route C cutscene player in canonical world mode.</summary>
     public PalCutscenePlayer? WorldCutscenePlayer => worldCutscenePlayer;
-    /// <summary>Loaded native PalCutsceneManifest in --world-manifest mode, if configured.</summary>
+    /// <summary>Loaded native PalCutsceneManifest in canonical world mode, if configured.</summary>
     public NativeCutsceneManifest? WorldCutsceneManifest => worldCutsceneManifest;
     /// <summary>Active WIN95 Title Main Menu controller when launched with --title-menu.</summary>
     public PalTitleMenuController? WorldTitleMenu => worldTitleMenu;
@@ -60,32 +60,94 @@ public partial class Main
     public bool WorldEndingCompleted { get; private set; }
     /// <summary>How many 0x00A0 ending sequences have completed in this host.</summary>
     public int WorldEndingCompletedCount { get; private set; }
-    /// <summary>True when a 0x00A0 ending completed in direct --world-manifest automation mode and the host stopped without calling GetTree().Quit().</summary>
+    /// <summary>True when a 0x00A0 ending completed in direct world automation mode and the host stopped without calling GetTree().Quit().</summary>
     public bool WorldEndingStopped { get; private set; }
     /// <summary>Raised when a 0x00A0 ending sequence completes (both in title-menu mode and automation mode).</summary>
     public event Action? EndingCompleted;
 
-    private static void ValidateDefaultLaunchRequiredAssets(GameSceneConfiguration selected)
+    private static void ValidateRequiredCanonicalAssets(GameSceneConfiguration selected)
     {
-        if (!selected.IsDefaultLaunch)
-            return;
-
-        string dialogueDir = selected.WorldDialogueDirectory!.TrimEnd('/');
-        string[] required =
+        string dialogueDir = selected.WorldDialogueDirectory.TrimEnd('/');
+        string[] requiredFiles =
         [
-            selected.WorldManifest!,
+            selected.WorldManifest,
             $"{dialogueDir}/Font.tres",
             $"{dialogueDir}/Language.{selected.Language}.tres",
-            selected.AudioManifest!,
-            selected.CutsceneManifest!,
-            selected.CampaignData!,
+            selected.AudioManifest,
+            selected.CutsceneManifest,
+            selected.CampaignData,
         ];
-        string[] missing = required.Where(uri => !ResourceLoader.Exists(uri)).ToArray();
-        if (missing.Length > 0)
+        var missing = new List<string>();
+        foreach (string uri in requiredFiles)
+        {
+            if (!ResourceLoader.Exists(uri))
+                missing.Add(uri);
+        }
+
+        string uiSpriteRes = $"{selected.BattleUiSprites.TrimEnd('/')}/Sprites/9.res";
+        string uiSpriteTres = $"{selected.BattleUiSprites.TrimEnd('/')}/Sprites/9.tres";
+        if (!ResourceLoader.Exists(uiSpriteRes) && !ResourceLoader.Exists(uiSpriteTres))
+            missing.Add(uiSpriteRes);
+
+        string effectSpriteRes = $"{selected.BattleEffectSprites.TrimEnd('/')}/Sprites/10.res";
+        string effectSpriteTres = $"{selected.BattleEffectSprites.TrimEnd('/')}/Sprites/10.tres";
+        if (!ResourceLoader.Exists(effectSpriteRes) && !ResourceLoader.Exists(effectSpriteTres))
+            missing.Add(effectSpriteRes);
+
+        string[] requiredSpriteDirs =
+        [
+            $"{selected.BattleFireSprites.TrimEnd('/')}/Sprites",
+            $"{selected.BattleFighterSprites.TrimEnd('/')}/Sprites",
+            $"{selected.BattleEnemySprites.TrimEnd('/')}/Sprites",
+            $"{selected.ItemBitmaps.TrimEnd('/')}/Sprites",
+        ];
+        foreach (string dirUri in requiredSpriteDirs)
+        {
+            if (!HasSpriteResourcesInDirectory(dirUri))
+                missing.Add($"{dirUri}/*.res");
+        }
+
+        if (missing.Count > 0)
         {
             throw new InvalidDataException(
-                $"Default 98 title launch requires prepared native assets, but missing: {string.Join(", ", missing)}. " +
-                "Run `./pal.ps1 assets prepare --scope full` (with PAL_RAW_DATA_DIR set) to prepare them.");
+                $"Canonical campaign launch requires all 11 native asset domains under '{selected.AssetRootUri}', " +
+                $"but missing: {string.Join(", ", missing)}. " +
+                "Run `./pal.ps1 assets pack` (with PAL_RAW_DATA_DIR set) to generate them.");
+        }
+    }
+
+    private static bool HasSpriteResourcesInDirectory(string dirUri)
+    {
+        if (HasSpriteResourcesInOpenedDir(DirAccess.Open(dirUri)))
+            return true;
+        string globalPath = ProjectSettings.GlobalizePath(dirUri);
+        return !string.IsNullOrWhiteSpace(globalPath)
+            && !string.Equals(globalPath, dirUri, StringComparison.Ordinal)
+            && HasSpriteResourcesInOpenedDir(DirAccess.Open(globalPath));
+    }
+
+    private static bool HasSpriteResourcesInOpenedDir(DirAccess? dir)
+    {
+        if (dir is null)
+            return false;
+        dir.ListDirBegin();
+        try
+        {
+            while (true)
+            {
+                string fileName = dir.GetNext();
+                if (string.IsNullOrEmpty(fileName))
+                    return false;
+                if (dir.CurrentIsDir())
+                    continue;
+                if (fileName.EndsWith(".res", StringComparison.OrdinalIgnoreCase)
+                    || fileName.EndsWith(".tres", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        finally
+        {
+            dir.ListDirEnd();
         }
     }
 
@@ -95,9 +157,7 @@ public partial class Main
         DynamicEventWorld world,
         PlayerSaveStorage saveStorage)
     {
-        worldCutsceneManifest = selected.CutsceneManifest is not null
-            ? NativeCutsceneManifest.Load(selected.CutsceneManifest)
-            : null;
+        worldCutsceneManifest = NativeCutsceneManifest.Load(selected.CutsceneManifest);
         worldCutscenePlayer = new PalCutscenePlayer(compositor, worldCutsceneManifest, selected.VideoDirectory);
         worldTitleMenuEnabled = selected.TitleMenu;
         worldLastClearScreenCount = world.ScreenClearRevision;
@@ -131,7 +191,7 @@ public partial class Main
                     }
                     catch (InvalidDataException) { return 0; }
                 });
-            worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext);
+            worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
             worldTitleMenu.StartIntroSequence();
@@ -322,7 +382,7 @@ public partial class Main
 
         var paletteRgb = manifest.LoadPaletteRgb(baseline.PaletteId, baseline.NightPalette);
         bool routeC = worldCompositor is not null;
-        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null, palette: null, buildLegacyTextures: !routeC);
+        var candidateScope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
         candidateScope.MapScene.Visible = false;
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
@@ -336,10 +396,7 @@ public partial class Main
             newSession = CreateWorldDynamicSession(
                 world, candidateScope.Rules, manifest, language, worldRandom, cash, inventory, equipment, poisons);
             initialPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
-            if (routeC)
-                ValidateIndexedPlanTextures(candidateScope, initialPlan);
-            else
-                candidateScope.MapScene.InitializeScene(initialPlan, candidateScope.TextureFor);
+            ValidateIndexedPlanTextures(candidateScope, initialPlan);
             newMenu = BuildWorldMenu(world.PartyRoles, roles, equipment, poisons, inventory);
         }
         catch
@@ -494,7 +551,7 @@ public partial class Main
         }
     }
 
-    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active --world-manifest host.</summary>
+    /// <summary>Starts the production 0x00A0 WIN95 ending sequence on the active world host.</summary>
     public bool StartWorldEndingForHost(int rngId = 0)
     {
         if (worldCutscenePlayer is null || dynamicSession is null || worldEndingRequest is not null || WorldEndingStopped)
@@ -548,7 +605,7 @@ public partial class Main
         }
         else
         {
-            // Direct --world-manifest automation host: stop cleanly without calling GetTree().Quit()
+            // Direct world automation host: stop cleanly without calling GetTree().Quit()
             WorldEndingStopped = true;
         }
     }

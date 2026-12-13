@@ -248,9 +248,9 @@ public sealed class ItemBitmapsPrepareProcessTests : IDisposable
         return ~crc;
     }
 
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot,
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--path", Project, "res://Editor/PrepareItemBitmaps.tscn", "--", .. args]);
-    private Task<PrepareProcessTests.Result> Wrapper(params string[] args) => PrepareProcessTests.Run("pwsh",
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
         ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-ItemBitmaps.ps1"), .. args]);
 
     private static string[] TopLevel(string directory) => Directory.GetFileSystemEntries(directory)

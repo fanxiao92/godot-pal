@@ -38,7 +38,7 @@ public sealed class ExplorationSaveGateTests
         menu.Press(ExplorationMenuKey.Confirm);
 
         var activity = new ExplorationSaveActivity(Battle: null, Trigger: fixture.CompletedTrigger,
-            Dialogue: null, NpcInteraction: null, Menu: menu);
+            Dialogue: null, Menu: menu);
         string before = fixture.DescribeOwners();
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, 3, 7, "story/scene12@sha256:5e7f2c");
 
@@ -134,7 +134,7 @@ public sealed class ExplorationSaveGateTests
         Assert.Equal(ExplorationMenuMode.SystemMenu, menu.Mode);
 
         var outcome = gate.TryCapture(gate.CreateRequest(),
-            new ExplorationSaveActivity(null, counted, null, null, menu), 2, 4, "story/scene12@sha256:5e7f2c");
+            new ExplorationSaveActivity(null, counted, null, menu), 2, 4, "story/scene12@sha256:5e7f2c");
         Assert.True(outcome.Captured);
         var save = outcome.Save!;
 
@@ -187,7 +187,7 @@ public sealed class ExplorationSaveGateTests
 
         // Pass Trigger: null (real stable exploration state!) — world.music MUST still be captured from world.Audio.PersistedMusic!
         var outcome = gate.TryCapture(gate.CreateRequest(),
-            new ExplorationSaveActivity(null, Trigger: null, null, null, menu), 1, 2, "story/scene12@sha256:5e7f2c");
+            new ExplorationSaveActivity(null, Trigger: null, null, menu), 1, 2, "story/scene12@sha256:5e7f2c");
         Assert.True(outcome.Captured);
         var save = outcome.Save!;
 
@@ -217,8 +217,8 @@ public sealed class ExplorationSaveGateTests
         var data = new BattleDataRepository(content);
         var state = new BattleStateSnapshot([1], 1, [role], BattleEquipmentState.Initialize(content).Capture(),
             [new(1, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())], null, null, [], [],
-            new(0, 0, false, 0, 0, [], []));
-        var battle = BattleSession.Start(new(1, data.DataVersion,
+            new(0, 0, false, 0, 0));
+        var battle = BattleSession.StartHeadless(new(1, data.DataVersion,
             new(18, true, 0, 0, null, null, BattleSource.Story), 0x12345678, state), data);
         Assert.Equal(ExplorationSaveRejection.BattleActive,
             Reject(gate, fixture, battle: battle));
@@ -251,16 +251,11 @@ public sealed class ExplorationSaveGateTests
         Assert.Equal(TriggerScriptPhase.WaitingForTransition, transition.Phase);
         Assert.Equal(ExplorationSaveRejection.TransitionPending, Reject(gate, fixture, trigger: transition));
 
-        // A typing/waiting dialogue display and the NPC owner inside its trigger window block.
+        // A typing/waiting dialogue display blocks.
         var dialogue = new DialogueDisplaySession(
             new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A")]), 0x4F, 0);
         Assert.Equal(DialogueDisplayPhase.Typing, dialogue.Current.Phase);
         Assert.Equal(ExplorationSaveRejection.DialogueActive, Reject(gate, fixture, dialogue: dialogue));
-        var npc = NpcInteractionSession.ForSelectedEntry(fixture.Rules, SearchLeader(), fixture.Entry);
-        npc.PressSearch();
-        Assert.True(npc.Update(100));
-        Assert.Equal(NpcInteractionPhase.Trigger, npc.Phase);
-        Assert.Equal(ExplorationSaveRejection.NpcInteractionActive, Reject(gate, fixture, npc: npc));
 
         // Only the system-menu layer is savable: absent, closed, main-menu and deep pages reject.
         fixture.Menu.Press(ExplorationMenuKey.Cancel); // MainMenu -> Closed
@@ -279,15 +274,14 @@ public sealed class ExplorationSaveGateTests
         Assert.Equal(TriggerScriptPhase.WaitingForMovement, movement.Phase);
         Assert.Equal(TriggerScriptPhase.WaitingForSceneWait, sceneWait.Phase);
         Assert.Equal(TriggerScriptPhase.WaitingForTransition, transition.Phase);
-        Assert.Equal(NpcInteractionPhase.Trigger, npc.Phase);
     }
 
     private static ExplorationSaveRejection Reject(ExplorationSaveGate gate, SaveFixture fixture,
         BattleSession? battle = null, TriggerScriptSession? trigger = null,
-        DialogueDisplaySession? dialogue = null, NpcInteractionSession? npc = null)
+        DialogueDisplaySession? dialogue = null)
     {
         var outcome = gate.TryCapture(gate.CreateRequest(),
-            new ExplorationSaveActivity(battle, trigger ?? fixture.CompletedTrigger, dialogue, npc, fixture.Menu),
+            new ExplorationSaveActivity(battle, trigger ?? fixture.CompletedTrigger, dialogue, fixture.Menu),
             3, 7, "story/scene12@sha256:5e7f2c");
         Assert.Null(outcome.Save);
         Assert.False(outcome.Captured);
@@ -305,7 +299,7 @@ public sealed class ExplorationSaveGateTests
         Assert.Equal(ExplorationMenuMode.SystemItems, fixture.Menu.Mode); // #227's item layer
         fixture.Menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.SystemMenu, fixture.Menu.Mode);
-        var activity = new ExplorationSaveActivity(null, fixture.CompletedTrigger, null, null, fixture.Menu);
+        var activity = new ExplorationSaveActivity(null, fixture.CompletedTrigger, null, fixture.Menu);
 
         // Before any committed production update there is no rebuildable boundary at all (#148
         // Decision 6): no request identity exists and any attempted capture rejects.

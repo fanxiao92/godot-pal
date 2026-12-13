@@ -44,7 +44,7 @@ public class NativeBattleVisualProfileTests
                     new PalFrame { Index = 1, SourceOffset = 18, Width = 1, Height = 2, Indices = [22, 79], Alpha = [128, 17] }
                 ]
             };
-            NativeProfileFixture.SaveResource(authored, uri);
+            NativeBattleVisualProfileFixture.SaveResource(authored, uri);
             var hashes = new Dictionary<string, string>(StringComparer.Ordinal) { [uri] = Godot.FileAccess.GetSha256(uri) };
             var clean = NativeBattleVisualProfile.LoadSprite(uri, expected, hashes);
             AssertThat(ReferenceEquals(clean, authored)).IsFalse();
@@ -74,7 +74,7 @@ public class NativeBattleVisualProfileTests
             AssertThat(clean.Source["chunk"].AsInt32()).IsEqual(73);
 
             authored.Source["archive"] = "changed-battle.mkf";
-            NativeProfileFixture.SaveResource(authored, uri);
+            NativeBattleVisualProfileFixture.SaveResource(authored, uri);
             // The current bad file has a correct hash: byte identity is not the expected Source declaration.
             hashes[uri] = Godot.FileAccess.GetSha256(uri);
             string failure = Failure(() => NativeBattleVisualProfile.LoadSprite(uri, expected, hashes));
@@ -658,10 +658,15 @@ public class NativeBattleVisualProfileTests
         string root = "res://Assets/RuntimeTests/checked-sprite-texture-" + Guid.NewGuid().ToString("N");
         string directory = ProjectSettings.GlobalizePath(root);
         string uri = root + "/Sprite.tres";
-        const string textureUri = NativeStoryProfileFixture.TextureSource;
+        string textureUri = root + "/Texture.tres";
         var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
-        Texture2D Texture() => ResourceLoader.Load<Texture2D>(textureUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
-            ?? throw new InvalidOperationException("literal fixture texture missing");
+        Texture2D Texture()
+        {
+            var tex = ResourceLoader.Load<Texture2D>(textureUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
+                ?? throw new InvalidOperationException("literal fixture texture missing");
+            tex.SetPathCache(textureUri);
+            return tex;
+        }
         PalSprite Literal(Texture2D? texture) => new()
         {
             SpriteId = 73, DecodedByteLength = 512, FrameCount = 1,
@@ -669,8 +674,8 @@ public class NativeBattleVisualProfileTests
             Frames = [new PalFrame { Index = 0, SourceOffset = 4, Width = 11, Height = 19,
                 Indices = Enumerable.Repeat((byte)4, 209).ToArray(), Alpha = Enumerable.Repeat((byte)255, 209).ToArray(), Texture = texture! }]
         };
-        var authored = Literal(Texture());
-        var expected = Literal(Texture()); // Independent literal, never populated from the target sprite.
+        PalSprite authored = null!;
+        PalSprite expected = null!;
         void Save(params string[] dependencies)
         {
             AssertThat(ResourceSaver.Save(authored, uri)).IsEqual(Error.Ok);
@@ -688,7 +693,6 @@ public class NativeBattleVisualProfileTests
         {
             AssertThat(sprite.SpriteId).IsEqual(73);
             AssertThat(sprite.Frames[0].Texture.ResourcePath).IsEqual(textureUri);
-            AssertThat(sprite.Frames[0].Texture.GetClass()).IsEqual("CompressedTexture2D");
             AssertThat(sprite.Frames[0].Texture.GetWidth()).IsEqual(11);
             AssertThat(sprite.Frames[0].Texture.GetHeight()).IsEqual(19);
             AssertThat(sprite.Frames[0].Indices.SequenceEqual(Enumerable.Repeat((byte)4, 209))).IsTrue();
@@ -697,7 +701,12 @@ public class NativeBattleVisualProfileTests
         try
         {
             Directory.CreateDirectory(directory);
-            Save(textureUri, textureUri + ".import");
+            var syntheticImg = Image.CreateEmpty(11, 19, false, Image.Format.Rgba8);
+            syntheticImg.Fill(Colors.White);
+            AssertThat(ResourceSaver.Save(ImageTexture.CreateFromImage(syntheticImg), textureUri)).IsEqual(Error.Ok);
+            authored = Literal(Texture());
+            expected = Literal(Texture());
+            Save(textureUri);
             Prove(ResourceLoader.Load<PalSprite>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep));
             Prove(NativeBattleVisualProfile.LoadSprite(uri, expected, hashes));
             string unchangedRoot = hashes[uri];
@@ -714,8 +723,8 @@ public class NativeBattleVisualProfileTests
             expected.Frames[0].Texture = null!;
             AssertThat(NativeBattleVisualProfile.LoadSprite(uri, expected, hashes).Frames[0].Texture is null).IsTrue();
             authored = Literal(Texture()); expected = Literal(Texture());
-            Save(textureUri, textureUri + ".import");
-            foreach (string path in new[] { uri, textureUri, textureUri + ".import" })
+            Save(textureUri);
+            foreach (string path in new[] { uri, textureUri })
             {
                 string value = hashes[path];
                 hashes.Remove(path); Reject("SHA-256"); hashes.Add(path, value);
@@ -727,7 +736,7 @@ public class NativeBattleVisualProfileTests
             authored.Frames[0] = ResourceLoader.Load<PalFrame>(frameUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             AssertThat(ResourceSaver.Save(new Resource(), opaqueUri)).IsEqual(Error.Ok);
             authored.SetMeta("opaque", ResourceLoader.Load<Resource>(opaqueUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep));
-            Save(frameUri, opaqueUri, textureUri, textureUri + ".import");
+            Save(frameUri, opaqueUri, textureUri);
             Prove(NativeBattleVisualProfile.LoadSprite(uri, expected, hashes));
             foreach (string path in new[] { frameUri, opaqueUri })
             {
@@ -795,7 +804,7 @@ public class NativeBattleVisualProfileTests
         string root = "res://Assets/RuntimeTests/checked-sprite-graph-" + Guid.NewGuid().ToString("N");
         string directory = ProjectSettings.GlobalizePath(root);
         string uri = root + "/Sprite.tres", extra = root + "/Extra.tres", unused = root + "/Unused.tres";
-        const string texture = NativeStoryProfileFixture.TextureSource;
+        string texture = root + "/Texture.tres";
         PalSprite Literal() => new() { SpriteId = 73, DecodedByteLength = 16, FrameCount = 1,
             Source = new Godot.Collections.Dictionary { ["archive"] = "literal-graph.mkf", ["chunk"] = 73 },
             Frames = [new PalFrame { Index = 0, SourceOffset = 4, Width = 2, Height = 1, Indices = [4, 19], Alpha = [0, 255] }] };
@@ -818,11 +827,14 @@ public class NativeBattleVisualProfileTests
         try
         {
             Directory.CreateDirectory(directory);
+            var syntheticImg = Image.CreateEmpty(2, 2, false, Image.Format.Rgba8);
+            syntheticImg.Fill(Colors.White);
+            AssertThat(ResourceSaver.Save(ImageTexture.CreateFromImage(syntheticImg), texture)).IsEqual(Error.Ok);
             AssertThat(ResourceSaver.Save(new Resource(), unused)).IsEqual(Error.Ok);
             WriteExtra(Plain(texture));
             authored.SetMeta("opaque", ResourceLoader.Load<Resource>(extra, cacheMode: ResourceLoader.CacheMode.IgnoreDeep));
             AssertThat(ResourceSaver.Save(authored, uri)).IsEqual(Error.Ok);
-            Hash(uri, extra, texture, texture + ".import");
+            Hash(uri, extra, texture);
             var clean = NativeBattleVisualProfile.LoadSprite(uri, expected, hashes);
             AssertThat(clean.Frames[0].Indices.SequenceEqual(new byte[] { 4, 19 })).IsTrue();
             AssertThat(clean.GetMeta("opaque").AsGodotObject() is Resource).IsTrue();
@@ -866,10 +878,10 @@ public class NativeBattleVisualProfileTests
     public void DeclaredUiSpriteCannotEscapeExactHashClosure()
     {
         using var f = new NativeBattleVisualProfileFixture();
-        f.Story.Save(f.Enemy, "UiSprite.tres");
+        f.Save(f.Enemy, "UiSprite.tres");
         f.Profile.UiSpriteUri = f.Root + "/UiSprite.tres";
         f.Save();
-        AssertThat(f.Story.Read("Visual.tres").Contains("UiSpriteUri = \"" + f.Root + "/UiSprite.tres\"")).IsTrue();
+        AssertThat(f.Read("Visual.tres").Contains("UiSpriteUri = \"" + f.Root + "/UiSprite.tres\"")).IsTrue();
         bool rejected = false;
         try { _ = f.Load(); }
         catch (InvalidDataException error) { rejected = error.Message.Contains("SHA-256"); }
@@ -918,7 +930,7 @@ public class NativeBattleVisualProfileTests
         var sprite = f.Load().UiSprite!;
         sprite.Frames.Remove(sprite.Frames.Single(x => x.Index == missing));
         sprite.FrameCount = Math.Max(1, Math.Min(missing, sprite.Frames.Count));
-        f.Story.Save(sprite, "UiSprite.tres");
+        f.Save(sprite, "UiSprite.tres");
         f.Profile.ResourceSha256[f.Profile.UiSpriteUri] = Godot.FileAccess.GetSha256(f.Profile.UiSpriteUri);
         f.Save();
         AssertThat(Failure(() => f.Load()).Contains("UI sprite")).IsTrue();
@@ -928,11 +940,11 @@ public class NativeBattleVisualProfileTests
     public void DeclaredAttackEffectCannotEscapeExactHashClosure()
     {
         using var f = new NativeBattleVisualProfileFixture();
-        f.Story.Save(f.Enemy, "Effect.tres");
+        f.Save(f.Enemy, "Effect.tres");
         f.Profile.Players[0].AttackEffectSpriteUri = f.Root + "/Effect.tres";
         f.Profile.Players[0].AttackEffectIndex = 0;
         f.Save();
-        string serialized = f.Story.Read("Visual.tres");
+        string serialized = f.Read("Visual.tres");
         AssertThat(serialized.Contains("AttackEffectSpriteUri = \"" + f.Root + "/Effect.tres\"")).IsTrue();
         AssertThat(serialized.Contains("AttackEffectIndex = 0")).IsTrue();
         bool rejected = false;
@@ -944,9 +956,8 @@ public class NativeBattleVisualProfileTests
     [TestCase]
     public void MissingVisualRootIsRejectedThroughPublicLoader()
     {
-        using var fixture = new NativeStoryProfileFixture();
-        var story = NativeStoryProfile.Load(fixture.Uri);
-        AssertThat(Failure(() => NativeBattleVisualProfile.Load(fixture.Root + "/Missing.tres", story)).Contains("missing")).IsTrue();
+        using var f = new NativeBattleVisualProfileFixture();
+        AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Root + "/Missing.tres", f.PartyRoleIds, f.EnemyTeams, f.RequirementTeamIds, f.StoryPalette)).Contains("missing")).IsTrue();
     }
 
     [TestCase]
@@ -1100,7 +1111,7 @@ public class NativeBattleVisualProfileTests
     public void MissingExplicitVersionIsNotAcceptedAsVersionTwo()
     {
         using var f = new NativeBattleVisualProfileFixture();
-        NativeProfileFixture.SaveResource(new PalBattleVisualProfile(), f.Uri);
+        NativeBattleVisualProfileFixture.SaveResource(new PalBattleVisualProfile(), f.Uri);
         AssertThat(Failure(() => f.Load()).Contains("FormatVersion must be 2")).IsTrue();
     }
 
@@ -1325,10 +1336,10 @@ public class NativeBattleVisualProfileTests
         switch (fault)
         {
             case "missing-hash": f.Profile.ResourceSha256.Remove(path); expected = "SHA-256"; break;
-            case "extra-hash": f.Profile.ResourceSha256.Add(f.Story.Root + "/Numeric.tres", Godot.FileAccess.GetSha256(f.Story.Root + "/Numeric.tres")); expected = "exactly"; break;
+            case "extra-hash": f.Save(new Resource(), "ExtraUnused.tres"); f.Profile.ResourceSha256.Add(f.Root + "/ExtraUnused.tres", Godot.FileAccess.GetSha256(f.Root + "/ExtraUnused.tres")); expected = "exactly"; break;
             case "changed-bytes": File.AppendAllText(ProjectSettings.GlobalizePath(path), "\n;changed\n"); expected = "SHA-256"; break;
             case "missing-file": File.Delete(ProjectSettings.GlobalizePath(path)); expected = "missing"; break;
-            case "wrong-type": f.Story.Save(new PalPalette(), "Player.tres"); f.RefreshHashes(); expected = "expected PalSprite"; break;
+            case "wrong-type": f.Save(new PalPalette(), "Player.tres"); f.RefreshHashes(); expected = "expected PalSprite"; break;
             case "bad-uri": f.Profile.Players[0].PlayerSpriteUri = f.Root + "/../Player.tres"; expected = "normalized res://"; break;
             default: f.Profile.ResourceSha256.Add(f.Uri, Godot.FileAccess.GetSha256(f.Uri)); expected = "SHA-256"; break;
         }
@@ -1340,9 +1351,9 @@ public class NativeBattleVisualProfileTests
     public void ExternalFrameAndMetadataAreIncludedInExactManifest()
     {
         using var f = new NativeBattleVisualProfileFixture();
-        f.Story.Save(f.Player.Frames[0], "Frame.tres");
+        f.Save(f.Player.Frames[0], "Frame.tres");
         f.Player.Frames[0] = ResourceLoader.Load<PalFrame>(f.Root + "/Frame.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-        f.Story.Save(f.Team, "Team.tres");
+        f.Save(f.Team, "Team.tres");
         f.Profile.Teams = [ResourceLoader.Load<PalBattleVisualTeam>(f.Root + "/Team.tres", cacheMode: ResourceLoader.CacheMode.IgnoreDeep)];
         f.SaveLeaves(); f.RefreshHashes();
         foreach (string name in new[] { "Frame.tres", "Team.tres" }) f.Profile.ResourceSha256.Add(f.Root + "/" + name, Godot.FileAccess.GetSha256(f.Root + "/" + name));
@@ -1362,7 +1373,7 @@ public class NativeBattleVisualProfileTests
     {
         using var f = new NativeBattleVisualProfileFixture();
         string extra = f.Root + "/Extra.tres";
-        f.Story.Write("Extra.tres", "[gd_resource type=\"Resource\" format=3]\n[resource]\n");
+        f.Write("Extra.tres", "[gd_resource type=\"Resource\" format=3]\n[resource]\n");
         string target = extra, uidPart = "", expected = "";
         long uid = -1;
         try
@@ -1370,8 +1381,8 @@ public class NativeBattleVisualProfileTests
             switch (fault)
             {
                 case "cycle":
-                    f.Story.Write("Extra.tres", $"[gd_resource type=\"Resource\" format=3]\n[ext_resource type=\"Resource\" path=\"{extra}\" id=\"self\"]\n[resource]\nmetadata/next = ExtResource(\"self\")\n"); expected = "cyclic native content"; break;
-                case "unknown-type": f.Story.Write("Extra.txt", "not native data"); target = f.Root + "/Extra.txt"; expected = "unsupported native content dependency type"; break;
+                    f.Write("Extra.tres", $"[gd_resource type=\"Resource\" format=3]\n[ext_resource type=\"Resource\" path=\"{extra}\" id=\"self\"]\n[resource]\nmetadata/next = ExtResource(\"self\")\n"); expected = "cyclic native content"; break;
+                case "unknown-type": f.Write("Extra.txt", "not native data"); target = f.Root + "/Extra.txt"; expected = "unsupported native content dependency type"; break;
                 case "external-uri": target = "user://outside.tres"; expected = "normalized res://"; break;
                 case "missing-external-metadata": File.Delete(ProjectSettings.GlobalizePath(extra)); expected = "missing native resource"; break;
                 default:
@@ -1381,16 +1392,16 @@ public class NativeBattleVisualProfileTests
                     expected = "UID/fallback identity mismatch"; break;
             }
             // Attach opaque Resource metadata, not a new business entry or test hook.
-            string text = f.Story.Read("Visual.tres");
+            string text = f.Read("Visual.tres");
             text = text.Insert(text.IndexOf('\n') + 1, $"\n[ext_resource type=\"Resource\"{uidPart} path=\"{target}\" id=\"extra\"]\n");
-            f.Story.Write("Visual.tres", text + "\nmetadata/extra = ExtResource(\"extra\")\n");
+            f.Write("Visual.tres", text + "\nmetadata/extra = ExtResource(\"extra\")\n");
             if (fault == "uid-match")
             {
                 f.Profile.ResourceSha256.Add(extra, Godot.FileAccess.GetSha256(extra));
                 f.Save();
-                text = f.Story.Read("Visual.tres");
+                text = f.Read("Visual.tres");
                 text = text.Insert(text.IndexOf('\n') + 1, $"\n[ext_resource type=\"Resource\"{uidPart} path=\"{target}\" id=\"extra\"]\n");
-                f.Story.Write("Visual.tres", text + "\nmetadata/extra = ExtResource(\"extra\")\n");
+                f.Write("Visual.tres", text + "\nmetadata/extra = ExtResource(\"extra\")\n");
                 AssertThat(f.Load().ResourceSha256.Count).IsEqual(5);
             }
             else AssertThat(Failure(() => f.Load()).Contains(expected)).IsTrue();
@@ -1402,14 +1413,13 @@ public class NativeBattleVisualProfileTests
     public void WrongRootTypeAndUnselectedNumericTeamDoNotGrantVisualCapabilities()
     {
         using var f = new NativeBattleVisualProfileFixture();
-        f.Story.Numeric.Teams = [f.Story.Numeric.Teams[0], new PalBattleTeam { TeamId = 19,
-            Enemies = [new PalBattleEnemy { Id = 99, Hp = 43, PhysicalResistance = 1, Cash = 1, Statuses = new int[9], Poisons = [0] }] }];
-        f.Story.Save(f.Story.Numeric, "Numeric.tres"); f.Story.RefreshHashes(); f.Story.SaveProfile();
-        var story = NativeStoryProfile.Load(f.Story.Uri);
-        AssertThat(NativeBattleVisualProfile.Load(f.Uri, story).Teams.Count).IsEqual(1);
-        AssertThat(story.BattleContent.Teams[19].Cash).IsEqual(1);
-        f.Story.Save(new Resource(), "Visual.tres");
-        AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Uri, story)).Contains("expected PalBattleVisualProfile")).IsTrue();
+        var teamsWithExtra = new Dictionary<int, IReadOnlyList<Pal.Core.Battle.ClassicBattleEnemy>>(f.EnemyTeams)
+        {
+            [19] = [new Pal.Core.Battle.ClassicBattleEnemy(99, 1, 43, 5, 1, 1, 1)],
+        };
+        AssertThat(NativeBattleVisualProfile.Load(f.Uri, f.PartyRoleIds, teamsWithExtra, f.RequirementTeamIds, f.StoryPalette).Teams.Count).IsEqual(1);
+        f.Save(new Resource(), "Visual.tres");
+        AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Uri, f.PartyRoleIds, teamsWithExtra, f.RequirementTeamIds, f.StoryPalette)).Contains("expected PalBattleVisualProfile")).IsTrue();
     }
 
     [TestCase]
@@ -1478,7 +1488,7 @@ public class NativeBattleVisualProfileTests
             case "negative": f.Profile.Players[0].AttackEffectIndex = -2; expected = "WORD"; break;
             case "overflow": f.Profile.Players[0].AttackEffectIndex = 65536; expected = "WORD"; break;
             case "missing-frame": f.Profile.Players[0].AttackEffectIndex = 1; expected = "unaddressable"; break;
-            case "wrong-type": f.Story.Save(f.Palette, "Effect.tres"); f.Profile.ResourceSha256[f.Root + "/Effect.tres"] = Godot.FileAccess.GetSha256(f.Root + "/Effect.tres"); expected = "expected PalSprite"; break;
+            case "wrong-type": f.Save(f.Palette, "Effect.tres"); f.Profile.ResourceSha256[f.Root + "/Effect.tres"] = Godot.FileAccess.GetSha256(f.Root + "/Effect.tres"); expected = "expected PalSprite"; break;
             case "changed": File.AppendAllText(ProjectSettings.GlobalizePath(f.Root + "/Effect.tres"), "\n; changed"); expected = "SHA-256"; break;
             case "idle-negative": f.Team.EnemySlots[0].IdleAnimSpeed = -2; expected = "WORD"; break;
             default: f.Team.EnemySlots[0].IdleAnimSpeed = 65536; expected = "WORD"; break;
@@ -1495,8 +1505,8 @@ public class NativeBattleVisualProfileTests
             Source = new Godot.Collections.Dictionary { ["archive"] = "synthetic second member frames", ["chunk"] = 42 } };
         for (int i = 0; i < 10; i++) second.Frames.Add(new PalFrame { Index = i, SourceOffset = 2 + i * 4,
             Width = 2, Height = 1, Indices = [19, 4], Alpha = [255, 0] });
-        f.Story.Save(second, "Player2.tres");
-        f.Story.Save(f.Enemy, "Effect.tres");
+        f.Save(second, "Player2.tres");
+        f.Save(f.Enemy, "Effect.tres");
         f.Profile.FormatVersion = 2;
         f.Profile.Players =
         [
@@ -1510,7 +1520,7 @@ public class NativeBattleVisualProfileTests
         f.Save();
         // The new full-party public seam authenticates every party position's RoleId.
         var visual = NativeBattleVisualProfile.Load(f.Uri, new[] { 0, 1 },
-            f.CheckedStory.BattleContent.EnemyTeams, f.CheckedStory.Requirements.BattleTeamIds, f.CheckedStory.Palette);
+            f.EnemyTeams, f.RequirementTeamIds, f.StoryPalette);
         AssertThat(visual.Players.Count).IsEqual(2);
         AssertThat(visual.Players[0].RoleId).IsEqual(0);
         AssertThat(visual.Players[0].PlayerSprite.SpriteId).IsEqual(41);
@@ -1543,14 +1553,14 @@ public class NativeBattleVisualProfileTests
         f.Profile.Players[1].PlayerPosition = new(256, 152); f.Save();
         // Each member's own frame range is required; a missing role1 frame rejects that entry.
         second.Frames.RemoveAt(9); second.FrameCount = 9;
-        f.Story.Save(second, "Player2.tres");
+        f.Save(second, "Player2.tres");
         f.Profile.ResourceSha256[f.Root + "/Player2.tres"] = Godot.FileAccess.GetSha256(f.Root + "/Player2.tres");
         f.Save();
         AssertThat(Failure(() => f.Load()).Contains("frames 0..9")).IsTrue();
         // Sharing one legal sprite between two roles stays two distinct bindings.
         second.Frames.Add(new PalFrame { Index = 9, SourceOffset = 38, Width = 2, Height = 1, Indices = [19, 4], Alpha = [255, 0] });
         second.FrameCount = 10;
-        f.Story.Save(second, "Player2.tres");
+        f.Save(second, "Player2.tres");
         f.Profile.ResourceSha256[f.Root + "/Player2.tres"] = Godot.FileAccess.GetSha256(f.Root + "/Player2.tres");
         f.Profile.Players[1].PlayerSpriteUri = f.Profile.Players[0].PlayerSpriteUri;
         // The exact manifest must drop the now-unreferenced member sprite; sharing stays two bindings.
@@ -1569,8 +1579,6 @@ public class NativeBattleVisualProfileTests
         using var f = new NativeBattleVisualProfileFixture(party: true);
         // A third declared role extends the party; every member's column switches to the
         // reference g_rgPlayerPos[2] three-player layout (battle.c:27-31), never a two-player guess.
-        f.Story.AddThirdPartyRole();
-        var story = NativeStoryProfile.Load(f.Story.Uri);
         f.Profile.Players =
         [
             new PalBattleVisualPlayer { RoleId = 0, PlayerSpriteUri = f.Root + "/Player.tres",
@@ -1582,7 +1590,7 @@ public class NativeBattleVisualProfileTests
         ];
         f.Save();
         var visual = NativeBattleVisualProfile.Load(f.Uri, new[] { 0, 1, 2 },
-            story.BattleContent.EnemyTeams, story.Requirements.BattleTeamIds, story.Palette);
+            f.EnemyTeams, f.RequirementTeamIds, f.StoryPalette);
         AssertThat(visual.Players.Count).IsEqual(3);
         AssertThat(visual.Players.Select(player => player.RoleId).ToArray()).IsEqual(new[] { 0, 1, 2 });
         AssertThat(visual.Players.Select(player => player.PlayerPosition).ToArray())
@@ -1593,16 +1601,14 @@ public class NativeBattleVisualProfileTests
         AssertThat(visual.Players[2].PlayerSprite.SpriteId).IsEqual(41);
         AssertThat(ReferenceEquals(visual.Players[0], visual.Players[2])).IsFalse();
         AssertThat(visual.Players[1].PlayerSprite.SpriteId).IsEqual(42);
-        // The story overload authenticates the full three-member party order, not head+count.
-        var byStory = NativeBattleVisualProfile.Load(f.Uri, story);
-        AssertThat(byStory.Players.Select(player => player.RoleId).ToArray()).IsEqual(new[] { 0, 1, 2 });
         // A two-player column at party size three is a wrong layout, not an accepted offset.
         f.Profile.Players[1].PlayerPosition = new(256, 152); f.Save();
-        AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Uri, story)).Contains("g_rgPlayerPos[2][1]")).IsTrue();
+        AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Uri, new[] { 0, 1, 2 },
+            f.EnemyTeams, f.RequirementTeamIds, f.StoryPalette)).Contains("g_rgPlayerPos[2][1]")).IsTrue();
         f.Profile.Players[1].PlayerPosition = new(234, 170); f.Save();
         // Four ordered bindings exceed the reference party capacity (battle.h MAX_PLAYERS_IN_PARTY).
         AssertThat(Failure(() => NativeBattleVisualProfile.Load(f.Uri, new[] { 0, 1, 2, 3 },
-            story.BattleContent.EnemyTeams, story.Requirements.BattleTeamIds, story.Palette))
+            f.EnemyTeams, f.RequirementTeamIds, f.StoryPalette))
             .Contains("one to three ordered role bindings")).IsTrue();
     }
 
@@ -1610,7 +1616,7 @@ public class NativeBattleVisualProfileTests
     {
         if (group == 1)
             for (int i = 3; i < 6; i++) f.Enemy.Frames.Add(new PalFrame { Index = i, Width = 2, Height = 1, Indices = [4, 19], Alpha = [0, 255] });
-        f.Story.Save(f.Enemy, "Effect.tres");
+        f.Save(f.Enemy, "Effect.tres");
         f.Profile.Players[0].AttackEffectSpriteUri = f.Root + "/Effect.tres"; f.Profile.Players[0].AttackEffectIndex = group;
         f.Profile.ResourceSha256.Add(f.Root + "/Effect.tres", Godot.FileAccess.GetSha256(f.Root + "/Effect.tres"));
     }

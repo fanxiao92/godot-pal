@@ -173,8 +173,10 @@ public static partial class AssetConsumptionRegistry
             _ => ("tools/Pal.Extract/Win95AssetBaseline.cs", fileName),
         };
 
+    private static readonly string[] ForbiddenConsumedAnchorSegments = ["Legacy", "Samples", "Editor"];
+
     /// <summary>Validates bidirectional alignment with <see cref="Win95AssetBaseline"/>, source anchor
-    /// existence on disk, tracking-issue requirements for exemptions, and zero unresolved UI view exemptions.</summary>
+    /// existence on disk, forbidden anchor path segments, tracking-issue requirements for exemptions, and zero unresolved UI view exemptions.</summary>
     public static IReadOnlyList<string> Validate(string repoRoot, IReadOnlyList<AssetConsumptionEntry>? entries = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repoRoot);
@@ -196,16 +198,38 @@ public static partial class AssetConsumptionRegistry
                 }
                 else
                 {
-                    string fullPath = Path.Combine(repoRoot, e.SourceAnchorPath.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(fullPath))
+                    string[] segments = e.SourceAnchorPath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    string? forbiddenSeg = null;
+                    for (int i = 0; i < segments.Length - 1; i++)
                     {
-                        errors.Add($"Consumed entry '{e.Id}' anchor file does not exist: {e.SourceAnchorPath}");
+                        foreach (string forbidden in ForbiddenConsumedAnchorSegments)
+                        {
+                            if (string.Equals(segments[i], forbidden, StringComparison.OrdinalIgnoreCase))
+                            {
+                                forbiddenSeg = forbidden;
+                                break;
+                            }
+                        }
+                        if (forbiddenSeg is not null) break;
+                    }
+
+                    if (forbiddenSeg is not null)
+                    {
+                        errors.Add($"Consumed entry '{e.Id}' uses forbidden anchor path under '{forbiddenSeg}/': {e.SourceAnchorPath}");
                     }
                     else
                     {
-                        string content = File.ReadAllText(fullPath);
-                        if (!content.Contains(e.SourceAnchorSymbol, StringComparison.Ordinal))
-                            errors.Add($"Consumed entry '{e.Id}' anchor symbol '{e.SourceAnchorSymbol}' not found in {e.SourceAnchorPath}");
+                        string fullPath = Path.Combine(repoRoot, e.SourceAnchorPath.Replace('/', Path.DirectorySeparatorChar));
+                        if (!File.Exists(fullPath))
+                        {
+                            errors.Add($"Consumed entry '{e.Id}' anchor file does not exist: {e.SourceAnchorPath}");
+                        }
+                        else
+                        {
+                            string content = File.ReadAllText(fullPath);
+                            if (!content.Contains(e.SourceAnchorSymbol, StringComparison.Ordinal))
+                                errors.Add($"Consumed entry '{e.Id}' anchor symbol '{e.SourceAnchorSymbol}' not found in {e.SourceAnchorPath}");
+                        }
                     }
                 }
             }

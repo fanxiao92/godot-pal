@@ -9,7 +9,7 @@ using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
 
-/// <summary>M10-A6 (#334) Game integration tests on --world-manifest verifying:
+/// <summary>M10-A6 (#334) Game integration tests on formal world mode verifying:
 /// - 0x0075 setParty alone (without 0x0098) triggers resident sprite loading and refreshes exploration menu members.
 /// - Manual multi-member walking updates PartyTrail and renders the trailing party member following around turns.</summary>
 [TestSuite, RequireGodotRuntime]
@@ -40,11 +40,12 @@ public class WorldPartyFidelityTests
             commandsJson: commandsJson);
 
         string saveRoot = "user://m10-a6-party-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "11");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 11);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try

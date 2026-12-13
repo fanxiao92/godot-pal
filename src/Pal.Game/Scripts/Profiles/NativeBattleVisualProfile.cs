@@ -22,13 +22,6 @@ public static class NativeBattleVisualProfile
     private static readonly Vector2I[][] PlayerLayout =
         [[new(240, 170)], [new(200, 176), new(256, 152)], [new(180, 180), new(234, 170), new(270, 146)]];
 
-    public static CheckedBattleVisualProfile Load(string uri, CheckedStoryProfile story)
-    {
-        ArgumentNullException.ThrowIfNull(story);
-        return Load(uri, story.BattleContent.Players.Select(player => player.RoleId).ToArray(),
-            story.BattleContent.EnemyTeams, story.Requirements.BattleTeamIds, story.Palette);
-    }
-
     /// <summary>Unified strict binding for story and non-story hosts: validates typed per-role
     /// player bindings against the ordered party the caller's verified battle content actually
     /// selected. Every party position is authenticated; there is no head-role fallback and no
@@ -39,7 +32,7 @@ public static class NativeBattleVisualProfile
     {
         try
         {
-            NativeExplorationProfile.ValidateUri(uri);
+            NativeContentDependencies.ValidateUri(uri);
             // URI strings defer heavy leaf loading; preflight also protects external metadata references.
             ContentDependencies(new[] { uri });
             var native = LoadResource<PalBattleVisualProfile>(uri);
@@ -273,7 +266,7 @@ public static class NativeBattleVisualProfile
     {
         try
         {
-            NativeExplorationProfile.ValidateUri(uri);
+            NativeContentDependencies.ValidateUri(uri);
             ContentDependencies(new[] { uri });
             return ReadAndValidateSprite(uri);
         }
@@ -366,7 +359,7 @@ public static class NativeBattleVisualProfile
     {
         if (texture is null) return null;
         string uri = texture.ResourcePath;
-        try { NativeExplorationProfile.ValidateUri(uri); }
+        try { NativeContentDependencies.ValidateUri(uri); }
         catch (InvalidDataException error) { throw new InvalidDataException(path + ": Texture URI: " + error.Message, error); }
         int textureWidth = texture.GetWidth(), textureHeight = texture.GetHeight();
         Require(textureWidth == width && textureHeight == height, path + ": Texture dimensions must match frame Width/Height");

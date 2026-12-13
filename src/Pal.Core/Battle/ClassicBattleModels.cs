@@ -65,10 +65,10 @@ public sealed record ClassicBattleEnemy(int Id, int Level, int Hp, int Attack, i
     public int AttackEquivItemRate { get; init; }
     public int Experience { get; init; }
     public int Cash { get; init; }
-    /// <summary>Optional rgObject enemy-view object ID (g_Battle.rgEnemy[i].wObjectID); 0 falls back to Id for legacy definitions.</summary>
-    public int ObjectId { get; init; }
-    /// <summary>Optional template max HP (lprgEnemy[wEnemyID].wHealth) for 0x0064 enemyHpAboveJump; 0 falls back to initial Hp.</summary>
-    public int MaxHealth { get; init; }
+    /// <summary>Canonical rgObject enemy-view object ID (g_Battle.rgEnemy[i].wObjectID); 0 is valid only for empty slots.</summary>
+    public int ObjectId { get; init; } = Id;
+    /// <summary>Template max HP (lprgEnemy[wEnemyID].wHealth) for 0x0064 enemyHpAboveJump; defaults to initial Hp.</summary>
+    public int MaxHealth { get; init; } = Hp;
     /// <summary>e.wCollectValue for 0x0033 collectEnemyForItems.</summary>
     public int CollectValue { get; init; }
     /// <summary>e.wStealItem (0 = cash, >0 = item object ID) and e.nStealItem count for 0x006A stealFromEnemy.</summary>
@@ -144,8 +144,8 @@ public sealed record ClassicBattleAction(int Round, ClassicBattleSide Attacker, 
 }
 public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp, ClassicBattleCounts Counts, int? SelectedEnemySlot)
 {
-    /// <summary>Maximum HP for this party member during battle (0 when unspecified in legacy test doubles).</summary>
-    public int MaxHp { get; init; }
+    /// <summary>Maximum HP for this party member during battle.</summary>
+    public required int MaxHp { get; init; }
     /// <summary>Current and maximum MP for this party member during battle.</summary>
     public int Mp { get; init; }
     public int MaxMp { get; init; }

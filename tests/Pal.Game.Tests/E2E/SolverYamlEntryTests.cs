@@ -20,20 +20,18 @@ public class SolverYamlEntryTests
     [TestCase(false, "world_battle_rounds", Timeout = 60000)]
     [TestCase(true, "walk_to", Timeout = 60000)]
     [TestCase(false, "walk_to", Timeout = 60000)]
-    [TestCase(true, "battle_attack_rounds", Timeout = 60000)]
-    [TestCase(false, "battle_attack_rounds", Timeout = 60000)]
-    public async Task Real_yaml_policy_and_legacy_battle_entries_publish_verified_solver_reports(bool policy, string action)
+    public async Task Real_yaml_policy_and_world_battle_entries_publish_verified_solver_reports(bool policy, string action)
     {
-        using var fixture = CreateFixture(action, out string[] arguments);
-        string battleCondition = action == "battle_attack_rounds"
-            ? "battle.active == true && battle.mode == AttackMenu" : "worldBattle.active == true && worldBattle.mode == AttackMenu";
-        string beforeBattle = action == "battle_attack_rounds" ? "advance_dialogue" : "wait";
+        using var fixture = CreateFixture(out string assetRootUri);
+        const string battleCondition = "worldBattle.active == true && worldBattle.mode == AttackMenu";
+        const string beforeBattle = "wait";
         var document = YamlScenarioDocument.Parse($$"""
             name: synthetic-solver-yaml
             timeoutSeconds: 30
             battleCapacity: 1
             usePolicyDriver: {{policy.ToString().ToLowerInvariant()}}
-            args: {{JsonSerializer.Serialize(arguments)}}
+            assetRootUri: "{{assetRootUri}}"
+            battleSeed: 1
             steps:
               - action: wait
                 condition: "updates >= 1"
@@ -73,13 +71,14 @@ public class SolverYamlEntryTests
     [TestCase(false, Timeout = 60000)]
     public async Task Real_yaml_session_cannot_pass_with_an_accepted_battle_that_was_not_fully_verified(bool policy)
     {
-        using var fixture = CreateFixture("world_battle_rounds", out string[] arguments);
+        using var fixture = CreateFixture(out string assetRootUri);
         var document = YamlScenarioDocument.Parse($$"""
             name: synthetic-unverified-battle
             timeoutSeconds: 30
             battleCapacity: 1
             usePolicyDriver: {{policy.ToString().ToLowerInvariant()}}
-            args: {{JsonSerializer.Serialize(arguments)}}
+            assetRootUri: "{{assetRootUri}}"
+            battleSeed: 1
             steps:
               - action: wait
                 condition: "updates >= 1"
@@ -133,8 +132,6 @@ public class SolverYamlEntryTests
         static void Author(Pal.Game.Resources.PalWorldRoleBaseline role) { role.AttackStrength = 999; role.Magic = new int[32]; }
         using var first = new WorldBattleCommandsTests.SyntheticBattleCommandsFixture(1, firstCommands.ToJsonString(), authorRole: Author);
         using var second = adjacent ? null : new WorldBattleCommandsTests.SyntheticBattleCommandsFixture(1, encounterCommands.ToJsonString(), authorRole: Author);
-        string[] Args(WorldBattleCommandsTests.SyntheticBattleCommandsFixture fixture) =>
-            ["--world-manifest", fixture.ManifestUri, "--campaign-data", fixture.CampaignDataUri, "--battle-seed", "1"];
         string steps = JsonSerializer.Serialize(new YamlScenarioStep[]
         {
             new() { Action = "wait", Condition = "updates >= 1" },
@@ -142,14 +139,15 @@ public class SolverYamlEntryTests
             new() { Action = "wait", Condition = "worldBattle.active == true && worldBattle.mode == AttackMenu" },
             new() { Action = "world_battle_rounds", BattleTimeoutMs = 15000 }
         }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-        string secondSession = adjacent ? "" : $"  - name: recreated-main\n    args: {JsonSerializer.Serialize(Args(second!))}\n    steps: {steps}";
+        string secondSession = adjacent ? "" : $"  - name: recreated-main\n    assetRootUri: \"{second!.RootUri}\"\n    battleSeed: 1\n    steps: {steps}";
         var document = YamlScenarioDocument.Parse($$"""
             name: synthetic-native-source-pool
             timeoutSeconds: 30
             battleCapacity: {{capacity}}
             sessions:
               - name: first-main
-                args: {{JsonSerializer.Serialize(Args(first))}}
+                assetRootUri: "{{first.RootUri}}"
+                battleSeed: 1
                 steps: {{steps}}
             {{secondSession}}
             """);
@@ -200,14 +198,8 @@ public class SolverYamlEntryTests
             AssertThat(Directory.GetFiles(artifacts, "replay-verification.json", SearchOption.AllDirectories).Length).IsEqual(2);
     }
 
-    private static IDisposable CreateFixture(string action, out string[] arguments)
+    private static IDisposable CreateFixture(out string assetRootUri)
     {
-        if (action == "battle_attack_rounds")
-        {
-            var story = new AuthoredStoryFixture("Win");
-            arguments = ["--story-profile", story.StoryUri, "--battle-visual-profile", story.VisualUri, "--battle-seed", "1"];
-            return story;
-        }
         const string commands = """
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
@@ -217,7 +209,7 @@ public class SolverYamlEntryTests
             """;
         var world = new WorldBattleCommandsTests.SyntheticBattleCommandsFixture(1, commands,
             authorRole: role => { role.AttackStrength = 999; role.Magic = new int[32]; });
-        arguments = ["--world-manifest", world.ManifestUri, "--campaign-data", world.CampaignDataUri, "--battle-seed", "1"];
+        assetRootUri = world.RootUri;
         return world;
     }
 }

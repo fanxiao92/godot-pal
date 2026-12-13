@@ -43,19 +43,18 @@ public static class BattleEffectIndexResolver
     }
 }
 
-/// <summary>Resolution outcome for loading a battle sprite under conditional fail-closed rules.</summary>
+/// <summary>Resolution outcome for loading a battle sprite under fail-closed rules.</summary>
 public enum BattleSpriteLoadResolution
 {
     UseLoaded,
     SkipEmpty,
-    UseSyntheticFallback,
     FailMissing,
 }
 
-/// <summary>Conditional fail-closed policy for world-battle enemy (<c>ABC.MKF</c>) and fighter (<c>F.MKF</c>)
+/// <summary>Fail-closed policy for world-battle enemy (<c>ABC.MKF</c>) and fighter (<c>F.MKF</c>)
 /// sprites:
 /// <list type="bullet">
-/// <item><description>Directory unconfigured: retain synthetic fallback for pure unit/synthetic tests.</description></item>
+/// <item><description>Directory unconfigured: fail-closed.</description></item>
 /// <item><description>Directory configured + legal 0-byte MKF empty chunk (98 <c>ABC.MKF</c> chunk 0, or 0-frame sprite):
 /// skip drawing per SDLPal <c>battle.c:890/923</c> (<c>l &lt;= 0 =&gt; continue</c>).</description></item>
 /// <item><description>Directory configured + non-empty MKF chunk missing on disk: fail-closed.</description></item>
@@ -89,7 +88,7 @@ public static class BattleSpriteLoadPolicy
         bool isLegalEmptyChunk)
     {
         if (!directoryConfigured)
-            return BattleSpriteLoadResolution.UseSyntheticFallback;
+            return BattleSpriteLoadResolution.FailMissing;
         if (spriteFound)
             return frameCount > 0 ? BattleSpriteLoadResolution.UseLoaded : BattleSpriteLoadResolution.SkipEmpty;
         return isLegalEmptyChunk ? BattleSpriteLoadResolution.SkipEmpty : BattleSpriteLoadResolution.FailMissing;
