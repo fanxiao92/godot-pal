@@ -218,8 +218,6 @@ public class NpcInteractionHostTests
             foreach (var key in held.ToArray()) runner.SimulateKeyRelease(key);
             runner.Dispose();
             if (GodotObject.IsInstanceValid(Main)) Main.Free();
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
         }
     }
 

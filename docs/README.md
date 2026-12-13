@@ -9,10 +9,10 @@
 | 档位 / 层 | 入口命令 | 依赖 | 证明范围 |
 |---|---|---|---|
 | **架构与护栏** | `./pal.ps1 test check-arch` | 纯 .NET + pwsh | 语法、Unit 边界、仓库卫生（含断链与 `.cs.uid` 配对）、`affected-map` 自检、实时能力账本零漂移、编译器护栏（`Pal.Analyzers`） |
-| **T0 增量选测** | `./pal.ps1 test affected`（可加 `--explain`） | 按命中层 | 依据 `tests/affected-map.psd1` 与 `.csproj` 反向依赖闭包选测；注：`game:*` 仍走单 host，全量 Game 请改走 `ci game` |
+| **T0 增量选测** | `./pal.ps1 test affected`（可加 `--explain`） | 按命中层 | 依据 `tests/affected-map.psd1` 与 `.csproj` 反向依赖闭包选测 |
 | **T1 / T2 `dotnet`** | `./pal.ps1 ci dotnet` | 纯 .NET + pwsh | 语法/边界/卫生/映射/账本 + `PalFrontDoor.Tests.ps1` + Core/Analyzers/Extract/BattleSolver Unit 与 Extract/BattleSolver CLI Integration |
 | **T1 / T2 `prepare`** | `./pal.ps1 ci prepare` | 固定版 Godot headless | `tests/Pal.Prepare.Tests` 离线资源准备与 Godot 原生导入 |
-| **T1 / T2 `game`** | `./pal.ps1 ci game` | 固定版 Godot headless + GdUnit4 | 4 个互斥串行分区（`ProfilesPrepare`、`WorldAndCutscene` 含 `Dialogue`、`Process`、`Runtime`），覆盖全量 `Pal.Game.Tests` 且每宿主保持 `600s` / `blame-hang 2m` 上限 |
+| **T1 / T2 `game`** | `./pal.ps1 ci game` | 固定版 Godot headless + GdUnit4 | 单会话覆盖全量非 `RealAssets`/非 `E2E` 的 `Pal.Game.Tests`，保持 `1200s` / `blame-hang 2m` 上限 |
 | **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 外部只读 `.pck`（`--assets-pck-dir` / `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs`，**无需 `PAL_RAW_DATA_DIR`**）或共享散文件缓存 | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 9 场景，以 `pal.ps1` 为准）、层 C 运行时消费门禁（`consumed-assets.json`）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
 | **层 A 实料审计** | `./pal.ps1 assets audit [--scope full\|default]` | 本地原始 MKF（`PAL_RAW_DATA_DIR`）+ 已准备产物 | 核对 98 柔情版 15 个 MKF 归档注册、固定归档逐块 `Audited`/`Exempt` 与索引池 100% 准备闭环（仅 `assets prepare` 与 `assets audit` 需要 `PAL_RAW_DATA_DIR`） |
 

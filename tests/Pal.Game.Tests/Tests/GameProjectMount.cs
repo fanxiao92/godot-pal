@@ -24,8 +24,6 @@ internal static class GameProjectMount
     private static bool lastMountUsedLooseRealAssetZip;
     private static int stagedSamplesRefCount;
     private static bool stagedSamplesOwned;
-    private static readonly List<Resource> pinnedSampleResources = [];
-    private static bool samplesPinned;
 
     internal static string? MountedExternalPackDir => mountedExternalPackDir;
     internal static bool LastMountUsedLooseRealAssetZip => lastMountUsedLooseRealAssetZip;
@@ -266,26 +264,8 @@ internal static class GameProjectMount
             CopyDirectory(srcSamples, dstSamples);
             stagedSamplesOwned = true;
         }
-        PinSharedSampleResources(dstSamples);
         stagedSamplesRefCount++;
         return new SamplesStageScope(testRoot, dstSamples);
-    }
-
-    // Workaround for Godot #83762 (mono_object_disposed_baseref: gchandle.is_released()):
-    // hold strong C# references to shared cached res://Samples/AuthoredBattle/*.tres resources so
-    // the .NET GC finalizer thread cannot race with subsequent ResourceLoader.Load calls.
-    private static void PinSharedSampleResources(string dstSamples)
-    {
-        if (samplesPinned || !Directory.Exists(dstSamples)) return;
-        samplesPinned = true;
-        foreach (string file in Directory.EnumerateFiles(dstSamples, "*.tres", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(TestProjectRoot, file).Replace('\\', '/');
-#pragma warning disable PAL0007 // Existing shared sample pinning contract deliberately loads the Reuse cache entry.
-            var resource = ResourceLoader.Load<Resource>("res://" + relative, cacheMode: ResourceLoader.CacheMode.Reuse);
-#pragma warning restore PAL0007
-            if (resource is not null) pinnedSampleResources.Add(resource);
-        }
     }
 
     internal static IDisposable StageFixturesForGameChild(IEnumerable<string> arguments)
