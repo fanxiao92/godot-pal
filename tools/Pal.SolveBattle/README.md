@@ -5,12 +5,13 @@
 ```powershell
 ./pal.ps1 solve-battle --input opening.json --out report.json
 ./pal.ps1 solve-battle --input opening.json --equipment-plan plan.json --out what-if.json
+./pal.ps1 solve-battle --input opening.json --goal win --beam-width 16 --node-limit 4000 --time-limit-ms 5000 --round-limit 30 --candidate-limit 4 --summary --out report.json
 ./pal.ps1 solve-battle --batch batch.json --out batch-reports
 ```
 
 固定数据默认从开局文件同目录的 `data-<sha256>.json` 读取，也可显式指定 `--data`。开局、固定数据、方案及生成报告都留在本地忽略目录，不能提交或上传。输出不含输入文件名或本机路径。
 
-默认预算仍为束宽 16、1000 节点、5000 毫秒、30 回合。报告只声明其实际搜索范围；`not_found_within_scope` 不代表无解。默认目标使用开局里已存的来源、目标与分支配置；可用 `--goal` 显式覆盖。
+默认预算仍为束宽 16（`--beam-width`）、1000 节点（`--node-limit`）、5000 毫秒（`--time-limit-ms`）、30 回合（`--round-limit`），可选 `--candidate-limit` 限制每成员每回合候选数、`--summary` 向 stderr 输出单行 `[solve-summary]` 性能摘要（不可与 `--batch` 混用）。报告只声明其实际搜索范围；`not_found_within_scope` 不代表无解。默认目标使用开局里已存的来源、目标与分支配置；可用 `--goal` 显式覆盖。
 
 未找到时，`nearMisses` 最多列三条真实执行的非目标终局或完整回合前缀，不复制轨迹凑数。按敌方剩余 HP 的负数降序排列；必须战败目标改用我方剩余 HP 的负数。同分按指令前缀的 ordinal 次序排列。每条含完整逐轮指令、同一 Core canonical 事件哈希、当时的随机数状态和事件数；完整回合前缀在 `roundBoundary` 确认前截取，不进入下一回合。
 

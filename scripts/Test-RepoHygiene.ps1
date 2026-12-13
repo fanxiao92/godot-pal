@@ -458,6 +458,7 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
         $stepIndent = -1
         $stepBattleGoal = $null
         $stepHasWonCondition = $false
+        $stepHasBattleActiveCondition = $false
         $stepAutoBattle = $false
         $flushStep = {
             if ($null -eq $stepAction) { return }
@@ -468,6 +469,9 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
             }
             if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and [string]::IsNullOrWhiteSpace($stepBattleGoal)) {
                 $failures.Add("[hygiene:e2e-battle-goal] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' without an explicit 'battleGoal' (e.g. 'win-or-escape').")
+            }
+            if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and $stepHasBattleActiveCondition) {
+                $failures.Add("[hygiene:e2e-walk-battle-deadlock] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' with 'worldBattle.active'/'battle.active' in condition (skips auto-battle solver and deadlocks).")
             }
         }
         for ($li = 0; $li -lt $lines.Count; $li++) {
@@ -480,6 +484,7 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                 $stepLine = $li + 1
                 $stepBattleGoal = $null
                 $stepHasWonCondition = $false
+                $stepHasBattleActiveCondition = $false
                 $stepAutoBattle = $false
                 continue
             }
@@ -494,6 +499,8 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                     $stepBattleGoal = $Matches[1]
                 } elseif ($raw -match '^\s*condition:\s*.*\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b') {
                     $stepHasWonCondition = $true
+                } elseif ($raw -match '^\s*condition:\s*.*\b(?:worldBattle|battle)\.active\b') {
+                    $stepHasBattleActiveCondition = $true
                 } elseif ($raw -match '^\s*autoBattleOnEncounter:\s*true\b') {
                     $stepAutoBattle = $true
                 }

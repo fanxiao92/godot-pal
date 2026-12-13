@@ -16,6 +16,7 @@
 | **T3 GPU E2E** | `./pal.ps1 test e2e --gpu` | 本地 GPU + 外部只读双 `.pck`（`--assets-pck-dir` / `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs`，**无需 `PAL_RAW_DATA_DIR`**） | 真实原版资源渲染、YAML 端到端闭环（默认 canonical 5 场景，以 `pal.ps1` 为准）、层 C `all` 运行时消费硬门禁（`consumed-assets.json`）或 DEBUG/E2E 战斗表现模式；完整循环见 [`e2e-verify`](../.agents/skills/e2e-verify/SKILL.md) |
 | **外部资产打包与状态** | `./pal.ps1 assets pack` / `./pal.ps1 assets status` | `pack` 需本地原始 MKF（`PAL_RAW_DATA_DIR`）；`status` 仅需目标 `.pck` 目录 | `pack` 内部增量暂存 → 强制层 A 闭环审计 → 输出外部双 `.pck`（默认 `.artifacts/asset-packs/`）；`status` 校验 GDPC 结构、原生清单与签名 |
 | **层 A 实料审计** | `./pal.ps1 assets audit [--assets-pck-dir <dir>]` | 本地原始 MKF（`PAL_RAW_DATA_DIR`）+ 外部双 `.pck` | 纯 .NET GDPC 直读核对 98 柔情版 15 个 MKF 归档注册、固定归档逐块 `Audited`/`Exempt` 与索引池 100% 准备闭环（仅 `assets pack` 与 `assets audit` 需要 `PAL_RAW_DATA_DIR`） |
+| **纯 .NET 静态查询** | `./pal.ps1 inspect`（`--scene-graph` / `--walk-check --interact` / `--corpus-audit`） | 本地原始 MKF（`--raw-dir` 或 `PAL_RAW_DATA_DIR`） | 零 Godot 锁、零落盘只读查询场景转移图、复用 `Pal.Core` `StaticSceneRules` 预检寻路与 `FindSearchTarget` 13 点射线、扫描全剧本 `setParty`/`setStateRange`/法术绑定语料 |
 
 **改动 → 必跑层速查**：
 - 纯文档 / Skill：`./pal.ps1 test check-arch`（若改动前门/导出器，补跑 `./pal.ps1 ci dotnet`）。
@@ -38,7 +39,7 @@
 ## 3. 活跃文档、Skill 与代码真源导航
 
 - [AGENTS.md](../AGENTS.md) — 仓库核心工程硬约束。
-- [CODING_STANDARDS.md](../CODING_STANDARDS.md) — `/code-review` Standards 轴评审标准。
+- [CODING_STANDARDS.md](../CODING_STANDARDS.md) — `/code-review` Standards 轴的判断性审查规则（确定性规则见 `Pal.Analyzers` 与 `Test-RepoHygiene.ps1`）。
 - [`.agents/skills/e2e-verify/SKILL.md`](../.agents/skills/e2e-verify/SKILL.md) — T3 GPU E2E 收敛循环与战斗表现模式入口：
   - [战斗与表现参考](../.agents/skills/e2e-verify/references/battle.md)
   - [场景探索参考](../.agents/skills/e2e-verify/references/exploration.md)

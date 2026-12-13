@@ -4,6 +4,19 @@ using Pal.Extract;
 
 Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+if (args.Length >= 1 && args[0] == "query-world")
+{
+    try
+    {
+        return WorldQueryTool.Run(args[1..], Console.Out, Console.Error);
+    }
+    catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine($"World query failed: {exception.Message}");
+        return 1;
+    }
+}
+
 if (args.Length == 3 && args[0] == "inspect" && args[1] == "--input"
     && !string.IsNullOrWhiteSpace(args[2]) && !args[2].StartsWith("--", StringComparison.Ordinal))
 {

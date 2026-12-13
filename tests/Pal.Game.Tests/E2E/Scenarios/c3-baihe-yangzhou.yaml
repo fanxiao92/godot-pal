@@ -1987,7 +1987,7 @@ phases:
         targetY: 856
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
-        condition: "dynamic.triggerActive == true || dialogue.active == true || worldBattle.active == true"
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
         timeoutMs: 150000
         maxRounds: 250
       - action: advance_dialogue

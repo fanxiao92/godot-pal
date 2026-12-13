@@ -1,11 +1,16 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0007`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0014`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 
 - **Test-owned staging in `tests/`**: When tests need temporary copies of samples or fixtures, stage them under `tests/` inside a scoped `IDisposable` that cleans up deterministically and throws (`AggregateException`) on cleanup failure rather than silently swallowing errors with empty `catch { }`.
-- **Live-path wiring completeness**: Every new runtime driver, presenter, or player must be instantiated and stepped on the real production main loop / turn path; tests and E2E harnesses observe state and deliver inputs rather than substituting for missing production wiring.
+- **Live-path wiring completeness**: Every new runtime driver, presenter, player, or menu binding must be instantiated and stepped on the real production main loop / turn path; tests and E2E harnesses observe state and deliver inputs rather than substituting for missing production wiring.
+
+## Core & Script Semantics
+
+- **Single semantic owner across World and Battle executors**: When `DynamicEventSession` (world) and `BattleScriptState` (battle) execute the same retail opcode rule (e.g. `0x0075 setParty` slot normalization or range clamping), share one pure helper in `Pal.Core` rather than duplicating the logic in both interpreters.
+- **Keep save/restore closures synchronized in one place**: When expanding persisted role metadata or restore-closure tables (`PlayerSave*`, `NativeWorldManifest`, `Main.Story`), centralize the closure assembly helper instead of mirroring identical loops across world and story host files.
 
 ## Architecture & Testing
 
@@ -19,6 +24,12 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Prune `T3Real` and `.godot/imported/` in test project mounts**: `GameProjectMount.EnsureMounted()` must default to excluding `Assets/T3Real/` and packing only `.godot/imported/*` artifacts referenced by packed `*.import` files; only T3/E2E real-asset runners opt in via `EnsureMounted(includeRealAssets: true)`. Never run unpruned `SearchOption.AllDirectories` over `src/Pal.Game` where a local `T3Real` junction (~2.6 GB / 146k files) may exist.
 - **Real-asset `--scope full` video resilience**: Game/E2E tests targeting real assets must handle optional transcoded `.ogv` cutscenes (`3.ogv` on New Game, `4/5/6.ogv` on ending) by polling `IsVideoPlaying` / `TitleMenuPhase.Playing` rather than assuming a single `Key.Enter` transitions immediately.
 
+## E2E Harness & Scenario Authoring
+
+- **Share menu-driver state machines**: Reuse common list-lookup, directional navigation, and dialogue-advance helpers across `GameplayDriver` menu actions (`menu_use_item`, `menu_equip_item`, `menu_cast_magic`) instead of duplicating polling loops per action.
+- **Keep action fields single-purpose**: Give distinct semantic roles (e.g. caster slot vs. target slot) distinct YAML/step fields rather than overloading one field with dual meaning.
+- **Review code changes before long full-chapter GPU relays**: When a chapter ticket modifies C# production or driver code, run `/code-review` after per-phase convergence and fix findings before launching the final multi-phase `--scope full` relay.
+
 ## Documentation & Repo Hygiene
 
 - **Keep pointers synchronized**: When moving or deleting files, update every referencing path in `AGENTS.md`, `docs/`, and `tools/` in the same change.
@@ -29,3 +40,5 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Uniform error persistence**: Every `pal.ps1` command and early-return error path (including argument parsing and `report`) must write `errorMsg` to stderr and persist `run-summary.json` with `status: "error"|"failed"` and exit `1`.
 - **Verify TRX outcome alongside exit code**: Test runner wrappers must check both process exit code and TRX `outcome`/`failed` counts; exit `0` alone is not sufficient proof of a completed passing run.
 - **Match wrapped script signatures**: When wrapping existing `scripts/*.ps1` entry points (e.g., `assets prepare`), verify and forward every required parameter of each target script rather than assuming a uniform flag set.
+- **Keep CLI docs aligned with implemented flags**: When adding or changing flags in `pal.ps1`, `tools/Pal.SolveBattle`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.
+- **Prefer PowerShell here-strings for multi-line inline scripts**: In `pwsh`, pipe `@' ... '@ | python -` (or use `./pal.ps1 inspect`) rather than complex single-line `python -c "..."` quoting.
