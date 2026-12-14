@@ -192,6 +192,16 @@ foreach ($doc in $docFiles) {
             }
         }
     }
+
+    if ($relDoc -ieq 'AGENTS.md') {
+        foreach ($bm in [regex]::Matches($text, '`((?:docs/[^`\s]+\.md|CODING_STANDARDS\.md|ARCHITECTURE\.md|GLOSSARY\.md))`')) {
+            $targetPath = $bm.Groups[1].Value
+            $resolvedBacktick = [IO.Path]::GetFullPath((Join-Path $dir $targetPath))
+            if (-not (Test-Path -LiteralPath $resolvedBacktick)) {
+                $failures.Add("[hygiene:broken-pointer] $relDoc references missing file '$targetPath'")
+            }
+        }
+    }
 }
 
 # 3. Orphan document reachability check (active root/docs markdown must be reachable from root entrypoints).
@@ -228,7 +238,10 @@ $palFile = Join-Path $root 'pal.ps1'
 if ([IO.File]::Exists($palFile)) { $psFiles.Add($palFile) }
 $scriptsDir = Join-Path $root 'scripts'
 if ([IO.Directory]::Exists($scriptsDir)) {
-    foreach ($retired in @('Test-M0.ps1', 'Test-Unit.ps1', 'Test-Range.ps1', 'GameTestBatches.ps1')) {
+    foreach ($retired in @(
+        'Test-M0.ps1', 'Test-Unit.ps1', 'Test-Range.ps1', 'GameTestBatches.ps1',
+        'Prepare-BattleContext.ps1', 'Prepare-BattleData.ps1', 'Prepare-GameScene.ps1', 'Prepare-StoryPackage.ps1'
+    )) {
         if ([IO.File]::Exists((Join-Path $scriptsDir $retired))) {
             $failures.Add("[hygiene:retired-script] Retired script must not reappear in scripts/: $retired")
         }
@@ -449,7 +462,7 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
         $stepIndent = -1
         $stepBattleGoal = $null
         $stepHasWonCondition = $false
-        $stepHasWorldBattleActiveCondition = $false
+        $stepHasBattleActiveCondition = $false
         $stepAutoBattle = $false
         $flushStep = {
             if ($null -eq $stepAction) { return }
@@ -464,8 +477,8 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
             if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and [string]::IsNullOrWhiteSpace($stepBattleGoal)) {
                 $failures.Add("[hygiene:e2e-battle-goal] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' without an explicit 'battleGoal' (e.g. 'win-or-escape').")
             }
-            if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and $stepHasWorldBattleActiveCondition) {
-                $failures.Add("[hygiene:e2e-walk-battle-condition] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' while 'condition' references 'worldBattle.active', which skips the in-walk battle solver.")
+            if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and $stepHasBattleActiveCondition) {
+                $failures.Add("[hygiene:e2e-walk-battle-deadlock] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' with 'worldBattle.active'/'battle.active' in condition (skips auto-battle solver and deadlocks).")
             }
         }
         for ($li = 0; $li -lt $lines.Count; $li++) {
@@ -481,7 +494,7 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                 $stepLine = $li + 1
                 $stepBattleGoal = $null
                 $stepHasWonCondition = $false
-                $stepHasWorldBattleActiveCondition = $false
+                $stepHasBattleActiveCondition = $false
                 $stepAutoBattle = $false
                 continue
             }
@@ -496,15 +509,47 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                     $stepBattleGoal = $Matches[1]
                 } elseif ($raw -match '^\s*condition:\s*.*\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b') {
                     $stepHasWonCondition = $true
+                } elseif ($raw -match '^\s*condition:\s*.*\b(?:worldBattle|battle)\.active\b') {
+                    $stepHasBattleActiveCondition = $true
                 } elseif ($raw -match '^\s*autoBattleOnEncounter:\s*true\b') {
                     $stepAutoBattle = $true
-                }
-                if ($raw -match '^\s*condition:\s*.*\bworldBattle\.active\s*==\s*false\b') {
-                    $stepHasWorldBattleActiveCondition = $true
                 }
             }
         }
         & $flushStep
+    }
+}
+
+# 13. Retired legacy directories and retired contract literals must never return (M15-5 #458).
+foreach ($retiredDir in @('samples', 'src/Pal.Game/Samples', 'src/Pal.Core/Legacy', 'tests/Pal.Game.Tests/Tests/Fixtures')) {
+    $retiredFull = Join-Path $root ($retiredDir.Replace('/', [IO.Path]::DirectorySeparatorChar))
+    if ([IO.Directory]::Exists($retiredFull) -or [IO.File]::Exists($retiredFull)) {
+        $failures.Add("[hygiene:retired-dir] Retired directory must not reappear: $retiredDir")
+    }
+}
+
+$retiredLiterals = @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest', 'assets prepare')
+$retiredLiteralRegex = [regex]::new((($retiredLiterals | ForEach-Object { [regex]::Escape($_) }) -join '|'), [Text.RegularExpressions.RegexOptions]::Compiled)
+$literalScanExts = @('.cs', '.ps1', '.psm1', '.psd1', '.yaml', '.yml', '.json', '.gd', '.tscn', '.tres', '.cfg', '.csproj', '.md')
+$literalScanFiles = [Collections.Generic.List[string]]::new()
+if ([IO.File]::Exists($palFile)) { $literalScanFiles.Add($palFile) }
+foreach ($scanRootRel in @('src', 'tests', 'scripts', 'tools', '.agents/skills')) {
+    $scanRootAbs = Join-Path $root $scanRootRel
+    if (-not [IO.Directory]::Exists($scanRootAbs)) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $scanRootAbs -Recurse -File | Where-Object {
+        $_.Extension -in $literalScanExts -and $_.FullName -notmatch '(?:\\|/)(?:bin|obj|\.godot|\.artifacts|TestResults)(?:\\|/)'
+    })) {
+        $literalScanFiles.Add($f.FullName)
+    }
+}
+foreach ($litFile in $literalScanFiles) {
+    $relLit = [IO.Path]::GetRelativePath($root, $litFile).Replace('\', '/')
+    if ($relLit -in @('scripts/Test-RepoHygiene.ps1', 'tests/RepoHygiene.Tests.ps1')) { continue }
+    $litText = [IO.File]::ReadAllText($litFile, [Text.Encoding]::UTF8)
+    foreach ($lm in $retiredLiteralRegex.Matches($litText)) {
+        if ($relLit -eq 'tests/PalFrontDoor.Tests.ps1' -and $lm.Value -eq 'assets prepare') { continue }
+        $failures.Add("[hygiene:retired-literal] $relLit references retired M15 contract literal '$($lm.Value)'")
+        break
     }
 }
 

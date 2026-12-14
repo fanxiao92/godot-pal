@@ -312,10 +312,10 @@ public sealed class AudioPrepareProcessTests : IDisposable
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    private Task<PrepareProcessTests.Result> Editor(params string[] args) => PrepareProcessTests.Run(Godot,
+    private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--audio-driver", "Dummy", "--path", Project, "res://Editor/PrepareAudio.tscn", "--", .. args]);
 
-    private Task<PrepareProcessTests.Result> Wrapper(params string[] args) => PrepareProcessTests.Run("pwsh",
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
         ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-Audio.ps1"), .. args]);
 
     private static string[] TopLevel(string directory) => Directory.GetFileSystemEntries(directory)

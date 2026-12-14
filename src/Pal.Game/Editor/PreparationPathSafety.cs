@@ -3,7 +3,7 @@ using System.IO;
 using System.Security.Cryptography;
 using Godot;
 using Pal.Game.Map;
-using Pal.Game.Profiles;
+using Pal.Game.Resources;
 
 namespace Pal.Game.Editor;
 
@@ -13,7 +13,7 @@ internal static class PreparationPathSafety
     {
         if (!(uri == "res://Assets" || uri.StartsWith("res://Assets/", StringComparison.Ordinal)))
             throw new InvalidDataException("selected static resource must be under res://Assets");
-        NativeExplorationProfile.ValidateUri(uri);
+        NativeContentDependencies.ValidateUri(uri);
         string assets = Path.TrimEndingDirectorySeparator(Path.GetFullPath(ProjectSettings.GlobalizePath("res://Assets")));
         string path = Path.GetFullPath(ProjectSettings.GlobalizePath(uri));
         if (!(path.Equals(assets, Comparison) || path.StartsWith(assets + Path.DirectorySeparatorChar, Comparison)))

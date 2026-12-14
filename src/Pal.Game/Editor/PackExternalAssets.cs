@@ -4,7 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using Godot;
 using Pal.Core;
 
@@ -23,28 +22,36 @@ public sealed record PackExternalAssetsResult(
     PackDomainFilter Only,
     int PackCount,
     int AssetsFileCount,
-    int AssetsImportedCount,
-    int AudioFileCount,
-    int AudioImportedCount);
+    int AudioFileCount);
 
-/// <summary>Headless Godot PckPacker entry point for <c>./pal.ps1 assets pack</c> (M11-3 #359, ADR-0010).
-/// Packs prepared <c>T3Real</c> assets into domain packs (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>),
-/// resolves all <c>*.import</c> <c>dest_files</c> under <c>res://.godot/imported/</c>, embeds native
-/// <see cref="Pal.Game.Resources.PalAssetPackManifest"/> (<c>.tres</c>, <c>FormatVersion = 1</c>),
+/// <summary>Headless Godot PckPacker entry point for <c>./pal.ps1 assets pack</c> (ADR-0017).
+/// Packs prepared staging assets into canonical domain packs (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>)
+/// under <c>res://Assets/Pal/...</c>, enforces the strict 12-domain whitelist with zero <c>.import</c>/<c>.ctex</c>
+/// residue, embeds versionless <see cref="Pal.Game.Resources.PalAssetPackManifest"/> (<c>.tres</c>),
 /// and excludes preparation-only metadata (<c>.gdignore</c>, <c>.stamps/*</c>, <c>cache-manifest.json</c>).</summary>
 public partial class PackExternalAssets : Node
 {
     public const string Marker = "PAL_PACK_EXTERNAL_ASSETS:";
-    private const string AssetsVirtualRoot = "res://Assets/T3Real";
-    private const string ImportedVirtualPrefix = "res://.godot/imported/";
+    private const string AssetsVirtualRoot = ExternalAssetPackPolicy.CanonicalAssetRootUri;
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private static readonly Regex DestFilesBlockPattern = new(
-        @"(?m)^dest_files\s*=\s*\[(?<items>[^\]]*)\]",
-        RegexOptions.Compiled);
-    private static readonly Regex QuotedImportedUriPattern = new(
-        @"""res://\.godot/imported/(?<rel>[^""\r\n]+)""",
-        RegexOptions.Compiled);
+
+    private static readonly HashSet<string> AllowedAssetsDomains = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "World",
+        "Dialogue",
+        "Cutscenes",
+        "CutsceneVideos",
+        "FireEffects",
+        "EffectSprite",
+        "UiSprite",
+        "FighterSprites",
+        "EnemySprites",
+        "ItemBitmaps",
+        "CampaignData",
+    };
+
+    private const string AudioDomainName = "Audio";
 
     public override void _Ready()
     {
@@ -54,8 +61,7 @@ public partial class PackExternalAssets : Node
             PackExternalAssetsResult result = Pack(options);
             GD.Print(
                 $"{Marker}only={FormatDomainFilter(result.Only)};packs={result.PackCount};" +
-                $"assetsFiles={result.AssetsFileCount};assetsImported={result.AssetsImportedCount};" +
-                $"audioFiles={result.AudioFileCount};audioImported={result.AudioImportedCount}");
+                $"assetsFiles={result.AssetsFileCount};audioFiles={result.AudioFileCount}");
             GetTree().Quit(0);
         }
         catch (Exception error)
@@ -69,8 +75,7 @@ public partial class PackExternalAssets : Node
         string SourceDir,
         string OutDir,
         PackDomainFilter Only,
-        string PrepareSignature,
-        string? ImportedDir);
+        string PrepareSignature);
 
     public static PackOptions ParseArgs(string[] args)
     {
@@ -83,7 +88,7 @@ public partial class PackExternalAssets : Node
             string key = args[i];
             string value = args[i + 1];
             Require(
-                key is "--source-dir" or "--out-dir" or "--only" or "--prepare-signature" or "--imported-dir",
+                key is "--source-dir" or "--out-dir" or "--only" or "--prepare-signature",
                 $"invalid pack argument: unknown option '{key}'");
             Require(!map.ContainsKey(key), $"invalid pack argument: duplicate option '{key}'");
             Require(!string.IsNullOrWhiteSpace(value), $"invalid pack argument: option '{key}' requires a non-empty value");
@@ -102,8 +107,7 @@ public partial class PackExternalAssets : Node
             : string.Empty;
         Require(!string.IsNullOrWhiteSpace(signature), "missing required --prepare-signature");
 
-        map.TryGetValue("--imported-dir", out string? importedDir);
-        return new PackOptions(sourceDir!, outDir!, only, signature, importedDir);
+        return new PackOptions(sourceDir!, outDir!, only, signature);
     }
 
     public static PackExternalAssetsResult Pack(PackOptions options)
@@ -112,10 +116,6 @@ public partial class PackExternalAssets : Node
 
         string sourceRoot = Normalize(options.SourceDir);
         string outRoot = Normalize(options.OutDir);
-        string projectRoot = Normalize(ProjectSettings.GlobalizePath("res://"));
-        string importedRoot = string.IsNullOrWhiteSpace(options.ImportedDir)
-            ? Normalize(Path.Combine(projectRoot, ".godot", "imported"))
-            : Normalize(options.ImportedDir);
 
         Require(Directory.Exists(sourceRoot), $"source directory does not exist: {sourceRoot}");
         Require(!File.Exists(outRoot), $"output path is an existing file: {outRoot}");
@@ -129,8 +129,6 @@ public partial class PackExternalAssets : Node
         CollectSourceEntries(sourceRoot, packAssets, packAudio, assetsEntries, audioEntries);
 
         int packCount = 0;
-        int assetsImportedCount = 0;
-        int audioImportedCount = 0;
 
         string stagingDir = Path.Combine(Path.GetTempPath(), "pal-pack-manifests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingDir);
@@ -138,11 +136,9 @@ public partial class PackExternalAssets : Node
         {
             if (packAssets)
             {
-                assetsImportedCount = PackDomain(new DomainPackRequest(
-                    sourceRoot,
+                PackDomain(new DomainPackRequest(
                     outRoot,
                     stagingDir,
-                    importedRoot,
                     ExternalAssetPackPolicy.AssetsPackFileName,
                     ExternalAssetPackPolicy.AssetsPackKind,
                     options.PrepareSignature,
@@ -152,11 +148,9 @@ public partial class PackExternalAssets : Node
 
             if (packAudio)
             {
-                audioImportedCount = PackDomain(new DomainPackRequest(
-                    sourceRoot,
+                PackDomain(new DomainPackRequest(
                     outRoot,
                     stagingDir,
-                    importedRoot,
                     ExternalAssetPackPolicy.AudioPackFileName,
                     ExternalAssetPackPolicy.AudioPackKind,
                     options.PrepareSignature,
@@ -174,18 +168,14 @@ public partial class PackExternalAssets : Node
             options.Only,
             packCount,
             assetsEntries.Count,
-            assetsImportedCount,
-            audioEntries.Count,
-            audioImportedCount);
+            audioEntries.Count);
     }
 
     private sealed record PackFileEntry(string VirtualUri, string DiskPath);
 
     private sealed record DomainPackRequest(
-        string SourceRoot,
         string OutRoot,
         string StagingDir,
-        string ImportedRoot,
         string PackFileName,
         string PackKind,
         string PrepareSignature,
@@ -207,12 +197,10 @@ public partial class PackExternalAssets : Node
         _ => filter.ToString().ToLowerInvariant(),
     };
 
-    private static int PackDomain(DomainPackRequest request)
+    private static void PackDomain(DomainPackRequest request)
     {
         Require(request.DomainEntries.Count > 0, $"no {request.PackKind} files found to pack into {request.PackFileName}");
-        List<PackFileEntry> importedEntries = ResolveImportedDependencies(request.SourceRoot, request.DomainEntries, request.ImportedRoot);
-        WriteDomainPack(request, importedEntries);
-        return importedEntries.Count;
+        WriteDomainPack(request);
     }
 
     private static void CollectSourceEntries(
@@ -222,8 +210,42 @@ public partial class PackExternalAssets : Node
         List<PackFileEntry> assetsEntries,
         List<PackFileEntry> audioEntries)
     {
+        // Validate top-level files first: only staging metadata files are allowed at root.
+        foreach (string rootFile in Directory.EnumerateFiles(sourceRoot).Order(StringComparer.Ordinal))
+        {
+            string fileName = Path.GetFileName(rootFile);
+            if (fileName.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Forbidden Godot .import residue found in staging source: '{fileName}'.");
+            if (IsAllowedRootMetadataFile(fileName))
+                continue;
+            throw new InvalidDataException($"Forbidden non-domain file found at staging root: '{fileName}'.");
+        }
+
         var pending = new Stack<string>();
-        pending.Push(sourceRoot);
+        foreach (string topDir in Directory.EnumerateDirectories(sourceRoot).Order(StringComparer.Ordinal))
+        {
+            string dirName = Path.GetFileName(topDir);
+            if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Forbidden '.godot' import cache directory found in staging source.");
+            if (IsSkippedRootMetadataDirectory(dirName))
+                continue;
+
+            bool isAudio = string.Equals(dirName, AudioDomainName, StringComparison.OrdinalIgnoreCase);
+            bool isAllowedAssets = AllowedAssetsDomains.Contains(dirName);
+            if (!isAudio && !isAllowedAssets)
+            {
+                throw new InvalidDataException(
+                    $"Forbidden non-allowlisted domain directory '{dirName}' in staging source. " +
+                    $"Allowed domains: {string.Join(", ", AllowedAssetsDomains.Order(StringComparer.Ordinal).Append(AudioDomainName))}.");
+            }
+
+            if (isAudio && !includeAudio)
+                continue;
+            if (!isAudio && !includeAssets)
+                continue;
+
+            pending.Push(topDir);
+        }
 
         while (pending.Count > 0)
         {
@@ -231,16 +253,8 @@ public partial class PackExternalAssets : Node
             foreach (string subDir in Directory.EnumerateDirectories(currentDir).Order(StringComparer.Ordinal))
             {
                 string dirName = Path.GetFileName(subDir);
-                string relDir = RelativeForward(sourceRoot, subDir);
-                if (ShouldSkipDirectory(dirName, relDir))
-                    continue;
-
-                bool isAudioBranch = IsUnderAudioDomain(relDir);
-                if (isAudioBranch && !includeAudio)
-                    continue;
-                if (!isAudioBranch && !includeAssets)
-                    continue;
-
+                if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Forbidden '.godot' directory found in staging source: '{RelativeForward(sourceRoot, subDir)}'.");
                 pending.Push(subDir);
             }
 
@@ -248,7 +262,9 @@ public partial class PackExternalAssets : Node
             {
                 string fileName = Path.GetFileName(file);
                 string relPath = RelativeForward(sourceRoot, file);
-                if (ShouldSkipFile(fileName, relPath))
+                if (fileName.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"Forbidden Godot .import residue found in staging source: '{relPath}'.");
+                if (string.Equals(fileName, ".gdignore", StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 bool isAudio = IsUnderAudioDomain(relPath);
@@ -269,125 +285,19 @@ public partial class PackExternalAssets : Node
         audioEntries.Sort((a, b) => string.CompareOrdinal(a.VirtualUri, b.VirtualUri));
     }
 
-    private static bool ShouldSkipDirectory(string dirName, string relDir)
-    {
-        if (string.Equals(dirName, ".stamps", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (string.Equals(dirName, ".godot", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (string.Equals(relDir, "Packs", StringComparison.OrdinalIgnoreCase))
-            return true;
-        return false;
-    }
+    private static bool IsSkippedRootMetadataDirectory(string dirName) =>
+        string.Equals(dirName, ".stamps", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(dirName, "Packs", StringComparison.OrdinalIgnoreCase);
 
-    private static bool ShouldSkipFile(string fileName, string relPath)
-    {
-        if (string.Equals(fileName, ".gdignore", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (string.Equals(relPath, "cache-manifest.json", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (relPath.StartsWith(".stamps/", StringComparison.OrdinalIgnoreCase))
-            return true;
-        if (relPath.StartsWith("Packs/", StringComparison.OrdinalIgnoreCase))
-            return true;
-        return false;
-    }
+    private static bool IsAllowedRootMetadataFile(string fileName) =>
+        string.Equals(fileName, ".gdignore", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(fileName, "cache-manifest.json", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsUnderAudioDomain(string relPath) =>
-        string.Equals(relPath, "Audio", StringComparison.OrdinalIgnoreCase)
-        || relPath.StartsWith("Audio/", StringComparison.OrdinalIgnoreCase);
+        string.Equals(relPath, AudioDomainName, StringComparison.OrdinalIgnoreCase)
+        || relPath.StartsWith(AudioDomainName + "/", StringComparison.OrdinalIgnoreCase);
 
-    private static List<PackFileEntry> ResolveImportedDependencies(
-        string sourceRoot,
-        List<PackFileEntry> domainEntries,
-        string importedRoot)
-    {
-        var referencedRelPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (PackFileEntry entry in domainEntries)
-        {
-            if (!entry.DiskPath.EndsWith(".import", StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            string text = File.ReadAllText(entry.DiskPath, Encoding.UTF8);
-            foreach (Match block in DestFilesBlockPattern.Matches(text))
-            {
-                string items = block.Groups["items"].Value;
-                foreach (Match uriMatch in QuotedImportedUriPattern.Matches(items))
-                {
-                    string relImported = uriMatch.Groups["rel"].Value.Replace('\\', '/');
-                    Require(
-                        !string.IsNullOrWhiteSpace(relImported)
-                        && !relImported.StartsWith('/')
-                        && !relImported.Contains("..", StringComparison.Ordinal),
-                        $"unsafe imported dependency path in '{entry.VirtualUri}': {relImported}");
-                    referencedRelPaths.TryAdd(relImported, entry.DiskPath);
-                }
-            }
-        }
-
-        if (referencedRelPaths.Count == 0)
-            return [];
-
-        var resolved = new List<PackFileEntry>(referencedRelPaths.Count);
-        var missing = new List<string>();
-        foreach (KeyValuePair<string, string> pair in referencedRelPaths.OrderBy(kv => kv.Key, StringComparer.Ordinal))
-        {
-            string relImported = pair.Key;
-            string importDiskPath = pair.Value;
-            string? diskPath = TryResolveImportedDiskPath(sourceRoot, importDiskPath, importedRoot, relImported);
-            if (diskPath is null)
-            {
-                missing.Add(ImportedVirtualPrefix + relImported);
-                continue;
-            }
-            resolved.Add(new PackFileEntry(ImportedVirtualPrefix + relImported, diskPath));
-        }
-
-        if (missing.Count > 0)
-        {
-            string sample = string.Join(", ", missing.Take(5));
-            string more = missing.Count > 5 ? $" (+{missing.Count - 5} more)" : string.Empty;
-            throw new InvalidDataException(
-                $"Missing {missing.Count} Godot imported artifact(s) referenced by *.import dest_files: {sample}{more}. " +
-                "Run `./pal.ps1 assets prepare --scope full` and ensure Godot import cache is up to date.");
-        }
-
-        return resolved;
-    }
-
-    private static string? TryResolveImportedDiskPath(
-        string sourceRoot,
-        string importDiskPath,
-        string importedRoot,
-        string relImported)
-    {
-        string relPlatform = relImported.Replace('/', Path.DirectorySeparatorChar);
-        string? cursor = Path.GetDirectoryName(importDiskPath);
-        while (!string.IsNullOrEmpty(cursor) && IsInside(cursor, sourceRoot))
-        {
-            string localImportedRoot = Path.Combine(cursor, ".godot", "imported");
-            string localCandidate = Path.GetFullPath(Path.Combine(localImportedRoot, relPlatform));
-            Require(IsInside(localCandidate, localImportedRoot), $"imported dependency escapes imported root: {relImported}");
-            if (File.Exists(localCandidate))
-                return localCandidate;
-
-            if (string.Equals(cursor, sourceRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                break;
-            cursor = Path.GetDirectoryName(cursor);
-        }
-
-        if (Directory.Exists(importedRoot))
-        {
-            string globalCandidate = Path.GetFullPath(Path.Combine(importedRoot, relPlatform));
-            Require(IsInside(globalCandidate, importedRoot), $"imported dependency escapes imported root: {relImported}");
-            if (File.Exists(globalCandidate))
-                return globalCandidate;
-        }
-
-        return null;
-    }
-
-    private static void WriteDomainPack(DomainPackRequest request, List<PackFileEntry> importedEntries)
+    private static void WriteDomainPack(DomainPackRequest request)
     {
         string manifestUri = ExternalAssetPackPolicy.GetManifestUri(request.PackFileName);
         string manifestFile = Path.Combine(request.StagingDir, request.PackFileName + ".manifest.tres");
@@ -398,7 +308,6 @@ public partial class PackExternalAssets : Node
             "[ext_resource type=\"Script\" path=\"res://Scripts/Resources/PalAssetPackManifest.cs\" id=\"1_script\"]\n\n" +
             "[resource]\n" +
             "script = ExtResource(\"1_script\")\n" +
-            $"FormatVersion = {ExternalAssetPackPolicy.SupportedFormatVersion}\n" +
             $"PackKind = \"{escapedKind}\"\n" +
             $"PrepareSignature = \"{escapedSig}\"\n";
         File.WriteAllText(manifestFile, manifestText, Utf8NoBom);
@@ -414,7 +323,7 @@ public partial class PackExternalAssets : Node
             Error manifestErr = packer.AddFile(manifestUri, manifestFile);
             Require(manifestErr == Error.Ok, $"AddFile failed for manifest '{manifestUri}': {manifestErr}");
 
-            foreach (PackFileEntry entry in request.DomainEntries.Concat(importedEntries))
+            foreach (PackFileEntry entry in request.DomainEntries)
             {
                 Error addErr = packer.AddFile(entry.VirtualUri, entry.DiskPath);
                 Require(addErr == Error.Ok, $"AddFile failed for '{entry.VirtualUri}': {addErr}");
@@ -444,12 +353,6 @@ public partial class PackExternalAssets : Node
 
     private static string RelativeForward(string root, string path) =>
         Path.GetRelativePath(root, path).Replace('\\', '/');
-
-    private static bool IsInside(string child, string parent)
-    {
-        var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return child.Equals(parent, cmp) || child.StartsWith(parent + Path.DirectorySeparatorChar, cmp);
-    }
 
     private static void Require([DoesNotReturnIf(false)] bool condition, string message)
     {

@@ -124,8 +124,9 @@ public class RouteCUiFoundationTests
         AssertThat(singleLine.ForegroundCommands[5].FrameIndex).IsEqual(46);
         AssertThat(singleLine.ShadowCommands[0].Position).IsEqual(new Vector2I(46, 106));
 
-        // Mount PalUiBoxLayer with standalone local LUT fallback
-        using var lutContext = new PalUiLutContext();
+        // Mount PalUiBoxLayer with bound external LUT controller
+        using var paletteController = new PalLutPaletteController();
+        using var lutContext = new PalUiLutContext(paletteController);
         var boxLayer = new PalUiBoxLayer();
         boxLayer.BindLutContext(lutContext);
         boxLayer.SetPlans([nineSlice0, singleLine]);
@@ -183,20 +184,14 @@ public class RouteCUiFoundationTests
     }
 
     [TestCase(Timeout = 15000)]
-    public async Task UiLutContext_supports_standalone_fallback_external_compositor_binding_mono_tint_and_blink_without_mutating_palette_or_backup()
+    public async Task UiLutContext_requires_external_compositor_palette_and_supports_mono_tint_and_blink_without_mutating_palette_or_backup()
     {
-        // 1. Standalone mode without external compositor falls back to local 256x1 LUT
-        using var lutContext = new PalUiLutContext();
-        AssertThat(lutContext.UsesLocalFallbackLut).IsTrue();
-        AssertThat(lutContext.ActiveLutTexture.GetWidth()).IsEqual(256);
-        AssertThat(lutContext.ActiveLutTexture.GetHeight()).IsEqual(1);
+        // 1. Null external palette fails closed (no local fallback LUT)
+        AssertThrown(() => new PalUiLutContext(null!)).IsInstanceOf<ArgumentNullException>();
 
         var palette = Enumerable.Range(0, 256)
             .Select(i => new PaletteRgb((byte)i, (byte)((i * 2) & 255), (byte)(255 - i)))
             .ToArray();
-        lutContext.SetFallbackPalette(palette);
-        AssertThat(lutContext.ActivePaletteController.LutUpdateCount).IsEqual(1);
-        AssertThat(lutContext.ActivePaletteController.ActivePalette[0xF9]).IsEqual(palette[0xF9]);
 
         // 2. Bind to external PalOffscreenCompositor shared LUT
         var compositor = new PalOffscreenCompositor();
@@ -204,8 +199,9 @@ public class RouteCUiFoundationTests
         await runner.AwaitIdleFrame();
 
         compositor.Palette.SetPalette(palette);
-        lutContext.BindExternalPalette(compositor.Palette);
-        AssertThat(lutContext.UsesLocalFallbackLut).IsFalse();
+        using var lutContext = new PalUiLutContext(compositor.Palette);
+        AssertThat(lutContext.ActiveLutTexture.GetWidth()).IsEqual(256);
+        AssertThat(lutContext.ActiveLutTexture.GetHeight()).IsEqual(1);
         AssertThat(ReferenceEquals(lutContext.ActiveLutTexture, compositor.Palette.LutTexture)).IsTrue();
 
         // 3. Shader uniforms: color_shift, mono_color_index (poison/dead tint), and selected_blink_slot
@@ -230,10 +226,8 @@ public class RouteCUiFoundationTests
         AssertThat(compositor.HasBackup).IsFalse();
         AssertThat(compositor.BackupCount).IsEqual(0);
 
-        // 4. Unbinding external compositor seamlessly falls back to local 256x1 LUT again
-        lutContext.BindExternalPalette(null);
-        AssertThat(lutContext.UsesLocalFallbackLut).IsTrue();
-        AssertThat(lutContext.ActiveLutTexture.GetWidth()).IsEqual(256);
+        // 4. Rebinding null external palette fails closed
+        AssertThrown(() => lutContext.BindExternalPalette(null!)).IsInstanceOf<ArgumentNullException>();
     }
 
     private static PalFbpImage CreateSyntheticFbp(int fbpId, byte fillIndex) => new()

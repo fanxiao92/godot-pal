@@ -47,12 +47,12 @@ public class WorldBattleVisualClosureTests
 
         using var fixture = new M14WorldFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m14-1-numbers-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -118,13 +118,12 @@ public class WorldBattleVisualClosureTests
             enemyMagicId: 202,
             enemyMagicRate: 10);
         string saveRoot = "user://m14-1-spell-vfx-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--battle-fire-sprites", fixture.FireSpritesDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -209,12 +208,12 @@ public class WorldBattleVisualClosureTests
             enemyHealth: 10,
             enemyBattleEndScript: 4);
         string saveRoot = "user://m14-1-cast-seg-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -258,11 +257,15 @@ public class WorldBattleVisualClosureTests
         var campaign = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
-            effectSpritesDirectory: fixture.EffectSpritesDirUri);
+            enemySpritesDirectory: fixture.RootUri + "/EnemySprites",
+            fighterSpritesDirectory: fixture.RootUri + "/FighterSprites",
+            effectSpritesDirectory: fixture.EffectSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
 
         // Without equipment: role 1 uses base BattleSprite=2 -> attackIdx[2]=2 (frames 6..8), preIdx[2]=2 (frames 35..44)
-        var visualBase = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette);
+        var visualBase = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, dummyFbp);
         AssertThat(visualBase.Players[1].AttackEffectIndex).IsEqual(2);
         AssertThat(visualBase.Players[1].AttackEffectFrames.Select(f => f.Index).ToArray()).IsEqual(new[] { 6, 7, 8 });
         AssertThat(visualBase.Players[1].PreMagicEffectIndex).IsEqual(2);
@@ -285,7 +288,7 @@ public class WorldBattleVisualClosureTests
             ],
             new Dictionary<int, BattleEquipmentObject> { [210] = new(210, effects) });
 
-        var visualEquipped = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, equipment: equipState);
+        var visualEquipped = campaign.BuildBattleVisualProfile([0, 1], enemyTeamId: 1, palette, dummyFbp, equipment: equipState);
         AssertThat(visualEquipped.Players[1].AttackEffectIndex).IsEqual(3);
         AssertThat(visualEquipped.Players[1].AttackEffectFrames.Select(f => f.Index).ToArray()).IsEqual(new[] { 9, 10, 11 });
         AssertThat(visualEquipped.Players[1].PreMagicEffectIndex).IsEqual(3);
@@ -312,13 +315,12 @@ public class WorldBattleVisualClosureTests
             commandsJson: commandsJson,
             battlefieldFbps: new Dictionary<int, byte[]> { [24] = fbp24 });
         string saveRoot = "user://m14-1-fbp-fail-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         var main = new Main();
         main.Configure(selection);
@@ -370,16 +372,18 @@ public class WorldBattleVisualClosureTests
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
 
         // 1. Configured directories with present sprites -> succeeds
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
         var configured = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
             enemySpritesDirectory: fixture.EnemySpritesDirUri,
-            fighterSpritesDirectory: fixture.FighterSpritesDirUri);
-        var okVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 1, palette);
+            fighterSpritesDirectory: fixture.FighterSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
+        var okVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 1, palette, dummyFbp);
         AssertThat(okVisual.Teams[1].EnemySlots[0].EnemySprite!.Frames.Count).IsGreater(0);
 
         // 2. Configured enemy dir with legal 0-byte ABC.MKF chunk 0 -> does NOT throw, produces 0-frame sprite, skipped by view
-        var emptyChunkVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 2, palette);
+        var emptyChunkVisual = configured.BuildBattleVisualProfile([0], enemyTeamId: 2, palette, dummyFbp);
         AssertThat(emptyChunkVisual.Teams[2].EnemySlots[0].EnemySprite!.Frames.Count).IsEqual(0);
 
         var view = new PalStoryBattleView();
@@ -402,18 +406,17 @@ public class WorldBattleVisualClosureTests
         }
 
         // 3. Configured enemy dir with missing non-empty chunk 2 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([0], enemyTeamId: 3, palette))
+        AssertThrown(() => configured.BuildBattleVisualProfile([0], enemyTeamId: 3, palette, dummyFbp))
             .IsInstanceOf<InvalidDataException>();
 
         // 4. Configured fighter dir with missing fighter sprite 1 -> fail-closed InvalidDataException
-        AssertThrown(() => configured.BuildBattleVisualProfile([1], enemyTeamId: 1, palette))
+        AssertThrown(() => configured.BuildBattleVisualProfile([1], enemyTeamId: 1, palette, dummyFbp))
             .IsInstanceOf<InvalidDataException>();
 
-        // 5. Unconfigured directories -> synthetic fallback succeeds for both missing enemy 2 and fighter 1
-        var synthetic = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
-        var synthVisual = synthetic.BuildBattleVisualProfile([1], enemyTeamId: 3, palette);
-        AssertThat(synthVisual.Players[0].PlayerSprite.Frames.Count).IsGreater(0);
-        AssertThat(synthVisual.Teams[3].EnemySlots[0].EnemySprite!.Frames.Count).IsGreater(0);
+        // 5. Unconfigured directories -> fail-closed InvalidDataException (no synthetic fallback)
+        var unconfigured = NativeCampaignData.Load(fixture.CampaignDataUri, "zh-Hans");
+        AssertThrown(() => unconfigured.BuildBattleVisualProfile([1], enemyTeamId: 3, palette, dummyFbp))
+            .IsInstanceOf<InvalidDataException>();
     }
 
     [TestCase(Timeout = 60000)]
@@ -431,11 +434,11 @@ public class WorldBattleVisualClosureTests
 
         using var fixture = new M14WorldFixture(obj1Trigger: 1, commandsJson: commandsJson, includeDialogueResources: true);
         string saveRoot = "user://m14-1-portrait-fail-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--dialogue-directory", fixture.DialogueDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot);
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot);
 
         var main = new Main();
         main.Configure(selection);
@@ -490,13 +493,12 @@ public class WorldBattleVisualClosureTests
             fighterSpriteIds: [0, 10],
             includeSummonSpell203: true);
         string saveRoot = "user://m14-3-summon-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--battle-fighter-sprites", fixture.FighterSpritesDirUri!,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         int prevMaxFps = Engine.MaxFps;
@@ -564,12 +566,12 @@ public class WorldBattleVisualClosureTests
             commandsJson: commandsJson,
             battlefieldScreenWave: 5);
         string saveRoot = "user://m14-3-wave-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -616,11 +618,15 @@ public class WorldBattleVisualClosureTests
             includeEffectSprite60Frames: true);
 
         var palette = Enumerable.Repeat(Colors.White, 256).ToArray();
+        var dummyFbp = new PalFbpImage { FbpId = 0, Width = PalFbpImage.ExpectedWidth, Height = PalFbpImage.ExpectedHeight, Indices = new byte[PalFbpImage.ExpectedByteLength] };
         var campaign = NativeCampaignData.Load(
             fixture.CampaignDataUri,
             "zh-Hans",
-            effectSpritesDirectory: fixture.EffectSpritesDirUri);
-        var visual = campaign.BuildBattleVisualProfile([0], enemyTeamId: 1, palette);
+            enemySpritesDirectory: fixture.RootUri + "/EnemySprites",
+            fighterSpritesDirectory: fixture.RootUri + "/FighterSprites",
+            effectSpritesDirectory: fixture.EffectSpritesDirUri,
+            uiSpritesDirectory: fixture.RootUri + "/UiSprite");
+        var visual = campaign.BuildBattleVisualProfile([0], enemyTeamId: 1, palette, dummyFbp);
 
         var view = new PalStoryBattleView();
         try
@@ -677,8 +683,8 @@ public class WorldBattleVisualClosureTests
     {
         private const string FakeSha = "4444444444444444444444444444444444444444444444444444444444444444";
         public string RootUri { get; } = "res://Assets/RuntimeTests/M14Closure-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         public string? CutsceneManifestUri { get; }
         public string? FireSpritesDirUri { get; }
         public string? EffectSpritesDirUri { get; }
@@ -785,7 +791,7 @@ public class WorldBattleVisualClosureTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             var campaign = new PalCampaignData
             {
@@ -889,7 +895,7 @@ public class WorldBattleVisualClosureTests
             campaign.WordsZhHans[101] = "Herb";
             campaign.WordsZhHans[201] = "SpellA";
             campaign.WordsZhHans[202] = "SpellB";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
 
             if (battlefieldFbps is { Count: > 0 })
             {
@@ -922,8 +928,8 @@ public class WorldBattleVisualClosureTests
 
             if (includeEffectSprite60Frames)
             {
-                EffectSpritesDirUri = RootUri + "/EffectSprites";
-                SaveSprite(10, "EffectSprites/Sprites/10.tres", frameCount: 60);
+                EffectSpritesDirUri = RootUri + "/EffectSprite";
+                SaveSprite(10, "EffectSprite/Sprites/10.tres", frameCount: 60);
             }
 
             if (enemySpriteIds is not null)
@@ -944,7 +950,7 @@ public class WorldBattleVisualClosureTests
 
             if (includeDialogueResources)
             {
-                DialogueDirUri = RootUri + "/Dialogue";
+                DialogueDirUri = RootUri + "/Dialogue/Dialogue";
                 var lang = new PalDialogueLanguage
                 {
                     FormatVersion = 1,
@@ -962,7 +968,7 @@ public class WorldBattleVisualClosureTests
                     Text = "Hi",
                 });
                 lang.Messages.Add(range);
-                Save(lang, "Dialogue/Language.zh-Hans.tres");
+                Save(lang, "Dialogue/Dialogue/Language.zh-Hans.tres");
 
                 var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = FakeSha };
                 foreach (char ch in "Hi0123456789:/ ")
@@ -976,7 +982,7 @@ public class WorldBattleVisualClosureTests
                         Bitmap = new byte[16],
                     });
                 }
-                Save(font, "Dialogue/Font.tres");
+                Save(font, "Dialogue/Dialogue/Font.tres");
 
                 for (int p = 0; p < 3; p++)
                 {
@@ -987,9 +993,10 @@ public class WorldBattleVisualClosureTests
                         Height = 8,
                         PaletteIndices = new byte[64],
                         Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                    }, $"Dialogue/Prompt-{p:D2}.tres");
+                    }, $"Dialogue/Dialogue/Prompt-{p:D2}.tres");
                 }
             }
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

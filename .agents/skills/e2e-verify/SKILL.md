@@ -15,15 +15,15 @@ Read only the reference needed for the active branch:
 - **Scene exploration, YAML primitives, phases, or checkpoints** -> [references/exploration.md](references/exploration.md)
 - **Tier selection, verification matrix, and M13 scope** -> [docs/README.md](../../../docs/README.md)
 
-## Asset Mounting (Prefer External Read-Only `.pck`)
+## Asset Mounting (Canonical External Read-Only `.pck`)
 
-1. **External `.pck` first (no `PAL_RAW_DATA_DIR` or `assets prepare` required)** — per [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md):
-   - Check `$env:PAL_ASSETS_PACK_DIR`, `<worktree>/.artifacts/asset-packs`, or a user-supplied `--assets-pck-dir <dir>` containing both `pal-assets.pck` and `pal-audio.pck`.
-   - Run `./pal.ps1 test e2e --gpu --assets-pck-dir <dir> --scenario <name|path> --out <fresh-dir>` directly (or rely on `PAL_ASSETS_PACK_DIR` / `.artifacts/asset-packs` auto-detection).
+1. **Canonical external `.pck` only** — per [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md) and [ADR-0017](../../../docs/adr/0017-canonical-external-pck-single-source-of-truth.md):
+   - Resolution priority (fail-closed, no cross-tier fallback): `--assets-pck-dir <dir>` -> `$env:PAL_ASSETS_PACK_DIR` -> `<worktree>/.artifacts/asset-packs` containing both `pal-assets.pck` and `pal-audio.pck`.
+   - Run `./pal.ps1 test e2e --gpu [--assets-pck-dir <dir>] --scenario <name|path> --out <fresh-dir>` directly.
 2. **Checkpoint `contentIdentity` & golden cache isolation**:
    - Relay checkpoints bind to the active asset pack's `contentIdentity` (`BundleSha256`). When switching `.pck` bundles, regenerate predecessor checkpoints against the active pack; `load_checkpoint` fails fast on mismatch.
    - When regenerating upstream checkpoints (e.g. C1 `S5`) without mutating shared local goldens in `%LOCALAPPDATA%\godot-pal-cache`, scope the run with a temporary `$env:PAL_CACHE_DIR` under `.artifacts/`.
-3. **Raw-data fallback**: only require `PAL_RAW_DATA_DIR` and `./pal.ps1 assets prepare` when no external `.pck` directory is available, or when explicitly running `./pal.ps1 assets prepare` / `./pal.ps1 assets audit` (Layer A raw MKF closure audit).
+3. **Generating or auditing packs**: require `PAL_RAW_DATA_DIR` only when generating packs via `./pal.ps1 assets pack` (which embeds Layer A closure audit before writing `.pck`) or auditing packs via `./pal.ps1 assets audit`.
 
 ## Convergence Loop
 
@@ -36,7 +36,8 @@ Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Pre
    - **Engine error** (`engine`): `L1` anomaly, runtime exception, shader/resource error, or native failure.
    - **Visual** (`visual`): `L2` visibility/compositor failure or `L3`/golden pixel diff above tolerance.
 3. **Record and fix**: write down the concrete root cause, evidence artifact path, stable problem ID, and the exact change before re-running. **Never re-run without a concrete change.**
-4. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and `L1–L3` results together.
+4. **Review before full relay**: when convergence modified production or driver C# code, run `/code-review` after per-phase passes and resolve findings before launching the final multi-phase `--scope full` relay.
+5. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and `L1–L3` results together.
 
 ## Bounded Retry & Hard Stops
 

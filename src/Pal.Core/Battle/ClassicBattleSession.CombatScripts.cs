@@ -43,7 +43,7 @@ public sealed partial class ClassicBattleSession
     {
         enemies[slot] = enemy;
         enemyHp[slot] = enemy.Hp;
-        enemyMaxHp[slot] = enemy.MaxHealth > 0 ? enemy.MaxHealth : enemy.Hp;
+        enemyMaxHp[slot] = enemy.MaxHealth;
         enemyObjectIds[slot] = enemy.IsEmpty ? 0 : (enemy.ObjectId != 0 ? enemy.ObjectId : enemy.Id);
         Array.Clear(enemyStatuses[slot]);
         if (enemy.Statuses.Count > 0)
@@ -601,7 +601,7 @@ public sealed partial class ClassicBattleSession
             && objectTable.GetEnemy(enemyObjectIds[callerSlot]) is { } info
             && enemyTemplates.TryGet(info.EnemyId, out var template) && template is not null)
         {
-            maxHp = template.MaxHealth > 0 ? template.MaxHealth : template.Hp;
+            maxHp = template.MaxHealth;
         }
         return enemyHp[callerSlot] * 100 > maxHp * percent;
     }

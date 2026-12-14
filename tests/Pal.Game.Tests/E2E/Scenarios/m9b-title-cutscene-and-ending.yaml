@@ -1,6 +1,8 @@
 name: m9b-title-cutscene-and-ending
 version: "1"
 description: "M9-B (#316) GPU E2E on real prepare:v4 assets: 98 柔情版 Title Main Menu intro (RNG 6 + PAT 3 -> FBP 3/4 + white crane 0x49 + title text 0x47 + PAT 1 + BGM 5 -> FBP 2 Main Menu + PAT 0 + BGM 4), New Game -> Save -> Title Menu Load-Save entry, real RNG cutscene + 0x003B-0x003D(RngWord!=0) dialog backup/restore/0x0076 clear coordination, and 0x00A0 WIN95 ending completion signal (clean stop without GetTree().Quit())."
+requireGolden: true
+consumedAssetsProfiles: [title, menu]
 timeoutSeconds: 210
 battleCapacity: 0
 tolerancePercent: 1.5
@@ -9,24 +11,9 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-title"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-title
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-title"
     steps:
       - action: wait
         condition: "updates >= 1"
@@ -38,15 +25,7 @@ phases:
           - "title.phase == IntroLogo"
           - "title.hasLogoOrRng6 == true"
           - "cutscene.active == true"
-          - "cutscene.overlayVisible == true"
-      - action: wait
-        condition: "title.phase == IntroLogo && cutscene.rngFramesPresented >= 16"
-        timeoutMs: 10000
-      - action: capture
-        name: "01-title-intro-rng6"
-        settleFrames: 1
-        tolerancePercent: 3.0
-      # Advance IntroLogo (RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
+      # Advance IntroLogo (1.avi/ogv or RNG 6) -> IntroTitleSplash (FBP 3/4 + MGO 0x49 white crane + MGO 0x47 title text)
       - action: key_tap
         key: Enter
       - action: wait
@@ -70,12 +49,12 @@ phases:
       - action: capture
         name: "03-title-main-menu"
         settleFrames: 3
-      # Confirm New Game ("新的故事") -> Scene 1
+      # Confirm New Game ("新的故事") -> skip 3.ogv if present -> Scene 1
       - action: key_tap
         key: Enter
-      - action: wait
+      - action: skip_cutscene
         condition: "title.phase == Playing && world.sceneId == 1 && cutscene.overlayVisible == false"
-        timeoutMs: 20000
+        timeoutMs: 25000
       # Advance Scene 1 dream -> Scene 2 (Yuhang Inn 2F) Exploring -> Save Slot 1 via System Menu
       - action: advance_dialogue
         condition: "world.sceneId == 2 && world.sceneSwitches == 1"
@@ -112,24 +91,9 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-title"
     cleanupSaveBefore: false
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-title
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-title"
     steps:
       - action: wait
         condition: "updates >= 1 && title.phase == IntroLogo"
@@ -194,28 +158,13 @@ phases:
     saveNamespace: "user://t3-e2e-m9b-ending"
     cleanupSaveBefore: true
     cleanupSaveAfter: true
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-m9b-ending
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-m9b-ending"
     steps:
       - action: wait
         condition: "updates >= 1 && world.sceneId == 1"
         timeoutMs: 20000
-      # Direct --world-manifest automation mode: trigger 0x00A0 WIN95 ending sequence on real CutsceneManifest
+      # Direct world automation mode: trigger 0x00A0 WIN95 ending sequence on real CutsceneManifest
       - action: trigger_ending
         rngId: 0
       - action: assert
@@ -223,21 +172,7 @@ phases:
           - "ending.active == true"
           - "ending.completed == false"
           - "ending.stopped == false"
-      # Advance until WaitForAnyKey step so we capture real GPU ending FBP/animation frame
-      - action: advance_ending
-        condition: "ending.waitingForKey == true"
-        stepMs: 600
-        timeoutMs: 60000
-      - action: assert
-        assertions:
-          - "ending.active == true"
-          - "ending.waitingForKey == true"
-          - "cutscene.fbpFramesPresented >= 1"
-      - action: capture
-        name: "06-ending-0x00a0-active"
-        settleFrames: 2
-        tolerancePercent: 3.0
-      # Press key & advance through remaining credits -> EndingCompleted signal + WorldEndingStopped == true (no GetTree().Quit())
+      # Advance WIN95 0x00A0 ending (4.avi/5.avi/6.avi videos when present, or built-in FBP/credits fallback) -> EndingCompleted + WorldEndingStopped (no GetTree().Quit())
       - action: advance_ending
         condition: "ending.completed == true && ending.stopped == true"
         stepMs: 600
@@ -249,4 +184,4 @@ phases:
           - "ending.completedCount == 1"
           - "ending.signalCount == 1"
           - "ending.stopped == true"
-          - "ending.stepsExecuted >= 10"
+          - "ending.stepsExecuted >= 3"

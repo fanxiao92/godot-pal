@@ -17,8 +17,10 @@ namespace Pal.Analyzers;
 /// PAL0007 (require CacheMode.IgnoreDeep and forbid manual ResourceCache registration in Pal.Game, Editor and Game.Tests),
 /// PAL0008 (no new System.Text.Json offline parsing in Pal.Game runtime),
 /// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
-/// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly), and
-/// PAL0011 (PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging).</summary>
+/// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly),
+/// PAL0012 (no Dispose() inside Godot Node._ExitTree()),
+/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor), and
+/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -32,17 +34,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string RuntimeOfflineJsonForbiddenId = "PAL0008";
     public const string PresentationRandomAndQuitId = "PAL0009";
     public const string SilentCatchAndPlatformAttrId = "PAL0010";
-    public const string CrossProjectSampleStagingId = "PAL0011";
     public const string ExitTreeDisposeForbiddenId = "PAL0012";
+    public const string RuntimeCmdlineArgsForbiddenId = "PAL0013";
+    public const string RuntimeUiSpriteTryGetSliceForbiddenId = "PAL0014";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
             StringComparer.Ordinal,
             "DesktopSettingsStorage",
-            "NativeNpcInteractionProfile",
-            "CheckedNpcInteractionProfile",
-            "NativeStoryProfile",
-            "CheckedStoryProfile",
             "TriggerEventLoader");
 
     private static readonly ImmutableHashSet<string> LegacyResourceExportDefaultAllowlist =
@@ -143,19 +142,27 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    public static readonly DiagnosticDescriptor CrossProjectSampleStagingRule = new(
-        id: CrossProjectSampleStagingId,
-        title: "PrepareStoryPackage.Prepare in Pal.Game.Tests requires cross-project sample staging",
-        messageFormat: "违规事实：测试类型 '{0}' 直接调用 PrepareStoryPackage.Prepare 但未声明跨工程样本暂存。架构理由：tests/Pal.Game.Tests 为独立工程，直接准备默认样本时须挂载 res://Samples/AuthoredBattle，否则在干净 Linux/CI 节点上无法解析样本 URI。自修复指引：使用 using (GameProjectMount.StageSamplesInTestProject()) 包裹调用，或使用独立合成夹具 NativeBattleVisualProfileFixture。",
-        category: "Reliability",
-        defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
     public static readonly DiagnosticDescriptor ExitTreeDisposeForbiddenRule = new(
         id: ExitTreeDisposeForbiddenId,
         title: "Do not call Dispose() inside Godot Node._ExitTree()",
         messageFormat: "违规事实：Godot 节点 '{0}' 在 _ExitTree() 中直接调用了 Dispose()。架构理由：节点 reparent（RemoveChild/AddChild）或临时移出场景树时都会触发 _ExitTree()，在此 Dispose 会导致后续访问抛出 ObjectDisposedException。自修复指引：将成员资源释放迁至 protected override void Dispose(bool disposing)。",
         category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor RuntimeCmdlineArgsForbiddenRule = new(
+        id: RuntimeCmdlineArgsForbiddenId,
+        title: "Command-line argument reading is forbidden in Pal.Game runtime outside GameStartup and Editor",
+        messageFormat: "违规事实：运行时代码 {0} 调用了命令行读取 API '{1}'。架构理由：生产客户端单一入口仅允许 GameStartup 解析唯一 --assets-pck-dir 参数，禁止在业务运行时私自读取命令行参数防调试开关回流。自修复指引：请通过 GameSceneConfiguration 显式结构化配置传入参数，勿在运行时直接读取命令行。",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor RuntimeUiSpriteTryGetSliceForbiddenRule = new(
+        id: RuntimeUiSpriteTryGetSliceForbiddenId,
+        title: "Do not silently skip missing UI sprite slices with TryGetSlice in Pal.Game runtime",
+        messageFormat: "违规事实：运行时代码 {0} 调用了 {1}。架构理由：正式外部 .pck 契约要求 71 帧 UiSprite 完整就位，视图层使用 TryGetSlice 会静默跳过缺帧掩盖资源缺陷（ADR-0017）。自修复指引：请改用严格 fail-closed 的 PalUiSpriteSheet.GetSlice(frameIndex)。",
+        category: "Architecture",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
@@ -171,8 +178,9 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             RuntimeOfflineJsonForbiddenRule,
             PresentationRandomAndQuitRule,
             SilentCatchAndPlatformAttrRule,
-            CrossProjectSampleStagingRule,
-            ExitTreeDisposeForbiddenRule);
+            ExitTreeDisposeForbiddenRule,
+            RuntimeCmdlineArgsForbiddenRule,
+            RuntimeUiSpriteTryGetSliceForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -463,19 +471,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     {
         if (context.Compilation.AssemblyName is not ("Pal.Core" or "Pal.Game")) return;
         if (string.Equals(callerNs, targetNs, StringComparison.Ordinal)) return;
-
-        // Rule 1: Formal domains must not depend on Pal.Core.Legacy
-        if (IsInNamespace(targetNs, "Pal.Core.Legacy") && IsFormalDomainForbiddenFromLegacy(callerNs))
-        {
-            context.ReportDiagnostic(Diagnostic.Create(
-                LayerViolationRule,
-                location,
-                callerNs,
-                targetNs,
-                "Pal.Core.Legacy 为冻结的 M4 首战历史切片，禁止正式域反向依赖。",
-                "请将需复用的共享模型提取至 Pal.Core.State 或 Pal.Core.Shared，不要引用 Pal.Core.Legacy。"));
-            return;
-        }
 
         // Rule 2: Pal.Game runtime must not depend on Pal.Game.Editor
         if (IsInNamespace(targetNs, "Pal.Game.Editor")
@@ -837,25 +832,38 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                         "请发出完成/退出信号交由顶层宿主或 GameStartup 决定是否退出进程。"));
                 }
             }
-        }
 
-        // 3. PAL0011: PrepareStoryPackage.Prepare in Pal.Game.Tests requires sample staging
-        if (assemblyName == "Pal.Game.Tests"
-            && method.Name == "Prepare"
-            && owner == "Pal.Game.Editor.PrepareStoryPackage")
-        {
-            var outerType = invocation.Ancestors().OfType<TypeDeclarationSyntax>().LastOrDefault();
-            if (outerType is not null)
+            // 3. PAL0013: Forbid OS.GetCmdlineArgs / OS.GetCmdlineUserArgs / Environment.GetCommandLineArgs
+            // in Pal.Game runtime outside GameStartup and Editor.
+            if (!IsInNamespace(callerNs, "Pal.Game.Editor")
+                && ((owner == "Godot.OS" && method.Name is "GetCmdlineArgs" or "GetCmdlineUserArgs")
+                    || (owner == "System.Environment" && method.Name == "GetCommandLineArgs")))
             {
-                bool hasStaging = outerType.DescendantNodes()
-                    .OfType<IdentifierNameSyntax>()
-                    .Any(id => id.Identifier.ValueText is "StageSamplesInTestProject" or "NativeBattleVisualProfileFixture");
-                if (!hasStaging)
+                var enclosingClass = invocation.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+                if (enclosingClass?.Identifier.ValueText != "GameStartup")
                 {
                     context.ReportDiagnostic(Diagnostic.Create(
-                        CrossProjectSampleStagingRule,
+                        RuntimeCmdlineArgsForbiddenRule,
                         invocation.GetLocation(),
-                        outerType.Identifier.ValueText));
+                        callerNs,
+                        $"{owner}.{method.Name}"));
+                }
+            }
+
+            // 4. PAL0014: Forbid PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime
+            // outside PalUiSpriteSheet itself and Editor.
+            if (!IsInNamespace(callerNs, "Pal.Game.Editor")
+                && owner == "Pal.Game.Rendering.PalUiSpriteSheet"
+                && method.Name == "TryGetSlice")
+            {
+                var enclosingClass = invocation.FirstAncestorOrSelf<ClassDeclarationSyntax>();
+                if (enclosingClass?.Identifier.ValueText != "PalUiSpriteSheet")
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        RuntimeUiSpriteTryGetSliceForbiddenRule,
+                        invocation.GetLocation(),
+                        callerNs,
+                        $"{owner}.{method.Name}"));
                 }
             }
         }
@@ -908,14 +916,6 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                 "请单独使用 FileAttributes.ReadOnly，并用 HasFlag(FileAttributes.ReadOnly) 断言只读位。"));
         }
     }
-
-    private static bool IsFormalDomainForbiddenFromLegacy(string ns) =>
-        ns == "Pal.Core"
-        || (IsInNamespace(ns, "Pal.Core") && !IsInNamespace(ns, "Pal.Core.Legacy"))
-        || (IsInNamespace(ns, "Pal.Game")
-            && ns != "Pal.Game"
-            && !IsInNamespace(ns, "Pal.Game.Editor")
-            && !IsInNamespace(ns, "Pal.Game.Profiles"));
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
         (ns == "Pal.Core" || IsInNamespace(ns, "Pal.Core"))

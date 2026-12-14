@@ -15,6 +15,7 @@ using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -112,9 +113,9 @@ public class SpellVfxBattleViewTests
     [TestCase(Timeout = 30000)]
     public void PalStoryBattleView_ysort_color_shift_wave_shake_and_frame0_sfx_wire_to_route_c_and_audio()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var checkedVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var checkedVisual = fixture.Load();
         int teamId = checkedVisual.Teams.Keys.First();
 
         var audioMachine = new AudioStateMachine();
@@ -124,7 +125,7 @@ public class SpellVfxBattleViewTests
         {
             audioHost.Bind(audioMachine);
             view.AttachAudio(audioMachine);
-            view.Initialize(checkedStory, checkedVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
 
             var player = new ClassicBattlePlayer(0, 100, 100, 40, 20, 20);
             var enemy = new ClassicBattleEnemy(7, 2, 90, 15, 10, 12, 1) { ObjectId = 200, MaxHealth = 90 };
@@ -235,9 +236,9 @@ public class SpellVfxBattleViewTests
     [TestCase(Timeout = 30000)]
     public void PersistentBackgroundBake_bakes_last_frame_when_KeepEffect_0xFFFF_and_wave_lt_9_and_skips_when_wave_ge_9()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var baseVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var baseVisual = fixture.Load();
         int teamId = baseVisual.Teams.Keys.First();
 
         // Build synthetic 2x2 FIRE sprite with palette index 99
@@ -258,7 +259,7 @@ public class SpellVfxBattleViewTests
         var view = new PalStoryBattleView();
         try
         {
-            view.Initialize(checkedStory, baseVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], baseVisual, teamId, ["P1"]);
             view.RegisterFireEffectSprite(5, fireSprite);
             var player = new ClassicBattlePlayer(0, 100, 100, 40, 20, 20);
             var enemy = new ClassicBattleEnemy(7, 2, 90, 15, 10, 12, 1) { ObjectId = 200, MaxHealth = 90 };
@@ -295,9 +296,9 @@ public class SpellVfxBattleViewTests
     [TestCase(Timeout = 30000)]
     public void Opcode_0x0092_MagicCastSegment_drives_17_premagic_5_colorshift_72_fade_and_acknowledges_Core()
     {
-        using var fixture = new AuthoredStoryFixture("Win");
-        var checkedStory = NativeStoryProfile.Load(fixture.StoryUri, "en");
-        var checkedVisual = NativeBattleVisualProfile.Load(fixture.VisualUri, checkedStory);
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var checkedVisual = fixture.Load();
         int teamId = checkedVisual.Teams.Keys.First();
 
         // Build minimal battle script invoking 0x0092 (showMagicCastAnimation) with 1-based party slot 1
@@ -344,7 +345,7 @@ public class SpellVfxBattleViewTests
         var view = new PalStoryBattleView();
         try
         {
-            view.Initialize(checkedStory, checkedVisual, teamId);
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100], checkedVisual, teamId, ["P1"]);
             var idle = new[] { new StoryEnemyIdleState(0, 0) };
 
             var transition = scriptSession.PendingTransition;
@@ -411,44 +412,53 @@ public class SpellVfxBattleViewTests
     {
         const int coopMagicObjectId = 300;
         const int coopMagicNumber = 30;
-        // Author the same fixed objects and magic metadata before Main starts its private battle.
-        var unionRecords = Enumerable.Range(0, coopMagicObjectId + 1)
-            .Select(id => id == coopMagicObjectId
-                ? new ObjectUnionRecord(id, ObjectUnionKind.Magic,
-                    Magic: new MagicObjectInfo(coopMagicNumber, 0, 0, 0, Flags: 0),
-                    RawWords: [coopMagicNumber, 0, 0, 0, 0, 0, 0])
-                : new ObjectUnionRecord(id, ObjectUnionKind.Undetermined,
-                    RawWords: [0, 0, 0, 0, 0, 0, 0]))
-            .ToArray();
-        var objectTable = new RuntimeObjectUnionTable(unionRecords);
-        var magicTable = new BattleMagicTable(
-        [
-            new BattleMagicRecord(
-                magicNumber: coopMagicNumber,
-                baseDamage: 25,
-                elemental: 0,
-                costMp: 0,
-                soundId: 77,
-                effect: 3,
-                type: (int)BattleMagicType.Normal,
-                xOffset: 0,
-                yOffset: 0,
-                layerOffset: 0,
-                summonEffect: 0,
-                speed: 0,
-                keepEffect: 0,
-                fireDelay: 0,
-                effectTimes: 2,
-                shake: 1,
-                wave: 3),
-        ]);
+        string commandsJson = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,0]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
 
-        using var fixture = new AuthoredStoryFixture("Win", enemyHp: 200, cooperativeMagic: coopMagicObjectId,
-            battleMagics: magicTable.CaptureRecords(), battleObjects: objectTable);
-        var selection = GameSceneConfiguration.FromArguments(
-            "--story-profile", fixture.StoryUri,
-            "--battle-visual-profile", fixture.VisualUri,
-            "--battle-seed", "1");
+        using var fixture = SyntheticCampaignFixture.Create()
+            .WithCommandsJson(commandsJson)
+            .WithEventObject1Trigger(1)
+            .WithFireEffects(3)
+            .WithSfxTracks(77)
+            .WithRoles(roles =>
+            {
+                roles[0].CooperativeMagic = coopMagicObjectId;
+                roles[0].AttackStrength = 20;
+            })
+            .WithEnemies(enemies => enemies[0].Health = 200)
+            .WithObjects(objects =>
+            {
+                objects.Add(new PalCampaignObject
+                {
+                    ObjectId = coopMagicObjectId,
+                    View = "magic",
+                    RawWords = [coopMagicNumber, 0, 0, 0, 0, 0, 0],
+                });
+            })
+            .WithMagics(magics =>
+            {
+                magics.Add(new PalCampaignMagic
+                {
+                    MagicId = coopMagicNumber,
+                    BaseDamage = 25,
+                    Elemental = 0,
+                    CostMp = 0,
+                    Sound = 77,
+                    Effect = 3,
+                    Type = (int)BattleMagicType.Normal,
+                    EffectTimes = 2,
+                    Shake = 1,
+                    Wave = 3,
+                });
+            })
+            .Build();
+        var selection = fixture.CreateConfiguration(language: "en", battleSeed: 1);
 
         var main = new Main();
         main.Configure(selection);
@@ -457,7 +467,7 @@ public class SpellVfxBattleViewTests
         int observedMagicObjectId = 0;
         void OnUpdated()
         {
-            if (main.StorySpellSnapshot is { IsCompleted: false } spell)
+            if (main.WorldBattleSpellSnapshot is { IsCompleted: false } spell)
             {
                 sawActiveSpell = true;
                 observedSpellWave = Math.Max(observedSpellWave, spell.AddedWave);
@@ -471,34 +481,30 @@ public class SpellVfxBattleViewTests
             runner = ISceneRunner.Load(main, autoFree: true);
             AssertThat(main.Failure).IsNull();
 
-            // Start the story NPC interaction -> dialogue -> live battle
+            // Start the world NPC interaction -> live battle
             await runner.SimulateFrames(2, 20);
             SceneRunnerInput.Send(runner, Key.Enter, pressed: true);
             SceneRunnerInput.Send(runner, Key.Enter, pressed: false);
             uint deadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
-            while (main.Dialogue?.Session?.PendingDisplay is null)
+            while (main.WorldBattle is null)
             {
+                AssertThat(main.Failure).IsNull();
                 AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
                 await runner.SimulateFrames(2, 20);
             }
-            while (main.StoryBattle is null)
+            while (main.WorldBattleMode != StoryBattlePresentation.AttackMenu)
             {
-                AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
-                SceneRunnerInput.Send(runner, Key.Enter, pressed: true);
-                SceneRunnerInput.Send(runner, Key.Enter, pressed: false);
-                await runner.SimulateFrames(3, 20);
-            }
-            while (main.StoryBattleMode != StoryBattlePresentation.AttackMenu)
-            {
+                AssertThat(main.Failure).IsNull();
                 AssertThat(unchecked((int)(deadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
                 await runner.SimulateFrames(2, 20);
             }
-            // Commit cooperative magic turn in the live battle; Main.Story.cs must instantiate and step StoryBattleSpellPresentation!
-            main.StoryBattle.SelectCooperativeMagic(0, 0);
-            AssertThat(main.StoryBattleSpellCompletions).IsEqual(0);
+            // Commit cooperative magic turn in the live battle; formal World battle host must instantiate and step StoryBattleSpellPresentation!
+            main.WorldBattle.SelectCooperativeMagic(0, 0);
+            main.WorldBattle.SelectDefend(1);
+            AssertThat(main.WorldBattleSpellCompletions).IsEqual(0);
 
             uint spellDeadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;
-            while (main.StoryBattleSpellCompletions < 1)
+            while (main.WorldBattleSpellCompletions < 1)
             {
                 AssertThat(main.Failure).IsNull();
                 AssertThat(unchecked((int)(spellDeadline - (uint)Time.GetTicksMsec()))).IsGreater(0);
@@ -508,8 +514,8 @@ public class SpellVfxBattleViewTests
             AssertThat(sawActiveSpell).IsTrue();
             AssertThat(observedMagicObjectId).IsEqual(coopMagicObjectId);
             AssertThat(observedSpellWave).IsEqual(3);
-            AssertThat(main.StoryBattleSpellCompletions).IsEqual(1);
-            AssertThat(main.StorySpellSnapshot).IsNull();
+            AssertThat(main.WorldBattleSpellCompletions).IsEqual(1);
+            AssertThat(main.WorldBattleSpellSnapshot).IsNull();
             AssertThat(main.Failure).IsNull();
         }
         finally

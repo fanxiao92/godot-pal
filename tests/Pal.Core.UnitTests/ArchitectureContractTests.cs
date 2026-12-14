@@ -1,50 +1,21 @@
 using Pal.Core.Events;
-using Pal.Core.Legacy;
 using Xunit;
 
 namespace Pal.Core.UnitTests;
 
 public sealed class ArchitectureContractTests
 {
-    private static readonly string[] ExpectedFrozenLegacyPublicTypes =
-    [
-        "BattleClosure",
-        "BattleClosureEntry",
-        "BattleContextIdentity",
-        "BattleContextLayout",
-        "BattleContextProvenance",
-        "BattleEventObjectSnapshot",
-        "BattleEventObjectState",
-        "BattleFieldSource",
-        "BattleLeaderSnapshot",
-        "BattleLeaderState",
-        "BattleResourceReference",
-        "BattleSceneEntrySnapshot",
-        "BattleSceneEntryState",
-        "BattleWorldSnapshot",
-        "BattleWorldState",
-        "FirstMandatoryBattleClosure",
-        "FirstMandatoryBattleClosureReceipt",
-        "FirstMandatoryBattleEnvelope",
-        "FirstMandatoryBattleEnvelopeCodec",
-        "FirstMandatoryBattleImageClosure",
-        "FirstMandatoryBattleProfile",
-        "FirstMandatoryBattleSession",
-        "FirstMandatoryBattleSessionState",
-        "FirstMandatoryBattleTriggerRequest",
-    ];
-
     [Fact]
-    public void Frozen_PalCoreLegacy_slice_exposes_exact_public_type_set_without_new_feature_expansion()
+    public void PalCoreLegacy_namespace_is_completely_retired()
     {
-        var actual = typeof(FirstMandatoryBattleSession).Assembly
+        var actual = typeof(TriggerScriptSession).Assembly
             .GetExportedTypes()
             .Where(t => t.Namespace == "Pal.Core.Legacy")
             .Select(t => t.Name)
             .Order(StringComparer.Ordinal)
             .ToArray();
 
-        Assert.Equal(ExpectedFrozenLegacyPublicTypes, actual);
+        Assert.Empty(actual);
     }
 
     [Fact]

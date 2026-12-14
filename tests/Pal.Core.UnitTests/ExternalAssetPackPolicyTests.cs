@@ -18,11 +18,9 @@ public class ExternalAssetPackPolicyTests
         Assert.Empty(standalone.RemainingArguments);
 
         var combined = ExternalAssetPackPolicy.ExtractCliOption(
-            ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres", "--assets-pck-dir", "D:/pal-packs", "--title-menu"]);
+            ["--unknown-flag", "value", "--assets-pck-dir", "D:/pal-packs"]);
         Assert.Equal("D:/pal-packs", combined.AssetsPackDir);
-        Assert.Equal(
-            ["--world-manifest", "res://Assets/T3Real/World/WorldManifest.tres", "--title-menu"],
-            combined.RemainingArguments);
+        Assert.Equal(["--unknown-flag", "value"], combined.RemainingArguments);
     }
 
     [Theory]
@@ -33,66 +31,6 @@ public class ExternalAssetPackPolicyTests
     public void ExtractCliOption_RejectsMissingOrDuplicateValues(params string[] args)
     {
         Assert.Throws<InvalidDataException>(() => ExternalAssetPackPolicy.ExtractCliOption(args));
-    }
-
-    [Theory]
-    [InlineData(true, null, true)]
-    [InlineData(true, "D:/packs", true)]
-    [InlineData(false, null, false)]
-    [InlineData(false, "   ", false)]
-    [InlineData(false, "D:/packs", true)]
-    public void ShouldMountExternalPacks_DefaultsToTemplateOnlyWithExplicitCliOptIn(
-        bool isTemplateBuild,
-        string? cliDir,
-        bool expected)
-    {
-        Assert.Equal(expected, ExternalAssetPackPolicy.ShouldMountExternalPacks(isTemplateBuild, cliDir));
-    }
-
-    [Theory]
-    [InlineData(true, null, null, true)]
-    [InlineData(false, null, "", false)]
-    [InlineData(false, null, "   ", true)]
-    [InlineData(false, null, "D:/env-packs", true)]
-    [InlineData(false, "D:/cli-packs", null, true)]
-    public void ShouldMountExternalPacks_SupportsExplicitEnvOptIn(
-        bool isTemplateBuild,
-        string? cliDir,
-        string? envDir,
-        bool expected)
-    {
-        Assert.Equal(expected, ExternalAssetPackPolicy.ShouldMountExternalPacks(isTemplateBuild, cliDir, envDir));
-    }
-
-    [Fact]
-    public void ResolveTestRunnerLocation_FollowsExplicitThenEnvThenWorktreeLocalThenNull()
-    {
-        var fromCli = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
-            "D:/cli-packs", "D:/env-packs", "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
-        Assert.NotNull(fromCli);
-        Assert.Equal(ExternalAssetPackSource.CliArgument, fromCli!.Source);
-        Assert.Equal("D:/cli-packs", fromCli.LocationPath);
-
-        var fromEnv = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
-            null, "D:/env-packs", "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
-        Assert.NotNull(fromEnv);
-        Assert.Equal(ExternalAssetPackSource.EnvironmentVariable, fromEnv!.Source);
-        Assert.Equal("D:/env-packs", fromEnv.LocationPath);
-
-        var fromLocal = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
-            null, null, "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: true);
-        Assert.NotNull(fromLocal);
-        Assert.Equal(ExternalAssetPackSource.WorktreeLocalDirectory, fromLocal!.Source);
-        Assert.Equal("D:/wt/.artifacts/asset-packs", fromLocal.LocationPath);
-
-        var fallbackNull = ExternalAssetPackPolicy.ResolveTestRunnerLocation(
-            null, null, "D:/wt/.artifacts/asset-packs", worktreeLocalHasCompleteBasePacks: false);
-        Assert.Null(fallbackNull);
-
-        Assert.Throws<InvalidDataException>(() =>
-            ExternalAssetPackPolicy.ResolveTestRunnerLocation("   ", null, "D:/wt/.artifacts/asset-packs", true));
-        Assert.Throws<InvalidDataException>(() =>
-            ExternalAssetPackPolicy.ResolveTestRunnerLocation(null, "   ", "D:/wt/.artifacts/asset-packs", true));
     }
 
     [Theory]
@@ -109,23 +47,62 @@ public class ExternalAssetPackPolicyTests
     }
 
     [Fact]
-    public void ResolveLocation_FollowsStrictCliThenEnvThenExecutablePriority()
+    public void ResolveLocation_FollowsUnifiedThreeTierPriority()
     {
-        var fromCli = ExternalAssetPackPolicy.ResolveLocation("D:/cli-packs", "D:/env-packs", "D:/exe-dir");
+        // Tier 1: CLI --assets-pck-dir overrides env and default
+        var fromCli = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: "D:/cli-packs",
+            envAssetsPackDir: "D:/env-packs",
+            isTemplateBuild: true,
+            executableDir: "D:/exe-dir",
+            worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs");
         Assert.Equal(ExternalAssetPackSource.CliArgument, fromCli.Source);
         Assert.Equal("D:/cli-packs", fromCli.LocationPath);
 
-        var fromEnv = ExternalAssetPackPolicy.ResolveLocation(null, "D:/env-packs", "D:/exe-dir");
+        // Tier 2: PAL_ASSETS_PACK_DIR overrides default
+        var fromEnv = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: null,
+            envAssetsPackDir: "D:/env-packs",
+            isTemplateBuild: false,
+            executableDir: "D:/exe-dir",
+            worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs");
         Assert.Equal(ExternalAssetPackSource.EnvironmentVariable, fromEnv.Source);
         Assert.Equal("D:/env-packs", fromEnv.LocationPath);
 
-        var fromExeWhenEnvEmpty = ExternalAssetPackPolicy.ResolveLocation(null, "", "D:/exe-dir");
-        Assert.Equal(ExternalAssetPackSource.ExecutableDirectory, fromExeWhenEnvEmpty.Source);
-        Assert.Equal("D:/exe-dir", fromExeWhenEnvEmpty.LocationPath);
+        // Tier 3 (template export): executable directory
+        var fromExe = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: null,
+            envAssetsPackDir: "",
+            isTemplateBuild: true,
+            executableDir: "D:/exe-dir",
+            worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs");
+        Assert.Equal(ExternalAssetPackSource.ExecutableDirectory, fromExe.Source);
+        Assert.Equal("D:/exe-dir", fromExe.LocationPath);
+
+        // Tier 3 (non-template / editor / dev / test runner): worktree-local .artifacts/asset-packs
+        var fromWorktree = ExternalAssetPackPolicy.ResolveLocation(
+            cliAssetsPackDir: null,
+            envAssetsPackDir: null,
+            isTemplateBuild: false,
+            executableDir: "D:/exe-dir",
+            worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs");
+        Assert.Equal(ExternalAssetPackSource.WorktreeLocalDirectory, fromWorktree.Source);
+        Assert.Equal("D:/wt/.artifacts/asset-packs", fromWorktree.LocationPath);
+
+        // Explicit whitespace CLI or env fails closed
+        var whitespaceCliErr = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.ResolveLocation("   ", null, isTemplateBuild: false, "D:/exe-dir", "D:/wt/.artifacts/asset-packs"));
+        Assert.Contains("--assets-pck-dir", whitespaceCliErr.Message);
 
         var whitespaceEnvErr = Assert.Throws<InvalidDataException>(
-            () => ExternalAssetPackPolicy.ResolveLocation(null, "   ", "D:/exe-dir"));
+            () => ExternalAssetPackPolicy.ResolveLocation(null, "   ", isTemplateBuild: true, "D:/exe-dir", "D:/wt/.artifacts/asset-packs"));
         Assert.Contains("PAL_ASSETS_PACK_DIR", whitespaceEnvErr.Message);
+
+        // Missing default dir fails closed
+        Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.ResolveLocation(null, null, isTemplateBuild: true, executableDir: " ", worktreeLocalPackDir: "D:/wt/.artifacts/asset-packs"));
+        Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.ResolveLocation(null, null, isTemplateBuild: false, executableDir: "D:/exe-dir", worktreeLocalPackDir: null));
     }
 
     [Fact]
@@ -167,7 +144,7 @@ public class ExternalAssetPackPolicyTests
     }
 
     [Fact]
-    public void BuildMountPlan_OrdersRequiredPacksThenAscendingPatchPacks()
+    public void BuildMountPlan_OrdersRequiredPacksThenAscendingPatchPacksWithCanonicalPalManifestUris()
     {
         var location = new ExternalAssetPackLocation(ExternalAssetPackSource.ExecutableDirectory, "D:/game");
         string[] entries =
@@ -188,33 +165,34 @@ public class ExternalAssetPackPolicyTests
         Assert.Equal("pal-assets.pck", plan.Packs[0].PackFileName);
         Assert.True(plan.Packs[0].Required);
         Assert.Equal("assets", plan.Packs[0].ExpectedPackKind);
-        Assert.Equal("res://Assets/T3Real/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
+        Assert.Equal("res://Assets/Pal/Packs/pal-assets.manifest.tres", plan.Packs[0].ManifestUri);
 
         Assert.Equal("pal-audio.pck", plan.Packs[1].PackFileName);
         Assert.True(plan.Packs[1].Required);
         Assert.Equal("audio", plan.Packs[1].ExpectedPackKind);
-        Assert.Equal("res://Assets/T3Real/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
+        Assert.Equal("res://Assets/Pal/Packs/pal-audio.manifest.tres", plan.Packs[1].ManifestUri);
 
         Assert.Equal("pal-patch-01-base.pck", plan.Packs[2].PackFileName);
         Assert.False(plan.Packs[2].Required);
-        Assert.Equal("res://Assets/T3Real/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
+        Assert.Equal("patch", plan.Packs[2].ExpectedPackKind);
+        Assert.Equal("res://Assets/Pal/Packs/pal-patch-01-base.manifest.tres", plan.Packs[2].ManifestUri);
 
         Assert.Equal("pal-patch-02-dialogue.pck", plan.Packs[3].PackFileName);
         Assert.Equal("pal-patch-10-hotfix.pck", plan.Packs[4].PackFileName);
     }
 
     [Fact]
-    public void ValidateManifest_EnforcesFormatVersionAndRequiredPresence()
+    public void ValidateManifest_EnforcesRequiredPresencePackKindAndPrepareSignatureWithoutFormatVersion()
     {
         var requiredEntry = new ExternalAssetPackEntry(
             "pal-assets.pck",
-            "res://Assets/T3Real/Packs/pal-assets.manifest.tres",
+            "res://Assets/Pal/Packs/pal-assets.manifest.tres",
             Required: true,
             ExpectedPackKind: "assets");
 
         ExternalAssetPackPolicy.ValidateManifest(
             requiredEntry,
-            new ExternalAssetPackManifestSnapshot(2, "assets", "sig-abc"),
+            new ExternalAssetPackManifestSnapshot("assets", "sig-abc"),
             manifestResourceExists: true);
 
         var missingError = Assert.Throws<InvalidDataException>(
@@ -222,50 +200,49 @@ public class ExternalAssetPackPolicyTests
         Assert.Contains("pal-assets.pck", missingError.Message);
         Assert.Contains("./pal.ps1 assets pack", missingError.Message);
 
-        var badVersionError = Assert.Throws<InvalidDataException>(
-            () => ExternalAssetPackPolicy.ValidateManifest(
-                requiredEntry,
-                new ExternalAssetPackManifestSnapshot(1, "assets", "sig-abc"),
-                manifestResourceExists: true));
-        Assert.Contains("FormatVersion 1", badVersionError.Message);
-        Assert.Contains("expected 2", badVersionError.Message);
-        Assert.Contains("./pal.ps1 assets pack", badVersionError.Message);
-
         var badKindError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
                 requiredEntry,
-                new ExternalAssetPackManifestSnapshot(2, "audio", "sig-abc"),
+                new ExternalAssetPackManifestSnapshot("audio", "sig-abc"),
                 manifestResourceExists: true));
         Assert.Contains("PackKind", badKindError.Message);
         Assert.Contains("./pal.ps1 assets pack", badKindError.Message);
+
+        var emptySigError = Assert.Throws<InvalidDataException>(
+            () => ExternalAssetPackPolicy.ValidateManifest(
+                requiredEntry,
+                new ExternalAssetPackManifestSnapshot("assets", "   "),
+                manifestResourceExists: true));
+        Assert.Contains("PrepareSignature", emptySigError.Message);
+        Assert.Contains("./pal.ps1 assets pack", emptySigError.Message);
     }
 
     [Fact]
-    public void ValidateManifest_AllowsPatchWithoutManifestButValidatesFormatVersionWhenPresent()
+    public void ValidateManifest_AllowsPatchWithoutManifestButValidatesPackKindAndSignatureWhenPresent()
     {
         var patchEntry = new ExternalAssetPackEntry(
             "pal-patch-01.pck",
-            "res://Assets/T3Real/Packs/pal-patch-01.manifest.tres",
+            "res://Assets/Pal/Packs/pal-patch-01.manifest.tres",
             Required: false,
-            ExpectedPackKind: null);
+            ExpectedPackKind: "patch");
 
         // Optional patch without manifest -> allowed
         ExternalAssetPackPolicy.ValidateManifest(patchEntry, null, manifestResourceExists: false);
 
-        // Optional patch with FormatVersion = 2 -> allowed
+        // Optional patch with PackKind = "patch" -> allowed
         ExternalAssetPackPolicy.ValidateManifest(
             patchEntry,
-            new ExternalAssetPackManifestSnapshot(2, "patch", "sig-patch"),
+            new ExternalAssetPackManifestSnapshot("patch", "sig-patch"),
             manifestResourceExists: true);
 
-        // Optional patch with FormatVersion != 1 -> fail-closed
-        var versionError = Assert.Throws<InvalidDataException>(
+        // Optional patch with mismatched PackKind -> fail-closed
+        var kindError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
                 patchEntry,
-                new ExternalAssetPackManifestSnapshot(99, "patch", "sig-patch"),
+                new ExternalAssetPackManifestSnapshot("assets", "sig-patch"),
                 manifestResourceExists: true));
-        Assert.Contains("pal-patch-01.pck", versionError.Message);
-        Assert.Contains("FormatVersion 99", versionError.Message);
+        Assert.Contains("pal-patch-01.pck", kindError.Message);
+        Assert.Contains("PackKind", kindError.Message);
 
         // Optional patch with corrupt/non-manifest resource at manifest URI -> fail-closed
         var corruptError = Assert.Throws<InvalidDataException>(

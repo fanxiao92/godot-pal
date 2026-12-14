@@ -64,7 +64,7 @@ try {
     Check 'non-docs markdown broken anchor rejected' 1 '\[hygiene:broken-anchor\]'
 
     Reset-Fixture
-    Put 'samples/README.md' "# Sample`n`nPath: C:/Users/alice/scoop/godot.exe`n"
+    Put 'data/raw/README.md' "# Raw`n`nPath: C:/Users/alice/scoop/godot.exe`n"
     Check 'machine-specific personal path in markdown rejected' 1 '\[hygiene:private-path\]'
 
     Reset-Fixture
@@ -84,6 +84,29 @@ try {
     Put 'tests/Pal.Game.Tests/Tests/BadObserver.cs' "namespace Pal.Game.Tests; public class BadObserver {}"
     Put 'tests/Pal.Game.Tests/Tests/BadObserver.cs.uid' "uid://1234"
     Check 'standalone observer missing EnsureMounted rejected' 1 '\[hygiene:observer-mount\]'
+
+    foreach ($retiredDir in @('samples', 'src/Pal.Game/Samples', 'src/Pal.Core/Legacy', 'tests/Pal.Game.Tests/Tests/Fixtures')) {
+        Reset-Fixture
+        [void][IO.Directory]::CreateDirectory((Join-Path $workDir $retiredDir))
+        Check "retired directory $retiredDir rejected" 1 '\[hygiene:retired-dir\]'
+    }
+
+    foreach ($retiredPrep in @('Prepare-BattleContext.ps1', 'Prepare-BattleData.ps1', 'Prepare-GameScene.ps1', 'Prepare-StoryPackage.ps1')) {
+        Reset-Fixture
+        Put "scripts/$retiredPrep" "# retired`n"
+        Check "retired prepare script $retiredPrep rejected" 1 '\[hygiene:retired-script\]'
+    }
+
+    foreach ($retiredLit in @('Assets/T3Real', 'IncludeLegacySlices', 'MountNativeImports', '--story-profile', '--dynamic-profile', '--world-manifest', 'assets prepare')) {
+        Reset-Fixture
+        Put 'src/Pal.Game/Scripts/Leak.cs' "namespace Pal.Game; class Leak { const string X = `"$retiredLit`"; }`n"
+        Put 'src/Pal.Game/Scripts/Leak.cs.uid' "uid://1234"
+        Check "retired contract literal $retiredLit rejected" 1 '\[hygiene:retired-literal\]'
+    }
+
+    Reset-Fixture
+    Put '.agents/skills/sample/SKILL.md' "# Sample`nRun ./pal.ps1 assets prepare`n"
+    Check 'retired literal inside .agents/skills rejected' 1 '\[hygiene:retired-literal\]'
 } finally {
     if (Test-Path -LiteralPath $workDir) { Remove-Item -LiteralPath $workDir -Recurse -Force }
 }

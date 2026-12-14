@@ -622,7 +622,8 @@ public sealed partial class GameplayDriver
                             && !action.Condition.Contains("battle.active", StringComparison.Ordinal))))
                     {
                         await RunSolvedBattlesAsync(action, deadline,
-                            snap.WorldBattleActive ? "worldBattle.active == false" : "battle.active == false");
+                            snap.WorldBattleActive ? "worldBattle.active == false" : "battle.active == false",
+                            failFastOnUnexpectedLoss: true);
                     }
                     else
                     {

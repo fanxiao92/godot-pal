@@ -19,9 +19,10 @@ Route every change to the minimum sufficient verification tier through `./pal.ps
   - Pure docs -> `test affected` exits `0` (no-op); still run `./pal.ps1 test check-arch` when changing docs, skills, or ledger exporters so links, hygiene, and guardrails are verified.
   - `src/Pal.Core`, `tools/Pal.Extract`, `src/Pal.BattleSolver`, `tools/Pal.SolveBattle`, or `pal.ps1`/`scripts/` -> `./pal.ps1 ci dotnet` (includes syntax, unit boundary, repo hygiene, map self-check, capability ledger check, `PalFrontDoor.Tests.ps1`, and all pure-.NET unit + CLI integration suites).
   - Prepare scripts or native resource profiles -> `./pal.ps1 ci prepare`.
-  - **Full Game integration (`Pal.Game.Tests`)**: always use `./pal.ps1 ci game` (runs 4 disjoint serial Godot sessions: `ProfilesPrepare`, `WorldAndCutscene`, `Process`, `Runtime`) rather than single-host `game:*` to stay within the 600s per-host budget.
+  - **Full Game integration (`Pal.Game.Tests`)**: use `./pal.ps1 ci game` (runs the full non-`RealAssets`/non-`E2E` `Pal.Game.Tests` suite in a single Godot session with `1200s` / `blame-hang 2m` bounds).
+  - **Multi-ticket serial work**: on intermediate tickets, run `./pal.ps1 test affected` or the targeted layer/category first; reserve full 4-gate runs (`check-arch`, `ci dotnet`, `ci prepare`, `ci game`) for contract-switch milestones, final tickets, and post-rebase integration.
 - **Engine & result rules**:
-  - Keep all local Godot / GdUnit / Prepare runs strictly serial; check for existing Godot processes (PID/Name only) and pause if unknown processes exist.
+  - Single worktree runs Godot / GdUnit / Prepare serially; cross-worktree concurrency is guarded automatically by `./pal.ps1` worktree `engine` locks and GPU slot locks (see [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)). Do not pre-scan global Godot processes before normal runs; inspect PID/Name only when diagnosing a lock timeout or hang.
   - Verify process exit code, `run-summary.json`, and TRX `outcome`/`failed`/`RunInfo` together. Stop immediately on crash, abort, timeout, or missing results.
 
 ## 2. T3 Real-GPU E2E

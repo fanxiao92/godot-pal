@@ -1,9 +1,9 @@
 name: c5-shushan-suoyaota
 version: "1"
 description: "M13-4 (#397) C5 strict real-GPU relay from C4_END through Shushan, Demon Tower 1F-9F, Zhenyu Mingwang, Seven-Star Dragon Pillars, and Demon Tower Collapse to Shenggu's House (C5_END)."
-requiredScope: full
 usePolicyDriver: true
 requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
 timeoutSeconds: 3600
 tolerancePercent: 1.0
 phases:
@@ -12,38 +12,10 @@ phases:
     saveNamespace: "user://t3-e2e-c5-s0"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c5-s0
-      - --settings-path
-      - user://t3-e2e-c5-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s0"
+    settingsPath: "user://t3-e2e-c5-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C4_END"
@@ -293,38 +265,10 @@ phases:
     saveNamespace: "user://t3-e2e-c5-s1"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c5-s1
-      - --settings-path
-      - user://t3-e2e-c5-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s1"
+    settingsPath: "user://t3-e2e-c5-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C5-S0"
@@ -605,38 +549,10 @@ phases:
     saveNamespace: "user://t3-e2e-c5-s2"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c5-s2
-      - --settings-path
-      - user://t3-e2e-c5-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s2"
+    settingsPath: "user://t3-e2e-c5-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C5-S1"

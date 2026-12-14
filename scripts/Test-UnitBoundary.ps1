@@ -12,7 +12,7 @@ function Fail([string]$Code, [string]$Message) { throw "[boundary:$Code] $Messag
 $script:AllowedRootFiles = @('.editorconfig', '.env.local', '.gitattributes', '.gitignore', 'AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'GodotPal.sln', 'NuGet.Config', 'README.md', 'global.json', 'pal.ps1')
 # NuGet.Config and the locked GdUnit bootstrap require .packages; .agents/.claude hold repo
 # engineering skills (local junction). None is a unit source.
-$script:AllowedRootDirectories = @('.agents', '.artifacts', '.claude', '.github', '.packages', 'data', 'docs', 'reference', 'samples', 'scripts', 'src', 'tests', 'tools')
+$script:AllowedRootDirectories = @('.agents', '.artifacts', '.claude', '.github', '.packages', 'data', 'docs', 'reference', 'scripts', 'src', 'tests', 'tools')
 function Test-RootFiles([string]$Root) {
     foreach ($entry in @(Get-ChildItem -LiteralPath $Root -Force | Where-Object Name -ne '.git')) {
         if ($entry.PSIsContainer) {

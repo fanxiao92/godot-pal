@@ -64,11 +64,11 @@ public sealed class CapabilityLedgerExporterTests
         }
 
         // Verify key M9-upgraded opcodes are explicitly present with ✅ host wiring.
-        Assert.Contains("| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost", md);
-        Assert.Contains("| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost", md);
-        Assert.Contains("| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost", md);
-        Assert.Contains("| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost", md);
-        Assert.Contains("| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.Story + PalAudioHost", md);
+        Assert.Contains("| `0x0043` | `setMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.World + PalAudioHost", md);
+        Assert.Contains("| `0x0045` | `setBattleMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.World + PalAudioHost", md);
+        Assert.Contains("| `0x0047` | `playSound` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.World + PalAudioHost", md);
+        Assert.Contains("| `0x0077` | `stopMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.World + PalAudioHost", md);
+        Assert.Contains("| `0x00A3` | `playCdMusic` | `Shared` | `Sequential` | ✅ | ✅ (Audio) | ✅ (Audio) | ✅ Main.World + PalAudioHost", md);
         Assert.Contains("| `0x0092` | `showMagicCastAnimation` | `Shared` | `Sequential` | ✅ | ✅ (Battle) | ✅ (Battle) | ✅ PalStoryBattleView", md);
         Assert.Contains("| `0x008E` | `restoreScreen` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalOffscreenCompositor", md);
         Assert.Contains("| `0x003B` | `setDialog` | `TriggerSwitchOnly` | `Sequential` | ✅ | ✅ | — | ✅ PalTriggerDialogue + PalDialogueDisplay (含RngWord背景联动)", md);

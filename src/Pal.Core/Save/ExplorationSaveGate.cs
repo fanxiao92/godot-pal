@@ -20,7 +20,6 @@ public sealed record ExplorationSaveActivity(
     BattleSession? Battle,
     TriggerScriptSession? Trigger,
     DialogueDisplaySession? Dialogue,
-    NpcInteractionSession? NpcInteraction,
     ExplorationMenuSession? Menu);
 
 /// <summary>The locatable fail-closed rejection reason for one save attempt. <see cref="None"/>
@@ -44,8 +43,6 @@ public enum ExplorationSaveRejection
     TransitionPending,
     /// <summary>A dialogue display is still typing or waiting for the player.</summary>
     DialogueActive,
-    /// <summary>The NPC interaction owner is inside its trigger or return window.</summary>
-    NpcInteractionActive,
     /// <summary>The exploration menu is not at the system-menu save layer.</summary>
     MenuLayerNotSavable,
 }
@@ -127,8 +124,6 @@ public sealed class ExplorationSaveGate
         }
         if (activity.Dialogue is { Current.Phase: not DialogueDisplayPhase.Completed })
             return new(ExplorationSaveRejection.DialogueActive, null);
-        if (activity.NpcInteraction is { Phase: not NpcInteractionPhase.Exploring })
-            return new(ExplorationSaveRejection.NpcInteractionActive, null);
         if (activity.Menu is not { Mode: ExplorationMenuMode.SystemMenu })
             return new(ExplorationSaveRejection.MenuLayerNotSavable, null);
         return new(ExplorationSaveRejection.None, Capture(saveSlot, savedTimes, contentIdentity));

@@ -1,9 +1,9 @@
 name: c6-shenggu-dali
 version: "1"
 description: "M13-5 (#397) C6 strict real-GPU relay from C5_END through Shenggu's House, Shenmu Forest, Phoenix, Anu join, Dali, Fire Qilin Cave, Nvwa Temple, and Huihun Xianmeng back to Shenggu's House (C6_END)."
-requiredScope: full
 usePolicyDriver: true
 requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
 timeoutSeconds: 3600
 tolerancePercent: 1.0
 phases:
@@ -12,38 +12,10 @@ phases:
     saveNamespace: "user://t3-e2e-c6-s0"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c6-s0
-      - --settings-path
-      - user://t3-e2e-c6-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s0"
+    settingsPath: "user://t3-e2e-c6-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C5_END"
@@ -406,38 +378,10 @@ phases:
     saveNamespace: "user://t3-e2e-c6-s1"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c6-s1
-      - --settings-path
-      - user://t3-e2e-c6-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s1"
+    settingsPath: "user://t3-e2e-c6-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C6_S0"
@@ -724,38 +668,10 @@ phases:
     saveNamespace: "user://t3-e2e-c6-s2"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c6-s2
-      - --settings-path
-      - user://t3-e2e-c6-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s2"
+    settingsPath: "user://t3-e2e-c6-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C6_S1"
@@ -1056,38 +972,10 @@ phases:
     saveNamespace: "user://t3-e2e-c6-s3"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c6-s3
-      - --settings-path
-      - user://t3-e2e-c6-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s3"
+    settingsPath: "user://t3-e2e-c6-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C6_S2"
@@ -1512,7 +1400,7 @@ phases:
         targetY: 448
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
-        condition: "worldBattle.active == true || dialogue.active == true"
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
         timeoutMs: 90000
       - action: advance_dialogue
         condition: "worldBattle.active == true && ui.battleViewVisible == true"
@@ -1569,38 +1457,10 @@ phases:
     saveNamespace: "user://t3-e2e-c6-s4"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c6-s4
-      - --settings-path
-      - user://t3-e2e-c6-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s4"
+    settingsPath: "user://t3-e2e-c6-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C6_S3"

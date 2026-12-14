@@ -28,15 +28,14 @@ public sealed record ExternalAssetPackPlan(
     IReadOnlyList<ExternalAssetPackEntry> Packs);
 
 public sealed record ExternalAssetPackManifestSnapshot(
-    int FormatVersion,
     string PackKind,
     string PrepareSignature);
 
-/// <summary>Pure .NET policy for external native .pck asset discovery, mount ordering,
-/// manifest FormatVersion validation, and OS.Alert failure gating (M11-1 #357, ADR-0010).</summary>
+/// <summary>Pure .NET policy for canonical external native .pck asset discovery, mount ordering,
+/// versionless manifest validation, and OS.Alert failure gating (ADR-0017).</summary>
 public static class ExternalAssetPackPolicy
 {
-    public const int SupportedFormatVersion = 2;
+    public const string CanonicalAssetRootUri = "res://Assets/Pal";
     public const string AssetsPackFileName = "pal-assets.pck";
     public const string AudioPackFileName = "pal-audio.pck";
     public const string PatchPackPrefix = "pal-patch-";
@@ -47,7 +46,7 @@ public static class ExternalAssetPackPolicy
     public const string AssetsPackKind = "assets";
     public const string AudioPackKind = "audio";
     public const string PatchPackKind = "patch";
-    public const string ManifestDirectoryUri = "res://Assets/T3Real/Packs";
+    public const string ManifestDirectoryUri = CanonicalAssetRootUri + "/Packs";
     public const string WorktreeLocalRelativeDir = ".artifacts/asset-packs";
     public const string PrepareCommandHint = "./pal.ps1 assets pack";
 
@@ -81,28 +80,20 @@ public static class ExternalAssetPackPolicy
         return new ExternalAssetPackCliResult(assetsPackDir, remaining.ToArray());
     }
 
-    /// <summary>External .pck mounting is enabled by default only in exported template builds
-    /// (<c>OS.HasFeature("template")</c>); editor and GdUnit runs keep reading workspace
-    /// <c>res://Assets/T3Real</c> unless explicitly opted in via <c>--assets-pck-dir</c>
-    /// or <c>PAL_ASSETS_PACK_DIR</c> (including whitespace-only env values, which fail closed).</summary>
-    public static bool ShouldMountExternalPacks(
-        bool isTemplateBuild,
-        string? cliAssetsPackDir,
-        string? envAssetsPackDir = null) =>
-        isTemplateBuild
-        || !string.IsNullOrWhiteSpace(cliAssetsPackDir)
-        || !string.IsNullOrEmpty(envAssetsPackDir);
-
     /// <summary>Failure alert dialog is shown only in exported desktop builds when not running headless.</summary>
     public static bool ShouldShowFailureAlert(bool isTemplateBuild, bool isHeadless) =>
         isTemplateBuild && !isHeadless;
 
-    /// <summary>Resolves the single directory to inspect for external .pck files in strict priority order:
-    /// 1) CLI <c>--assets-pck-dir</c>, 2) env <c>PAL_ASSETS_PACK_DIR</c>, 3) executable directory.</summary>
+    /// <summary>Resolves the single directory to inspect for external .pck files in strict unified 3-tier priority order:
+    /// 1) CLI <c>--assets-pck-dir</c> (fail-closed), 2) env <c>PAL_ASSETS_PACK_DIR</c> (fail-closed),
+    /// 3) default directory: executable directory for exported template builds, or worktree-local
+    /// <c>.artifacts/asset-packs</c> for editor/dev/test runs.</summary>
     public static ExternalAssetPackLocation ResolveLocation(
         string? cliAssetsPackDir,
         string? envAssetsPackDir,
-        string? executableDir)
+        bool isTemplateBuild,
+        string? executableDir,
+        string? worktreeLocalPackDir = null)
     {
         if (cliAssetsPackDir is not null)
         {
@@ -120,46 +111,17 @@ public static class ExternalAssetPackPolicy
             return new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, trimmed);
         }
 
-        if (string.IsNullOrWhiteSpace(executableDir))
-            throw new InvalidDataException($"External asset packs: cannot determine executable directory. {FormatRemediationHint(null)}");
-
-        return new ExternalAssetPackLocation(ExternalAssetPackSource.ExecutableDirectory, executableDir.Trim());
-    }
-
-    /// <summary>Resolves an external .pck directory for test/E2E runners in strict priority order:
-    /// 1) explicit override (fail-closed), 2) <c>PAL_ASSETS_PACK_DIR</c> env var (fail-closed),
-    /// 3) worktree-local <c>.artifacts/asset-packs</c> ONLY when both required base packs exist.
-    /// Returns <c>null</c> when none apply so callers preserve loose shared-cache backward compatibility.</summary>
-    public static ExternalAssetPackLocation? ResolveTestRunnerLocation(
-        string? explicitAssetsPackDir,
-        string? envAssetsPackDir,
-        string? worktreeLocalPackDir,
-        bool worktreeLocalHasCompleteBasePacks)
-    {
-        if (explicitAssetsPackDir is not null)
+        if (isTemplateBuild)
         {
-            string trimmed = explicitAssetsPackDir.Trim();
-            if (trimmed.Length == 0)
-                throw new InvalidDataException($"External asset packs: {CliDirFlag} cannot be empty. {FormatRemediationHint(trimmed)}");
-            return new ExternalAssetPackLocation(ExternalAssetPackSource.CliArgument, trimmed);
+            if (string.IsNullOrWhiteSpace(executableDir))
+                throw new InvalidDataException($"External asset packs: cannot determine executable directory. {FormatRemediationHint(null)}");
+            return new ExternalAssetPackLocation(ExternalAssetPackSource.ExecutableDirectory, executableDir.Trim());
         }
 
-        if (envAssetsPackDir is not null && envAssetsPackDir.Length > 0)
-        {
-            string trimmed = envAssetsPackDir.Trim();
-            if (trimmed.Length == 0)
-                throw new InvalidDataException($"External asset packs: {EnvDirVariable} cannot be empty. {FormatRemediationHint(trimmed)}");
-            return new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, trimmed);
-        }
+        if (string.IsNullOrWhiteSpace(worktreeLocalPackDir))
+            throw new InvalidDataException($"External asset packs: cannot determine worktree-local pack directory ({WorktreeLocalRelativeDir}). {FormatRemediationHint(null)}");
 
-        if (!string.IsNullOrWhiteSpace(worktreeLocalPackDir) && worktreeLocalHasCompleteBasePacks)
-        {
-            return new ExternalAssetPackLocation(
-                ExternalAssetPackSource.WorktreeLocalDirectory,
-                worktreeLocalPackDir.Trim());
-        }
-
-        return null;
+        return new ExternalAssetPackLocation(ExternalAssetPackSource.WorktreeLocalDirectory, worktreeLocalPackDir.Trim());
     }
 
     /// <summary>Returns the canonical Godot <c>res://</c> manifest URI for a given pack filename.</summary>
@@ -246,14 +208,14 @@ public static class ExternalAssetPackPolicy
                 patchName,
                 GetManifestUri(patchName),
                 Required: false,
-                ExpectedPackKind: null));
+                ExpectedPackKind: PatchPackKind));
         }
 
         return new ExternalAssetPackPlan(location, packs);
     }
 
     /// <summary>Validates a mounted pack's native <c>.tres</c> manifest. Required base packs must
-    /// provide a valid manifest with <c>FormatVersion == 1</c> and matching <c>PackKind</c>;
+    /// provide a valid manifest with matching <c>PackKind</c> and non-empty <c>PrepareSignature</c>;
     /// optional patch packs are validated whenever they ship a manifest resource.</summary>
     public static void ValidateManifest(
         ExternalAssetPackEntry entry,
@@ -279,18 +241,18 @@ public static class ExternalAssetPackPolicy
                 $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
         }
 
-        if (manifest.FormatVersion != SupportedFormatVersion)
-        {
-            throw new InvalidDataException(
-                $"External asset pack '{entry.PackFileName}' has unsupported manifest FormatVersion {manifest.FormatVersion} (expected {SupportedFormatVersion}). " +
-                $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
-        }
-
         if (entry.ExpectedPackKind is not null
             && !string.Equals(manifest.PackKind, entry.ExpectedPackKind, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidDataException(
                 $"External asset pack '{entry.PackFileName}' has mismatched PackKind '{manifest.PackKind}' (expected '{entry.ExpectedPackKind}'). " +
+                $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
+        }
+
+        if (string.IsNullOrWhiteSpace(manifest.PrepareSignature))
+        {
+            throw new InvalidDataException(
+                $"External asset pack '{entry.PackFileName}' has an empty PrepareSignature in '{entry.ManifestUri}'. " +
                 $"Re-run `{PrepareCommandHint}` to regenerate compatible asset packs.");
         }
     }

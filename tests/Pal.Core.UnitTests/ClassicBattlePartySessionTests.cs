@@ -623,7 +623,7 @@ public sealed class ClassicBattlePartySessionTests
         // Effective strengths36..40 vs defense20 => base40,42,44,46,48 /2 =20..24.
         // Queue118..114 precedes P0=100/P1=90; target sequence0,1,0,1,0.
         var d = FiveEnemyDefinition();
-        d = d with { Enemies = d.Enemies.Select((e, i) => e with { Hp = 100 + i, Attack = i, Dexterity = 100 - i }).ToArray() };
+        d = d with { Enemies = d.Enemies.Select((e, i) => e with { Hp = 100 + i, MaxHealth = 100 + i, Attack = i, Dexterity = 100 - i }).ToArray() };
         var random = new ScriptedRandom([.. QueueDraws(5),
             I(0, 1, 0), .. EnemyHit(), I(0, 1, 1), .. EnemyHit(), I(0, 1, 0), .. EnemyHit(),
             I(0, 1, 1), .. EnemyHit(), I(0, 1, 0), .. EnemyHit()]);
@@ -711,7 +711,7 @@ public sealed class ClassicBattlePartySessionTests
         // all-target selection (PAL_BattlePlayerValidateAction fight.c:3489-3494).
         var d = FiveEnemyDefinition();
         d = d with { Players = [new(1, 200, 200, 40, 20, 100) { AttackAll = true }],
-            Enemies = d.Enemies.Select(e => e with { Hp = 1000 }).ToArray() };
+            Enemies = d.Enemies.Select(e => e with { Hp = 1000, MaxHealth = 1000 }).ToArray() };
         var random = new ScriptedRandom([F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1),
             F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), I(0, 5, 1), I(2, 3, 2)]);
         var session = new ClassicBattleSession(d, random);
@@ -769,7 +769,7 @@ public sealed class ClassicBattlePartySessionTests
         // Strike 1 (no critical): 42/21/11/6/3; strike 2 (critical, x3): 126/63/32/16/8 applied.
         var d = FiveEnemyDefinition();
         d = d with { Players = [new(1, 200, 200, 40, 20, 100) { Equipment = [0, 0, 0, 170, 0, 0] }],
-            Enemies = d.Enemies.Select(e => e with { Hp = 500 }).ToArray() };
+            Enemies = d.Enemies.Select(e => e with { Hp = 500, MaxHealth = 500 }).ToArray() };
         var random = new ScriptedRandom([F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1),
             F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), F(.9f, 1.1f, 1), I(0, 5, 1), I(0, 5, 0), I(2, 3, 3)]);
         var session = new ClassicBattleSession(d, random, AttackAllEquipment(dualAttack: true));

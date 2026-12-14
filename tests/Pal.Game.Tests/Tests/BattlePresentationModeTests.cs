@@ -30,10 +30,11 @@ public class BattlePresentationModeTests
         Exception? rejected = null;
         try
         {
-            selection = GameSceneConfiguration.FromArguments(
-                "--battle-presentation-setup", ".artifacts/presentation/setup.json",
-                "--battle-presentation-data", ".artifacts/presentation/data.json",
-                "--battle-presentation-plan", ".artifacts/presentation/plan.json");
+            selection = GameSceneConfiguration.CreateBattlePresentation(
+                new BattlePresentationSelection(
+                    ".artifacts/presentation/setup.json",
+                    ".artifacts/presentation/data.json",
+                    ".artifacts/presentation/plan.json"));
         }
         catch (Exception error) { rejected = error; }
         AssertThat(rejected is null && selection is not null)
@@ -46,7 +47,7 @@ public class BattlePresentationModeTests
     {
         using var fixture = new PresentationFixture();
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         AssertThat(main.WorldBattle is not null && main.Failure is null)
             .OverrideFailureMessage("Setup JSON must start its accepted battle without loading a map or trigger.")
@@ -62,7 +63,7 @@ public class BattlePresentationModeTests
     {
         using var fixture = new PresentationFixture();
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         bool updated = false, accepted = false;
         void Sample()
         {
@@ -91,10 +92,10 @@ public class BattlePresentationModeTests
     public void Illegal_plan_is_rejected_before_any_view_is_published()
     {
         using var fixture = new PresentationFixture();
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         File.WriteAllText(path, File.ReadAllText(path).Replace("\"Attack\"", "\"Magic\"", StringComparison.Ordinal));
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         AssertThat(main.Failure?.Contains("illegal command", StringComparison.Ordinal) == true && main.WorldBattleView is null)
             .OverrideFailureMessage("Illegal presentation commands must fail before a battle view is published.")
@@ -107,7 +108,7 @@ public class BattlePresentationModeTests
         using var fixture = new PresentationFixture(template: true);
         string original = BattleSetupJson.Serialize(fixture.Setup);
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         var accepted = main.BattlePresentationSession?.Setup;
         AssertThat(main.Failure is null && accepted is not null && accepted.State.PartyRoleIds.SequenceEqual(new[] { 1, 0 })
@@ -118,19 +119,19 @@ public class BattlePresentationModeTests
             .OverrideFailureMessage("Presentation template must generate the selected party, magic, enemy team, battlefield, and seed.")
             .IsTrue();
         AssertThat(BattleSetupJson.Serialize(fixture.Setup)).IsEqual(original);
-        AssertThat(File.ReadAllText(fixture.Arguments[1])).IsEqual(original);
+        AssertThat(File.ReadAllText(fixture.SetupPath)).IsEqual(original);
     }
 
     [TestCase(Timeout = 60000)]
     public void Template_with_max_level_elevates_selected_party_stats_for_presentation()
     {
         using var fixture = new PresentationFixture(template: true);
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         var plan = JsonNode.Parse(File.ReadAllText(path))!;
         plan["template"]!["maxLevel"] = true;
         File.WriteAllText(path, plan.ToJsonString());
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         var accepted = main.BattlePresentationSession?.Setup;
         AssertThat(main.Failure).IsNull();
@@ -153,7 +154,7 @@ public class BattlePresentationModeTests
         try
         {
             main = new Main();
-            main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+            main.Configure(fixture.Configuration);
             runner = ISceneRunner.Load(main, autoFree: true);
         }
         catch (Exception error) { rejected = error; }
@@ -176,12 +177,12 @@ public class BattlePresentationModeTests
     public void Template_rejects_unknown_magic_before_publishing_a_view()
     {
         using var fixture = new PresentationFixture(template: true);
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         var plan = JsonNode.Parse(File.ReadAllText(path))!;
         plan["template"]!["magics"]![0]!["magicObjectIds"]![0] = 65535;
         File.WriteAllText(path, plan.ToJsonString());
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         AssertThat(main.Failure?.Contains("magic", StringComparison.OrdinalIgnoreCase) == true && main.WorldBattleView is null)
             .OverrideFailureMessage("Unknown template magic must fail closed before publishing any native battle view.")
@@ -193,14 +194,14 @@ public class BattlePresentationModeTests
     public async Task Finite_sequence_finishes_only_after_its_receipts_and_preserves_owned_battle_end(bool wholeBattle)
     {
         using var fixture = new PresentationFixture(wholeBattle: wholeBattle);
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         var plan = JsonNode.Parse(File.ReadAllText(path))!;
         plan["stepMilliseconds"] = 1000;
         plan["endCondition"] = wholeBattle ? "battle" : "sequence";
         File.WriteAllText(path, plan.ToJsonString());
         var expected = BattlePresentationPlan.Deserialize(File.ReadAllText(path)).Validate(fixture.Setup, fixture.Data);
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         int updates = 0;
         void Sample() { updates++; if (main.BattlePresentationCompleted || main.Failure is not null) main.SetProcess(false); }
         main.UpdateCompleted += Sample;
@@ -234,7 +235,7 @@ public class BattlePresentationModeTests
     {
         using var fixture = new PresentationFixture(template: true, nativeTemplate: true, differentIdentities: true);
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         using var runner = ISceneRunner.Load(main, autoFree: true);
         AssertThat(main.Failure is null && main.BattlePresentationSession is not null
             && main.BattlePresentationSession.Setup.DataVersion == main.BattlePresentationFixedData?.DataVersion)
@@ -246,14 +247,14 @@ public class BattlePresentationModeTests
     public async Task Summon_checkpoint_requires_a_visible_native_summon_instead_of_the_brighten_stage()
     {
         using var fixture = new PresentationFixture(spell: true, checkpoints: true, summon: true);
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         var plan = JsonNode.Parse(File.ReadAllText(path))!;
         plan["checkpoints"]![1]!["name"] = "summon";
         plan["checkpoints"]![1]!["stage"] = "summon";
         plan["rounds"]![0]!["commands"]![0]!["targetSlot"] = -1;
         File.WriteAllText(path, plan.ToJsonString());
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         bool held = false, nativeSummon = false;
         void Sample()
         {
@@ -283,7 +284,7 @@ public class BattlePresentationModeTests
     {
         using var fixture = new PresentationFixture(spell: true);
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         bool actionObserved = false, spellObserved = false;
         void Sample()
         {
@@ -312,7 +313,7 @@ public class BattlePresentationModeTests
     {
         using var fixture = new PresentationFixture(spell: true, checkpoints: true);
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         int updates = 0;
         bool fire = false;
         void Sample()
@@ -351,7 +352,7 @@ public class BattlePresentationModeTests
         string checkpoint = summon ? "summon" : "fire";
         if (summon)
         {
-            string path = fixture.Arguments[5];
+            string path = fixture.PlanPath;
             var plan = JsonNode.Parse(File.ReadAllText(path))!;
             plan["checkpoints"]![1]!["name"] = "summon";
             plan["checkpoints"]![1]!["stage"] = "summon";
@@ -359,7 +360,7 @@ public class BattlePresentationModeTests
             File.WriteAllText(path, plan.ToJsonString());
         }
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         ProbeSnapshot? observed = null;
         bool nativeVisible = false;
         void Sample()
@@ -396,7 +397,7 @@ public class BattlePresentationModeTests
     public void Native_template_preserves_equipped_roles_and_all_six_private_equipment_rows()
     {
         using var fixture = new PresentationFixture(template: true, nativeTemplate: true);
-        var selection = GameSceneConfiguration.FromArguments(fixture.Arguments);
+        var selection = fixture.Configuration;
         var nativeData = ResourceLoader.Load<PalCampaignData>(selection.CampaignData!, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         nativeData.Roles.Single(role => role.RoleId == 0).Equipment = [0, 0, 0, 101, 0, 0];
         nativeData.Roles.Single(role => role.RoleId == 1).Equipment = [0, 0, 0, 101, 0, 0];
@@ -430,7 +431,7 @@ public class BattlePresentationModeTests
     public async Task Terminal_magic_retains_its_native_frame_until_the_declared_checkpoint_is_confirmed(bool summon)
     {
         using var fixture = new PresentationFixture(spell: true, checkpoints: true, summon: summon, wholeBattle: true);
-        string path = fixture.Arguments[5];
+        string path = fixture.PlanPath;
         var plan = JsonNode.Parse(File.ReadAllText(path))!;
         plan["endCondition"] = "battle";
         string checkpoint = summon ? "summon" : "fire";
@@ -442,7 +443,7 @@ public class BattlePresentationModeTests
         }
         File.WriteAllText(path, plan.ToJsonString());
         var main = new Main();
-        main.Configure(GameSceneConfiguration.FromArguments(fixture.Arguments));
+        main.Configure(fixture.Configuration);
         int callbacks = 0, heldAt = 0, programUpdates = -1;
         bool nativeVisible = false, enemyDefeated = false, metadataAvailable = false;
         void Sample()
@@ -488,7 +489,9 @@ public class BattlePresentationModeTests
         private readonly string artifacts;
         public BattleSetup Setup { get; }
         public BattleDataRepository Data { get; }
-        public string[] Arguments { get; }
+        public GameSceneConfiguration Configuration { get; }
+        public string SetupPath => Path.Combine(artifacts, "setup.json");
+        public string PlanPath => Path.Combine(artifacts, "plan.json");
         public string RootUri => native.RootUri;
 
         public PresentationFixture(bool template = false, bool spell = false, bool checkpoints = false,
@@ -512,32 +515,32 @@ public class BattlePresentationModeTests
             var state = new BattleStateSnapshot([0], 0, campaign.BattleContent.InitialRoles.Values.ToArray(),
                 BattleEquipmentState.Initialize(campaign.BattleContent).Capture(),
                 [new(0, Enumerable.Repeat(new PoisonSlot(0, 0), PartyPoisonState.Capacity).ToArray())],
-                [], 0, [], [], new(1, 0, false, 0, 0, [], []));
+                [], 0, [], [], new(1, 0, false, 0, 0));
             Setup = new(1, Data.DataVersion, new(1, false, 3, 0, null, null, BattleSource.Story), 1, state);
             artifacts = Path.Combine(ProjectSettings.GlobalizePath("res://"), ".artifacts", "presentation-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(artifacts);
             File.WriteAllText(Path.Combine(artifacts, "setup.json"), BattleSetupJson.Serialize(Setup));
             File.WriteAllText(Path.Combine(artifacts, "data.json"), Data.ExportJson());
             string palette = native.RootUri + "/Palettes/Palette-0.tres";
-            string background = Save(new PalFbpImage { FbpId = 3, Indices = Enumerable.Repeat((byte)10, 64000).ToArray() }, "Background.tres");
-            foreach (var (directory, id, frames) in new[] { ("Fighters", 0, 12), ("Enemies", 1, 3), ("Effects", 10, 3), ("Ui", 9, 500), ("Fire", 0, 3) })
+            string background = Save(new PalFbpImage { FbpId = 3, Indices = Enumerable.Repeat((byte)10, 64000).ToArray() }, "Presentation/Background.tres");
+            foreach (var (directory, id, frames) in new[] { ("FighterSprites", 0, 12), ("EnemySprites", 1, 3), ("EffectSprite", 10, 3), ("UiSprite", 9, 500), ("FireEffects", 0, 3) })
             {
                 var sprite = new PalSprite { SpriteId = id, FrameCount = frames, DecodedByteLength = frames * 64 };
                 for (int frame = 0; frame < frames; frame++)
                     sprite.Frames.Add(new PalFrame { Index = frame, Width = 8, Height = 8,
                         Indices = Enumerable.Repeat((byte)30, 64).ToArray(), Alpha = Enumerable.Repeat((byte)255, 64).ToArray() });
                 Save(sprite, $"{directory}/Sprites/{id}.tres");
-                if (summon && directory == "Fighters")
+                if (summon && directory == "FighterSprites")
                 {
                     var god = sprite.Duplicate() as PalSprite ?? throw new InvalidOperationException("Synthetic summon copy failed.");
                     god.SpriteId = 10;
-                    Save(god, "Fighters/Sprites/10.tres");
+                    Save(god, "FighterSprites/Sprites/10.tres");
                 }
-                if (template && directory == "Fighters")
+                if (template && directory == "FighterSprites")
                 {
                     var second = sprite.Duplicate() as PalSprite ?? throw new InvalidOperationException("Synthetic fighter copy failed.");
                     second.SpriteId = 1;
-                    Save(second, "Fighters/Sprites/1.tres");
+                    Save(second, "FighterSprites/Sprites/1.tres");
                 }
             }
             File.WriteAllText(Path.Combine(artifacts, "plan.json"), JsonSerializer.Serialize(new
@@ -550,7 +553,7 @@ public class BattlePresentationModeTests
             {
                 string path = Path.Combine(artifacts, "plan.json");
                 var plan = JsonNode.Parse(File.ReadAllText(path))!;
-                plan["backgroundUri"] = Save(new PalFbpImage { FbpId = 4, Indices = Enumerable.Repeat((byte)11, 64000).ToArray() }, "Background-4.tres");
+                plan["backgroundUri"] = Save(new PalFbpImage { FbpId = 4, Indices = Enumerable.Repeat((byte)11, 64000).ToArray() }, "Presentation/Background-4.tres");
                 plan["template"] = JsonSerializer.SerializeToNode(new { partyRoleIds = new[] { 1, 0 },
                     magics = new[] { new { roleId = 1, magicObjectIds = new[] { 201 } }, new { roleId = 0, magicObjectIds = Array.Empty<int>() } },
                     enemyTeamId = 2, battlefield = 4, randomState = 99, recover = true });
@@ -577,16 +580,6 @@ public class BattlePresentationModeTests
                     new { name = "complete", stage = "complete", magicObjectId = (int?)null, frame = 0 } });
                 File.WriteAllText(path, plan.ToJsonString());
             }
-            Arguments = ["--battle-presentation-setup", Path.Combine(artifacts, "setup.json"),
-                "--battle-presentation-data", Path.Combine(artifacts, "data.json"),
-                "--battle-presentation-plan", Path.Combine(artifacts, "plan.json"),
-                "--campaign-data", native.CampaignDataUri,
-                "--battle-fighter-sprites", native.RootUri + "/Presentation/Fighters",
-                "--battle-enemy-sprites", native.RootUri + "/Presentation/Enemies",
-                "--battle-effect-sprites", native.RootUri + "/Presentation/Effects",
-                "--battle-fire-sprites", native.RootUri + "/Presentation/Fire",
-                "--battle-ui-sprites", native.RootUri + "/Presentation/Ui",
-                "--dialogue-directory", native.RootUri + "/Dialogue"];
             if (nativeTemplate)
             {
                 string path = Path.Combine(artifacts, "plan.json");
@@ -595,15 +588,25 @@ public class BattlePresentationModeTests
                 File.WriteAllText(path, plan.ToJsonString());
                 File.Delete(Path.Combine(artifacts, "setup.json"));
                 File.Delete(Path.Combine(artifacts, "data.json"));
-                Arguments = new[] { "--battle-presentation-native-template", Path.Combine(artifacts, "plan.json"),
-                    "--battle-presentation-native-world", native.ManifestUri }.Concat(Arguments.Skip(6)).ToArray();
+                Configuration = GameSceneConfiguration.CreateBattlePresentation(
+                    new BattlePresentationSelection(null, null, Path.Combine(artifacts, "plan.json"), native.ManifestUri),
+                    assetRootUri: native.RootUri);
+            }
+            else
+            {
+                Configuration = GameSceneConfiguration.CreateBattlePresentation(
+                    new BattlePresentationSelection(
+                        Path.Combine(artifacts, "setup.json"),
+                        Path.Combine(artifacts, "data.json"),
+                        Path.Combine(artifacts, "plan.json")),
+                    assetRootUri: native.RootUri);
             }
         }
 
         private string Save(Resource resource, string relative)
         {
             resources.Add(resource);
-            string uri = native.RootUri + "/Presentation/" + relative;
+            string uri = native.RootUri + "/" + relative;
             Directory.CreateDirectory(Path.GetDirectoryName(ProjectSettings.GlobalizePath(uri))!);
             if (ResourceSaver.Save(resource, uri) != Error.Ok) throw new InvalidOperationException("Synthetic resource save failed.");
             return uri;

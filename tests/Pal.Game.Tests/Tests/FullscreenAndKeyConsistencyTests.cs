@@ -42,12 +42,13 @@ public class FullscreenAndKeyConsistencyTests
         string settingsDir = "user://m10-a12-f11-settings-" + runId;
         string settingsPath = settingsDir + "/settings.json";
 
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--settings-path", settingsPath,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            settingsPath: settingsPath,
+            battleSeed: 1);
 
         try
         {
@@ -116,13 +117,12 @@ public class FullscreenAndKeyConsistencyTests
 
         using var fixture = new SyntheticKeyConsistencyFixture(obj1Trigger: 0, commandsJson: commandsJson, item151OnUseEntry: 3, scene1OnEnter: 1);
         string saveRoot = "user://m10-a12-item-dlg-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--dialogue-directory", fixture.DialogueDirUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -181,12 +181,12 @@ public class FullscreenAndKeyConsistencyTests
 
         using var fixture = new SyntheticKeyConsistencyFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a12-rng-skip-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -232,11 +232,12 @@ public class FullscreenAndKeyConsistencyTests
         const string minimalCmds = """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""";
         using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 0, 0, minimalCmds);
         string saveRoot = "user://m10-a12-load-fail-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         // Seed corrupt save file in slot 1 to trigger WorldLoadFailureTerminal
         string slotPath = ProjectSettings.GlobalizePath(saveRoot + "/slot1.json");
@@ -294,11 +295,12 @@ public class FullscreenAndKeyConsistencyTests
         const string minimalCmds = """[{"label":"L0000","op":"end","mode":"keep","next":null,"source":{"index":0,"opcode":0,"operands":[0,0,0]}}]""";
         using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(0, 0, 0, 0, 0, 0, 0, 0, minimalCmds);
         string saveRoot = "user://m10-a12-sticky-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.AssetRootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -350,14 +352,12 @@ public class FullscreenAndKeyConsistencyTests
 
         using var fixture = new SyntheticKeyConsistencyFixture(obj1Trigger: 1, commandsJson: commandsJson);
         string saveRoot = "user://m10-a12-wasd-" + Guid.NewGuid().ToString("N");
-        var selection = GameSceneConfiguration.FromArguments(
-            "--world-manifest", fixture.ManifestUri,
-            "--campaign-data", fixture.CampaignDataUri,
-            "--cutscene-manifest", fixture.CutsceneManifestUri,
-            "--title-menu",
-            "--story-language", "zh-Hans",
-            "--save-directory", saveRoot,
-            "--battle-seed", "1");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: true,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
 
         using var host = new MultiSceneWorldHostTests.WorldHost(selection);
         try
@@ -474,9 +474,9 @@ public class FullscreenAndKeyConsistencyTests
     {
         private const string FakeSha = "4444444444444444444444444444444444444444444444444444444444444444";
         public string RootUri { get; } = "res://Assets/RuntimeTests/KeyConsistency-" + Guid.NewGuid().ToString("N");
-        public string ManifestUri => RootUri + "/WorldManifest.tres";
-        public string CampaignDataUri => RootUri + "/PalCampaignData.tres";
-        public string DialogueDirUri => RootUri + "/Dialogue";
+        public string ManifestUri => RootUri + "/World/WorldManifest.tres";
+        public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
+        public string DialogueDirUri => RootUri + "/Dialogue/Dialogue";
         public string CutsceneManifestUri => RootUri + "/Cutscenes/PalCutsceneManifest.tres";
 
         public SyntheticKeyConsistencyFixture(int obj1Trigger, string commandsJson, int item151OnUseEntry = 1, int scene1OnEnter = 0)
@@ -562,7 +562,7 @@ public class FullscreenAndKeyConsistencyTests
             manifest.NightPaletteUris[0] = RootUri + "/Palettes/Palette-0-night.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = scene1OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 2, Selected = true, SpriteIds = [10, 11], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
-            Save(manifest, "WorldManifest.tres");
+            Save(manifest, "World/WorldManifest.tres");
 
             // Campaign data: 2-enemy team 1, 2 offensive spells (201, 202), and item 151 (onUse = L0001)
             var campaign = new PalCampaignData
@@ -609,7 +609,7 @@ public class FullscreenAndKeyConsistencyTests
             campaign.WordsZhHans[151] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
             campaign.WordsZhHans[202] = "天剑";
-            Save(campaign, "PalCampaignData.tres");
+            Save(campaign, "CampaignData/PalCampaignData.tres");
 
             // Synthetic dialogue directory (for ItemScript showMessage 1)
             string glyphSource = string.Concat(
@@ -624,13 +624,13 @@ public class FullscreenAndKeyConsistencyTests
                 if (!seenRunes.Add(rune.Value)) continue;
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
-            Save(font, "Dialogue/Font.tres");
+            Save(font, "Dialogue/Dialogue/Font.tres");
 
             var lang = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
             var msgRange = new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1 };
             msgRange.Entries.Add(new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "测试对话" });
             lang.Messages.Add(msgRange);
-            Save(lang, "Dialogue/Language.zh-Hans.tres");
+            Save(lang, "Dialogue/Dialogue/Language.zh-Hans.tres");
 
             for (int i = 0; i < 3; i++)
             {
@@ -639,8 +639,36 @@ public class FullscreenAndKeyConsistencyTests
                     Width = 8, Height = 8,
                     PaletteIndices = new byte[64],
                     Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
-                }, $"Dialogue/Prompt-{i:D2}.tres");
+                }, $"Dialogue/Dialogue/Prompt-{i:D2}.tres");
             }
+
+            var rixTrack = new PalRixTrack
+            {
+                TrackId = 1,
+                SampleRate = 44100,
+                RixBytes = [0x55, 0xAA, 0x00, 0x01],
+                SourceArchive = "mus.mkf",
+                SourceSha256 = FakeSha,
+            };
+            Save(rixTrack, "Audio/Bgm/bgm_0001.res");
+            var audioManifest = new PalAudioManifest
+            {
+                FormatVersion = 2,
+                BundleSha256 = FakeSha,
+            };
+            audioManifest.BgmTracks.Add(new PalAudioTrackRecord
+            {
+                TrackId = 1,
+                StreamUri = RootUri + "/Audio/Bgm/bgm_0001.res",
+                SampleRate = 44100,
+                LoopEnabled = true,
+                SourceArchive = "mus.mkf",
+                SourceSha256 = FakeSha,
+                WavSha256 = FakeSha,
+                Format = "rix",
+            });
+            audioManifest.BgmStreamUris[1] = RootUri + "/Audio/Bgm/bgm_0001.res";
+            Save(audioManifest, "Audio/PalAudioManifest.tres");
 
             // Synthetic cutscene manifest: 10-frame slow RNG 1 (1 byte 0x00 per frame) + FBP 2 for Title Menu
             const int rngFrames = 10;
@@ -684,6 +712,7 @@ public class FullscreenAndKeyConsistencyTests
             cutsceneManifest.FbpImageUris[0] = RootUri + "/Cutscenes/Fbp-0.res";
             cutsceneManifest.FbpImageUris[2] = RootUri + "/Cutscenes/Fbp-2.res";
             Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 
         private PalMap SaveMap(int mapId)

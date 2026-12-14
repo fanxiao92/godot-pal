@@ -10,6 +10,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.State;
 using Pal.Game.Profiles;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
 using Pal.Game.Battle;
 
@@ -48,8 +49,8 @@ public partial class Main
     {
         var input = selected.BattlePresentation!;
         var plan = BattlePresentationPlan.Deserialize(ReadPresentationFile(input.PlanPath));
-        NativeExplorationProfile.ValidateUri(plan.PaletteUri);
-        NativeExplorationProfile.ValidateUri(plan.BackgroundUri);
+        NativeContentDependencies.ValidateUri(plan.PaletteUri);
+        NativeContentDependencies.ValidateUri(plan.BackgroundUri);
         var paletteResource = ResourceLoader.Load<PalPalette>(plan.PaletteUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("Battle presentation native palette is missing.");
         if (paletteResource.Rgb.Length != 768 || paletteResource.SelectedLighting is not ("day" or "night"))
@@ -68,7 +69,7 @@ public partial class Main
             if (metadata.FormatVersion != 1 || metadata.BundleSha256.Length != 64
                 || metadata.BundleSha256.Any(letter => !char.IsAsciiHexDigit(letter)))
                 throw new InvalidDataException("Native presentation metadata identity is invalid.");
-            NativeExplorationProfile.ValidateUri(metadata.EventArchiveUri);
+            NativeContentDependencies.ValidateUri(metadata.EventArchiveUri);
             var archive = ResourceLoader.Load<PalEventArchive>(metadata.EventArchiveUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
                 ?? throw new InvalidDataException("Native presentation event archive is missing.");
             if (archive.FormatVersion != 1 || archive.SourceIdentity != metadata.BundleSha256
@@ -76,12 +77,20 @@ public partial class Main
                 throw new InvalidDataException("Native presentation event archive identity is invalid.");
             events = TriggerEventCollection.Parse(archive.IndexText, archive.EventFiles.ToDictionary(pair => pair.Key, pair => pair.Value));
         }
-        worldCampaign = NativeCampaignData.Load(selected.CampaignData!, selected.Language,
+        worldCampaign = NativeCampaignData.Load(selected.CampaignData, selected.Language,
             selected.BattleEnemySprites, selected.BattleFighterSprites, selected.BattleFireSprites,
             selected.BattleEffectSprites, selected.ItemBitmaps, events, selected.BattleUiSprites);
-        var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, out var display);
+        worldCompositor = new PalOffscreenCompositor();
+        worldCompositor.Palette.SetPalette(palette);
+        AddChild(worldCompositor);
+        worldUiLutContext = new PalUiLutContext(worldCompositor.Palette);
+        var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, worldUiLutContext, out var display);
         Display = display;
-        if (display is not null) AddChild(display);
+        if (display is not null)
+        {
+            display.BindResources(worldCampaign.LoadUiSpriteSheet(), worldCompositor.Palette);
+            AddChild(display);
+        }
         BattleSetup setup;
         BattleDataRepository data;
         if (presentationNativeMetadata is not null)
@@ -102,19 +111,16 @@ public partial class Main
             data = BattleDataRepository.ImportJson(ReadPresentationFile(input.FixedDataPath!));
         }
         // Authenticate the exact companion DataVersion through the formal entry before any battle view exists.
-        var session = BattleSession.Start(setup, data);
+        var session = BattleSession.StartPresented(setup, data);
         if (plan.Template is { } template)
         {
             (setup, data) = template.Create(setup, data, worldCampaign.GetBattlefieldMagicEffects(template.Battlefield));
-            session = BattleSession.Start(setup, data);
+            session = BattleSession.StartPresented(setup, data);
         }
         var replay = plan.Validate(setup, data);
         presentationPlan = plan;
         presentationExpectedHash = replay.EventHash;
         string backgroundUri = plan.BackgroundUri;
-        if (paletteResource.PaletteId != setup.State.Script.Palette.PaletteId
-            || (paletteResource.SelectedLighting == "night") != setup.State.Script.Palette.NightPalette)
-            throw new InvalidDataException("Battle presentation native palette does not match setup.");
         var background = ResourceLoader.Load<PalFbpImage>(backgroundUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep)
             ?? throw new InvalidDataException("Battle presentation native battlefield is missing.");
         if (background.FbpId != setup.Configuration.Battlefield)
@@ -140,14 +146,13 @@ public partial class Main
             configuration.EnemyTeamId, configuration.IsBoss, configuration.NextAddress, configuration.LossAddress,
             configuration.FleeAddress, session.Setup, data, session);
         var audio = new AudioStateMachine();
-        audio.RestoreScriptState(setup.State.Script.Audio);
         worldPalette = dynamicPalette = palette;
         presentationPalette = paletteResource;
         worldAppliedPaletteId = paletteResource.PaletteId;
         worldAppliedNightPalette = paletteResource.SelectedLighting == "night";
         BeginNativeBattlePresentation(presentationRequest, palette, visual, audio, new IndexedCanvas64K(), 0);
-        if (selected.CutsceneManifest is { } cutsceneUri) worldCutsceneManifest = NativeCutsceneManifest.Load(cutsceneUri);
-        InitializeAudioHost(audio, selected.AudioManifest);
+        if (ResourceLoader.Exists(selected.CutsceneManifest)) worldCutsceneManifest = NativeCutsceneManifest.Load(selected.CutsceneManifest);
+        InitializeAudioHost(audio, ResourceLoader.Exists(selected.AudioManifest) ? selected.AudioManifest : null);
         if (selected.BattleExportDirectory is not null) ExportAcceptedBattleSetup(presentationRequest);
         SelectedLanguage = selected.Language;
         PresentPrivateBattleScreenEffects(0);
@@ -164,7 +169,7 @@ public partial class Main
             var bindings = night ? metadata.NightPaletteUris : metadata.PaletteUris;
             if (bindings.TryGetValue(paletteId, out string uri))
             {
-                NativeExplorationProfile.ValidateUri(uri);
+                NativeContentDependencies.ValidateUri(uri);
                 resource = ResourceLoader.Load<PalPalette>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
             }
         }

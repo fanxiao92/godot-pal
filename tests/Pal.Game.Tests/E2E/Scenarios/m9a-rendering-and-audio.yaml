@@ -1,20 +1,13 @@
 name: m9a-rendering-and-audio
 version: "1"
 description: "M9-A (#311) GPU E2E on real Scene 4 / Map 10: Route C background-only wave isolation (sprites/Cover/UI zero displacement), vertical screen shake, day/night/monochrome LUT fade, 0x00A6/0x008E backup & restore, 16-step 6-phase interlaced fade, and BGM/SFX playback state probes."
+requireGolden: true
+consumedAssetsProfiles: [menu]
 timeoutSeconds: 180
 battleCapacity: 0
 tolerancePercent: 1.5
-args:
-  - --world-manifest
-  - res://Assets/T3Real/World/WorldManifest.tres
-  - --dialogue-directory
-  - res://Assets/T3Real/Dialogue/Dialogue
-  - --audio-manifest
-  - res://Assets/T3Real/Audio/PalAudioManifest.tres
-  - --story-language
-  - zh-Hans
-  - --save-directory
-  - user://t3-e2e-m9a-rendering-audio
+language: "zh-Hans"
+saveDirectory: "user://t3-e2e-m9a-rendering-audio"
 saveNamespace: "user://t3-e2e-m9a-rendering-audio"
 cleanupSaveBefore: true
 cleanupSaveAfter: true
@@ -91,7 +84,7 @@ steps:
       - "compositor.fgCommands > 0"
   - action: capture
     name: "02-wave-bg-isolated"
-    settleFrames: 2
+    settleFrames: 0
     tolerancePercent: 3.0
   - action: set_wave
     level: 0
@@ -173,7 +166,7 @@ steps:
       - "compositor.restoreCount >= 1"
   - action: capture
     name: "07-backup-restored"
-    settleFrames: 1
+    settleFrames: 0
   - action: set_fade_step
     step: -1
   - action: assert

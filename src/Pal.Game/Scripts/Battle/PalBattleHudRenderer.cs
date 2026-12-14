@@ -36,7 +36,6 @@ public partial class PalBattleHudLayer : Node2D
     public const byte HighlightTextPaletteIndex = 0x2F;
 
     private readonly PalUiLutContext lutContext;
-    private readonly bool ownsLutContext;
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer defaultSliceLayer;
     private readonly PalIndexedDrawLayer dimmedSliceLayer;
@@ -56,16 +55,14 @@ public partial class PalBattleHudLayer : Node2D
     public PalUiLutContext LutContext => lutContext;
     public PalIndexedTextBuffer TextBuffer => textBuffer;
 
-    public PalBattleHudLayer() : this(null) { }
-
-    public PalBattleHudLayer(PalUiLutContext? sharedLutContext)
+    public PalBattleHudLayer(PalUiLutContext sharedLutContext)
     {
+        ArgumentNullException.ThrowIfNull(sharedLutContext);
         Name = "PalBattleHudLayer";
         ZIndex = 10;
         TextureFilter = TextureFilterEnum.Nearest;
 
-        ownsLutContext = sharedLutContext is null;
-        lutContext = sharedLutContext ?? new PalUiLutContext();
+        lutContext = sharedLutContext;
 
         boxLayer = new PalUiBoxLayer { Name = "BattleHudBoxLayer" };
         boxLayer.BindLutContext(lutContext);
@@ -118,7 +115,7 @@ public partial class PalBattleHudLayer : Node2D
         AddChild(textRect);
     }
 
-    public void BindExternalPalette(PalLutPaletteController? palette)
+    public void BindExternalPalette(PalLutPaletteController palette)
     {
         lutContext.BindExternalPalette(palette);
     }
@@ -192,8 +189,7 @@ public partial class PalBattleHudLayer : Node2D
             for (int i = 0; i < targetArrows.Count; i++)
             {
                 var arrow = targetArrows[i];
-                if (!uiSheet.TryGetSlice(arrow.FrameIndex, out var slice))
-                    continue;
+                var slice = uiSheet.GetSlice(arrow.FrameIndex);
                 activeTargetArrows.Add(arrow);
                 defaultSlices.Add((slice.Texture, arrow.Position - new Vector2(slice.Width / 2f, slice.Height)));
             }
@@ -217,9 +213,9 @@ public partial class PalBattleHudLayer : Node2D
             if (layout.SettlementBanner is { } settlement)
             {
                 EmitSingleLineBanner(settlement, uiSheet, font, NormalTextPaletteIndex);
-                if (uiSheet.TryGetSlice(SpriteLevelUpArrow, out var arrowSlice)
-                    && (settlement.Text.Contains("LVUP", StringComparison.Ordinal) || settlement.Text.Contains("升级", StringComparison.Ordinal)))
+                if (settlement.Text.Contains("LVUP", StringComparison.Ordinal) || settlement.Text.Contains("升级", StringComparison.Ordinal))
                 {
+                    var arrowSlice = uiSheet.GetSlice(SpriteLevelUpArrow);
                     defaultSlices.Add((arrowSlice.Texture, new Vector2(settlement.Bounds.X + 4, settlement.Bounds.Y + 4)));
                     LevelUpArrowCount++;
                 }
@@ -266,8 +262,7 @@ public partial class PalBattleHudLayer : Node2D
                 BattleHudCommand.Item => (SpriteBattleIconCoopMagic, new Vector2(54, 155)),
                 _ => (SpriteBattleIconMiscMenu, new Vector2(27, 170)),
             };
-            if (!uiSheet.TryGetSlice(spriteId, out var slice))
-                continue;
+            var slice = uiSheet.GetSlice(spriteId);
             if (quad.IsEnabled && quad.IsHighlighted)
                 defaultSlices.Add((slice.Texture, pos));
             else
@@ -283,32 +278,31 @@ public partial class PalBattleHudLayer : Node2D
         List<(Texture2D, Vector2)> poisonFaces,
         List<(Texture2D, Vector2)> deadFaces)
     {
-        if (!uiSheet.TryGetSlice(SpritePlayerInfoBox, out var infoBoxSlice))
-            return;
+        var infoBoxSlice = uiSheet.GetSlice(SpritePlayerInfoBox);
 
         int posX = BattleHudLayout.StatusBoxStartX + BattleHudLayout.StatusBoxStepX * box.PartyIndex;
         const int posY = 165;
         defaultSlices.Add((infoBoxSlice.Texture, new Vector2(posX, posY)));
 
-        if (uiSheet.TryGetSlice(SpritePlayerFaceFirst + box.RoleId, out var faceSlice))
-        {
-            var facePos = new Vector2(posX - 2, posY - 4);
-            if (box.IsDead)
-                deadFaces.Add((faceSlice.Texture, facePos));
-            else if (box.IsPoisoned)
-                poisonFaces.Add((faceSlice.Texture, facePos));
-            else
-                defaultSlices.Add((faceSlice.Texture, facePos));
-        }
+        var faceSlice = uiSheet.GetSlice(SpritePlayerFaceFirst + box.RoleId);
+        var facePos = new Vector2(posX - 2, posY - 4);
+        if (box.IsDead)
+            deadFaces.Add((faceSlice.Texture, facePos));
+        else if (box.IsPoisoned)
+            poisonFaces.Add((faceSlice.Texture, facePos));
+        else
+            defaultSlices.Add((faceSlice.Texture, facePos));
 
-        if (box.StatusTone == BattleHudStatusTone.Boost && uiSheet.TryGetSlice(SpriteLevelUpArrow, out var boostArrow))
+        if (box.StatusTone == BattleHudStatusTone.Boost)
         {
+            var boostArrow = uiSheet.GetSlice(SpriteLevelUpArrow);
             defaultSlices.Add((boostArrow.Texture, new Vector2(posX + 64, posY + 2)));
             LevelUpArrowCount++;
         }
 
-        if (uiSheet.TryGetSlice(SpriteSlash, out var slashSlice) && indexedNumbers is not null)
+        if (indexedNumbers is not null)
         {
+            var slashSlice = uiSheet.GetSlice(SpriteSlash);
             ParseFraction(box.HpText, out int hp, out int maxHp);
             ParseFraction(box.MpText, out int mp, out int maxMp);
 
@@ -417,8 +411,6 @@ public partial class PalBattleHudLayer : Node2D
         if (disposing)
         {
             textBuffer.Dispose();
-            if (ownsLutContext)
-                lutContext.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -27,7 +27,7 @@ namespace Pal.Game.Tests;
 /// - Optional AVI->OGV graceful fallback (headless, missing ffmpeg, missing AVI)
 /// - WIN95 intro sequence (1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2)
 ///   and Title Main Menu ("新的故事" New Game + "旧的回忆" 5-slot Load Save)
-/// - Zero-breaking --world-manifest direct automation entry compatibility
+/// - Zero-breaking direct world automation entry compatibility
 /// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003B-0x003D(RngWord!=0) / 0x0005 dialog RNG coordination
 /// - 0x00A0 ending completion: automation host emits EndingCompleted and stops without GetTree().Quit();
 ///   title-menu host emits EndingCompleted and returns to Title Main Menu.</summary>
@@ -159,7 +159,8 @@ public class CutsceneTitleAndEndingTests
         using var cutscenes = new SyntheticCutsceneFixture();
         var manifest = NativeCutsceneManifest.Load(cutscenes.ManifestUri);
         var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
-        var overlay = new PalTitleMenuOverlay();
+        using var uiLut = new Pal.Game.Rendering.PalUiLutContext(compositor.Palette);
+        var overlay = new PalTitleMenuOverlay(uiLut);
         using var player = new PalCutscenePlayer(compositor, manifest);
         try
         {
@@ -297,9 +298,9 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
 
-        var config = GameSceneConfiguration.FromArguments("--world-manifest", world.ManifestUri);
+        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
         AssertThat(config.TitleMenu).IsFalse();
-        AssertThat(config.CutsceneManifest).IsNull();
+        AssertThat(config.CutsceneManifest).IsEqual(world.AssetRootUri + "/Cutscenes/PalCutsceneManifest.tres");
 
         using var host = new CutsceneWorldHost(config);
         host.AssertHealthy();
@@ -314,7 +315,6 @@ public class CutsceneTitleAndEndingTests
     {
         // Scene 1 onEnter (L0001): end keep
         // Object 1 Search trigger (L0002): changeScene 2 -> end keep
-        using var cutscenes = new SyntheticCutsceneFixture();
         using var world = new SyntheticCutsceneWorldFixture(
             scene1OnEnter: 1,
             obj1Trigger: 2,
@@ -324,15 +324,15 @@ public class CutsceneTitleAndEndingTests
                 (0x0059, """{"op":"changeScene","sceneId":2}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")),
             includeScene2: true);
+        using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
 
         string saveNamespace = "user://m9-title-saveload-" + Guid.NewGuid().ToString("N");
         try
         {
-            var config = GameSceneConfiguration.FromArguments(
-                "--world-manifest", world.ManifestUri,
-                "--cutscene-manifest", cutscenes.ManifestUri,
-                "--save-directory", saveNamespace,
-                "--title-menu");
+            var config = GameSceneConfiguration.Create(
+                assetRootUri: world.AssetRootUri,
+                titleMenu: true,
+                saveDirectory: saveNamespace);
             AssertThat(config.TitleMenu).IsTrue();
 
             // 1. Launch into WIN95 intro sequence: 1.avi fallback -> RNG 6 -> 2.avi fallback -> FBP 3 + 0x49 + 0x47 -> Main Menu FBP 2
@@ -455,7 +455,6 @@ public class CutsceneTitleAndEndingTests
         //   L0004: 0x0005 redraw(frames=1)                   -> restores CutsceneCanvas backup (RestoreRngBackup=true)
         //   L0005: 0x0076 showFbp(fbpId=0xFFFF)              -> WIN95 clears CutsceneCanvas to 0 (ScreenClearRevision++)
         //   L0006: end keep
-        using var cutscenes = new SyntheticCutsceneFixture();
         using var world = new SyntheticCutsceneWorldFixture(
             scene1OnEnter: 0,
             obj1Trigger: 1,
@@ -467,10 +466,9 @@ public class CutsceneTitleAndEndingTests
                 (0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":0}"""),
                 (0x0076, """{"op":"showFbp","fbpId":65535,"fade":0}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
+        using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
 
-        var config = GameSceneConfiguration.FromArguments(
-            "--world-manifest", world.ManifestUri,
-            "--cutscene-manifest", cutscenes.ManifestUri);
+        var config = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
 
         using var host = new CutsceneWorldHost(config);
         host.AssertHealthy();
@@ -497,7 +495,6 @@ public class CutsceneTitleAndEndingTests
     public async Task Ending_0x00A0_emits_EndingCompleted_and_stops_without_quit_in_automation_and_returns_to_title_in_title_menu_mode()
     {
         // Object 1 Search trigger (L0001): 0x00A0 quitGame (WIN95 PAL_EndingScreen)
-        using var cutscenes = new SyntheticCutsceneFixture();
         using var world = new SyntheticCutsceneWorldFixture(
             scene1OnEnter: 0,
             obj1Trigger: 1,
@@ -505,11 +502,10 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}"""),
                 (0x00A0, """{"op":"quitGame"}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
+        using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
 
-        // 1. Direct --world-manifest automation mode: emits EndingCompleted and stops cleanly (NEVER calls GetTree().Quit())
-        var autoConfig = GameSceneConfiguration.FromArguments(
-            "--world-manifest", world.ManifestUri,
-            "--cutscene-manifest", cutscenes.ManifestUri);
+        // 1. Direct automation mode: emits EndingCompleted and stops cleanly (NEVER calls GetTree().Quit())
+        var autoConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false);
         using (var autoHost = new CutsceneWorldHost(autoConfig))
         {
             int signalCount = 0;
@@ -541,11 +537,8 @@ public class CutsceneTitleAndEndingTests
             }
         }
 
-        // 2. --title-menu mode: emits EndingCompleted AND returns to Title Main Menu!
-        var titleConfig = GameSceneConfiguration.FromArguments(
-            "--world-manifest", world.ManifestUri,
-            "--cutscene-manifest", cutscenes.ManifestUri,
-            "--title-menu");
+        // 2. Title menu mode: emits EndingCompleted AND returns to Title Main Menu!
+        var titleConfig = GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: true);
         using (var titleHost = new CutsceneWorldHost(titleConfig))
         {
             int signalCount = 0;
@@ -651,12 +644,13 @@ public class CutsceneTitleAndEndingTests
         public byte[] Rng1Frame0 { get; } = [0x06, 42, 43, 0x00];
         public byte[] Rng1Frame1 { get; } = [0x02, 0x06, 44, 45, 0x13];
 
-        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false)
+        public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false, string? outputUri = null)
         {
             string id = Guid.NewGuid().ToString("N");
             inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
-            OutputUri = "res://Assets/RuntimeTests/cutscene-test-out-" + id;
+            OutputUri = outputUri ?? ("res://Assets/RuntimeTests/cutscene-test-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
+            if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
 
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
             Directory.CreateDirectory(Path.Combine(inputDir, "fbp"));
@@ -830,13 +824,15 @@ public class CutsceneTitleAndEndingTests
     private sealed class SyntheticCutsceneWorldFixture : IDisposable
     {
         private const string FakeSha = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
-        public string RootUri { get; }
+        public string AssetRootUri { get; }
+        public string RootUri => AssetRootUri + "/World";
         public string ManifestUri => RootUri + "/WorldManifest.tres";
 
         public SyntheticCutsceneWorldFixture(int scene1OnEnter, int obj1Trigger, string commandsJson, bool includeScene2 = false)
         {
-            RootUri = "res://Assets/RuntimeTests/cutscene-world-" + Guid.NewGuid().ToString("N");
+            AssetRootUri = "res://Assets/RuntimeTests/cutscene-world-" + Guid.NewGuid().ToString("N");
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+            WriteMinimalTitleDomains(AssetRootUri, FakeSha);
 
             var pal0Day = new PalPalette
             {
@@ -941,6 +937,7 @@ public class CutsceneTitleAndEndingTests
                 manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });
             }
             Save(manifest, "WorldManifest.tres");
+            Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(AssetRootUri);
         }
 
         private PalMap SaveMap(int mapId)
@@ -1002,8 +999,61 @@ public class CutsceneTitleAndEndingTests
 
         public void Dispose()
         {
-            string disk = ProjectSettings.GlobalizePath(RootUri);
+            string disk = ProjectSettings.GlobalizePath(AssetRootUri);
             if (Directory.Exists(disk)) Directory.Delete(disk, true);
+        }
+
+        private static void WriteMinimalTitleDomains(string assetRootUri, string sha)
+        {
+            static void SaveAt(string uri, Resource res)
+            {
+                string full = ProjectSettings.GlobalizePath(uri);
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                if (ResourceSaver.Save(res, uri) != Error.Ok)
+                    throw new IOException("Could not save synthetic resource: " + uri);
+            }
+
+            const string menuGlyphs =
+                "0123456789:/ *X-()%" +
+                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消" +
+                "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
+                "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+            var font = new PalDialogueFont { FormatVersion = 1, SourceIdentity = sha };
+            var seenGlyphs = new HashSet<int>();
+            foreach (System.Text.Rune rune in menuGlyphs.EnumerateRunes())
+            {
+                if (!seenGlyphs.Add(rune.Value)) continue;
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+            }
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.tres", font);
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.tres", new PalDialogueLanguage { FormatVersion = 1, Language = "zh-Hans", SourceIdentity = sha });
+            for (int i = 0; i < 3; i++)
+            {
+                SaveAt(assetRootUri + $"/Dialogue/Dialogue/Prompt-{i:D2}.tres", new PalDialogueIndexedImage
+                {
+                    Width = 8, Height = 8,
+                    PaletteIndices = new byte[64],
+                    Alpha = Enumerable.Repeat((byte)255, 64).ToArray(),
+                });
+            }
+
+            string bgmUri = assetRootUri + "/Audio/Bgm/bgm_0001.res";
+            SaveAt(bgmUri, new PalRixTrack { TrackId = 1, SampleRate = 44100, RixBytes = [0x55, 0xAA, 0x00, 0x01], SourceArchive = "mus.mkf", SourceSha256 = sha });
+            var audio = new PalAudioManifest { FormatVersion = 2, BundleSha256 = sha };
+            audio.BgmTracks.Add(new PalAudioTrackRecord { TrackId = 1, StreamUri = bgmUri, SampleRate = 44100, LoopEnabled = true, SourceArchive = "mus.mkf", SourceSha256 = sha, WavSha256 = sha, Format = "rix" });
+            audio.BgmStreamUris[1] = bgmUri;
+            SaveAt(assetRootUri + "/Audio/PalAudioManifest.tres", audio);
+
+            var campaign = new PalCampaignData
+            {
+                FormatVersion = 1, Profile = "faithful", ObjectVariant = "win95", SourceSha256 = sha,
+                LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
+                EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
+                EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
+            };
+            campaign.Roles.Add(new PalCampaignRole { RoleId = 0, Level = 1, Hp = 100, MaxHp = 100, Mp = 50, MaxMp = 50, AttackStrength = 10, MagicStrength = 10, Defense = 10, Dexterity = 10, FleeRate = 10, WalkFrames = 3 });
+            SaveAt(assetRootUri + "/CampaignData/PalCampaignData.tres", campaign);
         }
     }
 

@@ -1,9 +1,9 @@
 name: c8-ending
 version: "1"
 description: "M13 C8 Final Climax & True Ending: Baiyue Hall (Team 289 & Baiyue Cult Leader Team 222) -> Merged Water Demon Beast (Team 313) -> Ending RNG & 0x00A0 QuitGame Signal (C7_END -> Ending)"
-requiredScope: full
 usePolicyDriver: true
 requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
 timeoutSeconds: 3600
 tolerancePercent: 1.0
 
@@ -13,38 +13,10 @@ phases:
     saveNamespace: "user://t3-e2e-c8-final"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c8-final
-      - --settings-path
-      - user://t3-e2e-c8-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c8-final"
+    settingsPath: "user://t3-e2e-c8-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C7_END"
@@ -179,38 +151,10 @@ phases:
     saveNamespace: "user://t3-e2e-c8-ending"
     cleanupSaveBefore: true
     cleanupSaveAfter: false
-    args:
-      - --world-manifest
-      - res://Assets/T3Real/World/WorldManifest.tres
-      - --dialogue-directory
-      - res://Assets/T3Real/Dialogue/Dialogue
-      - --audio-manifest
-      - res://Assets/T3Real/Audio/PalAudioManifest.tres
-      - --cutscene-manifest
-      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
-      - --video-directory
-      - res://Assets/T3Real/CutsceneVideos
-      - --campaign-data
-      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
-      - --battle-enemy-sprites
-      - res://Assets/T3Real/EnemySprites
-      - --battle-fighter-sprites
-      - res://Assets/T3Real/FighterSprites
-      - --battle-fire-sprites
-      - res://Assets/T3Real/FireEffects
-      - --battle-effect-sprites
-      - res://Assets/T3Real/EffectSprite
-      - --battle-ui-sprites
-      - res://Assets/T3Real/UiSprite
-      - --item-bitmaps
-      - res://Assets/T3Real/ItemBitmaps
-      - --title-menu
-      - --story-language
-      - zh-Hans
-      - --save-directory
-      - user://t3-e2e-c8-ending
-      - --settings-path
-      - user://t3-e2e-c8-settings.json
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c8-ending"
+    settingsPath: "user://t3-e2e-c8-settings.json"
     steps:
       - action: import_checkpoint
         checkpointName: "C8_S0"

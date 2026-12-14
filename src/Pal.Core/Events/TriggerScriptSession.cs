@@ -69,19 +69,7 @@ public sealed partial class TriggerScriptSession
         _battleScriptState = battleScriptState;
         if (lifecycle is null) return;
         _setupLifecycle = lifecycle;
-        if (battleScriptState is not null)
-            RestoreSetupOwnedGlobals(battleScriptState);
         Phase = TriggerScriptPhase.WaitingForBattle;
-    }
-    // Equipment preparation explicitly owns the captured globals. Ordinary combat calls retain
-    // their existing new-dialogue-context rule (only the caller's color is inherited).
-    internal void RestoreSetupOwnedGlobals(BattleScriptState state)
-    {
-        var globals = state.Capture(Caller, _lastCaller);
-        Context = globals.DialogueContext;
-        Music = globals.Music;
-        FadedToRed = globals.FadedToRed;
-        ScreenRestoreCount = globals.ScreenRestoreCount;
     }
     private ClassicBattleLifecycleSession? _setupLifecycle;
     private readonly TriggerBattleContent? _battleContent;
@@ -610,8 +598,7 @@ public sealed partial class TriggerScriptSession
         // Premature receipts are rejected against the world itself: only an object/party actually at
         // the target words completes the movement, never a claimed arrival.
         if (!arrived) return false;
-        bool atTarget = _battleScriptState is not null ? _battleScriptState.IsAtTarget(request) :
-            _world is not null && (request.Kind == TriggerMovementKind.NpcWalk
+        bool atTarget = _world is not null && (request.Kind == TriggerMovementKind.NpcWalk
                 ? _world.Find(request.ObjectId) is { } obj && obj.X == request.TargetX && obj.Y == request.TargetY
                 : _world.Leader.X == request.TargetX && _world.Leader.Y == request.TargetY);
         if (!atTarget) return false;
@@ -852,7 +839,7 @@ public sealed partial class TriggerScriptSession
                 // fight.c 768-880 always invokes a role hook with a real party role word; a call
                 // operand that names someone else must fail before any prefix display or effect.
                 throw new InvalidDataException($"{command.Position}: role hook caller {hookCaller} is not a battle participant.");
-            if (battleScriptState is not null && command.Op is "confirmNoJump" or "requestReload" or "quitGame")
+            if (battleScriptState is not null && command.Op is "requestReload" or "quitGame")
                 RejectPrivateExternalInput(command);
             if (command.Op == "removeItem")
             {
@@ -1167,7 +1154,7 @@ public sealed partial class TriggerScriptSession
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound scene with event object {caller}.");
             if (caller == 0 && world is not null) return;
             if (caller == 0 || world is not null && world.Find(caller.Value) is null
-                || battleScriptState is not null && !battleScriptState.HasObject(caller.Value))
+                || battleScriptState is not null && !battleScriptState.HasIdleCounter(caller.Value))
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires event object {caller} in the bound scene.");
         }
 
@@ -1370,7 +1357,6 @@ public sealed partial class TriggerScriptSession
                         // text.c:1271-1275: backup RNG still frame before drawing portrait and enter RNG dialog mode.
                         _world?.CutsceneCanvas.Backup();
                         _world?.RequestScreenBackup();
-                        _battleScriptState?.BackupScreen();
                         playingRng = true;
                     }
                     Context = Context with
@@ -1390,7 +1376,6 @@ public sealed partial class TriggerScriptSession
                     {
                         _world?.CutsceneCanvas.Backup();
                         _world?.RequestScreenBackup();
-                        _battleScriptState?.BackupScreen();
                         playingRng = true;
                     }
                     // text.c: the centered boxes carry no portrait; the plain center box is the
@@ -1453,7 +1438,7 @@ public sealed partial class TriggerScriptSession
                     var data = new BattleDataRepository(_battleContent, _events, _language, ObjectTable,
                         EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems);
                     var setup = CaptureBattleSetup(data.DataVersion, configuration);
-                    var session = BattleSession.Start(setup, data);
+                    var session = BattleSession.StartPresented(setup, data);
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,
                         Next(command), command.LossAddress, command.FleeAddress, setup, data, session);
                     Phase = TriggerScriptPhase.WaitingForBattle;
@@ -1470,7 +1455,6 @@ public sealed partial class TriggerScriptSession
                     Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
                     ScreenRestoreCount++;
                     _world?.RequestScreenRestore();
-                    _battleScriptState?.RestoreScreen();
                     _address = Next(command);
                     break;
                 case "showDialog":
@@ -1488,7 +1472,6 @@ public sealed partial class TriggerScriptSession
                 case "waitUpdate" when _world is not null || _battleScriptState is not null:
                     // script.c 0x0009: the real scene update advances once per due tick while the
                     // call parks; the world's update owner is the single advancing authority.
-                    _battleScriptState?.RequireBasicUpdateOwner(command.Position);
                     PendingSceneWait = new TriggerSceneWaitRequest(Guid.NewGuid(), command.Position,
                         command.Frames == 0 ? 1 : command.Frames, command.RunTriggers != 0, command.UpdateGestures != 0);
                     _address = Next(command); // resume after the wait when its frames complete

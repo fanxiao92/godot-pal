@@ -183,12 +183,13 @@ public class DesktopSettingsAndAudioMenuTests
 
         try
         {
-            var selection = GameSceneConfiguration.FromArguments(
-                "--world-manifest", fixture.ManifestUri,
-                "--story-language", "zh-Hans",
-                "--save-directory", saveRoot,
-                "--settings-path", settingsPath,
-                "--battle-seed", "1");
+            var selection = GameSceneConfiguration.Create(
+                assetRootUri: fixture.AssetRootUri,
+                titleMenu: false,
+                language: "zh-Hans",
+                saveDirectory: saveRoot,
+                settingsPath: settingsPath,
+                battleSeed: 1);
 
             // Session 1: open System Menu, adjust audio settings, trigger Return to Title & QuitRequested
             using (var host = new MultiSceneWorldHostTests.WorldHost(selection))
