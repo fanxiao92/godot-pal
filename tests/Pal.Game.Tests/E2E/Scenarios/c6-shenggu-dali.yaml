@@ -873,7 +873,7 @@ phases:
         condition: "leader.x >= 1400 && leader.y >= 1600"
         timeoutMs: 90000
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 1312
         condition: "leader.x >= 1780 && leader.y <= 1380"
         timeoutMs: 90000
@@ -1011,7 +1011,7 @@ phases:
 
       # Scene 207 (Dali City) -> Nvwa Temple Entrance obj=3462 (512, 912) -> Scene 212 -> Scene 204
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 1312
         condition: "leader.y >= 1240"
         timeoutMs: 60000
@@ -1540,7 +1540,7 @@ phases:
         condition: "world.sceneId == 270 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
         timeoutMs: 60000
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 1952
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
@@ -1763,7 +1763,7 @@ phases:
         condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
         timeoutMs: 60000
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 1184
         autoBattleOnEncounter: true
         battleGoal: win-or-escape

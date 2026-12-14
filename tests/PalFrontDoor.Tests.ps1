@@ -2140,7 +2140,7 @@ steps:
     Assert-Equal 1 $sbSummaryBatch.ExitCode 'pal.ps1 solve-battle --summary --batch must fail closed (exit 1)'
     Pass 'M13-2 retro guardrails: walk_to battle.active deadlock check, pal.ps1 inspect CLI, and solve-battle --summary guard'
 
-    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2-suzhou, c3-baihe-yangzhou), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
+    # Case 40: M15-4 5-scenario canonical T3 E2E lock (+ opt-in c2..c8 chapter relays), Layer C hard gate (zero silent summary bypass), and Inspect-PalWorld .pck mount fail-closed
     $scenariosDir40 = Join-Path $repoRoot 'tests/Pal.Game.Tests/E2E/Scenarios'
     $expectedScenarios40 = @(
         @{ name = 'world-new-game-cross-scene';    golden = 'true';  profiles = @('menu');                    canonical = $true },
@@ -2149,7 +2149,12 @@ steps:
         @{ name = 'c1-yuhang-s0-s2';               golden = 'false'; profiles = @('title', 'menu');           canonical = $true },
         @{ name = 'c1-yuhang-s3-s5';               golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $true },
         @{ name = 'c2-suzhou';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
-        @{ name = 'c3-baihe-yangzhou';             golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
+        @{ name = 'c3-baihe-yangzhou';             golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c4-jingcheng';                  golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c5-shushan-suoyaota';           golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c6-shenggu-dali';               golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c7-miaojiang-final';            golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false },
+        @{ name = 'c8-ending';                     golden = 'false'; profiles = @('title', 'menu', 'battle'); canonical = $false }
     )
     $allYamlFiles40 = @(Get-ChildItem -LiteralPath $scenariosDir40 -Filter '*.yaml' | Select-Object -ExpandProperty BaseName | Sort-Object)
     $expectedAllNames40 = @($expectedScenarios40 | ForEach-Object { $_.name } | Sort-Object)

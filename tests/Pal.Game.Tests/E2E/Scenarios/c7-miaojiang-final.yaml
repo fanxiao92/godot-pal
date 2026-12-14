@@ -1512,7 +1512,7 @@ phases:
         condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
         timeoutMs: 30000
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 1184
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
@@ -2039,7 +2039,7 @@ phases:
         battleGoal: win-or-escape
         timeoutMs: 180000
       - action: walk_to
-        targetX: 1856
+        targetX: 1840
         targetY: 528
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
@@ -2325,7 +2325,7 @@ phases:
         battleGoal: win-or-escape
         timeoutMs: 180000
       - action: walk_to
-        targetX: 1872
+        targetX: 1840
         targetY: 536
         autoBattleOnEncounter: true
         battleGoal: win-or-escape
