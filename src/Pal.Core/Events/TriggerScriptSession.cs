@@ -112,6 +112,9 @@ public sealed partial class TriggerScriptSession
     // script.c:28 g_iCurEquipPart: set by 0x0018 equipItem so subsequent 0x001A setPlayerStat
     // writes into rgEquipmentEffect[g_iCurEquipPart]; reset to -1 on every PAL_RunTriggerScript exit.
     private int _currentEquipPart = -1;
+    // Fallback counter for counted 0x0002/0x0003 branches executed with caller == 0 (e.g. Scene 232
+    // EnterScript L7D61 after menu-triggered scene transition where play.c:64 passes 0xFFFF).
+    private int _unboundIdleCount;
 
     // Metadata discovery for the host's selected interaction; does not start or preview a call.
     public IReadOnlyList<TriggerEventEntry> Entries => _events.Entries;
@@ -505,6 +508,7 @@ public sealed partial class TriggerScriptSession
         SourceRequestId = sourceRequestId;
         ScriptSuccess = true;
         _currentEquipPart = -1;
+        _unboundIdleCount = 0;
         Caller = resolvedCaller;
         _lastCaller = Caller;
         ReturnEntry = _address = sourceAddress;
@@ -550,6 +554,7 @@ public sealed partial class TriggerScriptSession
         SourceRequestId = sourceRequestId;
         ScriptSuccess = true;
         _currentEquipPart = -1;
+        _unboundIdleCount = 0;
         Caller = caller == 65535 ? _lastCaller : caller;
         _lastCaller = Caller;
         ReturnEntry = _address = entry.SourceAddress;
@@ -1160,6 +1165,7 @@ public sealed partial class TriggerScriptSession
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound caller and scene event object.");
             if (world is null && battleScriptState is null)
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound scene with event object {caller}.");
+            if (caller == 0 && world is not null) return;
             if (caller == 0 || world is not null && world.Find(caller.Value) is null
                 || battleScriptState is not null && !battleScriptState.HasObject(caller.Value))
                 throw new InvalidDataException($"{command.Position}: counted {command.Op} requires event object {caller} in the bound scene.");
@@ -1725,6 +1731,12 @@ public sealed partial class TriggerScriptSession
         if (command.Limit == 0) return true;
         if (_battleScriptState is not null)
             return _battleScriptState.TakeIdleGate(Caller, command.Limit, command.Position);
+        if (Caller == 0 && _world is not null)
+        {
+            if (++_unboundIdleCount < command.Limit) return true;
+            _unboundIdleCount = 0;
+            return false;
+        }
         var owner = (_world ?? throw new InvalidDataException($"{command.Position}: counted {command.Op} requires a bound scene with event object {Caller}."))
             .Find(Caller) ?? throw new InvalidDataException($"{command.Position}: counted {command.Op} requires event object {Caller} in the bound scene.");
         if (++owner.TriggerIdleCount < command.Limit) return true;

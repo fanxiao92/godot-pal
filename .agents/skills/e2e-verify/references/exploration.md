@@ -41,3 +41,11 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 4. **Verify after minimal edits**:
    - Record what changed (e.g., corrected target tile, added `world_confirm`, fixed shop buy sequence) before re-running into a fresh `--out` directory.
    - Respect the 3-attempt cap per stable problem ID and stop immediately on crashes, aborts, or timeouts.
+
+## 4. World, Loot, and Path Inspection (Keep Main Context Compact)
+
+- Use `./scripts/Inspect-PalWorld.ps1` instead of ad-hoc `godot --headless` scripts (it enforces the worktree engine lock, `--path src/Pal.Game`, `--quit`, external `.pck` mounting, and hard timeouts):
+  - `-Scene <id>` (list objects and `MapId`) / `-Scene <id> -Loot` (list `addItem`/`changeCash` chests and coordinates)
+  - `-Map <id> -From "x,y" -To "x,y"` (verify exact isometric BFS walkability and waypoints)
+  - `-Script <entry> -Count <n>`, `-Team <id>`, `-Magic <objId>`, `-Item <objId>`
+- Delegate multi-scene route or chest surveys to a `research` subagent and return only the distilled coordinate/item table to the main context; avoid reading raw multi-hundred-line dumps into the main window.

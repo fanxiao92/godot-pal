@@ -14,10 +14,10 @@ Load this reference when triaging real-flow battle failures, running the offline
 Run through the front door (see [tools/Pal.SolveBattle/README.md](../../../../tools/Pal.SolveBattle/README.md) for full flags and schema):
 
 ```powershell
-# Single battle (optional what-if equipment plan; there is no --what-if flag)
+# Single battle (use --summary --quiet --out <report.json> to avoid flooding stdout with full JSON)
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
   --input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] `
-  [--goal win|lose|win-or-escape|continue-game] [--out <report.json>]
+  [--goal win|lose|win-or-escape|continue-game] --summary --quiet --out <report.json>
 
 # Batch solve (each item carries its own input/data/goal/budget/equipmentPlan)
 pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
@@ -35,13 +35,14 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
 
 When a real-flow battle cannot be solved within scope:
 
-1. Check `nearMisses` and `originalEquipment` to identify the real bottleneck (healing/MP shortage, missing equipment, under-leveled party, or party composition).
-2. Optionally test a hypothetical `--equipment-plan` offline to confirm whether a shop purchase or gear swap makes the fight solvable.
-3. Update the **real YAML scenario** using only legitimate player actions before the fight:
-   - Walk to a reachable shop and buy consumables/equipment (`shop_interact`).
+1. **Reproduce offline first**: run `./pal.ps1 solve-battle --input <battles/<id>/battle-setup.json> --summary --quiet --out <report.json>` before re-running GPU E2E. Iterate offline until `conclusion=found` and `verified=true` (seconds per run instead of minutes on GPU).
+2. Check `nearMisses` and `originalEquipment` to identify the real bottleneck (healing/MP shortage, missing wine/invisibility consumables, missing equipment, under-leveled party, or party composition).
+3. Optionally test a hypothetical `--equipment-plan` offline to confirm whether a shop purchase or gear swap makes the fight solvable.
+4. Update the **real YAML scenario** using only legitimate player actions before the fight:
+   - Walk to a reachable shop or chest (`Inspect-PalWorld.ps1 -Scene <id> -Loot`) to acquire consumables/equipment.
    - Equip gear or use recovery items via real menus (`menu_equip_item`, `menu_use_item`).
    - Train/level up legitimately or adjust party setup in-world.
-4. Record the exact scenario change and re-run E2E from the real flow. **Never** edit battle data, formulas, RNG, or solver logic, and never use presentation-mode `Recover` to bypass a hard gameplay fight.
+5. Record the exact scenario change and re-run E2E from the real flow. **Never** edit battle data, formulas, RNG, or solver logic to cheat, and never use presentation-mode `Recover` to bypass a hard gameplay fight.
 
 ## 4. Battle Presentation Mode (`#431`, DEBUG / E2E Only)
 

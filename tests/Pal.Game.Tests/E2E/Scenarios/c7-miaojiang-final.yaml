@@ -1,0 +1,3053 @@
+name: c7-miaojiang-final
+version: "1"
+description: "M13 C7 Miaojiang Trial Cave (36 Puppet Bugs -> Linger rejoins) -> Dali Under Attack & Rain Ritual -> Fake Wuwang -> Bottomless Abyss & Underground Palace -> Baiyue Hall Entry (C6_END -> C7_END)"
+requiredScope: full
+usePolicyDriver: true
+requireGolden: false
+timeoutSeconds: 3600
+tolerancePercent: 1.0
+
+phases:
+  - name: C7-S0
+    battleCapacity: 100
+    saveNamespace: "user://t3-e2e-c7-s0"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s0
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C6_END"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 173 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Exit Shenggu's House Scene 173 -> 177 -> 187 -> 180 -> 203 -> 215 -> 216 -> 217 -> 218 (Trial Cave B1)
+      - action: walk_to
+        targetX: 656
+        targetY: 648
+        condition: "world.sceneId == 177"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 177 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 320
+        targetY: 912
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 187"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1008
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 180"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 180 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1072
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 203"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 203 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Scene 203 -> Scene 215 -> Scene 216 (Gai Luojiao scripted lose battle -> Anu rescues & joins PartyCount == 2!)
+      - action: walk_to
+        targetX: 1376
+        targetY: 864
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 215"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 215 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 352
+        targetY: 880
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 216"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 216 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Scene 216: Gai Luojiao encounter at obj=3658 (1152,320) -> Team 223 (scripted loss, lossTarget=null -> Anu rescues & joins!)
+      - action: walk_to
+        targetX: 1152
+        targetY: 320
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: lose
+        condition: "worldBattle.active == false"
+        timeoutMs: 120000
+        maxRounds: 20
+      - action: advance_dialogue
+        condition: "world.sceneId == 216 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: assert
+        assertions:
+          - "world.sceneId == 216"
+          - "party.count == 2"
+      - action: walk_to
+        targetX: 1056
+        targetY: 640
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 217"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 217 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1280
+        targetY: 736
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 218"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 218 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: capture
+        name: "c7-s0-01-trial-cave"
+        segmentName: "C7-S0"
+        expectedGoal: "Scene 218 Trial Cave B1 entered to farm 36 Puppet Bugs"
+        settleFrames: 2
+
+      - action: assert
+        assertions:
+          - "world.sceneId == 218"
+          - "party.count == 2"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_S0A"
+        slot: 1
+
+  - name: C7-S0B
+    battleCapacity: 100
+    saveNamespace: "user://t3-e2e-c7-s0b"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s0b
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_S0A"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 218 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # 20x Golden Patrol Loop in Scene 218 (~360s pure exploring = 3600 ticks -> 5+ full VanishTime=800 respawns -> 40+ item 152!)
+      # Loop 1
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 2
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 3
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 4
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 5
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 6
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 7
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 8
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 9
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 10
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 11
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 12
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 13
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 14
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 15
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 16
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 17
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 18
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 19
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      # Loop 20
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        objectId: 3698
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 480
+        targetY: 1616
+        objectId: 3701
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 1656
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1784
+        objectId: 3710
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1664
+        objectId: 3704
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1616
+        targetY: 1624
+        objectId: 3706
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 1272
+        objectId: 3708
+        autoBattleOnEncounter: true
+        battleGoal: win
+        timeoutMs: 180000
+
+      # Return from Trial Cave: Scene 218 -> (1104,1448) -> obj=3689 (1568,1248 md=1) -> Scene 217 obj=3678 (1040,856) -> 216 -> 215 -> 203 -> 180 -> 187 -> 177 -> 173
+      - action: walk_to
+        targetX: 1104
+        targetY: 1448
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1040 && leader.y <= 1520 && dynamic.phase == Exploring"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1568
+        targetY: 1248
+        objectId: 3689
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 217"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 217 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1040
+        targetY: 856
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 216"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 216 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1440
+        targetY: 1152
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1360 && leader.y >= 1080 && dynamic.phase == Exploring"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1808
+        targetY: 1528
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 215"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 215 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 704
+        targetY: 160
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 203"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 203 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 160
+        targetY: 480
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 180"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 180 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1696
+        targetY: 1424
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 187"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1856
+        targetY: 1184
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 177"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 177 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1472
+        targetY: 688
+        condition: "world.sceneId == 173"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 173 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Deliver 36 Puppet Bugs to Shenggu obj=2863 (656, 520) -> Scene 175 Linger rejoins (PartyCount == 3)!
+      - action: walk_to
+        targetX: 656
+        targetY: 520
+        objectId: 2863
+        interactOnArrival: true
+        condition: "dialogue.active == true || world.sceneId == 175"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 175 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c7-s0-02-linger-rejoin"
+        segmentName: "C7-S0"
+        expectedGoal: "Scene 175 Linger rejoins party after 36 Puppet Bugs delivered"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 175"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+          - "party.count == 3"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_S0"
+        slot: 1
+
+  - name: C7-S1A
+    battleCapacity: 40
+    saveNamespace: "user://t3-e2e-c7-s1"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s1
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_S0"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 175 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Scene 175 -> 177 -> 187 -> 180 -> obj=2955 -> Scene 229 (Dali Under Attack!)
+      - action: walk_to
+        targetX: 656
+        targetY: 648
+        condition: "world.sceneId == 177"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 177 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 320
+        targetY: 912
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 187"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1008
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 180"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 180 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1072
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 229"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 229 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: capture
+        name: "c7-s1-01-dali-under-attack"
+        segmentName: "C7-S1"
+        expectedGoal: "Scene 229 Dali outskirts under attack with Linger, Xiaoyao, Anu"
+        settleFrames: 2
+
+      # Scene 229 -> Scene 230 (Dali City under attack) -> Scene 233 -> Scene 235 (Nvwa Temple)
+      - action: walk_to
+        targetX: 1568
+        targetY: 384
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 230"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 230 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 464
+        targetY: 1288
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.y <= 1344 && dynamic.phase == Exploring"
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 512
+        targetY: 912
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 233"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 233 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1376
+        targetY: 704
+        condition: "world.sceneId == 235"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 235 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      - action: assert
+        assertions:
+          - "world.sceneId == 235"
+          - "party.count == 3"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_S1A"
+        slot: 1
+
+  - name: C7-S1B
+    battleCapacity: 20
+    saveNamespace: "user://t3-e2e-c7-s1b"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s1b
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_S1A"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 235 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Scene 235 Nvwa Temple: climb stairs identically to Scene 204 -> obj=4223 (1232,728) -> Scene 234 (Linger gets 260, 234, 195) -> auto-returns to Scene 235
+      - action: walk_to
+        targetX: 576
+        targetY: 1248
+        condition: "leader.x >= 544 && leader.y <= 1280"
+        timeoutMs: 30000
+      - action: key_hold
+        key: "Up"
+        condition: "leader.x >= 944 && leader.y <= 992"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 960
+        targetY: 928
+        condition: "leader.x >= 992 && leader.y <= 912"
+        timeoutMs: 30000
+      - action: key_hold
+        key: "Up"
+        condition: "leader.x >= 1040 && leader.y <= 880"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1088
+        targetY: 848
+        condition: "leader.x >= 1088 && leader.y <= 832 && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: walk_to
+        targetX: 1232
+        targetY: 728
+        condition: "world.sceneId == 234 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 235 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+
+      # Descend stairs -> obj=4200 (1824,1136) -> Scene 242 (Rain Ritual Altar)
+      - action: walk_to
+        targetX: 1088
+        targetY: 848
+        condition: "leader.x <= 1104 && leader.y >= 832 && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: key_hold
+        key: "Down"
+        condition: "leader.x <= 640 && leader.y >= 1180"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1136
+        condition: "world.sceneId == 242"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 242 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: capture
+        name: "c7-s1-02-rain-altar"
+        segmentName: "C7-S1"
+        expectedGoal: "Scene 242 Rain Ritual Altar ready to place Sacred & Five Spirit Beads"
+        settleFrames: 2
+
+      # Scene 242: walk all the way up stairs to stone tablet obj=4281 (896,1136), face it, then use Sacred Bead (260) -> unlocks 5 slots 4283..4287
+      - action: walk_to
+        targetX: 896
+        targetY: 1136
+        objectId: 4281
+        interactOnArrival: true
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: menu_use_item
+        objectId: 260
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+
+      # Place Five Spirit Beads: 4283<-263(Wind), 4285<-264(Earth), 4287<-265(Water), 4284<-266(Fire), 4286<-267(Thunder)
+      - action: walk_to
+        targetX: 1008
+        targetY: 1048
+        objectId: 4283
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 263
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+
+      - action: walk_to
+        targetX: 1264
+        targetY: 1048
+        objectId: 4285
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 264
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+
+      - action: walk_to
+        targetX: 1136
+        targetY: 1048
+        objectId: 4287
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 265
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+
+      - action: walk_to
+        targetX: 1136
+        targetY: 984
+        objectId: 4284
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 266
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+
+      - action: walk_to
+        targetX: 1136
+        targetY: 1112
+        objectId: 4286
+        interactOnArrival: true
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 267
+        timeoutMs: 30000
+
+      # Rain Ritual cutscene (Scene 228 -> 231 -> 232) -> Fake Wuwang (Team 287) -> Scene 292 (Bottomless Abyss)!
+      - action: advance_dialogue
+        condition: "worldBattle.active == true"
+        timeoutMs: 300000
+      - action: capture
+        name: "c7-s1-03-fake-wuwang-battle"
+        segmentName: "C7-S1"
+        expectedGoal: "Scene 232 Fake Wuwang / Tree Demon (Team 287) boss battle"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 292 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c7-s1-04-abyss-entry"
+        segmentName: "C7-S1"
+        expectedGoal: "Scene 292 Bottomless Abyss entry after defeating Fake Wuwang"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 292"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+          - "party.count == 3"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_S1"
+        slot: 1
+  - name: C7-S2A
+    battleCapacity: 100
+    saveNamespace: "user://t3-e2e-c7-s2a"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s2a
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_S1"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 292 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      - action: walk_to
+        targetX: 640
+        targetY: 1472
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1040
+        targetY: 1368
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1440
+        targetY: 1392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1584
+        targetY: 1192
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1216
+        targetY: 992
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1264
+        targetY: 792
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1024
+        targetY: 976
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 624
+        targetY: 888
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 768
+        targetY: 688
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1168
+        targetY: 648
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1408
+        targetY: 656
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1040
+        targetY: 488
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1312
+        targetY: 432
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1856
+        targetY: 528
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 293"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 293 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 288
+        targetY: 1600
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 432
+        targetY: 1544
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 576
+        targetY: 1392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 528
+        targetY: 1288
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 320
+        targetY: 1280
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 304
+        targetY: 1080
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 704
+        targetY: 1040
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 976
+        targetY: 1064
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 576
+        targetY: 976
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 240
+        targetY: 888
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 320
+        targetY: 688
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 592
+        targetY: 696
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 992
+        targetY: 720
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 784
+        targetY: 568
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1088
+        targetY: 544
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1296
+        targetY: 392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 896
+        targetY: 400
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 496
+        targetY: 536
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 352
+        targetY: 352
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 624
+        targetY: 152
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1024
+        targetY: 256
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1328
+        targetY: 216
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1568
+        targetY: 416
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1392
+        targetY: 616
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 992
+        targetY: 816
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1328
+        targetY: 1016
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1152
+        targetY: 848
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 712
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1376
+        targetY: 912
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1328
+        targetY: 1112
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 928
+        targetY: 1296
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 912
+        targetY: 1464
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 640
+        targetY: 1664
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 624
+        targetY: 1864
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1024
+        targetY: 1792
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1424
+        targetY: 1592
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1632
+        targetY: 1392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1224
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1280
+        targetY: 1424
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1296
+        targetY: 1544
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 928
+        targetY: 1744
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 976
+        targetY: 1592
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 960
+        targetY: 1392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1360
+        targetY: 1192
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1760
+        targetY: 992
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1680
+        targetY: 792
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1872
+        targetY: 536
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 294"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 294 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 640
+        targetY: 1536
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1040
+        targetY: 1352
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1280
+        targetY: 1472
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1200
+        targetY: 1272
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1088
+        targetY: 1072
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 816
+        targetY: 872
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 512
+        targetY: 672
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 752
+        targetY: 472
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 304
+        targetY: 280
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 280"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 280 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: capture
+        name: "c7-s2a-01-underground-palace"
+        segmentName: "C7-S2A"
+        expectedGoal: "Scene 280 Underground Palace entry after Bottomless Abyss"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 280"
+          - "party.leaderHp > 0"
+          - "party.count == 3"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_S2A"
+        slot: 1
+
+  - name: C7-S2B
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c7-s2b"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    args:
+      - --world-manifest
+      - res://Assets/T3Real/World/WorldManifest.tres
+      - --dialogue-directory
+      - res://Assets/T3Real/Dialogue/Dialogue
+      - --audio-manifest
+      - res://Assets/T3Real/Audio/PalAudioManifest.tres
+      - --cutscene-manifest
+      - res://Assets/T3Real/Cutscenes/PalCutsceneManifest.tres
+      - --video-directory
+      - res://Assets/T3Real/CutsceneVideos
+      - --campaign-data
+      - res://Assets/T3Real/CampaignData/PalCampaignData.tres
+      - --battle-enemy-sprites
+      - res://Assets/T3Real/EnemySprites
+      - --battle-fighter-sprites
+      - res://Assets/T3Real/FighterSprites
+      - --battle-fire-sprites
+      - res://Assets/T3Real/FireEffects
+      - --battle-effect-sprites
+      - res://Assets/T3Real/EffectSprite
+      - --battle-ui-sprites
+      - res://Assets/T3Real/UiSprite
+      - --item-bitmaps
+      - res://Assets/T3Real/ItemBitmaps
+      - --title-menu
+      - --story-language
+      - zh-Hans
+      - --save-directory
+      - user://t3-e2e-c7-s2b
+      - --settings-path
+      - user://t3-e2e-c7-settings.json
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_S2A"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 280 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Quick detour back into Scene 294 via portal obj=4754 (1472,656) to collect 2x Wine (Item 86 for JiuShen 370)
+      - action: walk_to
+        targetX: 1472
+        targetY: 656
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 294"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 294 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 656
+        targetY: 312
+        objectId: 5075
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 656
+        targetY: 360
+        objectId: 5076
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 304
+        targetY: 280
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 280"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 280 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1232
+        targetY: 904
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1216
+        targetY: 992
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1168
+        targetY: 1176
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1120
+        targetY: 1344
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1424
+        targetY: 1480
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1760
+        targetY: 1600
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 289"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 289 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 544
+        targetY: 592
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 848
+        targetY: 760
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      # Loot Scene 289 Invisibility Bug (Item 141, obj=4916) right on our path
+      - action: walk_to
+        targetX: 672
+        targetY: 944
+        objectId: 4916
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 480
+        targetY: 960
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 560
+        targetY: 1112
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 864
+        targetY: 1232
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1264
+        targetY: 1432
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1808
+        targetY: 1704
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 288"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 288 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # Loot Scene 288 & 290 endgame supply chests (2x Item 98 full revive, Item 96/95 revives, Item 108 +400MP, Item 109 +700MP, Item 106 +110MP)
+      - action: walk_to
+        targetX: 1056
+        targetY: 912
+        objectId: 4870
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1232
+        targetY: 1000
+        objectId: 4869
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1184
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 290"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 290 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1040
+        targetY: 1720
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 848
+        targetY: 1624
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 528
+        targetY: 1464
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 912
+        targetY: 1368
+        objectId: 4950
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 528
+        targetY: 1352
+        objectId: 4952
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 400
+        targetY: 1384
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 688
+        targetY: 1224
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1008
+        targetY: 1096
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1328
+        targetY: 1048
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1456
+        targetY: 984
+        objectId: 4953
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1200
+        targetY: 968
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1280
+        targetY: 768
+        objectId: 4955
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring || worldBattle.active == true"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1152
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1184
+        targetY: 1088
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 864
+        targetY: 1168
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 544
+        targetY: 1296
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 512
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 832
+        targetY: 1616
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1024
+        targetY: 1712
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 912
+        targetY: 1912
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 288"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 288 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 880
+        targetY: 1080
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 624
+        targetY: 1208
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 720
+        targetY: 1336
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 464
+        targetY: 1480
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 286"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 286 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 848
+        targetY: 760
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 688
+        targetY: 776
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 528
+        targetY: 712
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 368
+        targetY: 712
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 304
+        targetY: 680
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 278"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 278 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 672
+        targetY: 1680
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 282"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 282 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1328
+        targetY: 1304
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1440
+        targetY: 1360
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1400
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1696
+        targetY: 1440
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 279"
+        timeoutMs: 180000
+      - action: advance_dialogue
+        condition: "world.sceneId == 279 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: capture
+        name: "c7-s2b-01-baiyue-hall-entry"
+        segmentName: "C7-S2B"
+        expectedGoal: "Scene 279 Baiyue Hall entry ready for C8 Final Boss & Ending (C7_END)"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 279"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+          - "party.count == 3"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C7_END"
+        slot: 1

@@ -165,6 +165,36 @@ public sealed class TriggerEventCollection
         return (healAmount, isRevive, isProtect, isParty);
     }
 
+    /// <summary>Returns true if the script entry triggers party battle hiding (<c>setBattleHidingTime</c>).</summary>
+    public bool IsBattleHidingScript(int entryAddress, int maxSteps = 8)
+    {
+        if (entryAddress <= 0) return false;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end") break;
+            if (cmd.Op == "setBattleHidingTime" && cmd.Amount > 0) return true;
+            if (cmd.NextAddress is not int next || next == cur) break;
+            cur = next;
+        }
+        return false;
+    }
+
+    /// <summary>Returns the required item object ID if a magic's use script consumes an item via <c>removeItem</c>, else 0.</summary>
+    public int GetRequiredItemForScript(int entryAddress, int maxSteps = 4)
+    {
+        if (entryAddress <= 0) return 0;
+        int cur = entryAddress;
+        for (int step = 0; step < maxSteps && _commands.TryGetValue(cur, out var cmd); step++)
+        {
+            if (cmd.Op == "end") break;
+            if (cmd.Op == "removeItem" && cmd.ObjectId > 0 && cmd.Amount > 0) return cmd.ObjectId;
+            if (cmd.NextAddress is not int next || next == cur) break;
+            cur = next;
+        }
+        return 0;
+    }
+
     /// <summary>Resolves a command's control-flow reference (goto / end redirect) to its address.</summary>
     internal int ResolveControlTarget(TriggerCommand command) =>
         Resolve(command.TargetReference!, command.Position.FileId, command.Position.ToString());

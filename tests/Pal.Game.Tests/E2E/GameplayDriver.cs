@@ -616,7 +616,7 @@ public sealed partial class GameplayDriver
                 {
                     if (heldKey is Key hk) { sendKey(hk, false); heldKey = null; await awaitFrame(); continue; }
                     if (Time.GetTicksMsec() > stepDeadline)
-                        throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) interrupted by active event/transition at ({snap.LeaderX},{snap.LeaderY}).");
+                        throw new TimeoutException($"GameplayDriver walk_to({action.TargetX},{action.TargetY}) interrupted by active event/transition at ({snap.LeaderX},{snap.LeaderY}) [scene={snap.WorldSceneId}, dlg={snap.DialogueActive}, enter={snap.WorldEnteringScene}, trig={snap.DynamicTriggerActive}, wBattle={snap.WorldBattleActive}, battle={snap.BattleActive}, shop={snap.ShopActive}, confirm={snap.WorldConfirmActive}, phase={snap.DynamicPhase}].");
                     if ((snap.WorldBattleActive || snap.BattleActive)
                         && (action.Condition is null || (!action.Condition.Contains("worldBattle.active", StringComparison.Ordinal)
                             && !action.Condition.Contains("battle.active", StringComparison.Ordinal))))
@@ -774,67 +774,112 @@ public sealed partial class GameplayDriver
         string bfsDiag = "no-rules";
         if (rules is not null)
         {
-            // Isometric BFS on 16x8 diamond grid
-            var queue = new Queue<(int X, int Y, int FirstDir)>();
-            var visited = new HashSet<(int X, int Y)> { (startX, startY) };
-            int openStartDirs = 0;
-            for (int d = 0; d < 4; d++)
+            List<(int X, int Y, int Threshold)>? avoidTriggers = null;
+            foreach (var obj in rules.Objects)
             {
-                (int nx, int ny) = StepDelta(startX, startY, d);
-                if (!rules.IsBlocked(nx, ny) && visited.Add((nx, ny)))
+                // Auto-trigger teleporters/warps (State == 1, TriggerMode >= 4) that are NOT our walk_to target.
+                if (obj.State == 1 && obj.TriggerMode >= 4
+                    && (Math.Abs(obj.X - targetX) > 32 || Math.Abs(obj.Y - targetY) > 24))
                 {
-                    queue.Enqueue((nx, ny, d));
-                    openStartDirs++;
+                    int threshold = (obj.TriggerMode - 4) * 32 + 16;
+                    avoidTriggers ??= new List<(int X, int Y, int Threshold)>();
+                    avoidTriggers.Add((obj.X, obj.Y, threshold));
                 }
             }
 
-            int? secondaryFallbackFirstDir = null;
-            int? secondaryAlreadyHereDir = interactOnArrival ? FindSecondaryFacingDir(startX, startY, targetX, targetY) : null;
-            int expanded = 0;
-            int bestX = startX, bestY = startY;
-            long bestDistSq = (long)(targetX - startX) * (targetX - startX) + (long)(targetY - startY) * (targetY - startY);
-            bool allowAdjacentWhenTargetBlocked = requireExactTarget && rules.IsBlocked(targetX, targetY);
-            while (queue.Count > 0 && expanded < 16384)
+            static bool HitsAvoidTrigger(int x, int y, List<(int X, int Y, int Threshold)>? triggers)
             {
-                var (cx, cy, firstDir) = queue.Dequeue();
-                expanded++;
-                long dSq = (long)(targetX - cx) * (targetX - cx) + (long)(targetY - cy) * (targetY - cy);
-                if (dSq < bestDistSq) { bestDistSq = dSq; bestX = cx; bestY = cy; }
-                if (interactOnArrival)
+                if (triggers is null) return false;
+                for (int i = 0; i < triggers.Count; i++)
                 {
-                    if (SameSearchTile(cx, cy, targetX, targetY))
-                        return (false, firstDir, null, $"ok exp={expanded}");
-                    if (FindAdjacentFacingDir(cx, cy, targetX, targetY) is not null)
-                        return (false, firstDir, null, $"ok-adj exp={expanded}");
-                    secondaryFallbackFirstDir ??= FindSecondaryFacingDir(cx, cy, targetX, targetY) is not null ? firstDir : null;
+                    var (ox, oy, th) = triggers[i];
+                    if (Math.Abs(x - ox) + Math.Abs(y - oy) * 2 < th)
+                        return true;
                 }
-                else if (cx == targetX && cy == targetY)
-                {
-                    return (false, firstDir, null, $"ok exp={expanded}");
-                }
-                else if ((!requireExactTarget || allowAdjacentWhenTargetBlocked)
-                         && Math.Abs(targetX - cx) <= 16 && Math.Abs(targetY - cy) <= 8)
-                {
-                    return (false, firstDir, null, $"ok-near exp={expanded}");
-                }
+                return false;
+            }
 
+            int startPass = avoidTriggers is not null ? 0 : 1;
+            for (int pass = startPass; pass < 4; pass++)
+            {
+                bool checkObjects = pass < 2;
+                bool avoidAutoTriggers = pass is 0 or 2;
+                // Isometric BFS on 16x8 diamond grid:
+                // pass 0: full collision + avoid non-target auto-triggers
+                // pass 1: full collision (never walk into blocking NPCs in towns just to dodge nearby door triggers)
+                // pass 2: static map (route through corridor-blocking enemies) + avoid non-target auto-triggers
+                // pass 3: static map only
+                var queue = new Queue<(int X, int Y, int FirstDir)>();
+                var visited = new HashSet<(int X, int Y)> { (startX, startY) };
+                int openStartDirs = 0;
                 for (int d = 0; d < 4; d++)
                 {
-                    (int nx, int ny) = StepDelta(cx, cy, d);
-                    if (!visited.Add((nx, ny))) continue;
-                    if (rules.IsBlocked(nx, ny)) continue;
-                    queue.Enqueue((nx, ny, firstDir));
+                    (int nx, int ny) = StepDelta(startX, startY, d);
+                    if (!rules.IsBlocked(nx, ny, checkObjects: checkObjects)
+                        && (!avoidAutoTriggers || !HitsAvoidTrigger(nx, ny, avoidTriggers))
+                        && visited.Add((nx, ny)))
+                    {
+                        queue.Enqueue((nx, ny, d));
+                        openStartDirs++;
+                    }
+                }
+
+                int? secondaryFallbackFirstDir = null;
+                int? secondaryAlreadyHereDir = interactOnArrival ? FindSecondaryFacingDir(startX, startY, targetX, targetY) : null;
+                int expanded = 0;
+                int bestX = startX, bestY = startY;
+                int? bestFirstDir = null;
+                long bestDistSq = (long)(targetX - startX) * (targetX - startX) + (long)(targetY - startY) * (targetY - startY);
+                bool allowAdjacentWhenTargetBlocked = requireExactTarget && rules.IsBlocked(targetX, targetY, checkObjects: checkObjects);
+                string tag = pass switch { 0 => "-safe", 1 => "", 2 => "-safe-static", _ => "-static" };
+                while (queue.Count > 0 && expanded < 16384)
+                {
+                    var (cx, cy, firstDir) = queue.Dequeue();
+                    expanded++;
+                    long dSq = (long)(targetX - cx) * (targetX - cx) + (long)(targetY - cy) * (targetY - cy);
+                    if (dSq < bestDistSq) { bestDistSq = dSq; bestX = cx; bestY = cy; bestFirstDir = firstDir; }
+                    if (interactOnArrival)
+                    {
+                        if (SameSearchTile(cx, cy, targetX, targetY))
+                            return (false, firstDir, null, $"ok{tag} exp={expanded}");
+                        if (FindAdjacentFacingDir(cx, cy, targetX, targetY) is not null)
+                            return (false, firstDir, null, $"ok-adj{tag} exp={expanded}");
+                        secondaryFallbackFirstDir ??= FindSecondaryFacingDir(cx, cy, targetX, targetY) is not null ? firstDir : null;
+                    }
+                    else if (cx == targetX && cy == targetY)
+                    {
+                        return (false, firstDir, null, $"ok{tag} exp={expanded}");
+                    }
+                    else if ((!requireExactTarget || allowAdjacentWhenTargetBlocked)
+                             && Math.Abs(targetX - cx) <= 16 && Math.Abs(targetY - cy) <= 8)
+                    {
+                        return (false, firstDir, null, $"ok-near{tag} exp={expanded}");
+                    }
+
+                    for (int d = 0; d < 4; d++)
+                    {
+                        (int nx, int ny) = StepDelta(cx, cy, d);
+                        if (!visited.Add((nx, ny))) continue;
+                        if (rules.IsBlocked(nx, ny, checkObjects: checkObjects)) continue;
+                        if (avoidAutoTriggers && HitsAvoidTrigger(nx, ny, avoidTriggers)) continue;
+                        queue.Enqueue((nx, ny, firstDir));
+                    }
+                }
+
+                if (interactOnArrival)
+                {
+                    if (secondaryAlreadyHereDir is int sd)
+                        return (true, sd, sd, $"arrived-sec{tag}");
+                    if (secondaryFallbackFirstDir is int sfd)
+                        return (false, sfd, null, $"ok-sec{tag} exp={expanded}");
+                }
+                if (pass == 3)
+                {
+                    if (bestFirstDir is int bfd)
+                        return (false, bfd, null, $"best-approach{tag} exp={expanded} best=({bestX},{bestY})");
+                    bfsDiag = $"fail exp={expanded} open={openStartDirs} tgtBlk={rules.IsBlocked(targetX, targetY)} curBlk={rules.IsBlocked(startX, startY)} best=({bestX},{bestY})";
                 }
             }
-
-            if (interactOnArrival)
-            {
-                if (secondaryAlreadyHereDir is int sd)
-                    return (true, sd, sd, "arrived-sec");
-                if (secondaryFallbackFirstDir is int sfd)
-                    return (false, sfd, null, $"ok-sec exp={expanded}");
-            }
-            bfsDiag = $"fail exp={expanded} open={openStartDirs} tgtBlk={rules.IsBlocked(targetX, targetY)} curBlk={rules.IsBlocked(startX, startY)} best=({bestX},{bestY})";
         }
 
         // Fallback isometric quadrant steering when rules unavailable or target is across an obstacle edge

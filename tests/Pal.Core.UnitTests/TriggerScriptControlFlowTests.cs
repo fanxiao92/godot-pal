@@ -436,7 +436,12 @@ public class TriggerScriptControlFlowTests
         var world = World(60);
         var unknownCaller = new TriggerScriptSession(CountedFixture().Load(), Language(), world);
         Assert.Contains("61", Assert.Throws<InvalidDataException>(() => unknownCaller.Start("shared", "npc", 61)).Message);
-        Assert.Contains("0", Assert.Throws<InvalidDataException>(() => unknownCaller.Start("shared", "npc", 0)).Message);
+        Assert.Equal(0, world.Objects[0].TriggerIdleCount);
+
+        // Scene enter scripts invoke PAL_RunTriggerScript(..., 0xFFFF) -> caller == 0 in a bound scene
+        // (e.g. Scene 232 L7D61); counted goto uses the session-local unbound counter without mutating object 60.
+        unknownCaller.Start("shared", "npc", 0);
+        Assert.Equal(TriggerScriptPhase.Completed, unknownCaller.Phase);
         Assert.Equal(0, world.Objects[0].TriggerIdleCount);
 
         // 0x00A7 shares the advanceEntry name but belongs to the auto switch only.

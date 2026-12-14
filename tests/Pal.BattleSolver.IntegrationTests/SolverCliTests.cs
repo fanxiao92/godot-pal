@@ -179,6 +179,19 @@ public sealed class SolverCliTests
         Assert.DoesNotContain(fixture.Root, process.Stdout, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Summary_and_quiet_writes_report_file_and_suppresses_stdout_json()
+    {
+        using var fixture = new InputFiles();
+        string output = Path.Combine(fixture.Root, "quiet-report.json");
+        var process = await Run(fixture.Root, "--input", fixture.SetupPath, "--summary", "--quiet", "--out", output);
+        Assert.Equal(0, process.ExitCode);
+        Assert.True(string.IsNullOrWhiteSpace(process.Stdout), $"Expected empty stdout under --quiet, got: {process.Stdout}");
+        Assert.Contains("[solve-summary] conclusion=found", process.Stderr, StringComparison.Ordinal);
+        using var document = JsonDocument.Parse(File.ReadAllText(output));
+        Assert.Equal("found", document.RootElement.GetProperty("conclusion").GetString());
+    }
+
     private static Task<(int ExitCode, string Stdout, string Stderr)> Run(string cwd, params string[] arguments) =>
         RunProcess(false, cwd, arguments);
 

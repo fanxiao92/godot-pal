@@ -434,20 +434,28 @@ if ($LASTEXITCODE -eq 0) {
     }
 }
 
-# 12. E2E YAML battleGoal contract guard (prevents silent ContinueGame/Lost stalls on story/encounter steps).
+# 12. E2E YAML contract & LF guard (prevents CRLF drift, schema typos, and silent ContinueGame/Lost stalls).
 $e2eScenariosDir = Join-Path $root 'tests/Pal.Game.Tests/E2E/Scenarios'
 if ([IO.Directory]::Exists($e2eScenariosDir)) {
     foreach ($yaml in @(Get-ChildItem -LiteralPath $e2eScenariosDir -File -Filter '*.yaml')) {
         $relYaml = [IO.Path]::GetRelativePath($root, $yaml.FullName).Replace('\', '/')
+        $rawBytes = [IO.File]::ReadAllBytes($yaml.FullName)
+        if ($rawBytes -contains 13) {
+            $failures.Add("[hygiene:e2e-yaml-crlf] $relYaml contains CRLF line endings; normalize to LF per .editorconfig.")
+        }
         $lines = [IO.File]::ReadAllLines($yaml.FullName, [Text.Encoding]::UTF8)
         $stepAction = $null
         $stepLine = 0
         $stepIndent = -1
         $stepBattleGoal = $null
         $stepHasWonCondition = $false
+        $stepHasWorldBattleActiveCondition = $false
         $stepAutoBattle = $false
         $flushStep = {
             if ($null -eq $stepAction) { return }
+            if ($stepAction -ieq 'solver_battle') {
+                $failures.Add("[hygiene:e2e-yaml-schema] ${relYaml}:$stepLine unknown action 'solver_battle'; use 'world_battle_rounds'.")
+            }
             if (($stepAction -ieq 'world_battle_rounds' -or $stepAction -ieq 'battle_attack_rounds') -and
                 $stepHasWonCondition -and ($stepBattleGoal -ine 'win')) {
                 $goalText = if ([string]::IsNullOrWhiteSpace($stepBattleGoal)) { '<default>' } else { $stepBattleGoal }
@@ -456,10 +464,16 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
             if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and [string]::IsNullOrWhiteSpace($stepBattleGoal)) {
                 $failures.Add("[hygiene:e2e-battle-goal] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' without an explicit 'battleGoal' (e.g. 'win-or-escape').")
             }
+            if ($stepAction -ieq 'walk_to' -and $stepAutoBattle -and $stepHasWorldBattleActiveCondition) {
+                $failures.Add("[hygiene:e2e-walk-battle-condition] ${relYaml}:$stepLine 'walk_to' sets 'autoBattleOnEncounter: true' while 'condition' references 'worldBattle.active', which skips the in-walk battle solver.")
+            }
         }
         for ($li = 0; $li -lt $lines.Count; $li++) {
             $raw = $lines[$li]
             if ($raw -match '^\s*#' -or [string]::IsNullOrWhiteSpace($raw)) { continue }
+            if ($raw -match '\bparty\.memberCount\b') {
+                $failures.Add("[hygiene:e2e-yaml-schema] ${relYaml}:$($li + 1) uses 'party.memberCount'; use 'party.count'.")
+            }
             if ($raw -match '^(\s*)-\s+action:\s*([A-Za-z0-9_]+)\s*$') {
                 & $flushStep
                 $stepIndent = $Matches[1].Length
@@ -467,6 +481,7 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                 $stepLine = $li + 1
                 $stepBattleGoal = $null
                 $stepHasWonCondition = $false
+                $stepHasWorldBattleActiveCondition = $false
                 $stepAutoBattle = $false
                 continue
             }
@@ -483,6 +498,9 @@ if ([IO.Directory]::Exists($e2eScenariosDir)) {
                     $stepHasWonCondition = $true
                 } elseif ($raw -match '^\s*autoBattleOnEncounter:\s*true\b') {
                     $stepAutoBattle = $true
+                }
+                if ($raw -match '^\s*condition:\s*.*\bworldBattle\.active\s*==\s*false\b') {
+                    $stepHasWorldBattleActiveCondition = $true
                 }
             }
         }
