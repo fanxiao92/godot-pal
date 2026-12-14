@@ -1,0 +1,222 @@
+name: c8-ending
+version: "1"
+description: "M13 C8 Final Climax & True Ending: Baiyue Hall (Team 289 & Baiyue Cult Leader Team 222) -> Merged Water Demon Beast (Team 313) -> Ending RNG & 0x00A0 QuitGame Signal (C7_END -> Ending)"
+usePolicyDriver: true
+requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
+timeoutSeconds: 3600
+tolerancePercent: 1.0
+
+phases:
+  - name: C8-FINAL
+    battleCapacity: 20
+    saveNamespace: "user://t3-e2e-c8-final"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c8-final"
+    settingsPath: "user://t3-e2e-c8-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C7_END"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 279 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      - action: capture
+        name: "c8-01-baiyue-hall"
+        segmentName: "C8-FINAL"
+        expectedGoal: "Scene 279 Baiyue Hall entry before final confrontation"
+        settleFrames: 2
+
+      # Equip owned endgame gear before Baiyue & Merged Water Demon Beast:
+      # Party order in C7_END: slot 0 = Linger (Role 1), slot 1 = Xiaoyao (Role 0), slot 2 = Anu (Role 4)
+      - action: menu_equip_item
+        objectId: 195
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 234
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 260
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 230
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 214
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 267
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 228
+        targetSlot: 2
+        timeoutMs: 30000
+      - action: menu_equip_item
+        objectId: 266
+        targetSlot: 2
+        timeoutMs: 30000
+
+      # Scene 279: trigger obj=4743 (1424,1096) -> script 35214 -> Team 289 (Guards) -> Team 222 (Baiyue Cult Leader)
+      - action: walk_to
+        targetX: 1424
+        targetY: 1096
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true"
+        timeoutMs: 180000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "worldBattle.active == true"
+        timeoutMs: 180000
+      - action: capture
+        name: "c8-02-baiyue-battle"
+        segmentName: "C8-FINAL"
+        expectedGoal: "Baiyue Cult Leader (Team 222) boss battle"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 360000
+        maxRounds: 60
+      - action: advance_dialogue
+        condition: "world.sceneId == 279 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c8-03-after-baiyue"
+        segmentName: "C8-FINAL"
+        expectedGoal: "Scene 279 after defeating Baiyue Cult Leader; Scene 282 obj=4801 unlocked"
+        settleFrames: 2
+
+      # Return to Scene 282 via obj=4738 (656,1720) -> export C8_S0 before Final Boss
+      - action: walk_to
+        targetX: 656
+        targetY: 1720
+        condition: "world.sceneId == 282"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 282 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "world.sceneId == 282"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C8_S0"
+        slot: 1
+
+  - name: C8-ENDING
+    battleCapacity: 10
+    saveNamespace: "user://t3-e2e-c8-ending"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c8-ending"
+    settingsPath: "user://t3-e2e-c8-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C8_S0"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.active == true && title.phase == IntroTitleSplash"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 15000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 282 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Trigger Merged Water Demon Beast at obj=4801 (1120,1360) -> Team 313 -> True Ending 0x00A0
+      - action: walk_to
+        targetX: 1120
+        targetY: 1360
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true"
+        timeoutMs: 180000
+      - action: capture
+        name: "c8-04-final-boss"
+        segmentName: "C8-ENDING"
+        expectedGoal: "Final Boss: Merged Water Demon Beast (Team 313)"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 600000
+        maxRounds: 80
+
+      # True Ending RNG cutscene -> 35621: quitGame (0x00A0) -> ending.completed == true && ending.signalCount >= 1
+      - action: advance_ending
+        condition: "ending.completed == true && ending.signalCount >= 1"
+        timeoutMs: 360000
+      - action: capture
+        name: "c8-05-true-ending"
+        segmentName: "C8-ENDING"
+        expectedGoal: "True Ending completed with 0x00A0 quitGame signal"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "ending.completed == true"
+          - "ending.signalCount >= 1"

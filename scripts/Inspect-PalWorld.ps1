@@ -1,13 +1,15 @@
 # Read-only local canonical .pck world/script/map inspector with worktree engine lock & hard timeout.
 # Usage:
-#   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Scene 4
+#   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Scene 4 [-Loot]
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Script 2499 -Count 40
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Map 10 -From "1056,1664" -To "1472,1520"
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Team 19
 #   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Magic 297
+#   pwsh -NoProfile -NonInteractive -File ./scripts/Inspect-PalWorld.ps1 -Item 141
 [CmdletBinding()]
 param(
     [int]$Scene = 0,
+    [switch]$Loot,
     [int]$Script = 0,
     [int]$Count = 30,
     [switch]$IncludeDialog,
@@ -16,6 +18,7 @@ param(
     [string]$To = '',
     [int]$Team = -1,
     [int]$Magic = 0,
+    [int]$Item = 0,
     [int]$TimeoutSeconds = 30,
     [string]$GodotPath = '',
     [string]$AssetsPckDir = ''
@@ -29,8 +32,8 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 Import-Module (Join-Path $repoRoot 'scripts/pal/PalCommon.psm1') -Force
 Import-Module (Join-Path $repoRoot 'scripts/pal/T3Assets.psm1') -Force
 
-if ($Scene -le 0 -and $Script -le 0 -and $Map -le 0 -and $Team -lt 0 -and $Magic -le 0) {
-    throw 'Specify at least one of -Scene <id>, -Script <entry>, -Map <id> -From "x,y" -To "x,y", -Team <id>, or -Magic <objId>.'
+if ($Scene -le 0 -and $Script -le 0 -and $Map -le 0 -and $Team -lt 0 -and $Magic -le 0 -and $Item -le 0) {
+    throw 'Specify at least one of -Scene <id> [-Loot], -Script <entry>, -Map <id> -From "x,y" -To "x,y", -Team <id>, -Magic <objId>, or -Item <objId>.'
 }
 
 # Unified 3-tier external .pck discovery & validation (fail-closed, zero cross-tier fallback):
@@ -61,9 +64,25 @@ foreach ($packName in $packConfig.Packs) {
 if ($Scene -gt 0) {
     $gdLines.Add("    var s = ResourceLoader.load('res://Assets/Pal/World/Scenes/Scene-$Scene.res')")
     $gdLines.Add('    if s == null: push_error("Scene resource not found"); quit(1); return')
-    $gdLines.Add("    print('=== SCENE $Scene (objects=', s.get('Objects').size(), ') ===')")
-    $gdLines.Add("    for o in s.get('Objects'):")
-    $gdLines.Add("        print('id=', o.get('Id'), ' (', o.get('X'), ',', o.get('Y'), ') state=', o.get('SState'), ' mode=', o.get('WTriggerMode'), ' trig=', o.get('WTriggerScript'), ' auto=', o.get('WAutoScript'))")
+    $gdLines.Add("    print('=== SCENE $Scene (map=', s.get('MapId'), ', objects=', s.get('Objects').size(), ') ===')")
+    if ($Loot) {
+        $gdLines.Add("    var eal = ResourceLoader.load('res://Assets/Pal/World/EventArchive.res')")
+        $gdLines.Add('    if eal == null: push_error("EventArchive not found"); quit(1); return')
+        $gdLines.Add('    var cmds_l = JSON.parse_string(str(eal.get("EventFiles")["shared"]))["commands"]')
+        $gdLines.Add("    for o in s.get('Objects'):")
+        $gdLines.Add("        var trig = int(o.get('WTriggerScript'))")
+        $gdLines.Add('        if trig <= 0 or trig >= cmds_l.size(): continue')
+        $gdLines.Add('        var loot_parts = []')
+        $gdLines.Add('        for k in range(trig, min(trig + 12, cmds_l.size())):')
+        $gdLines.Add('            var cl = cmds_l[k]; var opl = str(cl.get("op", ""))')
+        $gdLines.Add('            if opl == "addItem": loot_parts.append("item=" + str(int(cl.get("itemId", 0))) + "x" + str(max(1, int(cl.get("count", 0)))))')
+        $gdLines.Add('            elif opl == "changeCash" and int(cl.get("amount", 0)) > 0: loot_parts.append("cash=+" + str(int(cl.get("amount", 0))))')
+        $gdLines.Add('            elif opl == "end": break')
+        $gdLines.Add("        if loot_parts.size() > 0: print('id=', o.get('Id'), ' (', o.get('X'), ',', o.get('Y'), ') state=', o.get('SState'), ' mode=', o.get('WTriggerMode'), ' trig=', trig, ' loot=', ','.join(loot_parts))")
+    } else {
+        $gdLines.Add("    for o in s.get('Objects'):")
+        $gdLines.Add("        print('id=', o.get('Id'), ' (', o.get('X'), ',', o.get('Y'), ') state=', o.get('SState'), ' mode=', o.get('WTriggerMode'), ' trig=', o.get('WTriggerScript'), ' auto=', o.get('WAutoScript'))")
+    }
 }
 
 if ($Script -gt 0) {
@@ -146,6 +165,23 @@ if ($Magic -gt 0) {
     $gdLines.Add('                    for k in range(succ, min(succ + 6, cmds_m.size())):')
     $gdLines.Add('                        var cm = cmds_m[k]; print("  succ[", k, "]: ", cm.get("op", ""), " ", JSON.stringify(cm))')
     $gdLines.Add('                        if str(cm.get("op", "")) == "end": break')
+}
+
+if ($Item -gt 0) {
+    $gdLines.Add("    var cdi = ResourceLoader.load('res://Assets/Pal/CampaignData/PalCampaignData.tres')")
+    $gdLines.Add('    if cdi == null: push_error("PalCampaignData not found"); quit(1); return')
+    $gdLines.Add("    var eai = ResourceLoader.load('res://Assets/Pal/World/EventArchive.res')")
+    $gdLines.Add('    var cmds_i = JSON.parse_string(str(eai.get("EventFiles")["shared"]))["commands"] if eai != null else []')
+    $gdLines.Add("    for o in cdi.get('Objects'):")
+    $gdLines.Add("        if o.get('ObjectId') == ${Item}:")
+    $gdLines.Add('            var rw = o.get("RawWords"); var price = rw[1] if rw.size() > 1 else 0; var use_s = rw[2] if rw.size() > 2 else 0; var eq_s = rw[3] if rw.size() > 3 else 0; var th_s = rw[4] if rw.size() > 4 else 0; var flg = rw[6] if rw.size() > 6 else 0')
+    $gdLines.Add("            print('=== ITEM obj=$Item price=', price, ' use=', use_s, ' equip=', eq_s, ' throw=', th_s, ' flags=', flg, ' ===')")
+    $gdLines.Add('            for pair in [["use", use_s], ["equip", eq_s], ["throw", th_s]]:')
+    $gdLines.Add('                var label = pair[0]; var addr = int(pair[1])')
+    $gdLines.Add('                if addr <= 0 or addr >= cmds_i.size(): continue')
+    $gdLines.Add('                for k in range(addr, min(addr + 6, cmds_i.size())):')
+    $gdLines.Add('                    var ci = cmds_i[k]; print("  ", label, "[", k, "]: ", ci.get("op", ""), " ", JSON.stringify(ci))')
+    $gdLines.Add('                    if str(ci.get("op", "")) == "end": break')
 }
 
 $gdLines.Add('    quit(0)')

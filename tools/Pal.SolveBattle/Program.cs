@@ -9,7 +9,7 @@ return SolverCommand.Run(args);
 
 internal static class SolverCommand
 {
-    private const string Usage = "Use --input <battle-setup.json> [--data <data-hash.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--summary] [--out <report.json>], or --batch <manifest.json> --out <report-directory>.";
+    private const string Usage = "Use --input <battle-setup.json> [--data <data-hash.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] [--candidate-limit N] [--summary] [--quiet] [--out <report.json>], or --batch <manifest.json> --out <report-directory>.";
     private static readonly string[] Allowed = ["input", "data", "equipment-plan", "batch", "goal", "beam-width", "node-limit", "time-limit-ms", "round-limit", "candidate-limit", "out"];
     private static readonly JsonSerializerOptions InputOptions = new()
     {
@@ -23,6 +23,7 @@ internal static class SolverCommand
     {
         Dictionary<string, string> options = new(StringComparer.Ordinal);
         bool emitSummary = false;
+        bool quietStdout = false;
         SolveReport report;
         try
         {
@@ -36,6 +37,13 @@ internal static class SolverCommand
                     i += 1;
                     continue;
                 }
+                if (key == "quiet")
+                {
+                    if (quietStdout) throw new ArgumentException();
+                    quietStdout = true;
+                    i += 1;
+                    continue;
+                }
                 if (!Allowed.Contains(key) || i + 1 >= arguments.Length || string.IsNullOrWhiteSpace(arguments[i + 1]) ||
                     arguments[i + 1].StartsWith("--", StringComparison.Ordinal) || !options.TryAdd(key, arguments[i + 1]))
                     throw new ArgumentException();
@@ -44,7 +52,7 @@ internal static class SolverCommand
             if (options.ContainsKey("input") == options.ContainsKey("batch")) throw new ArgumentException();
             if (options.ContainsKey("batch"))
             {
-                if (emitSummary) throw new ArgumentException();
+                if (emitSummary || quietStdout) throw new ArgumentException();
                 return RunBatch(options);
             }
             BattleGoal? goal = options.TryGetValue("goal", out string? value) ? value switch
@@ -92,12 +100,14 @@ internal static class SolverCommand
         {
             string outcome = report.Replay?.Outcome.ToString() ?? "none";
             string verified = (report.Replay?.Passed ?? false) ? "true" : "false";
+            string nearMiss = report.NearMisses.Count > 0 ? $" bestNearMiss={report.NearMisses[0].Score}" : "";
             Console.Error.WriteLine(
                 $"[solve-summary] conclusion={report.Conclusion} outcome={outcome} rounds={report.Rounds.Count} " +
                 $"nodes={report.Scope.NodesEvaluated} elapsedMs={report.Scope.ElapsedMilliseconds} " +
-                $"stop={report.Scope.StopCondition} verified={verified}");
+                $"stop={report.Scope.StopCondition} verified={verified}{nearMiss}");
         }
-        Console.WriteLine(json);
+        if (!quietStdout)
+            Console.WriteLine(json);
         return report.Conclusion == "invalid_input" ? 1 : 0;
     }
 

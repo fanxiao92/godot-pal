@@ -96,8 +96,10 @@ public partial class Main
     {
         int FireFrames(int effect)
         {
-            var sprite = worldCampaign!.LoadBattleFireSprite(effect)
-                ?? throw new System.IO.InvalidDataException($"Native battle fire sprite {effect} is missing.");
+            var sprite = worldCampaign!.LoadBattleFireSprite(effect);
+            // fight.c:2480-2484 / 2642-2646 / 2877-2881: PAL_MKFGetDecompressedSize(iEffectNum, fpFIRE) <= 0 returns
+            // immediately with no fire effect animation (e.g. Trance / buff spells whose fire.mkf chunk is empty).
+            if (sprite is null) return 0;
             worldBattleView!.RegisterFireEffectSprite(effect, sprite);
             return Math.Max(1, sprite.Frames.Count);
         }

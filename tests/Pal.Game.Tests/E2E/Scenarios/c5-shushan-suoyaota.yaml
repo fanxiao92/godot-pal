@@ -1,0 +1,823 @@
+name: c5-shushan-suoyaota
+version: "1"
+description: "M13-4 (#397) C5 strict real-GPU relay from C4_END through Shushan, Demon Tower 1F-9F, Zhenyu Mingwang, Seven-Star Dragon Pillars, and Demon Tower Collapse to Shenggu's House (C5_END)."
+usePolicyDriver: true
+requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
+timeoutSeconds: 3600
+tolerancePercent: 1.0
+phases:
+  - name: C5-S0
+    battleCapacity: 40
+    saveNamespace: "user://t3-e2e-c5-s0"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s0"
+    settingsPath: "user://t3-e2e-c5-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C4_END"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 156 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Shushan Mountain Gate (156) -> Mountain Path (158) -> Courtyard (160, onEnter=22681)
+      - action: walk_to
+        targetX: 1552
+        targetY: 1336
+        condition: "world.sceneId == 158 || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1336
+        condition: "world.sceneId == 158 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1296
+        targetY: 1256
+        condition: "world.sceneId == 160 || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 160 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c5-s0-01-shushan-courtyard"
+        segmentName: "C5-S0"
+        expectedGoal: "Scene 160 Shushan main courtyard after Sword Saint intro"
+        settleFrames: 2
+      # Enter Bedroom (Scene 161) -> pick up Jade Buddha Bead (obj 2677 at 672,1424)
+      - action: walk_to
+        targetX: 1008
+        targetY: 1128
+        condition: "world.sceneId == 161 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 720
+        targetY: 1448
+        condition: "leader.x == 720 && leader.y == 1448"
+        timeoutMs: 60000
+      - action: key_hold
+        key: "Left"
+        condition: "leader.direction == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: advance_dialogue
+        condition: "world.sceneId == 161 && world.object.2677.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      # Pick up Shushan bedroom supplies (item 98 100% revive, item 103 +1000 HP, item 108 +400 MP, item 111 +250 HP/MP)
+      - action: walk_to
+        targetX: 752
+        targetY: 1384
+        objectId: 2680
+        interactOnArrival: true
+        condition: "world.object.2680.state == 0 || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "world.sceneId == 161 && world.object.2680.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 848
+        targetY: 1432
+        objectId: 2681
+        interactOnArrival: true
+        condition: "world.object.2681.state == 0 || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "world.sceneId == 161 && world.object.2681.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 688
+        targetY: 1352
+        objectId: 2682
+        interactOnArrival: true
+        condition: "world.object.2682.state == 0 || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "world.sceneId == 161 && world.object.2682.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 656
+        targetY: 1368
+        objectId: 2683
+        interactOnArrival: true
+        condition: "world.object.2683.state == 0 || dialogue.active == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "world.sceneId == 161 && world.object.2683.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Return to Courtyard (160) -> talk to Jiu Jianxian (obj 2651 at 1088,1248) -> warps to Hall (159, onEnter=23189)
+      - action: walk_to
+        targetX: 608
+        targetY: 1552
+        condition: "world.sceneId == 160 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1088
+        targetY: 1248
+        objectId: 2651
+        interactOnArrival: true
+        condition: "dynamic.triggerActive == true || dialogue.active == true || world.sceneId == 159"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 159 && party.count == 2 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+      - action: capture
+        name: "c5-s0-02-shushan-hall"
+        segmentName: "C5-S0"
+        expectedGoal: "Scene 159 Shushan Hall ready to enter Demon Tower"
+        settleFrames: 2
+      # Enter Demon Tower path: 159 (obj 2646 at 1024,1344) -> 162 -> 163 -> 164 -> 165 -> 147
+      - action: walk_to
+        targetX: 1024
+        targetY: 1344
+        condition: "world.sceneId == 162 || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 162 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1792
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 163 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 864
+        targetY: 1392
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 164 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1184
+        targetY: 1104
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 165 || world.sceneId == 147"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 147 && party.count == 2 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c5-s0-03-demon-tower-entry"
+        segmentName: "C5-S0"
+        expectedGoal: "Scene 147 Demon Tower interior entry"
+        settleFrames: 2
+      # Demon Tower: 147 -> 166 (1F) -> 167 (2F) -> 148 (3F) -> 168 (4F) -> 149 (5F)
+      - action: walk_to
+        targetX: 1552
+        targetY: 376
+        condition: "world.sceneId == 166 || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1552
+        targetY: 376
+        condition: "world.sceneId == 166 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1392
+        targetY: 1528
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 167 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 360000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 976
+        targetY: 1720
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 148 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 360000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1104
+        targetY: 376
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 168 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 688
+        targetY: 520
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 149 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 360000
+        maxRounds: 250
+      - action: capture
+        name: "c5-s0-04-demon-tower-5f"
+        segmentName: "C5-S0"
+        expectedGoal: "Scene 149 Demon Tower 5F arrival"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 149"
+          - "party.count == 2"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C5-S0"
+        slot: 1
+
+  - name: C5-S1
+    battleCapacity: 80
+    saveNamespace: "user://t3-e2e-c5-s1"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s1"
+    settingsPath: "user://t3-e2e-c5-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C5-S0"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 149 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Scene 149 (5F): talk to Jiang Qing (obj 2434 at 864,1440) -> confirmYes -> Battle Team 293 -> clear obj 2430 (352,592) -> exit 320,576 to Scene 155
+      - action: walk_to
+        targetX: 864
+        targetY: 1440
+        objectId: 2434
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true || worldConfirm.active == true"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "worldConfirm.active == true"
+        timeoutMs: 60000
+      - action: world_confirm
+        confirmYes: true
+        timeoutMs: 15000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 120000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false"
+        timeoutMs: 240000
+        maxRounds: 35
+      - action: advance_dialogue
+        condition: "world.sceneId == 149 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 1
+        timeoutMs: 30000
+      # Pick up 5F chest obj 2456 (item 107, +260 MP) on the way to obj 2430
+      - action: walk_to
+        targetX: 656
+        targetY: 680
+        objectId: 2456
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 180000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 149 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 352
+        targetY: 592
+        objectId: 2430
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true || world.object.2430.state == 0"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 149 && world.object.2430.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 320
+        targetY: 576
+        condition: "world.sceneId == 155 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # Scene 155 (6F): Book Spirit puzzle: talk to obj 2496 (1072,1080) -> obj 2494 (1392,776) -> obj 2496 -> exit obj 2492 (1152,1120) to Scene 157
+      - action: walk_to
+        targetX: 1072
+        targetY: 1080
+        objectId: 2496
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 155 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1664
+        targetY: 1248
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1600 && leader.y >= 1180"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 640
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x <= 704 && leader.y <= 992"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1024
+        targetY: 608
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 992 && leader.y <= 640"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1296
+        targetY: 744
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1264 && leader.y >= 720 && leader.y <= 760"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1360
+        targetY: 760
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x == 1360 && leader.y == 760"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: key_hold
+        key: "Right"
+        condition: "leader.direction == 3"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: advance_dialogue
+        condition: "world.sceneId == 155 && world.object.2494.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 640
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x <= 704 && leader.y >= 880"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1664
+        targetY: 1248
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1600 && leader.y >= 1180"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1072
+        targetY: 1080
+        objectId: 2496
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 240000
+        maxRounds: 250
+      - action: advance_dialogue
+        condition: "world.sceneId == 155 && world.object.2496.state == 0 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: walk_to
+        targetX: 1152
+        targetY: 1120
+        condition: "world.sceneId == 157 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # Scene 157 (7F): hit switches in gate order: 2534 (464,1096) -> 2527 (688,680) -> 2541 (1552,296) -> exit 2522 (592,1832) to Scene 169
+      - action: walk_to
+        targetX: 464
+        targetY: 1096
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.object.2532.state == 0"
+        timeoutMs: 300000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 688
+        targetY: 680
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.object.2525.state == 0"
+        timeoutMs: 300000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 1552
+        targetY: 296
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.object.2539.state == 0"
+        timeoutMs: 300000
+        maxRounds: 250
+      - action: walk_to
+        targetX: 592
+        targetY: 1832
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 169 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 420000
+        maxRounds: 250
+      # Scene 169 (8F) -> Scene 146 (9F) -> obj 2400 (1536,432) -> flashback -> Zhenyu Mingwang Boss (Team 188) -> Scene 154 -> Scene 153
+      - action: walk_to
+        targetX: 1264
+        targetY: 696
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 146 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 360000
+        maxRounds: 250
+      - action: capture
+        name: "c5-s1-01-demon-tower-9f"
+        segmentName: "C5-S1"
+        expectedGoal: "Scene 146 Demon Tower 9F before rescuing Linger"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 146"
+          - "party.count == 2"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C5-S1"
+        slot: 1
+
+  - name: C5-S2
+    battleCapacity: 16
+    saveNamespace: "user://t3-e2e-c5-s2"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c5-s2"
+    settingsPath: "user://t3-e2e-c5-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C5-S1"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 146 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      # Top off HP and Xiaoyao's MP (item 108 +400 MP) so Jiu Shen hits for full damage against Zhenyu Mingwang
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 108
+        targetSlot: 0
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 107
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1536
+        targetY: 432
+        condition: "dynamic.triggerActive == true || dialogue.active == true || world.sceneId == 170"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 360000
+      - action: capture
+        name: "c5-s2-00-zhenyu-mingwang-battle"
+        segmentName: "C5-S2"
+        expectedGoal: "Scene 146 Zhenyu Mingwang Boss battle (Team 188, 3-member party)"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 153 && party.count == 3 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 360000
+      - action: capture
+        name: "c5-s2-00b-linger-rescued"
+        segmentName: "C5-S2"
+        expectedGoal: "Scene 153 after defeating Zhenyu Mingwang with 3-member party reunited"
+        settleFrames: 2
+      # Equip Jade Buddha Bead (item 274) on Linger (slot 1) and top off party HP before the 7 Dragon Pillars
+      - action: menu_equip_item
+        objectId: 274
+        targetSlot: 1
+        timeoutMs: 30000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 2
+        timeoutMs: 30000
+      # Enter Demon Tower Bottom (Scene 145) via whirlpool obj 2475 (960,1056) from shore tile (928,1040) facing SE (dir=3)
+      - action: walk_to
+        targetX: 928
+        targetY: 1040
+        condition: "leader.x == 928 && leader.y == 1040"
+        timeoutMs: 90000
+      - action: key_hold
+        key: "Right"
+        condition: "leader.direction == 3"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c5-s2-01-dragon-pillars"
+        segmentName: "C5-S2"
+        expectedGoal: "Scene 145 Demon Tower Bottom Seven-Star Dragon Pillars chamber"
+        settleFrames: 2
+      # Break the 7 Dragon Pillars: obj 2391..2397 (Teams 305..311)
+      - action: walk_to
+        targetX: 496
+        targetY: 712
+        objectId: 2391
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: capture
+        name: "c5-s2-02-dragon-pillar-battle"
+        segmentName: "C5-S2"
+        expectedGoal: "Scene 145 Dragon Pillar guardian battle (Team 305)"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 496
+        targetY: 1352
+        objectId: 2392
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 2
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 880
+        targetY: 520
+        objectId: 2393
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1200
+        targetY: 1624
+        objectId: 2394
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 2
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 896
+        targetY: 1152
+        objectId: 2395
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1472
+        targetY: 448
+        objectId: 2396
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "world.sceneId == 145 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      - action: menu_cast_magic
+        objectId: 298
+        targetSlot: 2
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1344
+        targetY: 848
+        objectId: 2397
+        interactOnArrival: true
+        condition: "worldBattle.active == true || dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      # Demon Tower Collapse -> Scene 150 -> 151 -> 152 -> 174 -> 175 (Shenggu's House)
+      - action: advance_dialogue
+        condition: "world.sceneId == 175 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 420000
+      - action: capture
+        name: "c5-s2-03-shenggu-house"
+        segmentName: "C5-S2"
+        expectedGoal: "Scene 175 Shenggu's House after Demon Tower collapse at C5_END"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 175"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C5_END"
+        slot: 1

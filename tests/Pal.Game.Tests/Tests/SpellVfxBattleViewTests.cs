@@ -218,6 +218,21 @@ public class SpellVfxBattleViewTests
         }
     }
 
+    [TestCase(Timeout = 10000)]
+    public void Zero_frame_fire_effect_completes_immediately_without_drawing_magic_sprite()
+    {
+        // fight.c:2480-2484 / 2642-2646 / 2877-2881: empty fire.mkf chunk (0 frames) skips fire animation immediately.
+        var spec = new BattleMagicVisualSpec(
+            MagicObjectId: 394, MagicNumber: 100, Type: BattleMagicType.Normal, Effect: 0,
+            XOffset: 0, YOffset: 0, LayerOffset: 0, SummonEffect: 0, Speed: 5,
+            KeepEffect: 0, FireDelay: 0, EffectTimes: 0, Shake: 0, Wave: 0, SoundId: 0);
+        Vector2[] players = [new(200, 160)];
+        Vector2[] enemies = [new(100, 120)];
+        var driver = new StoryBattleSpellPresentation(spec, true, 0, spriteFrameCount: 0, players, enemies, startedAtMs: 1000u);
+        AssertThat(driver.IsCompleted).IsTrue();
+        AssertThat(driver.Current.FireEffectId).IsEqual(-1);
+    }
+
     [TestCase(Timeout = 30000)]
     public void PersistentBackgroundBake_bakes_last_frame_when_KeepEffect_0xFFFF_and_wave_lt_9_and_skips_when_wave_ge_9()
     {

@@ -1,0 +1,1809 @@
+name: c6-shenggu-dali
+version: "1"
+description: "M13-5 (#397) C6 strict real-GPU relay from C5_END through Shenggu's House, Shenmu Forest, Phoenix, Anu join, Dali, Fire Qilin Cave, Nvwa Temple, and Huihun Xianmeng back to Shenggu's House (C6_END)."
+usePolicyDriver: true
+requireGolden: false
+consumedAssetsProfiles: [title, menu, battle]
+timeoutSeconds: 3600
+tolerancePercent: 1.0
+phases:
+  - name: C6-S0
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c6-s0"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s0"
+    settingsPath: "user://t3-e2e-c6-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C5_END"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 175 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+      - action: capture
+        name: "c6-s0-01-shenggu-start"
+        segmentName: "C6-S0"
+        expectedGoal: "Scene 175 Shenggu's House loaded from C5_END"
+        settleFrames: 2
+
+      # Scene 175: Exit to Scene 177 via obj=2869 (656, 648)
+      - action: walk_to
+        targetX: 656
+        targetY: 648
+        condition: "world.sceneId == 177"
+        timeoutMs: 25000
+      - action: wait
+        condition: "world.sceneId == 177 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 177: Pick up Bananas obj=2932 (1264, 712) and ShuErGuo obj=2925 (1040, 584)
+      - action: walk_to
+        targetX: 1264
+        targetY: 712
+        objectId: 2932
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 20000
+      - action: walk_to
+        targetX: 1040
+        targetY: 584
+        objectId: 2925
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 20000
+
+      # Scene 177 -> Scene 187 via obj=2916 (320, 912)
+      - action: walk_to
+        targetX: 320
+        targetY: 912
+        condition: "world.sceneId == 187"
+        timeoutMs: 45000
+      - action: wait
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 187 -> Scene 193 (Shenmu Forest Upper) via obj=3133 (624, 1128)
+      - action: walk_to
+        targetX: 624
+        targetY: 1128
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "world.sceneId == 193"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 193 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: capture
+        name: "c6-s0-02-shenmu-entry"
+        segmentName: "C6-S0"
+        expectedGoal: "Scene 193 Shenmu Forest upper entry"
+        settleFrames: 2
+
+      # 193-TP1 obj=3246
+      - action: walk_to
+        targetX: 1312
+        targetY: 1536
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1224 && leader.x <= 1304 && leader.y >= 1464 && leader.y <= 1528 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP2 obj=3248
+      - action: walk_to
+        targetX: 992
+        targetY: 1424
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 872 && leader.x <= 952 && leader.y >= 1480 && leader.y <= 1544 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP3 obj=3250
+      - action: walk_to
+        targetX: 592
+        targetY: 1480
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 600 && leader.x <= 680 && leader.y >= 1264 && leader.y <= 1328 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # Monkey 1 obj=3301 (720, 1272): face monkey and use Banana (item 291)
+      - action: walk_to
+        targetX: 720
+        targetY: 1272
+        objectId: 3301
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 291
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      # 193-TP4 obj=3252
+      - action: walk_to
+        targetX: 1280
+        targetY: 1296
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1320 && leader.x <= 1400 && leader.y >= 1176 && leader.y <= 1240 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-TP5 obj=3254
+      - action: walk_to
+        targetX: 1520
+        targetY: 1240
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1544 && leader.x <= 1624 && leader.y >= 1112 && leader.y <= 1176 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-BIRD1 obj=3299
+      - action: walk_to
+        targetX: 1632
+        targetY: 1136
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1592 && leader.x <= 1672 && leader.y >= 544 && leader.y <= 608 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 193-TP7 obj=3256
+      - action: walk_to
+        targetX: 1792
+        targetY: 528
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1704 && leader.x <= 1784 && leader.y >= 664 && leader.y <= 728 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP8 obj=3258
+      - action: walk_to
+        targetX: 1520
+        targetY: 680
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1432 && leader.x <= 1512 && leader.y >= 512 && leader.y <= 576 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP9 obj=3260
+      - action: walk_to
+        targetX: 1008
+        targetY: 696
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 904 && leader.x <= 984 && leader.y >= 536 && leader.y <= 600 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 193-TP10 obj=3262
+      - action: walk_to
+        targetX: 784
+        targetY: 520
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 808 && leader.x <= 888 && leader.y >= 776 && leader.y <= 840 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 193-TP11 obj=3264
+      - action: walk_to
+        targetX: 992
+        targetY: 736
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1000 && leader.x <= 1080 && leader.y >= 792 && leader.y <= 856 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP12 obj=3268
+      - action: walk_to
+        targetX: 1760
+        targetY: 864
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1704 && leader.x <= 1784 && leader.y >= 952 && leader.y <= 1016 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-BIRD2 obj=3300
+      - action: walk_to
+        targetX: 1104
+        targetY: 984
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1064 && leader.x <= 1144 && leader.y >= 280 && leader.y <= 344 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-TP14 obj=3274
+      - action: walk_to
+        targetX: 1216
+        targetY: 272
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 1096 && leader.x <= 1176 && leader.y >= 408 && leader.y <= 472 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP15 obj=3276
+      - action: walk_to
+        targetX: 592
+        targetY: 312
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 504 && leader.x <= 584 && leader.y >= 1200 && leader.y <= 1264 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-TP16 obj=3278
+      - action: walk_to
+        targetX: 400
+        targetY: 1240
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 312 && leader.x <= 392 && leader.y >= 1280 && leader.y <= 1344 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP17 obj=3280
+      - action: walk_to
+        targetX: 160
+        targetY: 1296
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 184 && leader.x <= 264 && leader.y >= 1184 && leader.y <= 1248 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP18 obj=3282
+      - action: walk_to
+        targetX: 784
+        targetY: 1144
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 792 && leader.x <= 872 && leader.y >= 1040 && leader.y <= 1104 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-TP19 obj=3284
+      - action: walk_to
+        targetX: 960
+        targetY: 1088
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 904 && leader.x <= 984 && leader.y >= 936 && leader.y <= 1000 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP20 obj=3286
+      - action: walk_to
+        targetX: 784
+        targetY: 936
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 664 && leader.x <= 744 && leader.y >= 976 && leader.y <= 1040 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP21 obj=3288
+      - action: walk_to
+        targetX: 400
+        targetY: 856
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 280 && leader.x <= 360 && leader.y >= 1072 && leader.y <= 1136 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 193-TP22 obj=3290
+      - action: walk_to
+        targetX: 160
+        targetY: 1024
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 184 && leader.x <= 264 && leader.y >= 848 && leader.y <= 912 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # Monkey 2 obj=3302 (736, 656): face monkey and use Banana (item 291)
+      - action: walk_to
+        targetX: 736
+        targetY: 656
+        objectId: 3302
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: menu_use_item
+        objectId: 291
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      # 193-TP23 obj=3292
+      - action: walk_to
+        targetX: 784
+        targetY: 632
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 664 && leader.x <= 744 && leader.y >= 528 && leader.y <= 592 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 193-TP24 obj=3294
+      - action: walk_to
+        targetX: 160
+        targetY: 624
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 168 && leader.x <= 248 && leader.y >= 424 && leader.y <= 488 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 193-TP25 obj=3296
+      - action: walk_to
+        targetX: 400
+        targetY: 360
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "leader.x >= 280 && leader.x <= 360 && leader.y >= 256 && leader.y <= 320 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # Exit to Scene 186 via obj=3298 (160, 272)
+      - action: walk_to
+        targetX: 160
+        targetY: 272
+        autoBattleOnEncounter: true
+        battleGoal: win
+        condition: "world.sceneId == 186"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 186 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: assert
+        assertions:
+          - "world.sceneId == 186"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C6_S0"
+        slot: 1
+
+  - name: C6-S1
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c6-s1"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s1"
+    settingsPath: "user://t3-e2e-c6-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C6_S0"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 186 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Scene 186: Engine-exact 26-teleport BFS chain -> Phoenix obj=3116
+      # 186-TP1 obj=3045
+      - action: walk_to
+        targetX: 784
+        targetY: 1320
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 792 && leader.x <= 872 && leader.y >= 1040 && leader.y <= 1104 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP2 obj=3047
+      - action: walk_to
+        targetX: 976
+        targetY: 1096
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 904 && leader.x <= 984 && leader.y >= 936 && leader.y <= 1000 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP3 obj=3049
+      - action: walk_to
+        targetX: 784
+        targetY: 936
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 664 && leader.x <= 744 && leader.y >= 960 && leader.y <= 1024 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP4 obj=3051
+      - action: walk_to
+        targetX: 400
+        targetY: 856
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 424 && leader.x <= 504 && leader.y >= 760 && leader.y <= 824 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 186-TP5 obj=3103
+      - action: walk_to
+        targetX: 752
+        targetY: 584
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 696 && leader.x <= 776 && leader.y >= 176 && leader.y <= 240 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 186-TP6 obj=3106
+      - action: walk_to
+        targetX: 592
+        targetY: 136
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 600 && leader.x <= 680 && leader.y >= 304 && leader.y <= 368 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP7 obj=3107
+      - action: walk_to
+        targetX: 992
+        targetY: 544
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1000 && leader.x <= 1080 && leader.y >= 568 && leader.y <= 632 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 186-TP8 obj=3098
+      - action: walk_to
+        targetX: 1312
+        targetY: 592
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1128 && leader.x <= 1208 && leader.y >= 760 && leader.y <= 824 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 186-TP9 obj=3057
+      - action: walk_to
+        targetX: 992
+        targetY: 800
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1000 && leader.x <= 1080 && leader.y >= 1016 && leader.y <= 1080 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP10 obj=3060
+      - action: walk_to
+        targetX: 1184
+        targetY: 1008
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1320 && leader.x <= 1400 && leader.y >= 792 && leader.y <= 856 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP11 obj=3061
+      - action: walk_to
+        targetX: 1488
+        targetY: 872
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1432 && leader.x <= 1512 && leader.y >= 512 && leader.y <= 576 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP12 obj=3063
+      - action: walk_to
+        targetX: 1312
+        targetY: 560
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1320 && leader.x <= 1400 && leader.y >= 408 && leader.y <= 472 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP13 obj=3065
+      - action: walk_to
+        targetX: 1488
+        targetY: 488
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1528 && leader.x <= 1608 && leader.y >= 384 && leader.y <= 448 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP14 obj=3067
+      - action: walk_to
+        targetX: 1792
+        targetY: 384
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1704 && leader.x <= 1784 && leader.y >= 664 && leader.y <= 728 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      # 186-TP15 obj=3069
+      - action: walk_to
+        targetX: 1520
+        targetY: 680
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1528 && leader.x <= 1608 && leader.y >= 848 && leader.y <= 912 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP16 obj=3071
+      - action: walk_to
+        targetX: 1760
+        targetY: 864
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1704 && leader.x <= 1784 && leader.y >= 952 && leader.y <= 1016 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP17 obj=3110
+      - action: walk_to
+        targetX: 1520
+        targetY: 984
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 1432 && leader.x <= 1512 && leader.y >= 944 && leader.y <= 1008 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP18 obj=3077
+      - action: walk_to
+        targetX: 608
+        targetY: 1328
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 504 && leader.x <= 584 && leader.y >= 1360 && leader.y <= 1424 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+      # 186-TP19 obj=3079
+      - action: walk_to
+        targetX: 400
+        targetY: 1336
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 312 && leader.x <= 392 && leader.y >= 1280 && leader.y <= 1344 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP20 obj=3081
+      - action: walk_to
+        targetX: 160
+        targetY: 1296
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 184 && leader.x <= 264 && leader.y >= 1184 && leader.y <= 1248 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP21 obj=3083
+      - action: walk_to
+        targetX: 592
+        targetY: 1048
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 504 && leader.x <= 584 && leader.y >= 1200 && leader.y <= 1264 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 90000
+      # 186-TP22 obj=3085
+      - action: walk_to
+        targetX: 400
+        targetY: 1240
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 280 && leader.x <= 360 && leader.y >= 1088 && leader.y <= 1152 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP23 obj=3087
+      - action: walk_to
+        targetX: 160
+        targetY: 1024
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 184 && leader.x <= 264 && leader.y >= 848 && leader.y <= 912 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP24 obj=3089
+      - action: walk_to
+        targetX: 400
+        targetY: 776
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 280 && leader.x <= 360 && leader.y >= 592 && leader.y <= 656 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP25 obj=3091
+      - action: walk_to
+        targetX: 160
+        targetY: 624
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 168 && leader.x <= 248 && leader.y >= 424 && leader.y <= 488 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # 186-TP26 obj=3093
+      - action: walk_to
+        targetX: 400
+        targetY: 360
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x >= 280 && leader.x <= 360 && leader.y >= 240 && leader.y <= 304 && dynamic.triggerActive == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 45000
+      # Trigger Phoenix obj=3116 (256, 240) -> Team 203 -> Wind Spirit Bead (263) -> auto warp Scene 189 (Anu joins!)
+      - action: walk_to
+        targetX: 256
+        targetY: 240
+        condition: "worldBattle.active == true || dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: capture
+        name: "c6-s0-03-phoenix-battle"
+        segmentName: "C6-S1"
+        expectedGoal: "Phoenix boss battle (Team 203) in Shenmu Forest"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      # Post-Phoenix cutscene -> Scene 189 (Anu joins!)
+      - action: advance_dialogue
+        condition: "world.sceneId == 189 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+      - action: capture
+        name: "c6-s1-02-anu-joined"
+        segmentName: "C6-S1"
+        expectedGoal: "Scene 189 after Phoenix boss with Anu joined"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 189"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C6_S1"
+        slot: 1
+
+  - name: C6-S2
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c6-s2"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s2"
+    settingsPath: "user://t3-e2e-c6-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C6_S1"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 189 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Scene 189 -> Scene 185 via obj=3156 (1248, 1104)
+      - action: walk_to
+        targetX: 1248
+        targetY: 1104
+        condition: "world.sceneId == 185"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 185 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 185 -> trigger obj=3014 (736, 1200) -> exit obj=3011 (336, 1400) -> Scene 188
+      - action: walk_to
+        targetX: 736
+        targetY: 1200
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 336
+        targetY: 1400
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 188"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 188 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 188 -> step EXACTLY on obj=3155 (1328, 1000, md=4 threshold=16) to open barrier obj=3153/3154 -> exit obj=3151 (1552, 1000) -> Scene 187
+      - action: walk_to
+        targetX: 1328
+        targetY: 1000
+        requireExactTarget: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "leader.x == 1328 && leader.y == 1000"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1552
+        targetY: 1000
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 187"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 187 -> Scene 180 via obj=3132 (1824, 1008)
+      - action: walk_to
+        targetX: 1824
+        targetY: 1008
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 180"
+        timeoutMs: 120000
+      - action: wait
+        condition: "world.sceneId == 180 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 180 -> Scene 203 via obj=2955 (1824, 1072)
+      - action: walk_to
+        targetX: 1824
+        targetY: 1072
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 203"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 203 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 203 (Dali Entrance) -> trigger gate guard cutscene near (1424, 424) -> Scene 207 (Dali City) via obj=3384 (1568, 384)
+      - action: walk_to
+        targetX: 1568
+        targetY: 384
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true || world.sceneId == 207"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1568
+        targetY: 384
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 207"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 207 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: capture
+        name: "c6-s0-05-dali-city"
+        segmentName: "C6-S2"
+        expectedGoal: "Scene 207 Dali City arrived"
+        settleFrames: 2
+
+      # Scene 207 (Dali City) -> visit White Miao Chief Hall (Scene 206) via obj=3461 (464, 280) to clear Qilin Cave guard obj=3473
+      - action: walk_to
+        targetX: 464
+        targetY: 1288
+        condition: "leader.y <= 1344"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 304
+        targetY: 792
+        condition: "leader.y <= 848"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 464
+        targetY: 280
+        condition: "world.sceneId == 206"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 206 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Scene 206: trigger Chief meeting obj=3442 (864, 1280) -> clears guard obj=3473 -> exit obj=3440 (1520, 1608) -> Scene 207
+      - action: walk_to
+        targetX: 864
+        targetY: 1280
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 120000
+      - action: walk_to
+        targetX: 1520
+        targetY: 1608
+        condition: "world.sceneId == 207 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1520
+        targetY: 1608
+        condition: "world.sceneId == 207"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 207 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 207 (Dali City) -> SE road waypoints -> Scene 213 via obj=3471 (1712, 824)
+      - action: walk_to
+        targetX: 304
+        targetY: 792
+        condition: "leader.y >= 740"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 464
+        targetY: 1288
+        condition: "leader.y >= 1220"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1472
+        targetY: 1664
+        condition: "leader.x >= 1400 && leader.y >= 1600"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 1840
+        targetY: 1312
+        condition: "leader.x >= 1780 && leader.y <= 1380"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 1712
+        targetY: 824
+        condition: "world.sceneId == 213 || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1712
+        targetY: 824
+        condition: "world.sceneId == 213"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 213 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 213 -> Scene 202 (Fire Qilin Cave) via obj=3586 (608, 432)
+      - action: walk_to
+        targetX: 608
+        targetY: 432
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 202"
+        timeoutMs: 120000
+      - action: wait
+        condition: "world.sceneId == 202 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Scene 202: Fire Qilin obj=3354 (1584, 1448) -> Team 224 -> Fire Spirit Bead (266) + Qilin Horn (276)
+      # IMPORTANT: Do NOT include worldBattle.active in walk_to condition (roaming monsters also trigger battles without dialogue!)
+      - action: walk_to
+        targetX: 1584
+        targetY: 1448
+        objectId: 3354
+        interactOnArrival: true
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: capture
+        name: "c6-s0-06-fire-qilin-battle"
+        segmentName: "C6-S2"
+        expectedGoal: "Fire Qilin boss battle (Team 224) in Scene 202"
+        settleFrames: 2
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 300000
+        maxRounds: 45
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 120000
+
+      # Return to Dali City Scene 207: Scene 202 obj=3353 (1776, 1320) -> Scene 213 -> obj=3587 (208, 1640) -> Scene 207
+      - action: walk_to
+        targetX: 1776
+        targetY: 1320
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 213"
+        timeoutMs: 180000
+      - action: wait
+        condition: "world.sceneId == 213 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 208
+        targetY: 1640
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 207"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 207 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: assert
+        assertions:
+          - "world.sceneId == 207"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C6_S2"
+        slot: 1
+
+
+  - name: C6-S3
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c6-s3"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s3"
+    settingsPath: "user://t3-e2e-c6-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C6_S2"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 207 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Scene 207 (Dali City) -> Nvwa Temple Entrance obj=3462 (512, 912) -> Scene 212 -> Scene 204
+      - action: walk_to
+        targetX: 1840
+        targetY: 1312
+        condition: "leader.y >= 1240"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1472
+        targetY: 1664
+        condition: "leader.x <= 1560 && leader.y >= 1580"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 464
+        targetY: 1288
+        condition: "leader.x <= 560 && leader.y <= 1360"
+        timeoutMs: 90000
+      - action: walk_to
+        targetX: 512
+        targetY: 912
+        condition: "world.sceneId == 212"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 212 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1376
+        targetY: 704
+        condition: "world.sceneId == 204 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1376
+        targetY: 704
+        condition: "world.sceneId == 204"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 204 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: capture
+        name: "c6-s3-01-nvwa-temple"
+        segmentName: "C6-S3"
+        expectedGoal: "Scene 204 Nvwa Temple before Huihun Xianmeng"
+        settleFrames: 2
+
+      # Scene 204 -> walk to bottom of stairs, hold Up (NE) to climb stairs cleanly, then enter inner hall obj=3406 (1104, 792) -> Nvwa Statue obj=3430 (1216, 736) -> Scene 201 -> Scene 247 (Huihun Xianmeng!)
+      - action: walk_to
+        targetX: 576
+        targetY: 1248
+        condition: "leader.x >= 544 && leader.y <= 1280"
+        timeoutMs: 30000
+      - action: key_hold
+        key: "Up"
+        condition: "leader.x >= 944 && leader.y <= 992"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 944
+        targetY: 944
+        condition: "leader.x <= 960 && leader.y <= 952"
+        timeoutMs: 20000
+      - action: key_hold
+        key: "Up"
+        condition: "leader.x >= 1040 && leader.y <= 880"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1088
+        targetY: 848
+        condition: "dialogue.active == true || world.sceneId == 201 || world.sceneId == 247"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 247 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+      - action: capture
+        name: "c6-s3-02-huihun-start"
+        segmentName: "C6-S3"
+        expectedGoal: "Scene 247 Huihun Xianmeng 10 years ago"
+        settleFrames: 2
+
+      # Scene 247 -> trigger obj=4351 (1072, 1768) -> 2 scripted battles (Team 102 & Team 113) -> exit obj=4365 (896, 1152) -> Scene 255
+      - action: walk_to
+        targetX: 1072
+        targetY: 1768
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 30
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 180000
+        maxRounds: 30
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 896
+        targetY: 1152
+        condition: "world.sceneId == 255 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 255 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 255 -> exit obj=4466 (192, 928) -> Scene 249
+      - action: walk_to
+        targetX: 192
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 249"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 249 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 249 -> trigger obj=4394 (1024, 944) -> exit obj=4371 (1328, 744) -> Scene 256
+      - action: walk_to
+        targetX: 1024
+        targetY: 944
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1328
+        targetY: 744
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 256"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 256 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 256 -> Scene 257 via obj=4486 (1696, 1440)
+      - action: walk_to
+        targetX: 1696
+        targetY: 1440
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 257"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 257 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 257 -> trigger obj=4535 (1552, 1304) -> exit obj=4531 (1824, 1456) -> Scene 248 (Prison)
+      - action: walk_to
+        targetX: 1552
+        targetY: 1304
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 248"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 248 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 248: Meet Empress Wu (obj=4368 at 1424, 1048) -> unlocks guard obj=4569 in Scene 263
+      - action: walk_to
+        targetX: 1424
+        targetY: 1048
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 120000
+
+      # Go fetch TianShe Staff (item 195): 248 -> 257 -> 256 -> 258 -> 250 -> 262 -> 263 -> 264 -> 266
+      - action: walk_to
+        targetX: 400
+        targetY: 744
+        condition: "world.sceneId == 257"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 257 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 656
+        targetY: 1720
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 256"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 256 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 1344
+        targetY: 1248
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 258"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 258 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 880
+        targetY: 1544
+        condition: "world.sceneId == 250 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 250 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1040
+        targetY: 696
+        condition: "world.sceneId == 262 || dialogue.active == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 262 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 864
+        targetY: 928
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 263"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 263 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 304
+        targetY: 376
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 264 || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 304
+        targetY: 376
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 264"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 264 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 752
+        targetY: 632
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 266"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 266 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Pick up TianShe Staff obj=4649 (1504, 640)
+      - action: walk_to
+        targetX: 1504
+        targetY: 640
+        objectId: 4649
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      # Return to Prison Scene 248: 266 -> 264 -> 263 -> 262 -> 250 -> 258 -> 256 -> 257 -> 248
+      - action: walk_to
+        targetX: 560
+        targetY: 888
+        condition: "world.sceneId == 264"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 264 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1760
+        targetY: 1600
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 263"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 263 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1808
+        targetY: 1704
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 262"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 262 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 464
+        targetY: 1480
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 250"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 250 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 304
+        targetY: 680
+        condition: "world.sceneId == 258"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 258 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 672
+        targetY: 1680
+        condition: "world.sceneId == 256"
+        timeoutMs: 60000
+      - action: wait
+        condition: "world.sceneId == 256 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1696
+        targetY: 1440
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 257"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 257 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+      - action: walk_to
+        targetX: 1824
+        targetY: 1456
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 248"
+        timeoutMs: 90000
+      - action: wait
+        condition: "world.sceneId == 248 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 15000
+
+      # Hand TianShe Staff to Empress Wu (obj=4368 at 1424, 1048) -> auto warps to Scene 254!
+      - action: walk_to
+        targetX: 1424
+        targetY: 1048
+        objectId: 4368
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true || world.sceneId == 254"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 254 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 120000
+
+      # Scene 254 -> obj=4464 (1232, 1160) -> Water Demon Beast cutscene -> Scene 253
+      - action: walk_to
+        targetX: 1232
+        targetY: 1160
+        condition: "dialogue.active == true || dynamic.triggerActive == true || world.sceneId == 253"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 253 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+
+      # Scene 253 -> obj=4443 (480, 448) -> Team 315 battle -> exit obj=4440 (1808, 1144) -> Scene 251
+      - action: walk_to
+        targetX: 480
+        targetY: 448
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dynamic.triggerActive == true || dialogue.active == true"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "worldBattle.active == true && ui.battleViewVisible == true"
+        timeoutMs: 60000
+      - action: world_battle_rounds
+        battleGoal: win
+        condition: "worldBattle.active == false && worldBattle.lastOutcome == Won"
+        timeoutMs: 240000
+        maxRounds: 40
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1808
+        targetY: 1144
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 251"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 251 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 251 -> obj=4412 (352, 1440) -> auto warps Scene 252 -> Scene 267 (Yuhang 10 years ago!)
+      - action: walk_to
+        targetX: 352
+        targetY: 1440
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "dialogue.active == true || world.sceneId == 252 || world.sceneId == 267"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 267 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+      - action: capture
+        name: "c6-s3-03-yuhang-10yrs-ago"
+        segmentName: "C6-S3"
+        expectedGoal: "Scene 267 Mountain God Temple 10 years ago"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 267"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C6_S3"
+        slot: 1
+
+
+  - name: C6-S4
+    battleCapacity: 60
+    saveNamespace: "user://t3-e2e-c6-s4"
+    cleanupSaveBefore: true
+    cleanupSaveAfter: false
+    titleMenu: true
+    language: "zh-Hans"
+    saveDirectory: "user://t3-e2e-c6-s4"
+    settingsPath: "user://t3-e2e-c6-settings.json"
+    steps:
+      - action: import_checkpoint
+        checkpointName: "C6_S3"
+        slot: 1
+      - action: wait
+        condition: "updates >= 1 && title.active == true && title.phase == IntroLogo"
+        timeoutMs: 25000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == IntroTitleSplash"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == MainMenu && slot1.exists == true"
+        timeoutMs: 10000
+      - action: key_tap
+        key: "Down"
+      - action: wait
+        condition: "title.selectedOption == LoadGame"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == LoadSlotSelect && title.selectedLoadSlot == 1"
+        timeoutMs: 5000
+      - action: key_tap
+        key: "Enter"
+      - action: wait
+        condition: "title.phase == Playing && world.sceneId == 267 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 25000
+
+      # Scene 267 -> Scene 269 (Mountain God Temple interior) via obj=4657 (1072, 680)
+      - action: walk_to
+        targetX: 1072
+        targetY: 680
+        condition: "world.sceneId == 269"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 269 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+      # Scene 269 -> trigger obj=4676 (832, 352) then interact obj=4674 (848, 360) for Handkerchief (item 292)
+      - action: walk_to
+        targetX: 832
+        targetY: 352
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 848
+        targetY: 360
+        objectId: 4674
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      # Exit Scene 269 -> Scene 267 -> Scene 270 -> Scene 268 (Yuhang 10 yrs ago)
+      - action: walk_to
+        targetX: 416
+        targetY: 528
+        condition: "world.sceneId == 267"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 267 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1504
+        targetY: 960
+        condition: "world.sceneId == 270"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 270 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1840
+        targetY: 1952
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 268"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 268 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 268 -> Scene 271 (Inn) via obj=4666 (1264, 600) -> talk to Aunt obj=4707 (1040, 1624) -> exit obj=4704 (992, 1696)
+      - action: walk_to
+        targetX: 1264
+        targetY: 600
+        condition: "world.sceneId == 271"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 271 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1040
+        targetY: 1624
+        objectId: 4707
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 992
+        targetY: 1696
+        condition: "world.sceneId == 268"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 268 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 268 -> Scene 274 (Harbor) via obj=4664 (1712, 1128)
+      - action: walk_to
+        targetX: 1712
+        targetY: 1128
+        condition: "world.sceneId == 274"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 274 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Buy Wooden Sword (item 166, Stores[3].Items[0]) in Blacksmith Scene 277 via obj=4721 (416, 1328)
+      - action: walk_to
+        targetX: 416
+        targetY: 1328
+        condition: "world.sceneId == 277"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 277 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 880
+        targetY: 776
+        objectId: 4735
+        interactOnArrival: true
+        condition: "dialogue.active == true || shop.active == true"
+        timeoutMs: 45000
+      - action: shop_interact
+        shopAction: "buy"
+        itemIndex: 0
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 624
+        targetY: 904
+        condition: "world.sceneId == 274"
+        timeoutMs: 45000
+      - action: advance_dialogue
+        condition: "world.sceneId == 274 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 274 -> face Boatman obj=4725 (1056, 1424) and use Handkerchief (item 292) -> auto cutscene Scene 269 -> Scene 274 (boat departure, enables obj=4662!)
+      - action: walk_to
+        targetX: 1056
+        targetY: 1424
+        objectId: 4725
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: menu_use_item
+        objectId: 292
+        timeoutMs: 30000
+      - action: advance_dialogue
+        condition: "world.sceneId == 274 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+
+      # Return to Mountain God Temple Scene 267: 274 -> 268 -> 270 -> 267
+      - action: walk_to
+        targetX: 192
+        targetY: 1680
+        condition: "world.sceneId == 268"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 268 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 304
+        targetY: 1160
+        condition: "world.sceneId == 270"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 270 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 160
+        targetY: 144
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 267"
+        timeoutMs: 120000
+      - action: advance_dialogue
+        condition: "world.sceneId == 267 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+
+      # Scene 267: obj=4662 (1008, 712) -> obj=4661 (1120, 1616) -> obj=4663 (928, 1696) trade Wooden Sword (166) for Water Spirit Bead (265) -> auto warps Scene 204 (Phoenix Egg 275!)
+      - action: walk_to
+        targetX: 1008
+        targetY: 712
+        objectId: 4662
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1120
+        targetY: 1616
+        objectId: 4661
+        interactOnArrival: true
+        condition: "dialogue.active == true || dynamic.triggerActive == true"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "dialogue.active == false && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 928
+        targetY: 1696
+        objectId: 4663
+        interactOnArrival: true
+        condition: "dialogue.active == true || world.sceneId == 204"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 204 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 180000
+      - action: capture
+        name: "c6-s4-01-phoenix-egg-nvwa"
+        segmentName: "C6-S4"
+        expectedGoal: "Scene 204 returned from Huihun Xianmeng with Water Spirit Bead & Phoenix Egg"
+        settleFrames: 2
+
+      # Return from Nvwa Temple Scene 204 -> Scene 212 -> 207 -> 203 -> 180 -> 187 -> 177 -> 175 (Shenggu's House)
+      - action: walk_to
+        targetX: 1088
+        targetY: 848
+        condition: "leader.x <= 1104 && leader.y >= 832 && dynamic.triggerActive == false && dynamic.phase == Exploring"
+        timeoutMs: 45000
+      - action: key_hold
+        key: "Down"
+        condition: "leader.x <= 640 && leader.y >= 1180"
+        timeoutMs: 30000
+      - action: walk_to
+        targetX: 208
+        targetY: 1448
+        condition: "world.sceneId == 212"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 212 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 432
+        targetY: 1336
+        condition: "world.sceneId == 207"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 207 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 464
+        targetY: 1288
+        condition: "leader.y >= 1220"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 288
+        targetY: 1776
+        condition: "world.sceneId == 203"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 203 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 160
+        targetY: 480
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 180"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 180 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1696
+        targetY: 1424
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 187"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 187 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1840
+        targetY: 1184
+        autoBattleOnEncounter: true
+        battleGoal: win-or-escape
+        condition: "world.sceneId == 177"
+        timeoutMs: 90000
+      - action: advance_dialogue
+        condition: "world.sceneId == 177 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 60000
+      - action: walk_to
+        targetX: 1472
+        targetY: 688
+        condition: "world.sceneId == 175"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 175 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 30000
+
+      # Scene 175 -> talk to Shenggu obj=2876 (784, 584) -> Scene 173 (Linger gives birth!) -> obj=2863 (656, 520) -> Scene 175 C6_END!
+      - action: walk_to
+        targetX: 784
+        targetY: 584
+        objectId: 2876
+        interactOnArrival: true
+        condition: "dialogue.active == true || world.sceneId == 173"
+        timeoutMs: 60000
+      - action: advance_dialogue
+        condition: "world.sceneId == 173 && world.enteringScene == false && dynamic.triggerActive == false && dialogue.active == false && dynamic.phase == Exploring && compositor.fadeStep == -1"
+        timeoutMs: 240000
+      - action: capture
+        name: "c6-s4-02-linger-baby"
+        segmentName: "C6-S4"
+        expectedGoal: "Scene 173 Shenggu's House after Linger gives birth (C6_END, ready for Trial Cave)"
+        settleFrames: 2
+      - action: assert
+        assertions:
+          - "world.sceneId == 173"
+          - "worldBattle.active == false"
+          - "party.leaderHp > 0"
+      - action: menu_save
+        slot: 1
+      - action: export_checkpoint
+        checkpointName: "C6_END"
+        slot: 1
