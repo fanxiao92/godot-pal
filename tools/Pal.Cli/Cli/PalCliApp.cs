@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Text;
 using Pal.Cli.Commands;
 using Pal.Cli.Core;
+using Pal.Cli.Testing;
 
 namespace Pal.Cli.Cli;
 
@@ -44,8 +45,11 @@ public static class PalCliApp
         IPalCommandModule[] modules =
         [
             new LintCommandModule(),
-            new ArchAndAffectedCommandModule(),
+            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner()),
             new GodotCommandModule(),
+            new TestOrchestrationCommandModule(),
+            new CiCommandModule(),
+            new ReportCommandModule(),
             new InspectCommandModule(),
             new SolveBattleCommandModule(),
             new OracleCommandModule(),

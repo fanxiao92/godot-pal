@@ -54,6 +54,12 @@ public sealed class PalCommandContext
 
     public object? E2E { get; set; }
 
+    public List<string> L1Anomalies { get; } = new();
+
+    public bool ResourceLintPassed { get; set; }
+
+    public string? FailureStatusOverride { get; set; }
+
     public bool SuppressSummaryJsonLine { get; set; }
 }
 
@@ -86,7 +92,8 @@ public sealed class PalCommandExecutor
         ParseResult parseResult,
         string commandLabel,
         Func<PalCommandContext, CancellationToken, Task> action,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<PalCommandContext, RunSummary, CancellationToken, Task>? onSummaryWritten = null)
     {
         var sw = Stopwatch.StartNew();
         var explicitRepoRoot = parseResult.GetValue(_globalOptions.RepoRoot);
@@ -122,7 +129,7 @@ public sealed class PalCommandExecutor
         }
         catch (Exception ex)
         {
-            status = "error";
+            status = string.IsNullOrWhiteSpace(context.FailureStatusOverride) ? "error" : context.FailureStatusOverride;
             errorMsg = ex.Message;
             exitCode = 1;
             Console.Error.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
@@ -148,6 +155,11 @@ public sealed class PalCommandExecutor
         };
 
         var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
+        if (onSummaryWritten is not null)
+        {
+            await onSummaryWritten(context, summary, cancellationToken).ConfigureAwait(false);
+        }
+
         if (emitJson && !context.SuppressSummaryJsonLine)
         {
             Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
