@@ -68,7 +68,7 @@ internal static class AcceptedBattleExportAssertions
         AssertThat(receipt.SetupPath.StartsWith(exportDirectory + "/", StringComparison.Ordinal)).IsTrue();
         AssertThat(receipt.FixedDataPath.StartsWith(exportDirectory + "/", StringComparison.Ordinal)).IsTrue();
         var root = new DirectoryInfo(ProjectSettings.GlobalizePath("res://"));
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "pal.ps1"))) root = root.Parent;
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "GodotPal.sln"))) root = root.Parent;
         AssertThat(root is not null).IsTrue();
         string setupJson = File.ReadAllText(Path.Combine(root!.FullName, receipt.SetupPath));
         string fixedJson = File.ReadAllText(Path.Combine(root.FullName, receipt.FixedDataPath));

@@ -13,15 +13,12 @@ Load this reference when triaging real-flow battle failures, running the offline
 
 Run through the front door (see [tools/Pal.SolveBattle/README.md](../../../../tools/Pal.SolveBattle/README.md) for full flags and schema):
 
-```powershell
+```bash
 # Single battle (use --summary --quiet --out <report.json> to avoid flooding stdout with full JSON)
-pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
-  --input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] `
-  [--goal win|lose|win-or-escape|continue-game] --summary --quiet --out <report.json>
+make solve-battle ARGS="--input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] --summary --quiet --out <report.json>"
 
 # Batch solve (each item carries its own input/data/goal/budget/equipmentPlan)
-pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
-  --batch <manifest.json> --out <fresh-directory>
+make solve-battle ARGS="--batch <manifest.json> --out <fresh-directory>"
 ```
 
 - **Goals**: `win`, `lose`, `win-or-escape`, `continue-game`. Default goal follows the accepted `BattleSource` (Story without loss branch -> `win`; Story with loss branch -> `continue-game`; Encounter -> `win-or-escape` unless explicitly overridden by the scenario). Never override a scenario's required outcome to fake a pass.
@@ -35,11 +32,11 @@ pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
 
 When a real-flow battle cannot be solved within scope:
 
-1. **Reproduce offline first**: run `./pal.ps1 solve-battle --input <battles/<id>/battle-setup.json> --summary --quiet --out <report.json>` before re-running GPU E2E. Iterate offline until `conclusion=found` and `verified=true` (seconds per run instead of minutes on GPU).
+1. **Reproduce offline first**: run `make solve-battle ARGS="--input <battles/<id>/battle-setup.json> --summary --quiet --out <report.json>"` before re-running GPU E2E. Iterate offline until `conclusion=found` and `verified=true` (seconds per run instead of minutes on GPU).
 2. Check `nearMisses` and `originalEquipment` to identify the real bottleneck (healing/MP shortage, missing wine/invisibility consumables, missing equipment, under-leveled party, or party composition).
 3. Optionally test a hypothetical `--equipment-plan` offline to confirm whether a shop purchase or gear swap makes the fight solvable.
 4. Update the **real YAML scenario** using only legitimate player actions before the fight:
-   - Walk to a reachable shop or chest (`Inspect-PalWorld.ps1 -Scene <id> -Loot`) to acquire consumables/equipment.
+   - Walk to a reachable shop or chest (`make inspect ARGS="--scene <id>"`) to acquire consumables/equipment.
    - Equip gear or use recovery items via real menus (`menu_equip_item`, `menu_use_item`).
    - Train/level up legitimately or adjust party setup in-world.
 5. Record the exact scenario change and re-run E2E from the real flow. **Never** edit battle data, formulas, RNG, or solver logic to cheat, and never use presentation-mode `Recover` to bypass a hard gameplay fight.
@@ -50,8 +47,8 @@ Battle presentation mode enters a battle directly from JSON/template to verify b
 
 - **Build isolation**: Compiled only under `#if DEBUG` (absent from `Release` and `ExportRelease` builds;发行 builds reject all presentation flags with exit `1`).
 - **Actual invocation**: There is no dedicated `pal` subcommand or `--script`/`--profile` flag. Pass Main arguments inside the YAML scenario's `args` array and run:
-  ```powershell
-  pwsh -NoProfile -NonInteractive -File ./pal.ps1 test e2e --gpu --scenario <case.yaml> --scope full --out <fresh-run>
+  ```bash
+  make e2e SCENARIO=<case.yaml> OUT=<fresh-run> ARGS="--scope full"
   ```
 - **Two mutually exclusive Main argument routes**:
   1. **Captured basis (+ optional template)**: `--battle-presentation-setup <setup.json>` + `--battle-presentation-data <canonical-data.json>` + `--battle-presentation-plan <plan.json>` (preserves exported world context).
@@ -64,4 +61,4 @@ Battle presentation mode enters a battle directly from JSON/template to verify b
   - Golden directories are namespaced by **`scenarioName`** (`<goldenDir>/<scenarioName>/<frameName>.png`), not `version`. Always use a dedicated new `scenarioName` for new presentation cases so existing canonical goldens are untouched.
   - Run a first fresh GPU process with `--update-golden` only to bootstrap the new scenario baseline, then run a **second fresh GPU process without `--update-golden`** at `0%` tolerance and verify `0%` diff, exact PNG SHA256 equality, `DataVersion`, `EventHash`, and `L1–L3` checks.
 - **Report scope**:
-  - `DiagnosticBundleWriter`, phase JSON, `run-summary.json`, and `TestReport.psm1` record `Mode=presentation`, `GameplayEligible=false`, and label passes as **“表现验证，未走真实流程”** (`e2e.verificationCounts.presentationPassed`, excluded from `gameplayPassed`). Mixed or unknown scopes are never counted as gameplay passes.
+  - `DiagnosticBundleWriter`, phase JSON, `run-summary.json`, and `TestReportEngine` record `Mode=presentation`, `GameplayEligible=false`, and label passes as **“表现验证，未走真实流程”** (`e2e.verificationCounts.presentationPassed`, excluded from `gameplayPassed`). Mixed or unknown scopes are never counted as gameplay passes.

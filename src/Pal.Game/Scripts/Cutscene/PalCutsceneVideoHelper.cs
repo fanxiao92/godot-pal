@@ -6,7 +6,7 @@ using Pal.Game.Resources;
 namespace Pal.Game.Cutscene;
 
 /// <summary>Optional WIN95 AVI (1..6.avi -> prepared 1..6.ogv VideoStreamTheora) runtime resolver (M9-9 #314).
-/// Offline AVI->OGV transcoding lives exclusively in scripts/Prepare-CutsceneVideos.ps1.
+/// Offline AVI->OGV transcoding lives exclusively in `make assets-prepare` (`Pal.Cli assets prepare --domain cutscene-videos`).
 /// Gracefully returns false whenever prepared OGV files are missing or running under --headless,
 /// allowing seamless fallback to built-in RNG/FBP/Splash cutscenes.</summary>
 public static class PalCutsceneVideoHelper

@@ -44,7 +44,7 @@ public sealed record FixedArchiveDeclaration(
 /// Single static source of truth for 《仙剑奇侠传 1998 柔情版》(WIN95) engine-hardcoded global assets
 /// and fixed-structure archive per-chunk declarations (DATA/SSS/PAT/RNG).
 /// Consumed uniformly by exporters (<see cref="WorldBundleExporter"/>, <see cref="CutsceneExporter"/>),
-/// closure auditors (<see cref="CampaignClosureAuditor"/>), and asset preparation (<c>T3Assets.psm1</c>).
+/// closure auditors (<see cref="CampaignClosureAuditor"/>), and asset preparation (<c>Pal.Cli</c> <c>AssetStagingPipeline</c>).
 /// </summary>
 public static class Win95AssetBaseline
 {

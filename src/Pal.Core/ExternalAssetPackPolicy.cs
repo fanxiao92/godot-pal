@@ -48,7 +48,7 @@ public static class ExternalAssetPackPolicy
     public const string PatchPackKind = "patch";
     public const string ManifestDirectoryUri = CanonicalAssetRootUri + "/Packs";
     public const string WorktreeLocalRelativeDir = ".artifacts/asset-packs";
-    public const string PrepareCommandHint = "./pal.ps1 assets pack";
+    public const string PrepareCommandHint = "make assets-pack";
 
     /// <summary>Extracts optional <c>--assets-pck-dir &lt;dir&gt;</c> from user CLI arguments
     /// without altering the remaining flags. Rejects duplicate or valueless occurrences.</summary>

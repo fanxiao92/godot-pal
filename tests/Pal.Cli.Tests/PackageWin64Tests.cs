@@ -1,0 +1,656 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Pal.Cli.Tests.Fixtures;
+using Xunit;
+
+namespace Pal.Cli.Tests;
+
+public sealed class FakeConsoleExeFixture : IDisposable
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private readonly string _rootDir;
+
+    public FakeConsoleExeFixture()
+    {
+        _rootDir = Path.Combine(Path.GetTempPath(), $"pal-fake-console-{Guid.NewGuid():N}");
+        var projDir = Path.Combine(_rootDir, "proj");
+        OutputDir = Path.Combine(_rootDir, "out");
+        Directory.CreateDirectory(projDir);
+        Directory.CreateDirectory(OutputDir);
+
+        var csproj = """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <OutputType>Exe</OutputType>
+                <TargetFramework>net10.0</TargetFramework>
+                <AssemblyName>Pal.Game.console</AssemblyName>
+                <ImplicitUsings>enable</ImplicitUsings>
+                <Nullable>enable</Nullable>
+                <UseAppHost>true</UseAppHost>
+              </PropertyGroup>
+            </Project>
+            """;
+
+        var programCs = """
+            var mode = Environment.GetEnvironmentVariable("PAL_FAKE_SMOKE_MODE") ?? "pass";
+            var packDir = Environment.GetEnvironmentVariable("PAL_ASSETS_PACK_DIR");
+            if (!string.IsNullOrEmpty(packDir))
+            {
+                Console.Error.WriteLine($"ERR: PAL_ASSETS_PACK_DIR was not removed ({packDir})");
+                return 99;
+            }
+
+            var isoProbe = OperatingSystem.IsWindows()
+                ? Environment.GetEnvironmentVariable("APPDATA")
+                : Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+            if (string.IsNullOrEmpty(isoProbe) || !isoProbe.Contains("user-home", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine($"ERR: isolated user:// env not applied ({isoProbe})");
+                return 98;
+            }
+
+            if (args.Length == 1 && args[0] == "--version")
+            {
+                if (mode == "fail-smoke3-version")
+                {
+                    Console.WriteLine("4.6.0.stable.mono.official.000000000");
+                    return 0;
+                }
+                if (mode == "fail-smoke3-exit")
+                {
+                    Console.WriteLine("4.7.2.stable.mono.official.ed1daf0bf");
+                    return 2;
+                }
+                Console.WriteLine("4.7.2.stable.mono.official.ed1daf0bf");
+                return 0;
+            }
+
+            if (args.Length == 1 && args[0] == "--headless")
+            {
+                if (mode == "fail-smoke1-exit")
+                {
+                    Console.Error.WriteLine("Missing required external asset pack: pal-assets.pck");
+                    return 0;
+                }
+                if (mode == "fail-smoke1-stderr")
+                {
+                    Console.Error.WriteLine("unrelated failure");
+                    return 1;
+                }
+                Console.Error.WriteLine("Missing required external asset pack: pal-assets.pck");
+                return 1;
+            }
+
+            if (args.Contains("--unknown-smoke-flag", StringComparer.Ordinal))
+            {
+                if (mode == "fail-smoke2-exit")
+                {
+                    Console.Error.WriteLine("Unknown argument: --unknown-smoke-flag");
+                    return 0;
+                }
+                if (mode == "fail-smoke2-missing-assets")
+                {
+                    Console.Error.WriteLine("Missing required external asset pack: --unknown-smoke-flag");
+                    return 1;
+                }
+                if (mode == "fail-smoke2-stderr")
+                {
+                    Console.Error.WriteLine("generic failure");
+                    return 1;
+                }
+                Console.Error.WriteLine("Unknown argument: --unknown-smoke-flag");
+                return 1;
+            }
+
+            Console.Error.WriteLine($"Unexpected args: {string.Join(' ', args)}");
+            return 97;
+            """;
+
+        File.WriteAllText(Path.Combine(projDir, "Pal.Game.console.csproj"), csproj, Utf8NoBom);
+        File.WriteAllText(Path.Combine(projDir, "Program.cs"), programCs, Utf8NoBom);
+
+        var dotnetExe = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+        if (string.IsNullOrWhiteSpace(dotnetExe) || !File.Exists(dotnetExe))
+        {
+            dotnetExe = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        }
+
+        var buildRes = PalCliProcessRunner.RunProcess(
+            dotnetExe,
+            ["build", Path.Combine(projDir, "Pal.Game.console.csproj"), "-c", "Release", "-o", OutputDir, "--nologo", "-v", "quiet", "--disable-build-servers"],
+            projDir,
+            timeout: TimeSpan.FromSeconds(120));
+        if (buildRes.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"Failed to build fake Pal.Game.console.exe (exit {buildRes.ExitCode}):\n{buildRes.StdOut}\n{buildRes.StdErr}");
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var unixHost = Path.Combine(OutputDir, "Pal.Game.console");
+            var exeAlias = Path.Combine(OutputDir, "Pal.Game.console.exe");
+            File.Copy(unixHost, exeAlias, overwrite: true);
+            File.SetUnixFileMode(
+                exeAlias,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+    }
+
+    public string OutputDir { get; }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_rootDir))
+            {
+                Directory.Delete(_rootDir, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup.
+        }
+    }
+}
+
+[Collection("PalEnvSerial")]
+public sealed class PackageWin64Tests : IClassFixture<FakeConsoleExeFixture>
+{
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private const string PinnedVersion = "4.7.2.stable.mono.official.ed1daf0bf";
+    private const string PinnedTemplateVersion = "4.7.2.stable.mono";
+
+    private readonly FakeConsoleExeFixture _fakeConsole;
+
+    public PackageWin64Tests(FakeConsoleExeFixture fakeConsole)
+    {
+        _fakeConsole = fakeConsole;
+    }
+
+    [Theory]
+    [InlineData("../evil")]
+    [InlineData("v1..2")]
+    [InlineData("bad version")]
+    [InlineData("-leading-dash")]
+    [InlineData("v1/2")]
+    [InlineData("   ")]
+    public void PackageWin64_InvalidVersion_FailsClosedBeforeInvokingDotnetOrGodot(string badVersion)
+    {
+        using var fixture = new FakeRepoFixture();
+        fixture.WriteFakeDotnet(exitCode: 0);
+        var outDir = fixture.CreateArtifactDir("pkg-invalid-ver");
+        var env = fixture.CreateIsolatedEnv();
+
+        var result = PalCliProcessRunner.RunCli(
+            ["package", "win64", "--version", badVersion, "--repo-root", fixture.RepoDir, "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Invalid --version", result.StdErr, StringComparison.Ordinal);
+        Assert.Empty(fixture.ReadCalls());
+
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+        Assert.True(File.Exists(summaryPath), $"Expected run-summary.json at {summaryPath}");
+        AssertNoUtf8Bom(summaryPath);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Utf8NoBom));
+        Assert.Equal("package win64", doc.RootElement.GetProperty("command").GetString());
+        Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
+        Assert.Contains("Invalid --version", doc.RootElement.GetProperty("errorMsg").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PackageWin64_HappyPath_RunsReleaseLintExportsZipsAuditsHashesAndPassesAllThreeSmokes()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-happy");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_SMOKE_MODE"] = "pass",
+            ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-stripped"),
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--version", "v1.2.3-rc.1",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+                "--json",
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(result.ExitCode == 0, $"Expected exit 0, got {result.ExitCode}.\nSTDOUT:\n{result.StdOut}\nSTDERR:\n{result.StdErr}");
+
+        var calls = fixture.ReadCalls();
+        // 1. Release resource lint
+        Assert.Contains(calls, c => c.Contains("build", StringComparison.Ordinal)
+            && c.Contains("Pal.Game.Tests.csproj", StringComparison.Ordinal)
+            && c.Contains("--configuration Release", StringComparison.Ordinal)
+            && c.Contains("WarningsAsErrors=PAL0007", StringComparison.Ordinal));
+        // 2. Godot import & export with ephemeral Pal.Game.sln and MSBuild isolation env vars
+        Assert.Contains(calls, c => c.StartsWith("godot ", StringComparison.Ordinal) && c.Contains("--editor --import", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.StartsWith("godot ", StringComparison.Ordinal) && c.Contains("--export-release", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == "EXPORT_SLN_EXISTS=1");
+        Assert.Contains(calls, c => c == "EXPORT_MSBUILD_SERVER=1");
+        Assert.Contains(calls, c => c == "EXPORT_NODEREUSE=1");
+        Assert.Contains(calls, c => c == "EXPORT_SHARED=false");
+        // Ephemeral Pal.Game.sln must be cleaned up after export
+        Assert.False(File.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Pal.Game.sln")));
+        // 3. Release dotnet builds + audit-shell-package
+        Assert.Contains(calls, c => c.Contains("Pal.Game.csproj", StringComparison.Ordinal) && c.Contains("-c Release", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.Contains("Pal.Extract.csproj", StringComparison.Ordinal) && c.Contains("-c Release", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.Contains("audit-shell-package", StringComparison.Ordinal));
+
+        // 4. Published artifacts: zip, pck-manifest.txt, SHA256SUMS.txt, run-summary.json
+        var zipFileName = "godot-pal-v1.2.3-rc.1-win-x64-engine.zip";
+        var zipPath = Path.Combine(outDir, zipFileName);
+        var manifestPath = Path.Combine(outDir, "pck-manifest.txt");
+        var shaPath = Path.Combine(outDir, "SHA256SUMS.txt");
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+
+        Assert.True(File.Exists(zipPath), $"Missing zip: {zipPath}");
+        Assert.True(File.Exists(manifestPath), $"Missing manifest: {manifestPath}");
+        Assert.True(File.Exists(shaPath), $"Missing SHA256SUMS.txt: {shaPath}");
+        Assert.True(File.Exists(summaryPath), $"Missing run-summary.json: {summaryPath}");
+
+        AssertNoUtf8Bom(shaPath);
+        AssertNoUtf8Bom(summaryPath);
+
+        // Verify SHA256SUMS.txt exact format & hash match
+        var expectedSha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(zipPath))).ToLowerInvariant();
+        var shaText = File.ReadAllText(shaPath, Utf8NoBom);
+        Assert.Equal($"{expectedSha}  {zipFileName}\n", shaText);
+        Assert.Matches(new Regex(@"^[0-9a-f]{64}  godot-pal-v1\.2\.3-rc\.1-win-x64-engine\.zip\n$"), shaText);
+
+        // Verify zip contents including README-ASSETS.txt (UTF-8 no BOM)
+        using (var archive = ZipFile.OpenRead(zipPath))
+        {
+            var readmeEntry = archive.GetEntry("godot-pal-v1.2.3-rc.1-win-x64/README-ASSETS.txt");
+            Assert.NotNull(readmeEntry);
+            using var ms = new MemoryStream();
+            using (var s = readmeEntry!.Open())
+            {
+                s.CopyTo(ms);
+            }
+
+            var readmeBytes = ms.ToArray();
+            Assert.False(readmeBytes.Length >= 3 && readmeBytes[0] == 0xEF && readmeBytes[1] == 0xBB && readmeBytes[2] == 0xBF);
+            var readmeText = Utf8NoBom.GetString(readmeBytes);
+            Assert.Contains("godot-pal (v1.2.3-rc.1)", readmeText, StringComparison.Ordinal);
+            Assert.Contains("pal-assets.pck", readmeText, StringComparison.Ordinal);
+            Assert.Contains("pal-audio.pck", readmeText, StringComparison.Ordinal);
+            Assert.NotNull(archive.GetEntry("godot-pal-v1.2.3-rc.1-win-x64/Pal.Game.console.exe"));
+        }
+
+        // Verify run-summary.json status and no leaked absolute paths
+        var summaryRaw = File.ReadAllText(summaryPath, Utf8NoBom);
+        Assert.DoesNotContain(fixture.RootDir, summaryRaw, StringComparison.OrdinalIgnoreCase);
+        using var doc = JsonDocument.Parse(summaryRaw);
+        Assert.Equal("package win64", doc.RootElement.GetProperty("command").GetString());
+        Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    [Theory]
+    [InlineData("fail-smoke1-exit", "Smoke 1 failed")]
+    [InlineData("fail-smoke1-stderr", "Smoke 1 failed")]
+    [InlineData("fail-smoke2-exit", "Smoke 2 failed")]
+    [InlineData("fail-smoke2-missing-assets", "Smoke 2 failed")]
+    [InlineData("fail-smoke2-stderr", "Smoke 2 failed")]
+    [InlineData("fail-smoke3-version", "Smoke 3 failed")]
+    [InlineData("fail-smoke3-exit", "Smoke 3 failed")]
+    public void PackageWin64_SmokeFailure_FailsClosedWithErrorSummary(string smokeMode, string expectedDiagnostic)
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir($"pkg-{smokeMode}");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_SMOKE_MODE"] = smokeMode,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--version", "v1.0.0-smoke",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(expectedDiagnostic, result.StdErr, StringComparison.Ordinal);
+
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+        Assert.True(File.Exists(summaryPath));
+        AssertNoUtf8Bom(summaryPath);
+        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Utf8NoBom));
+        Assert.Equal("error", doc.RootElement.GetProperty("status").GetString());
+        Assert.Contains(expectedDiagnostic, doc.RootElement.GetProperty("errorMsg").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void PackageWin64_GodotExportErrorOutput_FailsClosedAndCleansUpEphemeralSln()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-export-err");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_EXPORT_ERROR"] = "1",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--version", "v1.0.0-err",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Godot headless export failed", result.StdErr, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Pal.Game.sln")));
+    }
+
+    [Fact]
+    public void PackageWin64_MissingExportTemplates_FailsClosedBeforeGodotImport()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var emptyTemplatesDir = Path.Combine(fixture.RootDir, "templates-empty");
+        Directory.CreateDirectory(emptyTemplatesDir);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var outDir = fixture.CreateArtifactDir("pkg-no-tpl");
+        var env = fixture.CreateIsolatedEnv();
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--version", "v1.0.0-notpl",
+                "--godot-path", fakeGodot,
+                "--templates-dir", emptyTemplatesDir,
+                "--repo-root", fixture.RepoDir,
+                "--out", outDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("export templates", result.StdErr, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(fixture.ReadCalls(), c => c.Contains("--editor --import", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void PackageWin64_DefaultOutAndVersion_PublishesToDefaultPackageDir()
+    {
+        using var fixture = new FakeRepoFixture();
+        SetupFakeRepoProjects(fixture);
+        var templatesDir = CreateCompleteTemplatesDir(fixture);
+        var fakeGodot = WriteFakePackagingGodot(fixture);
+        WriteFakePackagingDotnet(fixture);
+
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_CONSOLE_DIR"] = _fakeConsole.OutputDir,
+            ["PAL_FAKE_SMOKE_MODE"] = "pass",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "package", "win64",
+                "--godot-path", fakeGodot,
+                "--templates-dir", templatesDir,
+                "--repo-root", fixture.RepoDir,
+            ],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env,
+            timeout: TimeSpan.FromSeconds(60));
+
+        Assert.True(result.ExitCode == 0, $"Expected exit 0, got {result.ExitCode}.\nSTDOUT:\n{result.StdOut}\nSTDERR:\n{result.StdErr}");
+
+        var defaultOutDir = Path.Combine(fixture.RepoDir, ".artifacts", "package", "win64");
+        var zipPath = Path.Combine(defaultOutDir, "godot-pal-v0.0.0-dev.local-win-x64-engine.zip");
+        var shaPath = Path.Combine(defaultOutDir, "SHA256SUMS.txt");
+        var summaryPath = Path.Combine(defaultOutDir, "run-summary.json");
+
+        Assert.True(File.Exists(zipPath), $"Expected default zip at {zipPath}");
+        Assert.True(File.Exists(shaPath), $"Expected SHA256SUMS.txt at {shaPath}");
+        Assert.True(File.Exists(summaryPath), $"Expected run-summary.json at {summaryPath}");
+        AssertNoUtf8Bom(summaryPath);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Utf8NoBom));
+        Assert.Equal(".artifacts/package/win64", doc.RootElement.GetProperty("artifactsDir").GetString());
+        Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
+    }
+
+    private static void SetupFakeRepoProjects(FakeRepoFixture fixture)
+    {
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "src", "Pal.Game", "Pal.Game.csproj"), "<Project />\n");
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tools", "Pal.Extract", "Pal.Extract.csproj"), "<Project />\n");
+    }
+
+    private static string CreateCompleteTemplatesDir(FakeRepoFixture fixture)
+    {
+        var dir = Path.Combine(fixture.RootDir, "templates", PinnedTemplateVersion);
+        Directory.CreateDirectory(dir);
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "version.txt"), PinnedTemplateVersion + "\n");
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "windows_release_x86_64.exe"), "tpl");
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "windows_debug_x86_64.exe"), "tpl");
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "windows_release_x86_64_console.exe"), "tpl");
+        FakeRepoFixture.WriteFile(Path.Combine(dir, "windows_debug_x86_64_console.exe"), "tpl");
+        return dir;
+    }
+
+    private static string WriteFakePackagingGodot(FakeRepoFixture fixture)
+    {
+        var godotDir = Path.Combine(fixture.RootDir, "godot");
+        Directory.CreateDirectory(godotDir);
+
+        if (OperatingSystem.IsWindows())
+        {
+            var exePath = Path.Combine(godotDir, "godot-mono.console.cmd");
+            var content = string.Join("\r\n", new[]
+            {
+                "@echo off",
+                "setlocal enabledelayedexpansion",
+                ">> \"%PAL_TEST_CALLS_LOG%\" echo godot %*",
+                "if \"%~1\"==\"--version\" (",
+                $"  echo {PinnedVersion}",
+                "  exit /b 0",
+                ")",
+                "if \"%~4\"==\"--export-release\" (",
+                "  set \"PROJ_DIR=%~3\"",
+                "  set \"EXPORT_EXE=%~6\"",
+                "  if exist \"!PROJ_DIR!\\Pal.Game.sln\" (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_SLN_EXISTS=1",
+                "  ) else (",
+                "    >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_SLN_EXISTS=0",
+                "  )",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_MSBUILD_SERVER=%DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER%",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_NODEREUSE=%MSBUILDDISABLENODEREUSE%",
+                "  >> \"%PAL_TEST_CALLS_LOG%\" echo EXPORT_SHARED=%UseSharedCompilation%",
+                "  if \"%PAL_FAKE_EXPORT_ERROR%\"==\"1\" (",
+                "    echo ERROR: Simulated headless export failure",
+                "    exit /b 0",
+                "  )",
+                "  for %%I in (\"!EXPORT_EXE!\") do set \"EXPORT_DIR=%%~dpI\"",
+                "  if not exist \"!EXPORT_DIR!data_Pal.Game_windows_x86_64\" mkdir \"!EXPORT_DIR!data_Pal.Game_windows_x86_64\"",
+                "  echo fake-exe > \"!EXPORT_EXE!\"",
+                "  echo fake-pck > \"!EXPORT_DIR!Pal.Game.pck\"",
+                "  echo fake-dll > \"!EXPORT_DIR!data_Pal.Game_windows_x86_64\\Pal.Game.dll\"",
+                "  copy /Y \"%PAL_FAKE_CONSOLE_DIR%\\Pal.Game.console.*\" \"!EXPORT_DIR!\" >nul",
+                "  exit /b 0",
+                ")",
+                "exit /b 0",
+            }) + "\r\n";
+            FakeRepoFixture.WriteFile(exePath, content);
+            return exePath;
+        }
+        else
+        {
+            var exePath = Path.Combine(godotDir, "godot-mono");
+            var content = string.Join("\n", new[]
+            {
+                "#!/usr/bin/env sh",
+                "printf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "if [ \"$1\" = \"--version\" ]; then",
+                $"  printf '%s\\n' '{PinnedVersion}'",
+                "  exit 0",
+                "fi",
+                "if [ \"$4\" = \"--export-release\" ]; then",
+                "  PROJ_DIR=\"$3\"",
+                "  EXPORT_EXE=\"$6\"",
+                "  if [ -f \"$PROJ_DIR/Pal.Game.sln\" ]; then",
+                "    printf 'EXPORT_SLN_EXISTS=1\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  else",
+                "    printf 'EXPORT_SLN_EXISTS=0\\n' >> \"$PAL_TEST_CALLS_LOG\"",
+                "  fi",
+                "  printf 'EXPORT_MSBUILD_SERVER=%s\\n' \"${DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  printf 'EXPORT_NODEREUSE=%s\\n' \"${MSBUILDDISABLENODEREUSE:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  printf 'EXPORT_SHARED=%s\\n' \"${UseSharedCompilation:-}\" >> \"$PAL_TEST_CALLS_LOG\"",
+                "  if [ \"${PAL_FAKE_EXPORT_ERROR:-}\" = \"1\" ]; then",
+                "    printf 'ERROR: Simulated headless export failure\\n'",
+                "    exit 0",
+                "  fi",
+                "  EXPORT_DIR=\"$(dirname \"$EXPORT_EXE\")\"",
+                "  mkdir -p \"$EXPORT_DIR/data_Pal.Game_windows_x86_64\"",
+                "  printf 'fake-exe\\n' > \"$EXPORT_EXE\"",
+                "  printf 'fake-pck\\n' > \"$EXPORT_DIR/Pal.Game.pck\"",
+                "  printf 'fake-dll\\n' > \"$EXPORT_DIR/data_Pal.Game_windows_x86_64/Pal.Game.dll\"",
+                "  cp \"$PAL_FAKE_CONSOLE_DIR\"/Pal.Game.console.* \"$EXPORT_DIR/\"",
+                "  exit 0",
+                "fi",
+                "exit 0",
+            }) + "\n";
+            FakeRepoFixture.WriteFile(exePath, content);
+            File.SetUnixFileMode(
+                exePath,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            return exePath;
+        }
+    }
+
+    private static void WriteFakePackagingDotnet(FakeRepoFixture fixture)
+    {
+        var extractDllDir = Path.Combine(fixture.RepoDir, "tools", "Pal.Extract", "bin", "Release", "net10.0");
+        var extractDllPath = Path.Combine(extractDllDir, "Pal.Extract.dll");
+
+        var winContent = string.Join("\r\n", new[]
+        {
+            "@echo off",
+            "setlocal enabledelayedexpansion",
+            ">> \"%PAL_TEST_CALLS_LOG%\" echo dotnet %*",
+            "if \"%~1\"==\"build\" (",
+            "  echo %* | findstr /I \"Pal.Extract.csproj\" >nul",
+            "  if !errorlevel! equ 0 (",
+            $"    if not exist \"{extractDllDir}\" mkdir \"{extractDllDir}\"",
+            $"    echo fake-extract-dll > \"{extractDllPath}\"",
+            "  )",
+            "  exit /b 0",
+            ")",
+            "if \"%~1\"==\"exec\" (",
+            "  set \"MANIFEST_OUT=\"",
+            "  :loop",
+            "  if \"%~1\"==\"\" goto done",
+            "  if \"%~1\"==\"--manifest-out\" (",
+            "    set \"MANIFEST_OUT=%~2\"",
+            "    shift",
+            "  )",
+            "  shift",
+            "  goto loop",
+            "  :done",
+            "  if not \"!MANIFEST_OUT!\"==\"\" (",
+            "    echo res://project.godot > \"!MANIFEST_OUT!\"",
+            "  )",
+            "  echo PASS audit-shell-package",
+            "  exit /b 0",
+            ")",
+            "exit /b 0",
+        }) + "\r\n";
+
+        var unixContent = string.Join("\n", new[]
+        {
+            "#!/usr/bin/env sh",
+            "printf 'dotnet %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"",
+            "if [ \"$1\" = \"build\" ]; then",
+            "  case \"$*\" in",
+            "    *Pal.Extract.csproj*)",
+            $"      mkdir -p \"{extractDllDir}\"",
+            $"      printf 'fake-extract-dll\\n' > \"{extractDllPath}\"",
+            "      ;;",
+            "  esac",
+            "  exit 0",
+            "fi",
+            "if [ \"$1\" = \"exec\" ]; then",
+            "  MANIFEST_OUT=\"\"",
+            "  while [ $# -gt 0 ]; do",
+            "    if [ \"$1\" = \"--manifest-out\" ]; then",
+            "      MANIFEST_OUT=\"$2\"",
+            "      shift 2",
+            "      continue",
+            "    fi",
+            "    shift",
+            "  done",
+            "  if [ -n \"$MANIFEST_OUT\" ]; then",
+            "    printf 'res://project.godot\\n' > \"$MANIFEST_OUT\"",
+            "  fi",
+            "  printf 'PASS audit-shell-package\\n'",
+            "  exit 0",
+            "fi",
+            "exit 0",
+        }) + "\n";
+
+        fixture.WriteFakeExecutable("dotnet", winContent, unixContent);
+    }
+
+    private static void AssertNoUtf8Bom(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        Assert.False(
+            bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF,
+            $"Expected UTF-8 without BOM for {path}");
+    }
+}

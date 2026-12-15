@@ -47,7 +47,7 @@ public class ExternalAssetPackMountTests
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("--assets-pck-dir", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("will not fall back", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -63,7 +63,7 @@ public class ExternalAssetPackMountTests
         var result = await MainProcessTests.RunMain("--assets-pck-dir", staging.DirectoryPath);
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-audio.pck", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -107,7 +107,7 @@ public class ExternalAssetPackMountTests
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-assets.pck", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -127,7 +127,7 @@ public class ExternalAssetPackMountTests
         AssertThat(result.ExitCode).IsEqual(1);
         AssertThat(result.Text.Contains("pal-patch-01-badkind.pck", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
-        AssertThat(result.Text.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(result.Text.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
         AssertThat(result.Text.Contains("PAL_GAME_READY", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -264,7 +264,7 @@ public class ExternalAssetPackMountTests
         }
         AssertThat(badKindErr).IsNotNull();
         AssertThat(badKindErr!.Message.Contains("PackKind", StringComparison.Ordinal)).IsTrue();
-        AssertThat(badKindErr.Message.Contains("./pal.ps1 assets pack", StringComparison.Ordinal)).IsTrue();
+        AssertThat(badKindErr.Message.Contains("make assets-pack", StringComparison.Ordinal)).IsTrue();
     }
 
     private sealed class SyntheticPackDirectoryFixture : IDisposable

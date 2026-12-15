@@ -1,0 +1,1161 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Pal.Cli.Core;
+
+namespace Pal.Cli.Arch;
+
+public static class RepoHygieneChecker
+{
+    private static readonly Regex FenceStartRegex = new(@"^(`{3,}|~{3,})", RegexOptions.Compiled);
+    private static readonly Regex HeadingLineRegex = new(@"^\s{0,3}#{1,6}\s+(.+?)\s*$", RegexOptions.Compiled);
+    private static readonly Regex TrailingHashesRegex = new(@"\s+#+\s*$", RegexOptions.Compiled);
+    private static readonly Regex InlineLinkTextRegex = new(@"\[([^\]]+)\]\([^)]+\)", RegexOptions.Compiled);
+    private static readonly Regex AnchorTagRegex = new(@"<a\s+(?:id|name)=""([^""]+)""", RegexOptions.Compiled);
+    private static readonly Regex MarkdownLinkRegex = new(@"\[[^\]]+\]\(([^)\s]+)\)", RegexOptions.Compiled);
+    private static readonly Regex ExternalSchemeRegex = new(@"^(https?:|mailto:|file:|conversation:)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex AgentsPointerRegex = new(@"`((?:docs/[^`\s]+\.md|CODING_STANDARDS\.md|ARCHITECTURE\.md|GLOSSARY\.md))`", RegexOptions.Compiled);
+    private static readonly Regex PrivatePathRegex = new(
+        @"(?:[A-Za-z]:[/\\]Users[/\\](?!explicit-user\b|Public\b|<)[A-Za-z0-9._-]+|(?<![A-Za-z0-9_:])/(?:Users|home)/(?!runner\b|ubuntu\b|user\b|<)[A-Za-z0-9._-]+/)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex ArchiveDocExemptRegex = new(@"^docs/archive/.+/.+\.md$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex GeneratedDocRegex = new(@"^docs/generated/.+\.md$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex PsScriptRootRefRegex = new(@"Join-Path\s+\$PSScriptRoot\s+'([^'\$\*]+?\.(?:ps1|psm1))'", RegexOptions.Compiled);
+    private static readonly Regex PsScriptsRefRegex = new(@"'(scripts/[^'\$\*]+?\.(?:ps1|psm1))'", RegexOptions.Compiled);
+    private static readonly Regex ProcessPrivacyRegex = new(@"\b(?:Win32_Process|wmic)\b|(?<!\bSystem)\.\s*CommandLine\b|\.\s*ParentProcessId\b", RegexOptions.Compiled);
+
+    private static readonly Regex SymlinkCreateRegex = new(@"CreateSymbolicLink", RegexOptions.Compiled);
+    private static readonly Regex DirectoryDeleteRegex = new(@"Directory\.Delete\s*\(", RegexOptions.Compiled);
+    private static readonly Regex IsWindowsGuardRegex = new(@"OperatingSystem\.IsWindows\s*\(", RegexOptions.Compiled);
+    private static readonly Regex GodotExcludedSegmentRegex = new(@"(?:\\|/)(?:\.godot|bin|obj|Assets)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex BuildOutputSegmentRegex = new(@"(?:\\|/)(?:bin|obj|\.godot)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LiteralScanExcludedSegmentRegex = new(@"(?:\\|/)(?:bin|obj|\.godot|\.artifacts|TestResults)(?:\\|/)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ForbiddenTrackedAsset1 = new(@"^data/raw/(?!README\.md$|\.gitkeep$).+", RegexOptions.Compiled);
+    private static readonly Regex ForbiddenTrackedAsset2 = new(@"^data/extracted/", RegexOptions.Compiled);
+    private static readonly Regex ForbiddenTrackedAsset3 = new(@"^src/Pal\.Game/Assets/", RegexOptions.Compiled);
+    private static readonly Regex ForbiddenTrackedAsset4 = new(@"\.(?:mkf|slf|rpg|avi|ogv|pck|dmp)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex ForbiddenTrackedAsset5 = new(@"(?:^|/)(?:m\.msg|word\.dat)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex ForbiddenTrackedAsset6 = new(@"^[^/]+\.(?:png|jpg|jpeg)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TrackedSourcePrivateScanExt = new(@"\.(?:cs|ps1|psm1|psd1|json|cfg|yml|yaml|ts|mjs|csproj|sln)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex BomCheckExt = new(@"\.(cs|ps1|psm1|ts|mjs|json|md)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex ReferenceSdlpalRegex = new(@"reference[/\\]sdlpal", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex WorkflowOracleOrRefRegex = new(
+        @"Compare-ReferenceOracle(?:\.ps1)?|\bmake\s+oracle\b|Pal\.Cli[^\r\n]*\boracle\b|PAL_REFERENCE_RUNNER_DIR|reference[/\\]sdlpal",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex GameProjTestSdkRegex = new(@"gdUnit4|Microsoft\.NET\.Test\.Sdk|\bxunit\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex CloudAiSdkRegex = new(@"PackageReference\s+Include=""(?:OpenAI|Anthropic|Azure\.AI|Google\.GenAI)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex TscnObserverScriptRegex = new(@"\[ext_resource\s+type=""Script""\s+path=""res://(Tests/[^""]+\.cs)""\s+id=""1""\]", RegexOptions.Compiled);
+    private static readonly Regex EnsureMountedRegex = new(@"GameProjectMount\.EnsureMounted\s*\(", RegexOptions.Compiled);
+    private static readonly Regex TestSuiteAttrRegex = new(@"\[TestSuite\b", RegexOptions.Compiled);
+    private static readonly Regex TestCategoryAttrRegex = new(@"\[TestCategory\s*\(", RegexOptions.Compiled);
+    private static readonly Regex DrivePathRegex = new(@"[A-Za-z]:[/\\]", RegexOptions.Compiled);
+    private static readonly Regex TreatNoTestsAsErrorRegex = new(@"<TreatNoTestsAsError>\s*true\s*</TreatNoTestsAsError>", RegexOptions.Compiled);
+    private static readonly Regex FailSkipsRegex = new(@"<FailSkips>\s*true\s*</FailSkips>", RegexOptions.Compiled);
+
+    private static readonly Regex E2eActionRegex = new(@"^(\s*)-\s+action:\s*([A-Za-z0-9_]+)\s*$", RegexOptions.Compiled);
+    private static readonly Regex E2eBattleGoalRegex = new(@"^\s*battleGoal:\s*""?([A-Za-z0-9_-]+)""?\s*(?:#.*)?$", RegexOptions.Compiled);
+    private static readonly Regex E2eWonConditionRegex = new(@"^\s*condition:\s*.*\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b", RegexOptions.Compiled);
+    private static readonly Regex E2eBattleActiveConditionRegex = new(@"^\s*condition:\s*.*\b(?:worldBattle|battle)\.active\b", RegexOptions.Compiled);
+    private static readonly Regex E2eAutoBattleRegex = new(@"^\s*autoBattleOnEncounter:\s*true\b", RegexOptions.Compiled);
+
+    private static readonly string[] RetiredScripts =
+    [
+        "Test-M0.ps1",
+        "Test-Unit.ps1",
+        "Test-Range.ps1",
+        "GameTestBatches.ps1",
+        "Prepare-BattleContext.ps1",
+        "Prepare-BattleData.ps1",
+        "Prepare-GameScene.ps1",
+        "Prepare-StoryPackage.ps1",
+    ];
+
+    private static readonly string[] RetiredDirectories =
+    [
+        "samples",
+        "src/Pal.Game/Samples",
+        "src/Pal.Core/Legacy",
+        "tests/Pal.Game.Tests/Tests/Fixtures",
+    ];
+
+    private static readonly string[] RetiredLiterals =
+    [
+        "Assets/" + "T3Real",
+        "IncludeLegacy" + "Slices",
+        "MountNative" + "Imports",
+        "--story-" + "profile",
+        "--dynamic-" + "profile",
+        "--world-" + "manifest",
+    ];
+
+    private static readonly Regex RetiredLiteralRegex = new(
+        string.Join('|', RetiredLiterals.Select(Regex.Escape)),
+        RegexOptions.Compiled);
+
+    private static readonly HashSet<string> GodotProjectExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".godot",
+        "bin",
+        "obj",
+        "Assets",
+        "T3Real",
+    };
+
+    private static readonly HashSet<string> ExcludedMdScanDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        ".godot",
+        ".packages",
+        ".artifacts",
+        ".claude",
+        "bin",
+        "obj",
+        "node_modules",
+        "TestResults",
+    };
+
+    private static readonly HashSet<string> SdlpalBuildExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".o", ".obj", ".a", ".lib", ".dll", ".exe", ".so", ".dylib",
+    };
+
+    private static readonly HashSet<string> LiteralScanExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".ps1", ".psm1", ".psd1", ".yaml", ".yml", ".json", ".gd", ".tscn", ".tres", ".cfg", ".csproj", ".md",
+    };
+
+    public static async Task VerifyAsync(
+        string repositoryRoot,
+        bool allDocs = false,
+        TextWriter? output = null,
+        CancellationToken cancellationToken = default)
+    {
+        var writer = output ?? Console.Out;
+        var root = Path.GetFullPath(repositoryRoot);
+        var failures = new List<string>();
+        var headingSlugCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. No stray .uid files inside .gdignore-isolated directories under Godot projects.
+        CheckGdignoreStrayUids(root, failures);
+
+        // 2 & 3. Relative Markdown links, #anchor fragments, private paths, and orphan doc reachability.
+        var docFiles = CollectMarkdownFiles(root, allDocs, out var reachabilityPool);
+        var adjacency = CheckMarkdownLinksAndPrivatePaths(root, docFiles, headingSlugCache, failures);
+        if (allDocs)
+        {
+            CheckOrphanDocs(root, reachabilityPool, adjacency, failures);
+        }
+
+        // 4. Literal script references, retired legacy scripts, and process privacy.
+        var psFiles = CheckScriptsAndProcessPrivacy(root, failures);
+
+        // 5. Cross-platform symlink cleanup guard.
+        CheckUnsafeSymlinkDeletes(root, failures);
+
+        // 6. Godot C# script .cs.uid pairing guard.
+        CheckGodotCsUidPairing(root, failures);
+
+        // 7 & 8 & 11. Tracked-asset isolation, private paths, reference/sdlpal read-only, UTF-8 no BOM.
+        await CheckGitTrackedAndReferenceIsolationAsync(root, failures, cancellationToken).ConfigureAwait(false);
+
+        // 9 & 10. Project purity, standalone observer mount, [TestSuite] category, export_presets.cfg, *.runsettings.
+        CheckProjectAndConfigInvariants(root, failures);
+
+        // 12. E2E YAML battleGoal & walk_to deadlock contract guard.
+        CheckE2eYamlContracts(root, failures);
+
+        // 13. Retired legacy directories and retired M15 contract literals.
+        CheckRetiredDirsAndLiterals(root, failures);
+
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, failures));
+        }
+
+        writer.WriteLine($"PASS repo-hygiene: checked {docFiles.Count} markdown files, {psFiles.Count} script files, Godot .cs.uid pairs, and all .gdignore/asset/privacy/config guards.");
+    }
+
+    private static void CheckGdignoreStrayUids(string root, List<string> failures)
+    {
+        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+        {
+            var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
+            if (!Directory.Exists(projectRoot))
+            {
+                continue;
+            }
+
+            foreach (var ignoreFile in EnumerateFilesPruned(
+                projectRoot,
+                f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
+                GodotProjectExcludedDirs))
+            {
+                var isolated = Path.GetDirectoryName(ignoreFile)!;
+                foreach (var uid in EnumerateFilesPruned(
+                    isolated,
+                    f => f.EndsWith(".uid", StringComparison.OrdinalIgnoreCase),
+                    GodotProjectExcludedDirs))
+                {
+                    var rel = RepoRootResolver.ConvertToRepoRelativePath(root, uid);
+                    failures.Add($"[hygiene:stray-uid] Stray .uid inside .gdignore directory: {rel}");
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFilesPruned(
+        string rootDir,
+        Func<string, bool> filePredicate,
+        HashSet<string> excludedDirNames)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        while (stack.Count > 0)
+        {
+            var curDir = stack.Pop();
+            foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                {
+                    if (!excludedDirNames.Contains(entry.Name))
+                    {
+                        stack.Push(entry.FullName);
+                    }
+                }
+                else if (filePredicate(entry.FullName))
+                {
+                    yield return entry.FullName;
+                }
+            }
+        }
+    }
+
+    private static List<string> CollectMarkdownFiles(string root, bool allDocs, out HashSet<string> reachabilityPool)
+    {
+        var docFiles = new List<string>();
+        var docSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pool = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        reachabilityPool = pool;
+
+        void AddDoc(string fullPath, bool inReachabilityPool)
+        {
+            var full = Path.GetFullPath(fullPath);
+            if (docSet.Add(full))
+            {
+                docFiles.Add(full);
+            }
+
+            if (inReachabilityPool)
+            {
+                pool.Add(full);
+            }
+        }
+
+        foreach (var top in new[] { "AGENTS.md", "ARCHITECTURE.md", "CODING_STANDARDS.md", "GLOSSARY.md", "README.md", "docs/README.md" })
+        {
+            var p = Path.Combine(root, top.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(p))
+            {
+                AddDoc(p, inReachabilityPool: true);
+            }
+        }
+
+        if (allDocs)
+        {
+            var docsRoot = Path.Combine(root, "docs");
+            if (Directory.Exists(docsRoot))
+            {
+                foreach (var f in Directory.EnumerateFiles(docsRoot, "*.md", SearchOption.AllDirectories))
+                {
+                    AddDoc(f, inReachabilityPool: true);
+                }
+            }
+
+            var stack = new Stack<string>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var curDir = stack.Pop();
+                foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
+                {
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+
+                    var relChild = RepoRootResolver.ConvertToRepoRelativePath(root, entry.FullName);
+                    if (string.Equals(relChild, "reference/sdlpal", StringComparison.OrdinalIgnoreCase) ||
+                        relChild.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (entry is DirectoryInfo)
+                    {
+                        if (!ExcludedMdScanDirs.Contains(entry.Name))
+                        {
+                            stack.Push(entry.FullName);
+                        }
+                    }
+                    else if (string.Equals(entry.Extension, ".md", StringComparison.OrdinalIgnoreCase))
+                    {
+                        AddDoc(entry.FullName, inReachabilityPool: false);
+                    }
+                }
+            }
+        }
+        else
+        {
+            foreach (var sub in new[] { "docs/agents", "docs/adr", "docs/testing", "docs/design" })
+            {
+                var subDir = Path.Combine(root, sub.Replace('/', Path.DirectorySeparatorChar));
+                if (Directory.Exists(subDir))
+                {
+                    foreach (var f in Directory.EnumerateFiles(subDir, "*.md", SearchOption.TopDirectoryOnly))
+                    {
+                        AddDoc(f, inReachabilityPool: true);
+                    }
+                }
+            }
+        }
+
+        return docFiles;
+    }
+
+    private static Dictionary<string, HashSet<string>> CheckMarkdownLinksAndPrivatePaths(
+        string root,
+        List<string> docFiles,
+        Dictionary<string, HashSet<string>> headingSlugCache,
+        List<string> failures)
+    {
+        var adjacency = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var doc in docFiles)
+        {
+            var dir = Path.GetDirectoryName(doc)!;
+            var relDoc = RepoRootResolver.ConvertToRepoRelativePath(root, doc);
+            var rawText = File.ReadAllText(doc, Encoding.UTF8);
+
+            var privMatch = PrivatePathRegex.Match(rawText);
+            if (privMatch.Success)
+            {
+                failures.Add($"[hygiene:private-path] {relDoc} contains machine-specific user path '{privMatch.Value}'");
+            }
+
+            var text = StripFencedCodeBlocks(rawText);
+            var edges = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            adjacency[doc] = edges;
+
+            foreach (Match m in MarkdownLinkRegex.Matches(text))
+            {
+                var rawTarget = m.Groups[1].Value;
+                if (ExternalSchemeRegex.IsMatch(rawTarget))
+                {
+                    continue;
+                }
+
+                var hashIdx = rawTarget.IndexOf('#');
+                var filePart = hashIdx >= 0 ? rawTarget[..hashIdx] : rawTarget;
+                var anchorPart = hashIdx >= 0 ? rawTarget[(hashIdx + 1)..] : string.Empty;
+
+                string resolved;
+                if (string.IsNullOrEmpty(filePart))
+                {
+                    resolved = doc;
+                }
+                else
+                {
+                    resolved = Path.GetFullPath(Path.Combine(dir, filePart));
+                    if (!File.Exists(resolved) && !Directory.Exists(resolved))
+                    {
+                        failures.Add($"[hygiene:broken-link] {relDoc} -> {rawTarget}");
+                        continue;
+                    }
+
+                    if (File.Exists(resolved) && resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                    {
+                        edges.Add(resolved);
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(anchorPart) &&
+                    File.Exists(resolved) &&
+                    resolved.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                {
+                    var decodedAnchor = Uri.UnescapeDataString(anchorPart).ToLowerInvariant();
+                    var slugs = GetMarkdownHeadingSlugs(resolved, headingSlugCache);
+                    if (!slugs.Contains(decodedAnchor))
+                    {
+                        failures.Add($"[hygiene:broken-anchor] {relDoc} -> {rawTarget} (anchor '#{anchorPart}' not found)");
+                    }
+                }
+            }
+
+            if (string.Equals(relDoc, "AGENTS.md", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (Match bm in AgentsPointerRegex.Matches(text))
+                {
+                    var targetPath = bm.Groups[1].Value;
+                    var resolvedBacktick = Path.GetFullPath(Path.Combine(dir, targetPath));
+                    if (!File.Exists(resolvedBacktick) && !Directory.Exists(resolvedBacktick))
+                    {
+                        failures.Add($"[hygiene:broken-pointer] {relDoc} references missing file '{targetPath}'");
+                    }
+                }
+            }
+        }
+
+        return adjacency;
+    }
+
+    private static void CheckOrphanDocs(
+        string root,
+        HashSet<string> reachabilityPool,
+        Dictionary<string, HashSet<string>> adjacency,
+        List<string> failures)
+    {
+        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>();
+
+        foreach (var entryRel in new[] { "AGENTS.md", "README.md", "ARCHITECTURE.md", "docs/README.md" })
+        {
+            var entryFull = Path.GetFullPath(Path.Combine(root, entryRel.Replace('/', Path.DirectorySeparatorChar)));
+            if (File.Exists(entryFull) && visited.Add(entryFull))
+            {
+                queue.Enqueue(entryFull);
+            }
+        }
+
+        while (queue.Count > 0)
+        {
+            var curr = queue.Dequeue();
+            if (adjacency.TryGetValue(curr, out var neighbors))
+            {
+                foreach (var next in neighbors)
+                {
+                    if (visited.Add(next))
+                    {
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+        }
+
+        foreach (var doc in reachabilityPool)
+        {
+            if (visited.Contains(doc))
+            {
+                continue;
+            }
+
+            var rel = RepoRootResolver.ConvertToRepoRelativePath(root, doc);
+            if (ArchiveDocExemptRegex.IsMatch(rel))
+            {
+                continue;
+            }
+
+            if (GeneratedDocRegex.IsMatch(rel) && !string.Equals(rel, "docs/generated/capabilities-ledger.md", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            failures.Add($"[hygiene:orphan-doc] Unreachable active markdown document: {rel} (link it from AGENTS.md, README.md, ARCHITECTURE.md, or docs/README.md)");
+        }
+    }
+
+    private static List<string> CheckScriptsAndProcessPrivacy(string root, List<string> failures)
+    {
+        var psFiles = new List<string>();
+        var palFile = Path.Combine(root, "pal.ps1");
+        if (File.Exists(palFile))
+        {
+            psFiles.Add(palFile);
+        }
+
+        var scriptsDir = Path.Combine(root, "scripts");
+        if (Directory.Exists(scriptsDir))
+        {
+            foreach (var retired in RetiredScripts)
+            {
+                if (File.Exists(Path.Combine(scriptsDir, retired)))
+                {
+                    failures.Add($"[hygiene:retired-script] Retired script must not reappear in scripts/: {retired}");
+                }
+            }
+
+            foreach (var f in Directory.EnumerateFiles(scriptsDir, "*", SearchOption.AllDirectories))
+            {
+                var ext = Path.GetExtension(f);
+                if (string.Equals(ext, ".ps1", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".psm1", StringComparison.OrdinalIgnoreCase))
+                {
+                    psFiles.Add(f);
+                }
+            }
+        }
+
+        foreach (var psFile in psFiles)
+        {
+            var psDir = Path.GetDirectoryName(psFile)!;
+            var relPs = RepoRootResolver.ConvertToRepoRelativePath(root, psFile);
+            var lines = File.ReadAllLines(psFile, Encoding.UTF8);
+
+            foreach (var line in lines)
+            {
+                if (line.TrimStart().StartsWith('#'))
+                {
+                    continue;
+                }
+
+                foreach (Match m in PsScriptRootRefRegex.Matches(line))
+                {
+                    var target = m.Groups[1].Value;
+                    var resolved = Path.GetFullPath(Path.Combine(psDir, target));
+                    if (!File.Exists(resolved))
+                    {
+                        failures.Add($"[hygiene:missing-script-ref] {relPs} -> $PSScriptRoot/{target}");
+                    }
+                }
+
+                foreach (Match m in PsScriptsRefRegex.Matches(line))
+                {
+                    var target = m.Groups[1].Value;
+                    var resolved = Path.GetFullPath(Path.Combine(root, target));
+                    if (!File.Exists(resolved))
+                    {
+                        failures.Add($"[hygiene:missing-script-ref] {relPs} -> {target}");
+                    }
+                }
+
+                if (ProcessPrivacyRegex.IsMatch(line))
+                {
+                    failures.Add($"[hygiene:process-privacy] {relPs} inspects external process CommandLine/ParentProcessId/Win32_Process; Godot checks may inspect PID/Name only.");
+                }
+            }
+        }
+
+        // Also enforce process privacy in Pal.Cli C# sources.
+        var cliDir = Path.Combine(root, "tools", "Pal.Cli");
+        if (Directory.Exists(cliDir))
+        {
+            foreach (var cs in Directory.EnumerateFiles(cliDir, "*.cs", SearchOption.AllDirectories))
+            {
+                if (BuildOutputSegmentRegex.IsMatch(cs))
+                {
+                    continue;
+                }
+
+                var relCs = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
+                if (string.Equals(relCs, "tools/Pal.Cli/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var line in File.ReadAllLines(cs, Encoding.UTF8))
+                {
+                    if (line.TrimStart().StartsWith("//", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (ProcessPrivacyRegex.IsMatch(line))
+                    {
+                        failures.Add($"[hygiene:process-privacy] {relCs} inspects external process CommandLine/ParentProcessId/Win32_Process; Godot checks may inspect PID/Name only.");
+                        break;
+                    }
+                }
+            }
+        }
+
+        return psFiles;
+    }
+
+    private static void CheckUnsafeSymlinkDeletes(string root, List<string> failures)
+    {
+        var testsDir = Path.Combine(root, "tests");
+        if (!Directory.Exists(testsDir))
+        {
+            return;
+        }
+
+        foreach (var cs in Directory.EnumerateFiles(testsDir, "*.cs", SearchOption.AllDirectories))
+        {
+            if (string.Equals(Path.GetFileName(cs), "GameProjectMount.cs", StringComparison.OrdinalIgnoreCase) ||
+                BuildOutputSegmentRegex.IsMatch(cs))
+            {
+                continue;
+            }
+
+            var relCs = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
+            if (string.Equals(relCs, "tests/Pal.Cli.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var content = File.ReadAllText(cs, Encoding.UTF8);
+            if (SymlinkCreateRegex.IsMatch(content) &&
+                DirectoryDeleteRegex.IsMatch(content) &&
+                !IsWindowsGuardRegex.IsMatch(content))
+            {
+                failures.Add($"[hygiene:unsafe-symlink-delete] {relCs} creates a symbolic link and calls Directory.Delete without OperatingSystem.IsWindows() guard; use GameProjectMount.DeleteDirectoryLink instead.");
+            }
+        }
+    }
+
+    private static void CheckGodotCsUidPairing(string root, List<string> failures)
+    {
+        foreach (var godotDir in new[] { "src/Pal.Game", "tests/Pal.Game.Tests" })
+        {
+            var projectRoot = Path.Combine(root, godotDir.Replace('/', Path.DirectorySeparatorChar));
+            if (!Directory.Exists(projectRoot))
+            {
+                continue;
+            }
+
+            var ignoredDirs = EnumerateFilesPruned(
+                    projectRoot,
+                    f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
+                    GodotProjectExcludedDirs)
+                .Select(f => Path.GetDirectoryName(f)!.TrimEnd('\\', '/') + Path.DirectorySeparatorChar)
+                .ToList();
+
+            foreach (var cs in EnumerateFilesPruned(
+                projectRoot,
+                f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
+                GodotProjectExcludedDirs))
+            {
+                if (ignoredDirs.Any(ign => cs.StartsWith(ign, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                if (!File.Exists(cs + ".uid"))
+                {
+                    var rel = RepoRootResolver.ConvertToRepoRelativePath(root, cs);
+                    failures.Add($"[hygiene:missing-cs-uid] Missing paired .cs.uid for Godot script: {rel} (run make godot-import to generate)");
+                }
+            }
+        }
+    }
+
+    private static async Task CheckGitTrackedAndReferenceIsolationAsync(
+        string root,
+        List<string> failures,
+        CancellationToken cancellationToken)
+    {
+        var sdlpalDir = Path.Combine(root, "reference", "sdlpal");
+        if (Directory.Exists(sdlpalDir))
+        {
+            foreach (var artifact in Directory.EnumerateFiles(sdlpalDir, "*", SearchOption.AllDirectories))
+            {
+                var ext = Path.GetExtension(artifact);
+                var name = Path.GetFileName(artifact);
+                if (SdlpalBuildExts.Contains(ext) || string.Equals(name, "CMakeCache.txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    var relArt = RepoRootResolver.ConvertToRepoRelativePath(root, artifact);
+                    failures.Add($"[hygiene:reference-readonly] Build artifact found inside read-only reference/sdlpal: {relArt}");
+                }
+            }
+        }
+
+        var gitMarker = Path.Combine(root, ".git");
+        if (Directory.Exists(gitMarker) || File.Exists(gitMarker))
+        {
+            var lsFiles = await ProcessRunner.RunCaptureAsync("git", ["-C", root, "ls-files"], root, cancellationToken).ConfigureAwait(false);
+            if (lsFiles.ExitCode == 0)
+            {
+                var trackedFiles = lsFiles.StdOut
+                    .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
+                foreach (var trk in trackedFiles)
+                {
+                    if (ForbiddenTrackedAsset1.IsMatch(trk) ||
+                        ForbiddenTrackedAsset2.IsMatch(trk) ||
+                        ForbiddenTrackedAsset3.IsMatch(trk) ||
+                        ForbiddenTrackedAsset4.IsMatch(trk) ||
+                        ForbiddenTrackedAsset5.IsMatch(trk) ||
+                        ForbiddenTrackedAsset6.IsMatch(trk))
+                    {
+                        failures.Add($"[hygiene:forbidden-tracked-asset] Forbidden copyright/derived/screenshot asset tracked in Git: {trk}");
+                    }
+
+                    var fullTrk = Path.Combine(root, trk.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(fullTrk))
+                    {
+                        continue;
+                    }
+
+                    if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
+                        !trk.EndsWith(".md", StringComparison.OrdinalIgnoreCase) &&
+                        !trk.StartsWith("tests/", StringComparison.OrdinalIgnoreCase) &&
+                        TrackedSourcePrivateScanExt.IsMatch(trk))
+                    {
+                        var pm = PrivatePathRegex.Match(File.ReadAllText(fullTrk, Encoding.UTF8));
+                        if (pm.Success)
+                        {
+                            failures.Add($"[hygiene:private-path] {trk} contains machine-specific user path '{pm.Value}'");
+                        }
+                    }
+
+                    // 11. Zero UTF-8 BOM on tracked source/script/config/doc files outside reference/sdlpal/.
+                    if (!trk.StartsWith("reference/sdlpal/", StringComparison.OrdinalIgnoreCase) &&
+                        BomCheckExt.IsMatch(trk))
+                    {
+                        var bytes = File.ReadAllBytes(fullTrk);
+                        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+                        {
+                            failures.Add($"[hygiene:utf8-no-bom] UTF-8 BOM is forbidden on tracked text file: {trk}");
+                        }
+                    }
+                }
+            }
+
+            if (Directory.Exists(sdlpalDir))
+            {
+                var statusRes = await ProcessRunner.RunCaptureAsync(
+                    "git",
+                    ["-C", root, "status", "--porcelain", "--ignored", "--", "reference/sdlpal"],
+                    root,
+                    cancellationToken).ConfigureAwait(false);
+                if (statusRes.ExitCode == 0)
+                {
+                    var dirtyLines = statusRes.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+                    if (dirtyLines.Length > 0)
+                    {
+                        failures.Add($"[hygiene:reference-readonly] reference/sdlpal must remain strictly unmodified and clean: {dirtyLines[0]}");
+                    }
+                }
+            }
+        }
+
+        foreach (var scanDir in new[] { "src", ".github/workflows" })
+        {
+            var absScan = Path.Combine(root, scanDir.Replace('/', Path.DirectorySeparatorChar));
+            if (!Directory.Exists(absScan))
+            {
+                continue;
+            }
+
+            foreach (var f in Directory.EnumerateFiles(absScan, "*", SearchOption.AllDirectories))
+            {
+                if (BuildOutputSegmentRegex.IsMatch(f))
+                {
+                    continue;
+                }
+
+                var ext = Path.GetExtension(f);
+                if (!ext.Equals(".cs", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".yml", StringComparison.OrdinalIgnoreCase) &&
+                    !ext.Equals(".yaml", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var relF = RepoRootResolver.ConvertToRepoRelativePath(root, f);
+                var txt = File.ReadAllText(f, Encoding.UTF8);
+                if (ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) && ReferenceSdlpalRegex.IsMatch(txt))
+                {
+                    failures.Add($"[hygiene:reference-readonly] Project {relF} must never reference reference/sdlpal");
+                }
+
+                if (string.Equals(scanDir, ".github/workflows", StringComparison.Ordinal) && WorkflowOracleOrRefRegex.IsMatch(txt))
+                {
+                    failures.Add($"[hygiene:reference-readonly] Workflow {relF} must never invoke Reference Oracle (make oracle / Pal.Cli oracle / Compare-ReferenceOracle), PAL_REFERENCE_RUNNER_DIR, or reference/sdlpal");
+                }
+            }
+        }
+    }
+
+    private static void CheckProjectAndConfigInvariants(string root, List<string> failures)
+    {
+        var gameProjFile = Path.Combine(root, "src", "Pal.Game", "Pal.Game.csproj");
+        if (File.Exists(gameProjFile))
+        {
+            var gpText = File.ReadAllText(gameProjFile, Encoding.UTF8);
+            if (GameProjTestSdkRegex.IsMatch(gpText))
+            {
+                failures.Add("[hygiene:project-purity] src/Pal.Game/Pal.Game.csproj must not reference test SDKs or GdUnit4/xUnit");
+            }
+        }
+
+        var gameTestsRoot = Path.Combine(root, "tests", "Pal.Game.Tests");
+        if (Directory.Exists(gameTestsRoot))
+        {
+            var gtProj = Path.Combine(gameTestsRoot, "Pal.Game.Tests.csproj");
+            if (File.Exists(gtProj))
+            {
+                var gtText = File.ReadAllText(gtProj, Encoding.UTF8);
+                if (CloudAiSdkRegex.IsMatch(gtText))
+                {
+                    failures.Add("[hygiene:project-purity] tests/Pal.Game.Tests/Pal.Game.Tests.csproj must not couple cloud AI SDK packages");
+                }
+            }
+
+            foreach (var tscn in Directory.EnumerateFiles(gameTestsRoot, "*.tscn", SearchOption.AllDirectories))
+            {
+                if (GodotExcludedSegmentRegex.IsMatch(tscn))
+                {
+                    continue;
+                }
+
+                var tscnText = File.ReadAllText(tscn, Encoding.UTF8);
+                var match = TscnObserverScriptRegex.Match(tscnText);
+                if (match.Success)
+                {
+                    var scriptRel = match.Groups[1].Value;
+                    var scriptFull = Path.Combine(gameTestsRoot, scriptRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(scriptFull) || !EnsureMountedRegex.IsMatch(File.ReadAllText(scriptFull, Encoding.UTF8)))
+                    {
+                        var relTscn = RepoRootResolver.ConvertToRepoRelativePath(root, tscn);
+                        failures.Add($"[hygiene:observer-mount] Standalone observer scene {relTscn} ({scriptRel}) must call GameProjectMount.EnsureMounted()");
+                    }
+                }
+            }
+
+            var suitesDir = Path.Combine(gameTestsRoot, "Tests");
+            if (Directory.Exists(suitesDir))
+            {
+                foreach (var suiteCs in Directory.EnumerateFiles(suitesDir, "*Tests.cs", SearchOption.AllDirectories))
+                {
+                    var sTxt = File.ReadAllText(suiteCs, Encoding.UTF8);
+                    if (TestSuiteAttrRegex.IsMatch(sTxt) && !TestCategoryAttrRegex.IsMatch(sTxt))
+                    {
+                        var relSuite = RepoRootResolver.ConvertToRepoRelativePath(root, suiteCs);
+                        failures.Add($"[hygiene:game-test-category] [TestSuite] file {relSuite} must declare an explicit [TestCategory(...)]");
+                    }
+                }
+            }
+        }
+
+        var exportCfg = Path.Combine(root, "src", "Pal.Game", "export_presets.cfg");
+        if (File.Exists(exportCfg))
+        {
+            var cfgTxt = File.ReadAllText(exportCfg, Encoding.UTF8);
+            if (!cfgTxt.Contains("export_path=\"\"", StringComparison.Ordinal) ||
+                !cfgTxt.Contains("binary_format/embed_pck=false", StringComparison.Ordinal) ||
+                !cfgTxt.Contains("codesign/enable=false", StringComparison.Ordinal) ||
+                !cfgTxt.Contains("exclude_filter=\"Assets/*, Editor/*, Samples/*, gdunit4_testadapter_v5/*\"", StringComparison.Ordinal) ||
+                DrivePathRegex.IsMatch(cfgTxt))
+            {
+                failures.Add("[hygiene:export-presets] src/Pal.Game/export_presets.cfg violated shell-only export preset or zero-local-path invariant");
+            }
+        }
+
+        foreach (var rsRel in new[] { "tests/unit.runsettings", "tests/Pal.Game.Tests/game.runsettings", "tests/Pal.Game.Tests/e2e-gpu.runsettings" })
+        {
+            var rsFull = Path.Combine(root, rsRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(rsFull))
+            {
+                continue;
+            }
+
+            var rsTxt = File.ReadAllText(rsFull, Encoding.UTF8);
+            if (!TreatNoTestsAsErrorRegex.IsMatch(rsTxt))
+            {
+                failures.Add($"[hygiene:runsettings-strict] {rsRel} must keep <TreatNoTestsAsError>true</TreatNoTestsAsError>");
+            }
+
+            if (string.Equals(rsRel, "tests/unit.runsettings", StringComparison.Ordinal) && !FailSkipsRegex.IsMatch(rsTxt))
+            {
+                failures.Add($"[hygiene:runsettings-strict] {rsRel} must keep <FailSkips>true</FailSkips>");
+            }
+        }
+    }
+
+    private static void CheckE2eYamlContracts(string root, List<string> failures)
+    {
+        var e2eScenariosDir = Path.Combine(root, "tests", "Pal.Game.Tests", "E2E", "Scenarios");
+        if (!Directory.Exists(e2eScenariosDir))
+        {
+            return;
+        }
+
+        foreach (var yaml in Directory.EnumerateFiles(e2eScenariosDir, "*.yaml", SearchOption.TopDirectoryOnly))
+        {
+            var relYaml = RepoRootResolver.ConvertToRepoRelativePath(root, yaml);
+            var rawBytes = File.ReadAllBytes(yaml);
+            if (Array.IndexOf(rawBytes, (byte)'\r') >= 0)
+            {
+                failures.Add($"[hygiene:e2e-yaml-crlf] {relYaml} contains CRLF line endings; normalize to LF per .editorconfig.");
+            }
+
+            var lines = File.ReadAllLines(yaml, Encoding.UTF8);
+
+            string? stepAction = null;
+            var stepLine = 0;
+            var stepIndent = -1;
+            string? stepBattleGoal = null;
+            var stepHasWonCondition = false;
+            var stepHasBattleActiveCondition = false;
+            var stepAutoBattle = false;
+
+            void FlushStep()
+            {
+                if (stepAction is null)
+                {
+                    return;
+                }
+
+                if (stepAction.Equals("solver_battle", StringComparison.OrdinalIgnoreCase))
+                {
+                    failures.Add($"[hygiene:e2e-yaml-schema] {relYaml}:{stepLine} unknown action 'solver_battle'; use 'world_battle_rounds'.");
+                }
+
+                if ((stepAction.Equals("world_battle_rounds", StringComparison.OrdinalIgnoreCase) ||
+                     stepAction.Equals("battle_attack_rounds", StringComparison.OrdinalIgnoreCase)) &&
+                    stepHasWonCondition &&
+                    !string.Equals(stepBattleGoal, "win", StringComparison.OrdinalIgnoreCase))
+                {
+                    var goalText = string.IsNullOrWhiteSpace(stepBattleGoal) ? "<default>" : stepBattleGoal;
+                    failures.Add($"[hygiene:e2e-battle-goal] {relYaml}:{stepLine} '{stepAction}' requires lastOutcome == Won without 'battleGoal: win' (got '{goalText}').");
+                }
+
+                if (stepAction.Equals("walk_to", StringComparison.OrdinalIgnoreCase) &&
+                    stepAutoBattle &&
+                    string.IsNullOrWhiteSpace(stepBattleGoal))
+                {
+                    failures.Add($"[hygiene:e2e-battle-goal] {relYaml}:{stepLine} 'walk_to' sets 'autoBattleOnEncounter: true' without an explicit 'battleGoal' (e.g. 'win-or-escape').");
+                }
+
+                if (stepAction.Equals("walk_to", StringComparison.OrdinalIgnoreCase) &&
+                    stepAutoBattle &&
+                    stepHasBattleActiveCondition)
+                {
+                    failures.Add($"[hygiene:e2e-walk-battle-deadlock] {relYaml}:{stepLine} 'walk_to' sets 'autoBattleOnEncounter: true' with 'worldBattle.active'/'battle.active' in condition (skips auto-battle solver and deadlocks).");
+                }
+            }
+
+            for (var li = 0; li < lines.Length; li++)
+            {
+                var raw = lines[li];
+                if (string.IsNullOrWhiteSpace(raw) || raw.TrimStart().StartsWith('#'))
+                {
+                    continue;
+                }
+
+                if (Regex.IsMatch(raw, @"\bparty\.memberCount\b"))
+                {
+                    failures.Add($"[hygiene:e2e-yaml-schema] {relYaml}:{li + 1} uses 'party.memberCount'; use 'party.count'.");
+                }
+
+                var actionMatch = E2eActionRegex.Match(raw);
+                if (actionMatch.Success)
+                {
+                    FlushStep();
+                    stepIndent = actionMatch.Groups[1].Value.Length;
+                    stepAction = actionMatch.Groups[2].Value;
+                    stepLine = li + 1;
+                    stepBattleGoal = null;
+                    stepHasWonCondition = false;
+                    stepHasBattleActiveCondition = false;
+                    stepAutoBattle = false;
+                    continue;
+                }
+
+                if (stepAction is not null)
+                {
+                    var currIndent = 0;
+                    while (currIndent < raw.Length && char.IsWhiteSpace(raw[currIndent]))
+                    {
+                        currIndent++;
+                    }
+
+                    if (currIndent <= stepIndent)
+                    {
+                        FlushStep();
+                        stepAction = null;
+                        continue;
+                    }
+
+                    var goalMatch = E2eBattleGoalRegex.Match(raw);
+                    if (goalMatch.Success)
+                    {
+                        stepBattleGoal = goalMatch.Groups[1].Value;
+                    }
+                    else if (E2eWonConditionRegex.IsMatch(raw))
+                    {
+                        stepHasWonCondition = true;
+                    }
+                    else if (E2eBattleActiveConditionRegex.IsMatch(raw))
+                    {
+                        stepHasBattleActiveCondition = true;
+                    }
+                    else if (E2eAutoBattleRegex.IsMatch(raw))
+                    {
+                        stepAutoBattle = true;
+                    }
+                }
+            }
+
+            FlushStep();
+        }
+    }
+
+    private static void CheckRetiredDirsAndLiterals(string root, List<string> failures)
+    {
+        foreach (var retiredDir in RetiredDirectories)
+        {
+            var retiredFull = Path.Combine(root, retiredDir.Replace('/', Path.DirectorySeparatorChar));
+            if (Directory.Exists(retiredFull) || File.Exists(retiredFull))
+            {
+                failures.Add($"[hygiene:retired-dir] Retired directory must not reappear: {retiredDir}");
+            }
+        }
+
+        var literalScanFiles = new List<string>();
+        foreach (var scanRootRel in new[] { "src", "tests", "tools", ".agents/skills" })
+        {
+            var scanRootAbs = Path.Combine(root, scanRootRel.Replace('/', Path.DirectorySeparatorChar));
+            if (!Directory.Exists(scanRootAbs))
+            {
+                continue;
+            }
+
+            foreach (var f in Directory.EnumerateFiles(scanRootAbs, "*", SearchOption.AllDirectories))
+            {
+                if (LiteralScanExts.Contains(Path.GetExtension(f)) && !LiteralScanExcludedSegmentRegex.IsMatch(f))
+                {
+                    literalScanFiles.Add(f);
+                }
+            }
+        }
+
+        foreach (var litFile in literalScanFiles)
+        {
+            var relLit = RepoRootResolver.ConvertToRepoRelativePath(root, litFile);
+            if (relLit.Equals("tools/Pal.Cli/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
+                relLit.Equals("tests/Pal.Cli.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var litText = File.ReadAllText(litFile, Encoding.UTF8);
+            foreach (Match lm in RetiredLiteralRegex.Matches(litText))
+            {
+                failures.Add($"[hygiene:retired-literal] {relLit} references retired M15 contract literal '{lm.Value}'");
+                break;
+            }
+        }
+    }
+
+    private static string ConvertToGitHubHeadingSlug(string headingText)
+    {
+        var s = headingText.Trim();
+        s = TrailingHashesRegex.Replace(s, string.Empty);
+        s = InlineLinkTextRegex.Replace(s, "$1");
+        s = s.Replace("`", string.Empty, StringComparison.Ordinal)
+             .Replace("*", string.Empty, StringComparison.Ordinal)
+             .Replace("_", string.Empty, StringComparison.Ordinal)
+             .Replace("~", string.Empty, StringComparison.Ordinal);
+        s = s.ToLowerInvariant();
+
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+        {
+            if (ch == ' ')
+            {
+                sb.Append('-');
+            }
+            else if (ch == '-' || ch == '_' || char.IsLetterOrDigit(ch))
+            {
+                sb.Append(ch);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static List<string> GetUnfencedLines(string[] lines)
+    {
+        var output = new List<string>(lines.Length);
+        var inFence = false;
+        var fenceChar = '\0';
+
+        foreach (var line in lines)
+        {
+            var trimmed = line.TrimStart();
+            var match = FenceStartRegex.Match(trimmed);
+            if (match.Success)
+            {
+                var fc = match.Groups[1].Value[0];
+                if (!inFence)
+                {
+                    inFence = true;
+                    fenceChar = fc;
+                }
+                else if (fc == fenceChar)
+                {
+                    inFence = false;
+                    fenceChar = '\0';
+                }
+
+                output.Add(string.Empty);
+                continue;
+            }
+
+            output.Add(inFence ? string.Empty : line);
+        }
+
+        return output;
+    }
+
+    private static HashSet<string> GetMarkdownHeadingSlugs(string filePath, Dictionary<string, HashSet<string>> cache)
+    {
+        var key = Path.GetFullPath(filePath);
+        if (cache.TryGetValue(key, out var existing))
+        {
+            return existing;
+        }
+
+        var slugs = new HashSet<string>(StringComparer.Ordinal);
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lines = File.ReadAllLines(key, Encoding.UTF8);
+
+        foreach (var line in GetUnfencedLines(lines))
+        {
+            var hm = HeadingLineRegex.Match(line);
+            if (hm.Success)
+            {
+                var baseSlug = ConvertToGitHubHeadingSlug(hm.Groups[1].Value);
+                if (!string.IsNullOrEmpty(baseSlug))
+                {
+                    if (counts.TryGetValue(baseSlug, out var n))
+                    {
+                        counts[baseSlug] = n + 1;
+                        slugs.Add($"{baseSlug}-{n}");
+                    }
+                    else
+                    {
+                        counts[baseSlug] = 1;
+                        slugs.Add(baseSlug);
+                    }
+                }
+            }
+
+            foreach (Match am in AnchorTagRegex.Matches(line))
+            {
+                slugs.Add(am.Groups[1].Value.ToLowerInvariant());
+            }
+        }
+
+        cache[key] = slugs;
+        return slugs;
+    }
+
+    private static string StripFencedCodeBlocks(string text)
+    {
+        var lines = Regex.Split(text, "\r?\n");
+        return string.Join('\n', GetUnfencedLines(lines));
+    }
+}

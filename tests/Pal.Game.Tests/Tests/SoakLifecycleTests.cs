@@ -628,7 +628,7 @@ public class RealAssetSoakLifecycleTests
             throw new InvalidDataException(
                 "T3 real-asset soak requires canonical external .pck native assets, but missing: " +
                 string.Join(", ", missing) +
-                ". Run `./pal.ps1 assets pack` first.");
+                ". Run `make assets-pack` first.");
         }
     }
 

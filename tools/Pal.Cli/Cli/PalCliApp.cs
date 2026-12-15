@@ -1,0 +1,261 @@
+using System.CommandLine;
+using System.Text;
+using Pal.Cli.Commands;
+using Pal.Cli.Core;
+using Pal.Cli.Testing;
+
+namespace Pal.Cli.Cli;
+
+public static class PalCliApp
+{
+    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
+    {
+        Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        var globalOptions = new PalGlobalOptions();
+        var executor = new PalCommandExecutor(globalOptions);
+        var rootCommand = BuildRootCommand(globalOptions, executor);
+
+        var parseResult = rootCommand.Parse(args);
+        if (parseResult.Errors.Count > 0)
+        {
+            return HandleParseErrors(args, parseResult, globalOptions);
+        }
+
+        try
+        {
+            return await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            return HandleUnhandledException(args, parseResult, globalOptions, ex);
+        }
+    }
+
+    public static RootCommand BuildRootCommand(PalGlobalOptions globalOptions, PalCommandExecutor executor)
+    {
+        var rootCommand = new RootCommand("Cross-platform engineering CLI for godot-pal.");
+        globalOptions.RegisterOn(rootCommand);
+
+        IPalCommandModule[] modules =
+        [
+            new LintCommandModule(),
+            new ArchAndAffectedCommandModule(new OrchestratedAffectedTargetRunner()),
+            new GodotCommandModule(),
+            new TestOrchestrationCommandModule(),
+            new CiCommandModule(),
+            new ReportCommandModule(),
+            new InspectCommandModule(),
+            new SolveBattleCommandModule(),
+            new OracleCommandModule(),
+            new SyncSkillsCommandModule(),
+            new AssetsCommandModule(),
+            new PackageCommandModule(),
+        ];
+
+        foreach (var module in modules)
+        {
+            module.Register(rootCommand, globalOptions, executor);
+        }
+
+        return rootCommand;
+    }
+
+    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
+    {
+        var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
+        var isSolveBattle = IsSolveBattleInvocation(rawArgs, parseResult);
+        if (isSolveBattle)
+        {
+            var solveBattleError = $"Check required input and option values ({errorMsg}). {SolveBattleCommandModule.Usage}";
+            Console.Error.WriteLine(solveBattleError);
+            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, solveBattleError, isSolveBattle: true);
+            return 1;
+        }
+
+        var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
+        if (isSingleDomainPrepare)
+        {
+            Console.Error.WriteLine($"Prepare argument error: {errorMsg}");
+        }
+        else
+        {
+            Console.Error.WriteLine($"pal: {errorMsg}");
+        }
+
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
+        return isSingleDomainPrepare ? 2 : 1;
+    }
+
+    private static bool IsSolveBattleInvocation(string[] rawArgs, ParseResult parseResult)
+    {
+        if (string.Equals(parseResult.CommandResult.Command.Name, "solve-battle", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return string.Equals(InferCommandLabel(rawArgs), "solve-battle", StringComparison.Ordinal);
+    }
+
+    private static bool IsSingleDomainPrepareInvocation(string[] rawArgs)
+    {
+        var sawAssets = false;
+        var sawPrepare = false;
+        var sawDomain = false;
+        foreach (var arg in rawArgs)
+        {
+            if (string.Equals(arg, "assets", StringComparison.OrdinalIgnoreCase))
+            {
+                sawAssets = true;
+            }
+            else if (sawAssets && string.Equals(arg, "prepare", StringComparison.OrdinalIgnoreCase))
+            {
+                sawPrepare = true;
+            }
+            else if (sawPrepare && (string.Equals(arg, "--domain", StringComparison.Ordinal) || arg.StartsWith("--domain=", StringComparison.Ordinal)))
+            {
+                sawDomain = true;
+            }
+        }
+
+        return sawAssets && sawPrepare && sawDomain;
+    }
+
+    private static int HandleUnhandledException(
+        string[] rawArgs,
+        ParseResult parseResult,
+        PalGlobalOptions globalOptions,
+        Exception ex)
+    {
+        Console.Error.WriteLine($"pal: {ex.Message}");
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, ex.Message);
+        return 1;
+    }
+
+    private static void PersistTopLevelErrorSummary(
+        string[] rawArgs,
+        ParseResult parseResult,
+        PalGlobalOptions globalOptions,
+        string errorMsg,
+        bool isSolveBattle = false)
+    {
+        var explicitRepoRoot = TryGetOptionValue(parseResult, globalOptions.RepoRoot, rawArgs, "--repo-root");
+        var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
+
+        var commandLabel = isSolveBattle ? "solve-battle" : InferCommandLabel(rawArgs);
+        if (string.Equals(commandLabel, "inspect", StringComparison.Ordinal))
+        {
+            // inspect guarantees zero disk writes inside the repository even on parse errors.
+            return;
+        }
+
+        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
+        string artifactsDir;
+        if (isSolveBattle)
+        {
+            artifactsDir = SolveBattleCommandModule.ResolveHostArtifactsDirectory(repoRoot);
+        }
+        else
+        {
+            var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
+            artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+        }
+
+        var summary = new RunSummary
+        {
+            Command = commandLabel,
+            Status = "error",
+            ErrorMsg = errorMsg,
+            DurationSec = 0.0,
+            ArtifactsDir = RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+        };
+
+        var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
+        if (emitJson)
+        {
+            Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+        }
+    }
+
+    private static string? TryGetOptionValue(
+        ParseResult parseResult,
+        Option<string?> option,
+        string[] rawArgs,
+        string flagName)
+    {
+        try
+        {
+            var value = parseResult.GetValue(option);
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+        catch
+        {
+            // Fall through to raw scan when parseResult has errors.
+        }
+
+        for (var i = 0; i < rawArgs.Length; i++)
+        {
+            var arg = rawArgs[i];
+            if (string.Equals(arg, flagName, StringComparison.Ordinal) && i + 1 < rawArgs.Length)
+            {
+                return rawArgs[i + 1];
+            }
+
+            if (arg.StartsWith(flagName + "=", StringComparison.Ordinal))
+            {
+                return arg[(flagName.Length + 1)..];
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryGetBoolFlag(
+        ParseResult parseResult,
+        Option<bool> option,
+        string[] rawArgs,
+        string flagName)
+    {
+        try
+        {
+            if (parseResult.GetValue(option))
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            // Fall through to raw scan.
+        }
+
+        return rawArgs.Any(a => string.Equals(a, flagName, StringComparison.Ordinal));
+    }
+
+    private static string InferCommandLabel(string[] rawArgs)
+    {
+        var tokens = new List<string>(2);
+        for (var i = 0; i < rawArgs.Length && tokens.Count < 2; i++)
+        {
+            var arg = rawArgs[i];
+            if (arg.StartsWith('-'))
+            {
+                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive"
+                    or "--domain" or "--input" or "--output" or "--events" or "--mode" or "--timeout-seconds" or "--ffmpeg-path"
+                    or "--only" or "--out-dir" or "--input-dir" or "--source-dir" or "--prepare-signature" or "--assets-pck-dir" or "--prepared-dir"
+                    or "--version" or "--templates-dir")
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            tokens.Add(arg);
+        }
+
+        return tokens.Count == 0 ? "pal" : string.Join(' ', tokens);
+    }
+}

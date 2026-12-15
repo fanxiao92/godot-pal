@@ -114,7 +114,7 @@ public class ExternalAssetPackPolicyTests
         Assert.Contains("--assets-pck-dir", cliError.Message);
         Assert.Contains("D:/missing-cli", cliError.Message);
         Assert.Contains("will not fall back", cliError.Message);
-        Assert.Contains("./pal.ps1 assets pack", cliError.Message);
+        Assert.Contains("make assets-pack", cliError.Message);
 
         var envLocation = new ExternalAssetPackLocation(ExternalAssetPackSource.EnvironmentVariable, "D:/missing-env");
         var envError = Assert.Throws<InvalidDataException>(
@@ -122,7 +122,7 @@ public class ExternalAssetPackPolicyTests
         Assert.Contains("PAL_ASSETS_PACK_DIR", envError.Message);
         Assert.Contains("D:/missing-env", envError.Message);
         Assert.Contains("will not fall back", envError.Message);
-        Assert.Contains("./pal.ps1 assets pack", envError.Message);
+        Assert.Contains("make assets-pack", envError.Message);
     }
 
     [Theory]
@@ -140,7 +140,7 @@ public class ExternalAssetPackPolicyTests
         Assert.Contains("D:/game", error.Message);
         Assert.Contains("PAL_ASSETS_PACK_DIR", error.Message);
         Assert.Contains("--assets-pck-dir", error.Message);
-        Assert.Contains("./pal.ps1 assets pack", error.Message);
+        Assert.Contains("make assets-pack", error.Message);
     }
 
     [Fact]
@@ -198,7 +198,7 @@ public class ExternalAssetPackPolicyTests
         var missingError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(requiredEntry, null, manifestResourceExists: false));
         Assert.Contains("pal-assets.pck", missingError.Message);
-        Assert.Contains("./pal.ps1 assets pack", missingError.Message);
+        Assert.Contains("make assets-pack", missingError.Message);
 
         var badKindError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
@@ -206,7 +206,7 @@ public class ExternalAssetPackPolicyTests
                 new ExternalAssetPackManifestSnapshot("audio", "sig-abc"),
                 manifestResourceExists: true));
         Assert.Contains("PackKind", badKindError.Message);
-        Assert.Contains("./pal.ps1 assets pack", badKindError.Message);
+        Assert.Contains("make assets-pack", badKindError.Message);
 
         var emptySigError = Assert.Throws<InvalidDataException>(
             () => ExternalAssetPackPolicy.ValidateManifest(
@@ -214,7 +214,7 @@ public class ExternalAssetPackPolicyTests
                 new ExternalAssetPackManifestSnapshot("assets", "   "),
                 manifestResourceExists: true));
         Assert.Contains("PrepareSignature", emptySigError.Message);
-        Assert.Contains("./pal.ps1 assets pack", emptySigError.Message);
+        Assert.Contains("make assets-pack", emptySigError.Message);
     }
 
     [Fact]

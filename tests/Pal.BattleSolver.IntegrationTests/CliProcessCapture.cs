@@ -162,7 +162,7 @@ internal static class CliProcessCapture
     internal static string RepositoryDirectory()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "pal.ps1")))
+            if (File.Exists(Path.Combine(directory.FullName, "GodotPal.sln")))
                 return directory.FullName;
         throw new InvalidOperationException("Solver CLI process tests require the repository directory.");
     }

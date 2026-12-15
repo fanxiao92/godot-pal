@@ -14,10 +14,8 @@ on:
       - 'src/Pal.Game/**'
       - 'src/Pal.Core/**'
       - 'global.json'
-      - 'scripts/Get-Godot*.ps1'
-      - 'scripts/Package-*.ps1'
-      - 'scripts/pal/**'
-      - 'pal.ps1'
+      - 'tools/Pal.Cli/**'
+      - 'Makefile'
       - '.github/workflows/package.yml'
   push:
     tags:
@@ -63,7 +61,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/godot-4.7.2-win64
-          key: godot-win64-4.7.2-stable-mono-${{ hashFiles('scripts/Get-Godot.ps1') }}
+          key: godot-win64-4.7.2-stable-mono-${{ hashFiles('tools/Pal.Cli/Core/GodotToolchain.cs') }}
 
       - name: Ensure pinned Godot 4.7.2 .NET (win64)
         shell: pwsh
@@ -79,7 +77,7 @@ jobs:
 
           if ($cachedExes.Count -eq 1) {
             $exe = $cachedExes[0].FullName
-            pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot locate --godot-path "$exe" --out "$env:RUNNER_TEMP/pal-godot-locate"
+            dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot locate --godot-path "$exe" --out "$env:RUNNER_TEMP/pal-godot-locate"
             if ($LASTEXITCODE -eq 0) {
               [IO.File]::AppendAllText($env:GITHUB_ENV, "GODOT_BIN=$exe`n")
               Write-Host "Using cached Godot 4.7.2 .NET binary."
@@ -91,20 +89,20 @@ jobs:
           if (Test-Path -LiteralPath $godotDest) {
             Remove-Item -LiteralPath $godotDest -Recurse -Force
           }
-          pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install --platform win64 --destination "$godotDest" --out "$env:RUNNER_TEMP/pal-godot-install"
+          dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot install --platform win64 --destination "$godotDest" --out "$env:RUNNER_TEMP/pal-godot-install"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Cache Godot 4.7.2 .NET export templates
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/AppData/Roaming/Godot/export_templates/4.7.2.stable.mono
-          key: godot-templates-4.7.2-stable-mono-${{ hashFiles('scripts/Get-GodotExportTemplates.ps1') }}
+          key: godot-templates-4.7.2-stable-mono-${{ hashFiles('tools/Pal.Cli/Core/GodotToolchain.cs') }}
 
       - name: Ensure Godot 4.7.2 .NET export templates
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install-templates --out "$env:RUNNER_TEMP/pal-godot-templates"
+          dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot install-templates --out "$env:RUNNER_TEMP/pal-godot-templates"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Resolve package version
@@ -140,7 +138,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.resolve-version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          pwsh -NoProfile -NonInteractive -File ./pal.ps1 package win64 --version "$env:PACKAGE_VERSION" --out "$env:RUNNER_TEMP/pal-package-win64"
+          dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- package win64 --version "$env:PACKAGE_VERSION" --out "$env:RUNNER_TEMP/pal-package-win64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Write workflow step summary
@@ -231,9 +229,8 @@ jobs:
           ## External Native `.pck` Preparation / 外部原生资产包准备步骤
 
           1. From a local `godot-pal` checkout, set `PAL_RAW_DATA_DIR` to your legally obtained original game data directory and run:
-             ```powershell
-             pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets prepare --scope full
-             pwsh -NoProfile -NonInteractive -File ./pal.ps1 assets pack --scope full
+             ```bash
+             make assets-pack
              ```
           2. Place the generated `pal-assets.pck` and `pal-audio.pck` (from `.artifacts/asset-packs/`) next to `Pal.Game.exe`, or point the client to them via `--assets-pck-dir <dir>` or `PAL_ASSETS_PACK_DIR`.
           3. Optional incremental override packs named `pal-patch-*.pck` in the same directory are mounted automatically in ascending filename order.

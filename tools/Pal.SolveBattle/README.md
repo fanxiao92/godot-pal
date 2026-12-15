@@ -2,11 +2,11 @@
 
 单场通过项目根目录前门执行：
 
-```powershell
-./pal.ps1 solve-battle --input opening.json --out report.json
-./pal.ps1 solve-battle --input opening.json --equipment-plan plan.json --out what-if.json
-./pal.ps1 solve-battle --input opening.json --goal win --beam-width 16 --node-limit 4000 --time-limit-ms 5000 --round-limit 30 --candidate-limit 4 --summary --out report.json
-./pal.ps1 solve-battle --batch batch.json --out batch-reports
+```bash
+make solve-battle ARGS="--input opening.json --out report.json"
+make solve-battle ARGS="--input opening.json --equipment-plan plan.json --out what-if.json"
+make solve-battle ARGS="--input opening.json --goal win --beam-width 16 --node-limit 4000 --time-limit-ms 5000 --round-limit 30 --candidate-limit 4 --summary --out report.json"
+make solve-battle ARGS="--batch batch.json --out batch-reports"
 ```
 
 固定数据默认从开局文件同目录的 `data-<sha256>.json` 读取，也可显式指定 `--data`。开局、固定数据、方案及生成报告都留在本地忽略目录，不能提交或上传。输出不含输入文件名或本机路径。
