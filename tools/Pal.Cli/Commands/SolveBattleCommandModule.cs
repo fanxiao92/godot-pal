@@ -15,7 +15,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         "Use solve-battle --input <battle-setup.json> [--data <fixed-data.json>] " +
         "[--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] " +
         "[--beam-width N] [--node-limit N] [--time-limit-ms N] [--round-limit N] " +
-        "[--candidate-limit N] [--out <report.json>], or " +
+        "[--candidate-limit N] [--summary] [--quiet] [--out <report.json>], or " +
         "solve-battle --batch <manifest.json> --out <report-directory>.";
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -103,6 +103,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         // Dedicated local --out option so it does not collide with the global artifacts --out option.
         var reportOutOption = new Option<string?>("--out") { Description = "Output report JSON file (single battle) or report directory (--batch)." };
         var summaryOption = new Option<bool>("--summary") { Description = "Emit concise summary output (single-battle mode only)." };
+        var quietOption = new Option<bool>("--quiet") { Description = "Suppress full JSON report on stdout (single-battle mode only)." };
 
         var valueOptions = new Dictionary<string, Option<string?>>(StringComparer.Ordinal)
         {
@@ -129,6 +130,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         }
 
         cmd.Options.Add(summaryOption);
+        cmd.Options.Add(quietOption);
 
         cmd.SetAction((parseResult, ct) =>
         {
@@ -155,7 +157,8 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
             }
 
             var emitSummary = parseResult.GetValue(summaryOption);
-            return ExecuteAsync(explicitRepoRoot, parsedValues, emitSummary, hasInvalidValue, ct);
+            var quietStdout = parseResult.GetValue(quietOption);
+            return ExecuteAsync(explicitRepoRoot, parsedValues, emitSummary, quietStdout, hasInvalidValue, ct);
         });
 
         rootCommand.Subcommands.Add(cmd);
@@ -165,6 +168,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         string? explicitRepoRoot,
         Dictionary<string, string> options,
         bool emitSummary,
+        bool quietStdout,
         bool hasInvalidValue,
         CancellationToken cancellationToken)
     {
@@ -237,6 +241,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
             if (options.ContainsKey("batch"))
             {
                 if (emitSummary ||
+                    quietStdout ||
                     !options.ContainsKey("out") ||
                     options.Keys.Any(k => !BatchAllowedKeys.Contains(k)))
                 {
@@ -287,6 +292,11 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         if (emitSummary)
         {
             solverArgs.Add("--summary");
+        }
+
+        if (quietStdout)
+        {
+            solverArgs.Add("--quiet");
         }
 
         var projectPath = Path.Combine(repoRoot, "tools", "Pal.SolveBattle", "Pal.SolveBattle.csproj");

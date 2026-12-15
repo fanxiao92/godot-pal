@@ -822,6 +822,76 @@ public sealed class BattleSolverTests
         Assert.Equal(full.Current.Enemies.Select(e => e.Hp), fast.Current.Enemies.Select(e => e.Hp));
     }
 
+    [Fact]
+    public void Lose_goal_finds_loss_using_only_attack_or_defend_commands()
+    {
+        var (setup, data) = SolverBattleFixture.Create(enemyHp: 5000, enemyAttack: 500, playerAttack: 1);
+        var report = new BattleSolver().Solve(new(setup, data, BattleGoal.Lose, new(BeamWidth: 4, NodeLimit: 500, TimeLimitMilliseconds: 5000, RoundLimit: 10, CandidatesPerMember: 4)), new FixedClock());
+        Assert.Equal("found", report.Conclusion);
+        Assert.NotEmpty(report.Rounds);
+        Assert.All(report.Rounds.SelectMany(r => r.Commands), c =>
+            Assert.True(c.Kind is BattleCommandKind.Attack or BattleCommandKind.Defend,
+                $"Expected Attack/Defend under BattleGoal.Lose, got {c.Kind}."));
+    }
+
+    [Fact]
+    public void BattleDataRepository_classifies_revive_hiding_and_required_reagent_items_from_scripts()
+    {
+        var (setup, _) = SolverBattleFixture.Create();
+        var content = new TriggerBattleContent(
+            [setup.State.Roles[0]],
+            [new ClassicBattlePlayer(0, 100, 100, 20, 10, 20)],
+            new Dictionary<int, ClassicBattleGrowthData> { [0] = new(Enumerable.Repeat(100, 100).ToArray(), []) },
+            new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [18] = [new(7, 0, 100, 10, 10, 10, 1)] },
+            magics: [new BattleMagicRecord(1, 3)]);
+        const int usableConsuming = (1 << 0) | (1 << 3) | (1 << 5);
+        const int usableMagic = (1 << 1) | (1 << 3);
+        var objects = new Pal.Core.State.RuntimeObjectUnionTable([
+            new Pal.Core.State.ObjectUnionRecord(0, Pal.Core.State.ObjectUnionKind.Undetermined),
+            new Pal.Core.State.ObjectUnionRecord(1, Pal.Core.State.ObjectUnionKind.Item,
+                Item: new(0, 0, 1, 0, 0, 0, usableConsuming)), // revive
+            new Pal.Core.State.ObjectUnionRecord(2, Pal.Core.State.ObjectUnionKind.Item,
+                Item: new(0, 0, 3, 0, 0, 0, usableConsuming)), // hiding
+            new Pal.Core.State.ObjectUnionRecord(3, Pal.Core.State.ObjectUnionKind.Item,
+                Item: new(0, 0, 0, 0, 0, 0, usableConsuming)), // reagent (wine)
+            new Pal.Core.State.ObjectUnionRecord(4, Pal.Core.State.ObjectUnionKind.Magic,
+                Magic: new(1, 0, 5, 0, usableMagic))           // magic consuming item 3
+        ]);
+        const string indexJson = """
+            {
+              "formatVersion": 1,
+              "profile": "faithful",
+              "files": ["shared"],
+              "source": { "archive": "SSS.MKF", "chunk": 4, "byteLength": 56, "instructionCount": 7, "byteOrder": "little", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }
+            }
+            """;
+        const string sharedJson = """
+            {
+              "formatVersion": 1,
+              "profile": "faithful",
+              "fileId": "shared",
+              "entries": [],
+              "commands": [
+                { "label": "L0000", "next": "L0001", "op": "end", "mode": "keep", "source": { "index": 0, "opcode": 0, "operands": [0, 0, 0] } },
+                { "label": "L0001", "next": "L0002", "op": "revivePlayer", "scope": 0, "healthTenths": 10, "source": { "index": 1, "opcode": 34, "operands": [0, 10, 0] } },
+                { "label": "L0002", "next": "L0003", "op": "end", "mode": "keep", "source": { "index": 2, "opcode": 0, "operands": [0, 0, 0] } },
+                { "label": "L0003", "next": "L0004", "op": "setBattleHidingTime", "units": 3, "source": { "index": 3, "opcode": 92, "operands": [3, 0, 0] } },
+                { "label": "L0004", "next": "L0005", "op": "end", "mode": "keep", "source": { "index": 4, "opcode": 0, "operands": [0, 0, 0] } },
+                { "label": "L0005", "next": "L0006", "op": "removeItem", "itemId": 3, "count": 1, "shortageTarget": null, "source": { "index": 5, "opcode": 32, "operands": [3, 1, 0] } },
+                { "label": "L0006", "next": null, "op": "end", "mode": "keep", "source": { "index": 6, "opcode": 0, "operands": [0, 0, 0] } }
+              ]
+            }
+            """;
+        var scripts = Pal.Core.Events.TriggerEventCollection.Parse(indexJson, new Dictionary<string, string> { ["shared"] = sharedJson });
+        var repo = new BattleDataRepository(content, objects: objects, scripts: scripts);
+
+        Assert.Contains(1, repo.GetReviveConsumables());
+        Assert.DoesNotContain(2, repo.GetReviveConsumables());
+        Assert.Contains(2, repo.GetHidingConsumables());
+        Assert.DoesNotContain(1, repo.GetHidingConsumables());
+        Assert.Equal(3, repo.GetMagicRequiredBattleItems()[4]);
+    }
+
     private sealed class DeadlineClock : ISolverClock
     {
         private int reads;

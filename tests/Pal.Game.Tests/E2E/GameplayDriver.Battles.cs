@@ -115,11 +115,30 @@ public sealed partial class GameplayDriver
         {
             CheckBattleDeadline(deadline);
             BattleGoal? goal = ParseBattleGoal(action.BattleGoal);
-            ulong solveStartedAt = Time.GetTicksMsec();
-            if (solveStartedAt >= deadline) throw new TimeoutException("The accepted battle has no wallclock remaining for solving.");
-            searchBudget = new SearchBudget(BeamWidth: 16, NodeLimit: 4000,
-                TimeLimitMilliseconds: Math.Min(5000L, checked((long)(deadline - solveStartedAt))), RoundLimit: allowance.RoundLimit);
-            report = new Pal.BattleSolver.BattleSolver().Solve(new(request.Setup, request.Data, goal, searchBudget), new BattleSolverClock());
+            var solver = new Pal.BattleSolver.BattleSolver();
+            var clock = new BattleSolverClock();
+            (int BeamWidth, int NodeLimit, long TimeLimitMs, int CandidatesPerMember)[] winTiers =
+            [
+                (12, 4000, 5000L, 6),
+                (8, 15000, 60000L, 5),
+                (14, 50000, 150000L, 5)
+            ];
+            report = Pal.BattleSolver.BattleSolver.InvalidInput();
+            for (int tier = 0; tier < winTiers.Length; tier++)
+            {
+                ulong tierStartedAt = Time.GetTicksMsec();
+                if (tierStartedAt >= deadline)
+                {
+                    if (tier == 0) throw new TimeoutException("The accepted battle has no wallclock remaining for solving.");
+                    break;
+                }
+                var t = winTiers[tier];
+                searchBudget = new SearchBudget(BeamWidth: t.BeamWidth, NodeLimit: t.NodeLimit,
+                    TimeLimitMilliseconds: Math.Min(t.TimeLimitMs, checked((long)(deadline - tierStartedAt))),
+                    RoundLimit: allowance.RoundLimit, CandidatesPerMember: t.CandidatesPerMember);
+                report = solver.Solve(new(request.Setup, request.Data, goal, searchBudget), clock);
+                if (report.Conclusion != "not_found_within_scope" || goal != BattleGoal.Win) break;
+            }
         }
         catch (InvalidDataException) { report = Pal.BattleSolver.BattleSolver.InvalidInput(); }
         SaveBattleArtifact(directory, "battle-budget.json", JsonSerializer.Serialize(new

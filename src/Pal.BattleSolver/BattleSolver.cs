@@ -102,10 +102,20 @@ public sealed partial class BattleSolver
 
     private sealed class Search(SolveRequest request, ISolverClock clock, BattleSetup originalSetup, BattleSession rootSession)
     {
+        private const long MajorBossEnemyHpThreshold = 10000L;
+        private const long FinalBossEnemyHpThreshold = 18000L;
         private readonly SearchBudget budget = request.Budget ?? new();
         private readonly BattleGoal goal = request.Goal ?? request.Setup.Configuration.Goal;
         private readonly IReadOnlyDictionary<int, (int HpGain, int MpGain, bool IsPartyScope)> pureRecoveryConsumables =
             request.Data.GetPureRecoveryConsumables();
+        private readonly IReadOnlySet<int> reviveConsumables =
+            request.Data.GetReviveConsumables();
+        private readonly IReadOnlySet<int> hidingConsumables =
+            request.Data.GetHidingConsumables();
+        private readonly IReadOnlyDictionary<int, int> magicRequiredBattleItems =
+            request.Data.GetMagicRequiredBattleItems();
+        private readonly long initialEnemyHp =
+            rootSession.Current.Enemies.Where(e => !e.IsEmpty && e.Hp > 0).Sum(e => (long)e.Hp);
         private readonly IReadOnlyDictionary<int, (int BaseDamage, int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope)> magicSummaries =
             request.Data.GetMagicSummaries();
         private readonly List<SearchPhaseStop> phases = [];
@@ -295,9 +305,9 @@ public sealed partial class BattleSolver
             }
             else if (battle.Result is null)
                 next.Add((rounds, phaseGoal == BattleGoal.Lose ? -battle.Current.Players.Sum(player => (long)player.Hp) :
-                    battle.Current.Players.Count(player => player.Hp > 0) * 500L
-                    + battle.Current.Players.Sum(player => (long)player.Hp)
-                    - battle.Current.Enemies.Sum(enemy => (long)enemy.Hp)));
+                    battle.Current.Players.Count(player => player.Hp > 0) * 10000L
+                    + battle.Current.Players.Sum(player => (long)player.Hp) * 2L
+                    - battle.Current.Enemies.Sum(enemy => (long)enemy.Hp) * 3L));
             else Consider(battle, rounds);
         }
 
@@ -391,6 +401,16 @@ public sealed partial class BattleSolver
                 phaseGoal == BattleGoal.WinOrEscape ? option.Command.Kind == BattleCommandKind.Flee :
                     option.Command.Kind != BattleCommandKind.Flee).ToList();
             if (phaseGoal == BattleGoal.ContinueGame) return filtered.Take(1);
+            if (phaseGoal == BattleGoal.Lose)
+            {
+                int loseCap = budget.CandidatesPerMember is int memberCap && memberCap > 0 ? Math.Min(memberCap, 2) : 2;
+                var loseCandidates = filtered
+                    .Where(o => o.Command.Kind is BattleCommandKind.Attack or BattleCommandKind.Defend)
+                    .OrderBy(o => o.Command.Kind == BattleCommandKind.Attack ? 0 : 1)
+                    .Take(loseCap)
+                    .ToList();
+                return loseCandidates.Count > 0 ? loseCandidates : filtered.Take(1);
+            }
 
             // 1. Equivalent target deduplication: among single-target options with the same command kind and object ID,
             // keep only the first slot for each identical live target signature.
@@ -407,15 +427,23 @@ public sealed partial class BattleSolver
                 deduped.Add(option);
             }
 
-            // 2. Zero-value recovery pruning & dominated consumable pruning (Win goal only).
+            // 2. Zero-value recovery pruning & missing-reagent magic pruning (Win goal only).
             if (phaseGoal == BattleGoal.Win)
             {
                 var combat = battle.Current;
                 bool anyDead = combat.Players.Any(p => p.Hp <= 0);
+                var availableBattleItems = new HashSet<int>();
+                foreach (var opt in filtered)
+                    if (opt.Command.Kind is BattleCommandKind.UseItem or BattleCommandKind.ThrowItem)
+                        availableBattleItems.Add(opt.Command.ObjectId);
                 var useful = new List<BattleCommandOption>(deduped.Count);
                 foreach (var option in deduped)
                 {
                     if (IsZeroBenefitRecovery(combat, option, anyDead)) continue;
+                    if (option.Command.Kind == BattleCommandKind.Magic
+                        && magicRequiredBattleItems.TryGetValue(option.Command.ObjectId, out int reqItem)
+                        && !availableBattleItems.Contains(reqItem))
+                        continue;
                     useful.Add(option);
                 }
                 if (useful.Count > 0) deduped = useful;
@@ -445,6 +473,33 @@ public sealed partial class BattleSolver
                     kept.Add(option);
                 }
                 deduped = kept;
+            }
+
+            // Dominated pure-heal magic pruning (Win goal): if a caster can cast a strictly stronger pure-heal
+            // magic with the same target and scope, drop the weaker redundant heal so it doesn't crowd out top-K slots.
+            if (phaseGoal == BattleGoal.Win && deduped.Count > 1)
+            {
+                var keptMagics = new List<BattleCommandOption>(deduped.Count);
+                foreach (var option in deduped)
+                {
+                    if (option.Command.Kind == BattleCommandKind.Magic
+                        && magicSummaries.TryGetValue(option.Command.ObjectId, out var mag)
+                        && mag.BaseDamage <= 0 && !mag.IsRevive && !mag.IsProtectBuff && mag.HealAmount > 0)
+                    {
+                        bool dominated = deduped.Any(other =>
+                            other.Command.Kind == BattleCommandKind.Magic
+                            && other.Command.ObjectId != option.Command.ObjectId
+                            && other.Target == option.Target
+                            && other.Command.TargetSlot == option.Command.TargetSlot
+                            && magicSummaries.TryGetValue(other.Command.ObjectId, out var otherMag)
+                            && otherMag.BaseDamage <= 0 && !otherMag.IsRevive && !otherMag.IsProtectBuff
+                            && otherMag.IsPartyScope == mag.IsPartyScope
+                            && otherMag.HealAmount > mag.HealAmount);
+                        if (dominated) continue;
+                    }
+                    keptMagics.Add(option);
+                }
+                deduped = keptMagics;
             }
 
             if (phaseGoal == BattleGoal.Win && deduped.Count > 1)
@@ -485,9 +540,12 @@ public sealed partial class BattleSolver
 
         private bool IsRecoveryOption(BattleCommandOption option)
         {
-            if (option.Command.Kind == BattleCommandKind.UseItem
-                && pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
-                return item.HpGain > 0;
+            if (option.Command.Kind == BattleCommandKind.UseItem)
+            {
+                if (reviveConsumables.Contains(option.Command.ObjectId)) return true;
+                if (pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
+                    return item.HpGain > 0;
+            }
             if (option.Command.Kind == BattleCommandKind.Magic
                 && magicSummaries.TryGetValue(option.Command.ObjectId, out var magic))
                 return magic.IsRevive || (magic.BaseDamage <= 0 && magic.HealAmount > 0);
@@ -496,20 +554,33 @@ public sealed partial class BattleSolver
 
         private bool IsZeroBenefitRecovery(ClassicBattleView combat, BattleCommandOption option, bool anyDead)
         {
-            if (option.Command.Kind == BattleCommandKind.UseItem
-                && pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
+            if (option.Command.Kind == BattleCommandKind.UseItem)
             {
-                var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, item.IsPartyScope);
-                if (targets.Count == 0) return false;
-                bool needsHp = item.HpGain > 0 && targets.Any(p => p.Hp > 0 && p.Hp < p.MaxHp);
-                bool needsMp = item.MpGain > 0 && targets.Any(p => p.Hp > 0 && p.Mp < p.MaxMp);
-                return !needsHp && !needsMp;
+                if (reviveConsumables.Contains(option.Command.ObjectId))
+                {
+                    if (!anyDead) return true;
+                    var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, isPartyScope: false);
+                    return targets.Count > 0 && !targets.Any(p => p.Hp <= 0);
+                }
+                if (pureRecoveryConsumables.TryGetValue(option.Command.ObjectId, out var item))
+                {
+                    var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, item.IsPartyScope);
+                    if (targets.Count == 0) return false;
+                    bool needsHp = item.HpGain > 0 && targets.Any(p => p.Hp > 0 && p.Hp < p.MaxHp);
+                    bool needsMp = item.MpGain > 0 && targets.Any(p => p.Hp > 0 && p.Mp < p.MaxMp);
+                    return !needsHp && !needsMp;
+                }
             }
             if (option.Command.Kind == BattleCommandKind.Magic
                 && magicSummaries.TryGetValue(option.Command.ObjectId, out var magic)
                 && magic.BaseDamage <= 0)
             {
-                if (magic.IsRevive) return !anyDead;
+                if (magic.IsRevive)
+                {
+                    if (!anyDead) return true;
+                    var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, magic.IsPartyScope);
+                    return targets.Count > 0 && !targets.Any(p => p.Hp <= 0);
+                }
                 if (magic.HealAmount > 0 && !magic.IsProtectBuff)
                 {
                     var targets = ResolveAllyTargets(combat, option.Command.TargetSlot, magic.IsPartyScope);
@@ -549,23 +620,45 @@ public sealed partial class BattleSolver
                     if (magic.IsRevive) return anyDead ? 10000 : 50;
                     if (magic.BaseDamage > 0)
                     {
+                        // Multiplier-based ultimate summons (e.g. Jiu Shen, baseDamage 1..10) scale with MP/stats;
+                        // reserve high priority for major boss encounters so finite wine/MP aren't burned on trash mobs.
+                        if (magic.BaseDamage <= 10)
+                            return initialEnemyHp >= FinalBossEnemyHpThreshold ? 4800 : 900;
                         int mult = magic.IsPartyScope && livingEnemies > 1 ? 2 : 1;
-                        return 3000 + Math.Min(1000, magic.BaseDamage * mult);
+                        int baseOff = magic.BaseDamage >= 300 ? 4000 : 3400;
+                        return baseOff + Math.Min(1200, magic.BaseDamage * mult);
                     }
+                    if (option.Target is BattleCommandTarget.Enemy or BattleCommandTarget.AllEnemies)
+                        return initialEnemyHp >= FinalBossEnemyHpThreshold ? 4700 : 900;
                     if (magic.HealAmount > 0)
                     {
                         var targets = ResolveAllyTargets(combat, cmd.TargetSlot, magic.IsPartyScope);
                         int maxDeficitPct = targets.Where(p => p.Hp > 0 && p.MaxHp > 0)
                             .Select(p => (p.MaxHp - p.Hp) * 100 / p.MaxHp).DefaultIfEmpty(0).Max();
-                        if (anyCritical && maxDeficitPct >= 55) return 6000 + Math.Min(900, magic.HealAmount);
-                        if (anyLow && maxDeficitPct >= 30) return 2800 + Math.Min(500, magic.HealAmount);
+                        if (!magic.IsPartyScope)
+                        {
+                            int globalMaxDeficitPct = combat.Players.Where(p => p.Hp > 0 && p.MaxHp > 0)
+                                .Select(p => (p.MaxHp - p.Hp) * 100 / p.MaxHp).DefaultIfEmpty(0).Max();
+                            if (maxDeficitPct < globalMaxDeficitPct) return 1000 + maxDeficitPct;
+                        }
+                        if (anyCritical && maxDeficitPct >= 40) return 6000 + Math.Min(900, magic.HealAmount);
+                        if (initialEnemyHp >= MajorBossEnemyHpThreshold && magic.IsPartyScope && maxDeficitPct >= 15) return 4600 + Math.Min(500, magic.HealAmount);
+                        if (anyLow && maxDeficitPct >= 30) return 3800 + Math.Min(500, magic.HealAmount);
                         return 600;
                     }
-                    return magic.IsProtectBuff ? 1200 : 900;
+                    if (magic.IsProtectBuff)
+                    {
+                        int selfBonus = cmd.TargetSlot == cmd.PartyIndex ? 50 : 0;
+                        return (initialEnemyHp >= MajorBossEnemyHpThreshold ? (combat.Round <= 2 ? 4550 : 3900) : 1200) + selfBonus;
+                    }
+                    return 900;
                 }
                 case BattleCommandKind.UseItem:
                 {
-                    if (!pureRecoveryConsumables.TryGetValue(cmd.ObjectId, out var item)) return 1500;
+                    if (reviveConsumables.Contains(cmd.ObjectId)) return anyDead ? 8500 : 50;
+                    if (hidingConsumables.Contains(cmd.ObjectId))
+                        return combat.HidingTime == 0 && initialEnemyHp >= FinalBossEnemyHpThreshold ? 5200 : 50;
+                    if (!pureRecoveryConsumables.TryGetValue(cmd.ObjectId, out var item)) return 300;
                     var targets = ResolveAllyTargets(combat, cmd.TargetSlot, item.IsPartyScope);
                     int maxHpDeficitPct = targets.Where(p => p.Hp > 0 && p.MaxHp > 0)
                         .Select(p => (p.MaxHp - p.Hp) * 100 / p.MaxHp).DefaultIfEmpty(0).Max();
@@ -573,6 +666,12 @@ public sealed partial class BattleSolver
                         return 5500 + Math.Min(900, item.HpGain);
                     if (item.HpGain > 0 && anyLow && maxHpDeficitPct >= 30)
                         return 2600 + Math.Min(500, item.HpGain);
+                    bool targetLowMp = targets.Any(p => p.Hp > 0 && p.MaxMp > 0 && p.Mp * 100 < p.MaxMp * 25);
+                    if (item.MpGain > 0 && targetLowMp)
+                    {
+                        int mpBase = item.MpGain >= 200 ? (initialEnemyHp >= FinalBossEnemyHpThreshold ? 4650 : 2300) : (item.MpGain >= 100 ? 3500 : 2300);
+                        return mpBase + Math.Min(400, item.MpGain);
+                    }
                     if (item.MpGain > 0 && actor is { MaxMp: > 0 } && actor.Mp * 100 < actor.MaxMp * 25)
                         return 2300 + Math.Min(400, item.MpGain);
                     return 400;

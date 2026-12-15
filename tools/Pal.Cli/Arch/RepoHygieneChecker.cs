@@ -884,6 +884,12 @@ public static class RepoHygieneChecker
         foreach (var yaml in Directory.EnumerateFiles(e2eScenariosDir, "*.yaml", SearchOption.TopDirectoryOnly))
         {
             var relYaml = RepoRootResolver.ConvertToRepoRelativePath(root, yaml);
+            var rawBytes = File.ReadAllBytes(yaml);
+            if (Array.IndexOf(rawBytes, (byte)'\r') >= 0)
+            {
+                failures.Add($"[hygiene:e2e-yaml-crlf] {relYaml} contains CRLF line endings; normalize to LF per .editorconfig.");
+            }
+
             var lines = File.ReadAllLines(yaml, Encoding.UTF8);
 
             string? stepAction = null;
@@ -899,6 +905,11 @@ public static class RepoHygieneChecker
                 if (stepAction is null)
                 {
                     return;
+                }
+
+                if (stepAction.Equals("solver_battle", StringComparison.OrdinalIgnoreCase))
+                {
+                    failures.Add($"[hygiene:e2e-yaml-schema] {relYaml}:{stepLine} unknown action 'solver_battle'; use 'world_battle_rounds'.");
                 }
 
                 if ((stepAction.Equals("world_battle_rounds", StringComparison.OrdinalIgnoreCase) ||
@@ -931,6 +942,11 @@ public static class RepoHygieneChecker
                 if (string.IsNullOrWhiteSpace(raw) || raw.TrimStart().StartsWith('#'))
                 {
                     continue;
+                }
+
+                if (Regex.IsMatch(raw, @"\bparty\.memberCount\b"))
+                {
+                    failures.Add($"[hygiene:e2e-yaml-schema] {relYaml}:{li + 1} uses 'party.memberCount'; use 'party.count'.");
                 }
 
                 var actionMatch = E2eActionRegex.Match(raw);

@@ -44,3 +44,11 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 5. **Verify after minimal edits**:
    - Record what changed (e.g., corrected target tile, added `world_confirm`, fixed shop buy sequence) before re-running into a fresh `--out` directory.
    - Respect the 3-attempt cap per stable problem ID and stop immediately on crashes, aborts, or timeouts.
+
+## 4. World, Loot, and Path Inspection (Keep Main Context Compact)
+
+- Use pure-.NET `make inspect ARGS="..."` (no Godot lock, no disk writes) instead of ad-hoc headless scripts:
+  - `--scene <id>` (list objects, chests/events, and `MapId`) / `--scene-graph <from..to>`
+  - `--walk-check <sceneId> --from x,y --to x,y [--interact]` (verify exact isometric BFS walkability and waypoints)
+  - `--script <entry> [--count <n>] [--include-dialog]`, `--team <id>`, `--magic <objId>`, `--corpus-audit`
+- Delegate multi-scene route or chest surveys to a `research` subagent and return only the distilled coordinate/item table to the main context; avoid reading raw multi-hundred-line dumps into the main window.

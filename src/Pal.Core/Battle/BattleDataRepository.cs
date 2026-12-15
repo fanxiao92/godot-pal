@@ -54,6 +54,55 @@ public sealed partial class BattleDataRepository
         return result;
     }
 
+    /// <summary>Revive consumable object IDs derived strictly from fixed item flags and scripts.</summary>
+    public IReadOnlySet<int> GetReviveConsumables()
+    {
+        var result = new HashSet<int>();
+        if (data.Objects is null || data.Scripts is null) return result;
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Item is not { IsUsable: true, IsConsuming: true } item || item.ScriptOnUse <= 0) continue;
+            if (data.Scripts.SummarizeSupportScript(item.ScriptOnUse).IsRevive)
+                result.Add(record.ObjectId);
+        }
+        return result;
+    }
+
+    /// <summary>Battle-hiding consumable object IDs (<c>setBattleHidingTime</c>, e.g. 隐蛊) derived from fixed scripts.</summary>
+    public IReadOnlySet<int> GetHidingConsumables()
+    {
+        var result = new HashSet<int>();
+        if (data.Objects is null || data.Scripts is null) return result;
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Item is not { IsUsable: true, IsConsuming: true } item || item.ScriptOnUse <= 0) continue;
+            if (data.Scripts.IsBattleHidingScript(item.ScriptOnUse))
+                result.Add(record.ObjectId);
+        }
+        return result;
+    }
+
+    /// <summary>Maps magic object IDs to the usable/throwable item object ID required by their <c>ScriptOnUse</c>.</summary>
+    public IReadOnlyDictionary<int, int> GetMagicRequiredBattleItems()
+    {
+        var result = new Dictionary<int, int>();
+        if (data.Objects is null || data.Scripts is null) return result;
+        var battleItemIds = new HashSet<int>();
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Item is { IsUsable: true } or { IsThrowable: true })
+                battleItemIds.Add(record.ObjectId);
+        }
+        foreach (var record in data.Objects.Records)
+        {
+            if (record.Magic is not { ScriptOnUse: > 0 } magic) continue;
+            int req = data.Scripts.GetRequiredItemForScript(magic.ScriptOnUse);
+            if (req > 0 && battleItemIds.Contains(req))
+                result[record.ObjectId] = req;
+        }
+        return result;
+    }
+
     /// <summary>Magic command summaries derived strictly from fixed object, magic, and script tables.</summary>
     public IReadOnlyDictionary<int, (int BaseDamage, int HealAmount, bool IsRevive, bool IsProtectBuff, bool IsPartyScope)> GetMagicSummaries()
     {
