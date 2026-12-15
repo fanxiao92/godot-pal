@@ -1,0 +1,117 @@
+using Pal.Cli.Tests.Fixtures;
+using Xunit;
+
+namespace Pal.Cli.Tests;
+
+public sealed class MakefileSmokeTests
+{
+    private static ProcessRunResult RunMake(params string[] args)
+    {
+        var repoRoot = PalCliProcessRunner.FindRepositoryRoot();
+        return PalCliProcessRunner.RunProcess("make", args, repoRoot);
+    }
+
+    [Fact]
+    public void MakeHelp_ListsCoreTargetsAndVariables()
+    {
+        var result = RunMake("help");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("lint", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("unit", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("integration", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ARGS", result.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_Lint_ExpandsMandatoryAnalyzersTargetsAndOverrides()
+    {
+        var defaultResult = RunMake("-n", "lint");
+        Assert.Equal(0, defaultResult.ExitCode);
+        Assert.Contains("dotnet build tests/Pal.Game.Tests/Pal.Game.Tests.csproj", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--configuration Debug", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-t:Rebuild", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:BuildProjectReferences=true", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:RunAnalyzers=true", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:RunAnalyzersDuringBuild=true", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:EnableNETAnalyzers=true", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:NoWarn=NU1605", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-p:WarningsAsErrors=PAL0007", defaultResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tools/Pal.Cli/Lint.targets", defaultResult.StdOut, StringComparison.Ordinal);
+
+        var releaseResult = RunMake("-n", "lint", "CONFIG=Release", "ARGS=--no-restore");
+        Assert.Equal(0, releaseResult.ExitCode);
+        Assert.Contains("--configuration Release", releaseResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--no-restore", releaseResult.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_Unit_ExpandsAllPureUnitProjectsAndSupportsProjectFilterArgs()
+    {
+        var allResult = RunMake("-n", "unit");
+        Assert.Equal(0, allResult.ExitCode);
+        Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--settings tests/unit.runsettings", allResult.StdOut, StringComparison.Ordinal);
+
+        var scopedResult = RunMake("-n", "unit", "PROJECT=core", "FILTER=FullyQualifiedName~Smoke", "ARGS=--no-build");
+        Assert.Equal(0, scopedResult.ExitCode);
+        Assert.Contains("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Extract.UnitTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"FullyQualifiedName~Smoke\"", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--no-build", scopedResult.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_Integration_ExpandsPureDotNetSubsetAndSupportsProjectFilterArgs()
+    {
+        var allResult = RunMake("-n", "integration");
+        Assert.Equal(0, allResult.ExitCode);
+        Assert.Contains("tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj", allResult.StdOut, StringComparison.Ordinal);
+
+        var scopedResult = RunMake("-n", "integration", "PROJECT=cli", "FILTER=FullyQualifiedName~Lint", "ARGS=--no-build");
+        Assert.Equal(0, scopedResult.ExitCode);
+        Assert.Contains("tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("Pal.Extract.IntegrationTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"FullyQualifiedName~Lint\"", scopedResult.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--no-build", scopedResult.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Makefile_ContainsZeroShellDialectInRecipes()
+    {
+        var makefilePath = Path.Combine(PalCliProcessRunner.FindRepositoryRoot(), "Makefile");
+        Assert.True(File.Exists(makefilePath), $"Expected Makefile at {makefilePath}");
+
+        var bytes = File.ReadAllBytes(makefilePath);
+        Assert.False(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF, "Makefile must be UTF-8 without BOM.");
+
+        var lines = File.ReadAllLines(makefilePath);
+        foreach (var line in lines)
+        {
+            Assert.DoesNotContain("$(shell", line, StringComparison.Ordinal);
+            if (!line.StartsWith('\t'))
+            {
+                continue;
+            }
+
+            var trimmed = line.TrimStart('\t');
+            if (trimmed.StartsWith("$(info", StringComparison.Ordinal) || trimmed.StartsWith("$(error", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            Assert.DoesNotContain("&&", trimmed, StringComparison.Ordinal);
+            Assert.DoesNotContain("||", trimmed, StringComparison.Ordinal);
+            Assert.DoesNotContain(";", trimmed, StringComparison.Ordinal);
+            Assert.DoesNotContain("`", trimmed, StringComparison.Ordinal);
+            Assert.DoesNotMatch(@"\b(export|mkdir|rm)\s", trimmed);
+        }
+    }
+}

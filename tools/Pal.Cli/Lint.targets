@@ -1,0 +1,13 @@
+<Project>
+  <!-- Injected by pal lint only. Do not silently pass if an analyzer reference or
+       compiler analysis is disabled while building a covered assembly. -->
+  <Target Name="AssertPalResourceLint" BeforeTargets="CoreCompile"
+          Condition="'$(AssemblyName)' == 'Pal.Game' Or '$(AssemblyName)' == 'Pal.Game.Tests'">
+    <ItemGroup>
+      <_PalLintAnalyzer Include="@(Analyzer)" Condition="'%(Filename)' == 'Pal.Analyzers'" />
+    </ItemGroup>
+    <Error Condition="'$(RunAnalyzers)' != 'true' Or '$(RunAnalyzersDuringBuild)' != 'true'"
+           Text="pal lint requires compiler analyzers to run." />
+    <Error Condition="'@(_PalLintAnalyzer)' == ''" Text="pal lint requires the Pal.Analyzers compiler reference." />
+  </Target>
+</Project>

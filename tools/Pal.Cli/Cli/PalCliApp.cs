@@ -1,0 +1,181 @@
+using System.CommandLine;
+using System.Text;
+using Pal.Cli.Commands;
+using Pal.Cli.Core;
+
+namespace Pal.Cli.Cli;
+
+public static class PalCliApp
+{
+    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
+    {
+        Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+        var globalOptions = new PalGlobalOptions();
+        var executor = new PalCommandExecutor(globalOptions);
+        var rootCommand = BuildRootCommand(globalOptions, executor);
+
+        var parseResult = rootCommand.Parse(args);
+        if (parseResult.Errors.Count > 0)
+        {
+            return HandleParseErrors(args, parseResult, globalOptions);
+        }
+
+        try
+        {
+            var exitCode = await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+            return exitCode == 0 ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            return HandleUnhandledException(args, parseResult, globalOptions, ex);
+        }
+    }
+
+    public static RootCommand BuildRootCommand(PalGlobalOptions globalOptions, PalCommandExecutor executor)
+    {
+        var rootCommand = new RootCommand("Cross-platform engineering CLI for godot-pal.");
+        globalOptions.RegisterOn(rootCommand);
+
+        IPalCommandModule[] modules =
+        [
+            new LintCommandModule(),
+        ];
+
+        foreach (var module in modules)
+        {
+            module.Register(rootCommand, globalOptions, executor);
+        }
+
+        return rootCommand;
+    }
+
+    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
+    {
+        var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
+        Console.Error.WriteLine($"pal: {errorMsg}");
+
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
+        return 1;
+    }
+
+    private static int HandleUnhandledException(
+        string[] rawArgs,
+        ParseResult parseResult,
+        PalGlobalOptions globalOptions,
+        Exception ex)
+    {
+        Console.Error.WriteLine($"pal: {ex.Message}");
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, ex.Message);
+        return 1;
+    }
+
+    private static void PersistTopLevelErrorSummary(
+        string[] rawArgs,
+        ParseResult parseResult,
+        PalGlobalOptions globalOptions,
+        string errorMsg)
+    {
+        var explicitRepoRoot = TryGetOptionValue(parseResult, globalOptions.RepoRoot, rawArgs, "--repo-root");
+        var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
+        var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
+
+        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
+        var commandLabel = InferCommandLabel(rawArgs);
+        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+
+        var summary = new RunSummary
+        {
+            Command = commandLabel,
+            Status = "error",
+            ErrorMsg = errorMsg,
+            DurationSec = 0.0,
+            ArtifactsDir = RepoRootResolver.ConvertToRepoRelativePath(repoRoot, artifactsDir),
+        };
+
+        var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
+        if (emitJson)
+        {
+            Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+        }
+    }
+
+    private static string? TryGetOptionValue(
+        ParseResult parseResult,
+        Option<string?> option,
+        string[] rawArgs,
+        string flagName)
+    {
+        try
+        {
+            var value = parseResult.GetValue(option);
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+        catch
+        {
+            // Fall through to raw scan when parseResult has errors.
+        }
+
+        for (var i = 0; i < rawArgs.Length; i++)
+        {
+            var arg = rawArgs[i];
+            if (string.Equals(arg, flagName, StringComparison.Ordinal) && i + 1 < rawArgs.Length)
+            {
+                return rawArgs[i + 1];
+            }
+
+            if (arg.StartsWith(flagName + "=", StringComparison.Ordinal))
+            {
+                return arg[(flagName.Length + 1)..];
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryGetBoolFlag(
+        ParseResult parseResult,
+        Option<bool> option,
+        string[] rawArgs,
+        string flagName)
+    {
+        try
+        {
+            if (parseResult.GetValue(option))
+            {
+                return true;
+            }
+        }
+        catch
+        {
+            // Fall through to raw scan.
+        }
+
+        return rawArgs.Any(a => string.Equals(a, flagName, StringComparison.Ordinal));
+    }
+
+    private static string InferCommandLabel(string[] rawArgs)
+    {
+        var tokens = new List<string>(2);
+        for (var i = 0; i < rawArgs.Length && tokens.Count < 2; i++)
+        {
+            var arg = rawArgs[i];
+            if (arg.StartsWith('-'))
+            {
+                if (arg is "--repo-root" or "--out" or "--configuration")
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            tokens.Add(arg);
+        }
+
+        return tokens.Count == 0 ? "pal" : string.Join(' ', tokens);
+    }
+}

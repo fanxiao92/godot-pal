@@ -9,7 +9,7 @@ function Fail([string]$Code, [string]$Message) { throw "[boundary:$Code] $Messag
 # Root-level entries are allowlisted: one-off helper scripts accidentally committed at the repository
 # root (e.g. _fix_loader.py in #53, _pb2.py caught by the M4 dual review) must fail here instead of
 # riding along in delivery diffs. Missing entries are fine; unexpected entries are not.
-$script:AllowedRootFiles = @('.editorconfig', '.env.local', '.gitattributes', '.gitignore', 'AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'GodotPal.sln', 'NuGet.Config', 'README.md', 'global.json', 'pal.ps1')
+$script:AllowedRootFiles = @('.editorconfig', '.env.local', '.gitattributes', '.gitignore', 'AGENTS.md', 'ARCHITECTURE.md', 'CODING_STANDARDS.md', 'GLOSSARY.md', 'GodotPal.sln', 'Makefile', 'NuGet.Config', 'README.md', 'global.json', 'pal.ps1')
 # NuGet.Config and the locked GdUnit bootstrap require .packages; .agents/.claude hold repo
 # engineering skills (local junction). None is a unit source.
 $script:AllowedRootDirectories = @('.agents', '.artifacts', '.claude', '.github', '.packages', 'data', 'docs', 'reference', 'scripts', 'src', 'tests', 'tools')
