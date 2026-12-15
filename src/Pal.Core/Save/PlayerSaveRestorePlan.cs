@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.State;
 using Pal.Core.Battle;
 
@@ -30,11 +32,13 @@ public static class PlayerSaveRestorePlan
     /// <summary>Builds the complete role-domain candidate from one decoded v2 snapshot. Throws
     /// <see cref="InvalidDataException"/> with a <c>$.</c>-prefixed locatable diagnostic when
     /// the snapshot references content the supplied closure does not declare.</summary>
-    public static PlayerSaveRestoreCandidate Build(PlayerSaveV2 save, PlayerSaveRestoreContent content)
+    public static PlayerSaveRestoreCandidate Build(PlayerSaveV2 save, PlayerSaveRestoreContent content,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(save);
         ArgumentNullException.ThrowIfNull(content);
-        ValidateContentClosures(save, content);
+        var logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger(typeof(PlayerSaveRestorePlan).FullName!);
+        ValidateContentClosures(save, content, logger);
 
         var ordered = save.Roles.OrderBy(role => role.RoleId).ToArray();
         var roles = new RoleLiveState(ordered.Select(role => RoleRecord(role, content.BaselineRoles)).ToArray());
@@ -50,19 +54,26 @@ public static class PlayerSaveRestorePlan
             .Select(slot => new InventorySlot(slot.ItemId, slot.Amount, slot.AmountInUse)).ToArray());
         var cash = new CashLiveState(save.Cash);
 
+        SaveLog.SaveRoleRestoreBuilt(logger, save.SaveSlot, ordered.Length, save.PartyRoleIds.Count, save.Inventory.Count);
         return new(roles, equipment, inventory, cash, poisons,
             Array.AsReadOnly(save.PartyRoleIds.ToArray()));
     }
 
-    private static void ValidateContentClosures(PlayerSaveV2 save, PlayerSaveRestoreContent content)
+    private static void ValidateContentClosures(PlayerSaveV2 save, PlayerSaveRestoreContent content, ILogger logger)
     {
         foreach (var role in save.Roles)
             foreach (int magic in role.Magics)
                 if (magic != 0 && !content.MagicObjects.Contains(magic))
+                {
+                    SaveLog.SaveRoleRestoreRejected(logger, save.SaveSlot, "magic_not_in_closure");
                     throw new InvalidDataException($"$.roles.magics: magic object {magic} is not in the prepared magic closure.");
+                }
         foreach (var slot in save.Inventory)
             if (!content.ItemObjects.Contains(slot.ItemId))
+            {
+                SaveLog.SaveRoleRestoreRejected(logger, save.SaveSlot, "item_not_in_closure");
                 throw new InvalidDataException($"$.inventory.itemId: item object {slot.ItemId} is not in the prepared item closure.");
+            }
     }
 
     private static BattleRoleSnapshot RoleRecord(

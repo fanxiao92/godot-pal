@@ -30,6 +30,7 @@ public sealed partial class DynamicEventWorld
         applyingBattleResult = true;
         try { ApplyBattleResultValues(result, scripts); }
         finally { applyingBattleResult = previous; }
+        EventsLog.BattleResultApplied(_logger, result.Outcome, SceneId, result.State.WorldEffects.Count);
         if (notify) PublishWorldChanged();
     }
 

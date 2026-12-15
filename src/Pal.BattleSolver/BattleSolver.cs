@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Battle;
 
 namespace Pal.BattleSolver;
@@ -42,6 +44,13 @@ public sealed record SolveReport(string Conclusion, BattleGoal Goal, SearchScope
 
 public sealed partial class BattleSolver
 {
+    private readonly ILogger<BattleSolver> _logger;
+
+    public BattleSolver(ILoggerFactory? loggerFactory = null)
+    {
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<BattleSolver>();
+    }
+
     public SolveReport Solve(SolveRequest request, ISolverClock clock)
     {
         try
@@ -53,43 +62,59 @@ public sealed partial class BattleSolver
             var budget = request.Budget ?? new();
             if (budget.BeamWidth < 1 || budget.NodeLimit < 1 || budget.TimeLimitMilliseconds < 0 ||
                 budget.RoundLimit < 0 || budget.CandidatesPerMember is < 1 ||
-                (request.Goal.HasValue && !Enum.IsDefined(request.Goal.Value))) return InvalidInput();
+                (request.Goal.HasValue && !Enum.IsDefined(request.Goal.Value)))
+            {
+                BattleSolverLog.SolveInputRejected(_logger, "input", "invalid_budget_or_goal");
+                return InvalidInput();
+            }
             // Validate the complete Core input even if a search budget is already exhausted.
-            var rootSession = BattleSession.StartHeadless(request.Setup, request.Data);
+            var rootSession = BattleSession.StartHeadless(request.Setup, request.Data, NullLoggerFactory.Instance);
             var plan = request.EquipmentPlan?.ToArray() ?? [];
             BattleSetup effective;
             try { effective = plan.Length == 0 ? request.Setup : request.Data.ApplyEquipmentPlan(request.Setup, plan); }
             catch (EquipmentPlanRejectedException rejected)
             {
-                return InvalidInput() with { FailureStage = "equipment_plan", FailureReason = rejected.Reason switch
+                string reason = rejected.Reason switch
                 {
-                    EquipmentPlanRejection.StepLimit => "replay_step_limit", EquipmentPlanRejection.NestingLimit => "replay_nesting_limit",
+                    EquipmentPlanRejection.StepLimit => "replay_step_limit",
+                    EquipmentPlanRejection.NestingLimit => "replay_nesting_limit",
                     _ => "interactive_decision_outside_replay_scope"
-                }, EquipmentPlan = plan,
+                };
+                BattleSolverLog.SolveInputRejected(_logger, "equipment_plan", reason);
+                return InvalidInput() with { FailureStage = "equipment_plan", FailureReason = reason, EquipmentPlan = plan,
                     Diagnostic = "Equipment replay did not enter search: the plan exceeds the declared replay scope; no claim about battle solvability is made." };
             }
             catch (Exception error) when (error is ArgumentException or InvalidDataException or KeyNotFoundException or
                 InvalidOperationException or NotSupportedException or OverflowException)
             {
+                BattleSolverLog.SolveInputRejected(_logger, "equipment_plan", "invalid_plan");
                 return InvalidInput() with { FailureStage = "equipment_plan", FailureReason = "invalid_plan", EquipmentPlan = plan,
                     Diagnostic = "Equipment replay did not enter search: check the explicit plan, eligibility, inventory and purchase assumptions." };
             }
             if (plan.Length != 0)
             {
-                try { rootSession = BattleSession.StartHeadless(effective, request.Data); }
+                try { rootSession = BattleSession.StartHeadless(effective, request.Data, NullLoggerFactory.Instance); }
                 catch (Exception error) when (error is ArgumentException or InvalidDataException or KeyNotFoundException or
                     InvalidOperationException or NotSupportedException or OverflowException)
                 {
+                    BattleSolverLog.SolveInputRejected(_logger, "equipment_plan", "unsupported_effective_battle_setup");
                     return InvalidInput() with { FailureStage = "equipment_plan", FailureReason = "unsupported_effective_battle_setup",
                         EquipmentPlan = plan, Diagnostic = "Equipment replay did not enter search: existing Core input-domain checks reject the resulting setup. No battle rules or equipment-domain switches were expanded." };
                 }
             }
-            return new Search(request with { Setup = effective, EquipmentPlan = plan }, clock, request.Setup, rootSession).Run();
+            var goal = request.Goal ?? effective.Configuration.Goal;
+            BattleSolverLog.SolveStarted(_logger, effective.Configuration.EnemyTeamId, goal,
+                budget.BeamWidth, budget.NodeLimit, budget.RoundLimit);
+            var report = new Search(request with { Setup = effective, EquipmentPlan = plan }, clock, request.Setup, rootSession).Run();
+            BattleSolverLog.SolveCompleted(_logger, effective.Configuration.EnemyTeamId, report.Goal,
+                report.Conclusion, report.Scope.StopCondition, report.Scope.NodesEvaluated, report.Scope.ElapsedMilliseconds);
+            return report;
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or
             KeyNotFoundException or InvalidOperationException or NotSupportedException or OverflowException)
         {
             // Neither exception messages nor unvalidated setup/version strings cross the report boundary.
+            BattleSolverLog.SolveInputRejected(_logger, "input", "invalid_input");
             return InvalidInput();
         }
     }
@@ -327,7 +352,7 @@ public sealed partial class BattleSolver
 
         private NearMiss BuildNearMiss((string Key, long Score, IReadOnlyList<RoundCommands> Rounds) entry)
         {
-            var battle = BattleSession.StartHeadless(request.Setup, request.Data);
+            var battle = BattleSession.StartHeadless(request.Setup, request.Data, NullLoggerFactory.Instance);
             for (int i = 0; i < entry.Rounds.Count; i++)
             {
                 foreach (var command in entry.Rounds[i].Commands)
@@ -343,8 +368,8 @@ public sealed partial class BattleSolver
         private BattleSession Rebuild(IReadOnlyList<RoundCommands> rounds, IReadOnlyList<BattleCommand> partial,
             bool verification = false, IReadOnlyList<bool>? roundChoices = null, Action<BattleSession>? completedBoundary = null)
         {
-            var battle = verification ? BattleSession.StartHeadless(request.Setup, request.Data)
-                : rootSession.Restart(captureEventStates: false, autoContinueUntilRound: budget.RoundLimit);
+            var battle = verification ? BattleSession.StartHeadless(request.Setup, request.Data, NullLoggerFactory.Instance)
+                : rootSession.Restart(captureEventStates: false, autoContinueUntilRound: budget.RoundLimit, loggerFactory: NullLoggerFactory.Instance);
             foreach (var round in rounds)
             {
                 foreach (var command in round.Commands)

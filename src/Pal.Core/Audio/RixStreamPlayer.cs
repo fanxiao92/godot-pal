@@ -1,4 +1,6 @@
 using System;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Pal.Core.Audio;
 
@@ -9,6 +11,7 @@ namespace Pal.Core.Audio;
 /// </summary>
 public sealed class RixStreamPlayer
 {
+    private readonly ILogger<RixStreamPlayer> _logger;
     private readonly byte[] patternBytes;
     private readonly RixSequencer.RixInstrument[] instruments;
     private readonly bool rhythmMode;
@@ -30,10 +33,13 @@ public sealed class RixStreamPlayer
     public RixStreamPlayer(
         ReadOnlySpan<byte> rixBytes,
         int sampleRate = RixSequencer.OutputSampleRate,
-        bool loop = true)
+        bool loop = true,
+        ILoggerFactory? loggerFactory = null)
     {
         if (sampleRate <= 0)
             throw new ArgumentOutOfRangeException(nameof(sampleRate), sampleRate, "Sample rate must be positive.");
+
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<RixStreamPlayer>();
 
         RixSequencer.RixHeader header = RixSequencer.ParseHeader(rixBytes);
         instruments = RixSequencer.ParseInstruments(rixBytes, header.InstrumentOffset, header.PatternOffset);
@@ -49,6 +55,7 @@ public sealed class RixStreamPlayer
             channels[i] = new RixSequencer.ChannelSeqState();
 
         Reset();
+        AudioLog.RixStreamInitialized(_logger, sampleRate, instruments.Length, patternBytes.Length, rhythmMode, loop);
     }
 
     public int SampleRate => sampleRate;
@@ -118,6 +125,7 @@ public sealed class RixStreamPlayer
             if (!AdvanceUntilNextDelay())
             {
                 isFinished = true;
+                AudioLog.RixStreamFinished(_logger, totalSamplesRendered, loopWrapCount);
                 destination[written..].Clear();
                 break;
             }
@@ -204,7 +212,10 @@ public sealed class RixStreamPlayer
 
         // Guard against degenerate zero-tick RIX patterns looping infinitely without producing samples.
         if (ticksInCurrentPass <= 0)
+        {
+            AudioLog.RixDegenerateZeroTickLoop(_logger, loopWrapCount);
             return false;
+        }
 
         pos = 0;
         ticksInCurrentPass = 0;

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Cutscene;
 using Pal.Core.State;
 using Pal.Core.Dialogue;
@@ -75,6 +77,9 @@ public sealed partial class TriggerScriptSession
     private readonly TriggerBattleContent? _battleContent;
     private readonly IBattleRandom? _battleRandom;
     private readonly DynamicEventWorld? _world;
+    private readonly ILoggerFactory _loggerFactory;
+    private readonly ILogger<TriggerScriptSession> _logger;
+    private int _startedScriptEntry;
     internal DynamicEventWorld? BoundWorld => _world;
     private RoleLiveState? _roleLiveState;
     private IReadOnlyDictionary<int, BattleRoleSnapshot>? _battleRoles;
@@ -219,9 +224,9 @@ public sealed partial class TriggerScriptSession
         if (SetupNestedRunner is not null) return SetupNestedRunner(scriptAddress, caller, battle);
         TriggerScriptSession nested = _battleContent is not null && _roleLiveState is not null
             ? ForSharedRoles(_events, _language, _battleContent, _battleRandom!, _roleLiveState, _world,
-                Context.Color, CashLiveState, InventoryLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems)
+                Context.Color, CashLiveState, InventoryLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems, _loggerFactory)
             : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
-                _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
+                _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems, _loggerFactory);
         nested.MagicTable = MagicTable;
         nested.EnemyTemplates = EnemyTemplates;
         nested.BattlefieldMagicEffects = BattlefieldMagicEffects;
@@ -234,11 +239,13 @@ public sealed partial class TriggerScriptSession
         InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null,
         RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
         PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
-        IReadOnlyList<int>? storeZeroItems = null)
+        IReadOnlyList<int>? storeZeroItems = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
         if (inheritedColor is < 0 or > 255) throw new ArgumentOutOfRangeException(nameof(inheritedColor));
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = _loggerFactory.CreateLogger<TriggerScriptSession>();
         _events = events;
         _language = language;
         _battleRandom = random;
@@ -254,8 +261,9 @@ public sealed partial class TriggerScriptSession
 
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         TriggerBattleContent battleContent, IBattleRandom battleRandom, int inheritedColor = DialogueTextTokenizer.DefaultColor,
-        CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null)
-        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState)
+        CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
+        ILoggerFactory? loggerFactory = null)
+        : this(events, language, inheritedColor, cashLiveState, inventoryLiveState, loggerFactory: loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(battleContent);
         ArgumentNullException.ThrowIfNull(battleRandom);
@@ -270,8 +278,8 @@ public sealed partial class TriggerScriptSession
     public TriggerScriptSession(TriggerEventCollection events, DialogueLanguagePackage language,
         TriggerBattleContent battleContent, IBattleRandom battleRandom, DynamicEventWorld world,
         int inheritedColor = DialogueTextTokenizer.DefaultColor, CashLiveState? cashLiveState = null,
-        InventoryLiveState? inventoryLiveState = null)
-        : this(events, language, battleContent, battleRandom, inheritedColor, cashLiveState, inventoryLiveState)
+        InventoryLiveState? inventoryLiveState = null, ILoggerFactory? loggerFactory = null)
+        : this(events, language, battleContent, battleRandom, inheritedColor, cashLiveState, inventoryLiveState, loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(world);
         _world = world;
@@ -287,14 +295,15 @@ public sealed partial class TriggerScriptSession
         DynamicEventWorld? world = null, int inheritedColor = DialogueTextTokenizer.DefaultColor,
         CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
         BattleEquipmentState? equipmentState = null, PartyPoisonState? partyPoisons = null,
-        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null)
+        RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(roleLiveState);
         if (world is not null && !ReferenceEquals(world.RoleLiveState, roleLiveState))
             throw new ArgumentException("The trigger and world must share the same live role owner.", nameof(world));
         var session = world is null
-            ? new TriggerScriptSession(events, language, battleContent, battleRandom, inheritedColor, cashLiveState, inventoryLiveState)
-            : new TriggerScriptSession(events, language, battleContent, battleRandom, world, inheritedColor, cashLiveState, inventoryLiveState);
+            ? new TriggerScriptSession(events, language, battleContent, battleRandom, inheritedColor, cashLiveState, inventoryLiveState, loggerFactory)
+            : new TriggerScriptSession(events, language, battleContent, battleRandom, world, inheritedColor, cashLiveState, inventoryLiveState, loggerFactory);
         session.BindRoleLiveState(roleLiveState);
         session.EquipmentState = equipmentState;
         session.PartyPoisons = partyPoisons;
@@ -335,9 +344,9 @@ public sealed partial class TriggerScriptSession
         InventoryLiveState? inventoryLiveState = null, IBattleRandom? random = null,
         RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
         PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
-        IReadOnlyList<int>? storeZeroItems = null)
+        IReadOnlyList<int>? storeZeroItems = null, ILoggerFactory? loggerFactory = null)
         : this(events, language, inheritedColor, cashLiveState, inventoryLiveState, random,
-            roleLiveState ?? world?.RoleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems)
+            roleLiveState ?? world?.RoleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems, loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(world);
         _world = world;
@@ -355,7 +364,8 @@ public sealed partial class TriggerScriptSession
         InventoryLiveState? inventoryLiveState = null,
         PartyPoisonState? partyPoisons = null,
         DynamicEventWorld? world = null,
-        IBattleRandom? random = null)
+        IBattleRandom? random = null,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
@@ -367,7 +377,8 @@ public sealed partial class TriggerScriptSession
         equipmentState.SyncFromRoles(roleLiveState);
         var runner = world is not null
             ? new TriggerScriptSession(events, language, world, inventoryLiveState: inventoryLiveState, random: random,
-                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable)
+                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable,
+                loggerFactory: loggerFactory)
             : new TriggerScriptSession(events, language, inventoryLiveState: inventoryLiveState, random: random,
                 roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable);
 
@@ -499,8 +510,10 @@ public sealed partial class TriggerScriptSession
         _unboundIdleCount = 0;
         Caller = resolvedCaller;
         _lastCaller = Caller;
+        _startedScriptEntry = sourceAddress;
         ReturnEntry = _address = sourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
+        EventsLog.ScriptStarted(_logger, sourceAddress, Caller);
         Continue();
     }
 
@@ -545,8 +558,10 @@ public sealed partial class TriggerScriptSession
         _unboundIdleCount = 0;
         Caller = caller == 65535 ? _lastCaller : caller;
         _lastCaller = Caller;
+        _startedScriptEntry = entry.SourceAddress;
         ReturnEntry = _address = entry.SourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
+        EventsLog.ScriptStarted(_logger, entry.SourceAddress, Caller);
         Continue();
     }
 
@@ -1436,12 +1451,13 @@ public sealed partial class TriggerScriptSession
                         Next(command), command.LossAddress, command.FleeAddress, command.BattleSource);
                     BattleStarting?.Invoke(this, configuration);
                     var data = new BattleDataRepository(_battleContent, _events, _language, ObjectTable,
-                        EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems);
+                        EnemyTemplates?.CaptureRecords(), BattlefieldMagicEffects, StoreZeroItems, _loggerFactory);
                     var setup = CaptureBattleSetup(data.DataVersion, configuration);
-                    var session = BattleSession.StartPresented(setup, data);
+                    var session = BattleSession.StartPresented(setup, data, _loggerFactory);
                     PendingBattle = new TriggerBattleRequest(Guid.NewGuid(), Caller, command.Position, command.EnemyTeamId, command.IsBoss,
                         Next(command), command.LossAddress, command.FleeAddress, setup, data, session);
                     Phase = TriggerScriptPhase.WaitingForBattle;
+                    EventsLog.ScriptBattleRequested(_logger, command.EnemyTeamId, command.IsBoss, Caller);
                     BattleStarted?.Invoke(PendingBattle);
                     return;
                 }
@@ -1766,6 +1782,7 @@ public sealed partial class TriggerScriptSession
         }
         Phase = TriggerScriptPhase.Completed;
         Context = new TriggerDialogueContext("upper", 0, DialogueTextTokenizer.DefaultColor, false, Context.DelayMilliseconds);
+        EventsLog.ScriptCompleted(_logger, _startedScriptEntry, Phase, ScriptSuccess, ReturnEntry);
     }
 }
 

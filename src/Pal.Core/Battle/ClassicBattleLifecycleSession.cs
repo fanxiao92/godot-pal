@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Audio;
 using Pal.Core.State;
 
@@ -10,6 +12,7 @@ public sealed class ClassicBattleLifecycleSession
 {
     private const int MaxLevels = 99;
     private static readonly string[] HiddenNames = ["health", "magic", "attack", "magicPower", "defense", "dexterity", "flee"];
+    private readonly ILogger<ClassicBattleLifecycleSession> _logger;
     private readonly Dictionary<int, BattleRoleState> roles;
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IBattleRandom random;
@@ -39,13 +42,15 @@ public sealed class ClassicBattleLifecycleSession
     }
 
     public ClassicBattleLifecycleSession(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleEnemy enemy,
-        ClassicBattleGrowthData growth, IBattleRandom random, BattleEquipmentState? equipment = null)
-        : this([role], [player], [enemy], new Dictionary<int, ClassicBattleGrowthData> { [role.RoleId] = growth }, random, equipment) { }
+        ClassicBattleGrowthData growth, IBattleRandom random, BattleEquipmentState? equipment = null,
+        ILoggerFactory? loggerFactory = null)
+        : this([role], [player], [enemy], new Dictionary<int, ClassicBattleGrowthData> { [role.RoleId] = growth }, random, equipment, loggerFactory: loggerFactory) { }
 
     public ClassicBattleLifecycleSession(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
-        BattleEquipmentState? equipment = null, bool runEnemyBattleEndScripts = false, bool isBossBattle = false)
-        : this(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle, null) { }
+        BattleEquipmentState? equipment = null, bool runEnemyBattleEndScripts = false, bool isBossBattle = false,
+        ILoggerFactory? loggerFactory = null)
+        : this(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle, null, loggerFactory: loggerFactory) { }
 
     /// <summary>Creates a battle lifecycle session with M8-9 combat-script support enabled
     /// (enemy TurnStartScript/ReadyScript via <paramref name="runEnemyScript"/> and player
@@ -60,19 +65,21 @@ public sealed class ClassicBattleLifecycleSession
         bool runEnemyBattleEndScripts = false,
         bool isBossBattle = false,
         Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
-        CashLiveState? cashLiveState = null) =>
+        CashLiveState? cashLiveState = null,
+        ILoggerFactory? loggerFactory = null) =>
         new(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle,
             readRoleHookScript: null, cashLiveState: cashLiveState,
-            enableCombatScripts: true, runEnemyScript: runEnemyScript);
+            enableCombatScripts: true, runEnemyScript: runEnemyScript, loggerFactory: loggerFactory);
 
     internal ClassicBattleLifecycleSession(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
         BattleEquipmentState? equipment, bool runEnemyBattleEndScripts, bool isBossBattle,
         Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript, CashLiveState? cashLiveState = null,
         bool enableCombatScripts = false, Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
-        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(random);
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<ClassicBattleLifecycleSession>();
         Validate(roles, players, enemies, growth, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         // A declared battle-end script is only executable through its capable host (the trigger
         // battle executor that preflighted the closure); direct construction still rejects it.
@@ -85,7 +92,7 @@ public sealed class ClassicBattleLifecycleSession
         Func<int, int, int>? boundEnemyScript = runEnemyScript is null ? null : (addr, slot) => runEnemyScript(combat!, addr, slot);
         combat = new ClassicBattleSession(new(players.Select(x => x with { Hp = Math.Max(1, byId[x.RoleId].Hp) }).ToArray(), enemies),
             random, equipment, isBossBattle, readRoleHookScript, enableCombatScripts, boundEnemyScript,
-            boundEquipmentBattleSpriteIds);
+            boundEquipmentBattleSpriteIds, loggerFactory);
         this.roles = byId.ToDictionary(x => x.Key, x => new BattleRoleState(x.Value));
         this.growth = growth.ToDictionary(x => x.Key, x => new ClassicBattleGrowthData(
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
@@ -115,6 +122,7 @@ public sealed class ClassicBattleLifecycleSession
         }
         activeCombat = combat;
         Current = View(combat.Current);
+        BattleLog.BattleLifecycleStarted(_logger, players.Count, enemies.Count, isBossBattle, enableCombatScripts);
     }
 
     /// <summary>Attaches an <see cref="AudioStateMachine"/> to receive battle BGM transitions and SFX events.</summary>
@@ -537,6 +545,7 @@ public sealed class ClassicBattleLifecycleSession
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);
+        BattleLog.BattleLifecycleCompleted(_logger, combat.Phase, experienceGranted, cashGranted);
     }
 
     /// <summary>PAL_PlayerLevelUp (global.c 2347) for one level: the fixed draw order is

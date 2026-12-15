@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.State;
 using Pal.Core.Exploration;
 using Pal.Core.Dialogue;
@@ -65,17 +67,19 @@ public sealed class ExplorationSaveGate
     private readonly InventoryLiveState inventory;
     private readonly CashLiveState cash;
     private readonly DynamicEventWorld world;
+    private readonly ILogger<ExplorationSaveGate> _logger;
     private long boundary;
 
     /// <summary>Binds the shared live owners the v2 snapshot is captured over. The host owns
     /// their lifetime; this gate never re-seeds, replaces or mutates them.</summary>
     public ExplorationSaveGate(RoleLiveState roles, InventoryLiveState inventory, CashLiveState cash,
-        DynamicEventWorld world)
+        DynamicEventWorld world, ILoggerFactory? loggerFactory = null)
     {
         this.roles = roles ?? throw new ArgumentNullException(nameof(roles));
         this.inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         this.cash = cash ?? throw new ArgumentNullException(nameof(cash));
         this.world = world ?? throw new ArgumentNullException(nameof(world));
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<ExplorationSaveGate>();
     }
 
     /// <summary>The last committed production update boundary; 0 before the first commit.</summary>
@@ -106,27 +110,36 @@ public sealed class ExplorationSaveGate
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(activity);
         if (!HasCommittedProductionUpdate)
-            return new(ExplorationSaveRejection.UncommittedUpdate, null);
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.UncommittedUpdate);
         if (request.Boundary != boundary)
-            return new(ExplorationSaveRejection.StaleRequest, null);
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.StaleRequest);
         if (activity.Battle is not null)
-            return new(ExplorationSaveRejection.BattleActive, null);
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.BattleActive);
         if (activity.Trigger is { } trigger && trigger.Phase is not (TriggerScriptPhase.Ready or TriggerScriptPhase.Completed))
         {
-            return trigger.Phase switch
+            var rejection = trigger.Phase switch
             {
-                TriggerScriptPhase.WaitingForBattle => new(ExplorationSaveRejection.BattleActive, null),
+                TriggerScriptPhase.WaitingForBattle => ExplorationSaveRejection.BattleActive,
                 TriggerScriptPhase.WaitingForMovement or TriggerScriptPhase.WaitingForSceneWait
-                    => new(ExplorationSaveRejection.MovementWaitPending, null),
-                TriggerScriptPhase.WaitingForTransition => new(ExplorationSaveRejection.TransitionPending, null),
-                _ => new(ExplorationSaveRejection.TriggerActive, null),
+                    => ExplorationSaveRejection.MovementWaitPending,
+                TriggerScriptPhase.WaitingForTransition => ExplorationSaveRejection.TransitionPending,
+                _ => ExplorationSaveRejection.TriggerActive,
             };
+            return Reject(saveSlot, request.Boundary, rejection);
         }
         if (activity.Dialogue is { Current.Phase: not DialogueDisplayPhase.Completed })
-            return new(ExplorationSaveRejection.DialogueActive, null);
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.DialogueActive);
         if (activity.Menu is not { Mode: ExplorationMenuMode.SystemMenu })
-            return new(ExplorationSaveRejection.MenuLayerNotSavable, null);
-        return new(ExplorationSaveRejection.None, Capture(saveSlot, savedTimes, contentIdentity));
+            return Reject(saveSlot, request.Boundary, ExplorationSaveRejection.MenuLayerNotSavable);
+        var save = Capture(saveSlot, savedTimes, contentIdentity);
+        SaveLog.SaveCaptured(_logger, saveSlot, save.World.SceneId, boundary, save.World.Objects.Count);
+        return new(ExplorationSaveRejection.None, save);
+    }
+
+    private ExplorationSaveOutcome Reject(int saveSlot, long requestBoundary, ExplorationSaveRejection rejection)
+    {
+        SaveLog.SaveRejected(_logger, saveSlot, rejection, requestBoundary, boundary);
+        return new(rejection, null);
     }
 
     /// <summary>Reads every v2 snapshot domain from the bound owners in one pass: no script runs,

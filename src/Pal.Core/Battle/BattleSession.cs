@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace Pal.Core.Battle;
 
 /// <summary>Setup-only entry. Acknowledgements and choices resume the same private rule execution.
@@ -7,6 +10,8 @@ public sealed class BattleSession
 {
     private readonly BattleSetup setup;
     private readonly BattleDataRepository repository;
+    private readonly ILoggerFactory loggerFactory;
+    private readonly ILogger<BattleSession> _logger;
     private readonly bool enablePresentationPauses;
     private readonly bool captureEventStates;
     private readonly int? autoContinueUntilRound;
@@ -14,42 +19,54 @@ public sealed class BattleSession
     private readonly Dictionary<int, bool> choices = new();
     private BattleExecution execution;
     private int acknowledged;
+    private bool completionLogged;
 
     private BattleSession(BattleSetup setup, BattleDataRepository repository, bool enablePresentationPauses,
-        bool alreadyDetached = false, bool captureEventStates = true, int? autoContinueUntilRound = null)
+        bool alreadyDetached = false, bool captureEventStates = true, int? autoContinueUntilRound = null,
+        ILoggerFactory? loggerFactory = null)
     {
         this.setup = alreadyDetached ? setup : BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
         this.repository = repository;
+        this.loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = this.loggerFactory.CreateLogger<BattleSession>();
         this.enablePresentationPauses = enablePresentationPauses;
         this.captureEventStates = captureEventStates;
         this.autoContinueUntilRound = autoContinueUntilRound;
+        BattleLog.BattleSessionStarted(_logger, this.setup.Configuration.EnemyTeamId,
+            this.setup.Configuration.IsBoss, enablePresentationPauses, this.setup.Configuration.Goal);
         execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices,
-            captureEventStates, autoContinueUntilRound);
+            captureEventStates, autoContinueUntilRound, this.loggerFactory);
+        LogCompletionIfFinished();
     }
 
-    public static BattleSession StartHeadless(BattleSetup setup, BattleDataRepository data) =>
-        new(setup, data, enablePresentationPauses: false);
+    public static BattleSession StartHeadless(BattleSetup setup, BattleDataRepository data, ILoggerFactory? loggerFactory = null) =>
+        new(setup, data, enablePresentationPauses: false, loggerFactory: loggerFactory);
 
-    public static BattleSession StartPresented(BattleSetup setup, BattleDataRepository data) =>
-        new(setup, data, enablePresentationPauses: true);
+    public static BattleSession StartPresented(BattleSetup setup, BattleDataRepository data, ILoggerFactory? loggerFactory = null) =>
+        new(setup, data, enablePresentationPauses: true, loggerFactory: loggerFactory);
 
-    public static BattleSession Start(BattleSetup setup, BattleDataRepository data, bool enablePresentationPauses) =>
-        new(setup, data, enablePresentationPauses);
+    public static BattleSession Start(BattleSetup setup, BattleDataRepository data, bool enablePresentationPauses,
+        ILoggerFactory? loggerFactory = null) =>
+        new(setup, data, enablePresentationPauses, loggerFactory: loggerFactory);
 
-    public static BattleSession FromJsonHeadless(string setupJson, string fixedDataJson) =>
-        StartHeadless(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+    public static BattleSession FromJsonHeadless(string setupJson, string fixedDataJson, ILoggerFactory? loggerFactory = null) =>
+        StartHeadless(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson, loggerFactory), loggerFactory);
 
-    public static BattleSession FromJsonPresented(string setupJson, string fixedDataJson) =>
-        StartPresented(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson));
+    public static BattleSession FromJsonPresented(string setupJson, string fixedDataJson, ILoggerFactory? loggerFactory = null) =>
+        StartPresented(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson, loggerFactory), loggerFactory);
 
-    public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses) =>
-        Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson), enablePresentationPauses);
+    public static BattleSession FromJson(string setupJson, string fixedDataJson, bool enablePresentationPauses,
+        ILoggerFactory? loggerFactory = null) =>
+        Start(BattleSetupJson.Deserialize(setupJson), BattleDataRepository.ImportJson(fixedDataJson, loggerFactory),
+            enablePresentationPauses, loggerFactory);
 
     /// <summary>Starts a fresh independent execution from this session's already-validated,
     /// detached setup snapshot without repeating JSON round-trip validation.</summary>
-    public BattleSession Restart(bool captureEventStates = true, int? autoContinueUntilRound = null) =>
+    public BattleSession Restart(bool captureEventStates = true, int? autoContinueUntilRound = null,
+        ILoggerFactory? loggerFactory = null) =>
         new(setup, repository, enablePresentationPauses, alreadyDetached: true,
-            captureEventStates: captureEventStates, autoContinueUntilRound: autoContinueUntilRound);
+            captureEventStates: captureEventStates, autoContinueUntilRound: autoContinueUntilRound,
+            loggerFactory: loggerFactory ?? this.loggerFactory);
     public BattleResult? Result => execution.Result;
     /// <summary>The exact independent input accepted by this session.</summary>
     public BattleSetup Setup => BattleSetupJson.Deserialize(BattleSetupJson.Serialize(setup));
@@ -116,13 +133,14 @@ public sealed class BattleSession
     private void Replay()
     {
         var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices,
-            captureEventStates, autoContinueUntilRound);
+            captureEventStates, autoContinueUntilRound, NullLoggerFactory.Instance);
         foreach (var input in inputs)
         {
             try { replay.Accept(input); }
             catch (BattleSuspendedException) { break; }
         }
         execution = replay;
+        LogCompletionIfFinished();
     }
 
     private bool Submit(BattleInput input)
@@ -132,13 +150,24 @@ public sealed class BattleSession
         {
             bool changed = execution.Accept(input);
             inputs.Add(input);
+            LogCompletionIfFinished();
             return changed;
         }
         catch (BattleSuspendedException)
         {
             inputs.Add(input);
+            LogCompletionIfFinished();
             return true;
         }
+    }
+
+    private void LogCompletionIfFinished()
+    {
+        if (completionLogged || execution.Result is not { } result)
+            return;
+        completionLogged = true;
+        BattleLog.BattleSessionCompleted(_logger, setup.Configuration.EnemyTeamId,
+            result.Outcome, execution.Current.Round, result.Events.Count);
     }
 }
 
