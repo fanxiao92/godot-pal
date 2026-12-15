@@ -24,10 +24,17 @@ public sealed class MakefileSmokeTests
         Assert.Contains("check-map", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("check-arch", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("check-ledger", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("godot-install", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("ARGS", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("GODOT_PATH", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PLATFORM", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("DESTINATION", result.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,6 +119,36 @@ public sealed class MakefileSmokeTests
         Assert.DoesNotContain("Pal.Extract.IntegrationTests.csproj", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--filter \"FullyQualifiedName~Lint\"", scopedResult.StdOut, StringComparison.Ordinal);
         Assert.Contains("--no-build", scopedResult.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_GodotTargets_ExpandPalCliSubcommandsAndOptionalVariables()
+    {
+        var installDefault = RunMake("-n", "godot-install");
+        Assert.Equal(0, installDefault.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", installDefault.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- godot install --platform auto", installDefault.StdOut, StringComparison.Ordinal);
+
+        var installCustom = RunMake("-n", "godot-install", "PLATFORM=linux", "DESTINATION=/tmp/godot", "ARGS=--json");
+        Assert.Equal(0, installCustom.ExitCode);
+        Assert.Contains("-- godot install --platform linux", installCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--destination \"/tmp/godot\"", installCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", installCustom.StdOut, StringComparison.Ordinal);
+
+        var templatesCustom = RunMake("-n", "godot-install-templates", "DESTINATION=/tmp/tpl");
+        Assert.Equal(0, templatesCustom.ExitCode);
+        Assert.Contains("-- godot install-templates", templatesCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--destination \"/tmp/tpl\"", templatesCustom.StdOut, StringComparison.Ordinal);
+
+        var locateCustom = RunMake("-n", "godot-locate", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, locateCustom.ExitCode);
+        Assert.Contains("-- godot locate", locateCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", locateCustom.StdOut, StringComparison.Ordinal);
+
+        var importCustom = RunMake("-n", "godot-import", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, importCustom.ExitCode);
+        Assert.Contains("-- godot import", importCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", importCustom.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]

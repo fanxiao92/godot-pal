@@ -41,6 +41,7 @@ public static class PalCliApp
         [
             new LintCommandModule(),
             new ArchAndAffectedCommandModule(),
+            new GodotCommandModule(),
         ];
 
         foreach (var module in modules)
@@ -166,7 +167,7 @@ public static class PalCliApp
             var arg = rawArgs[i];
             if (arg.StartsWith('-'))
             {
-                if (arg is "--repo-root" or "--out" or "--configuration")
+                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive")
                 {
                     i++;
                 }
