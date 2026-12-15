@@ -1,0 +1,153 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace Pal.Cli.Tests.Fixtures;
+
+public sealed record ProcessRunResult(int ExitCode, string StdOut, string StdErr);
+
+public static class PalCliProcessRunner
+{
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+
+    public static string CliDllPath
+    {
+        get
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "cli", "Pal.Cli.dll");
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"Compiled Pal.Cli.dll not found at '{path}'.", path);
+            }
+
+            return path;
+        }
+    }
+
+    public static string FindRepositoryRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "GodotPal.sln")))
+            {
+                return current.FullName;
+            }
+
+            current = current.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate GodotPal.sln above test output directory.");
+    }
+
+    public static ProcessRunResult RunCli(
+        IEnumerable<string> arguments,
+        string? workingDirectory = null,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        TimeSpan? timeout = null)
+    {
+        var fullArgs = new List<string> { CliDllPath };
+        fullArgs.AddRange(arguments);
+
+        return RunProcess(
+            GetRealDotnetPath(),
+            fullArgs,
+            workingDirectory ?? FindRepositoryRoot(),
+            environmentOverrides,
+            timeout ?? DefaultTimeout);
+    }
+
+    public static ProcessRunResult RunProcess(
+        string fileName,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        TimeSpan? timeout = null)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = fileName,
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+
+        foreach (var arg in arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        if (environmentOverrides is not null)
+        {
+            foreach (var (key, value) in environmentOverrides)
+            {
+                if (value is null)
+                {
+                    psi.Environment.Remove(key);
+                }
+                else
+                {
+                    psi.Environment[key] = value;
+                }
+            }
+        }
+
+        using var process = new Process { StartInfo = psi };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stdout.AppendLine(e.Data);
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stderr.AppendLine(e.Data);
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{fileName}'.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        var effectiveTimeout = timeout ?? DefaultTimeout;
+        if (!process.WaitForExit((int)effectiveTimeout.TotalMilliseconds))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Best effort cleanup on timeout.
+            }
+
+            throw new TimeoutException($"Process '{fileName}' timed out after {effectiveTimeout.TotalSeconds:0.#}s.");
+        }
+
+        process.WaitForExit();
+        return new ProcessRunResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+    }
+
+    private static string GetRealDotnetPath()
+    {
+        var envHost = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH");
+        if (!string.IsNullOrWhiteSpace(envHost) && File.Exists(envHost))
+        {
+            return envHost;
+        }
+
+        return OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+    }
+}

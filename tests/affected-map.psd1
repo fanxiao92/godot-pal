@@ -10,6 +10,7 @@
         'tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj' = 'core-unit'
         'tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj' = 'solver-unit'
         'tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj' = 'solver-integration'
+        'tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj' = 'core-unit'
     }
     Rules = @(
         # 1) Mandatory full fallback: build graph, SDK/NuGet, runsettings, Godot project config, front door, CI.
@@ -35,6 +36,9 @@
                 '.gitattributes',
                 '.gitignore',
                 'scripts/**',
+                'tools/Pal.Cli/**',
+                'tests/Pal.Cli.Tests/**',
+                'Makefile',
                 'pal.ps1',
                 'tests/PalLint.Tests.ps1',
                 'tests/affected-map.psd1',
