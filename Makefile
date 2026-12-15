@@ -7,6 +7,7 @@ FILTER ?=
 GODOT_PATH ?=
 PLATFORM ?= auto
 DESTINATION ?=
+ORACLE_ACTION ?= status
 ARGS ?=
 
 PAL_CLI_PROJ := tools/Pal.Cli/Pal.Cli.csproj
@@ -41,7 +42,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
 
-.PHONY: help lint unit integration lint-guard godot-install godot-install-templates godot-locate godot-import
+.PHONY: help lint unit integration lint-guard godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -56,6 +57,10 @@ help:
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
 	$(info   make godot-locate             Resolve and verify pinned Godot executable version)
 	$(info   make godot-import             Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests)
+	$(info   make inspect                  Pure-.NET read-only world/script/map/corpus query (no Godot lock))
+	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
+	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
+	$(info   make sync-skills              Idempotently bridge .claude/skills -> .agents/skills)
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
@@ -64,6 +69,7 @@ help:
 	$(info   GODOT_PATH=<path>      Explicit Godot executable path for godot-locate / godot-import)
 	$(info   PLATFORM=auto|win64|linux  Target platform for godot-install (default: auto))
 	$(info   DESTINATION=<dir>      Target directory for godot-install / godot-install-templates)
+	$(info   ORACLE_ACTION=<action> Oracle subcommand: status|sync-save|compose-review|validate-review|render-review)
 	$(info   ARGS=<extra args>      Pass additional CLI arguments through)
 
 lint:
@@ -83,6 +89,18 @@ godot-locate:
 
 godot-import:
 	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot import $(GODOT_PATH_ARG) $(ARGS)
+
+inspect:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- inspect $(ARGS)
+
+solve-battle:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- solve-battle $(ARGS)
+
+oracle:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- oracle $(ORACLE_ACTION) $(ARGS)
+
+sync-skills:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:

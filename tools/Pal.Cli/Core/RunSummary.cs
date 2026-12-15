@@ -54,6 +54,10 @@ public sealed class RunSummary
     [JsonPropertyName("e2e")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public object? E2E { get; set; }
+
+    [JsonPropertyName("nativeExitCode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? NativeExitCode { get; set; }
 }
 
 public static class RunSummaryWriter
