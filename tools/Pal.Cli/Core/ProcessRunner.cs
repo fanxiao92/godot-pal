@@ -1,17 +1,23 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace Pal.Cli.Core;
 
+public sealed record CapturedProcessResult(int ExitCode, string StdOut, string StdErr);
+
 public static class ProcessRunner
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     public static async Task<int> RunStreamingAsync(
         string executable,
         IEnumerable<string> arguments,
         string workingDirectory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
     {
         var resolved = ResolveExecutableOnPath(executable);
-        var psi = CreateStartInfo(resolved, arguments, workingDirectory);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
 
         using var process = new Process { StartInfo = psi };
         if (!process.Start())
@@ -23,10 +29,57 @@ public static class ProcessRunner
         return process.ExitCode;
     }
 
+    public static async Task<CapturedProcessResult> RunCaptureAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+    {
+        var resolved = ResolveExecutableOnPath(executable);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.StandardOutputEncoding = Utf8NoBom;
+        psi.StandardErrorEncoding = Utf8NoBom;
+
+        using var process = new Process { StartInfo = psi };
+        var stdout = new StringBuilder();
+        var stderr = new StringBuilder();
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stdout.AppendLine(e.Data);
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                stderr.AppendLine(e.Data);
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        process.WaitForExit();
+        return new CapturedProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
+    }
+
     private static ProcessStartInfo CreateStartInfo(
         string resolvedExecutable,
         IEnumerable<string> arguments,
-        string workingDirectory)
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?>? environmentOverrides)
     {
         var psi = new ProcessStartInfo
         {
@@ -52,6 +105,21 @@ public static class ProcessRunner
             foreach (var arg in arguments)
             {
                 psi.ArgumentList.Add(arg);
+            }
+        }
+
+        if (environmentOverrides is not null)
+        {
+            foreach (var (key, value) in environmentOverrides)
+            {
+                if (value is null)
+                {
+                    psi.Environment.Remove(key);
+                }
+                else
+                {
+                    psi.Environment[key] = value;
+                }
             }
         }
 
