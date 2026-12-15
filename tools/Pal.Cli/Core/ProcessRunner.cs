@@ -29,6 +29,57 @@ public static class ProcessRunner
         return process.ExitCode;
     }
 
+    public static async Task<int> RunRedirectingOutputToStdErrAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+    {
+        var resolved = ResolveExecutableOnPath(executable);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.StandardOutputEncoding = Utf8NoBom;
+        psi.StandardErrorEncoding = Utf8NoBom;
+
+        using var process = new Process { StartInfo = psi };
+        var stderrLock = new object();
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (stderrLock)
+                {
+                    Console.Error.WriteLine(e.Data);
+                }
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (stderrLock)
+                {
+                    Console.Error.WriteLine(e.Data);
+                }
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
     public static async Task<CapturedProcessResult> RunCaptureAsync(
         string executable,
         IEnumerable<string> arguments,

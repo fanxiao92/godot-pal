@@ -11,6 +11,11 @@ public static class PalCliApp
     {
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+        if (args.Length > 0 && string.Equals(args[0], "solve-battle", StringComparison.Ordinal))
+        {
+            return await SolveBattleCommandModule.RunRawAsync(args[1..], cancellationToken).ConfigureAwait(false);
+        }
+
         var globalOptions = new PalGlobalOptions();
         var executor = new PalCommandExecutor(globalOptions);
         var rootCommand = BuildRootCommand(globalOptions, executor);
@@ -23,8 +28,7 @@ public static class PalCliApp
 
         try
         {
-            var exitCode = await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            return exitCode == 0 ? 0 : 1;
+            return await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -42,6 +46,10 @@ public static class PalCliApp
             new LintCommandModule(),
             new ArchAndAffectedCommandModule(),
             new GodotCommandModule(),
+            new InspectCommandModule(),
+            new SolveBattleCommandModule(),
+            new OracleCommandModule(),
+            new SyncSkillsCommandModule(),
         ];
 
         foreach (var module in modules)
@@ -82,8 +90,14 @@ public static class PalCliApp
         var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
         var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
 
-        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         var commandLabel = InferCommandLabel(rawArgs);
+        if (string.Equals(commandLabel, "inspect", StringComparison.Ordinal))
+        {
+            // inspect guarantees zero disk writes inside the repository even on parse errors.
+            return;
+        }
+
+        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
 
         var summary = new RunSummary

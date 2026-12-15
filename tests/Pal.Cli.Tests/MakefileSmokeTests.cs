@@ -28,6 +28,10 @@ public sealed class MakefileSmokeTests
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("inspect", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("solve-battle", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("oracle", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("sync-skills", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -35,6 +39,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("GODOT_PATH", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PLATFORM", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("DESTINATION", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ORACLE_ACTION", result.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -149,6 +154,33 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, importCustom.ExitCode);
         Assert.Contains("-- godot import", importCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", importCustom.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_HelperTargets_ExpandPalCliSubcommandsAndPassthroughArgs()
+    {
+        var inspectRes = RunMake("-n", "inspect", "ARGS=--scene 4");
+        Assert.Equal(0, inspectRes.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", inspectRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- inspect --scene 4", inspectRes.StdOut, StringComparison.Ordinal);
+
+        var solverRes = RunMake("-n", "solve-battle", "ARGS=--input setup.json");
+        Assert.Equal(0, solverRes.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", solverRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- solve-battle --input setup.json", solverRes.StdOut, StringComparison.Ordinal);
+
+        var oracleDefault = RunMake("-n", "oracle");
+        Assert.Equal(0, oracleDefault.ExitCode);
+        Assert.Contains("-- oracle status", oracleDefault.StdOut, StringComparison.Ordinal);
+
+        var oracleCustom = RunMake("-n", "oracle", "ORACLE_ACTION=compose-review", "ARGS=--bundle-manifest m.json");
+        Assert.Equal(0, oracleCustom.ExitCode);
+        Assert.Contains("-- oracle compose-review --bundle-manifest m.json", oracleCustom.StdOut, StringComparison.Ordinal);
+
+        var syncRes = RunMake("-n", "sync-skills");
+        Assert.Equal(0, syncRes.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", syncRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- sync-skills", syncRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
