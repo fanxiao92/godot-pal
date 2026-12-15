@@ -146,6 +146,53 @@ public sealed class SolveBattleCommandTests
     }
 
     [Fact]
+    public void SolveBattle_LeadingGlobalRepoRoot_ParsesViaSystemCommandLine_WithoutDroppingArgs()
+    {
+        using var fixture = new FakeRepoFixture();
+        var artifactsBase = Path.Combine(fixture.RootDir, "pal-artifacts");
+        var inputPath = Path.Combine(fixture.RootDir, "battle-setup.json");
+        var reportPath = Path.Combine(fixture.RootDir, "report.json");
+        FakeRepoFixture.WriteFile(inputPath, "{}\n");
+
+        WriteFakeSolverDotnet(fixture, buildExit: 0, solverExit: 0, reportToWrite: reportPath);
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_ARTIFACTS_DIR"] = artifactsBase,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            [
+                "--repo-root", fixture.RepoDir,
+                "solve-battle",
+                "--input", inputPath,
+                "--goal", "win",
+                "--round-limit", "2",
+                "--out", reportPath,
+            ],
+            workingDirectory: fixture.RootDir,
+            environmentOverrides: env);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("{\"conclusion\":\"found\"}", result.StdOut.Trim());
+        Assert.True(File.Exists(reportPath));
+
+        var calls = fixture.ReadCalls();
+        Assert.Equal(2, calls.Count);
+        Assert.Contains("Pal.SolveBattle.csproj", calls[0], StringComparison.Ordinal);
+        Assert.Contains("Pal.SolveBattle.dll", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--input", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--goal win", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--round-limit 2", calls[1], StringComparison.Ordinal);
+        Assert.Contains("--out", calls[1], StringComparison.Ordinal);
+
+        var summaryPath = FindSingleRunSummary(artifactsBase);
+        using var summaryDoc = JsonDocument.Parse(File.ReadAllText(summaryPath));
+        Assert.Equal("solve-battle", summaryDoc.RootElement.GetProperty("command").GetString());
+        Assert.Equal("passed", summaryDoc.RootElement.GetProperty("status").GetString());
+        Assert.Equal(0, summaryDoc.RootElement.GetProperty("nativeExitCode").GetInt32());
+    }
+
+    [Fact]
     public void SolveBattle_BuildFailure_StopsBeforeSolver_AndPreservesNativeExitCodeInArtifacts()
     {
         using var fixture = new FakeRepoFixture();

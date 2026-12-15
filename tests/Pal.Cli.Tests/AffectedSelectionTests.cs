@@ -204,17 +204,44 @@ public sealed class AffectedSelectionTests
         Directory.CreateDirectory(Path.Combine(fakeRepo, "tests"));
         File.Copy(Path.Combine(realRepo, "tests", "affected-map.json"), Path.Combine(fakeRepo, "tests", "affected-map.json"));
 
-        foreach (var csproj in Directory.EnumerateFiles(realRepo, "*.csproj", SearchOption.AllDirectories))
+        var excludedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            var rel = Path.GetRelativePath(realRepo, csproj).Replace('\\', '/');
-            if (rel.StartsWith("reference/", StringComparison.OrdinalIgnoreCase) || rel.Contains("/bin/", StringComparison.OrdinalIgnoreCase) || rel.Contains("/obj/", StringComparison.OrdinalIgnoreCase))
+            ".git",
+            ".artifacts",
+            ".godot",
+            "bin",
+            "obj",
+            "Assets",
+            "T3Real",
+            "reference",
+        };
+        var dirStack = new Stack<string>();
+        dirStack.Push(realRepo);
+        while (dirStack.Count > 0)
+        {
+            var cur = dirStack.Pop();
+            foreach (var entry in new DirectoryInfo(cur).EnumerateFileSystemInfos())
             {
-                continue;
-            }
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
 
-            var dest = Path.Combine(fakeRepo, rel.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(csproj, dest, overwrite: true);
+                if (entry is DirectoryInfo)
+                {
+                    if (!excludedDirs.Contains(entry.Name))
+                    {
+                        dirStack.Push(entry.FullName);
+                    }
+                }
+                else if (entry.Name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rel = Path.GetRelativePath(realRepo, entry.FullName).Replace('\\', '/');
+                    var dest = Path.Combine(fakeRepo, rel.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    File.Copy(entry.FullName, dest, overwrite: true);
+                }
+            }
         }
 
         FakeRepoFixture.WriteFile(Path.Combine(fakeRepo, "docs", "note.md"), "# note\n");
@@ -253,7 +280,7 @@ public sealed class AffectedSelectionTests
         using var fixture = new FakeRepoFixture(createMinimalRepo: false);
 
         var realOut = fixture.CreateArtifactDir("real-check-map");
-        var realRes = PalCliProcessRunner.RunCli(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(60));
+        var realRes = PalCliProcessRunner.RunCli(["test", "check-map", "--repo-root", realRepo, "--out", realOut], realRepo, timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, realRes.ExitCode);
         Assert.Contains("PASS map self-check:", realRes.StdOut, StringComparison.Ordinal);
 

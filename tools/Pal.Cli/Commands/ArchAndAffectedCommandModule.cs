@@ -15,7 +15,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
 
     public void Register(RootCommand rootCommand, PalGlobalOptions globalOptions, PalCommandExecutor executor)
     {
-        var testCommand = FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
+        var testCommand = PalGlobalOptions.FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
 
         RegisterAffectedCommand(testCommand, executor);
         RegisterCheckMapCommand(testCommand, executor);
@@ -211,20 +211,5 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             (ctx, token) => ArchCheckOrchestrator.RunAsync(ctx.RepoRoot, cancellationToken: token),
             ct));
         testCommand.Subcommands.Add(checkArchCommand);
-    }
-
-    private static Command FindOrCreateSubcommand(RootCommand rootCommand, string name, string description)
-    {
-        foreach (var existing in rootCommand.Subcommands)
-        {
-            if (string.Equals(existing.Name, name, StringComparison.Ordinal))
-            {
-                return existing;
-            }
-        }
-
-        var created = new Command(name, description);
-        rootCommand.Subcommands.Add(created);
-        return created;
     }
 }

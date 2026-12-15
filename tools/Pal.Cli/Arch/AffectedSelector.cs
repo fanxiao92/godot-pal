@@ -749,9 +749,9 @@ public static class AffectedSelector
     private static string ResolvePathUnderRoot(string root, string relativeOrFullPath)
     {
         var fullRoot = Path.GetFullPath(root);
-        var candidate = Path.IsPathRooted(relativeOrFullPath)
-            ? Path.GetFullPath(relativeOrFullPath)
-            : Path.GetFullPath(Path.Combine(fullRoot, relativeOrFullPath.Replace('/', Path.DirectorySeparatorChar)));
+        var candidate = RepoRootResolver.ResolvePathUnderRoot(
+            fullRoot,
+            relativeOrFullPath.Replace('/', Path.DirectorySeparatorChar));
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var rootPrefix = fullRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!string.Equals(candidate, fullRoot, cmp) && !candidate.StartsWith(rootPrefix, cmp))

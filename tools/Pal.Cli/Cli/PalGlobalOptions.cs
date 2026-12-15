@@ -30,6 +30,21 @@ public sealed class PalGlobalOptions
         rootCommand.Options.Add(Out);
         rootCommand.Options.Add(Json);
     }
+
+    public static Command FindOrCreateSubcommand(RootCommand rootCommand, string name, string description)
+    {
+        foreach (var existing in rootCommand.Subcommands)
+        {
+            if (string.Equals(existing.Name, name, StringComparison.Ordinal))
+            {
+                return existing;
+            }
+        }
+
+        var created = new Command(name, description);
+        rootCommand.Subcommands.Add(created);
+        return created;
+    }
 }
 
 public sealed class PalCommandContext

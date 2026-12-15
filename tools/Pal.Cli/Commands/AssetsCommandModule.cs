@@ -192,7 +192,7 @@ public sealed class AssetsCommandModule : IPalCommandModule
                     if (!string.IsNullOrWhiteSpace(inputDir))
                     {
                         var resolvedOutDir = !string.IsNullOrWhiteSpace(outDir)
-                            ? ExternalAssetPackInspector.ResolvePathUnderRoot(ctx.RepoRoot, outDir)
+                            ? RepoRootResolver.ResolvePathUnderRoot(ctx.RepoRoot, outDir)
                             : Path.GetFullPath(Path.Combine(ctx.RepoRoot, ExternalAssetPackInspector.ExternalWorktreeLocalPackRelDir));
 
                         await ExternalAssetPacker.PackDirectAsync(

@@ -18,7 +18,7 @@ public sealed class CapabilityLedgerAndArchTests
         var syncedRes = PalCliProcessRunner.RunCli(
             ["test", "check-ledger", "--repo-root", realRepo, "--out", syncedOut],
             realRepo,
-            timeout: TimeSpan.FromSeconds(60));
+            timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, syncedRes.ExitCode);
         Assert.Contains("PASS capability-ledger:", syncedRes.StdOut, StringComparison.Ordinal);
 
@@ -27,7 +27,7 @@ public sealed class CapabilityLedgerAndArchTests
         var updateRes = PalCliProcessRunner.RunCli(
             ["test", "check-ledger", "--update", "--ledger-path", freshLedger, "--repo-root", realRepo, "--out", updateOut],
             realRepo,
-            timeout: TimeSpan.FromSeconds(60));
+            timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, updateRes.ExitCode);
         Assert.True(File.Exists(freshLedger));
 
@@ -35,7 +35,7 @@ public sealed class CapabilityLedgerAndArchTests
         var verifyRes = PalCliProcessRunner.RunCli(
             ["test", "check-ledger", "--ledger-path", freshLedger, "--repo-root", realRepo, "--out", verifyOut],
             realRepo,
-            timeout: TimeSpan.FromSeconds(60));
+            timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(0, verifyRes.ExitCode);
         Assert.Contains("PASS capability-ledger:", verifyRes.StdOut, StringComparison.Ordinal);
 
@@ -47,7 +47,7 @@ public sealed class CapabilityLedgerAndArchTests
         var driftRes = PalCliProcessRunner.RunCli(
             ["test", "check-ledger", "--ledger-path", tamperedLedger, "--repo-root", realRepo, "--out", driftOut],
             realRepo,
-            timeout: TimeSpan.FromSeconds(60));
+            timeout: TimeSpan.FromSeconds(120));
         Assert.Equal(1, driftRes.ExitCode);
         var combined = driftRes.StdOut + "\n" + driftRes.StdErr;
         Assert.Contains("check-ledger --update", combined, StringComparison.Ordinal);

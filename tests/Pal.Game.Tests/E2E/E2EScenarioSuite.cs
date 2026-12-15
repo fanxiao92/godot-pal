@@ -14,7 +14,7 @@ namespace Pal.Game.Tests.E2E;
 
 /// <summary>
 /// T3 GPU YAML End-to-End regression suite. Invoked exclusively by
-/// `./pal.ps1 test e2e --gpu` via e2e-gpu.runsettings; excluded from T1 headless CI.
+/// `make e2e` (`Pal.Cli test e2e --gpu`) via e2e-gpu.runsettings; excluded from T1 headless CI.
 /// </summary>
 [TestSuite, RequireGodotRuntime]
 [TestCategory("E2E"), TestCategory("RealAssets")]

@@ -8,7 +8,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
 {
     public void Register(RootCommand rootCommand, PalGlobalOptions globalOptions, PalCommandExecutor executor)
     {
-        var testCommand = FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
+        var testCommand = PalGlobalOptions.FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
 
         RegisterUnitCommand(testCommand, executor);
         RegisterIntegrationCommand(testCommand, executor);
@@ -290,20 +290,5 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         });
 
         testCommand.Subcommands.Add(cmd);
-    }
-
-    private static Command FindOrCreateSubcommand(RootCommand rootCommand, string name, string description)
-    {
-        foreach (var existing in rootCommand.Subcommands)
-        {
-            if (string.Equals(existing.Name, name, StringComparison.Ordinal))
-            {
-                return existing;
-            }
-        }
-
-        var created = new Command(name, description);
-        rootCommand.Subcommands.Add(created);
-        return created;
     }
 }

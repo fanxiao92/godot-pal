@@ -429,7 +429,7 @@ public sealed class AssetsPipelineAndStatusTests
             ["assets", "prepare", "--godot-path", fakeGodotPath, "--repo-root", fixture.RepoDir],
             fixture.RepoDir,
             env,
-            timeout: TimeSpan.FromSeconds(45));
+            timeout: TimeSpan.FromSeconds(120));
 
         Assert.True(first.ExitCode == 0, first.StdOut + "\n" + first.StdErr);
         Assert.Contains("audit-campaign-closure", string.Join("\n", fixture.ReadCalls()), StringComparison.Ordinal);

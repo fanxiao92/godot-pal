@@ -12,11 +12,6 @@ public static class PalCliApp
     {
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-        if (args.Length > 0 && string.Equals(args[0], "solve-battle", StringComparison.Ordinal))
-        {
-            return await SolveBattleCommandModule.RunRawAsync(args[1..], cancellationToken).ConfigureAwait(false);
-        }
-
         var globalOptions = new PalGlobalOptions();
         var executor = new PalCommandExecutor(globalOptions);
         var rootCommand = BuildRootCommand(globalOptions, executor);
@@ -69,6 +64,15 @@ public static class PalCliApp
     private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
     {
         var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
+        var isSolveBattle = IsSolveBattleInvocation(rawArgs, parseResult);
+        if (isSolveBattle)
+        {
+            var solveBattleError = $"Check required input and option values ({errorMsg}). {SolveBattleCommandModule.Usage}";
+            Console.Error.WriteLine(solveBattleError);
+            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, solveBattleError, isSolveBattle: true);
+            return 1;
+        }
+
         var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
         if (isSingleDomainPrepare)
         {
@@ -81,6 +85,16 @@ public static class PalCliApp
 
         PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
         return isSingleDomainPrepare ? 2 : 1;
+    }
+
+    private static bool IsSolveBattleInvocation(string[] rawArgs, ParseResult parseResult)
+    {
+        if (string.Equals(parseResult.CommandResult.Command.Name, "solve-battle", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return string.Equals(InferCommandLabel(rawArgs), "solve-battle", StringComparison.Ordinal);
     }
 
     private static bool IsSingleDomainPrepareInvocation(string[] rawArgs)
@@ -122,13 +136,13 @@ public static class PalCliApp
         string[] rawArgs,
         ParseResult parseResult,
         PalGlobalOptions globalOptions,
-        string errorMsg)
+        string errorMsg,
+        bool isSolveBattle = false)
     {
         var explicitRepoRoot = TryGetOptionValue(parseResult, globalOptions.RepoRoot, rawArgs, "--repo-root");
-        var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
         var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
 
-        var commandLabel = InferCommandLabel(rawArgs);
+        var commandLabel = isSolveBattle ? "solve-battle" : InferCommandLabel(rawArgs);
         if (string.Equals(commandLabel, "inspect", StringComparison.Ordinal))
         {
             // inspect guarantees zero disk writes inside the repository even on parse errors.
@@ -136,7 +150,16 @@ public static class PalCliApp
         }
 
         var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
-        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+        string artifactsDir;
+        if (isSolveBattle)
+        {
+            artifactsDir = SolveBattleCommandModule.ResolveHostArtifactsDirectory(repoRoot);
+        }
+        else
+        {
+            var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
+            artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+        }
 
         var summary = new RunSummary
         {

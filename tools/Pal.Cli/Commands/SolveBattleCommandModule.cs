@@ -20,24 +20,6 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
-    private static readonly string[] AllowedValueOptions =
-    [
-        "input",
-        "data",
-        "equipment-plan",
-        "batch",
-        "goal",
-        "beam-width",
-        "node-limit",
-        "time-limit-ms",
-        "round-limit",
-        "candidate-limit",
-        "out",
-        "repo-root",
-    ];
-
-    private static readonly HashSet<string> AllowedValueOptionSet = new(AllowedValueOptions, StringComparer.Ordinal);
-
     private static readonly HashSet<string> AllowedGoals = new(StringComparer.Ordinal)
     {
         "win",
@@ -50,8 +32,22 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
     {
         "batch",
         "out",
-        "repo-root",
     };
+
+    private static readonly string[] OrderedSolverOptionKeys =
+    [
+        "input",
+        "data",
+        "equipment-plan",
+        "batch",
+        "goal",
+        "beam-width",
+        "node-limit",
+        "time-limit-ms",
+        "round-limit",
+        "candidate-limit",
+        "out",
+    ];
 
     private static readonly string[] BudgetKeys =
     [
@@ -83,44 +79,102 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         public int? NativeExitCode { get; init; }
     }
 
+    public static string ResolveHostArtifactsDirectory(string repoRoot)
+    {
+        var envArtifacts = Environment.GetEnvironmentVariable("PAL_ARTIFACTS_DIR");
+        var explicitOut = !string.IsNullOrWhiteSpace(envArtifacts)
+            ? Path.Combine(envArtifacts, "solve-battle-host", Guid.NewGuid().ToString("N"))
+            : null;
+        return RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, "solve-battle");
+    }
+
     public void Register(RootCommand rootCommand, PalGlobalOptions globalOptions, PalCommandExecutor executor)
     {
-        var cmd = new Command(
-            "solve-battle",
-            $"Solve one exported battle setup (or --batch manifest); emit path-free JSON report(s). {Usage}")
+        var inputOption = new Option<string?>("--input") { Description = "Path to a single exported battle-setup.json file." };
+        var dataOption = new Option<string?>("--data") { Description = "Path to fixed battle data JSON." };
+        var equipmentPlanOption = new Option<string?>("--equipment-plan") { Description = "Path to equipment plan JSON." };
+        var batchOption = new Option<string?>("--batch") { Description = "Path to a batch manifest JSON file." };
+        var goalOption = new Option<string?>("--goal") { Description = "Solver goal: win|lose|win-or-escape|continue-game." };
+        var beamWidthOption = new Option<string?>("--beam-width") { Description = "Beam search width (>= 1)." };
+        var nodeLimitOption = new Option<string?>("--node-limit") { Description = "Node expansion limit (>= 1)." };
+        var timeLimitMsOption = new Option<string?>("--time-limit-ms") { Description = "Time limit in milliseconds (>= 0)." };
+        var roundLimitOption = new Option<string?>("--round-limit") { Description = "Round limit (>= 0)." };
+        var candidateLimitOption = new Option<string?>("--candidate-limit") { Description = "Candidate limit (>= 1)." };
+        // Dedicated local --out option so it does not collide with the global artifacts --out option.
+        var reportOutOption = new Option<string?>("--out") { Description = "Output report JSON file (single battle) or report directory (--batch)." };
+        var summaryOption = new Option<bool>("--summary") { Description = "Emit concise summary output (single-battle mode only)." };
+
+        var valueOptions = new Dictionary<string, Option<string?>>(StringComparer.Ordinal)
         {
-            TreatUnmatchedTokensAsErrors = false,
+            ["input"] = inputOption,
+            ["data"] = dataOption,
+            ["equipment-plan"] = equipmentPlanOption,
+            ["batch"] = batchOption,
+            ["goal"] = goalOption,
+            ["beam-width"] = beamWidthOption,
+            ["node-limit"] = nodeLimitOption,
+            ["time-limit-ms"] = timeLimitMsOption,
+            ["round-limit"] = roundLimitOption,
+            ["candidate-limit"] = candidateLimitOption,
+            ["out"] = reportOutOption,
         };
 
-        cmd.SetAction((_, ct) => RunRawAsync(Array.Empty<string>(), ct));
+        var cmd = new Command(
+            "solve-battle",
+            $"Solve one exported battle setup (or --batch manifest); emit path-free JSON report(s). {Usage}");
+
+        foreach (var opt in valueOptions.Values)
+        {
+            cmd.Options.Add(opt);
+        }
+
+        cmd.Options.Add(summaryOption);
+
+        cmd.SetAction((parseResult, ct) =>
+        {
+            var explicitRepoRoot = parseResult.GetValue(globalOptions.RepoRoot);
+            var parsedValues = new Dictionary<string, string>(StringComparer.Ordinal);
+            var hasInvalidValue = false;
+
+            foreach (var (key, opt) in valueOptions)
+            {
+                var optResult = parseResult.GetResult(opt);
+                if (optResult is null || optResult.Implicit)
+                {
+                    continue;
+                }
+
+                var value = parseResult.GetValue(opt);
+                if (string.IsNullOrWhiteSpace(value) || value.StartsWith("--", StringComparison.Ordinal))
+                {
+                    hasInvalidValue = true;
+                    break;
+                }
+
+                parsedValues[key] = value;
+            }
+
+            var emitSummary = parseResult.GetValue(summaryOption);
+            return ExecuteAsync(explicitRepoRoot, parsedValues, emitSummary, hasInvalidValue, ct);
+        });
+
         rootCommand.Subcommands.Add(cmd);
     }
 
-    public static async Task<int> RunRawAsync(string[] rawArgs, CancellationToken cancellationToken = default)
+    private static async Task<int> ExecuteAsync(
+        string? explicitRepoRoot,
+        Dictionary<string, string> options,
+        bool emitSummary,
+        bool hasInvalidValue,
+        CancellationToken cancellationToken)
     {
-        if (rawArgs.Length == 1 && rawArgs[0] is "--help" or "-h" or "-?")
-        {
-            Console.WriteLine(Usage);
-            return 0;
-        }
-
-        var options = new Dictionary<string, string>(StringComparer.Ordinal);
-        var emitSummary = false;
-        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot: null);
+        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         var clock = Stopwatch.StartNew();
         string? artifactsDir = null;
 
         string GetArtifactsDirectory()
         {
-            if (artifactsDir is null)
-            {
-                var envArtifacts = Environment.GetEnvironmentVariable("PAL_ARTIFACTS_DIR");
-                var explicitOut = !string.IsNullOrWhiteSpace(envArtifacts)
-                    ? Path.Combine(envArtifacts, "solve-battle-host", Guid.NewGuid().ToString("N"))
-                    : null;
-                artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, "solve-battle");
-            }
-
+            artifactsDir ??= ResolveHostArtifactsDirectory(repoRoot);
             return artifactsDir;
         }
 
@@ -168,57 +222,11 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
             }
         }
 
-        // Pre-scan --repo-root so even an early validation error writes artifacts under the intended repo root
-        // when PAL_ARTIFACTS_DIR is not set.
-        for (var i = 0; i < rawArgs.Length - 1; i++)
-        {
-            if (string.Equals(rawArgs[i], "--repo-root", StringComparison.Ordinal) &&
-                !string.IsNullOrWhiteSpace(rawArgs[i + 1]) &&
-                !rawArgs[i + 1].StartsWith("--", StringComparison.Ordinal))
-            {
-                repoRoot = Path.GetFullPath(rawArgs[i + 1]);
-                break;
-            }
-        }
-
         try
         {
-            for (var i = 0; i < rawArgs.Length;)
+            if (hasInvalidValue)
             {
-                var token = rawArgs[i];
-                if (!token.StartsWith("--", StringComparison.Ordinal))
-                {
-                    throw new ArgumentException("option");
-                }
-
-                var key = token[2..];
-                if (string.Equals(key, "summary", StringComparison.Ordinal))
-                {
-                    if (emitSummary)
-                    {
-                        throw new ArgumentException("option");
-                    }
-
-                    emitSummary = true;
-                    i += 1;
-                    continue;
-                }
-
-                if (!AllowedValueOptionSet.Contains(key) ||
-                    i + 1 >= rawArgs.Length ||
-                    string.IsNullOrWhiteSpace(rawArgs[i + 1]) ||
-                    rawArgs[i + 1].StartsWith("--", StringComparison.Ordinal) ||
-                    !options.TryAdd(key, rawArgs[i + 1]))
-                {
-                    throw new ArgumentException("option");
-                }
-
-                if (string.Equals(key, "repo-root", StringComparison.Ordinal))
-                {
-                    repoRoot = Path.GetFullPath(options[key]);
-                }
-
-                i += 2;
+                throw new ArgumentException("option");
             }
 
             if (options.ContainsKey("input") == options.ContainsKey("batch"))
@@ -267,10 +275,9 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         LocalEnvLoader.Load(repoRoot);
 
         var solverArgs = new List<string>();
-        foreach (var key in AllowedValueOptions)
+        foreach (var key in OrderedSolverOptionKeys)
         {
-            if (!string.Equals(key, "repo-root", StringComparison.Ordinal) &&
-                options.TryGetValue(key, out var value))
+            if (options.TryGetValue(key, out var value))
             {
                 solverArgs.Add($"--{key}");
                 solverArgs.Add(value);

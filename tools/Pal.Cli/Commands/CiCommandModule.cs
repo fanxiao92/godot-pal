@@ -141,7 +141,7 @@ public sealed class CiCommandModule : IPalCommandModule
         var ciFailures = new List<TrxFailure>();
         foreach (var relTrx in context.TrxFiles)
         {
-            var trxFull = ReportCommandModule.ResolvePathUnderRoot(context.ArtifactsDir, relTrx);
+            var trxFull = RepoRootResolver.ResolvePathUnderRoot(context.ArtifactsDir, relTrx);
             ciFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
         }
 

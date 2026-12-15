@@ -560,7 +560,7 @@ public static partial class ExternalAssetPackInspector
 
             source = "cli";
             sourceLabel = "CLI --assets-pck-dir";
-            resolvedDir = ResolvePathUnderRoot(repoRoot, trimmed);
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repoRoot, trimmed);
             isExplicit = true;
         }
         else if (!string.IsNullOrEmpty(effectiveEnv))
@@ -574,7 +574,7 @@ public static partial class ExternalAssetPackInspector
 
             source = "env";
             sourceLabel = "environment variable PAL_ASSETS_PACK_DIR";
-            resolvedDir = ResolvePathUnderRoot(repoRoot, trimmed);
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repoRoot, trimmed);
             isExplicit = true;
         }
         else
@@ -608,12 +608,5 @@ public static partial class ExternalAssetPackInspector
             AudioManifestUri: "res://Assets/Pal/Audio/PalAudioManifest.tres",
             CutsceneManifestUri: "res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres",
             CampaignDataUri: "res://Assets/Pal/CampaignData/PalCampaignData.tres");
-    }
-
-    internal static string ResolvePathUnderRoot(string root, string path)
-    {
-        return Path.IsPathRooted(path)
-            ? Path.GetFullPath(path)
-            : Path.GetFullPath(Path.Combine(root, path));
     }
 }

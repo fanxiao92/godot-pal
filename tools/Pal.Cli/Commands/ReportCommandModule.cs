@@ -50,7 +50,7 @@ public sealed class ReportCommandModule : IPalCommandModule
 
                 foreach (var dirArg in fromDirs)
                 {
-                    var fullDir = ResolvePathUnderRoot(repoRoot, dirArg);
+                    var fullDir = RepoRootResolver.ResolvePathUnderRoot(repoRoot, dirArg);
                     var sumFile = Path.Combine(fullDir, "run-summary.json");
                     if (!File.Exists(sumFile))
                     {
@@ -71,7 +71,7 @@ public sealed class ReportCommandModule : IPalCommandModule
                                 continue;
                             }
 
-                            var trxFull = ResolvePathUnderRoot(fullDir, relTrx);
+                            var trxFull = RepoRootResolver.ResolvePathUnderRoot(fullDir, relTrx);
                             trxFailures.AddRange(TestReportEngine.ReadTrxFailures(trxFull));
                         }
                     }
@@ -82,7 +82,7 @@ public sealed class ReportCommandModule : IPalCommandModule
 
                 if (!string.IsNullOrWhiteSpace(outFileArg))
                 {
-                    var outFile = ResolvePathUnderRoot(repoRoot, outFileArg);
+                    var outFile = RepoRootResolver.ResolvePathUnderRoot(repoRoot, outFileArg);
                     var parent = Path.GetDirectoryName(outFile);
                     if (!string.IsNullOrWhiteSpace(parent))
                     {
@@ -122,13 +122,6 @@ public sealed class ReportCommandModule : IPalCommandModule
         });
 
         rootCommand.Subcommands.Add(reportCommand);
-    }
-
-    internal static string ResolvePathUnderRoot(string root, string path)
-    {
-        return Path.IsPathRooted(path)
-            ? Path.GetFullPath(path)
-            : Path.GetFullPath(Path.Combine(root, path));
     }
 
     internal static async Task<string> TryGetCurrentCommitShaAsync(string repoRoot, CancellationToken cancellationToken)

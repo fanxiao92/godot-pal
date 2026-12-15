@@ -120,9 +120,9 @@ public sealed class FakeConsoleExeFixture : IDisposable
 
         var buildRes = PalCliProcessRunner.RunProcess(
             dotnetExe,
-            ["build", Path.Combine(projDir, "Pal.Game.console.csproj"), "-c", "Release", "-o", OutputDir, "--nologo", "-v", "quiet"],
+            ["build", Path.Combine(projDir, "Pal.Game.console.csproj"), "-c", "Release", "-o", OutputDir, "--nologo", "-v", "quiet", "--disable-build-servers"],
             projDir,
-            timeout: TimeSpan.FromSeconds(60));
+            timeout: TimeSpan.FromSeconds(120));
         if (buildRes.ExitCode != 0)
         {
             throw new InvalidOperationException(

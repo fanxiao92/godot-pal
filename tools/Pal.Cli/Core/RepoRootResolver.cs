@@ -31,6 +31,13 @@ public static class RepoRootResolver
         return Path.GetRelativePath(fullRoot, fullTarget).Replace('\\', '/');
     }
 
+    public static string ResolvePathUnderRoot(string root, string path)
+    {
+        return Path.IsPathRooted(path)
+            ? Path.GetFullPath(path)
+            : Path.GetFullPath(Path.Combine(root, path));
+    }
+
     private static bool TrySearchUpward(string startDirectory, out string repoRoot)
     {
         var current = new DirectoryInfo(Path.GetFullPath(startDirectory));

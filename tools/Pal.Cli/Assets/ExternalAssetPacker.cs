@@ -125,7 +125,7 @@ public static class ExternalAssetPacker
         }
 
         var packOutDir = !string.IsNullOrWhiteSpace(outDir)
-            ? ExternalAssetPackInspector.ResolvePathUnderRoot(repoRoot, outDir)
+            ? RepoRootResolver.ResolvePathUnderRoot(repoRoot, outDir)
             : Path.GetFullPath(Path.Combine(repoRoot, ExternalAssetPackInspector.ExternalWorktreeLocalPackRelDir));
 
         T3StagingInfo stagingInfo;

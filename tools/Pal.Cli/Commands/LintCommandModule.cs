@@ -1,6 +1,7 @@
 using System.CommandLine;
 using Pal.Cli.Cli;
 using Pal.Cli.Core;
+using Pal.Cli.Testing;
 
 namespace Pal.Cli.Commands;
 
@@ -28,7 +29,7 @@ public sealed class LintCommandModule : IPalCommandModule
         });
         rootCommand.Subcommands.Add(lintCommand);
 
-        var testCommand = FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
+        var testCommand = PalGlobalOptions.FindOrCreateSubcommand(rootCommand, "test", "Run verification and test suites.");
         var testLintGuardCommand = CreateLintGuardCommand("lint-guard", "test lint-guard", executor);
         testCommand.Subcommands.Add(testLintGuardCommand);
 
@@ -103,44 +104,19 @@ public sealed class LintCommandModule : IPalCommandModule
             async (ctx, token) =>
             {
                 await RunResourceLintAsync(ctx.RepoRoot, "Debug", token).ConfigureAwait(false);
-                var testProject = Path.Combine(ctx.RepoRoot, "tests", "Pal.Cli.Tests", "Pal.Cli.Tests.csproj");
-                var exitCode = await ProcessRunner.RunStreamingAsync(
-                    "dotnet",
-                    [
-                        "test",
-                        testProject,
-                        "--configuration",
-                        "Debug",
-                        "--nologo",
-                        "-v",
-                        "minimal",
-                        "--filter",
-                        "FullyQualifiedName~ResourceLint",
-                    ],
-                    ctx.RepoRoot,
+                var runSettingsRel = File.Exists(Path.Combine(ctx.RepoRoot, "tests", "unit.runsettings"))
+                    ? "tests/unit.runsettings"
+                    : null;
+                await TestOrchestrator.RunDotnetTestStepAsync(
+                    ctx,
+                    new DotnetTestStepOptions(
+                        Name: "Pal.Cli.Tests.ResourceLint",
+                        ProjectRelPath: "tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj",
+                        RunSettingsRelPath: runSettingsRel,
+                        Filter: "FullyQualifiedName~ResourceLint"),
                     token).ConfigureAwait(false);
-
-                if (exitCode != 0)
-                {
-                    throw new InvalidOperationException($"lint-guard self-test failed (exit {exitCode}).");
-                }
             },
             ct));
         return cmd;
-    }
-
-    private static Command FindOrCreateSubcommand(RootCommand rootCommand, string name, string description)
-    {
-        foreach (var existing in rootCommand.Subcommands)
-        {
-            if (string.Equals(existing.Name, name, StringComparison.Ordinal))
-            {
-                return existing;
-            }
-        }
-
-        var created = new Command(name, description);
-        rootCommand.Subcommands.Add(created);
-        return created;
     }
 }

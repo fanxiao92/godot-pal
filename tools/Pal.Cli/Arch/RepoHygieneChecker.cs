@@ -42,7 +42,9 @@ public static class RepoHygieneChecker
     private static readonly Regex BomCheckExt = new(@"\.(cs|ps1|psm1|ts|mjs|json|md)$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex ReferenceSdlpalRegex = new(@"reference[/\\]sdlpal", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex WorkflowOracleOrRefRegex = new(@"Compare-ReferenceOracle\.ps1|reference[/\\]sdlpal", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex WorkflowOracleOrRefRegex = new(
+        @"Compare-ReferenceOracle(?:\.ps1)?|\bmake\s+oracle\b|Pal\.Cli[^\r\n]*\boracle\b|PAL_REFERENCE_RUNNER_DIR|reference[/\\]sdlpal",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly Regex GameProjTestSdkRegex = new(@"gdUnit4|Microsoft\.NET\.Test\.Sdk|\bxunit\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex CloudAiSdkRegex = new(@"PackageReference\s+Include=""(?:OpenAI|Anthropic|Azure\.AI|Google\.GenAI)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
@@ -93,6 +95,15 @@ public static class RepoHygieneChecker
     private static readonly Regex RetiredLiteralRegex = new(
         string.Join('|', RetiredLiterals.Select(Regex.Escape)),
         RegexOptions.Compiled);
+
+    private static readonly HashSet<string> GodotProjectExcludedDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".godot",
+        "bin",
+        "obj",
+        "Assets",
+        "T3Real",
+    };
 
     private static readonly HashSet<string> ExcludedMdScanDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -178,13 +189,52 @@ public static class RepoHygieneChecker
                 continue;
             }
 
-            foreach (var ignoreFile in Directory.EnumerateFiles(projectRoot, ".gdignore", SearchOption.AllDirectories))
+            foreach (var ignoreFile in EnumerateFilesPruned(
+                projectRoot,
+                f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
+                GodotProjectExcludedDirs))
             {
                 var isolated = Path.GetDirectoryName(ignoreFile)!;
-                foreach (var uid in Directory.EnumerateFiles(isolated, "*.uid", SearchOption.AllDirectories))
+                foreach (var uid in EnumerateFilesPruned(
+                    isolated,
+                    f => f.EndsWith(".uid", StringComparison.OrdinalIgnoreCase),
+                    GodotProjectExcludedDirs))
                 {
                     var rel = RepoRootResolver.ConvertToRepoRelativePath(root, uid);
                     failures.Add($"[hygiene:stray-uid] Stray .uid inside .gdignore directory: {rel}");
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<string> EnumerateFilesPruned(
+        string rootDir,
+        Func<string, bool> filePredicate,
+        HashSet<string> excludedDirNames)
+    {
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+
+        while (stack.Count > 0)
+        {
+            var curDir = stack.Pop();
+            foreach (var entry in new DirectoryInfo(curDir).EnumerateFileSystemInfos())
+            {
+                if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if (entry is DirectoryInfo)
+                {
+                    if (!excludedDirNames.Contains(entry.Name))
+                    {
+                        stack.Push(entry.FullName);
+                    }
+                }
+                else if (filePredicate(entry.FullName))
+                {
+                    yield return entry.FullName;
                 }
             }
         }
@@ -487,8 +537,7 @@ public static class RepoHygieneChecker
                     }
                 }
 
-                if (!string.Equals(relPs, "scripts/Test-RepoHygiene.ps1", StringComparison.OrdinalIgnoreCase) &&
-                    ProcessPrivacyRegex.IsMatch(line))
+                if (ProcessPrivacyRegex.IsMatch(line))
                 {
                     failures.Add($"[hygiene:process-privacy] {relPs} inspects external process CommandLine/ParentProcessId/Win32_Process; Godot checks may inspect PID/Name only.");
                 }
@@ -573,17 +622,18 @@ public static class RepoHygieneChecker
                 continue;
             }
 
-            var ignoredDirs = Directory.EnumerateFiles(projectRoot, ".gdignore", SearchOption.AllDirectories)
+            var ignoredDirs = EnumerateFilesPruned(
+                    projectRoot,
+                    f => string.Equals(Path.GetFileName(f), ".gdignore", StringComparison.OrdinalIgnoreCase),
+                    GodotProjectExcludedDirs)
                 .Select(f => Path.GetDirectoryName(f)!.TrimEnd('\\', '/') + Path.DirectorySeparatorChar)
                 .ToList();
 
-            foreach (var cs in Directory.EnumerateFiles(projectRoot, "*.cs", SearchOption.AllDirectories))
+            foreach (var cs in EnumerateFilesPruned(
+                projectRoot,
+                f => f.EndsWith(".cs", StringComparison.OrdinalIgnoreCase),
+                GodotProjectExcludedDirs))
             {
-                if (GodotExcludedSegmentRegex.IsMatch(cs))
-                {
-                    continue;
-                }
-
                 if (ignoredDirs.Any(ign => cs.StartsWith(ign, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
@@ -721,7 +771,7 @@ public static class RepoHygieneChecker
 
                 if (string.Equals(scanDir, ".github/workflows", StringComparison.Ordinal) && WorkflowOracleOrRefRegex.IsMatch(txt))
                 {
-                    failures.Add($"[hygiene:reference-readonly] Workflow {relF} must never invoke Compare-ReferenceOracle.ps1 or reference/sdlpal");
+                    failures.Add($"[hygiene:reference-readonly] Workflow {relF} must never invoke Reference Oracle (make oracle / Pal.Cli oracle / Compare-ReferenceOracle), PAL_REFERENCE_RUNNER_DIR, or reference/sdlpal");
                 }
             }
         }

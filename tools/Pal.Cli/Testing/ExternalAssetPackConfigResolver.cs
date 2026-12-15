@@ -1,6 +1,6 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
+using Pal.Cli.Assets;
+using Pal.Cli.Core;
 
 namespace Pal.Cli.Testing;
 
@@ -25,14 +25,6 @@ public static partial class ExternalAssetPackConfigResolver
     private const string PatchPackPrefix = "pal-patch-";
     private const string ManifestUriPrefix = "res://Assets/Pal/Packs";
     private const string WorktreeLocalPackRelDir = ".artifacts/asset-packs";
-    private const uint MaxFileCount = 200_000;
-    private const ulong MaxManifestBytes = 16UL * 1024UL * 1024UL;
-
-    [GeneratedRegex(@"^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex PackKindRegex();
-
-    [GeneratedRegex(@"^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    private static partial Regex PrepareSignatureRegex();
 
     [GeneratedRegex(@"raw:sha256-([0-9a-fA-F]+)", RegexOptions.CultureInvariant)]
     private static partial Regex RawSha256Regex();
@@ -60,7 +52,7 @@ public static partial class ExternalAssetPackConfigResolver
 
             source = "cli";
             sourceLabel = "CLI --assets-pck-dir";
-            resolvedDir = ResolvePathUnderRoot(repositoryRoot, trimmed);
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repositoryRoot, trimmed);
             isExplicit = true;
         }
         else if (!string.IsNullOrEmpty(effectiveEnv))
@@ -74,7 +66,7 @@ public static partial class ExternalAssetPackConfigResolver
 
             source = "env";
             sourceLabel = "environment variable PAL_ASSETS_PACK_DIR";
-            resolvedDir = ResolvePathUnderRoot(repositoryRoot, trimmed);
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repositoryRoot, trimmed);
             isExplicit = true;
         }
         else
@@ -91,7 +83,7 @@ public static partial class ExternalAssetPackConfigResolver
         var rawMatch = RawSha256Regex().Match(prepareSignature);
         var goldenKey = rawMatch.Success
             ? rawMatch.Groups[1].Value.ToLowerInvariant()
-            : ComputeSha256Short(prepareSignature);
+            : ExternalAssetPackInspector.ComputeStringSha256Short(prepareSignature);
 
         var goldensDir = Path.GetFullPath(Path.Combine(cacheRoot, "goldens", goldenKey));
         var goldenManifest = Path.Combine(goldensDir, "golden-manifest.json");
@@ -111,174 +103,8 @@ public static partial class ExternalAssetPackConfigResolver
 
     public static ExternalAssetPackManifest ReadManifest(string packPath, string manifestUri)
     {
-        var packName = Path.GetFileName(packPath);
-        using var fs = new FileStream(packPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
-
-        var fileLen = fs.Length;
-        var fileLenU64 = (ulong)fileLen;
-        if (fileLen < 24)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated or invalid (not a valid GDPC .pck file). Re-run `make assets-pack` to regenerate compatible asset packs.");
-        }
-
-        var magicBytes = br.ReadBytes(4);
-        if (magicBytes.Length != 4)
-        {
-            throw new InvalidOperationException($"External asset pack '{packName}' is truncated while reading GDPC header.");
-        }
-
-        var magic = Encoding.ASCII.GetString(magicBytes);
-        if (!string.Equals(magic, "GDPC", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException($"External asset pack '{packName}' has invalid GDPC magic '{magic}'.");
-        }
-
-        var gdpcVersion = br.ReadUInt32();
-        if (gdpcVersion is not (2u or 3u or 4u))
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has unsupported GDPC container format version {gdpcVersion}.");
-        }
-
-        var minHeaderAndCount = gdpcVersion >= 3u ? 108L : 100L;
-        if (fileLen < minHeaderAndCount)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated (length {fileLen} < minimum GDPC v{gdpcVersion} header size {minHeaderAndCount}).");
-        }
-
-        _ = br.ReadUInt32(); // major
-        _ = br.ReadUInt32(); // minor
-        _ = br.ReadUInt32(); // patch
-        var packFlags = br.ReadUInt32();
-        if ((packFlags & 1u) != 0)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an encrypted directory, which is unsupported.");
-        }
-
-        var fileBaseU64 = br.ReadUInt64();
-        if (fileBaseU64 > fileLenU64)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an out-of-range file_base ({fileBaseU64} > {fileLenU64}).");
-        }
-
-        var dirOffsetU64 = gdpcVersion >= 3u ? br.ReadUInt64() : 0UL;
-        fs.Seek(16 * 4, SeekOrigin.Current); // reserved[16]
-
-        if (gdpcVersion >= 3u)
-        {
-            if (dirOffsetU64 >= fileLenU64 || (fileLenU64 - dirOffsetU64) < 4UL)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has an out-of-range directory offset ({dirOffsetU64}).");
-            }
-
-            fs.Seek((long)dirOffsetU64, SeekOrigin.Begin);
-        }
-        else if ((fileLen - fs.Position) < 4)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' is truncated before directory file count.");
-        }
-
-        var fileCount = br.ReadUInt32();
-        if (fileCount > MaxFileCount)
-        {
-            throw new InvalidOperationException(
-                $"External asset pack '{packName}' has an unreasonable directory entry count ({fileCount} > {MaxFileCount}).");
-        }
-
-        for (uint i = 0; i < fileCount; i++)
-        {
-            if ((fileLen - fs.Position) < 4)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated in directory entry {i} (path length).");
-            }
-
-            var pathLenU32 = br.ReadUInt32();
-            if (pathLenU32 == 0 || pathLenU32 > 65536u)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has corrupt directory entry path length ({pathLenU32}).");
-            }
-
-            var pathLen = (int)pathLenU32;
-            if ((fileLen - fs.Position) < (pathLen + 36L))
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated in directory entry {i}.");
-            }
-
-            var pathBytes = br.ReadBytes(pathLen);
-            if (pathBytes.Length != pathLen)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated while reading path in directory entry {i}.");
-            }
-
-            var rawPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
-            var normPath = rawPath.StartsWith("res://", StringComparison.Ordinal) ? rawPath : "res://" + rawPath;
-            var entryOffsetU64 = br.ReadUInt64();
-            var entrySizeU64 = br.ReadUInt64();
-            var md5Bytes = br.ReadBytes(16);
-            if (md5Bytes.Length != 16)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated while reading MD5 in directory entry {i}.");
-            }
-
-            var entryFlags = br.ReadUInt32();
-            if (!string.Equals(normPath, manifestUri, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if ((entryFlags & 1u) != 0)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has an encrypted manifest '{manifestUri}', which is unsupported.");
-            }
-
-            if (entryOffsetU64 > (fileLenU64 - fileBaseU64))
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has corrupt manifest offset for '{manifestUri}'.");
-            }
-
-            var absOffset = (long)(fileBaseU64 + entryOffsetU64);
-            var remainingFromOffset = (ulong)(fileLen - absOffset);
-            if (entrySizeU64 > remainingFromOffset || entrySizeU64 > MaxManifestBytes)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' has corrupt manifest bounds for '{manifestUri}'.");
-            }
-
-            var manifestLen = (int)entrySizeU64;
-            fs.Seek(absOffset, SeekOrigin.Begin);
-            var manifestBytes = br.ReadBytes(manifestLen);
-            if (manifestBytes.Length != manifestLen)
-            {
-                throw new InvalidOperationException(
-                    $"External asset pack '{packName}' is truncated while reading manifest '{manifestUri}'.");
-            }
-
-            var manifestText = Encoding.UTF8.GetString(manifestBytes);
-            var packKindMatch = PackKindRegex().Match(manifestText);
-            var prepSigMatch = PrepareSignatureRegex().Match(manifestText);
-
-            return new ExternalAssetPackManifest(
-                Found: true,
-                PackKind: packKindMatch.Success ? packKindMatch.Groups[1].Value : string.Empty,
-                PrepareSignature: prepSigMatch.Success ? prepSigMatch.Groups[1].Value : string.Empty,
-                FileCount: (int)fileCount);
-        }
-
-        return new ExternalAssetPackManifest(false, string.Empty, string.Empty, (int)fileCount);
+        var info = ExternalAssetPackInspector.ReadPackManifest(packPath, manifestUri);
+        return new ExternalAssetPackManifest(info.Found, info.PackKind, info.PrepareSignature, info.FileCount);
     }
 
     private static (IReadOnlyList<string> Packs, string PrepareSignature) ValidatePackDirectory(
@@ -390,18 +216,5 @@ public static partial class ExternalAssetPackConfigResolver
         }
 
         return Path.GetFullPath(Path.Combine(homeDir, ".cache", "godot-pal-cache"));
-    }
-
-    private static string ResolvePathUnderRoot(string root, string path)
-    {
-        return Path.IsPathRooted(path)
-            ? Path.GetFullPath(path)
-            : Path.GetFullPath(Path.Combine(root, path));
-    }
-
-    private static string ComputeSha256Short(string text)
-    {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
-        return Convert.ToHexString(hash).ToLowerInvariant()[..16];
     }
 }
