@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Pal.Game.Logging;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Editor;
@@ -18,6 +20,8 @@ public partial class PrepareCampaignData : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareCampaignData>();
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
@@ -26,12 +30,15 @@ public partial class PrepareCampaignData : Node
                 && args[2] == "--campaign-output" && !string.IsNullOrWhiteSpace(args[3]) && !args[3].StartsWith("--", StringComparison.Ordinal),
                 "invalid campaign-data prepare arguments");
             _ = Prepare(args[1], args[3]);
-            GD.Print("PAL_PREPARE_CAMPAIGN_DATA:" + OutputFile);
+            ProtocolOutput.WriteLine("PAL_PREPARE_CAMPAIGN_DATA:" + OutputFile);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
         catch (Exception error)
         {
-            GD.PrintErr("Campaign data native import failed: " + error.Message);
+            ProtocolOutput.WriteError("Campaign data native import failed: " + error.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareCampaignData), error.Message);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(1);
         }
     }

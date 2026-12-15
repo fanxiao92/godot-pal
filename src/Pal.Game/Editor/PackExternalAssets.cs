@@ -5,7 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Godot;
+using Microsoft.Extensions.Logging;
 using Pal.Core;
+using Pal.Game.Logging;
 
 namespace Pal.Game.Editor;
 
@@ -55,18 +57,23 @@ public partial class PackExternalAssets : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PackExternalAssets>();
         try
         {
             PackOptions options = ParseArgs(OS.GetCmdlineUserArgs());
             PackExternalAssetsResult result = Pack(options);
-            GD.Print(
+            ProtocolOutput.WriteLine(
                 $"{Marker}only={FormatDomainFilter(result.Only)};packs={result.PackCount};" +
                 $"assetsFiles={result.AssetsFileCount};audioFiles={result.AudioFileCount}");
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
         catch (Exception error)
         {
-            GD.PrintErr("External asset pack failed: " + error.Message);
+            ProtocolOutput.WriteError("External asset pack failed: " + error.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PackExternalAssets), error.Message);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(1);
         }
     }

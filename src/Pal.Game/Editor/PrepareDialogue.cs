@@ -7,6 +7,8 @@ using System.Text;
 using System.Text.Json;
 using Godot;
 using Godot.Collections;
+using Microsoft.Extensions.Logging;
+using Pal.Game.Logging;
 using Pal.Game.Resources;
 
 namespace Pal.Game.Editor;
@@ -18,6 +20,8 @@ public partial class PrepareDialogue : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareDialogue>();
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
@@ -65,14 +69,17 @@ public partial class PrepareDialogue : Node
                 Save(portraitImage, spec.ResourceFileName);
             for (int frame = 0; frame < prompts.Length; frame++) Save(prompts[frame], $"Prompt-{frame:00}.tres");
             VerifySavedResources(input, packageId, imageId, portraits);
-            GD.Print("PAL_PREPARE_DIALOGUE_NATIVE");
+            ProtocolOutput.WriteLine("PAL_PREPARE_DIALOGUE_NATIVE");
+            loggingHost.FlushAndDispose();
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GetTree().Quit(0);
         }
         catch (Exception exception)
         {
-            GD.PrintErr("Dialogue native import failed: " + exception.Message);
+            ProtocolOutput.WriteError("Dialogue native import failed: " + exception.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareDialogue), exception.Message);
+            loggingHost.FlushAndDispose();
             GC.Collect();
             GC.WaitForPendingFinalizers();
             GetTree().Quit(1);

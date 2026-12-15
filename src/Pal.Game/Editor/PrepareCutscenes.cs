@@ -8,6 +8,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 
@@ -35,18 +37,23 @@ public partial class PrepareCutscenes : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareCutscenes>();
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
             Require(args.Length == 4 && args[0] == "--cutscene-input" && args[2] == "--cutscene-output",
                 "invalid cutscene prepare arguments");
             var result = Prepare(args[1], args[3]);
-            GD.Print($"{Marker}rng={result.RngCount};fbp={result.FbpCount};mgo={result.MgoCount};manifest={result.ManifestUri}");
+            ProtocolOutput.WriteLine($"{Marker}rng={result.RngCount};fbp={result.FbpCount};mgo={result.MgoCount};manifest={result.ManifestUri}");
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
         catch (Exception error)
         {
-            GD.PrintErr("Cutscene native import failed: " + error.Message);
+            ProtocolOutput.WriteError("Cutscene native import failed: " + error.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareCutscenes), error.Message);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(1);
         }
     }

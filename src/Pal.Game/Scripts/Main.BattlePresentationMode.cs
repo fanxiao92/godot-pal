@@ -10,6 +10,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.State;
 using Pal.Game.Profiles;
+using Pal.Game.Logging;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 using Pal.Game.Battle;
@@ -108,14 +109,14 @@ public partial class Main
         else
         {
             setup = BattleSetupJson.Deserialize(ReadPresentationFile(input.SetupPath!));
-            data = BattleDataRepository.ImportJson(ReadPresentationFile(input.FixedDataPath!));
+            data = BattleDataRepository.ImportJson(ReadPresentationFile(input.FixedDataPath!), ActiveLoggerFactory);
         }
         // Authenticate the exact companion DataVersion through the formal entry before any battle view exists.
-        var session = BattleSession.StartPresented(setup, data);
+        var session = BattleSession.StartPresented(setup, data, ActiveLoggerFactory);
         if (plan.Template is { } template)
         {
             (setup, data) = template.Create(setup, data, worldCampaign.GetBattlefieldMagicEffects(template.Battlefield));
-            session = BattleSession.StartPresented(setup, data);
+            session = BattleSession.StartPresented(setup, data, ActiveLoggerFactory);
         }
         var replay = plan.Validate(setup, data);
         presentationPlan = plan;
@@ -145,7 +146,7 @@ public partial class Main
         presentationRequest = new(Guid.NewGuid(), setup.State.Script.Caller, new("presentation", "L0000", 0),
             configuration.EnemyTeamId, configuration.IsBoss, configuration.NextAddress, configuration.LossAddress,
             configuration.FleeAddress, session.Setup, data, session);
-        var audio = new AudioStateMachine();
+        var audio = new AudioStateMachine(loggerFactory: ActiveLoggerFactory);
         worldPalette = dynamicPalette = palette;
         presentationPalette = paletteResource;
         worldAppliedPaletteId = paletteResource.PaletteId;
@@ -157,8 +158,8 @@ public partial class Main
         SelectedLanguage = selected.Language;
         PresentPrivateBattleScreenEffects(0);
         HoldBattlePresentationCheckpoint();
-        GD.Print($"PAL_BATTLE_PRESENTATION:setup={BattlePresentationSetupSource};data={data.DataVersion};表现验证，未走真实流程");
-        GD.Print("PAL_GAME_READY:Core ready");
+        MainLog.BattlePresentationStarted(logger, BattlePresentationSetupSource ?? "unknown", data.DataVersion);
+        ProtocolOutput.WriteLine("PAL_GAME_READY:Core ready");
     }
 
     private PaletteRgb[] PresentationPalette(int paletteId, bool night)
@@ -223,7 +224,7 @@ public partial class Main
             && presentationPlan.Checkpoints[presentationCheckpointIndex].Stage != "complete")
             throw new InvalidOperationException("Battle presentation finished before a declared native checkpoint was observed.");
         BattlePresentationCompleted = true;
-        GD.Print($"PAL_BATTLE_PRESENTATION_COMPLETED:scope={presentationPlan!.EndCondition};input={presentationPlan.InputSource};表现验证，未走真实流程");
+        MainLog.BattlePresentationCompleted(logger, presentationPlan!.EndCondition, presentationPlan.InputSource);
     }
 
     private void HoldBattlePresentationCheckpoint()

@@ -1,6 +1,8 @@
 using Godot;
 using Godot.Collections;
+using Microsoft.Extensions.Logging;
 using Pal.Core.Events;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using System;
@@ -20,6 +22,8 @@ public partial class PrepareWorld : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareWorld>();
         try
         {
             var args = OS.GetCmdlineUserArgs();
@@ -63,12 +67,15 @@ public partial class PrepareWorld : Node
             bundle.Validate();
 
             SaveNativeWorld(bundle, eventsData);
-            GD.Print("PAL_PREPARE_WORLD_NATIVE");
+            ProtocolOutput.WriteLine("PAL_PREPARE_WORLD_NATIVE");
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
         catch (Exception e)
         {
-            GD.PrintErr("World native import failed: " + e.Message);
+            ProtocolOutput.WriteError("World native import failed: " + e.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareWorld), e.Message);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(1);
         }
     }
