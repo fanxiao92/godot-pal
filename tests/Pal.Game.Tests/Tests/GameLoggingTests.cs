@@ -65,6 +65,52 @@ public class GameLoggingTests
     }
 
     [TestCase]
+    public void GodotLogEventSinkRedactsEmbeddedHostPathsInMessagesAndExceptions()
+    {
+        var prints = new List<string>();
+        var warnings = new List<string>();
+        var errors = new List<string>();
+        var redactor = new LogPathRedactor(
+            worktreeRoot: @"F:\Repos\godot-pal",
+            externalAssetsRoot: @"D:\Private\PalAssets",
+            homeRoot: @"C:\Users\alice",
+            caseInsensitive: true);
+
+        var sink = new GodotLogEventSink(
+            print: prints.Add,
+            pushWarning: warnings.Add,
+            pushError: errors.Add,
+            pathRedactor: redactor);
+
+        using var serilogLogger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Sink(sink)
+            .CreateLogger();
+
+        serilogLogger.Information(
+            "Loaded {Pack} from {Worktree} with {Virtual}",
+            @"D:\Private\PalAssets\pal-assets.pck",
+            @"F:\Repos\godot-pal\src\Pal.Game",
+            "res://Assets/Pal/World/manifest.tres");
+
+        serilogLogger.Error(
+            new IOException(@"Cannot access C:\Users\alice\AppData\Roaming\Godot\settings.json"),
+            "Failed reading {Config}",
+            @"C:\Users\alice\AppData\Roaming\Godot\settings.json");
+
+        AssertThat(prints.Count).IsEqual(1);
+        AssertThat(prints[0].Contains("<external-assets>/pal-assets.pck", StringComparison.Ordinal)).IsTrue();
+        AssertThat(prints[0].Contains("<worktree>/src/Pal.Game", StringComparison.Ordinal)).IsTrue();
+        AssertThat(prints[0].Contains("res://Assets/Pal/World/manifest.tres", StringComparison.Ordinal)).IsTrue();
+        AssertThat(prints[0].Contains(@"D:\Private\PalAssets", StringComparison.OrdinalIgnoreCase)).IsFalse();
+        AssertThat(prints[0].Contains(@"F:\Repos\godot-pal", StringComparison.OrdinalIgnoreCase)).IsFalse();
+
+        AssertThat(errors.Count).IsEqual(1);
+        AssertThat(errors[0].Contains("<home>/AppData/Roaming/Godot/settings.json", StringComparison.Ordinal)).IsTrue();
+        AssertThat(errors[0].Contains(@"C:\Users\alice", StringComparison.OrdinalIgnoreCase)).IsFalse();
+    }
+
+    [TestCase]
     public void GameLoggingHostMissingConfigUsesBuiltInInformationDefaultsWithoutFileSink()
     {
         string tempUserDir = Path.Combine(Path.GetTempPath(), "pal-game-log-missing-" + Guid.NewGuid().ToString("N"));

@@ -51,7 +51,7 @@ public sealed class GodotLogEventSink : ILogEventSink
         {
             using var writer = new StringWriter(CultureInfo.InvariantCulture);
             _formatter.Format(logEvent, writer);
-            rendered = writer.ToString().TrimEnd('\r', '\n');
+            rendered = PathRedactor.RedactText(writer.ToString().TrimEnd('\r', '\n'));
         }
 
         switch (logEvent.Level)

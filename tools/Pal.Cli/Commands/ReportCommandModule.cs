@@ -138,7 +138,7 @@ public sealed class ReportCommandModule : IPalCommandModule
                 return res.StdOut.Trim();
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             // Best effort only; non-git temp fixtures return empty commit SHA.
         }

@@ -11,8 +11,9 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
+using Serilog.Formatting;
+using Serilog.Formatting.Display;
 using Serilog.Settings.Configuration;
-using Serilog.Sinks.SystemConsole.Themes;
 
 #pragma warning disable RS0030 // Entry point protocol boundary for stdout/stderr TextWriter binding (ADR-0018).
 TextWriter stdout = Console.Out;
@@ -214,7 +215,7 @@ internal sealed class SolveBattleLoggingHost : IDisposable
         var configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.logger.json");
         if (!File.Exists(configPath))
         {
-            return new SolveBattleLoggingHost(CreateBaseConfiguration().CreateLogger());
+            return new SolveBattleLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
         }
 
         try
@@ -225,7 +226,7 @@ internal sealed class SolveBattleLoggingHost : IDisposable
             var readerOptions = new ConfigurationReaderOptions(
                 typeof(ConsoleLoggerConfigurationExtensions).Assembly,
                 typeof(FileLoggerConfigurationExtensions).Assembly);
-            var logger = CreateBaseConfiguration()
+            var logger = CreateBaseConfiguration(redactor)
                 .ReadFrom.Configuration(configuration, readerOptions)
                 .CreateLogger();
             return new SolveBattleLoggingHost(logger);
@@ -234,13 +235,10 @@ internal sealed class SolveBattleLoggingHost : IDisposable
             or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             var redactedPath = redactor.Redact(configPath);
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            var detail = ex.Message
-                .Replace(Path.GetFullPath(configPath), redactedPath, comparison)
-                .Replace(configPath, redactedPath, comparison);
+            var detail = redactor.RedactText(ex.Message);
             stderr.WriteLine(
                 $"Warning: failed to load logger configuration '{redactedPath}' ({ex.GetType().Name}: {detail}); falling back to built-in stderr defaults.");
-            return new SolveBattleLoggingHost(CreateBaseConfiguration().CreateLogger());
+            return new SolveBattleLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
         }
     }
 
@@ -250,12 +248,29 @@ internal sealed class SolveBattleLoggingHost : IDisposable
         _serilogLogger.Dispose();
     }
 
-    private static LoggerConfiguration CreateBaseConfiguration() =>
+    private static LoggerConfiguration CreateBaseConfiguration(LogPathRedactor pathRedactor) =>
         new LoggerConfiguration()
             .MinimumLevel.Information()
             .WriteTo.Console(
-                standardErrorFromLevel: LogEventLevel.Verbose,
-                outputTemplate: DefaultOutputTemplate,
-                formatProvider: CultureInfo.InvariantCulture,
-                theme: ConsoleTheme.None);
+                formatter: new RedactingTextFormatter(DefaultOutputTemplate, pathRedactor),
+                standardErrorFromLevel: LogEventLevel.Verbose);
+
+    private sealed class RedactingTextFormatter : ITextFormatter
+    {
+        private readonly MessageTemplateTextFormatter _inner;
+        private readonly LogPathRedactor _pathRedactor;
+
+        public RedactingTextFormatter(string outputTemplate, LogPathRedactor pathRedactor)
+        {
+            _inner = new MessageTemplateTextFormatter(outputTemplate, CultureInfo.InvariantCulture);
+            _pathRedactor = pathRedactor;
+        }
+
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            _inner.Format(logEvent, buffer);
+            output.Write(_pathRedactor.RedactText(buffer.ToString()));
+        }
+    }
 }

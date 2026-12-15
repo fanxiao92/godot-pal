@@ -594,7 +594,7 @@ public static partial class SingleDomainPrepareExecutor
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // Best effort process tree kill.
             }
@@ -603,7 +603,7 @@ public static partial class SingleDomainPrepareExecutor
             {
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // Ignore wait failure after kill.
             }

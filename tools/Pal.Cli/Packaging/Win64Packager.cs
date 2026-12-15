@@ -88,7 +88,7 @@ public static partial class Win64Packager
                 return $"v0.0.0-dev.{sha}";
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
         {
             // Fallback when git is unavailable or directory is not a git repo.
         }
@@ -387,14 +387,14 @@ public static partial class Win64Packager
         {
             if (createdEphemeralSln && File.Exists(ephemeralSlnPath))
             {
-                try { File.Delete(ephemeralSlnPath); } catch { }
+                try { File.Delete(ephemeralSlnPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
 
             foreach (var tempDir in new[] { smokeBase, stagingBase })
             {
                 if (!string.IsNullOrWhiteSpace(tempDir) && Directory.Exists(tempDir))
                 {
-                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                    try { Directory.Delete(tempDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
         }
@@ -563,8 +563,8 @@ public static partial class Win64Packager
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            try { process.WaitForExit(5000); } catch { }
+            try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            try { process.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             var partialOut = stdoutTask.Wait(2000) ? stdoutTask.Result : "<stdout unavailable>";
             var partialErr = stderrTask.Wait(2000) ? stderrTask.Result : "<stderr unavailable>";
             throw new TimeoutException(

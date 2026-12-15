@@ -338,7 +338,7 @@ public static class GodotToolchain
                 {
                     if (movedExisting && !Directory.Exists(targetDir) && Directory.Exists(backupDir))
                     {
-                        try { Directory.Move(backupDir, targetDir); } catch { }
+                        try { Directory.Move(backupDir, targetDir); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     }
 
                     throw;
@@ -347,7 +347,7 @@ public static class GodotToolchain
                 {
                     if (movedExisting && Directory.Exists(backupDir))
                     {
-                        try { Directory.Delete(backupDir, recursive: true); } catch { }
+                        try { Directory.Delete(backupDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     }
                 }
             }
@@ -355,7 +355,7 @@ public static class GodotToolchain
             {
                 if (Directory.Exists(siblingStaging))
                 {
-                    try { Directory.Delete(siblingStaging, recursive: true); } catch { }
+                    try { Directory.Delete(siblingStaging, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
 
@@ -373,7 +373,7 @@ public static class GodotToolchain
         {
             if (Directory.Exists(stagingDir))
             {
-                try { Directory.Delete(stagingDir, recursive: true); } catch { }
+                try { Directory.Delete(stagingDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
     }

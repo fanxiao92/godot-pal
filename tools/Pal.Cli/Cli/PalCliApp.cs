@@ -195,7 +195,7 @@ public static class PalCliApp
                 return value;
             }
         }
-        catch
+        catch (InvalidOperationException)
         {
             // Fall through to raw scan when parseResult has errors.
         }
@@ -230,7 +230,7 @@ public static class PalCliApp
                 return true;
             }
         }
-        catch
+        catch (InvalidOperationException)
         {
             // Fall through to raw scan.
         }

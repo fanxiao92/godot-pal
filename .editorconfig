@@ -26,7 +26,3 @@ dotnet_diagnostic.CA1848.severity = error
 
 [src/Pal.BattleSolver/**/*.cs]
 dotnet_diagnostic.CA1848.severity = error
-
-[tools/Pal.Cli/**/*.cs]
-# Pal.Cli uses best-effort cleanup catch blocks in process/lock/temp-dir management.
-dotnet_diagnostic.PAL0010.severity = none

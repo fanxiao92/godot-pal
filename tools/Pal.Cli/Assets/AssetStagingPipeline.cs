@@ -348,8 +348,8 @@ public static class AssetStagingPipeline
         finally
         {
             Environment.SetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD", prevSkipBuild);
-            try { if (Directory.Exists(transientPalDir)) Directory.Delete(transientPalDir, recursive: true); } catch { }
-            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+            try { if (Directory.Exists(transientPalDir)) Directory.Delete(transientPalDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -419,7 +419,7 @@ public static class AssetStagingPipeline
         {
             if (cleanupTemp && File.Exists(reportPath))
             {
-                try { File.Delete(reportPath); } catch { }
+                try { File.Delete(reportPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
     }
@@ -572,7 +572,7 @@ public static class AssetStagingPipeline
                 return prop.GetString();
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // Ignore corrupt stamp.
         }

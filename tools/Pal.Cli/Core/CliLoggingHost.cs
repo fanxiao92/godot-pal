@@ -6,9 +6,9 @@ using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Extensions.Logging;
+using Serilog.Formatting;
 using Serilog.Formatting.Display;
 using Serilog.Settings.Configuration;
-using Serilog.Sinks.SystemConsole.Themes;
 
 namespace Pal.Cli.Core;
 
@@ -54,7 +54,7 @@ public sealed class CliLoggingHost : IDisposable
         if (!File.Exists(resolvedConfigPath))
         {
             return new CliLoggingHost(
-                BuildDefaultLogger(effectiveStderr, useStderrWriterSink),
+                BuildDefaultLogger(effectiveStderr, effectiveRedactor, useStderrWriterSink),
                 effectiveRedactor,
                 configLoadFailed: false);
         }
@@ -69,7 +69,7 @@ public sealed class CliLoggingHost : IDisposable
                 typeof(ConsoleLoggerConfigurationExtensions).Assembly,
                 typeof(FileLoggerConfigurationExtensions).Assembly);
 
-            var loggerConfig = CreateBaseConfiguration(effectiveStderr, useStderrWriterSink)
+            var loggerConfig = CreateBaseConfiguration(effectiveStderr, effectiveRedactor, useStderrWriterSink)
                 .ReadFrom.Configuration(configuration, readerOptions);
 
             return new CliLoggingHost(
@@ -81,32 +81,15 @@ public sealed class CliLoggingHost : IDisposable
             or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             var redactedPath = effectiveRedactor.Redact(resolvedConfigPath);
-            var detail = SanitizeMessage(ex.Message, resolvedConfigPath, redactedPath);
+            var detail = effectiveRedactor.RedactText(ex.Message);
             effectiveStderr.WriteLine(
                 $"Warning: failed to load logger configuration '{redactedPath}' ({ex.GetType().Name}: {detail}); falling back to built-in stderr defaults.");
 
             return new CliLoggingHost(
-                BuildDefaultLogger(effectiveStderr, useStderrWriterSink),
+                BuildDefaultLogger(effectiveStderr, effectiveRedactor, useStderrWriterSink),
                 effectiveRedactor,
                 configLoadFailed: true);
         }
-    }
-
-    private static string SanitizeMessage(string message, string rawPath, string redactedPath)
-    {
-        if (string.IsNullOrEmpty(message))
-        {
-            return message;
-        }
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var fullPath = Path.GetFullPath(rawPath);
-        var result = message
-            .Replace(fullPath, redactedPath, comparison)
-            .Replace(rawPath, redactedPath, comparison)
-            .Replace(fullPath.Replace('\\', '/'), redactedPath, comparison)
-            .Replace(rawPath.Replace('\\', '/'), redactedPath, comparison);
-        return result;
     }
 
     public void Dispose()
@@ -121,36 +104,57 @@ public sealed class CliLoggingHost : IDisposable
         _serilogLogger.Dispose();
     }
 
-    private static Logger BuildDefaultLogger(TextWriter stderr, bool useStderrWriterSink) =>
-        CreateBaseConfiguration(stderr, useStderrWriterSink).CreateLogger();
+    private static Logger BuildDefaultLogger(TextWriter stderr, LogPathRedactor pathRedactor, bool useStderrWriterSink) =>
+        CreateBaseConfiguration(stderr, pathRedactor, useStderrWriterSink).CreateLogger();
 
-    private static LoggerConfiguration CreateBaseConfiguration(TextWriter stderr, bool useStderrWriterSink)
+    private static LoggerConfiguration CreateBaseConfiguration(
+        TextWriter stderr,
+        LogPathRedactor pathRedactor,
+        bool useStderrWriterSink)
     {
+        var formatter = new RedactingTextFormatter(DefaultOutputTemplate, pathRedactor);
         var configuration = new LoggerConfiguration()
             .MinimumLevel.Information();
 
         if (useStderrWriterSink)
         {
-            return configuration.WriteTo.Sink(new TextWriterLogEventSink(stderr, DefaultOutputTemplate));
+            return configuration.WriteTo.Sink(new TextWriterLogEventSink(stderr, formatter));
         }
 
         return configuration.WriteTo.Console(
-            standardErrorFromLevel: LogEventLevel.Verbose,
-            outputTemplate: DefaultOutputTemplate,
-            formatProvider: CultureInfo.InvariantCulture,
-            theme: ConsoleTheme.None);
+            formatter: formatter,
+            standardErrorFromLevel: LogEventLevel.Verbose);
+    }
+
+    private sealed class RedactingTextFormatter : ITextFormatter
+    {
+        private readonly MessageTemplateTextFormatter _inner;
+        private readonly LogPathRedactor _pathRedactor;
+
+        public RedactingTextFormatter(string outputTemplate, LogPathRedactor pathRedactor)
+        {
+            _inner = new MessageTemplateTextFormatter(outputTemplate, CultureInfo.InvariantCulture);
+            _pathRedactor = pathRedactor;
+        }
+
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            _inner.Format(logEvent, buffer);
+            output.Write(_pathRedactor.RedactText(buffer.ToString()));
+        }
     }
 
     private sealed class TextWriterLogEventSink : ILogEventSink
     {
         private readonly TextWriter _writer;
-        private readonly MessageTemplateTextFormatter _formatter;
+        private readonly ITextFormatter _formatter;
         private readonly object _sync = new();
 
-        public TextWriterLogEventSink(TextWriter writer, string outputTemplate)
+        public TextWriterLogEventSink(TextWriter writer, ITextFormatter formatter)
         {
             _writer = writer;
-            _formatter = new MessageTemplateTextFormatter(outputTemplate, CultureInfo.InvariantCulture);
+            _formatter = formatter;
         }
 
         public void Emit(LogEvent logEvent)

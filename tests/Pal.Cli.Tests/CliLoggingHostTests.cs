@@ -19,16 +19,9 @@ public sealed class CliLoggingHostTests : IDisposable
 
     public void Dispose()
     {
-        try
+        if (Directory.Exists(_tempRoot))
         {
-            if (Directory.Exists(_tempRoot))
-            {
-                Directory.Delete(_tempRoot, recursive: true);
-            }
-        }
-        catch
-        {
-            // Best-effort temp cleanup.
+            Directory.Delete(_tempRoot, recursive: true);
         }
     }
 
@@ -190,5 +183,51 @@ public sealed class CliLoggingHostTests : IDisposable
         Assert.Equal("<home>/AppData/Local/Godot", redactor.Redact(@"C:\Users\dev\AppData\Local\Godot"));
         Assert.Equal("user://appsettings.logger.json", redactor.Redact("user://appsettings.logger.json"));
         Assert.Equal("res://Assets/Pal/World/Map-1.tres", redactor.Redact("res://Assets/Pal/World/Map-1.tres"));
+    }
+
+    [Fact]
+    public void StructuredLogOutput_RedactsEmbeddedHostPaths_AndPreservesGodotUris()
+    {
+        var missingConfig = Path.Combine(_tempRoot, "appsettings.logger.json");
+        var stderr = new StringWriter();
+        var redactor = new LogPathRedactor(
+            worktreeRoot: @"C:\Users\dev\repos\godot-pal",
+            externalAssetsRoot: @"D:\Private\Pal95",
+            homeRoot: @"C:\Users\dev",
+            caseInsensitive: true);
+
+        using var host = CliLoggingHost.Create(
+            stderr: stderr,
+            configPath: missingConfig,
+            pathRedactor: redactor,
+            useStderrWriterSink: true);
+
+        var logger = host.LoggerFactory.CreateLogger<CliLoggingHostTests>();
+        logger.LogInformation(
+            "Args=--repo {Repo} --pack {Pack} --home {Home} --uri {Uri}",
+            @"C:\Users\dev\repos\godot-pal\tools\Pal.Cli",
+            @"D:\Private\Pal95\pal-assets.pck",
+            @"C:\Users\dev\AppData\Local\Godot",
+            "user://appsettings.logger.json");
+
+        var output = stderr.ToString();
+        Assert.Contains("<worktree>/tools/Pal.Cli", output, StringComparison.Ordinal);
+        Assert.Contains("<external-assets>/pal-assets.pck", output, StringComparison.Ordinal);
+        Assert.Contains("<home>/AppData/Local/Godot", output, StringComparison.Ordinal);
+        Assert.Contains("user://appsettings.logger.json", output, StringComparison.Ordinal);
+        Assert.DoesNotContain(@"C:\Users\dev", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(@"D:\Private\Pal95", output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TryDiscoverWorktreeRoot_FindsGitWorktreeMarkerFile()
+    {
+        var fakeWorktree = Path.Combine(_tempRoot, "fake-wt");
+        var nestedDir = Path.Combine(fakeWorktree, "src", "Pal.Core");
+        Directory.CreateDirectory(nestedDir);
+        File.WriteAllText(Path.Combine(fakeWorktree, ".git"), "gitdir: /fake/worktree\n");
+
+        var discovered = LogPathRedactor.TryDiscoverWorktreeRoot(nestedDir);
+        Assert.Equal(Path.GetFullPath(fakeWorktree), discovered);
     }
 }

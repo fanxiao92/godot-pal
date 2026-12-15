@@ -189,7 +189,7 @@ public static class TestOrchestrator
 
         var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
         var consoleLogPath = Path.Combine(rawDir, "console.log");
-        logger.LogInformation("Running dotnet test command: Args={Args}", string.Join(' ', args));
+        logger.LogInformation("Running dotnet test command: Args={Args}", context.Io.PathRedactor.RedactText(string.Join(' ', args)));
 
         var sw = Stopwatch.StartNew();
         int exitCode;
@@ -934,7 +934,7 @@ public static class TestOrchestrator
     {
         if (Directory.Exists(path))
         {
-            try { Directory.Delete(path, recursive: true); } catch { }
+            try { Directory.Delete(path, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -942,7 +942,7 @@ public static class TestOrchestrator
     {
         if (File.Exists(path))
         {
-            try { File.Delete(path); } catch { }
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }

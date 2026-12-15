@@ -43,6 +43,13 @@ public sealed class GameLoggingHost : IDisposable
     {
         string userDataDirectory = ProjectSettings.GlobalizePath("user://");
         string configPath = ProjectSettings.GlobalizePath(UserConfigVirtualPath);
+        if (pathRedactor is null)
+        {
+            string projectRoot = ProjectSettings.GlobalizePath("res://");
+            string worktreeRoot = LogPathRedactor.TryDiscoverWorktreeRoot(projectRoot) ?? projectRoot;
+            pathRedactor = LogPathRedactor.CreateFromEnvironment(worktreeRoot: worktreeRoot);
+        }
+
         return Create(userDataDirectory, configPath, pathRedactor);
     }
 
@@ -96,7 +103,7 @@ public sealed class GameLoggingHost : IDisposable
                 configLoadFailed: true);
 
             var redactedPath = effectiveRedactor.Redact(resolvedConfigPath);
-            var detail = SanitizeMessage(ex.Message, resolvedConfigPath, redactedPath);
+            var detail = effectiveRedactor.RedactText(ex.Message);
             var logger = host.LoggerFactory.CreateLogger<GameLoggingHost>();
             GameLoggingHostLog.ConfigLoadFailed(logger, redactedPath, ex.GetType().Name, detail);
             return host;
@@ -156,22 +163,6 @@ public sealed class GameLoggingHost : IDisposable
                 ResolveRelativeFileSinkPaths(nestedLoggerWriteTo, userDataDirectory);
             }
         }
-    }
-
-    private static string SanitizeMessage(string message, string rawPath, string redactedPath)
-    {
-        if (string.IsNullOrEmpty(message))
-        {
-            return message;
-        }
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        var fullPath = Path.GetFullPath(rawPath);
-        return message
-            .Replace(fullPath, redactedPath, comparison)
-            .Replace(rawPath, redactedPath, comparison)
-            .Replace(fullPath.Replace('\\', '/'), redactedPath, comparison)
-            .Replace(rawPath.Replace('\\', '/'), redactedPath, comparison);
     }
 }
 
