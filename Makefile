@@ -12,6 +12,8 @@ ORACLE_ACTION ?= status
 ONLY ?= all
 OUT_DIR ?=
 ASSETS_PCK_DIR ?=
+VERSION ?=
+PREPARE_ASSETS ?=
 ARGS ?=
 
 PAL_CLI_PROJ := tools/Pal.Cli/Pal.Cli.csproj
@@ -44,14 +46,28 @@ endif
 
 ifneq ($(strip $(OUT_DIR)),)
 OUT_DIR_ARG := --out-dir "$(OUT_DIR)"
+PACKAGE_OUT_ARG := --out "$(OUT_DIR)"
 else
 OUT_DIR_ARG :=
+PACKAGE_OUT_ARG :=
 endif
 
 ifneq ($(strip $(ASSETS_PCK_DIR)),)
 ASSETS_PCK_DIR_ARG := --assets-pck-dir "$(ASSETS_PCK_DIR)"
 else
 ASSETS_PCK_DIR_ARG :=
+endif
+
+ifneq ($(strip $(VERSION)),)
+VERSION_ARG := --version "$(VERSION)"
+else
+VERSION_ARG :=
+endif
+
+ifeq ($(filter 1 true TRUE yes YES,$(strip $(PREPARE_ASSETS))),)
+PREPARE_ASSETS_ARG :=
+else
+PREPARE_ASSETS_ARG := --prepare-assets
 endif
 
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
@@ -64,7 +80,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
 
-.PHONY: help lint unit integration lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect
+.PHONY: help lint unit integration lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -92,6 +108,7 @@ help:
 	$(info   make assets-status            Validate external .pck packs and report readiness status)
 	$(info   make assets-audit             Run pure-.NET Layer A campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
+	$(info   make package-win64            Build, audit, and smoke-test Windows x64 pure-engine shell package)
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
@@ -103,8 +120,10 @@ help:
 	$(info   DESTINATION=<dir>      Target directory for godot-install / godot-install-templates)
 	$(info   ORACLE_ACTION=<action> Oracle subcommand: status|sync-save|compose-review|validate-review|render-review)
 	$(info   ONLY=assets|audio|all  Pack subset for assets-pack (default: all))
-	$(info   OUT_DIR=<dir>          Output directory for assets-pack)
+	$(info   OUT_DIR=<dir>          Output directory for assets-pack / package-win64)
 	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
+	$(info   VERSION=<ver>          Package version tag for package-win64 (default: v0.0.0-dev.<sha>))
+	$(info   PREPARE_ASSETS=1       Auto-prepare offline native assets before package-win64)
 	$(info   ARGS=<extra args>      Pass additional CLI arguments through)
 
 lint:
@@ -163,6 +182,9 @@ assets-audit:
 
 assets-inspect:
 	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
+
+package-win64:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:
