@@ -40,6 +40,7 @@ public static class PalCliApp
         IPalCommandModule[] modules =
         [
             new LintCommandModule(),
+            new ArchAndAffectedCommandModule(),
         ];
 
         foreach (var module in modules)

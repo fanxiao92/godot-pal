@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Text;
 
 namespace Pal.Cli.Core;
+
+public sealed record ProcessCaptureResult(int ExitCode, string StdOut, string StdErr);
 
 public static class ProcessRunner
 {
@@ -11,7 +14,7 @@ public static class ProcessRunner
         CancellationToken cancellationToken = default)
     {
         var resolved = ResolveExecutableOnPath(executable);
-        var psi = CreateStartInfo(resolved, arguments, workingDirectory);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, redirectOutput: false);
 
         using var process = new Process { StartInfo = psi };
         if (!process.Start())
@@ -23,16 +26,50 @@ public static class ProcessRunner
         return process.ExitCode;
     }
 
+    public static async Task<ProcessCaptureResult> RunCaptureAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken = default)
+    {
+        var resolved = ResolveExecutableOnPath(executable);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, redirectOutput: true);
+
+        using var process = new Process { StartInfo = psi };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+        }
+
+        var stdOutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stdErrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+
+        var stdOut = await stdOutTask.ConfigureAwait(false);
+        var stdErr = await stdErrTask.ConfigureAwait(false);
+        return new ProcessCaptureResult(process.ExitCode, stdOut, stdErr);
+    }
+
     private static ProcessStartInfo CreateStartInfo(
         string resolvedExecutable,
         IEnumerable<string> arguments,
-        string workingDirectory)
+        string workingDirectory,
+        bool redirectOutput)
     {
         var psi = new ProcessStartInfo
         {
             WorkingDirectory = workingDirectory,
             UseShellExecute = false,
+            RedirectStandardOutput = redirectOutput,
+            RedirectStandardError = redirectOutput,
         };
+
+        if (redirectOutput)
+        {
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            psi.StandardOutputEncoding = utf8NoBom;
+            psi.StandardErrorEncoding = utf8NoBom;
+        }
 
         if (OperatingSystem.IsWindows() && IsWindowsBatchScript(resolvedExecutable))
         {

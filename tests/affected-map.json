@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "smokeGameCategory": "Smoke",
+  "testProjects": {
+    "tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj": "core-unit",
+    "tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj": "extract-unit",
+    "tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj": "extract-integration",
+    "tests/Pal.Prepare.Tests/Pal.Prepare.Tests.csproj": "prepare",
+    "tests/Pal.Game.Tests/Pal.Game.Tests.csproj": "game:*",
+    "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj": "core-unit",
+    "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj": "solver-unit",
+    "tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj": "solver-integration",
+    "tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj": "core-unit"
+  },
+  "rules": [
+    {
+      "name": "build-and-infra-full",
+      "paths": [
+        "*.sln",
+        "*.slnx",
+        "**/*.csproj",
+        "**/Directory.Build.*",
+        "Directory.Packages.props",
+        ".editorconfig",
+        "**/BannedSymbols*.txt",
+        "tools/Pal.Analyzers/**",
+        "global.json",
+        "NuGet.Config",
+        ".config/dotnet-tools.json",
+        "**/*.runsettings",
+        "src/Pal.Game/project.godot",
+        "src/Pal.Game/export_presets.cfg",
+        "src/Pal.Game/addons/**",
+        "tests/Pal.Game.Tests/project.godot",
+        ".gitattributes",
+        ".gitignore",
+        "scripts/**",
+        "tools/Pal.Cli/**",
+        "tests/Pal.Cli.Tests/**",
+        "Makefile",
+        "pal.ps1",
+        "tests/PalLint.Tests.ps1",
+        "tests/affected-map.psd1",
+        "tests/affected-map.json",
+        ".github/**"
+      ],
+      "action": "full"
+    },
+    {
+      "name": "docs-and-reference-noop",
+      "paths": [
+        "docs/**",
+        "*.md",
+        "**/*.md",
+        "reference/**"
+      ],
+      "action": "none"
+    },
+    {
+      "name": "project-pal-core",
+      "paths": [
+        "src/Pal.Core/**"
+      ],
+      "project": "src/Pal.Core/Pal.Core.csproj"
+    },
+    {
+      "name": "project-pal-extract",
+      "paths": [
+        "tools/Pal.Extract/**"
+      ],
+      "project": "tools/Pal.Extract/Pal.Extract.csproj"
+    },
+    {
+      "name": "project-pal-battle-solver",
+      "paths": [
+        "src/Pal.BattleSolver/**"
+      ],
+      "project": "src/Pal.BattleSolver/Pal.BattleSolver.csproj"
+    },
+    {
+      "name": "project-pal-solve-battle",
+      "paths": [
+        "tools/Pal.SolveBattle/**"
+      ],
+      "project": "tools/Pal.SolveBattle/Pal.SolveBattle.csproj"
+    },
+    {
+      "name": "tests-solver-unit",
+      "paths": [
+        "tests/Pal.BattleSolver.UnitTests/**"
+      ],
+      "targets": [
+        "solver-unit"
+      ]
+    },
+    {
+      "name": "tests-solver-integration",
+      "paths": [
+        "tests/Pal.BattleSolver.IntegrationTests/**"
+      ],
+      "targets": [
+        "solver-integration"
+      ]
+    },
+    {
+      "name": "linked-solver-fixture",
+      "paths": [
+        "tests/Fixtures/SolverBattleFixture.cs"
+      ],
+      "targets": [
+        "solver-unit",
+        "solver-integration"
+      ]
+    },
+    {
+      "name": "tests-core-unit",
+      "paths": [
+        "tests/Pal.Core.UnitTests/**"
+      ],
+      "targets": [
+        "core-unit"
+      ]
+    },
+    {
+      "name": "tests-extract-unit",
+      "paths": [
+        "tests/Pal.Extract.UnitTests/**"
+      ],
+      "targets": [
+        "extract-unit"
+      ]
+    },
+    {
+      "name": "tests-extract-integration",
+      "paths": [
+        "tests/Pal.Extract.IntegrationTests/**"
+      ],
+      "targets": [
+        "extract-integration"
+      ]
+    },
+    {
+      "name": "tests-prepare",
+      "paths": [
+        "tests/Pal.Prepare.Tests/**"
+      ],
+      "targets": [
+        "prepare"
+      ]
+    },
+    {
+      "name": "tests-analyzers",
+      "paths": [
+        "tests/Pal.Analyzers.Tests/**"
+      ],
+      "targets": [
+        "core-unit"
+      ]
+    },
+    {
+      "name": "linked-battle-context-fixture",
+      "paths": [
+        "tests/Fixtures/BattleContextTestFixture.cs"
+      ],
+      "targets": [
+        "core-unit",
+        "prepare",
+        "game:*"
+      ]
+    },
+    {
+      "name": "linked-synthetic-world-fixture",
+      "paths": [
+        "tests/Fixtures/SyntheticWorldBundle.cs"
+      ],
+      "targets": [
+        "prepare",
+        "game:*"
+      ]
+    },
+    {
+      "name": "linked-prepare-fixtures",
+      "paths": [
+        "tests/Fixtures/M1Bundle.cs",
+        "tests/Fixtures/ProjectedStoryChainTables.cs"
+      ],
+      "targets": [
+        "prepare"
+      ]
+    },
+    {
+      "name": "linked-yj2-fixture",
+      "paths": [
+        "tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs"
+      ],
+      "targets": [
+        "extract-unit",
+        "extract-integration"
+      ]
+    },
+    {
+      "name": "linked-battle-projection-fixture",
+      "paths": [
+        "tests/Pal.Extract.UnitTests/Fixtures/BattleProjectionFixture.cs",
+        "tests/Pal.Extract.UnitTests/Fixtures/GdpcTestFixture.cs"
+      ],
+      "targets": [
+        "extract-unit",
+        "extract-integration"
+      ]
+    },
+    {
+      "name": "godot-profiles-and-editor",
+      "paths": [
+        "src/Pal.Game/Scripts/Profiles/**",
+        "src/Pal.Game/Scripts/Resources/**",
+        "src/Pal.Game/Editor/**"
+      ],
+      "targets": [
+        "game:Profiles",
+        "game:Map",
+        "prepare"
+      ]
+    },
+    {
+      "name": "godot-game-production",
+      "paths": [
+        "src/Pal.Game/**"
+      ],
+      "targets": [
+        "game:*",
+        "prepare"
+      ]
+    },
+    {
+      "name": "godot-game-tests",
+      "paths": [
+        "tests/Pal.Game.Tests/**"
+      ],
+      "targets": [
+        "game:*"
+      ],
+      "narrowGameTestCategory": true
+    }
+  ]
+}
