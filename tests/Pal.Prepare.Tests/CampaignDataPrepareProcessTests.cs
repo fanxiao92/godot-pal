@@ -36,7 +36,7 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
     {
         byte[] before = File.ReadAllBytes(Source);
         var result = entry == "wrapper"
-            ? await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot)
+            ? await Wrapper("--input", Input, "--output", output, "--godot-path", Godot)
             : await Editor("--campaign-input", Input, "--campaign-output", output);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains(Marker, result.Text);
@@ -63,14 +63,14 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
     {
         string[] args = kind switch
         {
-            "missing" => ["-InputPath", Input],
-            "duplicate" => ["-InputPath", Input, "-InputPath", Input, "-OutputPath", output],
-            "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Unknown", "value"],
-            _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "601"]
+            "missing" => ["--input", Input],
+            "duplicate" => ["--input", Input, "--input", Input, "--output", output],
+            "unknown" => ["--input", Input, "--output", output, "--unknown", "value"],
+            _ => ["--input", Input, "--output", output, "--timeout-seconds", "601"]
         };
         var result = await Wrapper(args);
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("Prepare-CampaignData argument error:", result.Text);
+        Assert.Contains("argument error:", result.Text);
         Assert.DoesNotContain(Marker, result.Text);
         Assert.False(Directory.Exists(output));
     }
@@ -90,8 +90,8 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
     private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--path", Project, "res://Editor/PrepareCampaignData.tscn", "--", .. args]);
 
-    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
-        ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-CampaignData.ps1"), .. args]);
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.RunPalCli(
+        ["assets", "prepare", "--domain", "campaign-data", "--repo-root", repo, .. args]);
 
     private static void WriteSyntheticRawArchives(string dir)
     {

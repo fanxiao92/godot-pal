@@ -100,15 +100,15 @@ public sealed class CutscenePrepareProcessTests : IDisposable
     {
         string[] args = kind switch
         {
-            "missing" => ["-InputPath", Input],
-            "duplicate" => ["-InputPath", Input, "-InputPath", Input, "-OutputPath", output],
-            "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Unknown", "value"],
-            _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "601"]
+            "missing" => ["--input", Input],
+            "duplicate" => ["--input", Input, "--input", Input, "--output", output],
+            "unknown" => ["--input", Input, "--output", output, "--unknown", "value"],
+            _ => ["--input", Input, "--output", output, "--timeout-seconds", "601"]
         };
 
         var result = await Wrapper(args);
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("Prepare-Cutscenes argument error:", result.Text);
+        Assert.Contains("argument error:", result.Text);
         Assert.DoesNotContain(Marker, result.Text);
         Assert.False(Directory.Exists(output));
     }
@@ -119,7 +119,7 @@ public sealed class CutscenePrepareProcessTests : IDisposable
         WriteSyntheticCutscenePackage();
         string[] before = Snapshot(Input);
 
-        var prepared = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);
+        var prepared = await Wrapper("--input", Input, "--output", output, "--godot-path", Godot);
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "rng=1;fbp=2;mgo=2;", prepared.Text);
         Assert.Contains("Prepared native Godot cutscene resources.", prepared.Text);
@@ -127,7 +127,7 @@ public sealed class CutscenePrepareProcessTests : IDisposable
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
 
-        var collision = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);
+        var collision = await Wrapper("--input", Input, "--output", output, "--godot-path", Godot);
         Assert.Equal(1, collision.ExitCode);
         Assert.Contains("new or empty", collision.Text);
         Assert.DoesNotContain(Marker, collision.Text);
@@ -143,18 +143,18 @@ public sealed class CutscenePrepareProcessTests : IDisposable
         Directory.CreateDirectory(emptyAviDir);
         string videoOut = Path.Combine(output, "Videos");
 
-        var noAvi = await VideoWrapper("-AviInputPath", emptyAviDir, "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
+        var noAvi = await VideoWrapper("--input", emptyAviDir, "--output", videoOut, "--ffmpeg-path", missingFfmpeg);
         Assert.True(noAvi.ExitCode == 0, noAvi.Text);
         Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=no-avi-files", noAvi.Text);
 
-        var missingDir = await VideoWrapper("-AviInputPath", Path.Combine(root, "no-such-dir"), "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
+        var missingDir = await VideoWrapper("--input", Path.Combine(root, "no-such-dir"), "--output", videoOut, "--ffmpeg-path", missingFfmpeg);
         Assert.True(missingDir.ExitCode == 0, missingDir.Text);
         Assert.Contains("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=avi-input-missing", missingDir.Text);
 
         string aviDir = Path.Combine(root, "has-avi");
         Directory.CreateDirectory(aviDir);
         File.WriteAllBytes(Path.Combine(aviDir, "1.avi"), [0, 1, 2, 3]);
-        var missingFfmpegFail = await VideoWrapper("-AviInputPath", aviDir, "-OutputPath", videoOut, "-FfmpegPath", missingFfmpeg);
+        var missingFfmpegFail = await VideoWrapper("--input", aviDir, "--output", videoOut, "--ffmpeg-path", missingFfmpeg);
         Assert.True(missingFfmpegFail.ExitCode != 0, $"Expected fail-closed when 1.avi exists and ffmpeg is missing; output={missingFfmpegFail.Text}");
         Assert.Contains("ffmpeg", missingFfmpegFail.Text, StringComparison.OrdinalIgnoreCase);
     }
@@ -332,11 +332,11 @@ public sealed class CutscenePrepareProcessTests : IDisposable
     private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--audio-driver", "Dummy", "--path", Project, "res://Editor/PrepareCutscenes.tscn", "--", .. args]);
 
-    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
-        ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-Cutscenes.ps1"), .. args]);
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.RunPalCli(
+        ["assets", "prepare", "--domain", "cutscenes", "--repo-root", repo, .. args]);
 
-    private Task<PrepareProcessRunner.Result> VideoWrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
-        ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-CutsceneVideos.ps1"), .. args]);
+    private Task<PrepareProcessRunner.Result> VideoWrapper(params string[] args) => PrepareProcessRunner.RunPalCli(
+        ["assets", "prepare", "--domain", "cutscene-videos", "--repo-root", repo, .. args]);
 
     private static string[] TopLevel(string directory) => Directory.GetFileSystemEntries(directory)
         .Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;

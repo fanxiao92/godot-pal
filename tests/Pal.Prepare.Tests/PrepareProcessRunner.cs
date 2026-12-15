@@ -6,6 +6,30 @@ internal static class PrepareProcessRunner
 {
     internal sealed record Result(int ExitCode, string Text);
 
+    internal static string PalCliDllPath
+    {
+        get
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll");
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"Compiled Pal.Cli.dll not found at '{path}'.", path);
+            return path;
+        }
+    }
+
+    internal static Task<Result> RunPalCli(params string[] args) =>
+        RunPalCliWithEnv(environment: null, args);
+
+    internal static Task<Result> RunPalCliWithEnv(
+        IReadOnlyDictionary<string, string>? environment,
+        params string[] args)
+    {
+        string dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host && File.Exists(host)
+            ? host
+            : (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        return RunWithEnv(dotnet, environment, [PalCliDllPath, .. args]);
+    }
+
     internal static Task<Result> Run(string file, params string[] args) =>
         RunWithEnv(file, environment: null, args);
 
