@@ -36,7 +36,6 @@ public static class UnitBoundaryChecker
         "NuGet.Config",
         "README.md",
         "global.json",
-        "pal.ps1",
     };
 
     private static readonly HashSet<string> AllowedRootDirectories = new(StringComparer.Ordinal)
@@ -49,7 +48,6 @@ public static class UnitBoundaryChecker
         "data",
         "docs",
         "reference",
-        "scripts",
         "src",
         "tests",
         "tools",

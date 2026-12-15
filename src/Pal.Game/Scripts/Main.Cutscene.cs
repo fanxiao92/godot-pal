@@ -112,7 +112,7 @@ public partial class Main
             throw new InvalidDataException(
                 $"Canonical campaign launch requires all 11 native asset domains under '{selected.AssetRootUri}', " +
                 $"but missing: {string.Join(", ", missing)}. " +
-                "Run `./pal.ps1 assets pack` (with PAL_RAW_DATA_DIR set) to generate them.");
+                "Run `make assets-pack` (with PAL_RAW_DATA_DIR set) to generate them.");
         }
     }
 

@@ -185,18 +185,20 @@ public sealed class SolverCliTests
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunProcess(bool frontDoor, string cwd, params string[] arguments)
     {
         string evidence = CliProcessCapture.CreateEvidenceDirectory();
-        var start = new ProcessStartInfo(frontDoor ? "pwsh" : Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             WorkingDirectory = cwd, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true
         };
         if (frontDoor)
         {
-            foreach (string argument in new[] { "-NoProfile", "-NonInteractive", "-File", Path.Combine(RepositoryDirectory(), "pal.ps1"), "solve-battle" })
-                start.ArgumentList.Add(argument);
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll"));
+            start.ArgumentList.Add("solve-battle");
+            start.ArgumentList.Add("--repo-root");
+            start.ArgumentList.Add(RepositoryDirectory());
         }
         else start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cli", "Pal.SolveBattle.dll"));
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
-        return await CliProcessCapture.Run(start, evidence, TimeSpan.FromSeconds(15));
+        return await CliProcessCapture.Run(start, evidence, TimeSpan.FromSeconds(30));
     }
 
     private static string ArtifactsDirectory()

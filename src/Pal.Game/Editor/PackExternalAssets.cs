@@ -24,7 +24,7 @@ public sealed record PackExternalAssetsResult(
     int AssetsFileCount,
     int AudioFileCount);
 
-/// <summary>Headless Godot PckPacker entry point for <c>./pal.ps1 assets pack</c> (ADR-0017).
+/// <summary>Headless Godot PckPacker entry point for <c>make assets-pack</c> (ADR-0017).
 /// Packs prepared staging assets into canonical domain packs (<c>pal-assets.pck</c>, <c>pal-audio.pck</c>)
 /// under <c>res://Assets/Pal/...</c>, enforces the strict 12-domain whitelist with zero <c>.import</c>/<c>.ctex</c>
 /// residue, embeds versionless <see cref="Pal.Game.Resources.PalAssetPackManifest"/> (<c>.tres</c>),

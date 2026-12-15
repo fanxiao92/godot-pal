@@ -20,7 +20,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 
 ## 2. Canonical Scenarios & M12 / M13 Practices
 
-- Check the canonical default scenario list in `pal.ps1` (do not hardcode stale scenario counts or old cache versions).
+- Check the canonical default scenario list in `tools/Pal.Cli/Testing/TestOrchestrator.cs` (do not hardcode stale scenario counts or old cache versions).
 - **M12 / C1 patterns** (reference existing tracked scenarios under `tests/Pal.Game.Tests/E2E/Scenarios/`):
   - Full-campaign new-game progression (`S0–S2` / `S3–S5`) uses real dialogue, cross-scene transitions, shop purchases, `menu_equip_item`, and clean `Exploring` checkpoints.
   - Cross-process persistence (`world-new-game-cross-scene`, `save-load-restore`) verifies real `menu_save` -> fresh process -> `menu_load` without fabricating save bytes.
@@ -35,7 +35,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
    - Observed the expected `UpdateCompleted` boundary but landed in the wrong state/position/flag -> **functional/script defect** (fix the scenario navigation or production bug).
    - Never observed the required production boundary before a wait/run timeout -> **liveness/timeout anomaly**; preserve the exact wait identity, input/update counts, and raw logs, and stop rather than extending waits or retrying blindly.
 3. **Preflight coordinates & static guards before GPU runs**:
-   - Use pure-.NET `./pal.ps1 inspect` (no Godot lock, no disk writes) to query `--scene-graph <from..to>`, verify walkability + `FindSearchTarget` 13-sample rays via `--walk-check <sceneId> --from x,y --to x,y --interact`, and scan retail script/magic anomalies via `--corpus-audit` before spending GPU time.
+   - Use pure-.NET `make inspect ARGS="..."` (no Godot lock, no disk writes) to query `--scene-graph <from..to>`, verify walkability + `FindSearchTarget` 13-sample rays via `--walk-check <sceneId> --from x,y --to x,y --interact`, and scan retail script/magic anomalies via `--corpus-audit` before spending GPU time.
    - Never reference `worldBattle.active` or `battle.active` inside a `walk_to` `condition` when `autoBattleOnEncounter: true` (this skips `RunSolvedBattlesAsync` and is rejected statically by `YamlScenarioSchema` and `check-arch`).
 4. **Avoid brittle timing**:
    - Anchor steps on observable game state (`assert`, `advance_dialogue`, `walk_to`, `checkpoint`) instead of fixed frame delays.

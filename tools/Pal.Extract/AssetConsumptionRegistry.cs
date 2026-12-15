@@ -28,7 +28,7 @@ public sealed record AssetConsumptionEntry(
 /// Cross-checks 100% bidirectionally against <see cref="Win95AssetBaseline"/> (Layer A truth),
 /// verifies every <see cref="AssetConsumptionStatus.Consumed"/> source anchor exists on disk,
 /// enforces zero unresolved UI placeholder exemptions across all 7 UI views, and runs inside
-/// <c>./pal.ps1 test check-ledger</c> and <c>./pal.ps1 test check-arch</c>.
+/// <c>make check-ledger</c> and <c>make check-arch</c>.
 /// </summary>
 public static partial class AssetConsumptionRegistry
 {

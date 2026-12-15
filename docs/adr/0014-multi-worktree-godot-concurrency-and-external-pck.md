@@ -7,7 +7,7 @@
 
 ## 背景
 
-在早期散文件资产缓存阶段（约 2.66 GB / 21 万+ 文件及频繁 Godot 资源导入），`./pal.ps1` 与各资源准备脚本通过单一全局排他锁和“本机存在任意 Godot 进程即中止”的硬阻断，避免导入缓存损坏与进程互踩。
+在早期散文件资产缓存阶段（约 2.66 GB / 21 万+ 文件及频繁 Godot 资源导入），旧前门与各资源准备脚本通过单一全局排他锁和“本机存在任意 Godot 进程即中止”的硬阻断，避免导入缓存损坏与进程互踩。
 
 随着外部原生资产包（`pal-assets.pck` + `pal-audio.pck`，虚拟根 `res://Assets/Pal`）成为唯一实料真相源，全量只读资产包体积已降至约 77 MB，彻底剥离散文件缓存与目录链接依赖。此时“无条件全局串行”成为多 git worktree 并行开发与验证的主要吞吐量瓶颈：
 
@@ -22,13 +22,13 @@
 - **Worktree 级引擎锁（`engine`）**：将全局单把引擎锁拆分为按规范化仓库根路径 SHA256 摘要命名的 worktree 级排他文件锁（跨平台 `[IO.FileShare]::None`）。同一 worktree 内保持严格串行（支持同进程及受信任父子进程 token 重入，同进程跨路径 fail-closed），不同 worktree 互不阻塞。
 - **进程级 `user://` 与着色器缓存重定向**：统一前门在拉起 Godot / GdUnit / 资源打包 / 只读巡检子进程前，将用户数据与缓存环境变量（Windows：`APPDATA`、`LOCALAPPDATA`；Linux：`XDG_DATA_HOME`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME`）重定向至 `<worktree>/.artifacts/pal/user-home/`。重定向前显式固化 `PAL_CACHE_DIR`、`PAL_RAW_DATA_DIR`、`GODOT_BIN` 与 `PAL_TEST_GODOT` 等原路径，并将固定版导出模板链接至隔离目录，避免寻址退化。
 - **便携自包含模式 fail-closed**：检测到 Godot 可执行文件同级存在 `_sc_` 或 `._sc_` 时立刻 fail-closed 报错并退出 `1`，防止自包含模式绕过环境变量隔离导致跨 worktree 写串扰。
-- **以护栏锁取代前置全局进程扫描，守住进程隐私底线**：`./pal.ps1`、`scripts/Inspect-PalWorld.ps1` 与现存 `Prepare-*.ps1` 统一接入当前 worktree 级引擎锁与 `user://` 隔离；常规跨 worktree 执行直接依赖分层护栏锁协调，**不再**在执行前做无条件全局 Godot 进程扫描阻断（进程检查仅用于锁超时或卡死排障，且严格仅读取 `PID/Name`，发现未知 Godot 进程先暂停确认归属，永不擅自结束）。
+- **以护栏锁取代前置全局进程扫描，守住进程隐私底线**：`Makefile` / `Pal.Cli` 的全部引擎、探索与单域资产准备命令统一接入当前 worktree 级引擎锁与 `user://` 隔离；常规跨 worktree 执行直接依赖分层护栏锁协调，**不再**在执行前做无条件全局 Godot 进程扫描阻断（进程检查仅用于锁超时或卡死排障，且严格仅读取 `PID/Name`，发现未知 Godot 进程先暂停确认归属，永不擅自结束）。
 
 ### 2. 每 worktree 独立只读全量 `.pck` 直接挂载
 
-- **统一三层 `.pck` 发现**：`./pal.ps1 test e2e --gpu`、`scripts/Inspect-PalWorld.ps1`、`GameStartup` 与实料测试统一采用 `ExternalAssetPackPolicy` 三层优先级：`--assets-pck-dir <dir>` → `PAL_ASSETS_PACK_DIR` → 默认目录（导出端为可执行文件同级目录，开发/测试端为 `<worktree>/.artifacts/asset-packs`）。
+- **统一三层 `.pck` 发现**：`make e2e`（`Pal.Cli test e2e --gpu`）、`GameStartup` 与实料测试统一采用 `ExternalAssetPackPolicy` 三层优先级：`--assets-pck-dir <dir>` → `PAL_ASSETS_PACK_DIR` → 默认目录（导出端为可执行文件同级目录，开发/测试端为 `<worktree>/.artifacts/asset-packs`）。
 - **零散文件缓存依赖**：前门与运行器直接校验 GDPC 容器与 `res://Assets/Pal/Packs/pal-{assets,audio}.manifest.tres` 原生清单，经 Godot 原生 `ProjectSettings.LoadResourcePack(..., replaceFiles: true)` 挂载只读双 `.pck`，彻底移除散文件缓存回退与 worktree 目录链接写依赖。
-- **严格 fail-closed**：目标目录不存在、缺任一必需基础包、或清单/签名不合法时，前门与运行器双端立刻 fail-closed 并输出 `./pal.ps1 assets pack` 修复指引，绝不静默回退。
+- **严格 fail-closed**：目标目录不存在、缺任一必需基础包、或清单/签名不合法时，前门与运行器双端立刻 fail-closed 并输出 `make assets-pack` 修复指引，绝不静默回退。
 
 ### 3. 分级全局护栏锁与固定加锁序
 
@@ -37,9 +37,9 @@
 | 层级 | 锁名称 | 作用范围 | 适用入口 | 行为契约 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Layer 1** | `engine`（worktree 引擎锁） | 单 worktree 排他，跨 worktree 并行 | 全部 Godot / GdUnit / Pack / Inspect 入口 | 同 worktree 并发冲突 fail-closed（带持锁元数据） |
-| **Layer 2** | `gpuSlot`（GPU 并发槽位锁池） | 全局默认上限 `2`（`PAL_GPU_CONCURRENCY_LIMIT`，范围 `1..1024`） | **仅** `./pal.ps1 test e2e --gpu` | 满额立即 fail-closed 并列出当前占用者；headless / prepare / inspect 不占槽位 |
-| **Layer 2** | `referenceOracle`（参考基准独占锁） | 全局独占，与全部 `gpuSlot` 双向严格互斥 | `scripts/Compare-ReferenceOracle.ps1` | 经短生命周期协调锁序列化检查：任一方持锁期间另一方进入立即 fail-closed |
-| **Layer 3** | `goldenWrite`（视觉基线金图写锁） | 全局独占 | **仅** `./pal.ps1 test e2e --gpu --update-golden` | 常规只读金图比对不持锁、允许并发 |
+| **Layer 2** | `gpuSlot`（GPU 并发槽位锁池） | 全局默认上限 `2`（`PAL_GPU_CONCURRENCY_LIMIT`，范围 `1..1024`） | **仅** `make e2e`（`Pal.Cli test e2e --gpu`） | 满额立即 fail-closed 并列出当前占用者；headless / prepare / inspect 不占槽位 |
+| **Layer 2** | `referenceOracle`（参考基准独占锁） | 全局独占，与全部 `gpuSlot` 双向严格互斥 | `make oracle`（`Pal.Cli oracle`） | 经短生命周期协调锁序列化检查：任一方持锁期间另一方进入立即 fail-closed |
+| **Layer 3** | `goldenWrite`（视觉基线金图写锁） | 全局独占 | **仅** `make e2e ARGS="--update-golden"` | 常规只读金图比对不持锁、允许并发 |
 
 ## 备选方案与放弃原因
 
@@ -59,7 +59,7 @@
 
 - **收益**：不同 git worktree 可安全并发运行 headless 游戏测试、资源准备测试、只读世界巡检及默认最多 2 路独立场景实机 GPU E2E；每个 worktree 仅需约 77 MB 本地只读 `.pck` 即可完全脱离共享散文件缓存与目录链接写依赖；Reference Oracle 与 `--update-golden` 仍受确定性护栏保护。
 - **代价与约束**：
-  - 使用 Scoop 等默认自带 `_sc_` / `._sc_` 标记的便携版 Godot 会被主动拦截，需使用标准非自包含版固定版本 Godot（如 `./pal.ps1 godot install` 安装）；
+  - 使用 Scoop 等默认自带 `_sc_` / `._sc_` 标记的便携版 Godot 会被主动拦截，需使用标准非自包含版固定版本 Godot（如 `make godot-install` 安装）；
   - 单 worktree 内仍保持严格串行，单条主线战役分段检查点（如 C1 `S0–S5`）全量验收仍须按序串行接力；
   - 并发场景下任一通道的崩溃、中止、超时或锁冲突仍严格遵循二态 `0/1` 与保全现场立即停止规则，门内不自动重试；
   - 版权与资产红线不变：全量 `.pck` 拷贝、Diagnostic Bundle、金图与截图仅存本地忽略目录或仓外目录，永不入库、永不上传。

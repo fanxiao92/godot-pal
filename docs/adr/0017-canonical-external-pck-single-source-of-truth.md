@@ -17,7 +17,7 @@
 
 ## 核心领域术语
 
-- **正式外部资产包（Canonical Asset Packs）**：由 `./pal.ps1 assets pack` 从用户本地正版《仙剑奇侠传 1998 柔情版》（WIN95）原始归档离线提取、转换并打包生成的只读双包（`pal-assets.pck` + `pal-audio.pck`）。包内资源统一挂载于单一虚拟根 `res://Assets/Pal`，严格遵守 12 域白名单（11 个必选域 + 条件可选 `CutsceneVideos`），不含 `*.import` 散文件与旧版 `FormatVersion` 分支；默认输出至 worktree 忽略目录 `.artifacts/asset-packs/`，永不入库、永不上传。
+- **正式外部资产包（Canonical Asset Packs）**：由 `make assets-pack` 从用户本地正版《仙剑奇侠传 1998 柔情版》（WIN95）原始归档离线提取、转换并打包生成的只读双包（`pal-assets.pck` + `pal-audio.pck`）。包内资源统一挂载于单一虚拟根 `res://Assets/Pal`，严格遵守 12 域白名单（11 个必选域 + 条件可选 `CutsceneVideos`），不含 `*.import` 散文件与旧版 `FormatVersion` 分支；默认输出至 worktree 忽略目录 `.artifacts/asset-packs/`，永不入库、永不上传。
 - **无版权最小合成测试替身（Synthetic Test Fixtures）**：由 `tests/Pal.Game.Tests` 中的 `SyntheticCampaignFixture` 在测试隔离目录下纯代码合成的零版权最小全战役数据集（覆盖全部 11 个必选资源域与完整 71 帧 `UiSprite` 契约，并可复用生产打包器 `PackExternalAssets.Pack` 产出临时双 `.pck`）。用于支撑离线无版权 CI（`ci game` / `ci prepare`）在无任何真实版权素材条件下走完与生产一致的加载、渲染与业务路径。
 
 ## 决策
@@ -30,15 +30,15 @@
 ### 2. 单一离线准备与打包管线
 
 - 退役面向用户的 `assets prepare` 与 `--scope default|full`，彻底消除 worktree 内 `src/Pal.Game/Assets/T3Real` 目录链接。
-- `./pal.ps1 assets pack [--out-dir <dir>] [--only assets|audio|all]` 在内部暂存目录（`$LOCALAPPDATA/godot-pal-cache/staging/<rawHash>/`）完成增量转换后，强制执行层 A `CampaignClosureAuditor` 闭环审计；审计通过后才原子写出 `.pck`（默认 `.artifacts/asset-packs/`）。
+- `make assets-pack [OUT_DIR=<dir>] [ONLY=assets|audio|all]` 在内部暂存目录（`$LOCALAPPDATA/godot-pal-cache/staging/<rawHash>/`）完成增量转换后，强制执行层 A `CampaignClosureAuditor` 闭环审计；审计通过后才原子写出 `.pck`（默认 `.artifacts/asset-packs/`）。
 - `CutsceneVideos` 采用“先扫描源 AVI（`1..6.avi`）、无源合法跳过、有源缺 `ffmpeg` 或转码失败立刻 fail-closed”的明确契约。
-- `./pal.ps1 assets audit [--assets-pck-dir <dir>]` 改为纯 .NET GDPC 直读审计，直接核验外部双 `.pck` 索引与清单对 `PAL_RAW_DATA_DIR` 的 100% 闭环覆盖；`./pal.ps1 assets status [--assets-pck-dir <dir>]` 核验目标 `.pck` 完整度与签名。
+- `make assets-audit [ASSETS_PCK_DIR=<dir>]` 改为纯 .NET GDPC 直读审计，直接核验外部双 `.pck` 索引与清单对 `PAL_RAW_DATA_DIR` 的 100% 闭环覆盖；`make assets-status [ASSETS_PCK_DIR=<dir>]` 核验目标 `.pck` 完整度与签名。
 
 ### 3. 生产客户端单一入口与三层 `.pck` 发现
 
 - `GameStartup` 成为生产客户端唯一命令行入口，仅接受 `--assets-pck-dir <dir>`；传入任意其他未知参数立刻 fail-closed。编译期护栏 `PAL0013` 禁止 `Pal.Game` 运行时在 `GameStartup` 与 `Editor` 之外调用 `OS.GetCmdlineArgs()`、`OS.GetCmdlineUserArgs()` 或 `Environment.GetCommandLineArgs()`。
 - `GameSceneConfiguration` 收敛为单一必填 `AssetRootUri`（默认 `res://Assets/Pal`）及其 12 域派生只读属性，彻底移除旧 `FromArguments` 与分散 URI 开关。
-- `ExternalAssetPackPolicy` 统一全部入口（导出客户端、Godot 编辑器/开发运行、`Inspect-PalWorld.ps1`、T3 E2E、实料 Soak）的三层 `.pck` 发现优先级（显式覆盖严格 fail-closed，绝不跨层静默回退）：
+- `ExternalAssetPackPolicy` 统一全部入口（导出客户端、Godot 编辑器/开发运行、T3 E2E、实料 Soak）的三层 `.pck` 发现优先级（显式覆盖严格 fail-closed，绝不跨层静默回退）：
   1. CLI `--assets-pck-dir <dir>`
   2. 环境变量 `PAL_ASSETS_PACK_DIR`
   3. 默认位置：导出模板（`template`）为可执行文件同级目录；非导出环境为 `<worktree>/.artifacts/asset-packs`。
@@ -53,12 +53,12 @@
 - 全面删除 M2/M3/M4、Story/Dynamic 独立切片、静态 `samples/`、`src/Pal.Game/Samples/`、`src/Pal.Core/Legacy/`、`tests/Pal.Game.Tests/Tests/Fixtures/` 及 6 个旧 E2E YAML，将唯一边界断言上移至基于 `SyntheticCampaignFixture` 的 `Pal.Game.Tests` 或合入 5 个规范 T3 GPU E2E 场景（`world-new-game-cross-scene`、`m9a-rendering-and-audio`、`m9b-title-cutscene-and-ending`、`c1-yuhang-s0-s2`、`c1-yuhang-s3-s5`）。
 - 静态护栏锁死防回流：
   - `Pal.Analyzers`：`PAL0013` 锁死命令行读取；清零已退役的 `PAL0011`、`PAL0001` Legacy 子规则与 `PAL0008` 退役白名单项；
-  - `Test-UnitBoundary.ps1`：移除根目录 `samples` 白名单；
-  - `Test-RepoHygiene.ps1`：永久封禁退役目录、退役 `Prepare-*.ps1` 脚本及退役契约字面量；
+  - `UnitBoundaryChecker`：移除根目录 `samples` 白名单；
+  - `RepoHygieneChecker`：永久封禁退役目录、退役 `Prepare-*.ps1` 脚本及退役契约字面量；
   - 层 B `AssetConsumptionRegistry`：禁止任何 `Consumed` 锚点指向 `Legacy/`、`Samples/` 或 `Editor/`，维持 7 个正式 UI 视图零豁免；
   - 导出壳纵深防御：`export_presets.cfg` 与 `ShellPackageAuditor` 持续保留 `Assets`/`Samples`/`Editor` 禁入约束。
 
 ## 后果与权衡
 
 - **收益**：客户端、编辑器、巡检脚本与 T3 E2E 共享唯一资产契约与启动路径，消除所有散文件回退与版本分叉；新 worktree 仅需复制约 77 MB 双 `.pck` 即可开箱运行全部实机测试；无版权 CI 与真实实料彻底解耦且共享同一 11 域结构约束。
-- **约束**：本地实机运行与 T3 GPU E2E 必须先通过 `./pal.ps1 assets pack` 生成（或同步）外部双 `.pck`，不再支持直接从散文件缓存启动。
+- **约束**：本地实机运行与 T3 GPU E2E 必须先通过 `make assets-pack` 生成（或同步）外部双 `.pck`，不再支持直接从散文件缓存启动。

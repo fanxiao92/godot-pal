@@ -52,7 +52,6 @@ public sealed class UnitBoundaryTests : IDisposable
         Put("tools/Pal.Extract/Program.cs", "class Program { static void Main() { System.IO.File.ReadAllText(\"production I/O is not a unit fixture\"); } }");
         Put("NuGet.Config", "<configuration><packageSources><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" /></packageSources></configuration>");
         Put("Makefile", ".PHONY: help\n");
-        Put("pal.ps1", "# approved front-door entry during transition\n");
         Put("src/Pal.BattleSolver/Pal.BattleSolver.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" /><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /></ItemGroup></Project>");
         Put("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.BattleSolver/Pal.BattleSolver.csproj\" /><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /><Compile Include=\"../Fixtures/SolverBattleFixture.cs\" Link=\"SolverBattleFixture.cs\" /></ItemGroup></Project>");
         Put("tests/Pal.BattleSolver.UnitTests/SolverTests.cs", "class SolverTests { int Result = 1; }");
@@ -187,6 +186,18 @@ public sealed class UnitBoundaryTests : IDisposable
         var rootImportRes = RunBoundary();
         Assert.Equal(1, rootImportRes.ExitCode);
         Assert.Contains("[boundary:root-files] Unexpected root file: Directory.Build.targets", CombinedOutput(rootImportRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("pal.ps1", "# retired\n");
+        var retiredPalRes = RunBoundary();
+        Assert.Equal(1, retiredPalRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root file: pal.ps1", CombinedOutput(retiredPalRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Directory.CreateDirectory(Path.Combine(_root, "scripts"));
+        var retiredScriptsRes = RunBoundary();
+        Assert.Equal(1, retiredScriptsRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root directory: scripts", CombinedOutput(retiredScriptsRes), StringComparison.Ordinal);
     }
 
     [Fact]

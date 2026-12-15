@@ -13,15 +13,12 @@ Load this reference when triaging real-flow battle failures, running the offline
 
 Run through the front door (see [tools/Pal.SolveBattle/README.md](../../../../tools/Pal.SolveBattle/README.md) for full flags and schema):
 
-```powershell
+```bash
 # Single battle (optional what-if equipment plan; there is no --what-if flag)
-pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
-  --input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] `
-  [--goal win|lose|win-or-escape|continue-game] [--out <report.json>]
+make solve-battle ARGS="--input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] [--out <report.json>]"
 
 # Batch solve (each item carries its own input/data/goal/budget/equipmentPlan)
-pwsh -NoProfile -NonInteractive -File ./pal.ps1 solve-battle `
-  --batch <manifest.json> --out <fresh-directory>
+make solve-battle ARGS="--batch <manifest.json> --out <fresh-directory>"
 ```
 
 - **Goals**: `win`, `lose`, `win-or-escape`, `continue-game`. Default goal follows the accepted `BattleSource` (Story without loss branch -> `win`; Story with loss branch -> `continue-game`; Encounter -> `win-or-escape` unless explicitly overridden by the scenario). Never override a scenario's required outcome to fake a pass.
@@ -49,8 +46,8 @@ Battle presentation mode enters a battle directly from JSON/template to verify b
 
 - **Build isolation**: Compiled only under `#if DEBUG` (absent from `Release` and `ExportRelease` builds;发行 builds reject all presentation flags with exit `1`).
 - **Actual invocation**: There is no dedicated `pal` subcommand or `--script`/`--profile` flag. Pass Main arguments inside the YAML scenario's `args` array and run:
-  ```powershell
-  pwsh -NoProfile -NonInteractive -File ./pal.ps1 test e2e --gpu --scenario <case.yaml> --scope full --out <fresh-run>
+  ```bash
+  make e2e SCENARIO=<case.yaml> OUT=<fresh-run> ARGS="--scope full"
   ```
 - **Two mutually exclusive Main argument routes**:
   1. **Captured basis (+ optional template)**: `--battle-presentation-setup <setup.json>` + `--battle-presentation-data <canonical-data.json>` + `--battle-presentation-plan <plan.json>` (preserves exported world context).
@@ -63,4 +60,4 @@ Battle presentation mode enters a battle directly from JSON/template to verify b
   - Golden directories are namespaced by **`scenarioName`** (`<goldenDir>/<scenarioName>/<frameName>.png`), not `version`. Always use a dedicated new `scenarioName` for new presentation cases so existing canonical goldens are untouched.
   - Run a first fresh GPU process with `--update-golden` only to bootstrap the new scenario baseline, then run a **second fresh GPU process without `--update-golden`** at `0%` tolerance and verify `0%` diff, exact PNG SHA256 equality, `DataVersion`, `EventHash`, and `L1–L3` checks.
 - **Report scope**:
-  - `DiagnosticBundleWriter`, phase JSON, `run-summary.json`, and `TestReport.psm1` record `Mode=presentation`, `GameplayEligible=false`, and label passes as **“表现验证，未走真实流程”** (`e2e.verificationCounts.presentationPassed`, excluded from `gameplayPassed`). Mixed or unknown scopes are never counted as gameplay passes.
+  - `DiagnosticBundleWriter`, phase JSON, `run-summary.json`, and `TestReportEngine` record `Mode=presentation`, `GameplayEligible=false`, and label passes as **“表现验证，未走真实流程”** (`e2e.verificationCounts.presentationPassed`, excluded from `gameplayPassed`). Mixed or unknown scopes are never counted as gameplay passes.

@@ -117,16 +117,16 @@ public sealed class CliProcessCaptureTests
 
     private static ProcessStartInfo Fixture(string mode, string childPid = "")
     {
-        var start = new ProcessStartInfo("pwsh")
+        var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             WorkingDirectory = CliProcessCapture.RepositoryDirectory(), UseShellExecute = false,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         foreach (string argument in new[]
         {
-            "-NoProfile", "-NonInteractive", "-File",
-            Path.Combine(CliProcessCapture.RepositoryDirectory(), "tests", "Pal.BattleSolver.IntegrationTests", "ProcessFixture.ps1"),
-            "-Mode", mode, "-ChildPidFile", childPid
+            Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll"),
+            "process-fixture",
+            "--mode", mode, "--child-pid-file", childPid
         }) start.ArgumentList.Add(argument);
         return start;
     }

@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0014`), `BannedApiAnalyzers` (`RS0030`), `scripts/Test-UnitBoundary.ps1`, `scripts/Test-RepoHygiene.ps1`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0014`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Cli/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Cli/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 
@@ -35,10 +35,9 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Keep pointers synchronized**: When moving or deleting files, update every referencing path in `AGENTS.md`, `docs/`, and `tools/` in the same change.
 - **Isolate non-Godot fixtures**: Place `.gdignore` in any non-Godot fixture directory under a Godot project root so engine scans never emit stray `.uid` files.
 
-## PowerShell Front-Door & Script Contracts
+## `Makefile` & `Pal.Cli` Front-Door Contracts
 
-- **Uniform error persistence**: Every `pal.ps1` command and early-return error path (including argument parsing and `report`) must write `errorMsg` to stderr and persist `run-summary.json` with `status: "error"|"failed"` and exit `1`.
+- **Uniform error persistence**: Every `Pal.Cli` command and early-return error path (including argument parsing and `report`) must write `errorMsg` to stderr and persist `run-summary.json` with `status: "error"|"failed"` and exit `1`.
 - **Verify TRX outcome alongside exit code**: Test runner wrappers must check both process exit code and TRX `outcome`/`failed` counts; exit `0` alone is not sufficient proof of a completed passing run.
-- **Match wrapped script signatures**: When wrapping existing `scripts/*.ps1` entry points (e.g., `assets prepare`), verify and forward every required parameter of each target script rather than assuming a uniform flag set.
-- **Keep CLI docs aligned with implemented flags**: When adding or changing flags in `pal.ps1`, `tools/Pal.SolveBattle`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.
-- **Prefer PowerShell here-strings for multi-line inline scripts**: In `pwsh`, pipe `@' ... '@ | python -` (or use `./pal.ps1 inspect`) rather than complex single-line `python -c "..."` quoting.
+- **Zero shell dialect in `Makefile`**: All `Makefile` recipes must invoke `dotnet` (directly or via `tools/Pal.Cli`) without bash/cmd/PowerShell-specific syntax so Windows, Linux, and macOS behave identically.
+- **Keep CLI docs aligned with implemented flags**: When adding or changing targets or flags in `Makefile`, `tools/Pal.Cli`, `tools/Pal.SolveBattle`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.

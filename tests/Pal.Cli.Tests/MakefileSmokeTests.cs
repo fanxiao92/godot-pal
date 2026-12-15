@@ -81,6 +81,10 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, checkLedger.ExitCode);
         Assert.Contains("test check-ledger", checkLedger.StdOut, StringComparison.Ordinal);
         Assert.Contains("--update", checkLedger.StdOut, StringComparison.Ordinal);
+
+        var lintGuard = RunMake("-n", "lint-guard");
+        Assert.Equal(0, lintGuard.ExitCode);
+        Assert.Contains("test lint-guard", lintGuard.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]

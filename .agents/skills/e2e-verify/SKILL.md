@@ -1,11 +1,11 @@
 ---
 name: e2e-verify
-description: Run and converge real-GPU T3 E2E scenarios or DEBUG/E2E battle presentation verification via ./pal.ps1 test e2e --gpu. Use for T3 regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
+description: Run and converge real-GPU T3 E2E scenarios or DEBUG/E2E battle presentation verification via `make e2e` (`Pal.Cli test e2e --gpu`). Use for T3 regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
 ---
 
 # E2E Verification (`e2e-verify`)
 
-Converge real-GPU T3 YAML scenarios and DEBUG/E2E battle presentation checks through `./pal.ps1 test e2e --gpu`.
+Converge real-GPU T3 YAML scenarios and DEBUG/E2E battle presentation checks through `make e2e` (`Pal.Cli test e2e --gpu`).
 
 ## Modes & References
 
@@ -19,17 +19,17 @@ Read only the reference needed for the active branch:
 
 1. **Canonical external `.pck` only** — per [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md) and [ADR-0017](../../../docs/adr/0017-canonical-external-pck-single-source-of-truth.md):
    - Resolution priority (fail-closed, no cross-tier fallback): `--assets-pck-dir <dir>` -> `$env:PAL_ASSETS_PACK_DIR` -> `<worktree>/.artifacts/asset-packs` containing both `pal-assets.pck` and `pal-audio.pck`.
-   - Run `./pal.ps1 test e2e --gpu [--assets-pck-dir <dir>] --scenario <name|path> --out <fresh-dir>` directly.
+   - Run `make e2e SCENARIO=<name|path> OUT=<fresh-dir> [ARGS="--assets-pck-dir <dir>"]` directly.
 2. **Checkpoint `contentIdentity` & golden cache isolation**:
    - Relay checkpoints bind to the active asset pack's `contentIdentity` (`BundleSha256`). When switching `.pck` bundles, regenerate predecessor checkpoints against the active pack; `load_checkpoint` fails fast on mismatch.
    - When regenerating upstream checkpoints (e.g. C1 `S5`) without mutating shared local goldens in `%LOCALAPPDATA%\godot-pal-cache`, scope the run with a temporary `$env:PAL_CACHE_DIR` under `.artifacts/`.
-3. **Generating or auditing packs**: require `PAL_RAW_DATA_DIR` only when generating packs via `./pal.ps1 assets pack` (which embeds Layer A closure audit before writing `.pck`) or auditing packs via `./pal.ps1 assets audit`.
+3. **Generating or auditing packs**: require `PAL_RAW_DATA_DIR` only when generating packs via `make assets-pack` (which embeds Layer A closure audit before writing `.pck`) or auditing packs via `make assets-audit`.
 
 ## Convergence Loop
 
 Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Prepare processes):
 
-1. **Run** the target scenario via `./pal.ps1 test e2e --gpu [--assets-pck-dir <dir>] --scenario <name|path> --out <fresh-dir>`.
+1. **Run** the target scenario via `make e2e SCENARIO=<name|path> OUT=<fresh-dir> [ARGS="--assets-pck-dir <dir>"]`.
 2. **Classify** any failure before touching code or YAML:
    - **Battle** (`battle`): unwinnable/lost fight, solver `not_found_within_scope` / `invalid_input`, replay mismatch, or budget cap.
    - **Exploration** (`exploration`): wrong pathing, missed trigger/dialogue/shop/save boundary, or broken checkpoint handoff.

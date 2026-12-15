@@ -783,7 +783,7 @@ public class WorldBattleCommandsTests
     private static string FindRepositoryForExportTest()
     {
         for (var directory = new DirectoryInfo(ProjectSettings.GlobalizePath("res://")); directory is not null; directory = directory.Parent)
-            if (File.Exists(Path.Combine(directory.FullName, "pal.ps1"))) return directory.FullName;
+            if (File.Exists(Path.Combine(directory.FullName, "GodotPal.sln"))) return directory.FullName;
         throw new InvalidOperationException("The test repository root was not found.");
     }
 #endif

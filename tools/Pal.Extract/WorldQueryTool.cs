@@ -9,7 +9,7 @@ namespace Pal.Extract;
 
 /// <summary>
 /// Pure-.NET read-only world/script/map/corpus inspector (no Godot process, no disk writes).
-/// Powers `./pal.ps1 inspect` so E2E scenario authoring and triage never contend on the engine lock.
+/// Powers `make inspect` so E2E scenario authoring and triage never contend on the engine lock.
 /// </summary>
 public static class WorldQueryTool
 {
