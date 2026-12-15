@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../Fixtures/BattleContextTestFixture.cs" Link="Tests/Fixtures/BattleContextTestFixture.cs" />
     <Compile Include="../Fixtures/BattleSessionTestDriver.cs" Link="Tests/Fixtures/BattleSessionTestDriver.cs" />
+    <Compile Include="../Fixtures/FakeLoggerFactory.cs" Link="Tests/Fixtures/FakeLoggerFactory.cs" />
     <Compile Include="../Fixtures/SyntheticWorldBundle.cs" Link="Tests/Fixtures/SyntheticWorldBundle.cs" />
     <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" />
     <ProjectReference Include="../../src/Pal.BattleSolver/Pal.BattleSolver.csproj" />

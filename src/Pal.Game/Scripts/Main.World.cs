@@ -14,6 +14,7 @@ using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
 using Pal.Game.Dialogue;
+using Pal.Game.Logging;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
@@ -137,7 +138,7 @@ public partial class Main
         InitializeWorldCampaign(selected, manifest.Events);
         manifest.ApplyObjectTablePromotions(worldCampaign?.ObjectTable);
         var baseline = manifest.Manifest.NewGameBaseline;
-        var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign);
+        var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign, ActiveLoggerFactory);
         var world = newGame.World;
         var roles = newGame.RoleLiveState;
         var cash = newGame.CashLiveState;
@@ -207,7 +208,7 @@ public partial class Main
             worldPoisons = poisons;
             worldInventory = inventory;
             worldCash = cash;
-            worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
+            worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world, ActiveLoggerFactory);
             worldDialogueLanguage = language;
             worldPalette = palette;
             worldAppliedPaletteId = baseline.PaletteId;
@@ -245,8 +246,8 @@ public partial class Main
             RenderingServer.FramePostDraw += StartWorldAfterSceneDraw;
             worldRendererSubscribed = true;
 
-            GD.Print($"PAL_WORLD_MANIFEST_LOADED:{selected.WorldManifest}; scene={world.SceneId}; map={scope.MapId}; language={selected.Language}");
-            GD.Print($"PAL_GAME_READY:{Pal.Core.Startup.Status}");
+            ProtocolOutput.WriteLine($"PAL_WORLD_MANIFEST_LOADED:{selected.WorldManifest}; scene={world.SceneId}; map={scope.MapId}; language={selected.Language}");
+            ProtocolOutput.WriteLine($"PAL_GAME_READY:{Pal.Core.Startup.Status}");
         }
         catch
         {
@@ -647,7 +648,7 @@ public partial class Main
             RenderWorldScene();
             switchWatch.Stop();
             LastSceneSwitchMs = switchWatch.Elapsed.TotalMilliseconds;
-            GD.Print($"PAL_WORLD_SCENE_SWITCHED:scene={world.SceneId};map={candidate.MapId};switches={WorldSceneSwitches};ms={LastSceneSwitchMs:F2}");
+            MainLog.WorldSceneSwitched(logger, world.SceneId, candidate.MapId, WorldSceneSwitches, LastSceneSwitchMs);
             return true;
         }
 
@@ -677,7 +678,7 @@ public partial class Main
 
             WorldMapReloads++;
             RenderWorldScene();
-            GD.Print($"PAL_WORLD_MAP_RELOADED:scene={world.SceneId};map={candidate.MapId};reloads={WorldMapReloads}");
+            MainLog.WorldMapReloaded(logger, world.SceneId, candidate.MapId, WorldMapReloads);
             return true;
         }
 
@@ -1264,7 +1265,7 @@ public partial class Main
                     menu.Open();
                     EnsureWorldMenuView();
                     PresentWorldMenu();
-                    GD.Print("PAL_WORLD_MENU_OPENED:exploration main menu; world frozen until close");
+                    MainLog.WorldMenuOpened(logger);
                 }
             }
             else
@@ -1288,9 +1289,9 @@ public partial class Main
                         DesktopSettings updated = ApplyMenuAudioSettings(desktopSettings, menu.SystemAudioSettings);
                         DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
                         if (write.Published)
-                            GD.Print($"PAL_DESKTOP_SETTINGS_SAVED:master={updated.MasterVolumePercent};bgm={updated.BgmVolumePercent};sfx={updated.SfxVolumePercent};musicMuted={updated.MusicMuted};soundMuted={updated.SoundMuted}");
+                            MainLog.DesktopSettingsSaved(logger, updated.MasterVolumePercent, updated.BgmVolumePercent, updated.SfxVolumePercent, updated.MusicMuted, updated.SoundMuted);
                         else
-                            GD.Print($"PAL_DESKTOP_SETTINGS_SAVE_FAILED:reason={write.Reason}");
+                            MainLog.DesktopSettingsSaveFailed(logger, write.Reason ?? "unknown");
                     }
 
                     if (menu.PendingReturnToTitle)
@@ -1303,7 +1304,7 @@ public partial class Main
                     if (menu.PendingQuitGame)
                     {
                         menu.AcknowledgeQuitGame();
-                        GD.Print("PAL_QUIT_REQUESTED:source=system-menu");
+                        MainLog.QuitRequestedFromMenu(logger, "system-menu");
                         QuitRequested?.Invoke();
                     }
 
@@ -1320,7 +1321,7 @@ public partial class Main
                 if (menu is null || menu.Mode == ExplorationMenuMode.Closed)
                 {
                     FreeWorldMenuView();
-                    GD.Print("PAL_WORLD_MENU_CLOSED:exploration resumes on the next update");
+                    MainLog.WorldMenuClosed(logger);
                 }
                 else
                 {
@@ -1501,7 +1502,7 @@ public partial class Main
             ClearWorldMenuScript();
             menu.CompleteItemUse(request.Id, success);
             RenderWorldScene();
-            GD.Print($"PAL_WORLD_ITEM_USED:object={request.ObjectId};caller={request.TargetRoleId};success={success}");
+            MainLog.WorldItemUsed(logger, request.ObjectId, request.TargetRoleId, success);
         }
     }
 
@@ -1534,7 +1535,7 @@ public partial class Main
                     dynamicSession.World.SetObjectScript(cast.ObjectId, returnEntry, 1);
                 ClearWorldMenuScript();
                 menu.CompleteMagicUse(cast.Id, success);
-                GD.Print($"PAL_WORLD_MAGIC_ON_USE:object={cast.ObjectId};caller={(cast.ApplyToAll ? 0 : cast.TargetRoleId)};success={success}");
+                MainLog.WorldMagicOnUse(logger, cast.ObjectId, cast.ApplyToAll ? 0 : cast.TargetRoleId, success);
             }
         }
 
@@ -1564,7 +1565,7 @@ public partial class Main
                 ClearWorldMenuScript();
                 menu.CompleteMagicSuccess(after.Id, success);
                 RenderWorldScene();
-                GD.Print($"PAL_WORLD_MAGIC_ON_SUCCESS:object={after.ObjectId};success={success}");
+                MainLog.WorldMagicOnSuccess(logger, after.ObjectId, success);
             }
         }
     }
@@ -1612,20 +1613,20 @@ public partial class Main
         if (!outcome.Captured)
         {
             menu!.CompleteSave(pending.Id, succeeded: false);
-            GD.Print($"PAL_WORLD_SAVE_REJECTED:slot={pending.Slot};reason={outcome.Rejection}");
+            MainLog.WorldSaveRejected(logger, pending.Slot, outcome.Rejection.ToString());
             return;
         }
         var write = storySaveStorage!.WriteSlot(pending.Slot, PlayerSaveJson.EncodeToUtf8(outcome.Save!));
         if (!write.Published)
         {
             menu!.CompleteSave(pending.Id, succeeded: false);
-            GD.Print($"PAL_WORLD_SAVE_FAILED:slot={pending.Slot};reason={write.Reason}");
+            MainLog.WorldSaveFailed(logger, pending.Slot, write.Reason ?? "unknown");
             return;
         }
         worldSaveCount++;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
-        GD.Print($"PAL_WORLD_SAVE_COMPLETED:slot={pending.Slot};scene={dynamicSession!.World.SceneId};savedTimes={worldSaveCount}");
+        MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
     }
 
     private void CompleteWorldLoad(ExplorationMenuLoadRequest pending)
@@ -1651,14 +1652,16 @@ public partial class Main
         menu!.CompleteLoad(pending.Id, succeeded: false);
         WorldLoadFailureTerminal = true;
         WorldLoadFailure = reason;
-        GD.Print($"PAL_WORLD_LOAD_FAILED:slot={pending.Slot};reason={reason};terminal=closable;recoverySlotKept={(CurrentRecoverySlot is { } kept ? kept : 0)}");
+        int recoverySlotKept = CurrentRecoverySlot is { } kept ? kept : 0;
+        ProtocolOutput.WriteLine($"PAL_WORLD_LOAD_FAILED:slot={pending.Slot};reason={reason};terminal=closable;recoverySlotKept={recoverySlotKept}");
+        MainLog.WorldLoadFailed(logger, pending.Slot, reason, recoverySlotKept);
     }
 
     private void CommitWorldLoadedSession(int slot, PlayerSaveV2 save)
     {
         var manifest = worldManifest!;
         var restoreContent = manifest.BuildSaveRestoreContent(worldCampaign?.BattleContent);
-        var roles = PlayerSaveRestorePlan.Build(save, restoreContent);
+        var roles = PlayerSaveRestorePlan.Build(save, restoreContent, ActiveLoggerFactory);
 
         int targetSceneId = save.World.SceneId;
         if (!manifest.ScenesById.TryGetValue(targetSceneId, out var sceneRecord) || !sceneRecord.Selected)
@@ -1699,7 +1702,8 @@ public partial class Main
                     leaderIdentity,
                     manifest.ValidMapIds,
                     manifest.ValidFollowerSprites),
-                roles);
+                roles,
+                ActiveLoggerFactory);
 
             worldCandidate.World.AttachActiveSceneSprites(candidateScope.SceneSprites);
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
@@ -1751,7 +1755,7 @@ public partial class Main
         worldFadeToRedSession = null;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;
-        worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World);
+        worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World, ActiveLoggerFactory);
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
         dynamicSession = newSession;
@@ -1777,7 +1781,7 @@ public partial class Main
             loadSwitchWatch.Stop();
             LastSceneSwitchMs = loadSwitchWatch.Elapsed.TotalMilliseconds;
         }
-        GD.Print($"PAL_WORLD_LOAD_COMPLETED:slot={slot};scene={newSession.World.SceneId};map={candidateScope.MapId};savedTimes={worldSaveCount}");
+        MainLog.WorldLoadCompleted(logger, slot, newSession.World.SceneId, candidateScope.MapId, worldSaveCount);
     }
 
     private ExplorationMenuSession BuildWorldMenu(

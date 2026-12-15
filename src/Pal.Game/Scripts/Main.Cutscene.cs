@@ -12,6 +12,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Cutscene;
+using Pal.Game.Logging;
 using Pal.Game.Map;
 using Pal.Game.Profiles;
 using Pal.Game.Rendering;
@@ -197,7 +198,7 @@ public partial class Main
             worldTitleMenu.StartIntroSequence();
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
-            GD.Print($"PAL_TITLE_MENU_STARTED:phase={worldTitleMenu.Phase};cutsceneManifest={selected.CutsceneManifest ?? "none"}");
+            MainLog.TitleMenuStarted(logger, worldTitleMenu.Phase.ToString(), selected.CutsceneManifest ?? "none");
         }
         else
         {
@@ -315,7 +316,7 @@ public partial class Main
         worldTitleMenu.EnterPlaying();
         SyncWorldTitleMenuOverlay();
         RenderWorldScene(clearRestoreOverlay: true);
-        GD.Print($"PAL_TITLE_NEW_GAME_STARTED:scene={dynamicSession!.World.SceneId};map={worldActiveScene!.MapId}");
+        MainLog.TitleNewGameStarted(logger, dynamicSession!.World.SceneId, worldActiveScene!.MapId);
     }
 
     private void TryLoadSlotFromTitleMenu(int slot)
@@ -327,13 +328,13 @@ public partial class Main
         catch (InvalidDataException error)
         {
             worldTitleMenu.ReportLoadError(error.Message);
-            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            MainLog.TitleLoadFailed(logger, slot, error.Message);
             return;
         }
         if (bytes is null)
         {
             worldTitleMenu.ReportLoadError("slot-missing");
-            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason=slot-missing");
+            MainLog.TitleLoadFailed(logger, slot, "slot-missing");
             return;
         }
 
@@ -342,7 +343,7 @@ public partial class Main
         catch (InvalidDataException error)
         {
             worldTitleMenu.ReportLoadError(error.Message);
-            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            MainLog.TitleLoadFailed(logger, slot, error.Message);
             return;
         }
 
@@ -353,19 +354,19 @@ public partial class Main
         catch (InvalidDataException error)
         {
             worldTitleMenu.ReportLoadError(error.Message);
-            GD.Print($"PAL_TITLE_LOAD_FAILED:slot={slot};reason={error.Message}");
+            MainLog.TitleLoadFailed(logger, slot, error.Message);
             return;
         }
 
         worldTitleMenu.EnterPlaying();
-        GD.Print($"PAL_TITLE_LOAD_STARTED:slot={slot};scene={dynamicSession!.World.SceneId};map={worldActiveScene!.MapId}");
+        MainLog.TitleLoadStarted(logger, slot, dynamicSession!.World.SceneId, worldActiveScene!.MapId);
     }
 
     private void RebuildWorldToNewGameBaseline()
     {
         var manifest = worldManifest!;
         var baseline = manifest.Manifest.NewGameBaseline;
-        var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign);
+        var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign, ActiveLoggerFactory);
         var world = newGame.World;
         var roles = newGame.RoleLiveState;
         var cash = newGame.CashLiveState;
@@ -438,7 +439,7 @@ public partial class Main
         pendingWorldRngSkip = false;
         worldLastClearScreenCount = world.ScreenClearRevision;
         worldCutscenePlayer?.Reset();
-        worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world);
+        worldSaveGate = new ExplorationSaveGate(roles, inventory, cash, world, ActiveLoggerFactory);
         worldSaveCount = 0;
         CurrentRecoverySlot = null;
         WorldSceneSwitches = 0;
@@ -567,7 +568,7 @@ public partial class Main
             dynamicSession.World.CutsceneCanvas,
             dynamicSession.World.Audio,
             LoadWorldPaletteRgbOrDefault);
-        GD.Print($"PAL_WORLD_ENDING_STARTED:position=0;rng={rngId}");
+        MainLog.WorldEndingStarted(logger, "0", rngId);
         return true;
     }
 
@@ -595,7 +596,7 @@ public partial class Main
         WorldEndingCompleted = true;
         WorldEndingCompletedCount++;
         string mode = worldTitleMenuEnabled ? "title-menu" : "automation";
-        GD.Print($"PAL_WORLD_ENDING_COMPLETED:mode={mode};steps={worldCutscenePlayer.EndingStepsExecuted}");
+        MainLog.WorldEndingCompleted(logger, mode, worldCutscenePlayer.EndingStepsExecuted);
         EndingCompleted?.Invoke();
 
         if (worldTitleMenuEnabled && worldTitleMenu is not null)
@@ -616,13 +617,13 @@ public partial class Main
         if (worldTitleMenuEnabled && worldTitleMenu is not null)
         {
             TransitionWorldToTitleMenu();
-            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=title-menu");
+            MainLog.WorldReturnToTitle(logger, "title-menu");
         }
         else
         {
             RebuildWorldToNewGameBaseline();
             RenderWorldScene(clearRestoreOverlay: true);
-            GD.Print("PAL_WORLD_RETURN_TO_TITLE:mode=baseline-reset");
+            MainLog.WorldReturnToTitle(logger, "baseline-reset");
         }
     }
 
@@ -664,7 +665,7 @@ public partial class Main
                 dynamicSession.World.CutsceneCanvas,
                 dynamicSession.World.Audio,
                 LoadWorldPaletteRgbOrDefault);
-            GD.Print($"PAL_WORLD_ENDING_STARTED:position={pending.Position};rng={dynamicSession.World.CurrentPlayingRng}");
+            MainLog.WorldEndingStarted(logger, pending.Position.ToString(), dynamicSession.World.CurrentPlayingRng);
         }
 
         uint now = unchecked((uint)Time.GetTicksMsec());
