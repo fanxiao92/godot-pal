@@ -57,7 +57,8 @@ public sealed class PackageCommandModule : IPalCommandModule
                         TemplatesDir: templatesDir,
                         PrepareAssets: prepareAssets,
                         TimeoutSeconds: timeoutSeconds),
-                    token),
+                    token,
+                    ctx.Io),
                 ct,
                 defaultOutRelativePath: Win64Packager.DefaultOutRelativePath);
         });

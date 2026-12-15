@@ -90,18 +90,18 @@ public sealed class ReportCommandModule : IPalCommandModule
                     }
 
                     File.WriteAllText(outFile, markdown, Utf8NoBom);
-                    Console.WriteLine($"Report written to {outFile}");
+                    executor.Io.StdOut.WriteLine($"Report written to {outFile}");
                 }
                 else
                 {
-                    Console.Write(markdown);
+                    executor.Io.StdOut.Write(markdown);
                 }
 
                 return 0;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"pal report error: {ex.Message}");
+                executor.Io.StdErr.WriteLine($"pal report error: {ex.Message}");
                 var errArtifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, null, "report-error");
                 var errSummary = new RunSummary
                 {
@@ -114,7 +114,7 @@ public sealed class ReportCommandModule : IPalCommandModule
                 var summaryPath = RunSummaryWriter.Write(errArtifactsDir, errSummary);
                 if (emitJson)
                 {
-                    Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+                    executor.Io.StdOut.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
                 }
 
                 return 1;

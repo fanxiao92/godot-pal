@@ -158,7 +158,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
 
             var emitSummary = parseResult.GetValue(summaryOption);
             var quietStdout = parseResult.GetValue(quietOption);
-            return ExecuteAsync(explicitRepoRoot, parsedValues, emitSummary, quietStdout, hasInvalidValue, ct);
+            return ExecuteAsync(explicitRepoRoot, parsedValues, emitSummary, quietStdout, hasInvalidValue, executor.Io, ct);
         });
 
         rootCommand.Subcommands.Add(cmd);
@@ -170,6 +170,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
         bool emitSummary,
         bool quietStdout,
         bool hasInvalidValue,
+        PalCliIo io,
         CancellationToken cancellationToken)
     {
         var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
@@ -222,7 +223,7 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
             RunSummaryWriter.Write(dir, summary);
             if (!string.IsNullOrEmpty(errorMsg))
             {
-                Console.Error.WriteLine(errorMsg);
+                io.StdErr.WriteLine(errorMsg);
             }
         }
 
@@ -322,7 +323,8 @@ public sealed class SolveBattleCommandModule : IPalCommandModule
             "dotnet",
             buildArgs,
             repoRoot,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            stderr: io.StdErr).ConfigureAwait(false);
         WriteStage("build-returned", buildExit);
 
         if (buildExit != 0)

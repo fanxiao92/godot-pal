@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Assets;
 using Pal.Cli.Cli;
 using Pal.Cli.Core;
@@ -97,7 +98,8 @@ public sealed class AssetsCommandModule : IPalCommandModule
                                 GodotPath: godotPath,
                                 FfmpegPath: ffmpegPath,
                                 TimeoutSeconds: timeout),
-                            token).ConfigureAwait(false);
+                            token,
+                            ctx.Io.StdOut).ConfigureAwait(false);
                         return;
                     }
 
@@ -108,22 +110,25 @@ public sealed class AssetsCommandModule : IPalCommandModule
                             ctx.RepoRoot,
                             godotPath,
                             runResourceLint: true,
-                            token).ConfigureAwait(false);
+                            token,
+                            ctx.Io).ConfigureAwait(false);
                     }
 
-                    Console.WriteLine($"==> Running mandatory Layer A full closure audit on staging (cutsceneVideos={stagingInfo.CutsceneVideosStatus})");
+                    var logger = ctx.Io.CreateLogger<AssetsCommandModule>();
+                    logger.LogInformation("Running mandatory Layer A full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
                     await AssetStagingPipeline.RunAssetsAuditAsync(
                         ctx.RepoRoot,
                         assetsPckDir: null,
                         preparedDir: stagingInfo.StagingDir,
                         artifactsDir: ctx.ArtifactsDir,
                         asJson: false,
-                        cancellationToken: token).ConfigureAwait(false);
+                        cancellationToken: token,
+                        io: ctx.Io).ConfigureAwait(false);
 
                     var stageText = stagingInfo.PreparedNow
                         ? $"staged({stagingInfo.RebuiltSubdomains?.Length ?? 0} rebuilt)"
                         : "staging-hit";
-                    Console.WriteLine(
+                    ctx.Io.StdOut.WriteLine(
                         $"Offline native assets prepared: signature={stagingInfo.PrepareSignature} staging={stageText} cutsceneVideos={stagingInfo.CutsceneVideosStatus} (private paths omitted)");
                 },
                 ct);
@@ -204,7 +209,8 @@ public sealed class AssetsCommandModule : IPalCommandModule
                                 PrepareSignature: string.IsNullOrWhiteSpace(signature) ? "manual" : signature,
                                 GodotPath: godotPath,
                                 TimeoutSeconds: timeout),
-                            token).ConfigureAwait(false);
+                            token,
+                            ctx.Io).ConfigureAwait(false);
                         return;
                     }
 
@@ -214,7 +220,8 @@ public sealed class AssetsCommandModule : IPalCommandModule
                         only,
                         godotPath,
                         ctx.ArtifactsDir,
-                        token).ConfigureAwait(false);
+                        token,
+                        ctx.Io).ConfigureAwait(false);
                 },
                 ct);
         });
@@ -260,12 +267,12 @@ public sealed class AssetsCommandModule : IPalCommandModule
                             ["packs"] = packConfig.Packs,
                             ["goldensHit"] = packConfig.GoldensHit,
                         };
-                        Console.WriteLine(JsonSerializer.Serialize(payload, IndentedJson));
+                        ctx.Io.StdOut.WriteLine(JsonSerializer.Serialize(payload, IndentedJson));
                     }
                     else
                     {
                         var goldenState = packConfig.GoldensHit ? "HIT" : "MISS";
-                        Console.WriteLine(
+                        ctx.Io.StdOut.WriteLine(
                             $"Canonical asset packs: status=READY source={packConfig.Source} signature={packConfig.PrepareSignature} packs={string.Join(',', packConfig.Packs)} goldens={goldenState} (private paths omitted)");
                     }
 
@@ -314,7 +321,8 @@ public sealed class AssetsCommandModule : IPalCommandModule
                         preparedDir,
                         ctx.ArtifactsDir,
                         asJson,
-                        token).ConfigureAwait(false);
+                        token,
+                        ctx.Io).ConfigureAwait(false);
                 },
                 ct);
         });
@@ -340,7 +348,7 @@ public sealed class AssetsCommandModule : IPalCommandModule
                         ctx.SuppressSummaryJsonLine = true;
                     }
 
-                    await AssetStagingPipeline.RunAssetsInspectAsync(ctx.RepoRoot, asJson, token).ConfigureAwait(false);
+                    await AssetStagingPipeline.RunAssetsInspectAsync(ctx.RepoRoot, asJson, token, ctx.Io).ConfigureAwait(false);
                 },
                 ct);
         });

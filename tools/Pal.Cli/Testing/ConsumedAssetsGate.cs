@@ -304,7 +304,7 @@ public static partial class ConsumedAssetsGate
         }
 
         var coverageLine = $"Layer C Consumed Assets Coverage: gpSpriteUI {litCount}/{totalTracked} lit; unlit=[{string.Join(',', unlitFrames)}]";
-        var writer = output ?? Console.Out;
+        var writer = output ?? TextWriter.Null;
         writer.WriteLine(coverageLine);
 
         if (failures.Count > 0)

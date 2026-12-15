@@ -11,18 +11,8 @@ public static class C1DemoPolicyRunner
 {
     public static int Run(TextReader? input = null, TextWriter? output = null)
     {
-        if (input is null)
-        {
-            Console.InputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        }
-
-        if (output is null)
-        {
-            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        }
-
-        var reader = input ?? Console.In;
-        var writer = output ?? Console.Out;
+        var reader = input ?? TextReader.Null;
+        var writer = output ?? TextWriter.Null;
 
         string? line;
         while ((line = reader.ReadLine()) is not null)

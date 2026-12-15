@@ -30,3 +30,4 @@ T:System.Runtime.InteropServices.LibraryImportAttribute;纯 .NET 边界禁止原
 T:Serilog.Log;禁止直接调用全局静态日志器 Serilog.Log（ADR-0018）；请通过依赖注入的 ILogger<T> 记录结构化日志。
 T:System.Diagnostics.Debug;禁止使用 System.Diagnostics.Debug 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
 T:System.Diagnostics.Trace;禁止使用 System.Diagnostics.Trace 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
+T:System.Console;纯 .NET 边界禁止直接调用 System.Console（ADR-0018）；请使用显式 TextWriter（协议/数据输出）或注入的 ILogger<T>（结构化日志）。

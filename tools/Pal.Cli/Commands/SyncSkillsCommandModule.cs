@@ -17,13 +17,13 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
             executor.ExecuteAsync(
                 parseResult,
                 "sync-skills",
-                (ctx, token) => RunSyncSkillsAsync(ctx.RepoRoot, token),
+                (ctx, token) => RunSyncSkillsAsync(ctx.RepoRoot, ctx.Io.StdOut, token),
                 ct));
 
         rootCommand.Subcommands.Add(cmd);
     }
 
-    private static async Task RunSyncSkillsAsync(string repoRoot, CancellationToken cancellationToken)
+    private static async Task RunSyncSkillsAsync(string repoRoot, TextWriter stdout, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(repoRoot);
         var target = Path.GetFullPath(Path.Combine(root, ".agents", "skills"));
@@ -61,7 +61,7 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
                         StringComparison.Ordinal))
                 {
                     var existingType = OperatingSystem.IsWindows() ? "Junction" : "SymbolicLink";
-                    Console.WriteLine($"OK agent-skills link already up-to-date: .claude/skills -> .agents/skills ({existingType})");
+                    stdout.WriteLine($"OK agent-skills link already up-to-date: .claude/skills -> .agents/skills ({existingType})");
                     return;
                 }
             }
@@ -86,7 +86,7 @@ public sealed class SyncSkillsCommandModule : IPalCommandModule
             Directory.CreateSymbolicLink(linkPath, target);
         }
 
-        Console.WriteLine($"CREATED agent-skills link: .claude/skills -> .agents/skills ({linkType})");
+        stdout.WriteLine($"CREATED agent-skills link: .claude/skills -> .agents/skills ({linkType})");
     }
 
     private static string NormalizeLinkTarget(string rawTarget, string linkParentDir)

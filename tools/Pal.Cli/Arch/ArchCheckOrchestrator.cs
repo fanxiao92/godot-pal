@@ -9,7 +9,7 @@ public static class ArchCheckOrchestrator
         TextWriter? output = null,
         CancellationToken cancellationToken = default)
     {
-        var writer = output ?? Console.Out;
+        var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repositoryRoot);
 
         writer.WriteLine("==> [check-arch 1/5] Unit boundary");
