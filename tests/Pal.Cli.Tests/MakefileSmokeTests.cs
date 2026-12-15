@@ -32,6 +32,11 @@ public sealed class MakefileSmokeTests
         Assert.Contains("solve-battle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("oracle", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("sync-skills", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-prepare", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-pack", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-status", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-audit", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("assets-inspect", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -181,6 +186,44 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, syncRes.ExitCode);
         Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", syncRes.StdOut, StringComparison.Ordinal);
         Assert.Contains("-- sync-skills", syncRes.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_AssetsTargets_ExpandPalCliSubcommandsAndOptionalVariables()
+    {
+        var prepareDefault = RunMake("-n", "assets-prepare");
+        Assert.Equal(0, prepareDefault.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", prepareDefault.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- assets prepare", prepareDefault.StdOut, StringComparison.Ordinal);
+
+        var prepareCustom = RunMake("-n", "assets-prepare", "GODOT_PATH=/tmp/godot-bin", "ARGS=--domain audio");
+        Assert.Equal(0, prepareCustom.ExitCode);
+        Assert.Contains("-- assets prepare", prepareCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", prepareCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--domain audio", prepareCustom.StdOut, StringComparison.Ordinal);
+
+        var packCustom = RunMake("-n", "assets-pack", "ONLY=audio", "OUT_DIR=/tmp/pcks", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, packCustom.ExitCode);
+        Assert.Contains("-- assets pack --only audio", packCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--out-dir \"/tmp/pcks\"", packCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", packCustom.StdOut, StringComparison.Ordinal);
+
+        var statusCustom = RunMake("-n", "assets-status", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
+        Assert.Equal(0, statusCustom.ExitCode);
+        Assert.Contains("-- assets status", statusCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--assets-pck-dir \"/tmp/pcks\"", statusCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", statusCustom.StdOut, StringComparison.Ordinal);
+
+        var auditCustom = RunMake("-n", "assets-audit", "ASSETS_PCK_DIR=/tmp/pcks", "ARGS=--json");
+        Assert.Equal(0, auditCustom.ExitCode);
+        Assert.Contains("-- assets audit", auditCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--assets-pck-dir \"/tmp/pcks\"", auditCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", auditCustom.StdOut, StringComparison.Ordinal);
+
+        var inspectCustom = RunMake("-n", "assets-inspect", "ARGS=--json");
+        Assert.Equal(0, inspectCustom.ExitCode);
+        Assert.Contains("-- assets inspect", inspectCustom.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--json", inspectCustom.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]

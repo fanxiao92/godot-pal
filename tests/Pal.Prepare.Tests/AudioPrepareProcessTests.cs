@@ -98,15 +98,15 @@ public sealed class AudioPrepareProcessTests : IDisposable
     {
         string[] args = kind switch
         {
-            "missing" => ["-InputPath", Input],
-            "duplicate" => ["-InputPath", Input, "-InputPath", Input, "-OutputPath", output],
-            "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Unknown", "value"],
-            _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "601"]
+            "missing" => ["--input", Input],
+            "duplicate" => ["--input", Input, "--input", Input, "--output", output],
+            "unknown" => ["--input", Input, "--output", output, "--unknown", "value"],
+            _ => ["--input", Input, "--output", output, "--timeout-seconds", "601"]
         };
 
         var result = await Wrapper(args);
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("Prepare-Audio argument error:", result.Text);
+        Assert.Contains("argument error:", result.Text);
         Assert.DoesNotContain(Marker, result.Text);
         Assert.False(Directory.Exists(output));
     }
@@ -128,7 +128,7 @@ public sealed class AudioPrepareProcessTests : IDisposable
         if (kind == "missing-input") Directory.Delete(Input, true);
         string unavailable = Path.Combine(root, "must-not-start.exe");
 
-        var result = await Wrapper("-InputPath", Input, "-OutputPath", selectedOutput, "-GodotPath", unavailable);
+        var result = await Wrapper("--input", Input, "--output", selectedOutput, "--godot-path", unavailable);
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Prepare-Audio failed:", result.Text);
         Assert.DoesNotContain(unavailable, result.Text);
@@ -145,7 +145,7 @@ public sealed class AudioPrepareProcessTests : IDisposable
         WriteSyntheticAudioPackage();
         string[] before = Snapshot(Input);
 
-        var prepared = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);
+        var prepared = await Wrapper("--input", Input, "--output", output, "--godot-path", Godot);
         Assert.True(prepared.ExitCode == 0, prepared.Text);
         Assert.Contains(Marker + "bgm=2;sfx=2;", prepared.Text);
         Assert.Contains("Prepared native Godot audio resources.", prepared.Text);
@@ -153,7 +153,7 @@ public sealed class AudioPrepareProcessTests : IDisposable
         string[] published = Snapshot(output);
         Assert.Equal(before, Snapshot(Input));
 
-        var collision = await Wrapper("-InputPath", Input, "-OutputPath", output, "-GodotPath", Godot);
+        var collision = await Wrapper("--input", Input, "--output", output, "--godot-path", Godot);
         Assert.Equal(1, collision.ExitCode);
         Assert.Contains("new or empty", collision.Text);
         Assert.DoesNotContain(Marker, collision.Text);
@@ -315,8 +315,8 @@ public sealed class AudioPrepareProcessTests : IDisposable
     private Task<PrepareProcessRunner.Result> Editor(params string[] args) => PrepareProcessRunner.Run(Godot,
         ["--headless", "--audio-driver", "Dummy", "--path", Project, "res://Editor/PrepareAudio.tscn", "--", .. args]);
 
-    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.Run("pwsh",
-        ["-NoProfile", "-NonInteractive", "-File", Path.Combine(repo, "scripts", "Prepare-Audio.ps1"), .. args]);
+    private Task<PrepareProcessRunner.Result> Wrapper(params string[] args) => PrepareProcessRunner.RunPalCli(
+        ["assets", "prepare", "--domain", "audio", "--repo-root", repo, .. args]);
 
     private static string[] TopLevel(string directory) => Directory.GetFileSystemEntries(directory)
         .Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray()!;

@@ -11,7 +11,6 @@ public sealed class WorldPrepareProcessTests : IDisposable
     private readonly string repo;
     private string Input => Path.Combine(root, "input");
     private string EventsInput => Path.Combine(root, "events");
-    private string Script => Path.Combine(repo, "scripts", "Prepare-World.ps1");
     private static string Godot => Environment.GetEnvironmentVariable("PAL_TEST_GODOT")
         ?? throw new InvalidOperationException("Set PAL_TEST_GODOT to the Godot 4.7.2 mono console executable.");
 
@@ -37,14 +36,14 @@ public sealed class WorldPrepareProcessTests : IDisposable
         string[] args = kind switch
         {
             "missing" => [],
-            "empty" => ["-InputPath", "", "-OutputPath", output],
-            "duplicate" => ["-InputPath", Input, "-OutputPath", output, "-inputpath", Input],
-            "unknown" => ["-InputPath", Input, "-OutputPath", output, "-Overwrite", "true"],
-            _ => ["-InputPath", Input, "-OutputPath", output, "-TimeoutSeconds", "0"],
+            "empty" => ["--input", "", "--output", output],
+            "duplicate" => ["--input", Input, "--output", output, "--input", Input],
+            "unknown" => ["--input", Input, "--output", output, "--overwrite", "true"],
+            _ => ["--input", Input, "--output", output, "--timeout-seconds", "0"],
         };
-        var result = await PrepareProcessRunner.Run("pwsh", ["-NoProfile", "-NonInteractive", "-File", Script, .. args]);
+        var result = await PrepareProcessRunner.RunPalCli(["assets", "prepare", "--domain", "world", "--repo-root", repo, .. args]);
         Assert.Equal(2, result.ExitCode);
-        Assert.Contains("Prepare-World argument error:", result.Text);
+        Assert.Contains("argument error:", result.Text);
         Assert.False(Directory.Exists(output));
     }
 
@@ -106,10 +105,10 @@ public sealed class WorldPrepareProcessTests : IDisposable
             SyntheticWorldBundle.Write(projectInput);
             var before = Snapshot(projectInput);
             string unavailableGodot = Path.Combine(root, "godot-must-not-start.exe");
-            var result = await PrepareProcessRunner.Run("pwsh",
-                "-NoProfile", "-NonInteractive", "-File", Script,
-                "-InputPath", Path.Combine(projectInput, "..", Path.GetFileName(projectInput)),
-                "-OutputPath", output, "-GodotPath", unavailableGodot);
+            var result = await PrepareProcessRunner.RunPalCli(
+                "assets", "prepare", "--domain", "world", "--repo-root", repo,
+                "--input", Path.Combine(projectInput, "..", Path.GetFileName(projectInput)),
+                "--output", output, "--godot-path", unavailableGodot);
             Assert.Equal(1, result.ExitCode);
             Assert.Equal(before, Snapshot(projectInput));
             Assert.False(Directory.Exists(output));
@@ -135,7 +134,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
         var beforeInput = Snapshot(Input);
         var beforeEvents = Snapshot(EventsInput);
 
-        var first = await RunPrepare(Input, output, "-EventsPath", EventsInput);
+        var first = await RunPrepare(Input, output, "--events", EventsInput);
         Assert.True(first.ExitCode == 0, first.Text);
         Assert.True(File.Exists(Path.Combine(output, "WorldManifest.tres")), first.Text);
         Assert.True(File.Exists(Path.Combine(output, "GlobalEventObjects.res")), first.Text);
@@ -148,7 +147,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
         Assert.Equal(beforeEvents, Snapshot(EventsInput));
 
         // Second clean run verifies deterministic batch output across repeated runs.
-        var second = await RunPrepare(Input, outputSecond, "-EventsPath", EventsInput);
+        var second = await RunPrepare(Input, outputSecond, "--events", EventsInput);
         Assert.True(second.ExitCode == 0, second.Text);
 
         string[] filesA = Directory.GetFiles(output, "*.tres", SearchOption.AllDirectories)
@@ -168,7 +167,7 @@ public sealed class WorldPrepareProcessTests : IDisposable
 
         // Re-running against an already-populated output directory refuses overwrite cleanly.
         var published = Snapshot(output);
-        var collision = await RunPrepare(Input, output, "-EventsPath", EventsInput);
+        var collision = await RunPrepare(Input, output, "--events", EventsInput);
         Assert.Equal(1, collision.ExitCode);
         Assert.Contains("new or empty", collision.Text);
         Assert.Equal(published, Snapshot(output));
@@ -208,9 +207,9 @@ public sealed class WorldPrepareProcessTests : IDisposable
     }
 
     private Task<PrepareProcessRunner.Result> RunPrepare(string inputPath, string outputPath, params string[] extra) =>
-        PrepareProcessRunner.Run("pwsh", [
-            "-NoProfile", "-NonInteractive", "-File", Script,
-            "-InputPath", inputPath, "-OutputPath", outputPath, "-GodotPath", Godot, .. extra
+        PrepareProcessRunner.RunPalCli([
+            "assets", "prepare", "--domain", "world", "--repo-root", repo,
+            "--input", inputPath, "--output", outputPath, "--godot-path", Godot, .. extra
         ]);
 
     private static string[] Snapshot(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories)

@@ -50,6 +50,7 @@ public static class PalCliApp
             new SolveBattleCommandModule(),
             new OracleCommandModule(),
             new SyncSkillsCommandModule(),
+            new AssetsCommandModule(),
         ];
 
         foreach (var module in modules)
@@ -63,10 +64,42 @@ public static class PalCliApp
     private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
     {
         var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
-        Console.Error.WriteLine($"pal: {errorMsg}");
+        var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
+        if (isSingleDomainPrepare)
+        {
+            Console.Error.WriteLine($"Prepare argument error: {errorMsg}");
+        }
+        else
+        {
+            Console.Error.WriteLine($"pal: {errorMsg}");
+        }
 
         PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
-        return 1;
+        return isSingleDomainPrepare ? 2 : 1;
+    }
+
+    private static bool IsSingleDomainPrepareInvocation(string[] rawArgs)
+    {
+        var sawAssets = false;
+        var sawPrepare = false;
+        var sawDomain = false;
+        foreach (var arg in rawArgs)
+        {
+            if (string.Equals(arg, "assets", StringComparison.OrdinalIgnoreCase))
+            {
+                sawAssets = true;
+            }
+            else if (sawAssets && string.Equals(arg, "prepare", StringComparison.OrdinalIgnoreCase))
+            {
+                sawPrepare = true;
+            }
+            else if (sawPrepare && (string.Equals(arg, "--domain", StringComparison.Ordinal) || arg.StartsWith("--domain=", StringComparison.Ordinal)))
+            {
+                sawDomain = true;
+            }
+        }
+
+        return sawAssets && sawPrepare && sawDomain;
     }
 
     private static int HandleUnhandledException(
@@ -181,7 +214,9 @@ public static class PalCliApp
             var arg = rawArgs[i];
             if (arg.StartsWith('-'))
             {
-                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive")
+                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive"
+                    or "--domain" or "--input" or "--output" or "--events" or "--mode" or "--timeout-seconds" or "--ffmpeg-path"
+                    or "--only" or "--out-dir" or "--input-dir" or "--source-dir" or "--prepare-signature" or "--assets-pck-dir" or "--prepared-dir")
                 {
                     i++;
                 }

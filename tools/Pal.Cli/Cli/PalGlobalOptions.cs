@@ -53,6 +53,19 @@ public sealed class PalCommandContext
     public List<object> Coverage { get; } = new();
 
     public object? E2E { get; set; }
+
+    public bool SuppressSummaryJsonLine { get; set; }
+}
+
+public sealed class PalCliExitException : Exception
+{
+    public PalCliExitException(string message, int exitCode)
+        : base(message)
+    {
+        ExitCode = exitCode;
+    }
+
+    public int ExitCode { get; }
 }
 
 public interface IPalCommandModule
@@ -94,15 +107,24 @@ public sealed class PalCommandExecutor
 
         var status = "passed";
         string? errorMsg = null;
+        var exitCode = 0;
 
         try
         {
             await action(context, cancellationToken).ConfigureAwait(false);
         }
+        catch (PalCliExitException ex)
+        {
+            status = "error";
+            errorMsg = ex.Message;
+            exitCode = ex.ExitCode;
+            Console.Error.WriteLine(errorMsg);
+        }
         catch (Exception ex)
         {
             status = "error";
             errorMsg = ex.Message;
+            exitCode = 1;
             Console.Error.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
         }
         finally
@@ -126,11 +148,11 @@ public sealed class PalCommandExecutor
         };
 
         var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
-        if (emitJson)
+        if (emitJson && !context.SuppressSummaryJsonLine)
         {
             Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
         }
 
-        return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : 1;
+        return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : exitCode;
     }
 }
