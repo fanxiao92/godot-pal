@@ -53,4 +53,5 @@
 - [ADR-0015](adr/0015-route-c-layered-ui-and-four-class-bitmap-font.md) — 路线 C 分层混合 UI 渲染、共享 256×1 LUT 与点阵字库严格 fail-closed。
 - [ADR-0016](adr/0016-three-layer-asset-closure-guardrails.md) — 三层防遗漏资产闭环护栏架构（层 A 实料审计 `make assets-audit`、层 B 零版权消费账本、层 C 运行时探针）。
 - [ADR-0017](adr/0017-canonical-external-pck-single-source-of-truth.md) — 外部 `.pck` 单一真相源（`res://Assets/Pal`）、生产零回退与无版权最小合成测试替身（`SyntheticCampaignFixture`）架构及核心领域术语。
+- [ADR-0018](adr/0018-structured-logging-architecture.md) — 统一结构化日志架构（`ProtocolOutput`/`TextWriter` 与 `ILogger<T>` 双通道解耦、`GodotLogEventSink`、`LogPathRedactor` 与 `PAL0015`/`CA2254`/`CA1848` 编译期护栏）。
 - **实时能力账本与资产消费账本**：静态 `docs/generated/capabilities-ledger.md` 与 `docs/generated/asset-consumption-ledger.md` 保持缺席，分别由 `tools/Pal.Extract/CapabilityLedgerExporter.cs` 与 `AssetConsumptionRegistry.cs` 从代码真源实时导出；运行 `make check-ledger` 一次性校验零漂移与双向对齐（`ARGS="--update"` 仅在显式需要落盘时使用）。
