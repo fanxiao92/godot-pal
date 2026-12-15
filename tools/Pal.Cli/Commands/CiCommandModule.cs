@@ -32,9 +32,10 @@ public sealed class CiCommandModule : IPalCommandModule
             async (ctx, token) =>
             {
                 Console.WriteLine("==> Guard: No Git LFS pointers in committable trees (src/tests/tools)");
+                var lfsPointerPattern = "^version " + "https://git-lfs";
                 var grepRes = await ProcessRunner.RunCaptureAsync(
                     "git",
-                    ["grep", "--cached", "-l", "-e", "version https://git-lfs", "--", "src", "tests", "tools"],
+                    ["grep", "--cached", "-l", "-e", lfsPointerPattern, "--", "src", "tests", "tools"],
                     ctx.RepoRoot,
                     token).ConfigureAwait(false);
                 if (grepRes.ExitCode > 1)
