@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Core;
 
 namespace Pal.Cli.Assets;
@@ -13,8 +14,12 @@ public sealed record DirectAssetPackRequest(
 
 public static class ExternalAssetPacker
 {
-    public static async Task PackDirectAsync(DirectAssetPackRequest request, CancellationToken cancellationToken = default)
+    public static async Task PackDirectAsync(
+        DirectAssetPackRequest request,
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
         var onlyNorm = string.IsNullOrWhiteSpace(request.Only) ? "all" : request.Only.Trim().ToLowerInvariant();
         if (onlyNorm is not ("assets" or "audio" or "all"))
         {
@@ -94,7 +99,8 @@ public static class ExternalAssetPacker
                 requiredMarker: "PAL_PACK_EXTERNAL_ASSETS:",
                 envMap: isolatedEnv,
                 echoOutputOnMarker: true,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: cancellationToken,
+                stdout: effectiveIo.StdOut).ConfigureAwait(false);
         }
 
         if (isSharedOutDir)
@@ -107,7 +113,7 @@ public static class ExternalAssetPacker
             await RunPackAsync().ConfigureAwait(false);
         }
 
-        Console.WriteLine($"Packed external native asset pack(s) ({onlyNorm}) to {outRoot}.");
+        effectiveIo.StdOut.WriteLine($"Packed external native asset pack(s) ({onlyNorm}) to {outRoot}.");
     }
 
     public static async Task PackCanonicalPipelineAsync(
@@ -116,8 +122,11 @@ public static class ExternalAssetPacker
         string only,
         string? godotPath,
         string artifactsDir,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(ExternalAssetPacker).FullName!);
         var onlyNorm = string.IsNullOrWhiteSpace(only) ? "all" : only.Trim().ToLowerInvariant();
         if (onlyNorm is not ("assets" or "audio" or "all"))
         {
@@ -135,17 +144,19 @@ public static class ExternalAssetPacker
                 repoRoot,
                 godotPath,
                 runResourceLint: true,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                effectiveIo).ConfigureAwait(false);
         }
 
-        Console.WriteLine($"==> Running mandatory Layer A full closure audit on internal staging before writing .pck (cutsceneVideos={stagingInfo.CutsceneVideosStatus})");
+        logger.LogInformation("Running mandatory Layer A full closure audit on internal staging before writing .pck: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
         await AssetStagingPipeline.RunAssetsAuditAsync(
             repoRoot,
             assetsPckDir: null,
             preparedDir: stagingInfo.StagingDir,
             artifactsDir: artifactsDir,
             asJson: false,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken,
+            io: effectiveIo).ConfigureAwait(false);
 
         await PackDirectAsync(
             new DirectAssetPackRequest(
@@ -155,12 +166,13 @@ public static class ExternalAssetPacker
                 Only: onlyNorm,
                 PrepareSignature: stagingInfo.PrepareSignature!,
                 GodotPath: godotPath),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            effectiveIo).ConfigureAwait(false);
 
         var stageText = stagingInfo.PreparedNow
             ? $"staged({stagingInfo.RebuiltSubdomains?.Length ?? 0} rebuilt)"
             : "staging-hit";
-        Console.WriteLine(
+        effectiveIo.StdOut.WriteLine(
             $"Canonical external asset packs ready: signature={stagingInfo.PrepareSignature} only={onlyNorm} staging={stageText} cutsceneVideos={stagingInfo.CutsceneVideosStatus} (private paths omitted)");
     }
 

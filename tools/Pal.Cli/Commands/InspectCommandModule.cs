@@ -28,7 +28,7 @@ public sealed class InspectCommandModule : IPalCommandModule
         inspectCommand.Options.Add(rawDirOption);
 
         inspectCommand.SetAction((parseResult, ct) =>
-            RunInspectAsync(parseResult, globalOptions, rawDirOption, ct));
+            RunInspectAsync(parseResult, globalOptions, rawDirOption, executor.Io, ct));
 
         rootCommand.Subcommands.Add(inspectCommand);
     }
@@ -37,6 +37,7 @@ public sealed class InspectCommandModule : IPalCommandModule
         ParseResult parseResult,
         PalGlobalOptions globalOptions,
         Option<string?> rawDirOption,
+        PalCliIo io,
         CancellationToken cancellationToken)
     {
         var explicitRepoRoot = parseResult.GetValue(globalOptions.RepoRoot);
@@ -51,7 +52,7 @@ public sealed class InspectCommandModule : IPalCommandModule
 
         if (string.IsNullOrWhiteSpace(rawDir) || !Directory.Exists(rawDir))
         {
-            Console.Error.WriteLine($"inspect: raw MKF directory is required via --raw-dir <dir> or PAL_RAW_DATA_DIR. {Usage}");
+            io.StdErr.WriteLine($"inspect: raw MKF directory is required via --raw-dir <dir> or PAL_RAW_DATA_DIR. {Usage}");
             return 1;
         }
 
@@ -69,7 +70,8 @@ public sealed class InspectCommandModule : IPalCommandModule
                 "--disable-build-servers",
             ],
             repoRoot,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            stderr: io.StdErr).ConfigureAwait(false);
 
         if (buildExit != 0)
         {

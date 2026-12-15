@@ -15,7 +15,7 @@ public static class CapabilityLedgerChecker
         TextWriter? output = null,
         CancellationToken cancellationToken = default)
     {
-        var writer = output ?? Console.Out;
+        var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repositoryRoot);
         var extractProj = Path.Combine(root, "tools", "Pal.Extract", "Pal.Extract.csproj");
         if (!File.Exists(extractProj))

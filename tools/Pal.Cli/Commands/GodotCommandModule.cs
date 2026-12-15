@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Cli;
 using Pal.Cli.Core;
 
@@ -49,13 +50,14 @@ public sealed class GodotCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "godot install",
-                async (_, token) =>
+                async (ctx, token) =>
                 {
                     await GodotToolchain.InstallGodotAsync(
                         destination: destination,
                         platform: platform,
                         archivePath: archive,
-                        cancellationToken: token).ConfigureAwait(false);
+                        cancellationToken: token,
+                        io: ctx.Io).ConfigureAwait(false);
                 },
                 ct);
         });
@@ -92,13 +94,14 @@ public sealed class GodotCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "godot install-templates",
-                async (_, token) =>
+                async (ctx, token) =>
                 {
                     await GodotToolchain.InstallExportTemplatesAsync(
                         destination: destination,
                         archivePath: archive,
                         force: force,
-                        cancellationToken: token).ConfigureAwait(false);
+                        cancellationToken: token,
+                        io: ctx.Io).ConfigureAwait(false);
                 },
                 ct);
         });
@@ -127,7 +130,7 @@ public sealed class GodotCommandModule : IPalCommandModule
                         godotPath,
                         ctx.RepoRoot,
                         token).ConfigureAwait(false);
-                    Console.WriteLine($"{exe} ({ver})");
+                    ctx.Io.StdOut.WriteLine($"{exe} ({ver})");
                 },
                 ct);
         });
@@ -150,7 +153,7 @@ public sealed class GodotCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "godot import",
-                (ctx, token) => RunGodotImportWarmupAsync(ctx.RepoRoot, godotPath, token),
+                (ctx, token) => RunGodotImportWarmupAsync(ctx.RepoRoot, godotPath, token, ctx.Io),
                 ct);
         });
 
@@ -160,9 +163,12 @@ public sealed class GodotCommandModule : IPalCommandModule
     public static async Task RunGodotImportWarmupAsync(
         string repoRoot,
         string? godotPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
-        await LintCommandModule.RunResourceLintAsync(repoRoot, "Debug", cancellationToken).ConfigureAwait(false);
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.CreateLogger<GodotCommandModule>();
+        await LintCommandModule.RunResourceLintAsync(repoRoot, "Debug", cancellationToken, effectiveIo).ConfigureAwait(false);
 
         using var engineLock = PalLockManager.AcquireEngineLock(repoRoot, "godot-import");
         var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(godotPath, repoRoot, cancellationToken).ConfigureAwait(false);
@@ -179,7 +185,7 @@ public sealed class GodotCommandModule : IPalCommandModule
             }
 
             var displayRel = relProj.Replace('\\', '/');
-            Console.WriteLine($"==> Godot import warmup: {displayRel}");
+            logger.LogInformation("Godot import warmup: Project={Project}", displayRel);
             var exitCode = await ProcessRunner.RunStreamingAsync(
                 godotExe,
                 ["--headless", "--path", projDir, "--editor", "--import"],

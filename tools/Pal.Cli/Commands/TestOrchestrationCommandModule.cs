@@ -21,7 +21,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         {
             Hidden = true,
         };
-        c1DemoPolicyCommand.SetAction((_, _) => Task.FromResult(C1DemoPolicyRunner.Run()));
+        c1DemoPolicyCommand.SetAction((_, _) => Task.FromResult(C1DemoPolicyRunner.Run(executor.Io.StdIn, executor.Io.StdOut)));
         rootCommand.Subcommands.Add(c1DemoPolicyCommand);
 
         var fixtureModeOption = new Option<string?>("--mode")
@@ -41,7 +41,9 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         processFixtureCommand.SetAction((parseResult, _) =>
             Task.FromResult(ProcessFixtureRunner.Run(
                 parseResult.GetValue(fixtureModeOption),
-                parseResult.GetValue(fixtureChildPidOption))));
+                parseResult.GetValue(fixtureChildPidOption),
+                executor.Io.StdOut,
+                executor.Io.StdErr)));
         rootCommand.Subcommands.Add(processFixtureCommand);
     }
 

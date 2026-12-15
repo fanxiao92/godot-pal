@@ -76,6 +76,8 @@ public sealed class PalCommandContext
     public string? FailureStatusOverride { get; set; }
 
     public bool SuppressSummaryJsonLine { get; set; }
+
+    public PalCliIo Io { get; init; } = PalCliIo.Null;
 }
 
 public sealed class PalCliExitException : Exception
@@ -97,11 +99,15 @@ public interface IPalCommandModule
 public sealed class PalCommandExecutor
 {
     private readonly PalGlobalOptions _globalOptions;
+    private readonly PalCliIo _io;
 
-    public PalCommandExecutor(PalGlobalOptions globalOptions)
+    public PalCommandExecutor(PalGlobalOptions globalOptions, PalCliIo? io = null)
     {
         _globalOptions = globalOptions;
+        _io = io ?? PalCliIo.Null;
     }
+
+    public PalCliIo Io => _io;
 
     public async Task<int> ExecuteAsync(
         ParseResult parseResult,
@@ -127,6 +133,7 @@ public sealed class PalCommandExecutor
             RepoRoot = repoRoot,
             ArtifactsDir = artifactsDir,
             EmitJsonSummaryPath = emitJson,
+            Io = _io,
         };
 
         var status = "passed";
@@ -142,14 +149,14 @@ public sealed class PalCommandExecutor
             status = "error";
             errorMsg = ex.Message;
             exitCode = ex.ExitCode;
-            Console.Error.WriteLine(errorMsg);
+            _io.StdErr.WriteLine(errorMsg);
         }
         catch (Exception ex)
         {
             status = string.IsNullOrWhiteSpace(context.FailureStatusOverride) ? "error" : context.FailureStatusOverride;
             errorMsg = ex.Message;
             exitCode = 1;
-            Console.Error.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
+            _io.StdErr.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
         }
         finally
         {
@@ -179,7 +186,7 @@ public sealed class PalCommandExecutor
 
         if (emitJson && !context.SuppressSummaryJsonLine)
         {
-            Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+            _io.StdOut.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
         }
 
         return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : exitCode;

@@ -45,7 +45,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                 "oracle status",
                 (ctx, _) =>
                 {
-                    RunOracleAction(ctx.RepoRoot, "status", outDir, rpgSourcePath: null, targetRpgName: "1.rpg", bundleManifest: null);
+                    RunOracleAction(ctx.RepoRoot, "status", outDir, rpgSourcePath: null, targetRpgName: "1.rpg", bundleManifest: null, ctx.Io.StdOut);
                     return Task.CompletedTask;
                 },
                 ct);
@@ -82,7 +82,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                 "oracle sync-save",
                 (ctx, _) =>
                 {
-                    RunOracleAction(ctx.RepoRoot, "sync-save", outDir, rpgSource, targetRpgName, bundleManifest: null);
+                    RunOracleAction(ctx.RepoRoot, "sync-save", outDir, rpgSource, targetRpgName, bundleManifest: null, ctx.Io.StdOut);
                     return Task.CompletedTask;
                 },
                 ct);
@@ -112,7 +112,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                 "oracle compose-review",
                 (ctx, _) =>
                 {
-                    RunOracleAction(ctx.RepoRoot, "compose-review", outDir, rpgSourcePath: null, targetRpgName: "1.rpg", bundleManifest);
+                    RunOracleAction(ctx.RepoRoot, "compose-review", outDir, rpgSourcePath: null, targetRpgName: "1.rpg", bundleManifest, ctx.Io.StdOut);
                     return Task.CompletedTask;
                 },
                 ct);
@@ -138,7 +138,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "oracle validate-review",
-                (_, _) =>
+                (ctx, _) =>
                 {
                     if (!File.Exists(reportPath))
                     {
@@ -152,7 +152,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                         throw new InvalidOperationException($"Invalid L4 review report: {string.Join("; ", check.Errors)}");
                     }
 
-                    Console.WriteLine(
+                    ctx.Io.StdOut.WriteLine(
                         $"L4 review report valid: P0={check.Counts.P0}, P1={check.Counts.P1}, " +
                         $"P2={check.Counts.P2}, Exempt={check.Counts.Exempt}, p0P1Zeroed={check.Counts.P0P1Zeroed}");
                     return Task.CompletedTask;
@@ -186,7 +186,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "oracle render-review",
-                (_, _) =>
+                (ctx, _) =>
                 {
                     if (!File.Exists(reportPath))
                     {
@@ -208,7 +208,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                     }
                     else
                     {
-                        Console.Write(markdown);
+                        ctx.Io.StdOut.Write(markdown);
                     }
 
                     return Task.CompletedTask;
@@ -233,7 +233,8 @@ public sealed partial class OracleCommandModule : IPalCommandModule
         string? outDir,
         string? rpgSourcePath,
         string targetRpgName,
-        string? bundleManifest)
+        string? bundleManifest,
+        TextWriter stdout)
     {
         var fullRepoRoot = Path.GetFullPath(repoRoot);
         var artifactsRoot = Path.Combine(fullRepoRoot, ".artifacts");
@@ -284,7 +285,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
                     .EnumerateFiles(oracleDir, "*", SearchOption.TopDirectoryOnly)
                     .Any(f => Path.GetFileName(f).Contains("sdlpal", StringComparison.OrdinalIgnoreCase));
                 var hasExeText = hasExe ? "true" : "false";
-                Console.WriteLine($"Reference Oracle ready: configured=true; outsideRepo=true; runnerBinaryDetected={hasExeText} (private path omitted)");
+                stdout.WriteLine($"Reference Oracle ready: configured=true; outsideRepo=true; runnerBinaryDetected={hasExeText} (private path omitted)");
                 break;
             }
 
@@ -292,7 +293,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
             {
                 var destPath = Path.Combine(oracleDir, targetRpgName);
                 File.Copy(rpgSourcePath!, destPath, overwrite: true);
-                Console.WriteLine($"Reference Oracle save anchor synced to slot '{targetRpgName}' (private path omitted).");
+                stdout.WriteLine($"Reference Oracle save anchor synced to slot '{targetRpgName}' (private path omitted).");
                 break;
             }
 
@@ -345,7 +346,7 @@ public sealed partial class OracleCommandModule : IPalCommandModule
 
                 var outFile = Path.Combine(resolvedOut, "l4-review-template.json");
                 File.WriteAllText(outFile, JsonSerializer.Serialize(template, PrettyJsonOptions) + "\n", Utf8NoBom);
-                Console.WriteLine($"L4 review template written to .artifacts ({anchors.Count} checkpoint(s)).");
+                stdout.WriteLine($"L4 review template written to .artifacts ({anchors.Count} checkpoint(s)).");
                 break;
             }
         }

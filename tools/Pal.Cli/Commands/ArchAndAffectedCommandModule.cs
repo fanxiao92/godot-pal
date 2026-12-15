@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Arch;
 using Pal.Cli.Cli;
 
@@ -39,7 +40,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                 "test check-boundary",
                 (ctx, _) =>
                 {
-                    UnitBoundaryChecker.Verify(ctx.RepoRoot, projects);
+                    UnitBoundaryChecker.Verify(ctx.RepoRoot, projects, ctx.Io.StdOut);
                     return Task.CompletedTask;
                 },
                 ct);
@@ -59,7 +60,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "test check-hygiene",
-                (ctx, token) => RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs, cancellationToken: token),
+                (ctx, token) => RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs, output: ctx.Io.StdOut, cancellationToken: token),
                 ct);
         });
         testCommand.Subcommands.Add(checkHygieneCommand);
@@ -124,23 +125,23 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
                     var gitInfo = await AffectedSelector.GetChangedFilesFromGitAsync(ctx.RepoRoot, baseRef, token).ConfigureAwait(false);
                     var sel = AffectedSelector.ResolveSelection(ctx.RepoRoot, gitInfo.Files, AffectedSelector.DefaultMapPath, forceAll);
 
-                    Console.WriteLine($"Affected selection (map v{sel.MapVersion}, base {gitInfo.BaseCommit}): mode={sel.Mode}");
-                    Console.WriteLine($"Reason: {sel.Reason}");
+                    ctx.Io.StdOut.WriteLine($"Affected selection (map v{sel.MapVersion}, base {gitInfo.BaseCommit}): mode={sel.Mode}");
+                    ctx.Io.StdOut.WriteLine($"Reason: {sel.Reason}");
                     foreach (var dec in sel.FileDecisions)
                     {
                         var rText = dec.Rules.Count > 0 ? string.Join(',', dec.Rules) : "<unmatched>";
                         var tText = dec.Targets.Count > 0 ? string.Join(',', dec.Targets) : "none";
-                        Console.WriteLine($"  {dec.File} -> [{rText}] -> {tText}");
+                        ctx.Io.StdOut.WriteLine($"  {dec.File} -> [{rText}] -> {tText}");
                     }
 
                     var selectedText = sel.Targets.Count > 0 ? string.Join(", ", sel.Targets) : "<none (no-op)>";
-                    Console.WriteLine($"Selected targets: {selectedText}");
+                    ctx.Io.StdOut.WriteLine($"Selected targets: {selectedText}");
 
                     if (explainOnly || string.Equals(sel.Mode, "no-op", StringComparison.OrdinalIgnoreCase))
                     {
                         if (string.Equals(sel.Mode, "no-op", StringComparison.OrdinalIgnoreCase))
                         {
-                            Console.WriteLine("NO-OP: No tests required for this change set.");
+                            ctx.Io.StdOut.WriteLine("NO-OP: No tests required for this change set.");
                         }
 
                         return;
@@ -162,14 +163,15 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             "test check-map",
             async (ctx, token) =>
             {
-                Console.WriteLine("==> Checking MSBuild dependency graph and tests/affected-map.json");
+                var logger = ctx.Io.CreateLogger<ArchAndAffectedCommandModule>();
+                logger.LogInformation("Checking MSBuild dependency graph and tests/affected-map.json");
                 var result = await AffectedSelector.CheckMapIntegrityAsync(ctx.RepoRoot, AffectedSelector.DefaultMapPath, token).ConfigureAwait(false);
                 if (!result.Passed)
                 {
                     throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", result.Errors));
                 }
 
-                Console.WriteLine($"PASS map self-check: {result.CheckedProjects} solution projects verified.");
+                ctx.Io.StdOut.WriteLine($"PASS map self-check: {result.CheckedProjects} solution projects verified.");
             },
             ct));
         testCommand.Subcommands.Add(checkMapCommand);
@@ -196,7 +198,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "test check-ledger",
-                (ctx, token) => CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update, ledgerPath, cancellationToken: token),
+                (ctx, token) => CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update, ledgerPath, output: ctx.Io.StdOut, cancellationToken: token),
                 ct);
         });
         testCommand.Subcommands.Add(checkLedgerCommand);
@@ -208,7 +210,7 @@ public sealed class ArchAndAffectedCommandModule : IPalCommandModule
         checkArchCommand.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "test check-arch",
-            (ctx, token) => ArchCheckOrchestrator.RunAsync(ctx.RepoRoot, cancellationToken: token),
+            (ctx, token) => ArchCheckOrchestrator.RunAsync(ctx.RepoRoot, output: ctx.Io.StdOut, cancellationToken: token),
             ct));
         testCommand.Subcommands.Add(checkArchCommand);
     }

@@ -116,7 +116,7 @@ public static class UnitBoundaryChecker
 
     public static void Verify(string repositoryRoot, IReadOnlyList<string>? projects = null, TextWriter? output = null)
     {
-        var writer = output ?? Console.Out;
+        var writer = output ?? TextWriter.Null;
         var selected = projects is null ? DefaultProjects : projects;
         if (selected.Count == 0)
         {

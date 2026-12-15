@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Cli;
 using Pal.Cli.Core;
 using Pal.Cli.Testing;
@@ -24,7 +25,7 @@ public sealed class LintCommandModule : IPalCommandModule
             return executor.ExecuteAsync(
                 parseResult,
                 "lint",
-                (ctx, token) => RunResourceLintAsync(ctx.RepoRoot, configuration, token),
+                (ctx, token) => RunResourceLintAsync(ctx.RepoRoot, configuration, token, ctx.Io),
                 ct);
         });
         rootCommand.Subcommands.Add(lintCommand);
@@ -40,8 +41,11 @@ public sealed class LintCommandModule : IPalCommandModule
     public static async Task RunResourceLintAsync(
         string repoRoot,
         string configuration = "Debug",
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.CreateLogger<LintCommandModule>();
         if (!string.Equals(configuration, "Debug", StringComparison.Ordinal) &&
             !string.Equals(configuration, "Release", StringComparison.Ordinal))
         {
@@ -51,7 +55,7 @@ public sealed class LintCommandModule : IPalCommandModule
         var projectPath = Path.Combine(repoRoot, "tests", "Pal.Game.Tests", "Pal.Game.Tests.csproj");
         var guardTargetsPath = ResolveLintTargetsPath(repoRoot);
 
-        Console.WriteLine("==> lint: compile Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine)");
+        logger.LogInformation("Running resource-loading compile lint: Configuration={Configuration}", configuration);
         var args = new[]
         {
             "build",

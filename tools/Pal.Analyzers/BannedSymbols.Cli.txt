@@ -1,6 +1,7 @@
-# Compile-time logging boundary for console CLI hosts: tools/Pal.Cli, tools/Pal.Extract, tools/Pal.SolveBattle (ADR-0018).
-# System.Console will be added in Phase 3 (#502) once all CLI hosts migrate to explicit TextWriter + ILogger<T>.
+# Compile-time logging & protocol I/O boundary for console CLI hosts: tools/Pal.Cli, tools/Pal.Extract, tools/Pal.SolveBattle (ADR-0018).
+# Only Program.cs protocol entry points may bind Console.In/Out/Error under narrow #pragma warning disable RS0030.
 
 T:Serilog.Log;禁止直接调用全局静态日志器 Serilog.Log（ADR-0018）；请在组合根创建 ILoggerFactory 并通过 ILogger<T> 注入。
 T:System.Diagnostics.Debug;禁止使用 System.Diagnostics.Debug 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
 T:System.Diagnostics.Trace;禁止使用 System.Diagnostics.Trace 输出诊断信息（ADR-0018）；请改用 ILogger<T> 结构化日志。
+T:System.Console;禁止绕过显式 TextWriter 或 ILogger<T> 直接调用 System.Console（ADR-0018）；协议/数据输出请注入 TextWriter，诊断日志请使用 ILogger<T>（仅 Program.cs 入口允许窄范围豁免）。
