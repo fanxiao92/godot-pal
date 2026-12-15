@@ -14,6 +14,10 @@ PHASE ?=
 FROM ?=
 FORMAT ?=
 OUT ?=
+ORACLE_ACTION ?= status
+ONLY ?= all
+OUT_DIR ?=
+ASSETS_PCK_DIR ?=
 ARGS ?=
 
 PAL_CLI_PROJ := tools/Pal.Cli/Pal.Cli.csproj
@@ -80,6 +84,18 @@ else
 OUT_ARG :=
 endif
 
+ifneq ($(strip $(OUT_DIR)),)
+OUT_DIR_ARG := --out-dir "$(OUT_DIR)"
+else
+OUT_DIR_ARG :=
+endif
+
+ifneq ($(strip $(ASSETS_PCK_DIR)),)
+ASSETS_PCK_DIR_ARG := --assets-pck-dir "$(ASSETS_PCK_DIR)"
+else
+ASSETS_PCK_DIR_ARG :=
+endif
+
 UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
 UNIT_PROJ_analyzers := tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj
 UNIT_PROJ_extract := tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj
@@ -90,7 +106,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
 
-.PHONY: help lint unit integration game e2e full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import
+.PHONY: help lint unit integration game e2e full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -116,6 +132,15 @@ help:
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
 	$(info   make godot-locate             Resolve and verify pinned Godot executable version)
 	$(info   make godot-import             Warm Godot --headless --editor --import cache for Pal.Game & Pal.Game.Tests)
+	$(info   make inspect                  Pure-.NET read-only world/script/map/corpus query (no Godot lock))
+	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
+	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
+	$(info   make sync-skills              Idempotently bridge .claude/skills -> .agents/skills)
+	$(info   make assets-prepare           Prepare 12-domain offline native assets (with Layer A audit) or single domain)
+	$(info   make assets-pack              Build canonical external .pck asset packs (ONLY=assets|audio|all))
+	$(info   make assets-status            Validate external .pck packs and report readiness status)
+	$(info   make assets-audit             Run pure-.NET Layer A campaign closure audit against raw archives)
+	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
@@ -131,6 +156,10 @@ help:
 	$(info   GODOT_PATH=<path>      Explicit Godot executable path)
 	$(info   PLATFORM=auto|win64|linux  Target platform for godot-install (default: auto))
 	$(info   DESTINATION=<dir>      Target directory for godot-install / godot-install-templates)
+	$(info   ORACLE_ACTION=<action> Oracle subcommand: status|sync-save|compose-review|validate-review|render-review)
+	$(info   ONLY=assets|audio|all  Pack subset for assets-pack (default: all))
+	$(info   OUT_DIR=<dir>          Output directory for assets-pack)
+	$(info   ASSETS_PCK_DIR=<dir>   Explicit external pack directory for assets-status / assets-audit)
 	$(info   ARGS=<extra args>      Pass additional CLI arguments through)
 
 lint:
@@ -183,6 +212,33 @@ godot-locate:
 
 godot-import:
 	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot import $(GODOT_PATH_ARG) $(ARGS)
+
+inspect:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- inspect $(ARGS)
+
+solve-battle:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- solve-battle $(ARGS)
+
+oracle:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- oracle $(ORACLE_ACTION) $(ARGS)
+
+sync-skills:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
+
+assets-prepare:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
+
+assets-pack:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets pack --only $(ONLY) $(OUT_DIR_ARG) $(GODOT_PATH_ARG) $(ARGS)
+
+assets-status:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets status $(ASSETS_PCK_DIR_ARG) $(ARGS)
+
+assets-audit:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets audit $(ASSETS_PCK_DIR_ARG) $(ARGS)
+
+assets-inspect:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:

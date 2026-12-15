@@ -34,7 +34,7 @@ public sealed class ExternalAssetPackTests : IDisposable
         WriteSyntheticStagingFixture();
         const string signature = "raw:sha256-0123456789abcdef";
 
-        var result = await RunPackScript("-Only", "all", "-PrepareSignature", signature);
+        var result = await RunPackScript("--only", "all", "--prepare-signature", signature);
         Assert.True(result.ExitCode == 0, result.Text);
         Assert.Contains("PAL_PACK_EXTERNAL_ASSETS:only=all;packs=2;", result.Text);
 
@@ -126,13 +126,13 @@ func _init() -> void:
         WriteSyntheticStagingFixture();
 
         string assetsOnlyDir = Path.Combine(root, "out-assets");
-        var assetsRes = await RunPackScript("-OutDir", assetsOnlyDir, "-Only", "assets", "-PrepareSignature", "sig-a");
+        var assetsRes = await RunPackScript("--out-dir", assetsOnlyDir, "--only", "assets", "--prepare-signature", "sig-a");
         Assert.True(assetsRes.ExitCode == 0, assetsRes.Text);
         Assert.True(File.Exists(Path.Combine(assetsOnlyDir, "pal-assets.pck")));
         Assert.False(File.Exists(Path.Combine(assetsOnlyDir, "pal-audio.pck")));
 
         string audioOnlyDir = Path.Combine(root, "out-audio");
-        var audioRes = await RunPackScript("-OutDir", audioOnlyDir, "-Only", "audio", "-PrepareSignature", "sig-u");
+        var audioRes = await RunPackScript("--out-dir", audioOnlyDir, "--only", "audio", "--prepare-signature", "sig-u");
         Assert.True(audioRes.ExitCode == 0, audioRes.Text);
         Assert.False(File.Exists(Path.Combine(audioOnlyDir, "pal-assets.pck")));
         Assert.True(File.Exists(Path.Combine(audioOnlyDir, "pal-audio.pck")));
@@ -147,7 +147,7 @@ func _init() -> void:
             "[remap]\nimporter=\"texture\"\n",
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        var result = await RunPackScript("-Only", "assets", "-PrepareSignature", "sig-import-residue");
+        var result = await RunPackScript("--only", "assets", "--prepare-signature", "sig-import-residue");
         Assert.Equal(1, result.ExitCode);
         Assert.Contains(".import", result.Text);
         Assert.False(File.Exists(Path.Combine(OutDir, "pal-assets.pck")));
@@ -165,7 +165,7 @@ func _init() -> void:
             "[gd_resource type=\"Resource\" format=3]\n[resource]\n",
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        var result = await RunPackScript("-Only", "assets", "-PrepareSignature", "sig-rogue-dir");
+        var result = await RunPackScript("--only", "assets", "--prepare-signature", "sig-rogue-dir");
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("BattleStory", result.Text);
         Assert.False(File.Exists(Path.Combine(OutDir, "pal-assets.pck")));
@@ -198,20 +198,19 @@ func _init() -> void:
     {
         var args = new List<string>
         {
-            "-NoProfile", "-NonInteractive", "-File",
-            Path.Combine(repo, "scripts", "Pack-ExternalAssets.ps1"),
-            "-SourceDir", SourceDir,
-            "-GodotPath", Godot,
+            "assets", "pack",
+            "--repo-root", repo,
+            "--input-dir", SourceDir,
+            "--godot-path", Godot,
         };
-        if (!extraArgs.Contains("-OutDir", StringComparer.OrdinalIgnoreCase))
+        if (!extraArgs.Contains("--out-dir", StringComparer.OrdinalIgnoreCase))
         {
-            args.Add("-OutDir");
+            args.Add("--out-dir");
             args.Add(OutDir);
         }
         args.AddRange(extraArgs);
 
-        return PrepareProcessRunner.RunWithEnv(
-            "pwsh",
+        return PrepareProcessRunner.RunPalCliWithEnv(
             new Dictionary<string, string> { ["PAL_PACK_SKIP_BUILD"] = "1" },
             args.ToArray());
     }

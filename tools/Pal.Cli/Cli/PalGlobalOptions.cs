@@ -59,6 +59,19 @@ public sealed class PalCommandContext
     public bool ResourceLintPassed { get; set; }
 
     public string? FailureStatusOverride { get; set; }
+
+    public bool SuppressSummaryJsonLine { get; set; }
+}
+
+public sealed class PalCliExitException : Exception
+{
+    public PalCliExitException(string message, int exitCode)
+        : base(message)
+    {
+        ExitCode = exitCode;
+    }
+
+    public int ExitCode { get; }
 }
 
 public interface IPalCommandModule
@@ -101,15 +114,24 @@ public sealed class PalCommandExecutor
 
         var status = "passed";
         string? errorMsg = null;
+        var exitCode = 0;
 
         try
         {
             await action(context, cancellationToken).ConfigureAwait(false);
         }
+        catch (PalCliExitException ex)
+        {
+            status = "error";
+            errorMsg = ex.Message;
+            exitCode = ex.ExitCode;
+            Console.Error.WriteLine(errorMsg);
+        }
         catch (Exception ex)
         {
             status = string.IsNullOrWhiteSpace(context.FailureStatusOverride) ? "error" : context.FailureStatusOverride;
             errorMsg = ex.Message;
+            exitCode = 1;
             Console.Error.WriteLine($"pal ({commandLabel}) failed: {errorMsg}");
         }
         finally
@@ -138,11 +160,11 @@ public sealed class PalCommandExecutor
             await onSummaryWritten(context, summary, cancellationToken).ConfigureAwait(false);
         }
 
-        if (emitJson)
+        if (emitJson && !context.SuppressSummaryJsonLine)
         {
             Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
         }
 
-        return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : 1;
+        return string.Equals(status, "passed", StringComparison.Ordinal) ? 0 : exitCode;
     }
 }

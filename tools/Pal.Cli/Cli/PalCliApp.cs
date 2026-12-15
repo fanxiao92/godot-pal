@@ -12,6 +12,11 @@ public static class PalCliApp
     {
         Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
+        if (args.Length > 0 && string.Equals(args[0], "solve-battle", StringComparison.Ordinal))
+        {
+            return await SolveBattleCommandModule.RunRawAsync(args[1..], cancellationToken).ConfigureAwait(false);
+        }
+
         var globalOptions = new PalGlobalOptions();
         var executor = new PalCommandExecutor(globalOptions);
         var rootCommand = BuildRootCommand(globalOptions, executor);
@@ -24,8 +29,7 @@ public static class PalCliApp
 
         try
         {
-            var exitCode = await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            return exitCode == 0 ? 0 : 1;
+            return await parseResult.InvokeAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -46,6 +50,11 @@ public static class PalCliApp
             new TestOrchestrationCommandModule(),
             new CiCommandModule(),
             new ReportCommandModule(),
+            new InspectCommandModule(),
+            new SolveBattleCommandModule(),
+            new OracleCommandModule(),
+            new SyncSkillsCommandModule(),
+            new AssetsCommandModule(),
         ];
 
         foreach (var module in modules)
@@ -59,10 +68,42 @@ public static class PalCliApp
     private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
     {
         var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
-        Console.Error.WriteLine($"pal: {errorMsg}");
+        var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
+        if (isSingleDomainPrepare)
+        {
+            Console.Error.WriteLine($"Prepare argument error: {errorMsg}");
+        }
+        else
+        {
+            Console.Error.WriteLine($"pal: {errorMsg}");
+        }
 
         PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
-        return 1;
+        return isSingleDomainPrepare ? 2 : 1;
+    }
+
+    private static bool IsSingleDomainPrepareInvocation(string[] rawArgs)
+    {
+        var sawAssets = false;
+        var sawPrepare = false;
+        var sawDomain = false;
+        foreach (var arg in rawArgs)
+        {
+            if (string.Equals(arg, "assets", StringComparison.OrdinalIgnoreCase))
+            {
+                sawAssets = true;
+            }
+            else if (sawAssets && string.Equals(arg, "prepare", StringComparison.OrdinalIgnoreCase))
+            {
+                sawPrepare = true;
+            }
+            else if (sawPrepare && (string.Equals(arg, "--domain", StringComparison.Ordinal) || arg.StartsWith("--domain=", StringComparison.Ordinal)))
+            {
+                sawDomain = true;
+            }
+        }
+
+        return sawAssets && sawPrepare && sawDomain;
     }
 
     private static int HandleUnhandledException(
@@ -86,8 +127,14 @@ public static class PalCliApp
         var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
         var emitJson = TryGetBoolFlag(parseResult, globalOptions.Json, rawArgs, "--json");
 
-        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         var commandLabel = InferCommandLabel(rawArgs);
+        if (string.Equals(commandLabel, "inspect", StringComparison.Ordinal))
+        {
+            // inspect guarantees zero disk writes inside the repository even on parse errors.
+            return;
+        }
+
+        var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
 
         var summary = new RunSummary
@@ -171,7 +218,9 @@ public static class PalCliApp
             var arg = rawArgs[i];
             if (arg.StartsWith('-'))
             {
-                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive")
+                if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive"
+                    or "--domain" or "--input" or "--output" or "--events" or "--mode" or "--timeout-seconds" or "--ffmpeg-path"
+                    or "--only" or "--out-dir" or "--input-dir" or "--source-dir" or "--prepare-signature" or "--assets-pck-dir" or "--prepared-dir")
                 {
                     i++;
                 }
