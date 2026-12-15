@@ -75,6 +75,64 @@ public static class ProcessRunner
         return new CapturedProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
     }
 
+    public static async Task<CapturedProcessResult> RunStreamingAndCaptureAsync(
+        string executable,
+        IEnumerable<string> arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken = default,
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+    {
+        var resolved = ResolveExecutableOnPath(executable);
+        var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.StandardOutputEncoding = Utf8NoBom;
+        psi.StandardErrorEncoding = Utf8NoBom;
+
+        using var process = new Process { StartInfo = psi };
+        var combined = new StringBuilder();
+        var stderr = new StringBuilder();
+        var sync = new object();
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (sync)
+                {
+                    combined.AppendLine(e.Data);
+                }
+
+                Console.WriteLine(e.Data);
+            }
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is not null)
+            {
+                lock (sync)
+                {
+                    combined.AppendLine(e.Data);
+                    stderr.AppendLine(e.Data);
+                }
+
+                Console.Error.WriteLine(e.Data);
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start process '{executable}'.");
+        }
+
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+
+        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        process.WaitForExit();
+        return new CapturedProcessResult(process.ExitCode, combined.ToString(), stderr.ToString());
+    }
+
     private static ProcessStartInfo CreateStartInfo(
         string resolvedExecutable,
         IEnumerable<string> arguments,
@@ -90,14 +148,13 @@ public static class ProcessRunner
         if (OperatingSystem.IsWindows() && IsWindowsBatchScript(resolvedExecutable))
         {
             psi.FileName = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/s");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(resolvedExecutable);
+            var quotedParts = new List<string> { QuoteCmdArg(resolvedExecutable) };
             foreach (var arg in arguments)
             {
-                psi.ArgumentList.Add(arg);
+                quotedParts.Add(QuoteCmdArg(arg));
             }
+
+            psi.Arguments = $"/d /s /c \"{string.Join(' ', quotedParts)}\"";
         }
         else
         {
@@ -131,6 +188,26 @@ public static class ProcessRunner
         var ext = Path.GetExtension(path);
         return string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase)
             || string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string QuoteCmdArg(string arg)
+    {
+        if (string.IsNullOrEmpty(arg))
+        {
+            return "\"\"";
+        }
+
+        var needsQuote = false;
+        foreach (var ch in arg)
+        {
+            if (char.IsWhiteSpace(ch) || ch is '&' or '|' or '<' or '>' or '^' or ';' or ',' or '=' or '(' or ')' or '"' or '%' or '!')
+            {
+                needsQuote = true;
+                break;
+            }
+        }
+
+        return needsQuote ? "\"" + arg.Replace("\"", "\\\"") + "\"" : arg;
     }
 
     internal static string ResolveExecutableOnPath(string executable)

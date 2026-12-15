@@ -28,6 +28,13 @@ public sealed class MakefileSmokeTests
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("game", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("e2e", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("full", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("report", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ci-dotnet", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ci-prepare", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("ci-game", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -149,6 +156,54 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, importCustom.ExitCode);
         Assert.Contains("-- godot import", importCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--godot-path \"/tmp/godot-bin\"", importCustom.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_TestOrchestrationAndCiAndReportTargets_ExpandCleanly()
+    {
+        var intPrepare = RunMake("-n", "integration", "PROJECT=prepare", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, intPrepare.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", intPrepare.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- test integration --project prepare", intPrepare.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", intPrepare.StdOut, StringComparison.Ordinal);
+
+        var gameRun = RunMake("-n", "game", "CATEGORY=Smoke", "FILTER=World", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, gameRun.ExitCode);
+        Assert.Contains("-- test game", gameRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--category \"Smoke\"", gameRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--filter \"World\"", gameRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", gameRun.StdOut, StringComparison.Ordinal);
+
+        var e2eRun = RunMake("-n", "e2e", "SCENARIO=world-new-game-cross-scene", "PHASE=0");
+        Assert.Equal(0, e2eRun.ExitCode);
+        Assert.Contains("-- test e2e --gpu", e2eRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--scenario \"world-new-game-cross-scene\"", e2eRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--phase \"0\"", e2eRun.StdOut, StringComparison.Ordinal);
+
+        var fullRun = RunMake("-n", "full");
+        Assert.Equal(0, fullRun.ExitCode);
+        Assert.Contains("-- test full", fullRun.StdOut, StringComparison.Ordinal);
+
+        var reportRun = RunMake("-n", "report", "FROM=.artifacts/pal/run1", "FORMAT=summary", "OUT=report.md");
+        Assert.Equal(0, reportRun.ExitCode);
+        Assert.Contains("-- report", reportRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--from \".artifacts/pal/run1\"", reportRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--format \"summary\"", reportRun.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--out \"report.md\"", reportRun.StdOut, StringComparison.Ordinal);
+
+        var ciDotnet = RunMake("-n", "ci-dotnet");
+        Assert.Equal(0, ciDotnet.ExitCode);
+        Assert.Contains("-- ci dotnet", ciDotnet.StdOut, StringComparison.Ordinal);
+
+        var ciPrepare = RunMake("-n", "ci-prepare", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, ciPrepare.ExitCode);
+        Assert.Contains("-- ci prepare", ciPrepare.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", ciPrepare.StdOut, StringComparison.Ordinal);
+
+        var ciGame = RunMake("-n", "ci-game", "GODOT_PATH=/tmp/godot-bin");
+        Assert.Equal(0, ciGame.ExitCode);
+        Assert.Contains("-- ci game", ciGame.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", ciGame.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
