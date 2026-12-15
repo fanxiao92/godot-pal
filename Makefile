@@ -4,6 +4,7 @@ DOTNET ?= dotnet
 CONFIG ?= Debug
 PROJECT ?=
 FILTER ?=
+BASE ?=
 GODOT_PATH ?=
 PLATFORM ?= auto
 DESTINATION ?=
@@ -17,6 +18,12 @@ ifneq ($(strip $(FILTER)),)
 FILTER_ARG := --filter "$(FILTER)"
 else
 FILTER_ARG :=
+endif
+
+ifneq ($(strip $(BASE)),)
+BASE_ARG := --base "$(BASE)"
+else
+BASE_ARG :=
 endif
 
 ifneq ($(strip $(GODOT_PATH)),)
@@ -41,7 +48,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
 
-.PHONY: help lint unit integration lint-guard godot-install godot-install-templates godot-locate godot-import
+.PHONY: help lint unit integration lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -51,6 +58,10 @@ help:
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
 	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|analyzers|extract|solver|cli))
 	$(info   make integration              Run pure-.NET integration tests (PROJECT=extract|solver|cli))
+	$(info   make affected                 Select and run affected tests from git diff (BASE=<ref>, ARGS=--explain))
+	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
+	$(info   make check-arch               Run unit boundary, repo hygiene, map self-check, ledger, and analyzer build)
+	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
 	$(info   make lint-guard               Run Pal.Cli resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
@@ -61,6 +72,7 @@ help:
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
 	$(info   PROJECT=<name>         Scope unit or integration to a single test project)
 	$(info   FILTER=<expr>          Pass --filter "<expr>" to dotnet test)
+	$(info   BASE=<ref>             Git base ref for make affected)
 	$(info   GODOT_PATH=<path>      Explicit Godot executable path for godot-locate / godot-import)
 	$(info   PLATFORM=auto|win64|linux  Target platform for godot-install (default: auto))
 	$(info   DESTINATION=<dir>      Target directory for godot-install / godot-install-templates)
@@ -71,6 +83,18 @@ lint:
 
 lint-guard:
 	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
+
+affected:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(ARGS)
+
+check-map:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
+
+check-arch:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-arch $(ARGS)
+
+check-ledger:
+	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)
 
 godot-install:
 	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)

@@ -1,0 +1,338 @@
+using Pal.Cli.Tests.Fixtures;
+using Xunit;
+
+namespace Pal.Cli.Tests;
+
+public sealed class UnitBoundaryTests : IDisposable
+{
+    private readonly string _root;
+
+    public UnitBoundaryTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "unit 边界 godot-pal " + Guid.NewGuid().ToString("N"));
+        ResetFixture();
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_root))
+            {
+                Directory.Delete(_root, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup.
+        }
+    }
+
+    private void Put(string relativePath, string content)
+    {
+        var full = Path.Combine(_root, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        FakeRepoFixture.WriteFile(full, content);
+    }
+
+    private void ResetFixture()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+
+        Directory.CreateDirectory(_root);
+        Put("src/Pal.Core/Pal.Core.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        Put("tools/Pal.Extract/Pal.Extract.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><PackageReference Include=\"coverlet.collector\" Version=\"6.0.4\" /></ItemGroup></Project>");
+        Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><Compile Include=\"../Pal.Extract.Tests/Fixtures/Yj2TestData.cs\" Link=\"Fixtures/Yj2TestData.cs\" /></ItemGroup></Project>");
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs", "using System.IO; class Pure { string 中文 = \"File.ReadAllText 不是调用\"; /* Directory.CreateDirectory */ }");
+        Put("tests/Pal.Extract.UnitTests/PngTests.cs", "using System.IO; using System.IO.Compression; class Png { void Read() { using var m = new MemoryStream(); using var r = new BinaryReader(m); using var z = new ZLibStream(m, CompressionMode.Decompress); } }");
+        Put("tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs", "class Yj2TestData { static byte[] Data() => new byte[] { 1, 2 }; }");
+        Put("tools/Pal.Extract/Program.cs", "class Program { static void Main() { System.IO.File.ReadAllText(\"production I/O is not a unit fixture\"); } }");
+        Put("NuGet.Config", "<configuration><packageSources><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" /></packageSources></configuration>");
+        Put("Makefile", ".PHONY: help\n");
+        Put("pal.ps1", "# approved front-door entry during transition\n");
+        Put("src/Pal.BattleSolver/Pal.BattleSolver.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" /><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /></ItemGroup></Project>");
+        Put("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.BattleSolver/Pal.BattleSolver.csproj\" /><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /><Compile Include=\"../Fixtures/SolverBattleFixture.cs\" Link=\"SolverBattleFixture.cs\" /></ItemGroup></Project>");
+        Put("tests/Pal.BattleSolver.UnitTests/SolverTests.cs", "class SolverTests { int Result = 1; }");
+        Put("tests/Fixtures/SolverBattleFixture.cs", "class SolverBattleFixture { int[] State = new int[] { 1 }; }");
+    }
+
+    private ProcessRunResult RunBoundary(params string[] projects)
+    {
+        var args = new List<string> { "test", "check-boundary", "--repo-root", _root, "--out", Path.Combine(_root, ".artifacts", "boundary-out") };
+        foreach (var project in projects)
+        {
+            args.Add("--project");
+            args.Add(project);
+        }
+
+        return PalCliProcessRunner.RunCli(args, workingDirectory: Path.GetTempPath());
+    }
+
+    private static string CombinedOutput(ProcessRunResult result) => result.StdOut + "\n" + result.StdErr;
+
+    [Fact]
+    public void DefaultSelection_PassesPureProjectsWithUnicodePathsAndSolver()
+    {
+        var result = RunBoundary();
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("PASS unit-boundary: core", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PASS unit-boundary: cli-unit", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PASS unit-boundary: solver", result.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LocalPackageCacheAndArtifacts_CoexistWithoutMutation()
+    {
+        Put(".packages/gdunit/cached.nupkg", "artificial cache bytes: File.ReadAllText is not a unit compilation source");
+        Put(".artifacts/pal/run/run-summary.json", "{\"status\":\"passed\"}");
+        var cachePath = Path.Combine(_root, ".packages", "gdunit", "cached.nupkg");
+        var before = File.ReadAllBytes(cachePath);
+
+        var result = RunBoundary();
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(before, File.ReadAllBytes(cachePath));
+    }
+
+    [Theory]
+    [InlineData("", "[boundary:project-reference]")]
+    [InlineData("<ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" /><ProjectReference Include=\"../Pal.Core/Pal.Core.csproj\" />", "[boundary:project-reference]")]
+    [InlineData("<ProjectReference Include=\"../Pal.Game/Pal.Game.csproj\" />", "[boundary:project-reference]")]
+    public void Solver_MissingDuplicateOrForbiddenReference_Rejected(string refXml, string expectedDiagnostic)
+    {
+        Put("src/Pal.BattleSolver/Pal.BattleSolver.csproj",
+            $"<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>{refXml}<PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" /></ItemGroup></Project>");
+
+        var result = RunBoundary("solver");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains(expectedDiagnostic, CombinedOutput(result), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj", true)]
+    [InlineData("src/Pal.BattleSolver/Pal.BattleSolver.csproj", false)]
+    [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", true)]
+    [InlineData("tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj", false)]
+    public void Solver_MissingPureSymbolTableOrAnalyzer_Rejected(string relativePath, bool removeAdditionalFiles)
+    {
+        var full = Path.Combine(_root, relativePath.Replace('/', Path.DirectorySeparatorChar));
+        var content = File.ReadAllText(full);
+        content = removeAdditionalFiles
+            ? content.Replace("<AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" />", string.Empty, StringComparison.Ordinal)
+            : content.Replace("<PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" />", string.Empty, StringComparison.Ordinal);
+        File.WriteAllText(full, content);
+
+        var result = RunBoundary("solver");
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[boundary:pure-symbols]", CombinedOutput(result), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SharedFixtures_AreInspectedForForbiddenTokens()
+    {
+        Put("tests/Fixtures/SolverBattleFixture.cs", "class SolverBattleFixture { string Leak = File.ReadAllText(\"fixture\"); }");
+        var solverRes = RunBoundary("solver");
+        Assert.Equal(1, solverRes.ExitCode);
+        Assert.Contains("[boundary:source-forbidden]", CombinedOutput(solverRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><Compile Include=\"../Fixtures/BattleSessionTestDriver.cs\" Link=\"BattleSessionTestDriver.cs\" /></ItemGroup></Project>");
+        Put("tests/Fixtures/BattleSessionTestDriver.cs", "class BattleSessionTestDriver { int[] State = new int[] { 1 }; }");
+        var okRes = RunBoundary("core");
+        Assert.Equal(0, okRes.ExitCode);
+
+        Put("tests/Fixtures/BattleSessionTestDriver.cs", "class BattleSessionTestDriver { string Leak = File.ReadAllText(\"fixture\"); }");
+        var badRes = RunBoundary("core");
+        Assert.Equal(1, badRes.ExitCode);
+        Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Extract.Tests/Fixtures/Yj2TestData.cs", "class Yj2TestData { static string Leak = File.ReadAllText(\"linked initializer\"); }");
+        var yj2Res = RunBoundary();
+        Assert.Equal(1, yj2Res.ExitCode);
+        Assert.Contains("[boundary:source-forbidden]", CombinedOutput(yj2Res), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RootFilesAndDirectories_EnforceAllowlist()
+    {
+        Put(".packages", "a file cannot impersonate the approved cache directory");
+        var spoofRes = RunBoundary();
+        Assert.Equal(1, spoofRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root file: .packages", CombinedOutput(spoofRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("_pb2.py", "# stray helper");
+        var strayRes = RunBoundary();
+        Assert.Equal(1, strayRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root file: _pb2.py", CombinedOutput(strayRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Directory.CreateDirectory(Path.Combine(_root, "scratch"));
+        var dirRes = RunBoundary();
+        Assert.Equal(1, dirRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root directory: scratch", CombinedOutput(dirRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Directory.CreateDirectory(Path.Combine(_root, "samples"));
+        var samplesRes = RunBoundary();
+        Assert.Equal(1, samplesRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root directory: samples", CombinedOutput(samplesRes), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("Directory.Build.targets", "<Project><Target Name=\"Hidden\"><Exec Command=\"echo deployment\" /></Target></Project>");
+        var rootImportRes = RunBoundary();
+        Assert.Equal(1, rootImportRes.ExitCode);
+        Assert.Contains("[boundary:root-files] Unexpected root file: Directory.Build.targets", CombinedOutput(rootImportRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ProjectShapeAndTransitiveReferences_EnforceStrictRules()
+    {
+        Put("tests/forbidden.cs", "class Forbidden { static string Leak = File.ReadAllText(\"outside\"); }");
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><compile Include=\"../forbidden.cs\" Link=\"Leak.cs\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tools/Pal.Extract/Pal.Extract.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><projectreference Include=\"../../src/Pal.Game/Pal.Game.csproj\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-reference]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../../src/Pal.Game/Pal.Game.csproj\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-reference]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tools/Pal.Extract/Pal.Extract.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><Target Name=\"Deploy\" AfterTargets=\"Build\"><Copy SourceFiles=\"a\" DestinationFolder=\"cli\" /></Target></Project>");
+        Assert.Contains("[boundary:build-target]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("src/Directory.Build.targets", "<Project><Target Name=\"Hidden\"><Exec Command=\"echo deployment\" /></Target></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:test-project]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("src/Pal.Core/Pal.Core.csproj", "<Project>");
+        Assert.Contains("[boundary:project-read]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<Project Sdk=\"Godot.NET.Sdk/4.7.2\" />")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><Import Project=\"heavy.targets\" /></Project>")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"gdUnit4.api\" Version=\"1\" /></ItemGroup></Project>")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><Reference Include=\"Pal.Extract.IntegrationTests\" /></ItemGroup></Project>")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><PostBuildEvent>echo 部署</PostBuildEvent></PropertyGroup></Project>")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><None Include=\"cli.exe\" CopyToOutputDirectory=\"Always\" /></ItemGroup></Project>")]
+    [InlineData("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup Condition=\"true\"><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>")]
+    public void UnsupportedProjectShapes_Rejected(string xml)
+    {
+        Put("tools/Pal.Extract/Pal.Extract.csproj", xml);
+        var result = RunBoundary();
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(result), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("class C { C() { File.ReadAllText(\"constructor\"); } }")]
+    [InlineData("class C { static string x = Directory.GetCurrentDirectory(); }")]
+    [InlineData("class C { [CaseSensitiveFileSystemFact] void Test() {} }")]
+    [InlineData("class C { static object Data => File.ReadAllBytes(\"provider\"); }")]
+    [InlineData("class C { static object Data() { return new ProcessStartInfo(); } }")]
+    [InlineData("class C { CliProcess helper; }")]
+    [InlineData("class C { DirectoryLinkFixture helper; }")]
+    [InlineData("class C { MkfFixture helper; }")]
+    [InlineData("using F = System.IO.File; class C { string Data = F.ReadAllText(\"alias\"); }")]
+    [InlineData("class C { string Data = $\"{File.ReadAllText(\"interpolated\")}\"; }")]
+    public void ForbiddenUnitSourceTokens_Rejected(string source)
+    {
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs", source);
+        var result = RunBoundary();
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("[boundary:source-forbidden]", CombinedOutput(result), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RawAndVerbatimLiterals_AreIgnoredWhileSubsequentCallsAreCaught()
+    {
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
+            "class C { string Data = @\"verbatim \"\"File.ReadAllText\"\"\"; string Raw = \"\"\"File.ReadAllText\"\"\"; }");
+        var okRes = RunBoundary("core");
+        Assert.Equal(0, okRes.ExitCode);
+
+        Put("tests/Pal.Core.UnitTests/人工 Tests.cs",
+            "class C { string Pure = \"\"\"\"safe\"\"\"\"; string Leak = File.ReadAllText(\"初始化\"); }");
+        var badRes = RunBoundary("core");
+        Assert.Equal(1, badRes.ExitCode);
+        Assert.Contains("人工 Tests.cs:1 forbidden unit fixture token: File", CombinedOutput(badRes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SelectionValidation_AndSourceLinkRules_Enforced()
+    {
+        Assert.Contains("[boundary:selection]", CombinedOutput(RunBoundary("integration")), StringComparison.Ordinal);
+        Assert.Contains("[boundary:selection]", CombinedOutput(RunBoundary("core", "core")), StringComparison.Ordinal);
+
+        File.Delete(Path.Combine(_root, "tests", "Pal.Core.UnitTests", "Pal.Core.UnitTests.csproj"));
+        Assert.Contains("[boundary:project-missing]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        File.Delete(Path.Combine(_root, "tests", "Pal.Core.UnitTests", "人工 Tests.cs"));
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><Compile Include=\"../Pal.Extract.Tests/**/*.cs\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><Compile Include=\"../Pal.Extract.IntegrationTests/CliProcess.cs\" Link=\"Helper.cs\" /></ItemGroup></Project>");
+        Put("tests/Pal.Extract.IntegrationTests/CliProcess.cs", "// empty");
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+
+        ResetFixture();
+        File.Delete(Path.Combine(_root, "tests", "Pal.Extract.Tests", "Fixtures", "Yj2TestData.cs"));
+        Assert.Contains("[boundary:source-selection]", CombinedOutput(RunBoundary()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnalyzersAndBannedSymbolsAndInternalsVisibleTo_AllowlistEnforced()
+    {
+        Put(".editorconfig", "root = true");
+        Put("ARCHITECTURE.md", "# Architecture");
+        Directory.CreateDirectory(Path.Combine(_root, ".agents"));
+        Directory.CreateDirectory(Path.Combine(_root, ".claude"));
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.CodeAnalysis.BannedApiAnalyzers\" Version=\"3.3.4\" /><AdditionalFiles Include=\"../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt\" Link=\"BannedSymbols.PureDotNet.txt\" /><ProjectReference Include=\"../../tools/Pal.Analyzers/Pal.Analyzers.csproj\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" /><AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Extract</_Parameter1></AssemblyAttribute></ItemGroup></Project>");
+        Assert.Equal(0, RunBoundary("core").ExitCode);
+
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><AdditionalFiles Include=\"../../tools/Pal.Analyzers/Other.txt\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" OutputItemType=\"Analyzer\" ReferenceOutputAssembly=\"false\" /></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Game</_Parameter1></AssemblyAttribute></ItemGroup></Project>");
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
+    }
+}

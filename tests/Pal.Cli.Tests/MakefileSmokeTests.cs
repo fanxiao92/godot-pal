@@ -20,16 +20,47 @@ public sealed class MakefileSmokeTests
         Assert.Contains("lint", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("unit", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("integration", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("affected", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("check-map", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("check-arch", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("check-ledger", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-install-templates", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-locate", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("godot-import", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("ARGS", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("GODOT_PATH", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PLATFORM", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("DESTINATION", result.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_AffectedAndArchTargets_ExpandPalCliCommandsCleanly()
+    {
+        var affectedDefault = RunMake("-n", "affected");
+        Assert.Equal(0, affectedDefault.ExitCode);
+        Assert.Contains("dotnet run --project tools/Pal.Cli/Pal.Cli.csproj --configuration Debug -- test affected", affectedDefault.StdOut, StringComparison.Ordinal);
+
+        var affectedScoped = RunMake("-n", "affected", "BASE=origin/main", "ARGS=--explain");
+        Assert.Equal(0, affectedScoped.ExitCode);
+        Assert.Contains("--base \"origin/main\"", affectedScoped.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--explain", affectedScoped.StdOut, StringComparison.Ordinal);
+
+        var checkMap = RunMake("-n", "check-map");
+        Assert.Equal(0, checkMap.ExitCode);
+        Assert.Contains("test check-map", checkMap.StdOut, StringComparison.Ordinal);
+
+        var checkArch = RunMake("-n", "check-arch");
+        Assert.Equal(0, checkArch.ExitCode);
+        Assert.Contains("test check-arch", checkArch.StdOut, StringComparison.Ordinal);
+
+        var checkLedger = RunMake("-n", "check-ledger", "ARGS=--update");
+        Assert.Equal(0, checkLedger.ExitCode);
+        Assert.Contains("test check-ledger", checkLedger.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--update", checkLedger.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
