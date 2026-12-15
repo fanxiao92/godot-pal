@@ -88,7 +88,6 @@ public static class RepoHygieneChecker
         "--story-" + "profile",
         "--dynamic-" + "profile",
         "--world-" + "manifest",
-        "assets " + "prepare",
     ];
 
     private static readonly Regex RetiredLiteralRegex = new(
@@ -949,13 +948,7 @@ public static class RepoHygieneChecker
         }
 
         var literalScanFiles = new List<string>();
-        var palFile = Path.Combine(root, "pal.ps1");
-        if (File.Exists(palFile))
-        {
-            literalScanFiles.Add(palFile);
-        }
-
-        foreach (var scanRootRel in new[] { "src", "tests", "scripts", "tools", ".agents/skills" })
+        foreach (var scanRootRel in new[] { "src", "tests", "tools", ".agents/skills" })
         {
             var scanRootAbs = Path.Combine(root, scanRootRel.Replace('/', Path.DirectorySeparatorChar));
             if (!Directory.Exists(scanRootAbs))
@@ -975,9 +968,7 @@ public static class RepoHygieneChecker
         foreach (var litFile in literalScanFiles)
         {
             var relLit = RepoRootResolver.ConvertToRepoRelativePath(root, litFile);
-            if (relLit.Equals("scripts/Test-RepoHygiene.ps1", StringComparison.OrdinalIgnoreCase) ||
-                relLit.Equals("tests/RepoHygiene.Tests.ps1", StringComparison.OrdinalIgnoreCase) ||
-                relLit.Equals("tools/Pal.Cli/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
+            if (relLit.Equals("tools/Pal.Cli/Arch/RepoHygieneChecker.cs", StringComparison.OrdinalIgnoreCase) ||
                 relLit.Equals("tests/Pal.Cli.Tests/RepoHygieneTests.cs", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -986,12 +977,6 @@ public static class RepoHygieneChecker
             var litText = File.ReadAllText(litFile, Encoding.UTF8);
             foreach (Match lm in RetiredLiteralRegex.Matches(litText))
             {
-                if (relLit.Equals("tests/PalFrontDoor.Tests.ps1", StringComparison.OrdinalIgnoreCase) &&
-                    lm.Value == "assets " + "prepare")
-                {
-                    continue;
-                }
-
                 failures.Add($"[hygiene:retired-literal] {relLit} references retired M15 contract literal '{lm.Value}'");
                 break;
             }

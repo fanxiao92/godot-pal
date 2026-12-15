@@ -29,9 +29,8 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           global-json-file: global.json
-      - name: Run pal.ps1 ci dotnet
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 ci dotnet --out "${{ runner.temp }}/pal-ci-dotnet"
+      - name: Run Pal.Cli ci dotnet
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- ci dotnet --out "${{ runner.temp }}/pal-ci-dotnet"
       - name: Upload dotnet artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
@@ -63,14 +62,11 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install pinned Godot
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
       - name: Warm Godot import cache
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot import --out "${{ runner.temp }}/pal-godot-import"
-      - name: Run pal.ps1 ci prepare
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 ci prepare --out "${{ runner.temp }}/pal-ci-prepare"
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import"
+      - name: Run Pal.Cli ci prepare
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- ci prepare --out "${{ runner.temp }}/pal-ci-prepare"
       - name: Upload prepare artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
@@ -98,14 +94,11 @@ jobs:
         with:
           global-json-file: global.json
       - name: Install pinned Godot
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot install --destination "${{ runner.temp }}/godot" --out "${{ runner.temp }}/pal-godot-install"
       - name: Warm Godot import cache
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 godot import --out "${{ runner.temp }}/pal-godot-import"
-      - name: Run pal.ps1 ci game
-        shell: pwsh
-        run: pwsh -NoProfile -NonInteractive -File ./pal.ps1 ci game --out "${{ runner.temp }}/pal-ci-game"
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- godot import --out "${{ runner.temp }}/pal-godot-import"
+      - name: Run Pal.Cli ci game
+        run: dotnet run --project tools/Pal.Cli/Pal.Cli.csproj -- ci game --out "${{ runner.temp }}/pal-ci-game"
       - name: Upload game artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)

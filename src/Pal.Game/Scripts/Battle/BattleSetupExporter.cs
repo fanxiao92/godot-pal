@@ -18,7 +18,7 @@ internal sealed class BattleSetupExporter
     {
         this.relativeDirectory = ValidateDirectory(relativeDirectory);
         var directory = new DirectoryInfo(projectDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "pal.ps1"))) directory = directory.Parent;
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "GodotPal.sln"))) directory = directory.Parent;
         repository = directory?.FullName ?? throw new InvalidDataException("Battle export requires a repository checkout.");
     }
 

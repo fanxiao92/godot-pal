@@ -23,6 +23,26 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         };
         c1DemoPolicyCommand.SetAction((_, _) => Task.FromResult(C1DemoPolicyRunner.Run()));
         rootCommand.Subcommands.Add(c1DemoPolicyCommand);
+
+        var fixtureModeOption = new Option<string?>("--mode")
+        {
+            Description = "Process fixture mode: InheritedParent|InheritedChild|Live|Output.",
+        };
+        var fixtureChildPidOption = new Option<string?>("--child-pid-file")
+        {
+            Description = "Optional file path where InheritedParent writes the spawned child PID.",
+        };
+        var processFixtureCommand = new Command("process-fixture", "Internal cross-platform process capture test fixture.")
+        {
+            Hidden = true,
+        };
+        processFixtureCommand.Options.Add(fixtureModeOption);
+        processFixtureCommand.Options.Add(fixtureChildPidOption);
+        processFixtureCommand.SetAction((parseResult, _) =>
+            Task.FromResult(ProcessFixtureRunner.Run(
+                parseResult.GetValue(fixtureModeOption),
+                parseResult.GetValue(fixtureChildPidOption))));
+        rootCommand.Subcommands.Add(processFixtureCommand);
     }
 
     private static void RegisterUnitCommand(Command testCommand, PalCommandExecutor executor)

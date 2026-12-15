@@ -176,7 +176,6 @@ public sealed class RepoHygieneTests : IDisposable
             "--story-" + "profile",
             "--dynamic-" + "profile",
             "--world-" + "manifest",
-            "assets " + "prepare",
         ];
 
         foreach (var lit in retiredLiterals)
@@ -188,7 +187,7 @@ public sealed class RepoHygieneTests : IDisposable
         }
 
         ResetFixture();
-        Put(".agents/skills/sample/SKILL.md", "# Sample\nRun ./pal.ps1 " + "assets " + "prepare\n");
+        Put(".agents/skills/sample/SKILL.md", "# Sample\nUse " + "Assets/" + "T3Real\n");
         Assert.Contains("[hygiene:retired-literal]", Combined(RunHygiene()), StringComparison.Ordinal);
     }
 

@@ -13,7 +13,7 @@ namespace Pal.Game.Tests.E2E;
 
 /// <summary>
 /// M12-4 (#378) controlled C1 subsegment ExternalPolicyBridge + offline ReplayTrace GPU verification.
-/// Executed serially on local GPU via `./pal.ps1 test e2e --gpu --scope full --filter ...`.
+/// Executed serially on local GPU via `make e2e ARGS="--scope full --filter ..."`.
 /// </summary>
 [TestSuite, RequireGodotRuntime]
 [TestCategory("E2E"), TestCategory("RealAssets")]
@@ -27,8 +27,10 @@ public class M12ControlledAiAndC1Tests
             throw new InvalidOperationException("M12-4 GPU test requires a graphical renderer.");
 
         string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
-        string demoScript = Path.Combine(repoRoot, "scripts", "pal", "Invoke-C1DemoPolicy.ps1");
-        AssertThat(File.Exists(demoScript)).IsTrue();
+        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Cli", "bin", "Debug", "net10.0", "Pal.Cli.dll");
+        string[] policyArgs = File.Exists(palCliDll)
+            ? [palCliDll, "c1-demo-policy"]
+            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Cli", "Pal.Cli.csproj"), "--", "c1-demo-policy"];
 
         string artifactsDir = OS.GetEnvironment("PAL_E2E_ARTIFACTS_DIR");
         if (string.IsNullOrWhiteSpace(artifactsDir))
@@ -111,8 +113,8 @@ public class M12ControlledAiAndC1Tests
 
             using var bridge = new ExternalPolicyBridge(
                 "c1-demo-ai",
-                "pwsh",
-                ["-NoProfile", "-NonInteractive", "-File", demoScript],
+                System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+                policyArgs,
                 stepTimeoutMs: 15000);
 
             recordedTrace = await driver.RunPolicyAsync(

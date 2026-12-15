@@ -34,13 +34,9 @@
         "tests/Pal.Game.Tests/project.godot",
         ".gitattributes",
         ".gitignore",
-        "scripts/**",
         "tools/Pal.Cli/**",
         "tests/Pal.Cli.Tests/**",
         "Makefile",
-        "pal.ps1",
-        "tests/PalLint.Tests.ps1",
-        "tests/affected-map.psd1",
         "tests/affected-map.json",
         ".github/**"
       ],

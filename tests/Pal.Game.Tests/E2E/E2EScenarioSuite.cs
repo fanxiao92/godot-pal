@@ -550,13 +550,15 @@ public class E2EHarnessSmokeTests
     public async Task M12_4_external_policy_bridge_ndjson_protocol_and_offline_replay_work_headless()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
-        string demoScript = Path.Combine(repoRoot, "scripts", "pal", "Invoke-C1DemoPolicy.ps1");
-        AssertThat(File.Exists(demoScript)).IsTrue();
+        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Cli", "bin", "Debug", "net10.0", "Pal.Cli.dll");
+        string[] policyArgs = File.Exists(palCliDll)
+            ? [palCliDll, "c1-demo-policy"]
+            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Cli", "Pal.Cli.csproj"), "--", "c1-demo-policy"];
 
         using var bridge = new ExternalPolicyBridge(
             "c1-demo-ai",
-            "pwsh",
-            ["-NoProfile", "-NonInteractive", "-File", demoScript],
+            System.Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
+            policyArgs,
             stepTimeoutMs: 15000);
 
         var obs0 = new PlaytestObservation { StepIndex = 0, Scenario = "c1-ai", SegmentName = "S0-sub", SubGoal = "Explore" };
