@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Pal.Core.State;
 using Pal.Core.Events;
 using Pal.Core.Dialogue;
@@ -34,7 +35,7 @@ internal sealed class BattleExecution
 
     internal BattleExecution(BattleSetup setup, BattleDataRepository repository, int acknowledged = 0,
         bool enablePresentationPauses = false, IReadOnlyDictionary<int, bool>? choiceDecisions = null,
-        bool captureEventStates = true, int? autoContinueUntilRound = null)
+        bool captureEventStates = true, int? autoContinueUntilRound = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(setup);
         ArgumentNullException.ThrowIfNull(repository);
@@ -75,7 +76,8 @@ internal sealed class BattleExecution
             random, equipment, runEnemyBattleEndScripts: true, isBossBattle: this.setup.Configuration.IsBoss,
             readRoleHookScript: ReadRoleHookScript, cashLiveState: cash, enableCombatScripts: true,
             runEnemyScript: (combat, address, slot) => RunScript(address, slot, combat).NextEntry,
-            boundEquipmentBattleSpriteIds: data.Content.BoundEquipmentBattleSpriteIds);
+            boundEquipmentBattleSpriteIds: data.Content.BoundEquipmentBattleSpriteIds,
+            loggerFactory: loggerFactory);
         lifecycle.BindMagicContext(data.Objects, magics, data.BattlefieldMagicEffects);
         lifecycle.BindPoisonContext(poisons,
             (address, role) => RunScript(address, role, lifecycle.ActiveCombat!).NextEntry,

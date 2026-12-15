@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.Cutscene;
@@ -60,6 +62,8 @@ public sealed partial class DynamicEventWorld
     private int paletteApplyRevision;
     private int screenBufferRevision;
     private readonly bool isCampaignWorld;
+    private readonly ILoggerFactory _loggerFactory;
+    private readonly ILogger<DynamicEventWorld> _logger;
 
     /// <summary>Event objects belonging to the currently active scene (in legacy single-scene mode, all objects).</summary>
     public IReadOnlyList<DynamicEventObject> Objects => activeObjects;
@@ -96,7 +100,7 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c 0x004A wNumBattleField word; 0 until a verb writes it.</summary>
     public int Battlefield { get; internal set; }
     /// <summary>Explicit-time audio control state machine (BGM tracks, fades, CD fallback, SFX queue).</summary>
-    public AudioStateMachine Audio { get; } = new();
+    public AudioStateMachine Audio { get; }
     /// <summary>script.c 0x0045 wNumBattleMusic word (synchronized with Audio.BattleMusicId).</summary>
     public int BattleMusic
     {
@@ -195,10 +199,12 @@ public sealed partial class DynamicEventWorld
     /// <summary>Copies the current world and all live roles into independently owned mutable
     /// storage. Call under the world's normal single-update ownership; no events execute and
     /// no WorldChanged subscribers are retained. Frozen static identity may remain shared.</summary>
-    public DynamicEventWorld CreateIsolatedCopy() => new(this);
+    public DynamicEventWorld CreateIsolatedCopy(ILoggerFactory? loggerFactory = null) => new(this, loggerFactory);
 
-    private DynamicEventWorld(DynamicEventWorld source)
+    private DynamicEventWorld(DynamicEventWorld source, ILoggerFactory? loggerFactory = null)
     {
+        _loggerFactory = loggerFactory ?? source._loggerFactory;
+        _logger = _loggerFactory.CreateLogger<DynamicEventWorld>();
         isCampaignWorld = source.isCampaignWorld;
         allObjects = Array.AsReadOnly(source.allObjects.Select(obj => new DynamicEventObject(obj.Initial)
         {
@@ -275,7 +281,7 @@ public sealed partial class DynamicEventWorld
     /// <summary>Normal New Game factory (global.c PAL_LoadDefaultGame + PAL_InitGameData):
     /// wNumScene=1, fEnteringScene=true, partyoffset=(160,112), viewport=(0,0), wPartyDirection=0,
     /// wLayer=0, wChaseRange=1, rgTrail[5]/followers zero, 8-track exp .Level synced.</summary>
-    public static NewGameWorldBundle CreateNewGame(CampaignWorldDefinition definition)
+    public static NewGameWorldBundle CreateNewGame(CampaignWorldDefinition definition, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         if (definition.Scenes.Count == 0 || !definition.Scenes.Any(s => s.SceneId == 1))
@@ -302,7 +308,7 @@ public sealed partial class DynamicEventWorld
         var inventory = new InventoryLiveState([]);
         var leader = new StaticLeader(X: 160, Y: 112, Direction: 0, Layer: 0, StepPhase: 0, WalkFramesWord: 3, Sprite: definition.LeaderSprite);
         var world = new DynamicEventWorld(definition.Scenes, definition.AllObjects, leader, initialSceneId: 1,
-            roleLiveState, definition.MinimalRules, definition.PlayerSpriteNumbers)
+            roleLiveState, definition.MinimalRules, definition.PlayerSpriteNumbers, loggerFactory)
         {
             EnteringScene = true,
             PartyOffsetX = 160,
@@ -328,8 +334,12 @@ public sealed partial class DynamicEventWorld
         int initialSceneId,
         RoleLiveState roleLiveState,
         StaticSceneRules? initialRules,
-        IReadOnlyDictionary<int, int>? initialPlayerSprites)
+        IReadOnlyDictionary<int, int>? initialPlayerSprites,
+        ILoggerFactory? loggerFactory = null)
     {
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = _loggerFactory.CreateLogger<DynamicEventWorld>();
+        Audio = new AudioStateMachine(loggerFactory: _loggerFactory);
         isCampaignWorld = true;
         allObjects = Array.AsReadOnly(campaignObjects.Select(o => new DynamicEventObject(o)).ToArray());
         objectById = allObjects.ToDictionary(o => o.Id);
@@ -352,6 +362,7 @@ public sealed partial class DynamicEventWorld
             foreach (var (roleId, spriteNum) in initialPlayerSprites)
                 playerSpriteNumbers[roleId] = spriteNum;
         activeObjects = ResolveActiveObjects();
+        EventsLog.WorldInitialized(_logger, SceneId, allObjects.Count, isCampaign: true);
     }
 
     /// <summary>Internal campaign-world restore factory used by PlayerSaveWorldRestorePlan:
@@ -364,8 +375,9 @@ public sealed partial class DynamicEventWorld
         RoleLiveState roleLiveState,
         IReadOnlyList<int> partyRoleIds,
         StaticSceneRules activeRules,
-        IReadOnlyDictionary<int, int>? playerSpriteNumbers = null) =>
-        new(campaignScenes, campaignObjects, leader, sceneId, roleLiveState, activeRules, playerSpriteNumbers)
+        IReadOnlyDictionary<int, int>? playerSpriteNumbers = null,
+        ILoggerFactory? loggerFactory = null) =>
+        new(campaignScenes, campaignObjects, leader, sceneId, roleLiveState, activeRules, playerSpriteNumbers, loggerFactory)
         {
             PartyRoles = Array.AsReadOnly(partyRoleIds.ToArray()),
             EnteringScene = false,
@@ -437,6 +449,7 @@ public sealed partial class DynamicEventWorld
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
         if (PendingSceneChange is not { } pending) return false;
+        int fromSceneId = SceneId;
         if (activeSceneSprites is not null)
         {
             foreach (var obj in activeObjects)
@@ -454,6 +467,7 @@ public sealed partial class DynamicEventWorld
         ScreenWavePhase = 0;
         Audio.OnSceneTransition();
         EnteringScene = true;
+        EventsLog.SceneChanged(_logger, fromSceneId, SceneId, activeObjects.Count);
         PublishWorldChanged();
         return true;
     }
@@ -601,6 +615,7 @@ public sealed partial class DynamicEventWorld
         if (PendingMapReload is null) return false;
         PendingMapReload = null;
         ActiveRules = newMapRules;
+        EventsLog.MapReloaded(_logger, SceneId, newMapRules.MapId);
         PublishWorldChanged();
         return true;
     }
@@ -1029,8 +1044,9 @@ public sealed partial class DynamicEventWorld
 
     /// <summary>Host factory for a first-battle world bound to the same static rules the
     /// exploration session uses; object words start from the static records.</summary>
-    public static DynamicEventWorld ForHost(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport)
-        => new(rules, leader, sceneId, onEnter, onTeleport);
+    public static DynamicEventWorld ForHost(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
+        ILoggerFactory? loggerFactory = null)
+        => new(rules, leader, sceneId, onEnter, onTeleport, loggerFactory);
 
     /// <summary>Shared path: vitals are live views of the supplied owner, never seeded again.</summary>
     public static DynamicEventWorld ForHost(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
@@ -1043,7 +1059,8 @@ public sealed partial class DynamicEventWorld
     /// <summary>Shared path with the host's ordered initial party, independent of owner record
     /// count and battle capacity. The party is copied once, not rebound during the session.</summary>
     public static DynamicEventWorld ForHost(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
-        RoleLiveState roleLiveState, IReadOnlyList<int> initialPartyRoleIds, int paletteId = 0, bool nightPalette = false)
+        RoleLiveState roleLiveState, IReadOnlyList<int> initialPartyRoleIds, int paletteId = 0, bool nightPalette = false,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(roleLiveState);
         ArgumentNullException.ThrowIfNull(initialPartyRoleIds);
@@ -1053,14 +1070,14 @@ public sealed partial class DynamicEventWorld
         if (partyRoles.Length is < 1 or > 3 || partyRoles.Distinct().Count() != partyRoles.Length
             || partyRoles.Any(roleId => roleId is < 0 or > 5 || !roleLiveState.Roles.ContainsKey(roleId)))
             throw new InvalidDataException("Initial party requires one to three unique RoleId 0..5 records from the shared owner.");
-        return new(rules, leader, sceneId, onEnter, onTeleport, roleLiveState)
+        return new(rules, leader, sceneId, onEnter, onTeleport, roleLiveState, loggerFactory)
         {
             PartyRoles = Array.AsReadOnly(partyRoles), PaletteId = paletteId, NightPalette = nightPalette
         };
     }
 
-    private DynamicEventWorld(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
-        RoleLiveState roleLiveState) : this(rules, leader, sceneId, onEnter, onTeleport)
+    internal DynamicEventWorld(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
+        RoleLiveState roleLiveState, ILoggerFactory? loggerFactory = null) : this(rules, leader, sceneId, onEnter, onTeleport, loggerFactory)
     {
         RoleLiveState = roleLiveState;
         foreach (int roleId in roleLiveState.Roles.Keys)
@@ -1078,8 +1095,12 @@ public sealed partial class DynamicEventWorld
     /// Pure word publication: no object, script or tick advances here.</summary>
     public void PublishLeader(StaticLeader leader) => Leader = leader ?? throw new ArgumentNullException(nameof(leader));
 
-    internal DynamicEventWorld(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport)
+    internal DynamicEventWorld(StaticSceneRules rules, StaticLeader leader, int sceneId, int onEnter, int onTeleport,
+        ILoggerFactory? loggerFactory = null)
     {
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = _loggerFactory.CreateLogger<DynamicEventWorld>();
+        Audio = new AudioStateMachine(loggerFactory: _loggerFactory);
         isCampaignWorld = false;
         allObjects = rules.Objects.Select(o => new DynamicEventObject(o)).ToArray().AsReadOnly();
         objectById = allObjects.ToDictionary(o => o.Id);
@@ -1089,6 +1110,7 @@ public sealed partial class DynamicEventWorld
         scenes[sceneId] = new DynamicSceneEntry(sceneId, rules.MapId, onEnter, onTeleport, 0, allObjects.Count > 0 ? allObjects.Max(o => o.Id) : 0);
         sceneScripts[sceneId] = System.Tuple.Create(onEnter, onTeleport);
         Leader = leader;
+        EventsLog.WorldInitialized(_logger, SceneId, allObjects.Count, isCampaign: false);
     }
 
     internal DynamicEventObject? Find(int objectId) => objectById.TryGetValue(objectId, out var obj) ? obj : null;
@@ -1427,6 +1449,8 @@ public sealed class DynamicEventSession
     private readonly BattleMagicTable? magicTable;
     private readonly BattleEnemyTemplateTable? enemyTemplates;
     private readonly Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver;
+    private readonly ILoggerFactory _loggerFactory;
+    private readonly ILogger<DynamicEventSession> _logger;
     private bool searchPressed;
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
@@ -1470,12 +1494,15 @@ public sealed class DynamicEventSession
         RuntimeObjectUnionTable? objectTable = null, IReadOnlyList<int>? storeZeroItems = null,
         TriggerBattleContent? battleContent = null, BattleMagicTable? magicTable = null,
         BattleEnemyTemplateTable? enemyTemplates = null,
-        Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver = null)
+        Func<int, IReadOnlyList<int>?>? battlefieldMagicEffectsResolver = null,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = _loggerFactory.CreateLogger<DynamicEventSession>();
         this.events = events;
         this.language = language;
         this.random = random;
@@ -1497,6 +1524,7 @@ public sealed class DynamicEventSession
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
         ValidateActiveSceneAutos();
+        EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
     /// <summary>Full-scene dynamic constructor: schedules Search (mode &lt; 4), Touch (mode &gt;= 4),
@@ -1506,9 +1534,9 @@ public sealed class DynamicEventSession
         IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
         RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
         PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
-        IReadOnlyList<int>? storeZeroItems = null)
+        IReadOnlyList<int>? storeZeroItems = null, ILoggerFactory? loggerFactory = null)
         : this(rules, leader, events, language, selectedEntry: null, sceneId, onEnter, onTeleport, random,
-            cashLiveState, inventoryLiveState, roleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems)
+            cashLiveState, inventoryLiveState, roleLiveState, equipmentState, partyPoisons, objectTable, storeZeroItems, loggerFactory)
     {
     }
 
@@ -1517,7 +1545,7 @@ public sealed class DynamicEventSession
         IBattleRandom? random = null, CashLiveState? cashLiveState = null, InventoryLiveState? inventoryLiveState = null,
         RoleLiveState? roleLiveState = null, BattleEquipmentState? equipmentState = null,
         PartyPoisonState? partyPoisons = null, RuntimeObjectUnionTable? objectTable = null,
-        IReadOnlyList<int>? storeZeroItems = null)
+        IReadOnlyList<int>? storeZeroItems = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(events);
@@ -1525,6 +1553,8 @@ public sealed class DynamicEventSession
         if (selectedEntry is not null && (selectedEntry is not { OwnerType: "eventObject", Slot: "wTriggerScript", Kind: "trigger", SourceAddress: > 0 and <= 65535 }
             || rules.Objects.SingleOrDefault(o => o.Id == selectedEntry.OwnerId)?.TriggerEntry != selectedEntry.SourceAddress))
             throw new InvalidDataException("Dynamic scene requires an eventObject wTriggerScript entry bound to its scene object.");
+        _loggerFactory = loggerFactory ?? NullLoggerFactory.Instance;
+        _logger = _loggerFactory.CreateLogger<DynamicEventSession>();
         this.events = events;
         this.language = language;
         entry = selectedEntry;
@@ -1537,13 +1567,14 @@ public sealed class DynamicEventSession
         this.objectTable = objectTable;
         this.storeZeroItems = storeZeroItems;
         world = roleLiveState is not null
-            ? DynamicEventWorld.ForHost(rules, leader, sceneId, onEnter, onTeleport, roleLiveState)
-            : new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport);
+            ? new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport, roleLiveState, _loggerFactory)
+            : new DynamicEventWorld(rules, leader, sceneId, onEnter, onTeleport, _loggerFactory);
         exploration = new(rules, leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
         ValidateActiveSceneAutos();
+        EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
     private void ValidateActiveSceneAutos()
@@ -1685,11 +1716,11 @@ public sealed class DynamicEventSession
             ? TriggerScriptSession.ForSharedRoles(events, language, battleContent, random, roleLiveState, world,
                 cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState,
                 equipmentState: equipmentState, partyPoisons: partyPoisons,
-                objectTable: objectTable, storeZeroItems: storeZeroItems)
+                objectTable: objectTable, storeZeroItems: storeZeroItems, loggerFactory: _loggerFactory)
             : new TriggerScriptSession(events, language, world,
                 cashLiveState: cashLiveState, inventoryLiveState: inventoryLiveState, random: random,
                 roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons,
-                objectTable: objectTable, storeZeroItems: storeZeroItems);
+                objectTable: objectTable, storeZeroItems: storeZeroItems, loggerFactory: _loggerFactory);
         trigger.MagicTable = magicTable;
         trigger.EnemyTemplates = enemyTemplates;
         trigger.BattlefieldMagicEffects = battlefieldMagicEffectsResolver?.Invoke(world.Battlefield);

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Events;
 using Pal.Core.Dialogue;
 using Pal.Core.State;
@@ -8,36 +10,60 @@ namespace Pal.Core.Battle;
 public sealed partial class BattleDataRepository
 {
     private readonly BattleFixedData data;
+    private readonly ILogger<BattleDataRepository> _logger;
     public string DataVersion { get; }
     public string ExportJson() => BattleSetupJson.Canonical(new BattleDataEnvelope(1, DataVersion, data.Capture()));
-    public static BattleDataRepository ImportJson(string json)
+    public static BattleDataRepository ImportJson(string json, ILoggerFactory? loggerFactory = null)
     {
+        var logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<BattleDataRepository>();
         BattleDataEnvelope? package;
         try { package = BattleSetupJson.Read<BattleDataEnvelope>(json); }
-        catch (System.Text.Json.JsonException error) { throw new InvalidDataException("Battle data package is malformed.", error); }
+        catch (System.Text.Json.JsonException error)
+        {
+            BattleLog.BattleDataImportFailed(logger, "malformed_json");
+            throw new InvalidDataException("Battle data package is malformed.", error);
+        }
         if (package is not { FormatVersion: 1, Tables: not null } || string.IsNullOrWhiteSpace(package.DataVersion))
+        {
+            BattleLog.BattleDataImportFailed(logger, "unsupported_format");
             throw new InvalidDataException("Battle data package is incomplete or has an unsupported format.");
+        }
         string expected = "sha256:" + BattleSetupJson.Hash(package.Tables);
         if (!StringComparer.Ordinal.Equals(expected, package.DataVersion))
+        {
+            BattleLog.BattleDataImportFailed(logger, "content_hash_mismatch");
             throw new InvalidDataException("Battle data package content hash mismatch.");
-        var repository = new BattleDataRepository(package.Tables.Restore());
+        }
+        var repository = new BattleDataRepository(package.Tables.Restore(), loggerFactory);
         if (repository.DataVersion != package.DataVersion)
+        {
+            BattleLog.BattleDataImportFailed(logger, "reconstructed_hash_mismatch");
             throw new InvalidDataException("Battle data package content hash mismatch after reconstruction.");
+        }
+        BattleLog.BattleDataImported(logger, repository.DataVersion, repository.data.Content.EnemyTeams.Count, repository.data.Content.Players.Count);
         return repository;
     }
     public BattleDataRepository(TriggerBattleContent content,
         TriggerEventCollection? scripts = null, DialogueLanguagePackage? language = null,
         RuntimeObjectUnionTable? objects = null, IReadOnlyList<ClassicBattleEnemy>? enemyTemplates = null,
-        IReadOnlyList<int>? battlefieldMagicEffects = null, IReadOnlyList<int>? storeZeroItems = null)
-        : this(new BattleFixedData(content, scripts, language, objects, enemyTemplates, battlefieldMagicEffects, storeZeroItems)) { }
+        IReadOnlyList<int>? battlefieldMagicEffects = null, IReadOnlyList<int>? storeZeroItems = null,
+        ILoggerFactory? loggerFactory = null)
+        : this(new BattleFixedData(content, scripts, language, objects, enemyTemplates, battlefieldMagicEffects, storeZeroItems), loggerFactory) { }
 
-    private BattleDataRepository(BattleFixedData data)
+    private BattleDataRepository(BattleFixedData data, ILoggerFactory? loggerFactory = null)
     {
         this.data = data;
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<BattleDataRepository>();
         DataVersion = "sha256:" + BattleSetupJson.Hash(data.Capture());
+        BattleLog.BattleDataRepositoryInitialized(_logger, DataVersion, data.Content.EnemyTeams.Count, data.Content.Players.Count);
     }
-    internal BattleFixedData Resolve(string version) => StringComparer.Ordinal.Equals(version, DataVersion) ? data
-        : throw new InvalidDataException($"Unknown battle data version '{version}'.");
+    internal BattleFixedData Resolve(string version)
+    {
+        if (StringComparer.Ordinal.Equals(version, DataVersion))
+            return data;
+        BattleLog.BattleDataVersionMismatch(_logger, version, DataVersion);
+        throw new InvalidDataException($"Unknown battle data version '{version}'.");
+    }
 
     /// <summary>Pure-recovery consumable summaries derived strictly from fixed item flags and scripts.</summary>
     public IReadOnlyDictionary<int, (int HpGain, int MpGain, bool IsPartyScope)> GetPureRecoveryConsumables()

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Events;
 using Pal.Core.Save;
 
@@ -57,6 +59,7 @@ public sealed class AudioStateMachine
     /// <summary>battle.c:1032 normal battle victory fanfare RIX track.</summary>
     public const int NormalBattleWinMusicId = 3;
 
+    private readonly ILogger<AudioStateMachine> _logger;
     private readonly List<AudioSoundEvent> soundQueue = new();
     private double fadeOutDuration;
     private double fadeInDuration;
@@ -85,13 +88,15 @@ public sealed class AudioStateMachine
     /// <summary>Queued one-shot SFX events not yet drained by the audio host.</summary>
     public IReadOnlyList<AudioSoundEvent> PendingSounds => soundQueue.AsReadOnly();
 
-    public AudioStateMachine(bool cdAvailable = false)
+    public AudioStateMachine(bool cdAvailable = false, ILoggerFactory? loggerFactory = null)
     {
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<AudioStateMachine>();
         CdAvailable = cdAvailable;
     }
 
     private AudioStateMachine(AudioStateMachine source)
     {
+        _logger = source._logger;
         CdAvailable = source.CdAvailable;
         MusicId = source.MusicId;
         PendingMusicId = source.PendingMusicId;
@@ -203,6 +208,7 @@ public sealed class AudioStateMachine
             fadeInDuration = 0.0;
             fadeElapsed = 0.0;
             fadeStartGain = 1.0;
+            AudioLog.MusicTransition(_logger, MusicId, Loop, fadeSeconds, FadePhase);
             return;
         }
 
@@ -230,6 +236,7 @@ public sealed class AudioStateMachine
             fadeInDuration = halfFade;
             fadeElapsed = 0.0;
             CurrentGain = 0.0;
+            AudioLog.MusicTransition(_logger, MusicId, Loop, fadeSeconds, FadePhase);
             return;
         }
 
@@ -239,6 +246,7 @@ public sealed class AudioStateMachine
             PendingMusicId = targetId;
             PendingLoop = loop;
             fadeInDuration = halfFade;
+            AudioLog.MusicTransition(_logger, targetId, loop, fadeSeconds, FadePhase);
             return;
         }
 
@@ -252,6 +260,7 @@ public sealed class AudioStateMachine
         fadeInDuration = halfFade;
         fadeElapsed = 0.0;
         FadePhase = AudioFadePhase.FadingOut;
+        AudioLog.MusicTransition(_logger, targetId, loop, fadeSeconds, FadePhase);
 
         if (fadeOutDuration <= 0.0)
             CompleteFadeOutSwitch();
@@ -315,6 +324,7 @@ public sealed class AudioStateMachine
 
         int normalized = soundId == int.MinValue ? 0 : Math.Abs(soundId);
         soundQueue.Add(new AudioSoundEvent(normalized, source, tag));
+        AudioLog.SoundQueued(_logger, normalized, source);
     }
 
     /// <summary>Drains all queued one-shot SFX requests in FIFO order.</summary>
@@ -416,6 +426,7 @@ public sealed class AudioStateMachine
     {
         CdTrack = null;
         int track = battleMusicOverride ?? BattleMusicId;
+        AudioLog.BattleAudioStateChanged(_logger, "EnterBattle", track);
         PlayMusic(track, loop: true, fadeSeconds: 0.0);
     }
 
@@ -426,13 +437,16 @@ public sealed class AudioStateMachine
             return;
 
         CdTrack = null;
-        PlayMusic(isBoss ? BossBattleWinMusicId : NormalBattleWinMusicId, loop: false, fadeSeconds: 0.0);
+        int track = isBoss ? BossBattleWinMusicId : NormalBattleWinMusicId;
+        AudioLog.BattleAudioStateChanged(_logger, "BattleVictory", track);
+        PlayMusic(track, loop: false, fadeSeconds: 0.0);
     }
 
     /// <summary>Fades out battle BGM on defeat over 1.0s.</summary>
     public void EnterBattleDefeat()
     {
         CdTrack = null;
+        AudioLog.BattleAudioStateChanged(_logger, "BattleDefeat", 0);
         PlayMusic(0, loop: false, fadeSeconds: 1.0);
     }
 
@@ -444,6 +458,7 @@ public sealed class AudioStateMachine
     {
         CdTrack = null;
         int worldMusic = state.Music?.MusicId ?? 0;
+        AudioLog.BattleAudioStateChanged(_logger, "ExitBattle", worldMusic);
         PlayMusic(worldMusic, loop: true, fadeSeconds: 1.0);
     }
 
@@ -495,5 +510,7 @@ public sealed class AudioStateMachine
             FadePhase = AudioFadePhase.Idle;
             CurrentGain = 1.0;
         }
+
+        AudioLog.FadeSwitchCompleted(_logger, MusicId, Loop, FadePhase);
     }
 }

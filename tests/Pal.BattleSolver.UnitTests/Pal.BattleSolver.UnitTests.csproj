@@ -21,8 +21,10 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
     <AdditionalFiles Include="../../tools/Pal.Analyzers/BannedSymbols.PureDotNet.txt" Link="BannedSymbols.PureDotNet.txt" />
     <ProjectReference Include="../../src/Pal.BattleSolver/Pal.BattleSolver.csproj" />
     <Compile Include="../Fixtures/SolverBattleFixture.cs" Link="SolverBattleFixture.cs" />
+    <Compile Include="../Fixtures/FakeLoggerFactory.cs" Link="FakeLoggerFactory.cs" />
   </ItemGroup>
 </Project>

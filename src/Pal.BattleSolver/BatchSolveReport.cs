@@ -14,10 +14,14 @@ public sealed partial class BattleSolver
         ArgumentNullException.ThrowIfNull(requests);
         ArgumentNullException.ThrowIfNull(clockFactory);
         var items = requests.Select((request, index) => new BatchSolveItem(index + 1, Solve(request!, clockFactory()))).ToArray();
-        return new(items, new(items.Count(i => i.Report.Conclusion == "found"),
-            items.Count(i => i.Report.Conclusion == "not_found_within_scope"), items.Count(i => i.Report.Conclusion == "invalid_input"),
+        var summary = new BatchSolveSummary(
+            items.Count(i => i.Report.Conclusion == "found"),
+            items.Count(i => i.Report.Conclusion == "not_found_within_scope"),
+            items.Count(i => i.Report.Conclusion == "invalid_input"),
             items.Where(i => i.Report.Conclusion == "not_found_within_scope").Select(i => new BatchBottleneck(i.Index,
                 i.Report.Scope.StopCondition, i.Report.NearMisses.FirstOrDefault()?.Diagnosis.EnemyRemainingHp,
-                i.Report.NearMisses.FirstOrDefault()?.Diagnosis.FirstDeathRound)).ToArray()));
+                i.Report.NearMisses.FirstOrDefault()?.Diagnosis.FirstDeathRound)).ToArray());
+        BattleSolverLog.BatchSolveCompleted(_logger, items.Length, summary.Found, summary.NotFound, summary.InvalidInput);
+        return new(items, summary);
     }
 }
