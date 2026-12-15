@@ -77,13 +77,25 @@ public static class UnitBoundaryChecker
         "OutputType",
     };
 
-    private static readonly HashSet<string> AllowedPackages = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> AllowedPurePackages = new(StringComparer.Ordinal)
     {
         "Microsoft.NET.Test.Sdk",
         "xunit",
         "xunit.runner.visualstudio",
         "coverlet.collector",
         "Microsoft.CodeAnalysis.BannedApiAnalyzers",
+        "Microsoft.Extensions.Logging.Abstractions",
+    };
+
+    // Additional Serilog CLI host packages allowed strictly for tools/Pal.Extract/Pal.Extract.csproj (ADR-0018).
+    private static readonly HashSet<string> AllowedExtractHostPackages = new(StringComparer.Ordinal)
+    {
+        "Serilog",
+        "Serilog.Extensions.Logging",
+        "Serilog.Sinks.Console",
+        "Serilog.Sinks.File",
+        "Serilog.Settings.Configuration",
+        "Microsoft.Extensions.Configuration.Json",
     };
 
     private static readonly HashSet<string> AllowedAssemblyAttributes = new(StringComparer.Ordinal)
@@ -359,7 +371,11 @@ public static class UnitBoundaryChecker
                 {
                     var include = node.GetAttribute("Include");
                     var version = node.GetAttribute("Version");
-                    if (!AllowedPackages.Contains(include) || !VersionRegex.IsMatch(version))
+                    var relProj = Path.GetRelativePath(root, path).Replace('\\', '/');
+                    var isExtractHost = string.Equals(relProj, "tools/Pal.Extract/Pal.Extract.csproj", StringComparison.Ordinal);
+                    var packageAllowed = AllowedPurePackages.Contains(include) ||
+                        (isExtractHost && AllowedExtractHostPackages.Contains(include));
+                    if (!packageAllowed || !VersionRegex.IsMatch(version))
                     {
                         throw new UnitBoundaryException("project-shape", $"{path} unapproved package dependency: {include}");
                     }
@@ -472,6 +488,7 @@ public static class UnitBoundaryChecker
             (Path.GetFullPath(Path.Combine(root, "tests", "Pal.Extract.Tests", "Fixtures", "Yj2TestData.cs")), "Fixtures/Yj2TestData.cs"),
             (Path.GetFullPath(Path.Combine(root, "tests", "Fixtures", "BattleContextTestFixture.cs")), "BattleContextTestFixture.cs"),
             (Path.GetFullPath(Path.Combine(root, "tests", "Fixtures", "BattleSessionTestDriver.cs")), "BattleSessionTestDriver.cs"),
+            (Path.GetFullPath(Path.Combine(root, "tests", "Fixtures", "FakeLoggerFactory.cs")), "FakeLoggerFactory.cs"),
             (Path.GetFullPath(Path.Combine(root, "tests", "Fixtures", "SolverBattleFixture.cs")), "SolverBattleFixture.cs"),
         };
 

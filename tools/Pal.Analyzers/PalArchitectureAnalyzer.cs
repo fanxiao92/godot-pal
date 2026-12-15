@@ -19,8 +19,9 @@ namespace Pal.Analyzers;
 /// PAL0009 (no IBattleRandom/OriginalBattleRandom consumption in view layers and no SceneTree.Quit outside GameStartup/Editor),
 /// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly),
 /// PAL0012 (no Dispose() inside Godot Node._ExitTree()),
-/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor), and
-/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor).</summary>
+/// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor),
+/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor), and
+/// PAL0015 (no raw binary payloads or {@...} destructuring in ILogger / [LoggerMessage] calls).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -37,6 +38,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string ExitTreeDisposeForbiddenId = "PAL0012";
     public const string RuntimeCmdlineArgsForbiddenId = "PAL0013";
     public const string RuntimeUiSpriteTryGetSliceForbiddenId = "PAL0014";
+    public const string LoggingPayloadAndDestructuringForbiddenId = "PAL0015";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
@@ -166,6 +168,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor LoggingPayloadAndDestructuringForbiddenRule = new(
+        id: LoggingPayloadAndDestructuringForbiddenId,
+        title: "Do not log raw binary payloads or use {@...} destructuring in structured logs",
+        messageFormat: "违规事实：{0}。架构理由：结构化日志禁止序列化原始二进制载荷或使用 {{@...}} 对象解构（ADR-0018），以防日志膨胀、热路径分配与隐私/版权数据泄漏。自修复指引：{1}",
+        category: "Reliability",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -180,7 +190,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             SilentCatchAndPlatformAttrRule,
             ExitTreeDisposeForbiddenRule,
             RuntimeCmdlineArgsForbiddenRule,
-            RuntimeUiSpriteTryGetSliceForbiddenRule);
+            RuntimeUiSpriteTryGetSliceForbiddenRule,
+            LoggingPayloadAndDestructuringForbiddenRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -197,10 +208,12 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         context.RegisterSyntaxNodeAction(AnalyzeRuntimeResourceLoaderCacheMode, SyntaxKind.InvocationExpression);
         context.RegisterSyntaxNodeAction(AnalyzeProductionAndPresentationInvocations, SyntaxKind.InvocationExpression);
         context.RegisterOperationAction(AnalyzeResourceLoaderMethodReference, OperationKind.MethodReference);
+        context.RegisterOperationAction(AnalyzeLoggingInvocation, OperationKind.Invocation);
         context.RegisterSyntaxNodeAction(AnalyzeResourceExportPropertyDefault, SyntaxKind.PropertyDeclaration);
         context.RegisterSyntaxNodeAction(AnalyzeCatchClause, SyntaxKind.CatchClause);
         context.RegisterSyntaxNodeAction(AnalyzeBitwiseOrFileAttributes, SyntaxKind.BitwiseOrExpression);
         context.RegisterSymbolAction(AnalyzeProductionSymbol, SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
+        context.RegisterSymbolAction(AnalyzeLoggerMessageMethod, SymbolKind.Method);
     }
 
     private static void AnalyzeExitTreeDisposeInvocation(SyntaxNodeAnalysisContext context)
@@ -915,6 +928,230 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
                 "FileAttributes.Normal 仅在单独出现时有效，Linux/POSIX 文件系统会将其正规化为纯 ReadOnly，导致跨平台精确位断言失败。",
                 "请单独使用 FileAttributes.ReadOnly，并用 HasFlag(FileAttributes.ReadOnly) 断言只读位。"));
         }
+    }
+
+    private static void AnalyzeLoggingInvocation(OperationAnalysisContext context)
+    {
+        if (context.Operation is not IInvocationOperation invocation) return;
+        IMethodSymbol target = invocation.TargetMethod;
+        string? owner = target.ContainingType?.ToDisplayString();
+
+        bool isLoggerExtensions = owner == "Microsoft.Extensions.Logging.LoggerExtensions"
+            && target.Name is "LogTrace" or "LogDebug" or "LogInformation" or "LogWarning" or "LogError" or "LogCritical" or "Log";
+        bool isILoggerLog = owner == "Microsoft.Extensions.Logging.ILogger" && target.Name == "Log";
+        bool isLoggerMessageMethod = HasLoggerMessageAttribute(target);
+
+        if (!isLoggerExtensions && !isILoggerLog && !isLoggerMessageMethod) return;
+
+        foreach (IArgumentOperation arg in invocation.Arguments)
+        {
+            if (isLoggerExtensions
+                && string.Equals(arg.Parameter?.Name, "message", StringComparison.Ordinal)
+                && arg.Value.ConstantValue is { HasValue: true, Value: string template }
+                && ContainsDestructuringPlaceholder(template))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    LoggingPayloadAndDestructuringForbiddenRule,
+                    arg.Syntax.GetLocation(),
+                    "日志消息模板使用了禁止的 {@...} 解构语法",
+                    "请改为显式标量占位符（如计数、长度、资源 ID 或 SHA-256 摘要），勿使用 {@...} 解构对象。"));
+                continue;
+            }
+
+            if (arg.Parameter?.IsParams == true
+                && UnwrapConversions(arg.Value) is IArrayCreationOperation arrayCreation
+                && arrayCreation.Initializer is not null)
+            {
+                foreach (IOperation elem in arrayCreation.Initializer.ElementValues)
+                {
+                    IOperation inner = UnwrapConversions(elem);
+                    if (IsForbiddenBinaryPayloadType(inner.Type))
+                    {
+                        context.ReportDiagnostic(Diagnostic.Create(
+                            LoggingPayloadAndDestructuringForbiddenRule,
+                            elem.Syntax.GetLocation(),
+                            $"向日志调用传入了原始二进制载荷类型 '{inner.Type!.ToDisplayString()}'",
+                            "请改为记录字节长度、条目计数、资源 ID 或 SHA-256 摘要，禁止直接记录原始二进制缓冲区或字节数组字典。"));
+                    }
+                }
+                continue;
+            }
+
+            IOperation unwrapped = UnwrapConversions(arg.Value);
+            if (IsForbiddenBinaryPayloadType(unwrapped.Type))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    LoggingPayloadAndDestructuringForbiddenRule,
+                    arg.Syntax.GetLocation(),
+                    $"向日志调用传入了原始二进制载荷类型 '{unwrapped.Type!.ToDisplayString()}'",
+                    "请改为记录字节长度、条目计数、资源 ID 或 SHA-256 摘要，禁止直接记录原始二进制缓冲区或字节数组字典。"));
+            }
+        }
+    }
+
+    private static void AnalyzeLoggerMessageMethod(SymbolAnalysisContext context)
+    {
+        if (context.Symbol is not IMethodSymbol method) return;
+
+        AttributeData? loggerMessageAttr = null;
+        foreach (AttributeData attr in method.GetAttributes())
+        {
+            if (attr.AttributeClass?.ToDisplayString() == "Microsoft.Extensions.Logging.LoggerMessageAttribute")
+            {
+                loggerMessageAttr = attr;
+                break;
+            }
+        }
+
+        if (loggerMessageAttr is null) return;
+
+        string? template = null;
+        foreach (var named in loggerMessageAttr.NamedArguments)
+        {
+            if (named.Key == "Message" && named.Value.Value is string namedTemplate)
+            {
+                template = namedTemplate;
+                break;
+            }
+        }
+
+        if (template is null)
+        {
+            foreach (TypedConstant ctorArg in loggerMessageAttr.ConstructorArguments)
+            {
+                if (ctorArg.Value is string ctorTemplate)
+                {
+                    template = ctorTemplate;
+                    break;
+                }
+            }
+        }
+
+        if (template is not null && ContainsDestructuringPlaceholder(template))
+        {
+            Location attrLocation = loggerMessageAttr.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation()
+                ?? method.Locations.FirstOrDefault()
+                ?? Location.None;
+            context.ReportDiagnostic(Diagnostic.Create(
+                LoggingPayloadAndDestructuringForbiddenRule,
+                attrLocation,
+                $"[LoggerMessage] 方法 '{method.Name}' 的消息模板使用了禁止的 {{@...}} 解构语法",
+                "请改为显式标量占位符（如计数、长度、资源 ID 或 SHA-256 摘要），勿使用 {@...} 解构对象。"));
+        }
+
+        foreach (IParameterSymbol param in method.Parameters)
+        {
+            if (IsForbiddenBinaryPayloadType(param.Type))
+            {
+                Location paramLocation = param.Locations.FirstOrDefault()
+                    ?? method.Locations.FirstOrDefault()
+                    ?? Location.None;
+                context.ReportDiagnostic(Diagnostic.Create(
+                    LoggingPayloadAndDestructuringForbiddenRule,
+                    paramLocation,
+                    $"[LoggerMessage] 方法 '{method.Name}' 参数 '{param.Name}' 使用了原始二进制载荷类型 '{param.Type.ToDisplayString()}'",
+                    "请改为记录字节长度、条目计数、资源 ID 或 SHA-256 摘要，禁止在日志参数中传递原始二进制缓冲区或字节数组字典。"));
+            }
+        }
+    }
+
+    private static bool HasLoggerMessageAttribute(IMethodSymbol method)
+    {
+        foreach (AttributeData attr in method.GetAttributes())
+        {
+            if (attr.AttributeClass?.ToDisplayString() == "Microsoft.Extensions.Logging.LoggerMessageAttribute")
+                return true;
+        }
+        return false;
+    }
+
+    private static IOperation UnwrapConversions(IOperation operation)
+    {
+        IOperation current = operation;
+        while (current is IConversionOperation conversion)
+        {
+            current = conversion.Operand;
+        }
+        return current;
+    }
+
+    private static bool IsForbiddenBinaryPayloadType(ITypeSymbol? type)
+    {
+        if (type is null) return false;
+
+        if (type is IArrayTypeSymbol arrayType)
+        {
+            return arrayType.ElementType.SpecialType == SpecialType.System_Byte;
+        }
+
+        if (type is not INamedTypeSymbol named) return false;
+
+        if (named.IsGenericType
+            && named.TypeArguments.Length == 1
+            && named.TypeArguments[0].SpecialType == SpecialType.System_Byte)
+        {
+            string originalDef = named.OriginalDefinition.ToDisplayString();
+            if (originalDef is "System.ReadOnlyMemory<T>" or "System.Memory<T>" or "System.ReadOnlySpan<T>" or "System.Span<T>")
+            {
+                return true;
+            }
+        }
+
+        if (IsByteArrayDictionaryType(named))
+        {
+            return true;
+        }
+
+        foreach (INamedTypeSymbol iface in named.AllInterfaces)
+        {
+            if (IsByteArrayDictionaryType(iface))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsByteArrayDictionaryType(INamedTypeSymbol named)
+    {
+        if (!named.IsGenericType || named.TypeArguments.Length != 2) return false;
+        string originalDef = named.OriginalDefinition.ToDisplayString();
+        if (originalDef is not ("System.Collections.Generic.IDictionary<TKey, TValue>"
+            or "System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>"))
+        {
+            return false;
+        }
+
+        return named.TypeArguments[1] is IArrayTypeSymbol valueArray
+            && valueArray.ElementType.SpecialType == SpecialType.System_Byte;
+    }
+
+    private static bool ContainsDestructuringPlaceholder(string template)
+    {
+        int i = 0;
+        while (i < template.Length)
+        {
+            if (template[i] != '{')
+            {
+                i++;
+                continue;
+            }
+
+            int braceCount = 0;
+            while (i < template.Length && template[i] == '{')
+            {
+                braceCount++;
+                i++;
+            }
+
+            if ((braceCount & 1) == 1 && i < template.Length && template[i] == '@')
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsUpperCoreNamespace(string ns, bool allowState) =>
