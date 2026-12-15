@@ -93,7 +93,8 @@ public sealed class PalCommandExecutor
         string commandLabel,
         Func<PalCommandContext, CancellationToken, Task> action,
         CancellationToken cancellationToken = default,
-        Func<PalCommandContext, RunSummary, CancellationToken, Task>? onSummaryWritten = null)
+        Func<PalCommandContext, RunSummary, CancellationToken, Task>? onSummaryWritten = null,
+        string? defaultOutRelativePath = null)
     {
         var sw = Stopwatch.StartNew();
         var explicitRepoRoot = parseResult.GetValue(_globalOptions.RepoRoot);
@@ -103,7 +104,8 @@ public sealed class PalCommandExecutor
         var repoRoot = RepoRootResolver.Resolve(explicitRepoRoot);
         LocalEnvLoader.Load(repoRoot);
 
-        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
+        var effectiveOut = string.IsNullOrWhiteSpace(explicitOut) ? defaultOutRelativePath : explicitOut;
+        var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, effectiveOut, commandLabel);
         var context = new PalCommandContext
         {
             CommandLabel = commandLabel,

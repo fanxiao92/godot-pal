@@ -55,6 +55,7 @@ public static class PalCliApp
             new OracleCommandModule(),
             new SyncSkillsCommandModule(),
             new AssetsCommandModule(),
+            new PackageCommandModule(),
         ];
 
         foreach (var module in modules)
@@ -220,7 +221,8 @@ public static class PalCliApp
             {
                 if (arg is "--repo-root" or "--out" or "--configuration" or "--godot-path" or "--platform" or "--destination" or "--archive"
                     or "--domain" or "--input" or "--output" or "--events" or "--mode" or "--timeout-seconds" or "--ffmpeg-path"
-                    or "--only" or "--out-dir" or "--input-dir" or "--source-dir" or "--prepare-signature" or "--assets-pck-dir" or "--prepared-dir")
+                    or "--only" or "--out-dir" or "--input-dir" or "--source-dir" or "--prepare-signature" or "--assets-pck-dir" or "--prepared-dir"
+                    or "--version" or "--templates-dir")
                 {
                     i++;
                 }

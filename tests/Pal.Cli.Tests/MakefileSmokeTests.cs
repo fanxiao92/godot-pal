@@ -44,6 +44,7 @@ public sealed class MakefileSmokeTests
         Assert.Contains("assets-status", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-audit", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("assets-inspect", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("package-win64", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("PROJECT", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("FILTER", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("BASE", result.StdOut, StringComparison.Ordinal);
@@ -52,6 +53,8 @@ public sealed class MakefileSmokeTests
         Assert.Contains("PLATFORM", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("DESTINATION", result.StdOut, StringComparison.Ordinal);
         Assert.Contains("ORACLE_ACTION", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("VERSION", result.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PREPARE_ASSETS", result.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -279,6 +282,32 @@ public sealed class MakefileSmokeTests
         Assert.Equal(0, inspectCustom.ExitCode);
         Assert.Contains("-- assets inspect", inspectCustom.StdOut, StringComparison.Ordinal);
         Assert.Contains("--json", inspectCustom.StdOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeDryRun_PackageWin64_ExpandsPalCliCommandAndOptionalVariables()
+    {
+        var defaultRes = RunMake("-n", "package-win64");
+        Assert.Equal(0, defaultRes.ExitCode);
+        Assert.Contains("tools/Pal.Cli/Pal.Cli.csproj", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("-- package win64", defaultRes.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain("--prepare-assets", defaultRes.StdOut, StringComparison.Ordinal);
+
+        var customRes = RunMake(
+            "-n",
+            "package-win64",
+            "VERSION=v1.2.3",
+            "PREPARE_ASSETS=1",
+            "OUT_DIR=/tmp/pkg-out",
+            "GODOT_PATH=/tmp/godot-bin",
+            "ARGS=--timeout-seconds 900");
+        Assert.Equal(0, customRes.ExitCode);
+        Assert.Contains("-- package win64", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--version \"v1.2.3\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--prepare-assets", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--out \"/tmp/pkg-out\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--godot-path \"/tmp/godot-bin\"", customRes.StdOut, StringComparison.Ordinal);
+        Assert.Contains("--timeout-seconds 900", customRes.StdOut, StringComparison.Ordinal);
     }
 
     [Fact]
