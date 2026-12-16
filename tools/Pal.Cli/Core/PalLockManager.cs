@@ -345,7 +345,7 @@ public static partial class PalLockManager
                         }
                         catch
                         {
-                            try { stream.Dispose(); } catch { }
+                            try { stream.Dispose(); } catch (IOException) { }
                             throw;
                         }
 
@@ -444,7 +444,7 @@ public static partial class PalLockManager
                 }
                 catch
                 {
-                    try { oracleStream.Dispose(); } catch { }
+                    try { oracleStream.Dispose(); } catch (IOException) { }
                     throw;
                 }
             });
@@ -468,7 +468,7 @@ public static partial class PalLockManager
                     matches.Add($"{proc.ProcessName}({proc.Id})");
                 }
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
                 // Process may have exited between enumeration and property read.
             }
@@ -679,7 +679,7 @@ public static partial class PalLockManager
             var json = JsonSerializer.Serialize(meta) + "\n";
             File.WriteAllText(ownerMetaPath, json, Utf8NoBom);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // Sidecar metadata is diagnostic-only; keep the OS file lock authoritative.
         }
@@ -776,7 +776,7 @@ public static partial class PalLockManager
                         File.Delete(ownerMetaPath);
                     }
                 }
-                catch
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     // Best effort cleanup.
                 }
@@ -784,7 +784,7 @@ public static partial class PalLockManager
 
             if (stream is not null)
             {
-                try { stream.Dispose(); } catch { }
+                try { stream.Dispose(); } catch (IOException) { }
             }
         }
     }
@@ -823,7 +823,7 @@ public static partial class PalLockManager
         }
         finally
         {
-            try { coordStream.Dispose(); } catch { }
+            try { coordStream.Dispose(); } catch (IOException) { }
         }
     }
 

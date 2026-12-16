@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Assets;
 using Pal.Cli.Commands;
 using Pal.Cli.Core;
@@ -87,7 +88,7 @@ public static partial class Win64Packager
                 return $"v0.0.0-dev.{sha}";
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException or TimeoutException)
         {
             // Fallback when git is unavailable or directory is not a git repo.
         }
@@ -95,8 +96,13 @@ public static partial class Win64Packager
         return "v0.0.0-dev.local";
     }
 
-    public static async Task PackageAsync(Win64PackageOptions options, CancellationToken cancellationToken = default)
+    public static async Task PackageAsync(
+        Win64PackageOptions options,
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(Win64Packager).FullName!);
         if (options.TimeoutSeconds < 30 || options.TimeoutSeconds > 7200)
         {
             throw new InvalidOperationException(
@@ -120,8 +126,8 @@ public static partial class Win64Packager
         var ephemeralSlnPath = Path.Combine(gameProjectDir, "Pal.Game.sln");
 
         // Step 1: Mandatory Release resource-loading compile lint
-        Console.WriteLine("==> [1/7] Running mandatory Release resource-loading compile lint");
-        await LintCommandModule.RunResourceLintAsync(repoRoot, "Release", cancellationToken).ConfigureAwait(false);
+        logger.LogInformation("Win64 package step 1/7: running mandatory Release resource-loading compile lint");
+        await LintCommandModule.RunResourceLintAsync(repoRoot, "Release", cancellationToken, effectiveIo).ConfigureAwait(false);
 
         string? stagingBase = null;
         string? smokeBase = null;
@@ -134,20 +140,21 @@ public static partial class Win64Packager
             // Step 2: Optional native asset auto-prepare
             if (options.PrepareAssets)
             {
-                Console.WriteLine("==> [2/7] Preparing offline native assets (--prepare-assets)");
+                logger.LogInformation("Win64 package step 2/7: preparing offline native assets (--prepare-assets)");
                 await AssetStagingPipeline.InitializeStagingAsync(
                     repoRoot,
                     options.GodotPath,
                     runResourceLint: false,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo).ConfigureAwait(false);
             }
             else
             {
-                Console.WriteLine("==> [2/7] Skipping optional asset auto-prepare (pass --prepare-assets to enable)");
+                logger.LogInformation("Win64 package step 2/7: skipping optional asset auto-prepare");
             }
 
             // Step 3: Verify pinned Godot 4.7.2 .NET & 4.7.2.stable.mono export templates BEFORE redirecting user://
-            Console.WriteLine("==> [3/7] Verifying Godot 4.7.2 .NET and export templates (4.7.2.stable.mono)");
+            logger.LogInformation("Win64 package step 3/7: verifying pinned Godot .NET and export templates");
             var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(
                 options.GodotPath,
                 repoRoot,
@@ -159,10 +166,10 @@ public static partial class Win64Packager
                 linkExportTemplates: true,
                 explicitExportTemplatesDir: templatesDir);
             var isoOverrides = ToNullableDict(isoEnv);
-            Console.WriteLine($"Godot ready: {GodotToolchain.PinnedGodotVersion}; templates ready: {GodotToolchain.PinnedTemplateVersionDirName}");
+            logger.LogInformation("Godot toolchain ready: GodotVersion={GodotVersion}, TemplateVersion={TemplateVersion}", GodotToolchain.PinnedGodotVersion, GodotToolchain.PinnedTemplateVersionDirName);
 
             // Step 4: Godot headless import warmup + Release builds of Pal.Game and Pal.Extract
-            Console.WriteLine("==> [4/7] Running Godot headless import and Release dotnet builds");
+            logger.LogInformation("Win64 package step 4/7: running Godot headless import and Release dotnet builds");
             var importRes = await RunCaptureWithTimeoutAsync(
                 godotExe,
                 ["--headless", "--path", gameProjectDir, "--editor", "--import"],
@@ -218,7 +225,7 @@ public static partial class Win64Packager
             Directory.CreateDirectory(stagingTopDir);
 
             var exportExePath = Path.Combine(stagingTopDir, "Pal.Game.exe");
-            Console.WriteLine($"==> [5/7] Exporting headless Windows Desktop Release shell ({topDirName})");
+            logger.LogInformation("Win64 package step 5/7: exporting headless Windows Desktop Release shell: TopDirName={TopDirName}", topDirName);
 
             if (!File.Exists(ephemeralSlnPath))
             {
@@ -251,7 +258,7 @@ public static partial class Win64Packager
             File.WriteAllText(readmePath, BuildReadmeAssetsContent(resolvedVersion), Utf8NoBom);
 
             // Step 6: Native ZipFile creation, GDPC/Zip zero-copyright audit, native SHA256SUMS.txt, publish
-            Console.WriteLine("==> [6/7] Creating portable zip, running GDPC/Zip audit, and computing SHA256SUMS.txt");
+            logger.LogInformation("Win64 package step 6/7: creating portable zip, running GDPC/Zip audit, and computing SHA256SUMS.txt");
             var stagedZipPath = Path.Combine(stagingBase, zipFileName);
             var stagedManifestPath = Path.Combine(stagingBase, "pck-manifest.txt");
             ZipFile.CreateFromDirectory(stagingZipRoot, stagedZipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
@@ -272,7 +279,7 @@ public static partial class Win64Packager
                 cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(auditRes.StdOut))
             {
-                Console.WriteLine(auditRes.StdOut.TrimEnd());
+                effectiveIo.StdOut.WriteLine(auditRes.StdOut.TrimEnd());
             }
 
             if (auditRes.ExitCode != 0)
@@ -291,10 +298,10 @@ public static partial class Win64Packager
 
             var zipSha256 = await ComputeSha256LowerHexAsync(finalZipPath, cancellationToken).ConfigureAwait(false);
             File.WriteAllText(finalShaPath, $"{zipSha256}  {zipFileName}\n", Utf8NoBom);
-            Console.WriteLine($"SHA256 ({zipFileName}): {zipSha256}");
+            effectiveIo.StdOut.WriteLine($"SHA256 ({zipFileName}): {zipSha256}");
 
             // Step 7: Extract to an independent temp dir and run all 3 headless smokes
-            Console.WriteLine("==> [7/7] Running 3 headless smoke checks from extracted zip");
+            logger.LogInformation("Win64 package step 7/7: running 3 headless smoke checks from extracted zip");
             smokeBase = Path.Combine(Path.GetTempPath(), $"pal-win64-smoke-{Guid.NewGuid():N}");
             Directory.CreateDirectory(smokeBase);
             ZipFile.ExtractToDirectory(finalZipPath, smokeBase);
@@ -310,7 +317,7 @@ public static partial class Win64Packager
             smokeEnv["PAL_ASSETS_PACK_DIR"] = null;
 
             // Smoke 1: Default no-arg headless -> exit 1 + missing-assets stderr
-            Console.WriteLine("  [smoke 1/3] Pal.Game.console.exe --headless (expect exit 1 + missing-assets stderr)");
+            logger.LogInformation("Win64 smoke 1/3: Pal.Game.console.exe --headless (expect exit 1 + missing-assets stderr)");
             var smoke1 = await RunCaptureWithTimeoutAsync(
                 consoleExe,
                 ["--headless"],
@@ -331,10 +338,10 @@ public static partial class Win64Packager
                     $"Smoke 1 failed: stderr did not contain expected missing-assets diagnostic.\nstderr:\n{smoke1.StdErr}");
             }
 
-            Console.WriteLine("  PASS smoke 1/3 (default no-arg fail-closed on missing external .pck)");
+            logger.LogInformation("PASS smoke 1/3 (default no-arg fail-closed on missing external .pck)");
 
             // Smoke 2: Invalid user CLI flag -> exit 1 + flag-specific diagnostic (not missing-assets)
-            Console.WriteLine("  [smoke 2/3] Pal.Game.console.exe --headless -- --unknown-smoke-flag (expect exit 1 + diagnostic stderr)");
+            logger.LogInformation("Win64 smoke 2/3: Pal.Game.console.exe --headless -- --unknown-smoke-flag (expect exit 1 + diagnostic stderr)");
             var smoke2 = await RunCaptureWithTimeoutAsync(
                 consoleExe,
                 ["--headless", "--", "--unknown-smoke-flag"],
@@ -355,10 +362,10 @@ public static partial class Win64Packager
                     $"Smoke 2 failed: expected invalid-flag diagnostic mentioning '--unknown-smoke-flag' (not missing-assets error).\nstderr:\n{smoke2.StdErr}");
             }
 
-            Console.WriteLine("  PASS smoke 2/3 (invalid flag fail-closed)");
+            logger.LogInformation("PASS smoke 2/3 (invalid flag fail-closed)");
 
             // Smoke 3: Version check -> exit 0 + exact pinned Godot version string
-            Console.WriteLine("  [smoke 3/3] Pal.Game.console.exe --version (expect exit 0 + pinned Godot 4.7.2 version)");
+            logger.LogInformation("Win64 smoke 3/3: Pal.Game.console.exe --version (expect exit 0 + pinned Godot version)");
             var smoke3 = await RunCaptureWithTimeoutAsync(
                 consoleExe,
                 ["--version"],
@@ -373,21 +380,21 @@ public static partial class Win64Packager
                     $"Smoke 3 failed: expected exit 0 and version '{GodotToolchain.PinnedGodotVersion}', got exit {smoke3.ExitCode} and output '{smoke3Version}'.");
             }
 
-            Console.WriteLine($"  PASS smoke 3/3 (version={smoke3Version})");
-            Console.WriteLine($"PASS package win64: {zipFileName} (all 7 steps passed)");
+            logger.LogInformation("PASS smoke 3/3: Version={Version}", smoke3Version);
+            effectiveIo.StdOut.WriteLine($"PASS package win64: {zipFileName} (all 7 steps passed)");
         }
         finally
         {
             if (createdEphemeralSln && File.Exists(ephemeralSlnPath))
             {
-                try { File.Delete(ephemeralSlnPath); } catch { }
+                try { File.Delete(ephemeralSlnPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
 
             foreach (var tempDir in new[] { smokeBase, stagingBase })
             {
                 if (!string.IsNullOrWhiteSpace(tempDir) && Directory.Exists(tempDir))
                 {
-                    try { Directory.Delete(tempDir, recursive: true); } catch { }
+                    try { Directory.Delete(tempDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
         }
@@ -556,8 +563,8 @@ public static partial class Win64Packager
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            try { process.WaitForExit(5000); } catch { }
+            try { process.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+            try { process.WaitForExit(5000); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
             var partialOut = stdoutTask.Wait(2000) ? stdoutTask.Result : "<stdout unavailable>";
             var partialErr = stderrTask.Wait(2000) ? stderrTask.Result : "<stderr unavailable>";
             throw new TimeoutException(

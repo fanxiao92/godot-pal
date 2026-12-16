@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0014`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Cli/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Cli/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0015`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Cli/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Cli/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
 
 ## Production vs. Test Boundary
 
@@ -41,3 +41,10 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Verify TRX outcome alongside exit code**: Test runner wrappers must check both process exit code and TRX `outcome`/`failed` counts; exit `0` alone is not sufficient proof of a completed passing run.
 - **Zero shell dialect in `Makefile`**: All `Makefile` recipes must invoke `dotnet` (directly or via `tools/Pal.Cli`) without bash/cmd/PowerShell-specific syntax so Windows, Linux, and macOS behave identically.
 - **Keep CLI docs aligned with implemented flags**: When adding or changing targets or flags in `Makefile`, `tools/Pal.Cli`, `tools/Pal.SolveBattle`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.
+
+## Structured Logging & Privacy (ADR-0018)
+
+- **Separate protocol output from diagnostic logs**: Never route machine-parsed contracts (`PAL_SUMMARY_JSON=`, `PAL_GAME_READY:`, `PAL_WORLD_MANIFEST_LOADED:`, `PAL_WORLD_LOAD_FAILED:`, `PAL_PREPARE_*`, CLI stdout JSON/Markdown, or contracted stderr `errorMsg` lines) through `ILogger` / Serilog; keep them on explicit `TextWriter` or `ProtocolOutput`. Conversely, do not emit ad-hoc diagnostic prose onto stdout protocol channels.
+- **Single logger category & dedicated `*Log` helpers**: Use `ILogger<TSelf>` per class with `LogLevel` + `[LoggerMessage]` `EventName` and strongly typed properties instead of `Pal.Summary.*` categories, `BeginScope`, or global numeric `EventId` ranges. Declare `[LoggerMessage]` methods inside dedicated non-`GodotObject` `internal static partial class *Log` types (never nested inside `Godot.Node` subclasses).
+- **Redact host paths & bound payloads**: Pass any host filesystem path logged at runtime through `LogPathRedactor` (`<worktree>/...`, `<external-assets>/...`, `<home>/...`, preserving `res://` / `user://`) so private user directories never leak into logs or CI artifacts. Log counts, lengths, resource IDs, or SHA-256 digests rather than binary buffers (`PAL0015`) or unbounded collections.
+- **Keep hot search loops silent**: Solver and simulation hot loops (e.g. `BattleSolver` internal `BattleSession.StartHeadless` runs) must explicitly pass `NullLoggerFactory.Instance` so per-step logging stays allocation-free.

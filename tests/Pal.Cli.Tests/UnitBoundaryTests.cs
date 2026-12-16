@@ -346,4 +346,56 @@ public sealed class UnitBoundaryTests : IDisposable
             "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><AssemblyAttribute Include=\"System.Runtime.CompilerServices.InternalsVisibleToAttribute\"><_Parameter1>Pal.Game</_Parameter1></AssemblyAttribute></ItemGroup></Project>");
         Assert.Contains("[boundary:project-shape]", CombinedOutput(RunBoundary("core")), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void LoggingPackages_TwoTierAllowlistEnforced()
+    {
+        // Tier 1: Pure libraries and unit tests allow Microsoft.Extensions.Logging.Abstractions.
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /></ItemGroup></Project>");
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /></ItemGroup></Project>");
+        Assert.Equal(0, RunBoundary("core").ExitCode);
+
+        // Tier 1 rejects Serilog host packages in pure libraries and pure unit tests.
+        Put("src/Pal.Core/Pal.Core.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Serilog\" Version=\"4.4.2\" /></ItemGroup></Project>");
+        var coreSerilog = RunBoundary("core");
+        Assert.Equal(1, coreSerilog.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(coreSerilog), StringComparison.Ordinal);
+
+        ResetFixture();
+        Put("tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../tools/Pal.Extract/Pal.Extract.csproj\" /><PackageReference Include=\"Serilog.Sinks.Console\" Version=\"6.0.0\" /></ItemGroup></Project>");
+        var testSerilog = RunBoundary("cli-unit");
+        Assert.Equal(1, testSerilog.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(testSerilog), StringComparison.Ordinal);
+
+        // Tier 2: tools/Pal.Extract CLI Exe host additionally allows Serilog host packages.
+        ResetFixture();
+        Put("tools/Pal.Extract/Pal.Extract.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.Extensions.Logging.Abstractions\" Version=\"10.0.16\" /><PackageReference Include=\"Serilog\" Version=\"4.4.2\" /><PackageReference Include=\"Serilog.Extensions.Logging\" Version=\"10.0.0\" /><PackageReference Include=\"Serilog.Sinks.Console\" Version=\"6.0.0\" /><PackageReference Include=\"Serilog.Sinks.File\" Version=\"7.0.0\" /><PackageReference Include=\"Serilog.Settings.Configuration\" Version=\"9.0.0\" /><PackageReference Include=\"Microsoft.Extensions.Configuration.Json\" Version=\"10.0.16\" /></ItemGroup></Project>");
+        Assert.Equal(0, RunBoundary("cli-unit").ExitCode);
+
+        // Tier 2 still rejects unapproved logging/DI packages.
+        Put("tools/Pal.Extract/Pal.Extract.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Serilog.Sinks.GodotConsole\" Version=\"1.0.0\" /></ItemGroup></Project>");
+        var badExtractPkg = RunBoundary("cli-unit");
+        Assert.Equal(1, badExtractPkg.ExitCode);
+        Assert.Contains("[boundary:project-shape]", CombinedOutput(badExtractPkg), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SharedFixtures_AllowFakeLoggerFactoryLink()
+    {
+        Put("tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup><ItemGroup><ProjectReference Include=\"../../src/Pal.Core/Pal.Core.csproj\" /><Compile Include=\"../Fixtures/FakeLoggerFactory.cs\" Link=\"FakeLoggerFactory.cs\" /></ItemGroup></Project>");
+        Put("tests/Fixtures/FakeLoggerFactory.cs", "class FakeLoggerFactory { }");
+        Assert.Equal(0, RunBoundary("core").ExitCode);
+
+        Put("tests/Fixtures/FakeLoggerFactory.cs", "class FakeLoggerFactory { string Leak = File.ReadAllText(\"x\"); }");
+        var badRes = RunBoundary("core");
+        Assert.Equal(1, badRes.ExitCode);
+        Assert.Contains("[boundary:source-forbidden]", CombinedOutput(badRes), StringComparison.Ordinal);
+    }
 }

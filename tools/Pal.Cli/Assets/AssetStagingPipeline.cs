@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Commands;
 using Pal.Cli.Core;
 
@@ -14,8 +15,11 @@ public static class AssetStagingPipeline
         string repoRoot,
         string? godotPath,
         bool runResourceLint,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(AssetStagingPipeline).FullName!);
         var rawDir = ExternalAssetPackInspector.GetRawDataDirectory();
         var rawFileHashes = ExternalAssetPackInspector.GetRawArchiveMap(rawDir);
         var aviFingerprint = ExternalAssetPackInspector.GetCutsceneAviFingerprint(rawDir);
@@ -76,7 +80,7 @@ public static class AssetStagingPipeline
         var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
         var gameProj = Path.Combine(repoRoot, "src", "Pal.Game", "Pal.Game.csproj");
 
-        Console.WriteLine($"==> Building Pal.Extract once for canonical asset staging (dirty={dirtyNames.Count}/{subdomainPlan.Count})");
+        logger.LogInformation("Building Pal.Extract once for canonical asset staging: DirtyCount={DirtyCount}, TotalCount={TotalCount}", dirtyNames.Count, subdomainPlan.Count);
         var buildExtractExit = await ProcessRunner.RunStreamingAsync(
             "dotnet",
             ["build", extractProj, "--configuration", "Release", "--nologo", "--verbosity", "quiet"],
@@ -89,7 +93,7 @@ public static class AssetStagingPipeline
 
         var extractDll = ResolvePalExtractDll(repoRoot);
 
-        Console.WriteLine("==> Building Pal.Game once for canonical native resource staging");
+        logger.LogInformation("Building Pal.Game once for canonical native resource staging");
         var buildGameExit = await ProcessRunner.RunStreamingAsync(
             "dotnet",
             ["build", gameProj, "--disable-build-servers", "--nologo", "--verbosity", "quiet"],
@@ -133,15 +137,16 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("dialogue"))
             {
                 var extDialogue = Path.Combine(tempRoot, "extract-dialogue");
-                Console.WriteLine("==> [dialogue] Extracting real bilingual dialogue & full RGM.MKF portraits");
+                logger.LogInformation("Extracting real bilingual dialogue and full RGM.MKF portraits: Subdomain={Subdomain}", "dialogue");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["extract-dialogue", "--input", rawDir, "--reference", refSdlpal, "--output", extDialogue],
                     cancellationToken).ConfigureAwait(false);
                 var dlgOut = Path.Combine(transientPalDir, "Dialogue");
-                Console.WriteLine("==> [dialogue] Preparing native Godot bilingual dialogue assets");
+                logger.LogInformation("Preparing native Godot bilingual dialogue assets: Subdomain={Subdomain}", "dialogue");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "dialogue", extDialogue, dlgOut, GodotPath: godotExe),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(dlgOut, Path.Combine(stagingDir, "Dialogue"));
                 WriteSubdomainStamp(stagingDir, subByName["dialogue"]);
                 rebuilt.Add("dialogue");
@@ -151,20 +156,21 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("world"))
             {
                 var extEvents = Path.Combine(tempRoot, "extract-events");
-                Console.WriteLine("==> [world] Exporting real SSS.MKF events from PAL_RAW_DATA_DIR");
+                logger.LogInformation("Exporting real SSS.MKF events from PAL_RAW_DATA_DIR: Subdomain={Subdomain}", "world");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-events", "--input", rawDir, "--output", extEvents],
                     cancellationToken).ConfigureAwait(false);
                 var extWorld = Path.Combine(tempRoot, "extract-world");
-                Console.WriteLine("==> [world] Extracting real multi-scene world bundle (scenes=all)");
+                logger.LogInformation("Extracting real multi-scene world bundle (scenes=all): Subdomain={Subdomain}", "world");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["extract-world", "--input", rawDir, "--output", extWorld, "--scenes", "all", "--palette", "0", "--lighting", "day", "--no-preview"],
                     cancellationToken).ConfigureAwait(false);
                 var worldOut = Path.Combine(transientPalDir, "World");
-                Console.WriteLine("==> [world] Preparing native Godot multi-scene world assets (timeout=3600s)");
+                logger.LogInformation("Preparing native Godot multi-scene world assets: Subdomain={Subdomain}, TimeoutSeconds={TimeoutSeconds}", "world", 3600);
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "world", extWorld, worldOut, EventsPath: extEvents, GodotPath: godotExe, TimeoutSeconds: 3600),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(worldOut, Path.Combine(stagingDir, "World"));
                 WriteSubdomainStamp(stagingDir, subByName["world"]);
                 rebuilt.Add("world");
@@ -174,15 +180,16 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("audio"))
             {
                 var extAudio = Path.Combine(tempRoot, "extract-audio");
-                Console.WriteLine("==> [audio] Exporting real audio bundle (bgm=all, sfx=all)");
+                logger.LogInformation("Exporting real audio bundle (bgm=all, sfx=all): Subdomain={Subdomain}", "audio");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-audio", "--input", rawDir, "--output", extAudio, "--bgm-ids", "all", "--sfx-ids", "all"],
                     cancellationToken).ConfigureAwait(false);
                 var audioOut = Path.Combine(transientPalDir, "Audio");
-                Console.WriteLine("==> [audio] Preparing native Godot audio assets");
+                logger.LogInformation("Preparing native Godot audio assets: Subdomain={Subdomain}", "audio");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "audio", extAudio, audioOut, GodotPath: godotExe, TimeoutSeconds: 600),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(audioOut, Path.Combine(stagingDir, "Audio"));
                 WriteSubdomainStamp(stagingDir, subByName["audio"]);
                 rebuilt.Add("audio");
@@ -192,15 +199,16 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("cutscenes"))
             {
                 var extCutscenes = Path.Combine(tempRoot, "extract-cutscenes");
-                Console.WriteLine("==> [cutscenes] Exporting real cutscene bundle (rng=all, fbp=all, mgo=default)");
+                logger.LogInformation("Exporting real cutscene bundle (rng=all, fbp=all, mgo=default): Subdomain={Subdomain}", "cutscenes");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-cutscenes", "--input", rawDir, "--output", extCutscenes, "--rng-ids", "all", "--fbp-ids", "all", "--mgo-ids", "default"],
                     cancellationToken).ConfigureAwait(false);
                 var cutscenesOut = Path.Combine(transientPalDir, "Cutscenes");
-                Console.WriteLine("==> [cutscenes] Preparing native Godot cutscene assets");
+                logger.LogInformation("Preparing native Godot cutscene assets: Subdomain={Subdomain}", "cutscenes");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "cutscenes", extCutscenes, cutscenesOut, GodotPath: godotExe, TimeoutSeconds: 600),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(cutscenesOut, Path.Combine(stagingDir, "Cutscenes"));
                 WriteSubdomainStamp(stagingDir, subByName["cutscenes"]);
                 rebuilt.Add("cutscenes");
@@ -210,10 +218,11 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("cutscene-videos"))
             {
                 var videoOut = Path.Combine(tempRoot, "CutsceneVideos");
-                Console.WriteLine("==> [cutscene-videos] Conditional AVI->OGV transcode (fail-closed if 1..6.avi present and ffmpeg fails; legal skip if absent)");
+                logger.LogInformation("Conditional AVI->OGV transcode: Subdomain={Subdomain}", "cutscene-videos");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "cutscene-videos", rawDir, videoOut, TimeoutSeconds: 180),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
 
                 var targetVideoDir = Path.Combine(stagingDir, "CutsceneVideos");
                 if (Directory.Exists(videoOut))
@@ -258,14 +267,15 @@ public static class AssetStagingPipeline
                 }
 
                 var extDir = Path.Combine(tempRoot, $"extract-{sd.Archive}");
-                Console.WriteLine($"==> [{sd.Name}] Exporting and preparing {sd.Label}");
+                logger.LogInformation("Exporting and preparing sprite domain: Subdomain={Subdomain}, Label={Label}", sd.Name, sd.Label);
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-battle-images", "--input", rawDir, "--archive", sd.Archive, "--output", extDir],
                     cancellationToken).ConfigureAwait(false);
                 var outDir = Path.Combine(transientPalDir, sd.Subdir);
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "fire-effects", extDir, outDir, Mode: sd.Mode, GodotPath: godotExe, TimeoutSeconds: sd.Timeout),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(outDir, Path.Combine(stagingDir, sd.Subdir));
                 WriteSubdomainStamp(stagingDir, subByName[sd.Name]);
                 rebuilt.Add(sd.Name);
@@ -275,14 +285,15 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("item-bitmaps"))
             {
                 var extBall = Path.Combine(tempRoot, "extract-ball");
-                Console.WriteLine("==> [item-bitmaps] Exporting and preparing BALL.MKF item bitmaps");
+                logger.LogInformation("Exporting and preparing BALL.MKF item bitmaps: Subdomain={Subdomain}", "item-bitmaps");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-battle-images", "--input", rawDir, "--archive", "ball", "--output", extBall],
                     cancellationToken).ConfigureAwait(false);
                 var ballOut = Path.Combine(transientPalDir, "ItemBitmaps");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "item-bitmaps", extBall, ballOut, GodotPath: godotExe, TimeoutSeconds: 600),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(ballOut, Path.Combine(stagingDir, "ItemBitmaps"));
                 WriteSubdomainStamp(stagingDir, subByName["item-bitmaps"]);
                 rebuilt.Add("item-bitmaps");
@@ -292,14 +303,15 @@ public static class AssetStagingPipeline
             if (dirtyNames.Contains("campaign-data"))
             {
                 var extCampaign = Path.Combine(tempRoot, "extract-campaign-data");
-                Console.WriteLine("==> [campaign-data] Exporting and preparing PalCampaignData.tres");
+                logger.LogInformation("Exporting and preparing PalCampaignData.tres: Subdomain={Subdomain}", "campaign-data");
                 await InvokePalExtractBuiltAsync(extractDll, extractProj, repoRoot,
                     ["export-campaign-data", "--input", rawDir, "--output", extCampaign],
                     cancellationToken).ConfigureAwait(false);
                 var campaignOut = Path.Combine(transientPalDir, "CampaignData");
                 await SingleDomainPrepareExecutor.ExecuteAsync(
                     new SingleDomainPrepareRequest(repoRoot, "campaign-data", extCampaign, campaignOut, GodotPath: godotExe, TimeoutSeconds: 180),
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken,
+                    effectiveIo.StdOut).ConfigureAwait(false);
                 PublishSubdomainDirectory(campaignOut, Path.Combine(stagingDir, "CampaignData"));
                 WriteSubdomainStamp(stagingDir, subByName["campaign-data"]);
                 rebuilt.Add("campaign-data");
@@ -336,8 +348,8 @@ public static class AssetStagingPipeline
         finally
         {
             Environment.SetEnvironmentVariable("PAL_PREPARE_SKIP_BUILD", prevSkipBuild);
-            try { if (Directory.Exists(transientPalDir)) Directory.Delete(transientPalDir, recursive: true); } catch { }
-            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch { }
+            try { if (Directory.Exists(transientPalDir)) Directory.Delete(transientPalDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -347,8 +359,10 @@ public static class AssetStagingPipeline
         string? preparedDir,
         string? artifactsDir,
         bool asJson,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
         var rawDir = ExternalAssetPackInspector.GetRawDataDirectory();
         var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
 
@@ -384,18 +398,18 @@ public static class AssetStagingPipeline
             var result = await ProcessRunner.RunCaptureAsync("dotnet", cliArgs, repoRoot, cancellationToken).ConfigureAwait(false);
             if (asJson && File.Exists(reportPath))
             {
-                Console.WriteLine(File.ReadAllText(reportPath, Encoding.UTF8).TrimEnd());
+                effectiveIo.StdOut.WriteLine(File.ReadAllText(reportPath, Encoding.UTF8).TrimEnd());
             }
             else if (!string.IsNullOrWhiteSpace(result.StdOut))
             {
-                Console.WriteLine(result.StdOut.TrimEnd());
+                effectiveIo.StdOut.WriteLine(result.StdOut.TrimEnd());
             }
 
             if (result.ExitCode != 0)
             {
                 if (!string.IsNullOrWhiteSpace(result.StdErr))
                 {
-                    Console.Error.WriteLine(result.StdErr.TrimEnd());
+                    effectiveIo.StdErr.WriteLine(result.StdErr.TrimEnd());
                 }
 
                 throw new InvalidOperationException($"Layer A assets closure audit failed (exit {result.ExitCode}).");
@@ -405,7 +419,7 @@ public static class AssetStagingPipeline
         {
             if (cleanupTemp && File.Exists(reportPath))
             {
-                try { File.Delete(reportPath); } catch { }
+                try { File.Delete(reportPath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
     }
@@ -413,8 +427,10 @@ public static class AssetStagingPipeline
     public static async Task RunAssetsInspectAsync(
         string repoRoot,
         bool asJson,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
         var rawDir = ExternalAssetPackInspector.GetRawDataDirectory();
         var extractProj = Path.Combine(repoRoot, "tools", "Pal.Extract", "Pal.Extract.csproj");
 
@@ -490,19 +506,19 @@ public static class AssetStagingPipeline
 
         if (asJson)
         {
-            Console.WriteLine(JsonSerializer.Serialize(outputObj, IndentedJson));
+            effectiveIo.StdOut.WriteLine(JsonSerializer.Serialize(outputObj, IndentedJson));
         }
         else
         {
-            Console.WriteLine($"Assets inspect (source=<redacted:PAL_RAW_DATA_DIR>, archives={sanitizedArchives.Count}):");
+            effectiveIo.StdOut.WriteLine($"Assets inspect (source=<redacted:PAL_RAW_DATA_DIR>, archives={sanitizedArchives.Count}):");
             foreach (var item in sanitizedArchives)
             {
-                Console.WriteLine($"  - {item["fileName"]}: {item["sizeBytes"]} bytes, chunks={item["chunkCount"]}, nonEmpty={item["nonEmptyChunks"]}");
+                effectiveIo.StdOut.WriteLine($"  - {item["fileName"]}: {item["sizeBytes"]} bytes, chunks={item["chunkCount"]}, nonEmpty={item["nonEmptyChunks"]}");
             }
 
             var assetState = t3AssetsHit ? "HIT" : "MISS";
             var goldenState = t3GoldensHit ? "HIT" : "MISS";
-            Console.WriteLine($"T3 cache: key={t3CacheKey} assets={assetState} goldens={goldenState} (private paths omitted)");
+            effectiveIo.StdOut.WriteLine($"T3 cache: key={t3CacheKey} assets={assetState} goldens={goldenState} (private paths omitted)");
         }
     }
 
@@ -556,7 +572,7 @@ public static class AssetStagingPipeline
                 return prop.GetString();
             }
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             // Ignore corrupt stamp.
         }

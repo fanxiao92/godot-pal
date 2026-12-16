@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Arch;
 using Pal.Cli.Cli;
 using Pal.Cli.Commands;
@@ -103,6 +104,11 @@ public static class TestOrchestrator
         {
             args.Add("--no-build");
         }
+        else if (string.Equals(options.Name, "Pal.Prepare.Tests", StringComparison.Ordinal))
+        {
+            // Pal.Cli is already built and executing the current process; avoid MSB3027 apphost lock after lint rebuilds Pal.Analyzers.
+            args.Add("-p:PalSkipBuildPalCli=true");
+        }
 
         if (!string.IsNullOrWhiteSpace(options.RunSettingsRelPath))
         {
@@ -181,8 +187,9 @@ public static class TestOrchestrator
             }
         }
 
+        var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
         var consoleLogPath = Path.Combine(rawDir, "console.log");
-        Console.WriteLine($"==> dotnet {string.Join(' ', args)}");
+        logger.LogInformation("Running dotnet test command: Args={Args}", context.Io.PathRedactor.RedactText(string.Join(' ', args)));
 
         var sw = Stopwatch.StartNew();
         int exitCode;
@@ -193,7 +200,9 @@ public static class TestOrchestrator
                 args,
                 context.RepoRoot,
                 cancellationToken,
-                envOverrides).ConfigureAwait(false);
+                envOverrides,
+                context.Io.StdOut,
+                context.Io.StdErr).ConfigureAwait(false);
             exitCode = captured.ExitCode;
             File.WriteAllText(consoleLogPath, captured.StdOut, Utf8NoBom);
         }
@@ -537,7 +546,8 @@ public static class TestOrchestrator
         bool includeRealAssets,
         CancellationToken cancellationToken = default)
     {
-        Console.WriteLine("==> Checking MSBuild dependency graph and tests/affected-map.json");
+        var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
+        logger.LogInformation("Checking MSBuild dependency graph and tests/affected-map.json");
         var mapResult = await AffectedSelector.CheckMapIntegrityAsync(
             context.RepoRoot,
             AffectedSelector.DefaultMapPath,
@@ -547,7 +557,7 @@ public static class TestOrchestrator
             throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
         }
 
-        Console.WriteLine($"PASS map self-check: {mapResult.CheckedProjects} solution projects verified.");
+        context.Io.StdOut.WriteLine($"PASS map self-check: {mapResult.CheckedProjects} solution projects verified.");
         await EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
         await RunUnitTargetAsync(context, null, null, coverage, emitJunit: false, cancellationToken).ConfigureAwait(false);
         await RunIntegrationTargetAsync(context, null, null, godotPath, emitJunit: false, cancellationToken).ConfigureAwait(false);
@@ -583,7 +593,8 @@ public static class TestOrchestrator
         var packConfig = ExternalAssetPackConfigResolver.Resolve(context.RepoRoot, options.AssetsPckDir);
         var assetSourceLabel = $"external-pck:{packConfig.Source}";
         Directory.CreateDirectory(packConfig.GoldensDir);
-        Console.WriteLine($"==> Using canonical external read-only .pck asset packs ({packConfig.Source})");
+        var logger = context.Io.LoggerFactory.CreateLogger(typeof(TestOrchestrator).FullName!);
+        logger.LogInformation("Using canonical external read-only .pck asset packs: Source={Source}", packConfig.Source);
 
         await EnsureLintOnceAsync(context, "Debug", cancellationToken).ConfigureAwait(false);
         var (godotExe, _) = await GodotToolchain.ResolveReadyGodotBinaryAsync(options.GodotPath, context.RepoRoot, cancellationToken).ConfigureAwait(false);
@@ -828,7 +839,7 @@ public static class TestOrchestrator
 
         if (File.Exists(consumedAssetsPath))
         {
-            ConsumedAssetsGate.Validate(consumedAssetsPath, profiles: gateProfiles);
+            ConsumedAssetsGate.Validate(consumedAssetsPath, profiles: gateProfiles, output: context.Io.StdOut);
         }
         else if (e2eScenarios.Count > 0 && e2eScenarios.All(s => string.Equals(s["status"] as string, "passed", StringComparison.OrdinalIgnoreCase)))
         {
@@ -923,7 +934,7 @@ public static class TestOrchestrator
     {
         if (Directory.Exists(path))
         {
-            try { Directory.Delete(path, recursive: true); } catch { }
+            try { Directory.Delete(path, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 
@@ -931,7 +942,7 @@ public static class TestOrchestrator
     {
         if (File.Exists(path))
         {
-            try { File.Delete(path); } catch { }
+            try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 }

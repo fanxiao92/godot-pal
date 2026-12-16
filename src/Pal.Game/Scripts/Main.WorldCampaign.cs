@@ -14,6 +14,7 @@ using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
 using Pal.Game.Cutscene;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.UI;
 
@@ -185,7 +186,8 @@ public partial class Main
             battleContent: campaign?.BattleContent,
             magicTable: campaign?.CreateMagicTable(),
             enemyTemplates: campaign?.EnemyTemplates,
-            battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects);
+            battlefieldMagicEffectsResolver: campaign is null ? null : campaign.GetBattlefieldMagicEffects,
+            loggerFactory: ActiveLoggerFactory);
 #if DEBUG
         if (configuration?.BattleExportDirectory is not null && campaign is not null)
             session.ScriptSessionCreated += trigger => ObserveBattleSetupExport(trigger, campaign, language);
@@ -327,8 +329,7 @@ public partial class Main
         WorldLostReloadFailure = null;
         WorldLostReloadDiagnostics++;
         string team = req.EnemyTeamId is { } enemyTeam ? enemyTeam.ToString(CultureInfo.InvariantCulture) : "none";
-        GD.Print($"PAL_WORLD_LOST_RELOAD_REQUESTED:{req.Position}; team={team}; boss={req.IsBoss}; "
-            + $"recoverySlot={(CurrentRecoverySlot is { } slot ? slot : 0)}; processing=next-production-boundary");
+        MainLog.WorldLostReloadRequested(logger, req.Position.ToString(), team, req.IsBoss, CurrentRecoverySlot is { } slot ? slot : 0);
     }
 
     private bool ProcessWorldLostReloadIfActive()
@@ -368,15 +369,14 @@ public partial class Main
         WorldLostReloadCompletions++;
         WorldLostReloadFailure = null;
         worldLostReloadRequest = null;
-        GD.Print($"PAL_WORLD_LOST_RELOAD_COMPLETED:slot={slot};scene={dynamicSession!.World.SceneId};savedTimes={worldSaveCount}");
+        MainLog.WorldLostReloadCompleted(logger, slot, dynamicSession!.World.SceneId, worldSaveCount);
         return true;
     }
 
     private void HandleWorldLostReloadFailure(string reason)
     {
         WorldLostReloadFailure = reason;
-        GD.Print($"PAL_WORLD_LOST_RELOAD_FAILED:reason={reason};recoverySlot={(CurrentRecoverySlot is { } kept ? kept : 0)};"
-            + $"mode={(worldTitleMenuEnabled ? "title-menu" : "closable-terminal")}");
+        MainLog.WorldLostReloadFailed(logger, reason, CurrentRecoverySlot is { } kept ? kept : 0, worldTitleMenuEnabled ? "title-menu" : "closable-terminal");
 
         if (worldTitleMenuEnabled && worldTitleMenu is not null && worldCutscenePlayer is not null && worldCompositor is not null)
         {
@@ -429,7 +429,7 @@ public partial class Main
                     worldShopIsAuto = false;
                     FreeWorldShopView();
                     if (Display is not null) BindDynamicDisplay();
-                    GD.Print("PAL_WORLD_SHOP_CLOSED:script resumes on the next update");
+                    MainLog.WorldShopClosed(logger);
                 }
                 else
                 {
@@ -468,7 +468,7 @@ public partial class Main
                 AddChild(shopView);
                 PresentWorldShop();
             }
-            GD.Print($"PAL_WORLD_SHOP_OPENED:{(pending.IsBuy ? "buy" : "sell")};store={(pending.IsBuy ? pending.StoreId.ToString(CultureInfo.InvariantCulture) : "bag")};auto={isAuto}");
+            MainLog.WorldShopOpened(logger, pending.IsBuy ? "buy" : "sell", pending.IsBuy ? pending.StoreId.ToString(CultureInfo.InvariantCulture) : "bag", isAuto);
             return true;
         }
         catch (InvalidDataException error)
@@ -553,7 +553,7 @@ public partial class Main
                 equipment: worldEquipment,
                 liveRoles: roleLiveState);
             BeginNativeBattlePresentation(pending, palette, visual, world.Audio, world.CutsceneCanvas, now);
-            GD.Print($"PAL_WORLD_BATTLE_STARTED:team={pending.EnemyTeamId};boss={pending.IsBoss};party=[{string.Join(",", world.PartyRoles)}]");
+            MainLog.WorldBattleStarted(logger, pending.EnemyTeamId, pending.IsBoss, string.Join(",", world.PartyRoles));
             return true;
         }
 
@@ -1531,7 +1531,7 @@ public partial class Main
         SyncWorldConfirmState();
         ObserveWorldLostReload();
         RenderWorldScene();
-        GD.Print($"PAL_WORLD_BATTLE_COMPLETED:team={request.EnemyTeamId};outcome={completion.Outcome};exp={completion.ExperienceGranted};cash={completion.CashGranted}");
+        MainLog.WorldBattleCompleted(logger, request.EnemyTeamId, completion.Outcome.ToString(), completion.ExperienceGranted, completion.CashGranted);
     }
 
     private void AdvanceWorldBattleEnemies()

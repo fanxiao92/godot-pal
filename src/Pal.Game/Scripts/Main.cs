@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core;
 using Pal.Core.Audio;
 using Pal.Core.Battle;
@@ -14,6 +16,7 @@ using Pal.Core.State;
 using Pal.Game.Audio;
 using Pal.Game.Battle;
 using Pal.Game.Dialogue;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 using Pal.Game.UI;
@@ -70,6 +73,11 @@ public partial class Main : Node2D
     private Vector2I? savedWindowedPosition;
     private Vector2I? savedWindowedSize;
     private PlayerSaveStorage? storySaveStorage;
+    private GameLoggingHost? ownedLoggingHost;
+    private ILoggerFactory? loggerFactory;
+    private ILogger<Main> logger = NullLogger<Main>.Instance;
+
+    protected ILoggerFactory ActiveLoggerFactory => loggerFactory ?? NullLoggerFactory.Instance;
 
     public DynamicEventSession? Dynamic => dynamicSession;
     public PalAudioHost? AudioHost => audioHost;
@@ -96,14 +104,28 @@ public partial class Main : Node2D
     public PlayerSaveStorage? SaveStorage => storySaveStorage;
     public Func<PalStoryBattleView> StoryBattleViewFactory { get; set; } = () => new PalStoryBattleView();
 
+    /// <summary>Inject an <see cref="ILoggerFactory"/> before <see cref="_Ready"/> (used by GameStartup and GdUnit4 tests).</summary>
+    public void SetLoggerFactory(ILoggerFactory factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        if (initializationAttempted || exited)
+            throw new InvalidOperationException("SetLoggerFactory must be called before _Ready.");
+        loggerFactory = factory;
+        logger = factory.CreateLogger<Main>();
+    }
+
     /// <summary>Configure once before entering the tree. The host owns this node, including on failure.
     /// Initialization occurs in _Ready; failed or removed scenes must be freed, not reused.</summary>
-    public void Configure(GameSceneConfiguration selection)
+    public void Configure(GameSceneConfiguration selection, ILoggerFactory? injectedLoggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(selection);
         if (IsInsideTree() || configuration is not null || initializationAttempted || exited || Failure is not null)
             throw new InvalidOperationException("Configure the scene exactly once before entering the tree.");
         configuration = selection;
+        if (injectedLoggerFactory is not null)
+        {
+            SetLoggerFactory(injectedLoggerFactory);
+        }
     }
 
     public ExplorationState? Exploration => dynamicSession?.Current;
@@ -121,6 +143,7 @@ public partial class Main : Node2D
     public override void _Ready()
     {
         if (initializationAttempted || exited || Failure is not null) return;
+        EnsureLoggingInitialized();
         initializationAttempted = true;
         string mode = "unconfigured";
         string? assetsRoot = null;
@@ -336,7 +359,7 @@ public partial class Main : Node2D
     {
         DesktopSettings updated = desktopSettings with { Fullscreen = !desktopSettings.Fullscreen };
         DesktopSettingsWriteResult write = UpdateDesktopSettings(updated);
-        GD.Print($"PAL_FULLSCREEN_TOGGLED:fullscreen={desktopSettings.Fullscreen};persisted={write.Published}");
+        MainLog.FullscreenToggled(logger, desktopSettings.Fullscreen, write.Published);
         return write;
     }
 
@@ -443,6 +466,33 @@ public partial class Main : Node2D
         {
             Display.Failed -= DisplayFailed;
         }
+    }
+
+    private void EnsureLoggingInitialized()
+    {
+        if (loggerFactory is not null)
+        {
+            return;
+        }
+
+        ownedLoggingHost = GameLoggingHost.CreateForGodot();
+        loggerFactory = ownedLoggingHost.LoggerFactory;
+        logger = loggerFactory.CreateLogger<Main>();
+    }
+
+    private void FlushAndDisposeOwnedLogging()
+    {
+        ownedLoggingHost?.FlushAndDispose();
+        ownedLoggingHost = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            FlushAndDisposeOwnedLogging();
+        }
+        base.Dispose(disposing);
     }
 
     public override void _ExitTree()

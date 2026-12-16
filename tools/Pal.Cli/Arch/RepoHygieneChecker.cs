@@ -134,7 +134,7 @@ public static class RepoHygieneChecker
         TextWriter? output = null,
         CancellationToken cancellationToken = default)
     {
-        var writer = output ?? Console.Out;
+        var writer = output ?? TextWriter.Null;
         var root = Path.GetFullPath(repositoryRoot);
         var failures = new List<string>();
         var headingSlugCache = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);

@@ -1,18 +1,38 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Pal.Core.Logging;
 using Pal.Extract;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Extensions.Logging;
+using Serilog.Formatting;
+using Serilog.Formatting.Display;
+using Serilog.Settings.Configuration;
 
+#pragma warning disable RS0030 // Entry point protocol boundary for stdout/stderr TextWriter binding (ADR-0018).
 Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+TextWriter stdout = Console.Out;
+TextWriter stderr = Console.Error;
+#pragma warning restore RS0030
+
+using var loggingHost = ExtractLoggingHost.Create(stderr);
+var logger = loggingHost.LoggerFactory.CreateLogger("Pal.Extract.Program");
+var commandName = args.Length > 0 ? args[0] : "--help";
+logger.LogDebug("Pal.Extract command invoked: Command={Command}, ArgCount={ArgCount}", commandName, args.Length);
 
 if (args.Length >= 1 && args[0] == "query-world")
 {
     try
     {
-        return WorldQueryTool.Run(args[1..], Console.Out, Console.Error);
+        return WorldQueryTool.Run(args[1..], stdout, stderr);
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine($"World query failed: {exception.Message}");
+        stderr.WriteLine($"World query failed: {exception.Message}");
         return 1;
     }
 }
@@ -23,7 +43,7 @@ if (args.Length == 3 && args[0] == "inspect" && args[1] == "--input"
     try
     {
         var report = ArchiveInspector.Inspect(args[2]);
-        Console.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        stdout.WriteLine(JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
             WriteIndented = true
         }));
@@ -31,7 +51,7 @@ if (args.Length == 3 && args[0] == "inspect" && args[1] == "--input"
     }
     catch (InvalidDataException exception)
     {
-        Console.Error.WriteLine($"Inspection failed: {exception.Message}");
+        stderr.WriteLine($"Inspection failed: {exception.Message}");
         return 1;
     }
 }
@@ -45,7 +65,7 @@ if (args.Length == 7 && args[0] == "extract-dialogue" && args[1] == "--input" &&
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Dialogue extraction failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Dialogue extraction failed: {exception.Message}"
             : $"Dialogue extraction failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -60,7 +80,7 @@ if (args.Length == 5 && args[0] == "export-events" && args[1] == "--input" && ar
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Event export failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Event export failed: {exception.Message}"
             : $"Event export failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -75,7 +95,7 @@ if (args.Length == 5 && args[0] == "export-data" && args[1] == "--input" && args
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Data export failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Data export failed: {exception.Message}"
             : $"Data export failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -92,7 +112,7 @@ if (args.Length == 5 && args[0] == "export-campaign-data" && args[1] == "--input
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Campaign data export failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Campaign data export failed: {exception.Message}"
             : $"Campaign data export failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -103,12 +123,12 @@ if (args.Length == 5 && args[0] == "rebuild-events" && args[1] == "--input" && a
     try
     {
         bool differsFromSource = EventArchive.Rebuild(args[2], args[4]);
-        if (differsFromSource) Console.WriteLine("Rebuilt chunk differs from the recorded source SHA-256; semantic edits were encoded.");
+        if (differsFromSource) stdout.WriteLine("Rebuilt chunk differs from the recorded source SHA-256; semantic edits were encoded.");
         return 0;
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Text.Json.JsonException or InvalidOperationException or FormatException or OverflowException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Event rebuild failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Event rebuild failed: {exception.Message}"
             : $"Event rebuild failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -127,7 +147,7 @@ if (args.Length == 7 && args[0] == "export-battle-images" && args[1] == "--input
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine(exception is InvalidDataException ? $"Battle image export failed: {exception.Message}"
+        stderr.WriteLine(exception is InvalidDataException ? $"Battle image export failed: {exception.Message}"
             : $"Battle image export failed: unable to read input or write output ({exception.GetType().Name}).");
         return 1;
     }
@@ -155,7 +175,7 @@ if (args.Length == 11 && args[0] == "export-map")
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            Console.Error.WriteLine(exception is InvalidDataException ? $"Export failed: {exception.Message}"
+            stderr.WriteLine(exception is InvalidDataException ? $"Export failed: {exception.Message}"
                 : $"Export failed: unable to read input or write output ({exception.GetType().Name}).");
             return 1;
         }
@@ -205,7 +225,7 @@ if (args.Length >= 7 && args[0] == "extract-world")
             }
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Console.Error.WriteLine(exception is InvalidDataException ? $"World extraction failed: {exception.Message}"
+                stderr.WriteLine(exception is InvalidDataException ? $"World extraction failed: {exception.Message}"
                     : $"World extraction failed: unable to read input or write output ({exception.GetType().Name}).");
                 return 1;
             }
@@ -247,7 +267,7 @@ if (args.Length >= 5 && args[0] == "export-audio")
             }
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Console.Error.WriteLine(exception is InvalidDataException ? $"Audio export failed: {exception.Message}"
+                stderr.WriteLine(exception is InvalidDataException ? $"Audio export failed: {exception.Message}"
                     : $"Audio export failed: unable to read input or write output ({exception.GetType().Name}).");
                 return 1;
             }
@@ -295,7 +315,7 @@ if (args.Length >= 5 && args[0] == "export-cutscenes")
             }
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                Console.Error.WriteLine(exception is InvalidDataException ? $"Cutscene export failed: {exception.Message}"
+                stderr.WriteLine(exception is InvalidDataException ? $"Cutscene export failed: {exception.Message}"
                     : $"Cutscene export failed: unable to read input or write output ({exception.GetType().Name}).");
                 return 1;
             }
@@ -314,7 +334,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-asset-consumpti
         if (errors.Count > 0)
         {
             foreach (string err in errors)
-                Console.Error.WriteLine($"Asset consumption registry error: {err}");
+                stderr.WriteLine($"Asset consumption registry error: {err}");
             return 1;
         }
         string markdown = AssetConsumptionRegistry.RenderMarkdown();
@@ -326,7 +346,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-asset-consumpti
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine($"Asset consumption ledger export failed: {exception.Message}");
+        stderr.WriteLine($"Asset consumption ledger export failed: {exception.Message}");
         return 1;
     }
 }
@@ -342,7 +362,7 @@ if ((args.Length == 3 || args.Length == 5) && args[0] == "export-capability-ledg
     }
     catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
-        Console.Error.WriteLine($"Capability ledger export failed: {exception.Message}");
+        stderr.WriteLine($"Capability ledger export failed: {exception.Message}");
         return 1;
     }
 }
@@ -377,18 +397,18 @@ if (args.Length is 5 or 7 or 9 && args[0] == "audit-campaign-closure")
             if (options.TryGetValue("--output", out var outputFile))
             {
                 CampaignClosureAuditor.WriteReportJson(report, outputFile);
-                Console.Write(CampaignClosureAuditor.FormatSummary(report));
+                stdout.Write(CampaignClosureAuditor.FormatSummary(report));
             }
             else
             {
-                Console.WriteLine(CampaignClosureAuditor.ToJson(report).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
-                Console.Error.Write(CampaignClosureAuditor.FormatSummary(report));
+                stdout.WriteLine(CampaignClosureAuditor.ToJson(report).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                stderr.Write(CampaignClosureAuditor.FormatSummary(report));
             }
             return report.Passed ? 0 : 1;
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException)
         {
-            Console.Error.WriteLine(exception is InvalidDataException or JsonException
+            stderr.WriteLine(exception is InvalidDataException or JsonException
                 ? $"Campaign closure audit failed: {exception.Message}"
                 : $"Campaign closure audit failed: unable to read input or write output ({exception.GetType().Name}).");
             return 1;
@@ -418,17 +438,17 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
             if (result.Passed)
             {
                 int pckEntries = result.PckManifest?.Entries.Count ?? 0;
-                Console.WriteLine($"Shell Package Audit: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
+                stdout.WriteLine($"Shell Package Audit: PASS (pckBytes={result.PckByteLength}, pckEntries={pckEntries}, zipEntries={result.ZipEntries.Count})");
                 return 0;
             }
-            Console.Error.WriteLine($"Shell Package Audit: FAIL ({result.Violations.Count} violation(s)):");
+            stderr.WriteLine($"Shell Package Audit: FAIL ({result.Violations.Count} violation(s)):");
             foreach (string violation in result.Violations)
-                Console.Error.WriteLine($" - {violation}");
+                stderr.WriteLine($" - {violation}");
             return 1;
         }
         catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            Console.Error.WriteLine(exception is InvalidDataException
+            stderr.WriteLine(exception is InvalidDataException
                 ? $"Shell package audit failed: {exception.Message}"
                 : $"Shell package audit failed: unable to read input or write output ({exception.GetType().Name}).");
             return 1;
@@ -438,19 +458,19 @@ if (args.Length is 7 or 9 && args[0] == "audit-shell-package")
 
 if (args.Length == 1 && args[0] == "export-asset-baseline")
 {
-    Console.WriteLine(Win95AssetBaseline.ToJson().ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    stdout.WriteLine(Win95AssetBaseline.ToJson().ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     return 0;
 }
 
 if (args.Length != 0 && (args.Length != 1 || args[0] != "--help"))
 {
-    Console.Error.WriteLine(args[0] is "export-map" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "export-data" or "export-campaign-data" or "export-battle-images" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-consumption-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
+    stderr.WriteLine(args[0] is "export-map" or "extract-world" or "export-events" or "rebuild-events" or "extract-dialogue" or "export-data" or "export-campaign-data" or "export-battle-images" or "export-audio" or "export-cutscenes" or "export-capability-ledger" or "export-asset-consumption-ledger" or "export-asset-baseline" or "audit-campaign-closure" or "audit-shell-package" ? $"Unsupported arguments for {args[0]}."
         : $"Unsupported arguments: {string.Join(" ", args)}");
-    Console.Error.WriteLine("Use --help for usage.");
+    stderr.WriteLine("Use --help for usage.");
     return 2;
 }
 
-Console.WriteLine("""
+stdout.WriteLine("""
     pal-extract - Offline resource conversion tool for godot-pal.
 
     Usage: pal-extract [--help]
@@ -523,3 +543,82 @@ Console.WriteLine("""
                        Writes a new or empty directory; links are rejected.
     """);
 return 0;
+
+internal sealed class ExtractLoggingHost : IDisposable
+{
+    private const string DefaultOutputTemplate = "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}";
+    private readonly Logger _serilogLogger;
+
+    private ExtractLoggingHost(Logger serilogLogger)
+    {
+        _serilogLogger = serilogLogger;
+        LoggerFactory = new SerilogLoggerFactory(serilogLogger, dispose: false);
+    }
+
+    public ILoggerFactory LoggerFactory { get; }
+
+    public static ExtractLoggingHost Create(TextWriter stderr)
+    {
+        var redactor = LogPathRedactor.CreateFromEnvironment();
+        var configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.logger.json");
+        if (!File.Exists(configPath))
+        {
+            return new ExtractLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
+        }
+
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddJsonFile(configPath, optional: false, reloadOnChange: false)
+                .Build();
+            var readerOptions = new ConfigurationReaderOptions(
+                typeof(ConsoleLoggerConfigurationExtensions).Assembly,
+                typeof(FileLoggerConfigurationExtensions).Assembly);
+            var logger = CreateBaseConfiguration(redactor)
+                .ReadFrom.Configuration(configuration, readerOptions)
+                .CreateLogger();
+            return new ExtractLoggingHost(logger);
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            var redactedPath = redactor.Redact(configPath);
+            var detail = redactor.RedactText(ex.Message);
+            stderr.WriteLine(
+                $"Warning: failed to load logger configuration '{redactedPath}' ({ex.GetType().Name}: {detail}); falling back to built-in stderr defaults.");
+            return new ExtractLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
+        }
+    }
+
+    public void Dispose()
+    {
+        LoggerFactory.Dispose();
+        _serilogLogger.Dispose();
+    }
+
+    private static LoggerConfiguration CreateBaseConfiguration(LogPathRedactor pathRedactor) =>
+        new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Console(
+                formatter: new RedactingTextFormatter(DefaultOutputTemplate, pathRedactor),
+                standardErrorFromLevel: LogEventLevel.Verbose);
+
+    private sealed class RedactingTextFormatter : ITextFormatter
+    {
+        private readonly MessageTemplateTextFormatter _inner;
+        private readonly LogPathRedactor _pathRedactor;
+
+        public RedactingTextFormatter(string outputTemplate, LogPathRedactor pathRedactor)
+        {
+            _inner = new MessageTemplateTextFormatter(outputTemplate, CultureInfo.InvariantCulture);
+            _pathRedactor = pathRedactor;
+        }
+
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            _inner.Format(logEvent, buffer);
+            output.Write(_pathRedactor.RedactText(buffer.ToString()));
+        }
+    }
+}

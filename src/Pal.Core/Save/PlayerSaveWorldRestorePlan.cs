@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Exploration;
 using Pal.Core.Events;
 
@@ -43,12 +45,22 @@ public static class PlayerSaveWorldRestorePlan
     /// seeding <paramref name="content"/>'s static baseline first and overlaying the sparse-delta
     /// objects, retained script slots, and v2 control/follower/trail state.</summary>
     public static PlayerSaveWorldRestoreCandidate BuildWorld(PlayerSaveV2 save,
-        PlayerSaveWorldRestoreContent content, PlayerSaveRestoreCandidate roles)
+        PlayerSaveWorldRestoreContent content, PlayerSaveRestoreCandidate roles,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(save);
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(roles);
-        ValidateSingleSceneClosure(save, content);
+        var logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger(typeof(PlayerSaveWorldRestorePlan).FullName!);
+        try
+        {
+            ValidateSingleSceneClosure(save, content);
+        }
+        catch (InvalidDataException)
+        {
+            SaveLog.SaveWorldRestoreRejected(logger, "single-scene", save.World.SceneId, "closure_validation_failed");
+            throw;
+        }
         var saved = save.World;
 
         var leader = content.LeaderIdentity with
@@ -62,13 +74,15 @@ public static class PlayerSaveWorldRestorePlan
         var currentRow = saved.SceneScripts.Single(row => row.SceneId == saved.SceneId);
 
         var world = DynamicEventWorld.ForHost(content.SceneRules, leader, saved.SceneId,
-            currentRow.OnEnterEntry, currentRow.OnTeleportEntry, roles.Roles, roles.PartyRoleIds);
+            currentRow.OnEnterEntry, currentRow.OnTeleportEntry, roles.Roles, roles.PartyRoleIds,
+            loggerFactory: loggerFactory);
 
         ApplyWorldOverlays(world, save);
 
         var restoredRules = content.SceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
         var exploration = new ExplorationSession(restoredRules, leader);
 
+        SaveLog.SaveWorldRestoreBuilt(logger, "single-scene", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);
         return new(restoredRules, world, exploration,
             saved.Music is { } music ? new TriggerMusicState(music.MusicId, music.Mode) : null);
     }
@@ -79,12 +93,22 @@ public static class PlayerSaveWorldRestorePlan
     /// scenes, retained sceneScripts (including 0x0099 mapId), objectScripts, and v2 control/trail
     /// domains.</summary>
     public static PlayerSaveWorldRestoreCandidate BuildCampaignWorld(PlayerSaveV2 save,
-        PlayerSaveCampaignRestoreContent content, PlayerSaveRestoreCandidate roles)
+        PlayerSaveCampaignRestoreContent content, PlayerSaveRestoreCandidate roles,
+        ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(save);
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(roles);
-        ValidateCampaignClosure(save, content);
+        var logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger(typeof(PlayerSaveWorldRestorePlan).FullName!);
+        try
+        {
+            ValidateCampaignClosure(save, content);
+        }
+        catch (InvalidDataException)
+        {
+            SaveLog.SaveWorldRestoreRejected(logger, "campaign", save.World.SceneId, "closure_validation_failed");
+            throw;
+        }
         var saved = save.World;
 
         var leader = content.LeaderIdentity with
@@ -104,13 +128,15 @@ public static class PlayerSaveWorldRestorePlan
             roles.Roles,
             roles.PartyRoleIds,
             content.ActiveSceneRules,
-            content.Campaign.PlayerSpriteNumbers);
+            content.Campaign.PlayerSpriteNumbers,
+            loggerFactory);
 
         ApplyWorldOverlays(world, save);
 
         var restoredRules = content.ActiveSceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
         var exploration = new ExplorationSession(restoredRules, leader);
 
+        SaveLog.SaveWorldRestoreBuilt(logger, "campaign", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);
         return new(restoredRules, world, exploration,
             saved.Music is { } music ? new TriggerMusicState(music.MusicId, music.Mode) : null);
     }

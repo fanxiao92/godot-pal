@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.Logging;
 
 namespace Pal.Cli.Core;
 
@@ -154,8 +155,11 @@ public static class GodotToolchain
         string platform = "auto",
         string? archivePath = null,
         GodotPackageSpec? packageSpecOverride = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(GodotToolchain).FullName!);
         var resolvedDest = string.IsNullOrWhiteSpace(destination)
             ? Path.Combine(Path.GetTempPath(), $"godot-4.7.2-{Guid.NewGuid():N}")
             : Path.GetFullPath(destination);
@@ -186,7 +190,7 @@ public static class GodotToolchain
         {
             archiveFile = Path.Combine(resolvedDest, spec.AssetName);
             var url = $"{ReleaseBaseUrl}/{spec.AssetName}";
-            Console.WriteLine($"Downloading {url}");
+            logger.LogInformation("Downloading Godot archive: Url={Url}", url);
             await DownloadFileAsync(url, archiveFile, cancellationToken).ConfigureAwait(false);
         }
 
@@ -218,8 +222,8 @@ public static class GodotToolchain
                 UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         }
 
-        Console.WriteLine($"Verified official Godot .NET archive ({spec.Platform}): {spec.Sha512}");
-        Console.WriteLine(executablePath);
+        logger.LogInformation("Verified official Godot .NET archive: Platform={Platform}, Sha512={Sha512}", spec.Platform, spec.Sha512);
+        effectiveIo.StdOut.WriteLine(executablePath);
 
         var githubEnv = Environment.GetEnvironmentVariable("GITHUB_ENV");
         if (!string.IsNullOrWhiteSpace(githubEnv))
@@ -235,8 +239,11 @@ public static class GodotToolchain
         string? archivePath = null,
         bool force = false,
         GodotTemplateSpec? templateSpecOverride = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PalCliIo? io = null)
     {
+        var effectiveIo = io ?? PalCliIo.Null;
+        var logger = effectiveIo.LoggerFactory.CreateLogger(typeof(GodotToolchain).FullName!);
         var spec = templateSpecOverride ?? PinnedTemplates;
         var targetDir = string.IsNullOrWhiteSpace(destination)
             ? PalUserIsolation.ResolveGodotExportTemplateDirectory()
@@ -244,8 +251,8 @@ public static class GodotToolchain
 
         if (!force && IsCompleteExportTemplatesDirectory(targetDir, spec.VersionDirName))
         {
-            Console.WriteLine($"Godot export templates ({spec.VersionDirName}) already installed and complete; skipping download.");
-            Console.WriteLine(targetDir);
+            logger.LogInformation("Godot export templates already installed and complete; skipping download: VersionDirName={VersionDirName}", spec.VersionDirName);
+            effectiveIo.StdOut.WriteLine(targetDir);
             return targetDir;
         }
 
@@ -269,7 +276,7 @@ public static class GodotToolchain
             {
                 tpzFile = Path.Combine(stagingDir, spec.AssetName);
                 var url = $"{ReleaseBaseUrl}/{spec.AssetName}";
-                Console.WriteLine($"Downloading {url}");
+                logger.LogInformation("Downloading Godot export templates archive: Url={Url}", url);
                 await DownloadFileAsync(url, tpzFile, cancellationToken).ConfigureAwait(false);
             }
 
@@ -280,7 +287,7 @@ public static class GodotToolchain
                     "Godot export templates archive SHA512 does not match the pinned official checksum.");
             }
 
-            Console.WriteLine($"Verified official Godot export templates archive ({spec.VersionDirName}): {spec.Sha512}");
+            logger.LogInformation("Verified official Godot export templates archive: VersionDirName={VersionDirName}, Sha512={Sha512}", spec.VersionDirName, spec.Sha512);
 
             var extractRoot = Path.Combine(stagingDir, "extracted");
             Directory.CreateDirectory(extractRoot);
@@ -331,7 +338,7 @@ public static class GodotToolchain
                 {
                     if (movedExisting && !Directory.Exists(targetDir) && Directory.Exists(backupDir))
                     {
-                        try { Directory.Move(backupDir, targetDir); } catch { }
+                        try { Directory.Move(backupDir, targetDir); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     }
 
                     throw;
@@ -340,7 +347,7 @@ public static class GodotToolchain
                 {
                     if (movedExisting && Directory.Exists(backupDir))
                     {
-                        try { Directory.Delete(backupDir, recursive: true); } catch { }
+                        try { Directory.Delete(backupDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                     }
                 }
             }
@@ -348,7 +355,7 @@ public static class GodotToolchain
             {
                 if (Directory.Exists(siblingStaging))
                 {
-                    try { Directory.Delete(siblingStaging, recursive: true); } catch { }
+                    try { Directory.Delete(siblingStaging, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 }
             }
 
@@ -358,15 +365,15 @@ public static class GodotToolchain
                     $"Installed export templates directory failed completeness verification: {targetDir}");
             }
 
-            Console.WriteLine($"Installed Godot export templates ({spec.VersionDirName}) to {targetDir}");
-            Console.WriteLine(targetDir);
+            logger.LogInformation("Installed Godot export templates: VersionDirName={VersionDirName}, TargetDir={TargetDir}", spec.VersionDirName, effectiveIo.PathRedactor.Redact(targetDir));
+            effectiveIo.StdOut.WriteLine(targetDir);
             return targetDir;
         }
         finally
         {
             if (Directory.Exists(stagingDir))
             {
-                try { Directory.Delete(stagingDir, recursive: true); } catch { }
+                try { Directory.Delete(stagingDir, recursive: true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
         }
     }

@@ -1,11 +1,27 @@
-using Pal.BattleSolver;
-using Pal.Core.Battle;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Pal.BattleSolver;
+using Pal.Core.Battle;
+using Pal.Core.Logging;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using Serilog.Extensions.Logging;
+using Serilog.Formatting;
+using Serilog.Formatting.Display;
+using Serilog.Settings.Configuration;
 
-return SolverCommand.Run(args);
+#pragma warning disable RS0030 // Entry point protocol boundary for stdout/stderr TextWriter binding (ADR-0018).
+TextWriter stdout = Console.Out;
+TextWriter stderr = Console.Error;
+#pragma warning restore RS0030
+
+using var loggingHost = SolveBattleLoggingHost.Create(stderr);
+return SolverCommand.Run(args, stdout, stderr, loggingHost.LoggerFactory);
 
 internal static class SolverCommand
 {
@@ -19,7 +35,7 @@ internal static class SolverCommand
         Converters = { new JsonStringEnumConverter() }
     };
 
-    internal static int Run(string[] arguments)
+    internal static int Run(string[] arguments, TextWriter stdout, TextWriter stderr, ILoggerFactory loggerFactory)
     {
         Dictionary<string, string> options = new(StringComparer.Ordinal);
         bool emitSummary = false;
@@ -53,7 +69,7 @@ internal static class SolverCommand
             if (options.ContainsKey("batch"))
             {
                 if (emitSummary || quietStdout) throw new ArgumentException();
-                return RunBatch(options);
+                return RunBatch(options, stdout, stderr, loggerFactory);
             }
             BattleGoal? goal = options.TryGetValue("goal", out string? value) ? value switch
             {
@@ -71,14 +87,16 @@ internal static class SolverCommand
             var plan = options.TryGetValue("equipment-plan", out var planFile) ?
                 JsonSerializer.Deserialize<BattleEquipmentReplacement[]>(File.ReadAllText(Path.GetFullPath(planFile)), InputOptions)
                     ?? throw new InvalidDataException() : null;
-            report = new BattleSolver().Solve(ReadRequest(Path.GetFullPath(options["input"]), options.GetValueOrDefault("data"), goal, budget, plan), new HostClock());
-            if (report.Conclusion == "invalid_input") Console.Error.WriteLine("Input or fixed data is invalid. " + Usage);
+            report = new BattleSolver(loggerFactory).Solve(
+                ReadRequest(Path.GetFullPath(options["input"]), options.GetValueOrDefault("data"), goal, budget, plan, loggerFactory),
+                new HostClock());
+            if (report.Conclusion == "invalid_input") stderr.WriteLine("Input or fixed data is invalid. " + Usage);
         }
         catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
             NotSupportedException or System.Text.Json.JsonException or InvalidOperationException or OverflowException)
         {
             report = BattleSolver.InvalidInput();
-            Console.Error.WriteLine("Check input, fixed data and option values. " + Usage);
+            stderr.WriteLine("Check input, fixed data and option values. " + Usage);
         }
         string json = SolveReportJson.Serialize(report);
         if (!options.ContainsKey("batch") && options.TryGetValue("out", out string? output))
@@ -93,7 +111,7 @@ internal static class SolverCommand
             {
                 report = BattleSolver.InvalidInput();
                 json = SolveReportJson.Serialize(report);
-                Console.Error.WriteLine("Report could not be written. Choose a writable --out <report.json>.");
+                stderr.WriteLine("Report could not be written. Choose a writable --out <report.json>.");
             }
         }
         if (emitSummary)
@@ -101,18 +119,18 @@ internal static class SolverCommand
             string outcome = report.Replay?.Outcome.ToString() ?? "none";
             string verified = (report.Replay?.Passed ?? false) ? "true" : "false";
             string nearMiss = report.NearMisses.Count > 0 ? $" bestNearMiss={report.NearMisses[0].Score}" : "";
-            Console.Error.WriteLine(
+            stderr.WriteLine(
                 $"[solve-summary] conclusion={report.Conclusion} outcome={outcome} rounds={report.Rounds.Count} " +
                 $"nodes={report.Scope.NodesEvaluated} elapsedMs={report.Scope.ElapsedMilliseconds} " +
                 $"stop={report.Scope.StopCondition} verified={verified}{nearMiss}");
         }
         if (!quietStdout)
-            Console.WriteLine(json);
+            stdout.WriteLine(json);
         return report.Conclusion == "invalid_input" ? 1 : 0;
     }
 
     private static SolveRequest ReadRequest(string input, string? dataFile, BattleGoal? goal,
-        SearchBudget? budget, IReadOnlyList<BattleEquipmentReplacement>? plan)
+        SearchBudget? budget, IReadOnlyList<BattleEquipmentReplacement>? plan, ILoggerFactory loggerFactory)
     {
         var setup = BattleSetupJson.Deserialize(File.ReadAllText(input));
         if (dataFile is null)
@@ -122,11 +140,11 @@ internal static class SolverCommand
                 throw new InvalidDataException();
             dataFile = Path.Combine(Path.GetDirectoryName(input)!, "data-" + version[7..] + ".json");
         }
-        var data = BattleDataRepository.ImportJson(File.ReadAllText(Path.GetFullPath(dataFile)));
+        var data = BattleDataRepository.ImportJson(File.ReadAllText(Path.GetFullPath(dataFile)), loggerFactory);
         return new(setup, data, goal, budget, plan);
     }
 
-    private static int RunBatch(Dictionary<string, string> options)
+    private static int RunBatch(Dictionary<string, string> options, TextWriter stdout, TextWriter stderr, ILoggerFactory loggerFactory)
     {
         if (!options.TryGetValue("out", out var output) || options.Keys.Any(key => key is not ("batch" or "out")))
             throw new ArgumentException();
@@ -148,22 +166,22 @@ internal static class SolverCommand
                 var item = element.Deserialize<BatchManifestItem>(InputOptions);
                 if (item is null || string.IsNullOrWhiteSpace(item.Input)) throw new InvalidDataException();
                 requests.Add(ReadRequest(Path.GetFullPath(item.Input, root), item.Data is null ? null : Path.GetFullPath(item.Data, root),
-                    item.Goal, item.Budget, item.EquipmentPlan));
+                    item.Goal, item.Budget, item.EquipmentPlan, loggerFactory));
             }
             catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or UnauthorizedAccessException or
                 NotSupportedException or JsonException or InvalidOperationException or OverflowException)
             {
                 requests.Add(null);
-                Console.Error.WriteLine($"Batch item {requests.Count} input or fixed data is invalid.");
+                stderr.WriteLine($"Batch item {requests.Count} input or fixed data is invalid.");
             }
         }
-        var report = new BattleSolver().SolveBatch(requests, () => new HostClock());
+        var report = new BattleSolver(loggerFactory).SolveBatch(requests, () => new HostClock());
         Directory.CreateDirectory(directory);
         foreach (var item in report.Items)
             File.WriteAllText(ItemPath(item.Index), SolveReportJson.Serialize(item.Report) + Environment.NewLine);
         string json = SolveReportJson.Serialize(report);
         File.WriteAllText(SummaryPath(), json + Environment.NewLine);
-        Console.WriteLine(json);
+        stdout.WriteLine(json);
         return report.Summary.InvalidInput == 0 ? 0 : 1;
     }
 
@@ -175,5 +193,84 @@ internal static class SolverCommand
     {
         private readonly Stopwatch stopwatch = Stopwatch.StartNew();
         public long ElapsedMilliseconds => stopwatch.ElapsedMilliseconds;
+    }
+}
+
+internal sealed class SolveBattleLoggingHost : IDisposable
+{
+    private const string DefaultOutputTemplate = "[{Timestamp:HH:mm:ss} {Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}";
+    private readonly Logger _serilogLogger;
+
+    private SolveBattleLoggingHost(Logger serilogLogger)
+    {
+        _serilogLogger = serilogLogger;
+        LoggerFactory = new SerilogLoggerFactory(serilogLogger, dispose: false);
+    }
+
+    public ILoggerFactory LoggerFactory { get; }
+
+    public static SolveBattleLoggingHost Create(TextWriter stderr)
+    {
+        var redactor = LogPathRedactor.CreateFromEnvironment();
+        var configPath = Path.Combine(AppContext.BaseDirectory, "appsettings.logger.json");
+        if (!File.Exists(configPath))
+        {
+            return new SolveBattleLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
+        }
+
+        try
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddJsonFile(configPath, optional: false, reloadOnChange: false)
+                .Build();
+            var readerOptions = new ConfigurationReaderOptions(
+                typeof(ConsoleLoggerConfigurationExtensions).Assembly,
+                typeof(FileLoggerConfigurationExtensions).Assembly);
+            var logger = CreateBaseConfiguration(redactor)
+                .ReadFrom.Configuration(configuration, readerOptions)
+                .CreateLogger();
+            return new SolveBattleLoggingHost(logger);
+        }
+        catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException or UnauthorizedAccessException
+            or ArgumentException or InvalidOperationException or NotSupportedException)
+        {
+            var redactedPath = redactor.Redact(configPath);
+            var detail = redactor.RedactText(ex.Message);
+            stderr.WriteLine(
+                $"Warning: failed to load logger configuration '{redactedPath}' ({ex.GetType().Name}: {detail}); falling back to built-in stderr defaults.");
+            return new SolveBattleLoggingHost(CreateBaseConfiguration(redactor).CreateLogger());
+        }
+    }
+
+    public void Dispose()
+    {
+        LoggerFactory.Dispose();
+        _serilogLogger.Dispose();
+    }
+
+    private static LoggerConfiguration CreateBaseConfiguration(LogPathRedactor pathRedactor) =>
+        new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.Console(
+                formatter: new RedactingTextFormatter(DefaultOutputTemplate, pathRedactor),
+                standardErrorFromLevel: LogEventLevel.Verbose);
+
+    private sealed class RedactingTextFormatter : ITextFormatter
+    {
+        private readonly MessageTemplateTextFormatter _inner;
+        private readonly LogPathRedactor _pathRedactor;
+
+        public RedactingTextFormatter(string outputTemplate, LogPathRedactor pathRedactor)
+        {
+            _inner = new MessageTemplateTextFormatter(outputTemplate, CultureInfo.InvariantCulture);
+            _pathRedactor = pathRedactor;
+        }
+
+        public void Format(LogEvent logEvent, TextWriter output)
+        {
+            using var buffer = new StringWriter(CultureInfo.InvariantCulture);
+            _inner.Format(logEvent, buffer);
+            output.Write(_pathRedactor.RedactText(buffer.ToString()));
+        }
     }
 }

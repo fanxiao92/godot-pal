@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core.Events;
 using Pal.Core.State;
 
@@ -11,6 +13,7 @@ public sealed partial class ClassicBattleSession
     private const int MaxPlayerPoisons = PartyPoisonState.Capacity;
     private const int StatusConfused = 0, StatusDisabled = 1, StatusSleep = 2, StatusSilence = 3, StatusPuppet = 4,
         StatusBravery = 5, StatusProtect = 6, StatusHaste = 7, StatusDualAttack = 8;
+    private readonly ILogger<ClassicBattleSession> _logger;
     private readonly ClassicBattlePlayer[] players;
     private readonly ClassicBattleEnemy[] enemies = new ClassicBattleEnemy[MaxEnemies];
     private int enemyCount;
@@ -101,15 +104,17 @@ public sealed partial class ClassicBattleSession
     public CompletionReceipt? Completion { get; private set; }
 
     public ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment = null,
-        bool isBossBattle = false)
-        : this(definition, random, equipment, isBossBattle, null, false) { }
+        bool isBossBattle = false, ILoggerFactory? loggerFactory = null)
+        : this(definition, random, equipment, isBossBattle, null, false, loggerFactory: loggerFactory) { }
 
     /// <summary>Creates a battle session with M8-9 combat-script support enabled (allows enemy
     /// TurnStartScript, ReadyScript, MagicId, statuses, poisons, and dynamic summon/divide/transform).</summary>
     public static ClassicBattleSession CreateWithCombatScripts(ClassicBattleDefinition definition, IBattleRandom random,
-        BattleEquipmentState? equipment = null, bool isBossBattle = false, Func<int, int, int>? runEnemyScript = null)
+        BattleEquipmentState? equipment = null, bool isBossBattle = false, Func<int, int, int>? runEnemyScript = null,
+        ILoggerFactory? loggerFactory = null)
     {
-        var session = new ClassicBattleSession(definition, random, equipment, isBossBattle, null, enableCombatScripts: true);
+        var session = new ClassicBattleSession(definition, random, equipment, isBossBattle, null, enableCombatScripts: true,
+            loggerFactory: loggerFactory);
         session.runEnemyScript = runEnemyScript;
         return session;
     }
@@ -117,10 +122,11 @@ public sealed partial class ClassicBattleSession
     internal ClassicBattleSession(ClassicBattleDefinition definition, IBattleRandom random, BattleEquipmentState? equipment,
         bool isBossBattle, Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript,
         bool enableCombatScripts = false, Func<int, int, int>? runEnemyScript = null,
-        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
+        IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null, ILoggerFactory? loggerFactory = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(random);
+        _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<ClassicBattleSession>();
         Validate(definition, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         this.random = random;
         this.isBossBattle = isBossBattle;
@@ -188,6 +194,7 @@ public sealed partial class ClassicBattleSession
         magicSelections = new (int, int, bool)?[players.Length];
         itemSelections = new (int, int, bool)?[players.Length];
         Current = new(ClassicBattlePhase.Selecting, 0, playerHp[0], enemyHp[0], counts[0], null);
+        BattleLog.ClassicBattleStarted(_logger, players.Length, enemyCount, isBossBattle);
         CommitRoundWhenComplete();
         Publish();
     }
@@ -1254,6 +1261,7 @@ public sealed partial class ClassicBattleSession
             EmitBattleSfx(BattleSfxKind.EnemiesCleared, BattleSfxIds.EnemiesCleared);
         Current = Current with { Phase = outcome };
         Completion = new(this);
+        BattleLog.ClassicBattleCompleted(_logger, outcome, Current.Round, experienceGained, cashGained);
     }
 
     /// <summary>Created only by a finished session. Consumers must also match the active session's exact receipt.</summary>

@@ -49,8 +49,12 @@ public static partial class SingleDomainPrepareExecutor
     [GeneratedRegex(@"(?im)^\s*(ERROR:|SCRIPT ERROR:|Unhandled exception|.*\berror (MSB|NU|CS)\d+)", RegexOptions.Compiled)]
     private static partial Regex FatalOutputRegex();
 
-    public static async Task ExecuteAsync(SingleDomainPrepareRequest request, CancellationToken cancellationToken = default)
+    public static async Task ExecuteAsync(
+        SingleDomainPrepareRequest request,
+        CancellationToken cancellationToken = default,
+        TextWriter? stdout = null)
     {
+        var outWriter = stdout ?? TextWriter.Null;
         var domain = (request.Domain ?? string.Empty).Trim().ToLowerInvariant();
         if (!ValidDomains.Contains(domain, StringComparer.Ordinal))
         {
@@ -61,14 +65,17 @@ public static partial class SingleDomainPrepareExecutor
 
         if (string.Equals(domain, "cutscene-videos", StringComparison.Ordinal))
         {
-            await ExecuteCutsceneVideosAsync(request, cancellationToken).ConfigureAwait(false);
+            await ExecuteCutsceneVideosAsync(request, outWriter, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        await ExecuteGodotDomainAsync(request, domain, cancellationToken).ConfigureAwait(false);
+        await ExecuteGodotDomainAsync(request, domain, outWriter, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task ExecuteCutsceneVideosAsync(SingleDomainPrepareRequest request, CancellationToken cancellationToken)
+    private static async Task ExecuteCutsceneVideosAsync(
+        SingleDomainPrepareRequest request,
+        TextWriter stdout,
+        CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.InputPath) || string.IsNullOrWhiteSpace(request.OutputPath))
         {
@@ -102,7 +109,7 @@ public static partial class SingleDomainPrepareExecutor
         var inputDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(request.InputPath));
         if (!Directory.Exists(inputDir))
         {
-            Console.WriteLine("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=avi-input-missing");
+            stdout.WriteLine("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=avi-input-missing");
             return;
         }
 
@@ -140,7 +147,7 @@ public static partial class SingleDomainPrepareExecutor
 
         if (found.Count == 0)
         {
-            Console.WriteLine("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=no-avi-files");
+            stdout.WriteLine("PAL_PREPARE_CUTSCENE_VIDEOS:transcoded=0;skipped=true;reason=no-avi-files");
             return;
         }
 
@@ -208,12 +215,13 @@ public static partial class SingleDomainPrepareExecutor
             transcoded++;
         }
 
-        Console.WriteLine($"PAL_PREPARE_CUTSCENE_VIDEOS:transcoded={transcoded};skipped=false;status=transcoded");
+        stdout.WriteLine($"PAL_PREPARE_CUTSCENE_VIDEOS:transcoded={transcoded};skipped=false;status=transcoded");
     }
 
     private static async Task ExecuteGodotDomainAsync(
         SingleDomainPrepareRequest request,
         string domain,
+        TextWriter stdout,
         CancellationToken cancellationToken)
     {
         var spec = GetDomainSpec(domain);
@@ -379,7 +387,8 @@ public static partial class SingleDomainPrepareExecutor
                 requiredMarker: spec.RequiredMarker,
                 envMap: isolatedEnv,
                 echoOutputOnMarker: true,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: cancellationToken,
+                stdout: stdout).ConfigureAwait(false);
 
             // Re-verify link guards after Godot completes.
             AssertNoLink(inputRoot);
@@ -396,7 +405,7 @@ public static partial class SingleDomainPrepareExecutor
                 AssertTreeNoLink(eventsRoot);
             }
 
-            Console.WriteLine(spec.SuccessMessage);
+            stdout.WriteLine(spec.SuccessMessage);
         }
         catch (PalCliExitException)
         {
@@ -474,8 +483,10 @@ public static partial class SingleDomainPrepareExecutor
         string? requiredMarker,
         IReadOnlyDictionary<string, string>? envMap,
         bool echoOutputOnMarker,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TextWriter? stdout = null)
     {
+        var outWriter = stdout ?? TextWriter.Null;
         var result = await RunCheckedProcessRawAsync(
             executable,
             arguments,
@@ -505,7 +516,7 @@ public static partial class SingleDomainPrepareExecutor
 
         if (echoOutputOnMarker && !string.IsNullOrWhiteSpace(requiredMarker) && requiredMarker.StartsWith("PAL_", StringComparison.Ordinal))
         {
-            Console.WriteLine(plain.TrimEnd());
+            outWriter.WriteLine(plain.TrimEnd());
         }
 
         return plain;
@@ -583,7 +594,7 @@ public static partial class SingleDomainPrepareExecutor
             {
                 process.Kill(entireProcessTree: true);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // Best effort process tree kill.
             }
@@ -592,7 +603,7 @@ public static partial class SingleDomainPrepareExecutor
             {
                 await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // Ignore wait failure after kill.
             }

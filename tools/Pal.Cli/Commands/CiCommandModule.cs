@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Pal.Cli.Arch;
 using Pal.Cli.Cli;
 using Pal.Cli.Core;
@@ -31,7 +32,8 @@ public sealed class CiCommandModule : IPalCommandModule
             "ci dotnet",
             async (ctx, token) =>
             {
-                Console.WriteLine("==> Guard: No Git LFS pointers in committable trees (src/tests/tools)");
+                var logger = ctx.Io.CreateLogger<CiCommandModule>();
+                logger.LogInformation("CI guard: verifying no Git LFS pointers in committable trees (src/tests/tools)");
                 var lfsPointerPattern = "^version " + "https://git-lfs";
                 var grepRes = await ProcessRunner.RunCaptureAsync(
                     "git",
@@ -51,21 +53,21 @@ public sealed class CiCommandModule : IPalCommandModule
                         $"LFS pointers inside committable trees (src/tests/tools): {string.Join(", ", pointers)}");
                 }
 
-                Console.WriteLine("==> Guard: Unit boundary");
-                UnitBoundaryChecker.Verify(ctx.RepoRoot);
+                logger.LogInformation("CI guard: verifying unit boundary");
+                UnitBoundaryChecker.Verify(ctx.RepoRoot, output: ctx.Io.StdOut);
 
-                Console.WriteLine("==> Guard: Repo hygiene (--all-docs)");
-                await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, cancellationToken: token).ConfigureAwait(false);
+                logger.LogInformation("CI guard: verifying repo hygiene (--all-docs)");
+                await RepoHygieneChecker.VerifyAsync(ctx.RepoRoot, allDocs: true, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
 
-                Console.WriteLine("==> Guard: Affected map self-check");
+                logger.LogInformation("CI guard: verifying affected map self-check");
                 var mapResult = await AffectedSelector.CheckMapIntegrityAsync(ctx.RepoRoot, AffectedSelector.DefaultMapPath, token).ConfigureAwait(false);
                 if (!mapResult.Passed)
                 {
                     throw new InvalidOperationException("Affected map self-check failed:\n - " + string.Join("\n - ", mapResult.Errors));
                 }
 
-                Console.WriteLine("==> Guard: Capability ledger zero-drift");
-                await CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update: false, cancellationToken: token).ConfigureAwait(false);
+                logger.LogInformation("CI guard: verifying capability ledger zero-drift");
+                await CapabilityLedgerChecker.VerifyOrUpdateAsync(ctx.RepoRoot, update: false, output: ctx.Io.StdOut, cancellationToken: token).ConfigureAwait(false);
 
                 await TestOrchestrator.RunUnitTargetAsync(ctx, null, null, coverage: true, emitJunit: true, token).ConfigureAwait(false);
                 await TestOrchestrator.RunIntegrationTargetAsync(ctx, "extract", null, null, emitJunit: true, token).ConfigureAwait(false);

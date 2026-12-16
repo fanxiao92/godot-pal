@@ -5,6 +5,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 
@@ -33,15 +35,24 @@ public partial class PrepareItemBitmaps : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareItemBitmaps>();
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
             Require(args.Length == 4 && args[0] == "--ball-input" && args[2] == "--ball-output", "invalid item-bitmaps prepare arguments");
             var mapping = Prepare(args[1], args[3]);
-            GD.Print(Marker + mapping.Count);
+            ProtocolOutput.WriteLine(Marker + mapping.Count);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
-        catch (Exception error) { GD.PrintErr("Ball item bitmaps native import failed: " + error.Message); GetTree().Quit(1); }
+        catch (Exception error)
+        {
+            ProtocolOutput.WriteError("Ball item bitmaps native import failed: " + error.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareItemBitmaps), error.Message);
+            loggingHost.FlushAndDispose();
+            GetTree().Quit(1);
+        }
     }
 
     /// <summary>Publishes native item-bitmap sprites for one complete export-battle-images

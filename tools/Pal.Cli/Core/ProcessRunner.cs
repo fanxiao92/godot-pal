@@ -34,8 +34,10 @@ public static class ProcessRunner
         IEnumerable<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        TextWriter? stderr = null)
     {
+        var effectiveStderr = stderr ?? TextWriter.Null;
         var resolved = ResolveExecutableOnPath(executable);
         var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
         psi.RedirectStandardOutput = true;
@@ -52,7 +54,7 @@ public static class ProcessRunner
             {
                 lock (stderrLock)
                 {
-                    Console.Error.WriteLine(e.Data);
+                    effectiveStderr.WriteLine(e.Data);
                 }
             }
         };
@@ -62,7 +64,7 @@ public static class ProcessRunner
             {
                 lock (stderrLock)
                 {
-                    Console.Error.WriteLine(e.Data);
+                    effectiveStderr.WriteLine(e.Data);
                 }
             }
         };
@@ -131,8 +133,12 @@ public static class ProcessRunner
         IEnumerable<string> arguments,
         string workingDirectory,
         CancellationToken cancellationToken = default,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        TextWriter? stdout = null,
+        TextWriter? stderr = null)
     {
+        var effectiveStdout = stdout ?? TextWriter.Null;
+        var effectiveStderr = stderr ?? TextWriter.Null;
         var resolved = ResolveExecutableOnPath(executable);
         var psi = CreateStartInfo(resolved, arguments, workingDirectory, environmentOverrides);
         psi.RedirectStandardOutput = true;
@@ -142,7 +148,7 @@ public static class ProcessRunner
 
         using var process = new Process { StartInfo = psi };
         var combined = new StringBuilder();
-        var stderr = new StringBuilder();
+        var stderrBuffer = new StringBuilder();
         var sync = new object();
 
         process.OutputDataReceived += (_, e) =>
@@ -154,7 +160,7 @@ public static class ProcessRunner
                     combined.AppendLine(e.Data);
                 }
 
-                Console.WriteLine(e.Data);
+                effectiveStdout.WriteLine(e.Data);
             }
         };
         process.ErrorDataReceived += (_, e) =>
@@ -164,10 +170,10 @@ public static class ProcessRunner
                 lock (sync)
                 {
                     combined.AppendLine(e.Data);
-                    stderr.AppendLine(e.Data);
+                    stderrBuffer.AppendLine(e.Data);
                 }
 
-                Console.Error.WriteLine(e.Data);
+                effectiveStderr.WriteLine(e.Data);
             }
         };
 
@@ -181,7 +187,7 @@ public static class ProcessRunner
 
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         process.WaitForExit();
-        return new CapturedProcessResult(process.ExitCode, combined.ToString(), stderr.ToString());
+        return new CapturedProcessResult(process.ExitCode, combined.ToString(), stderrBuffer.ToString());
     }
 
     private static ProcessStartInfo CreateStartInfo(

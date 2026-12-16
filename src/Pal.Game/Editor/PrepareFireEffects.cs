@@ -5,6 +5,8 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Pal.Game.Logging;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
 
@@ -31,6 +33,8 @@ public partial class PrepareFireEffects : Node
 
     public override void _Ready()
     {
+        using var loggingHost = GameLoggingHost.CreateForGodot();
+        var logger = loggingHost.LoggerFactory.CreateLogger<PrepareFireEffects>();
         try
         {
             string[] args = OS.GetCmdlineUserArgs();
@@ -49,10 +53,17 @@ public partial class PrepareFireEffects : Node
                 mapping = PrepareUiSprite(args[1], args[3]);
             else
                 throw new InvalidDataException("invalid fire-effects prepare arguments");
-            GD.Print(Marker + mapping.Count);
+            ProtocolOutput.WriteLine(Marker + mapping.Count);
+            loggingHost.FlushAndDispose();
             GetTree().Quit(0);
         }
-        catch (Exception error) { GD.PrintErr("Fire effects native import failed: " + error.Message); GetTree().Quit(1); }
+        catch (Exception error)
+        {
+            ProtocolOutput.WriteError("Fire effects native import failed: " + error.Message);
+            EditorToolLog.ToolFailed(logger, nameof(PrepareFireEffects), error.Message);
+            loggingHost.FlushAndDispose();
+            GetTree().Quit(1);
+        }
     }
 
     /// <summary>Publishes native fire-effect sprites for one complete export-battle-images

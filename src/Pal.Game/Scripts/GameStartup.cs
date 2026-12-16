@@ -1,8 +1,11 @@
 using System;
 using System.IO;
 using Godot;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Pal.Core;
 using Pal.Game.Cutscene;
+using Pal.Game.Logging;
 
 namespace Pal.Game;
 
@@ -13,6 +16,8 @@ public partial class GameStartup : Main
 {
     private readonly Exception? argumentError;
     private readonly string? cliAssetsPackDir;
+    private GameLoggingHost? startupLoggingHost;
+    private ILogger<GameStartup> startupLogger = NullLogger<GameStartup>.Instance;
 
     public GameStartup()
     {
@@ -35,6 +40,10 @@ public partial class GameStartup : Main
 
     public override void _Ready()
     {
+        startupLoggingHost = GameLoggingHost.CreateForGodot();
+        startupLogger = startupLoggingHost.LoggerFactory.CreateLogger<GameStartup>();
+        SetLoggerFactory(startupLoggingHost.LoggerFactory);
+
         Failed += ExitOnFailure;
         QuitRequested += ExitOnQuitRequested;
         GetWindow().MinSize = new Vector2I(320, 200);
@@ -69,6 +78,8 @@ public partial class GameStartup : Main
 
     private void ExitOnQuitRequested()
     {
+        GameStartupLog.QuitRequested(startupLogger);
+        FlushAndDisposeStartupLogging();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GetTree().Quit(0);
@@ -76,13 +87,15 @@ public partial class GameStartup : Main
 
     private void ExitOnFailure(string message)
     {
-        GD.PrintErr(message);
+        ProtocolOutput.WriteError(message);
+        GameStartupLog.StartupFailed(startupLogger, message);
         if (ExternalAssetPackPolicy.ShouldShowFailureAlert(
             OS.HasFeature("template"),
             PalCutsceneVideoHelper.IsHeadless()))
         {
             OS.Alert(message, ExternalAssetPackPolicy.AlertTitle);
         }
+        FlushAndDisposeStartupLogging();
         // The failing child has already freed its scene node (Main._Ready's map.Free()); the
         // loaded scene's Godot.Collections.Array wrappers are now unreachable. If their
         // finalizers only run at process exit (GC.RunFinalizers), godotsharp_array_destroy
@@ -91,6 +104,21 @@ public partial class GameStartup : Main
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GetTree().Quit(1);
+    }
+
+    private void FlushAndDisposeStartupLogging()
+    {
+        startupLoggingHost?.FlushAndDispose();
+        startupLoggingHost = null;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            FlushAndDisposeStartupLogging();
+        }
+        base.Dispose(disposing);
     }
 
     public override void _ExitTree()

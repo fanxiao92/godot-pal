@@ -8,18 +8,20 @@ namespace Pal.Cli.Cli;
 
 public static class PalCliApp
 {
-    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default)
-    {
-        Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+    public static Task<int> RunAsync(string[] args, CancellationToken cancellationToken = default) =>
+        RunAsync(args, PalCliIo.Null, cancellationToken);
 
+    public static async Task<int> RunAsync(string[] args, PalCliIo? io, CancellationToken cancellationToken = default)
+    {
+        var effectiveIo = io ?? PalCliIo.Null;
         var globalOptions = new PalGlobalOptions();
-        var executor = new PalCommandExecutor(globalOptions);
+        var executor = new PalCommandExecutor(globalOptions, effectiveIo);
         var rootCommand = BuildRootCommand(globalOptions, executor);
 
         var parseResult = rootCommand.Parse(args);
         if (parseResult.Errors.Count > 0)
         {
-            return HandleParseErrors(args, parseResult, globalOptions);
+            return HandleParseErrors(args, parseResult, globalOptions, effectiveIo);
         }
 
         try
@@ -28,7 +30,7 @@ public static class PalCliApp
         }
         catch (Exception ex)
         {
-            return HandleUnhandledException(args, parseResult, globalOptions, ex);
+            return HandleUnhandledException(args, parseResult, globalOptions, effectiveIo, ex);
         }
     }
 
@@ -61,29 +63,29 @@ public static class PalCliApp
         return rootCommand;
     }
 
-    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions)
+    private static int HandleParseErrors(string[] rawArgs, ParseResult parseResult, PalGlobalOptions globalOptions, PalCliIo io)
     {
         var errorMsg = string.Join("; ", parseResult.Errors.Select(e => e.Message));
         var isSolveBattle = IsSolveBattleInvocation(rawArgs, parseResult);
         if (isSolveBattle)
         {
             var solveBattleError = $"Check required input and option values ({errorMsg}). {SolveBattleCommandModule.Usage}";
-            Console.Error.WriteLine(solveBattleError);
-            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, solveBattleError, isSolveBattle: true);
+            io.StdErr.WriteLine(solveBattleError);
+            PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, solveBattleError, isSolveBattle: true);
             return 1;
         }
 
         var isSingleDomainPrepare = IsSingleDomainPrepareInvocation(rawArgs);
         if (isSingleDomainPrepare)
         {
-            Console.Error.WriteLine($"Prepare argument error: {errorMsg}");
+            io.StdErr.WriteLine($"Prepare argument error: {errorMsg}");
         }
         else
         {
-            Console.Error.WriteLine($"pal: {errorMsg}");
+            io.StdErr.WriteLine($"pal: {errorMsg}");
         }
 
-        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, errorMsg);
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, errorMsg);
         return isSingleDomainPrepare ? 2 : 1;
     }
 
@@ -125,10 +127,11 @@ public static class PalCliApp
         string[] rawArgs,
         ParseResult parseResult,
         PalGlobalOptions globalOptions,
+        PalCliIo io,
         Exception ex)
     {
-        Console.Error.WriteLine($"pal: {ex.Message}");
-        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, ex.Message);
+        io.StdErr.WriteLine($"pal: {ex.Message}");
+        PersistTopLevelErrorSummary(rawArgs, parseResult, globalOptions, io, ex.Message);
         return 1;
     }
 
@@ -136,6 +139,7 @@ public static class PalCliApp
         string[] rawArgs,
         ParseResult parseResult,
         PalGlobalOptions globalOptions,
+        PalCliIo io,
         string errorMsg,
         bool isSolveBattle = false)
     {
@@ -173,7 +177,7 @@ public static class PalCliApp
         var summaryPath = RunSummaryWriter.Write(artifactsDir, summary);
         if (emitJson)
         {
-            Console.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
+            io.StdOut.WriteLine($"PAL_SUMMARY_JSON={summaryPath}");
         }
     }
 
@@ -191,7 +195,7 @@ public static class PalCliApp
                 return value;
             }
         }
-        catch
+        catch (InvalidOperationException)
         {
             // Fall through to raw scan when parseResult has errors.
         }
@@ -226,7 +230,7 @@ public static class PalCliApp
                 return true;
             }
         }
-        catch
+        catch (InvalidOperationException)
         {
             // Fall through to raw scan.
         }
