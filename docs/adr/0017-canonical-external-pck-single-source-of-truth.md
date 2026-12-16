@@ -1,9 +1,13 @@
+---
+status: Accepted
+date: 2026-12-12
+---
+
 # ADR-0017：外部 `.pck` 单一真相源与无版权最小合成测试替身架构
 
-- **状态**：Accepted
-- **日期**：2026-12-12
+- **现状文档**：外部双 `.pck` 单一真相源与 12 域打包管线现状见 [外部 `.pck` 与三层资产闭环](../design/assets-and-pck.md)
 - **关联规格**：[M15 父规格 #453](https://github.com/fanxiao92/godot-pal/issues/453)（实施子票 [#454](https://github.com/fanxiao92/godot-pal/issues/454)、[#455](https://github.com/fanxiao92/godot-pal/issues/455)、[#456](https://github.com/fanxiao92/godot-pal/issues/456)、[#457](https://github.com/fanxiao92/godot-pal/issues/457)、[#458](https://github.com/fanxiao92/godot-pal/issues/458)）
-- **演进关系**：统一收口早期外置资产包瘦身、散文件准备切片与测试替身的多轨演进（承接并取代历史阶段性方案，不恢复已归档旧 ADR 与根目录 `GLOSSARY.md`/`ARCHITECTURE.md`），并与 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md)（多 worktree 并发护栏锁）、[ADR-0015](0015-route-c-layered-ui-and-four-class-bitmap-font.md)（路线 C UI 渲染与零回退字库）及 [ADR-0016](0016-three-layer-asset-closure-guardrails.md)（三层防遗漏资产闭环护栏）共同构成当前唯一权威架构基线。
+- **演进关系**：统一收口早期外置资产包瘦身、散文件准备切片与测试替身的多轨演进（承接并取代历史阶段性方案，不恢复已归档旧 ADR），并与 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md)（多 worktree 并发护栏锁）、[ADR-0015](0015-route-c-layered-ui-and-four-class-bitmap-font.md)（路线 C UI 渲染与零回退字库）及 [ADR-0016](0016-three-layer-asset-closure-guardrails.md)（三层防遗漏资产闭环护栏）共同构成当前唯一权威架构基线。
 
 ## 背景
 
@@ -17,8 +21,7 @@
 
 ## 核心领域术语
 
-- **正式外部资产包（Canonical Asset Packs）**：由 `make assets-pack` 从用户本地正版《仙剑奇侠传 1998 柔情版》（WIN95）原始归档离线提取、转换并打包生成的只读双包（`pal-assets.pck` + `pal-audio.pck`）。包内资源统一挂载于单一虚拟根 `res://Assets/Pal`，严格遵守 12 域白名单（11 个必选域 + 条件可选 `CutsceneVideos`），不含 `*.import` 散文件与旧版 `FormatVersion` 分支；默认输出至 worktree 忽略目录 `.artifacts/asset-packs/`，永不入库、永不上传。
-- **无版权最小合成测试替身（Synthetic Test Fixtures）**：由 `tests/Pal.Game.Tests` 中的 `SyntheticCampaignFixture` 在测试隔离目录下纯代码合成的零版权最小全战役数据集（覆盖全部 11 个必选资源域与完整 71 帧 `UiSprite` 契约，并可复用生产打包器 `PackExternalAssets.Pack` 产出临时双 `.pck`）。用于支撑离线无版权 CI（`ci game` / `ci prepare`）在无任何真实版权素材条件下走完与生产一致的加载、渲染与业务路径。
+本文涉及的“正式外部资产包”“无版权最小合成测试替身”等领域术语统一维护于根目录 [GLOSSARY.md](../../GLOSSARY.md)。
 
 ## 决策
 

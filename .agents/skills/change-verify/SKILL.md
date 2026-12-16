@@ -5,7 +5,7 @@ description: Select and run the right verification tier (T0/T1/T2/T3) for code, 
 
 # Change Verification (`change-verify`)
 
-Route every change to the minimum sufficient verification tier through `Makefile` (backed by `tools/Pal.Cli`). See [docs/README.md](../../../docs/README.md) for the live verification matrix and hard boundaries.
+Route every change to the minimum sufficient verification tier through `Makefile` (backed by `tools/Pal.Cli`). See [docs/testing.md](../../../docs/testing.md) for the live verification matrix and hard boundaries.
 
 ## 1. T0 / T1 / T2 Selection
 
@@ -21,9 +21,7 @@ Route every change to the minimum sufficient verification tier through `Makefile
   - Asset-prep logic or native resource profiles -> `make ci-prepare`.
   - **Full Game integration (`Pal.Game.Tests`)**: use `make ci-game` (runs the full non-`RealAssets`/non-`E2E` `Pal.Game.Tests` suite in a single Godot session with `1200s` / `blame-hang 2m` bounds).
   - **Multi-ticket serial work**: on intermediate tickets, run `make affected` or the targeted layer/category first; reserve full 4-gate runs (`check-arch`, `ci-dotnet`, `ci-prepare`, `ci-game`) for contract-switch milestones, final tickets, and post-rebase integration.
-- **Engine & result rules**:
-  - Single worktree runs Godot / GdUnit / Prepare serially; cross-worktree concurrency is guarded automatically by `Pal.Cli` worktree `engine` locks and GPU slot locks (see [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)). Do not pre-scan global Godot processes before normal runs; inspect PID/Name only when diagnosing a lock timeout or hang.
-  - Verify process exit code, `run-summary.json`, and TRX `outcome`/`failed`/`RunInfo` together. Stop immediately on crash, abort, timeout, or missing results.
+- **Engine & result rules**: Follow the engine-lock, process-privacy, and exit-code + TRX/`run-summary.json` stop-loss invariants in [AGENTS.md](../../../AGENTS.md) (details in [ADR-0014](../../../docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)).
 
 ## 2. T3 Real-GPU E2E
 

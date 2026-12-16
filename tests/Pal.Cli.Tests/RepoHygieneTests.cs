@@ -219,4 +219,153 @@ public sealed class RepoHygieneTests : IDisposable
         Assert.Equal(0, PalCliProcessRunner.RunProcess("git", ["add", "README.md"], _root).ExitCode);
         Assert.Contains("[hygiene:utf8-no-bom]", Combined(RunHygiene()), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void MakefilePortable_Enforced()
+    {
+        // Valid portable Makefile passes
+        Put("Makefile", "DOTNET ?= dotnet\nhelp:\n\t$(info CONFIG=Debug|Release)\nunit:\n\t$(DOTNET) test tests/Foo.csproj\nfail:\n\t$(error bad)\n");
+        var ok = RunHygiene();
+        Assert.Equal(0, ok.ExitCode);
+
+        // $(shell ...) function rejected
+        ResetFixture();
+        Put("Makefile", "SHA := $(shell git rev-parse HEAD)\n");
+        Assert.Contains("[hygiene:makefile-portable]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Non-dotnet shell command rejected
+        ResetFixture();
+        Put("Makefile", "clean:\n\trm -rf bin obj\n");
+        Assert.Contains("[hygiene:makefile-portable]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Shell operator chaining rejected
+        ResetFixture();
+        Put("Makefile", "unit:\n\t$(DOTNET) build && $(DOTNET) test\n");
+        Assert.Contains("[hygiene:makefile-portable]", Combined(RunHygiene()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReadmeNoAgent_Enforced()
+    {
+        // Ordinary prose words 'skill' and 'agent' are allowed in README.md
+        Put("README.md", "# Root\n\nThis RPG features character skill trees and an agent of the court.\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\n");
+        Assert.Equal(0, RunHygiene().ExitCode);
+
+        string[] forbiddenIdentifiers =
+        [
+            "AGENTS.md",
+            "CODING_STANDARDS.md",
+            "CLAUDE.md",
+            ".agents/skills/demo",
+            "docs/agents/domain.md",
+            "SKILL.md",
+            "wayfinder",
+        ];
+
+        foreach (var id in forbiddenIdentifiers)
+        {
+            ResetFixture();
+            Put("README.md", $"# Root\n\nSee [Docs](docs/README.md) and [Arch](ARCHITECTURE.md#overview).\nRef: `{id}`.\n");
+            var res = RunHygiene();
+            Assert.NotEqual(0, res.ExitCode);
+            Assert.Contains("[hygiene:readme-no-agent]", Combined(res), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void AdrContract_Enforced()
+    {
+        void PutValidAdrSet()
+        {
+            Put("docs/README.md", "# Docs\n\n- [Guide](design/guide.md#section-one)\n- [ADR](adr/README.md)\n- [Archive](archive/README.md)\n");
+            Put("docs/adr/README.md",
+                "# ADR\n\n## 活跃 ADR（Accepted）\n\n- [ADR-0002](0002-new.md)\n\n## 历史 ADR（Superseded / Deprecated）\n\n- [ADR-0001](0001-old.md)\n- [ADR-0003](0003-dep.md)\n");
+            Put("docs/adr/0001-old.md", "---\nstatus: Superseded\ndate: 2026-01-01\nsuperseded_by: ADR-0002\n---\n\n# ADR-0001\n");
+            Put("docs/adr/0002-new.md", "---\nstatus: Accepted\ndate: 2026-02-01\n---\n\n# ADR-0002\n");
+            Put("docs/adr/0003-dep.md", "---\nstatus: Deprecated\ndate: 2026-03-01\ndeprecated_reason: No longer applicable\n---\n\n# ADR-0003\n");
+        }
+
+        // Valid three-state ADR set passes
+        PutValidAdrSet();
+        Assert.Equal(0, RunHygiene().ExitCode);
+
+        // Missing frontmatter rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/0002-new.md", "# ADR-0002 without frontmatter\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Invalid status rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/0002-new.md", "---\nstatus: Draft\ndate: 2026-02-01\n---\n\n# ADR-0002\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Invalid date rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/0002-new.md", "---\nstatus: Accepted\ndate: 2026/02/01\n---\n\n# ADR-0002\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Superseded pointing to nonexistent ADR rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/0001-old.md", "---\nstatus: Superseded\ndate: 2026-01-01\nsuperseded_by: ADR-9999\n---\n\n# ADR-0001\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Deprecated without reason rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/0003-dep.md", "---\nstatus: Deprecated\ndate: 2026-03-01\n---\n\n# ADR-0003\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Accepted ADR placed in Historical section rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/README.md",
+            "# ADR\n\n## 活跃 ADR（Accepted）\n\n## 历史 ADR（Superseded / Deprecated）\n\n- [ADR-0001](0001-old.md)\n- [ADR-0002](0002-new.md)\n- [ADR-0003](0003-dep.md)\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+
+        // Accepted ADR omitted from index rejected
+        ResetFixture();
+        PutValidAdrSet();
+        Put("docs/adr/README.md",
+            "# ADR\n\n## 活跃 ADR（Accepted）\n\n## 历史 ADR（Superseded / Deprecated）\n\n- [ADR-0001](0001-old.md)\n- [ADR-0003](0003-dep.md)\n");
+        Assert.Contains("[hygiene:adr-contract]", Combined(RunHygiene()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MakeTargetRef_Enforced()
+    {
+        Put("Makefile", ".PHONY: help unit check-arch\nhelp:\n\t$(info ok)\nunit:\n\t$(DOTNET) test tests/Foo.csproj\ncheck-arch:\n\t$(DOTNET) run --project tools/Pal.Cli/Pal.Cli.csproj -- test check-arch\n");
+        Put("docs/README.md", "# Docs\n\n- [Guide](design/guide.md#section-one)\n- [ADR](adr/README.md)\n- [Archive](archive/README.md)\n");
+        Put("docs/design/guide.md", "# Guide\n\n## Section One\n\nRun `make unit PROJECT=core` or `make <target>`.\n");
+        Put("docs/adr/README.md", "# ADR\n\n## 活跃 ADR（Accepted）\n\n## 历史 ADR（Superseded / Deprecated）\n\n- [ADR-0001](0001-old.md)\n");
+        Put("docs/adr/0001-old.md", "---\nstatus: Deprecated\ndate: 2026-01-01\ndeprecated_reason: Historical snapshot\n---\n\n# ADR-0001\n\nLegacy command `make deleted-legacy-target`.\n");
+
+        // Valid target, placeholder, and retired ADR snapshot all pass
+        Assert.Equal(0, RunHygiene().ExitCode);
+
+        // Unknown target in active doc fails
+        Put("docs/design/guide.md", "# Guide\n\n## Section One\n\nRun `make ghost-target`.\n");
+        var res = RunHygiene();
+        Assert.NotEqual(0, res.ExitCode);
+        Assert.Contains("[hygiene:make-target-ref]", Combined(res), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AgentsBudgetWarning_NonBlocking()
+    {
+        var sb = new StringBuilder("# Agents\n\nSee [Docs](docs/README.md).\n");
+        for (var i = 0; i < 85; i++)
+        {
+            sb.AppendLine($"- Rule line {i}");
+        }
+
+        Put("AGENTS.md", sb.ToString());
+        var res = RunHygiene();
+        Assert.Equal(0, res.ExitCode);
+        Assert.Contains("WARN [hygiene:agents-budget]", res.StdOut, StringComparison.Ordinal);
+        Assert.Contains("PASS repo-hygiene", res.StdOut, StringComparison.Ordinal);
+    }
 }

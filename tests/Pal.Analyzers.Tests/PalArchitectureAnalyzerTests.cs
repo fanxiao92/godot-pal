@@ -908,4 +908,132 @@ public sealed class PalArchitectureAnalyzerTests
             """);
         Assert.DoesNotContain(clean, d => d.Id == PalArchitectureAnalyzer.LoggingPayloadAndDestructuringForbiddenId);
     }
+
+    [Fact]
+    public async Task Pal0016_Forbids_BeginScope_PalSummaryCategory_And_LoggerMessage_In_GodotNode()
+    {
+        const string stubs = """
+            using System;
+            namespace Godot
+            {
+                public class GodotObject { }
+                public class Node : GodotObject { }
+            }
+            namespace Microsoft.Extensions.Logging
+            {
+                public enum LogLevel { Trace, Debug, Information, Warning, Error, Critical, None }
+                public interface ILogger
+                {
+                    IDisposable BeginScope<TState>(TState state) where TState : notnull;
+                }
+                public interface ILoggerFactory
+                {
+                    ILogger CreateLogger(string categoryName);
+                }
+                public static class LoggerExtensions
+                {
+                    public static IDisposable BeginScope(this ILogger logger, string messageFormat, params object[] args) => null!;
+                }
+                public static class LoggerFactoryExtensions
+                {
+                    public static ILogger CreateLogger(this ILoggerFactory factory, Type type) => factory.CreateLogger(type.FullName!);
+                }
+                [AttributeUsage(AttributeTargets.Method)]
+                public sealed class LoggerMessageAttribute : Attribute
+                {
+                    public LogLevel Level { get; set; }
+                    public string Message { get; set; } = "";
+                }
+            }
+            """;
+
+        // 1. ILogger.BeginScope and LoggerExtensions.BeginScope are forbidden
+        var badScope = await AnalyzeAsync("Pal.Core",
+            stubs,
+            """
+            using Microsoft.Extensions.Logging;
+            namespace Pal.Core.LoggingTests;
+            public static class ScopeSample
+            {
+                public static void Run(ILogger logger)
+                {
+                    using var s1 = logger.BeginScope("ctx");
+                    using var s2 = logger.BeginScope("ctx {Id}", 1);
+                }
+            }
+            """);
+        var scopeDiags = badScope.Where(d => d.Id == PalArchitectureAnalyzer.LoggingContractViolationId).ToArray();
+        Assert.Equal(2, scopeDiags.Length);
+        Assert.All(scopeDiags, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+
+        // 2. Pal.Summary and Pal.Summary.* logger categories are forbidden
+        var badCategory = await AnalyzeAsync("Pal.Core",
+            stubs,
+            """
+            using Microsoft.Extensions.Logging;
+            namespace Pal.Core.LoggingTests;
+            public static class CategorySample
+            {
+                public static void Run(ILoggerFactory factory)
+                {
+                    _ = factory.CreateLogger("Pal.Summary");
+                    _ = factory.CreateLogger("Pal.Summary.Battle");
+                    _ = factory.CreateLogger("Pal.Core.ValidCategory");
+                }
+            }
+            """);
+        var categoryDiags = badCategory.Where(d => d.Id == PalArchitectureAnalyzer.LoggingContractViolationId).ToArray();
+        Assert.Equal(2, categoryDiags.Length);
+        Assert.All(categoryDiags, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+
+        // 3. [LoggerMessage] directly inside or nested inside Godot.Node is forbidden
+        var badNodeLog = await AnalyzeAsync("Pal.Game",
+            stubs,
+            """
+            using Godot;
+            using Microsoft.Extensions.Logging;
+            namespace Pal.Game.Scripts;
+            public partial class SampleNode : Node
+            {
+                [LoggerMessage(Level = LogLevel.Information, Message = "Direct {Id}")]
+                private static partial void LogDirect(ILogger logger, int id);
+
+                internal static partial class NestedLog
+                {
+                    [LoggerMessage(Level = LogLevel.Information, Message = "Nested {Id}")]
+                    public static partial void LogNested(ILogger logger, int id);
+                }
+            }
+            """);
+        var nodeLogDiags = badNodeLog.Where(d => d.Id == PalArchitectureAnalyzer.LoggingContractViolationId).ToArray();
+        Assert.Equal(2, nodeLogDiags.Length);
+        Assert.All(nodeLogDiags, d => Assert.Equal(DiagnosticSeverity.Error, d.Severity));
+
+        // 4. Dedicated non-GodotObject *Log class and standard ILoggerFactory usage pass cleanly
+        var clean = await AnalyzeAsync("Pal.Game",
+            stubs,
+            """
+            using System;
+            using Microsoft.Extensions.Logging;
+            namespace Pal.Game.Scripts;
+            internal static partial class CleanSampleLog
+            {
+                [LoggerMessage(Level = LogLevel.Information, Message = "Ready {Id}")]
+                public static partial void LogReady(ILogger logger, int id);
+            }
+            public sealed class FakeLogger : ILogger
+            {
+                public IDisposable BeginScope<TState>(TState state) where TState : notnull => null!;
+            }
+            public static class CleanUsage
+            {
+                public static void Run(ILoggerFactory factory)
+                {
+                    var logger = factory.CreateLogger(typeof(CleanUsage));
+                    CleanSampleLog.LogReady(logger, 42);
+                }
+            }
+            """);
+        Assert.DoesNotContain(clean, d => d.Id == PalArchitectureAnalyzer.LoggingContractViolationId);
+    }
 }

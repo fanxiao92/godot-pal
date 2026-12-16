@@ -20,8 +20,9 @@ namespace Pal.Analyzers;
 /// PAL0010 (no untyped empty catch {} outside Editor and no Windows-only FileAttributes.Normal | FileAttributes.ReadOnly),
 /// PAL0012 (no Dispose() inside Godot Node._ExitTree()),
 /// PAL0013 (no OS.GetCmdlineArgs/OS.GetCmdlineUserArgs/Environment.GetCommandLineArgs in Pal.Game runtime outside GameStartup/Editor),
-/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor), and
-/// PAL0015 (no raw binary payloads or {@...} destructuring in ILogger / [LoggerMessage] calls).</summary>
+/// PAL0014 (no PalUiSpriteSheet.TryGetSlice silent-skip in Pal.Game runtime outside PalUiSpriteSheet/Editor),
+/// PAL0015 (no raw binary payloads or {@...} destructuring in ILogger / [LoggerMessage] calls), and
+/// PAL0016 (no ILogger.BeginScope, no Pal.Summary.* logger category, and no [LoggerMessage] inside Godot.GodotObject/Node).</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 {
@@ -39,6 +40,7 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
     public const string RuntimeCmdlineArgsForbiddenId = "PAL0013";
     public const string RuntimeUiSpriteTryGetSliceForbiddenId = "PAL0014";
     public const string LoggingPayloadAndDestructuringForbiddenId = "PAL0015";
+    public const string LoggingContractViolationId = "PAL0016";
 
     private static readonly ImmutableHashSet<string> RuntimeJsonAllowlist =
         ImmutableHashSet.Create(
@@ -176,6 +178,14 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor LoggingContractViolationRule = new(
+        id: LoggingContractViolationId,
+        title: "Enforce ADR-0018 structured logging contract (no BeginScope, Pal.Summary.*, or [LoggerMessage] in GodotObject)",
+        messageFormat: "违规事实：{0}。架构理由：{1} 自修复指引：{2}",
+        category: "Architecture",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(
             LayerViolationRule,
@@ -191,7 +201,8 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
             ExitTreeDisposeForbiddenRule,
             RuntimeCmdlineArgsForbiddenRule,
             RuntimeUiSpriteTryGetSliceForbiddenRule,
-            LoggingPayloadAndDestructuringForbiddenRule);
+            LoggingPayloadAndDestructuringForbiddenRule,
+            LoggingContractViolationRule);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -936,6 +947,45 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         IMethodSymbol target = invocation.TargetMethod;
         string? owner = target.ContainingType?.ToDisplayString();
 
+        // PAL0016: forbid ILogger.BeginScope / LoggerExtensions.BeginScope
+        if (target.Name == "BeginScope"
+            && (owner == "Microsoft.Extensions.Logging.ILogger"
+                || owner == "Microsoft.Extensions.Logging.LoggerExtensions"
+                || ImplementsInterface(target.ContainingType, "Microsoft.Extensions.Logging.ILogger")))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                LoggingContractViolationRule,
+                invocation.Syntax.GetLocation(),
+                $"调用了禁止的日志作用域方法 '{owner}.{target.Name}'",
+                "结构化日志禁止使用 ILogger.BeginScope（ADR-0018），以避免隐式作用域状态泄漏与跨帧异步上下文错乱。",
+                "请改用 [LoggerMessage] 的显式强类型参数传递上下文属性。"));
+            return;
+        }
+
+        // PAL0016: forbid Pal.Summary.* logger categories
+        if (target.Name == "CreateLogger"
+            && (owner == "Microsoft.Extensions.Logging.ILoggerFactory"
+                || owner == "Microsoft.Extensions.Logging.LoggerFactoryExtensions"
+                || ImplementsInterface(target.ContainingType, "Microsoft.Extensions.Logging.ILoggerFactory")))
+        {
+            foreach (IArgumentOperation arg in invocation.Arguments)
+            {
+                if (arg.Value.ConstantValue is { HasValue: true, Value: string category }
+                    && (string.Equals(category, "Pal.Summary", StringComparison.OrdinalIgnoreCase)
+                        || category.StartsWith("Pal.Summary.", StringComparison.OrdinalIgnoreCase)))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(
+                        LoggingContractViolationRule,
+                        arg.Syntax.GetLocation(),
+                        $"创建了禁止的汇总日志类别 '{category}'",
+                        "ADR-0018 要求每个类使用单类别 ILogger<TSelf> 配合 LogLevel 与 [LoggerMessage] EventName，禁止平行维护 Pal.Summary.* 类别。",
+                        "请改为注入 ILogger<TSelf> 或以当前类型全名创建单一类别日志器。"));
+                    break;
+                }
+            }
+            return;
+        }
+
         bool isLoggerExtensions = owner == "Microsoft.Extensions.Logging.LoggerExtensions"
             && target.Name is "LogTrace" or "LogDebug" or "LogInformation" or "LogWarning" or "LogError" or "LogCritical" or "Log";
         bool isILoggerLog = owner == "Microsoft.Extensions.Logging.ILogger" && target.Name == "Log";
@@ -1005,6 +1055,22 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
 
         if (loggerMessageAttr is null) return;
 
+        // PAL0016: [LoggerMessage] must not be declared inside (or nested inside) a Godot.GodotObject / Godot.Node subclass
+        for (INamedTypeSymbol? enclosing = method.ContainingType; enclosing is not null; enclosing = enclosing.ContainingType)
+        {
+            if (DerivesFromGodotObject(enclosing))
+            {
+                Location methodLocation = method.Locations.FirstOrDefault() ?? Location.None;
+                context.ReportDiagnostic(Diagnostic.Create(
+                    LoggingContractViolationRule,
+                    methodLocation,
+                    $"[LoggerMessage] 方法 '{method.Name}' 直接或嵌套声明在 GodotObject 子类 '{enclosing.Name}' 中",
+                    "Godot 源生成器与 Microsoft.Extensions.Logging [LoggerMessage] 源生成器在同一 GodotObject/Node 类型层级中存在生成冲突与职责混杂（ADR-0018）。",
+                    "请将 [LoggerMessage] 方法移至独立的非 GodotObject internal static partial class *Log 辅助类中。"));
+                break;
+            }
+        }
+
         string? template = null;
         foreach (var named in loggerMessageAttr.NamedArguments)
         {
@@ -1060,6 +1126,28 @@ public sealed class PalArchitectureAnalyzer : DiagnosticAnalyzer
         foreach (AttributeData attr in method.GetAttributes())
         {
             if (attr.AttributeClass?.ToDisplayString() == "Microsoft.Extensions.Logging.LoggerMessageAttribute")
+                return true;
+        }
+        return false;
+    }
+
+    private static bool ImplementsInterface(INamedTypeSymbol? type, string interfaceFullName)
+    {
+        if (type is null) return false;
+        foreach (INamedTypeSymbol iface in type.AllInterfaces)
+        {
+            if (iface.ToDisplayString() == interfaceFullName)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool DerivesFromGodotObject(INamedTypeSymbol? type)
+    {
+        for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.BaseType)
+        {
+            string display = cur.ToDisplayString();
+            if (display is "Godot.GodotObject" or "Godot.Node")
                 return true;
         }
         return false;
