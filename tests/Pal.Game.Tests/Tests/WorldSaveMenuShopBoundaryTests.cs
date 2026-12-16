@@ -38,6 +38,7 @@ public class WorldSaveMenuShopBoundaryTests
                 host.Tap(Key.Escape);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu open");
                 host.Tap(Key.Down);
+                await host.WaitFor(() => host.Main.Menu?.SelectedEntry == 1, "System selected");
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems open");
                 host.Tap(Key.Enter);
@@ -94,9 +95,11 @@ public class WorldSaveMenuShopBoundaryTests
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedEntry == 1, "System selected for load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSystemItem == 1, "Load selected in SystemItems");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
                     && host2.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "SystemMenu Load");
@@ -114,13 +117,16 @@ public class WorldSaveMenuShopBoundaryTests
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for corrupt load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedEntry == 1, "System selected for corrupt load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for corrupt load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSystemItem == 1, "Load selected for corrupt load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
                     && host2.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "SystemMenu Load for corrupt slot");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSaveSlot == 2, "select slot 2 before slot 3");
                 host2.Tap(Key.Down);
                 await host2.WaitFor(() => host2.Main.Menu?.SelectedSaveSlot == 3, "select corrupt slot 3");
                 host2.Tap(Key.Enter);
@@ -300,6 +306,7 @@ public class WorldSaveMenuShopBoundaryTests
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.Shop?.Mode == ExplorationShopMode.BuyConfirm, "buy confirm opened");
         host.Tap(Key.Down);
+        await host.WaitFor(() => host.Main.Shop?.ConfirmIndex == 1, "buy confirm yes selected");
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.WorldCash!.Cash == 200, "item bought");
         AssertThat(host.Main.WorldInventory!.Slots.Where(s => s.ItemId == 101).Sum(s => s.Amount)).IsEqual(1);

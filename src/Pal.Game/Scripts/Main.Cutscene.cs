@@ -23,14 +23,12 @@ namespace Pal.Game;
 /// and 0x00A0 ending host wiring for canonical world mode.</summary>
 public partial class Main
 {
-    private enum TitleInputKey { Up, Down, Confirm, Cancel }
-
     private NativeCutsceneManifest? worldCutsceneManifest;
     private PalCutscenePlayer? worldCutscenePlayer;
     private PalTitleMenuController? worldTitleMenu;
     private PalTitleMenuOverlay? worldTitleMenuOverlay;
     private bool worldTitleMenuEnabled;
-    private readonly Queue<TitleInputKey> pendingTitleKeys = new();
+    private MenuFrameInputLatch pendingTitleInput;
     private uint worldTitleLastTickMs;
 
     private Guid worldRngTransitionId;
@@ -169,7 +167,7 @@ public partial class Main
         WorldEndingCompleted = false;
         WorldEndingCompletedCount = 0;
         WorldEndingStopped = false;
-        pendingTitleKeys.Clear();
+        pendingTitleInput.Clear();
 
         if (selected.TitleMenu)
         {
@@ -247,13 +245,13 @@ public partial class Main
             if (key.Pressed && !key.Echo)
             {
                 if (key.Keycode is Key.Up or Key.W or Key.Left or Key.A)
-                    pendingTitleKeys.Enqueue(TitleInputKey.Up);
+                    pendingTitleInput.Record(ExplorationMenuKey.Up);
                 else if (key.Keycode is Key.Down or Key.S or Key.Right or Key.D)
-                    pendingTitleKeys.Enqueue(TitleInputKey.Down);
+                    pendingTitleInput.Record(ExplorationMenuKey.Down);
                 else if (IsConfirmKey(key))
-                    pendingTitleKeys.Enqueue(TitleInputKey.Confirm);
+                    pendingTitleInput.Record(ExplorationMenuKey.Confirm);
                 else if (IsCancelKey(key))
-                    pendingTitleKeys.Enqueue(TitleInputKey.Cancel);
+                    pendingTitleInput.Record(ExplorationMenuKey.Cancel);
             }
             if (key.Pressed) GetViewport().SetInputAsHandled();
             return true;
@@ -279,14 +277,14 @@ public partial class Main
         int deltaMs = Math.Max(0, unchecked((int)(now - worldTitleLastTickMs)));
         worldTitleLastTickMs = now;
 
-        while (pendingTitleKeys.Count > 0)
+        if (pendingTitleInput.ConsumeNext() is { } key)
         {
-            switch (pendingTitleKeys.Dequeue())
+            switch (key)
             {
-                case TitleInputKey.Up: title.PressUp(); break;
-                case TitleInputKey.Down: title.PressDown(); break;
-                case TitleInputKey.Confirm: title.PressConfirm(); break;
-                case TitleInputKey.Cancel: title.PressCancel(); break;
+                case ExplorationMenuKey.Up: title.PressUp(); break;
+                case ExplorationMenuKey.Down: title.PressDown(); break;
+                case ExplorationMenuKey.Confirm: title.PressConfirm(); break;
+                case ExplorationMenuKey.Cancel: title.PressCancel(); break;
             }
         }
 
@@ -458,10 +456,10 @@ public partial class Main
         WorldConfirmSelectionIsYes = true;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
-        pendingTitleKeys.Clear();
+        pendingTitleInput.Clear();
         pendingWorldEndingAnyKey = false;
         menuOpenPressed = false;
-        pendingMenuKeys.Clear();
+        pendingMenuInput.Clear();
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;
         WorldLostReloadDiagnostics = 0;
@@ -695,7 +693,7 @@ public partial class Main
         worldCutsceneManifest = null;
         worldTitleMenu = null;
         worldTitleMenuEnabled = false;
-        pendingTitleKeys.Clear();
+        pendingTitleInput.Clear();
         worldRngTransitionId = Guid.Empty;
         pendingWorldRngSkip = false;
         worldLastClearScreenCount = 0;

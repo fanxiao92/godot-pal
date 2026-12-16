@@ -1280,8 +1280,11 @@ public partial class Main
                 }
                 else
                 {
-                    foreach (ExplorationMenuKey key in pendingMenuKeys)
+                    if (menu.PendingSave is null && menu.PendingLoad is null
+                        && pendingMenuInput.ConsumeNext() is { } key)
+                    {
                         menu.Press(key);
+                    }
 
                     if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
                     {
@@ -1334,7 +1337,7 @@ public partial class Main
         finally
         {
             menuOpenPressed = false;
-            pendingMenuKeys.Clear();
+            pendingMenuInput.Clear();
         }
     }
 
@@ -1773,7 +1776,7 @@ public partial class Main
         worldConfirmDialogView?.HideDialog();
         pendingWorldAnyKey = false;
         menuOpenPressed = false;
-        pendingMenuKeys.Clear();
+        pendingMenuInput.Clear();
         ResetWorldCampaignSessionState();
         if (sceneChanged)
         {

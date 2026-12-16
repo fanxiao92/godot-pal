@@ -54,11 +54,11 @@ public partial class Main : Node2D
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
     private bool menuOpenPressed;
-    private readonly List<ExplorationMenuKey> pendingMenuKeys = new();
+    private MenuFrameInputLatch pendingMenuInput;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
-    private readonly List<ExplorationMenuKey> pendingShopKeys = new();
+    private MenuFrameInputLatch pendingShopInput;
     private GameSceneConfiguration? configuration;
     private bool initializationAttempted;
     private bool exited;
@@ -221,7 +221,7 @@ public partial class Main : Node2D
                 {
                     if (key.Pressed)
                     {
-                        if (!key.Echo) pendingMenuKeys.Add(DirectionMenuKey(i / 2));
+                        if (!key.Echo) pendingMenuInput.Record(DirectionMenuKey(i / 2));
                         GetViewport().SetInputAsHandled();
                     }
                     else dynamicSession?.Release((ExplorationKey)i);
@@ -231,7 +231,7 @@ public partial class Main : Node2D
                 {
                     if (key.Pressed)
                     {
-                        if (!key.Echo) pendingShopKeys.Add(DirectionMenuKey(i / 2));
+                        if (!key.Echo) pendingShopInput.Record(DirectionMenuKey(i / 2));
                         GetViewport().SetInputAsHandled();
                     }
                     else dynamicSession?.Release((ExplorationKey)i);
@@ -250,12 +250,12 @@ public partial class Main : Node2D
                     return;
                 if (menu is { Mode: not ExplorationMenuMode.Closed })
                 {
-                    pendingMenuKeys.Add(ExplorationMenuKey.Confirm);
+                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
                 else if (shop is { Mode: not ExplorationShopMode.Closed })
                 {
-                    pendingShopKeys.Add(ExplorationMenuKey.Confirm);
+                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
                 else if (dynamicSession is { Phase: DynamicEventPhase.Exploring } dynamic)
@@ -267,7 +267,7 @@ public partial class Main : Node2D
             }
             if (key.Pressed && !key.Echo && IsCancelKey(key) && shop is { Mode: not ExplorationShopMode.Closed })
             {
-                pendingShopKeys.Add(ExplorationMenuKey.Cancel);
+                pendingShopInput.Record(ExplorationMenuKey.Cancel);
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -276,7 +276,7 @@ public partial class Main : Node2D
                 if (menu.Mode is not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
                     or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess))
                 {
-                    pendingMenuKeys.Add(ExplorationMenuKey.Cancel);
+                    pendingMenuInput.Record(ExplorationMenuKey.Cancel);
                     GetViewport().SetInputAsHandled();
                 }
                 else if (menu.Mode == ExplorationMenuMode.Closed)

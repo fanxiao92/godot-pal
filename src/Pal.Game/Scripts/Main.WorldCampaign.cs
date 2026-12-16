@@ -414,9 +414,8 @@ public partial class Main
         {
             if (shop is { Mode: not ExplorationShopMode.Closed })
             {
-                foreach (ExplorationMenuKey key in pendingShopKeys)
+                if (pendingShopInput.ConsumeNext() is { } key)
                     shop.Press(key);
-                pendingShopKeys.Clear();
 
                 if (shop.Mode == ExplorationShopMode.Closed)
                 {
@@ -459,7 +458,7 @@ public partial class Main
 
             shopRequestId = pending.Id;
             worldShopIsAuto = isAuto;
-            pendingShopKeys.Clear();
+            pendingShopInput.Clear();
 
             if (dynamicFont is not null && worldPalette is not null)
             {
@@ -473,7 +472,7 @@ public partial class Main
         }
         catch (InvalidDataException error)
         {
-            pendingShopKeys.Clear();
+            pendingShopInput.Clear();
             Fail($"World shop failed: {error.Message}");
             return true;
         }
@@ -1632,7 +1631,7 @@ public partial class Main
         shopRequestId = Guid.Empty;
         worldShopIsAuto = false;
         worldShopPartyRoles = null;
-        pendingShopKeys.Clear();
+        pendingShopInput.Clear();
         worldLostReloadRequest = null;
         worldLostReloadPending = false;
         worldLostReloadDue = false;

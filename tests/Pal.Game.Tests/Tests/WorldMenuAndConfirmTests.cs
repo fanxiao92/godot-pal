@@ -133,6 +133,7 @@ public class WorldMenuAndConfirmTests
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
             host.Tap(Key.Down);
             await host.Wait(() => host.Main.Menu!.SelectedEntry == 2); // Items
             host.Tap(Key.Enter);
@@ -248,6 +249,66 @@ public class WorldMenuAndConfirmTests
                 && !view.IsShown
                 && world.AllObjects.Single(o => o.Id == 2).State == 9
                 && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
+            host.AssertHealthy();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_menu_same_frame_duplicate_cancel_and_multi_key_chords_do_not_crash_and_match_sdlpal_priority()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 12, commandsJson: BuildMenuAndConfirmCommandsJson());
+        string saveRoot = "user://m10-menu-same-frame-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+
+            // 1) Open menu, then inject two Escape presses in the exact same frame before _Process runs.
+            // Previously this threw InvalidOperationException("The menu is closed.") on the second key.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Escape);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+
+            // 2) Open menu, then inject Escape + Enter in the same frame: SDLPAL PAL_ReadMenu gives
+            // kKeyMenu (Cancel) priority over kKeySearch (Confirm), closing the menu cleanly without error.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Enter);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+
+            // 3) Open menu, then inject Down + Escape in the same frame: SDLPAL PAL_ReadMenu gives
+            // Down priority over Cancel, advancing selection once while keeping the menu open.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            int before = host.Main.Menu!.SelectedEntry;
+            host.Tap(Key.Escape);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == (before + 1) % host.Main.Menu.Entries.Count);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+            host.AssertHealthy();
+
+            // Close cleanly.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
             host.AssertHealthy();
         }
         finally
