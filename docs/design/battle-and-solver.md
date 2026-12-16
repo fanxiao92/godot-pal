@@ -1,6 +1,6 @@
 # 战斗系统、离线求解器与表现验证
 
-> **受众**：人类维护者 · **代码真源**：`src/Pal.Core/Battle`、`src/Pal.BattleSolver`、`tools/Pal.SolveBattle`（离线求解器完整 CLI 参数与报告契约见 [tools/Pal.SolveBattle/README.md](../../tools/Pal.SolveBattle/README.md)）。
+> **受众**：人类维护者 · **代码真源**：`src/Pal.Core/Battle`、`src/Pal.BattleSolver`、`tools/Pal.BattleSolver.Cli`（离线求解器完整 CLI 参数与报告契约见 [tools/Pal.BattleSolver.Cli/README.md](../../tools/Pal.BattleSolver.Cli/README.md)）。
 
 ## 1. 核心战斗状态机与确定性契约
 
@@ -15,7 +15,7 @@
 战斗核心与外部世界、渲染表现层之间通过单一显式契约解耦：
 
 - **唯一输入边界（`BattleSetup`）**：进入战斗时，世界事件层（`TriggerScriptSession` / `DynamicEventWorld`）将当前队伍、角色属性与装备、背包、敌方编组、战场环境、随机续接状态及胜负分支约定冻结为不可变的 `BattleSetup`（配合规范固定数据）。战斗核心不反向持有世界对象引用。
-- **单向表现意图**：战斗推进过程中仅向外产出结构化表现意图（`BattleVisualIntent`、`BattleSfxModels`、`BattleSpellVisualModels`、`BattleHudLayout`），由 `Pal.Game` 表现层按路线 C 渲染管线与音频系统播放动画和音效；表现层不修改核心战斗数值。
+- **单向表现意图**：战斗推进过程中仅向外产出结构化表现意图（`BattleVisualIntent`、`BattleSfxModels`、`BattleSpellVisualModels`、`BattleHudLayout`），由 `Pal.Game` 表现层按索引调色板分层渲染管线与音频系统播放动画和音效；表现层不修改核心战斗数值。
 - **结果回写**：战斗结束后，`DynamicEventWorld` 仅根据确定的战果快照回写队伍状态、经验/金钱/物品消耗与胜负脚本分支。
 
 ## 3. 离线战斗求解器（`Pal.BattleSolver`）
@@ -25,7 +25,7 @@
 - **无头热路径零开销**：求解器在所有无头推演调用中显式传入 `NullLoggerFactory.Instance`（见 [ADR-0018](../adr/0018-structured-logging-architecture.md)），确保高频束搜索期间零日志分配。
 - **确定性搜索与诊断**：在限定搜索预算内按目标（`win`、`lose`、`win-or-escape`、`continue-game`）搜索合法指令序列；未找到解时仅声明在当前预算范围内未找到（`not_found_within_scope`），并输出最多 3 条真实执行的近失轨迹（`nearMisses`）辅助分析资源、血量或伤害瓶颈。
 - **离线假设换装推演**：支持通过有序装备计划（`BattleEquipmentPlan`）在真实脚本重放边界内评估换装或真实商店购装假设，绝不修改原开局快照或真实游戏世界。
-- **命令行与报告契约**：完整参数、预算默认值、批量清单与报告字段定义见 [tools/Pal.SolveBattle/README.md](../../tools/Pal.SolveBattle/README.md)。
+- **命令行与报告契约**：完整参数、预算默认值、批量清单与报告字段定义见 [tools/Pal.BattleSolver.Cli/README.md](../../tools/Pal.BattleSolver.Cli/README.md)。
 
 ## 4. 战斗表现模式（`#431`，DEBUG / E2E Only）
 
@@ -49,5 +49,5 @@
 
 ### 确定性金图命名空间与报告隔离
 
-- **按 `scenarioName` 隔离金图**：金图目录按 `<goldenDir>/<scenarioName>/<frameName>.png` 命名，新增表现用例必须使用独立 `scenarioName`，避免污染既有规范场景金图；基线生成后须经独立无更新进程在 `0%` 容差下复验像素、SHA256、`DataVersion`、`EventHash` 与 `L1–L3` 门禁。
+- **按 `scenarioName` 隔离金图**：金图目录按 `<goldenDir>/<scenarioName>/<frameName>.png` 命名，新增表现用例必须使用独立 `scenarioName`，避免污染既有规范场景金图；基线生成后须经独立无更新进程在 `0%` 容差下复验像素、SHA256、`DataVersion`、`EventHash` 以及引擎异常、UI 可见性与像素完整性门禁。
 - **报告显式降级标记**：诊断包、阶段 JSON、`run-summary.json` 与报告引擎强制记录 `Mode=presentation`、`GameplayEligible=false`，通过结果统一标注为**“表现验证，未走真实流程”**（归入 `presentationPassed`，绝不计入 `gameplayPassed`），不可替代真实剧情通关或人工桌面观感确认。

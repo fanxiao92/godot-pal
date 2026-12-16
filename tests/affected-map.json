@@ -10,7 +10,7 @@
     "tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj": "core-unit",
     "tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj": "solver-unit",
     "tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj": "solver-integration",
-    "tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj": "core-unit"
+    "tests/Pal.Build.Tests/Pal.Build.Tests.csproj": "core-unit"
   },
   "rules": [
     {
@@ -34,8 +34,8 @@
         "tests/Pal.Game.Tests/project.godot",
         ".gitattributes",
         ".gitignore",
-        "tools/Pal.Cli/**",
-        "tests/Pal.Cli.Tests/**",
+        "tools/Pal.Build/**",
+        "tests/Pal.Build.Tests/**",
         "Makefile",
         "tests/affected-map.json",
         ".github/**"
@@ -74,11 +74,11 @@
       "project": "src/Pal.BattleSolver/Pal.BattleSolver.csproj"
     },
     {
-      "name": "project-pal-solve-battle",
+      "name": "project-pal-battle-solver-cli",
       "paths": [
-        "tools/Pal.SolveBattle/**"
+        "tools/Pal.BattleSolver.Cli/**"
       ],
-      "project": "tools/Pal.SolveBattle/Pal.SolveBattle.csproj"
+      "project": "tools/Pal.BattleSolver.Cli/Pal.BattleSolver.Cli.csproj"
     },
     {
       "name": "tests-solver-unit",

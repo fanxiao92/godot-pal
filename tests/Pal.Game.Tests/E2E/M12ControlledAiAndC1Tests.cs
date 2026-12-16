@@ -27,10 +27,10 @@ public class M12ControlledAiAndC1Tests
             throw new InvalidOperationException("M12-4 GPU test requires a graphical renderer.");
 
         string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
-        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Cli", "bin", "Debug", "net10.0", "Pal.Cli.dll");
+        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Build", "bin", "Debug", "net10.0", "Pal.Build.dll");
         string[] policyArgs = File.Exists(palCliDll)
             ? [palCliDll, "c1-demo-policy"]
-            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Cli", "Pal.Cli.csproj"), "--", "c1-demo-policy"];
+            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Build", "Pal.Build.csproj"), "--", "c1-demo-policy"];
 
         string artifactsDir = OS.GetEnvironment("PAL_E2E_ARTIFACTS_DIR");
         if (string.IsNullOrWhiteSpace(artifactsDir))

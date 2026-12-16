@@ -22,8 +22,8 @@ VERSION ?=
 PREPARE_ASSETS ?=
 ARGS ?=
 
-PAL_CLI_PROJ := tools/Pal.Cli/Pal.Cli.csproj
-LINT_TARGETS := $(CURDIR)/tools/Pal.Cli/Lint.targets
+PAL_BUILD_PROJ := tools/Pal.Build/Pal.Build.csproj
+LINT_TARGETS := $(CURDIR)/tools/Pal.Build/Lint.targets
 UNIT_SETTINGS := tests/unit.runsettings
 
 ifneq ($(strip $(FILTER)),)
@@ -116,11 +116,11 @@ UNIT_PROJ_core := tests/Pal.Core.UnitTests/Pal.Core.UnitTests.csproj
 UNIT_PROJ_analyzers := tests/Pal.Analyzers.Tests/Pal.Analyzers.Tests.csproj
 UNIT_PROJ_extract := tests/Pal.Extract.UnitTests/Pal.Extract.UnitTests.csproj
 UNIT_PROJ_solver := tests/Pal.BattleSolver.UnitTests/Pal.BattleSolver.UnitTests.csproj
-UNIT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
+UNIT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
 INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTests.csproj
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
-INT_PROJ_cli := tests/Pal.Cli.Tests/Pal.Cli.Tests.csproj
+INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
 .PHONY: help lint unit integration game e2e full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
 
@@ -130,10 +130,10 @@ help:
 	$(info Targets:)
 	$(info   make help                     Show this task directory)
 	$(info   make lint                     Rebuild Pal.Game + Pal.Game.Tests with mandatory analyzers (no engine))
-	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|analyzers|extract|solver|cli))
-	$(info   make integration              Run integration tests (PROJECT=extract|solver|cli|prepare))
+	$(info   make unit                     Run pure-.NET unit tests (PROJECT=core|analyzers|extract|solver|build))
+	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
 	$(info   make game                     Run Pal.Game.Tests under mandatory lint, engine lock, and user:// isolation)
-	$(info   make e2e                      Run T3 GPU YAML regression scenarios (SCENARIO=<name>, PHASE=<idx>))
+	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
 	$(info   make full                     Run committable full suite (check-map + lint + unit + integration + game))
 	$(info   make report                   Render Markdown report from run-summary.json & TRX (FROM=<dir>, FORMAT=pr-comment|summary))
 	$(info   make ci-dotnet                Run CI Job 1 (guards + unit with coverage + pure-.NET integration + JUnit/summary))
@@ -143,7 +143,7 @@ help:
 	$(info   make check-map                Verify MSBuild dependency graph and tests/affected-map.json)
 	$(info   make check-arch               Run unit boundary, repo hygiene, map self-check, ledger, and analyzer build)
 	$(info   make check-ledger             Verify capability & asset ledgers have zero drift (ARGS=--update))
-	$(info   make lint-guard               Run Pal.Cli resource-lint guard and self-tests)
+	$(info   make lint-guard               Run Pal.Build resource-lint guard and self-tests)
 	$(info   make godot-install            Download and verify pinned Godot 4.7.2-stable mono)
 	$(info   make godot-install-templates  Download and install pinned Godot 4.7.2-stable mono export templates)
 	$(info   make godot-locate             Resolve and verify pinned Godot executable version)
@@ -152,23 +152,23 @@ help:
 	$(info   make solve-battle             Validate arguments and run offline battle solver CLI)
 	$(info   make oracle                   Run out-of-repo Reference Oracle comparison/sync/review (ORACLE_ACTION=...))
 	$(info   make sync-skills              Idempotently bridge .claude/skills -> .agents/skills)
-	$(info   make assets-prepare           Prepare 12-domain offline native assets (with Layer A audit) or single domain)
+	$(info   make assets-prepare           Prepare 12-domain offline native assets (with raw-asset closure audit) or single domain)
 	$(info   make assets-pack              Build canonical external .pck asset packs (ONLY=assets|audio|all))
 	$(info   make assets-status            Validate external .pck packs and report readiness status)
-	$(info   make assets-audit             Run pure-.NET Layer A campaign closure audit against raw archives)
+	$(info   make assets-audit             Run pure-.NET raw-asset campaign closure audit against raw archives)
 	$(info   make assets-inspect           Inspect PAL_RAW_DATA_DIR archive inventory with strict path redaction)
 	$(info   make package-win64            Build, audit, and smoke-test Windows x64 pure-engine shell package)
 	$(info )
 	$(info Variables:)
 	$(info   CONFIG=Debug|Release   Build/test configuration (default: Debug))
 	$(info   PROJECT=<name>         Scope unit or integration to a single test project)
-	$(info   FILTER=<expr>          Pass --filter "<expr>" to dotnet test / Pal.Cli)
+	$(info   FILTER=<expr>          Pass --filter "<expr>" to dotnet test / Pal.Build)
 	$(info   CATEGORY=<name>        Pass --category "<name>" to make game)
 	$(info   SCENARIO=<name|path>   Pass --scenario "<name|path>" to make e2e)
 	$(info   PHASE=<index>          Pass --phase "<index>" to make e2e)
 	$(info   FROM=<dir>             Pass --from "<dir>" to make report)
 	$(info   FORMAT=pr-comment|summary  Pass --format "<fmt>" to make report)
-	$(info   OUT=<path>             Pass --out "<path>" to Pal.Cli / make report)
+	$(info   OUT=<path>             Pass --out "<path>" to Pal.Build / make report)
 	$(info   BASE=<ref>             Git base ref for make affected)
 	$(info   GODOT_PATH=<path>      Explicit Godot executable path)
 	$(info   PLATFORM=auto|win64|linux  Target platform for godot-install (default: auto))
@@ -185,82 +185,82 @@ lint:
 	$(DOTNET) build tests/Pal.Game.Tests/Pal.Game.Tests.csproj --configuration $(CONFIG) --nologo -v minimal -t:Rebuild -p:BuildProjectReferences=true -p:RunAnalyzers=true -p:RunAnalyzersDuringBuild=true -p:EnableNETAnalyzers=true -p:NoWarn=NU1605 -p:WarningsAsErrors=PAL0007 "-p:CustomAfterMicrosoftCommonTargets=$(LINT_TARGETS)" $(ARGS)
 
 lint-guard:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test lint-guard $(ARGS)
 
 affected:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test affected $(BASE_ARG) $(ARGS)
 
 check-map:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-map $(ARGS)
 
 check-arch:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-arch $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-arch $(ARGS)
 
 check-ledger:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test check-ledger $(ARGS)
 
 game:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 e2e:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test e2e --gpu $(SCENARIO_ARG) $(PHASE_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test e2e --gpu $(SCENARIO_ARG) $(PHASE_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 full:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test full $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test full $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 report:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- report $(FROM_ARG) $(FORMAT_ARG) $(OUT_ARG) $(ARGS)
 
 ci-dotnet:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- ci dotnet $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci dotnet $(OUT_ARG) $(ARGS)
 
 ci-prepare:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- ci prepare $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci prepare $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 ci-game:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- ci game $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- ci game $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 
 godot-install:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot install --platform $(PLATFORM) $(DESTINATION_ARG) $(ARGS)
 
 godot-install-templates:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot install-templates $(DESTINATION_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot install-templates $(DESTINATION_ARG) $(ARGS)
 
 godot-locate:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot locate $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot locate $(GODOT_PATH_ARG) $(ARGS)
 
 godot-import:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- godot import $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- godot import $(GODOT_PATH_ARG) $(ARGS)
 
 inspect:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- inspect $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- inspect $(ARGS)
 
 solve-battle:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- solve-battle $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- solve-battle $(ARGS)
 
 oracle:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- oracle $(ORACLE_ACTION) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- oracle $(ORACLE_ACTION) $(ARGS)
 
 sync-skills:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- sync-skills $(ARGS)
 
 assets-prepare:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets prepare $(GODOT_PATH_ARG) $(ARGS)
 
 assets-pack:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets pack --only $(ONLY) $(OUT_DIR_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets pack --only $(ONLY) $(OUT_DIR_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 assets-status:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets status $(ASSETS_PCK_DIR_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets status $(ASSETS_PCK_DIR_ARG) $(ARGS)
 
 assets-audit:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets audit $(ASSETS_PCK_DIR_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets audit $(ASSETS_PCK_DIR_ARG) $(ARGS)
 
 assets-inspect:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- assets inspect $(ARGS)
 
 package-win64:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- package win64 $(VERSION_ARG) $(PREPARE_ASSETS_ARG) $(PACKAGE_OUT_ARG) $(GODOT_PATH_ARG) $(ARGS)
 
 ifeq ($(strip $(PROJECT)),)
 unit:
@@ -268,12 +268,12 @@ unit:
 	$(DOTNET) test $(UNIT_PROJ_analyzers) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_extract) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 	$(DOTNET) test $(UNIT_PROJ_solver) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
-	$(DOTNET) test $(UNIT_PROJ_cli) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
+	$(DOTNET) test $(UNIT_PROJ_build) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
 else
 UNIT_SELECTED := $(UNIT_PROJ_$(PROJECT))
 ifeq ($(strip $(UNIT_SELECTED)),)
 unit:
-	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, analyzers, extract, solver, cli)
+	$(error Unknown unit PROJECT='$(PROJECT)'. Expected: core, analyzers, extract, solver, build)
 else
 unit:
 	$(DOTNET) test $(UNIT_SELECTED) --configuration $(CONFIG) --settings $(UNIT_SETTINGS) --nologo -v minimal $(FILTER_ARG) $(ARGS)
@@ -287,12 +287,12 @@ integration:
 else
 ifeq ($(strip $(PROJECT)),prepare)
 integration:
-	$(DOTNET) run --project $(PAL_CLI_PROJ) --configuration $(CONFIG) -- test integration --project prepare $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test integration --project prepare $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
 else
 INT_SELECTED := $(INT_PROJ_$(PROJECT))
 ifeq ($(strip $(INT_SELECTED)),)
 integration:
-	$(error Unknown integration PROJECT='$(PROJECT)'. Expected: extract, solver, cli, prepare)
+	$(error Unknown integration PROJECT='$(PROJECT)'. Expected: extract, solver, build, prepare)
 else
 integration:
 	$(DOTNET) test $(INT_SELECTED) --configuration $(CONFIG) --nologo -v minimal $(FILTER_ARG) $(ARGS)

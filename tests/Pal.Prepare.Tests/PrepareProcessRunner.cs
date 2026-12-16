@@ -10,9 +10,9 @@ internal static class PrepareProcessRunner
     {
         get
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll");
+            string path = Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Build.dll");
             if (!File.Exists(path))
-                throw new FileNotFoundException($"Compiled Pal.Cli.dll not found at '{path}'.", path);
+                throw new FileNotFoundException($"Compiled Pal.Build.dll not found at '{path}'.", path);
             return path;
         }
     }

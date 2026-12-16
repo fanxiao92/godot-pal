@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -31,15 +31,15 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Analyzers.Tests", "test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.BattleSolver", "src\Pal.BattleSolver\Pal.BattleSolver.csproj", "{0559E490-F232-41B8-9BD4-B08DC2587B42}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.SolveBattle", "tools\Pal.SolveBattle\Pal.SolveBattle.csproj", "{AC0B81DF-E66A-40F1-A029-06D84A71D7BF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.BattleSolver.Cli", "tools\Pal.BattleSolver.Cli\Pal.BattleSolver.Cli.csproj", "{AC0B81DF-E66A-40F1-A029-06D84A71D7BF}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.BattleSolver.UnitTests", "tests\Pal.BattleSolver.UnitTests\Pal.BattleSolver.UnitTests.csproj", "{24DD951D-6F12-448D-AF31-D3E9ABC444E0}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.BattleSolver.IntegrationTests", "tests\Pal.BattleSolver.IntegrationTests\Pal.BattleSolver.IntegrationTests.csproj", "{5DF2015C-004E-4A7D-88C3-D12BD7214BD8}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Cli", "tools\Pal.Cli\Pal.Cli.csproj", "{67A38D55-F6E1-431F-ABA9-91C6C26E14C5}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Build", "tools\Pal.Build\Pal.Build.csproj", "{67A38D55-F6E1-431F-ABA9-91C6C26E14C5}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Cli.Tests", "tests\Pal.Cli.Tests\Pal.Cli.Tests.csproj", "{8965AAB3-1826-432D-BC59-C56403CD9BE3}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pal.Build.Tests", "tests\Pal.Build.Tests\Pal.Build.Tests.csproj", "{8965AAB3-1826-432D-BC59-C56403CD9BE3}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

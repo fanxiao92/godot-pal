@@ -124,7 +124,7 @@ public sealed class CliProcessCaptureTests
         };
         foreach (string argument in new[]
         {
-            Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll"),
+            Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Build.dll"),
             "process-fixture",
             "--mode", mode, "--child-pid-file", childPid
         }) start.ArgumentList.Add(argument);

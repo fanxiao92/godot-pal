@@ -18,11 +18,11 @@ All YAML actions drive real input and observe real production boundaries (`Main.
   - A YAML file may use top-level `args`/`steps`, multi-session `sessions`, or multi-process `phases` (each phase runs in its own Godot process).
   - `battleCapacity` declares the upper bound of accepted battles shared across sessions in a phase; each accepted battle has an independent budget of **250 full Core rounds / 1 hour** observed on `UpdateCompleted`. Exploration time is tracked separately.
 
-## 2. Canonical Scenarios & M12 / M13 Practices
+## 2. Canonical Scenarios & Authoring Practices
 
-- Check the canonical default scenario list in `tools/Pal.Cli/Testing/TestOrchestrator.cs` (do not hardcode stale scenario counts or old cache versions).
-- **M12 / C1 patterns** (reference existing tracked scenarios under `tests/Pal.Game.Tests/E2E/Scenarios/`):
-  - Full-campaign new-game progression (`S0–S2` / `S3–S5`) uses real dialogue, cross-scene transitions, shop purchases, `menu_equip_item`, and clean `Exploring` checkpoints.
+- Check the canonical default scenario list in `tools/Pal.Build/Testing/TestOrchestrator.cs` (do not hardcode stale scenario counts or old cache versions).
+- **Campaign progression patterns** (reference existing tracked scenarios under `tests/Pal.Game.Tests/E2E/Scenarios/`):
+  - Full-campaign new-game progression (e.g. `c1-yuhang-s0-s2` / `c1-yuhang-s3-s5`) uses real dialogue, cross-scene transitions, shop purchases, `menu_equip_item`, and clean `Exploring` checkpoints.
   - Cross-process persistence (`world-new-game-cross-scene`, `save-load-restore`) verifies real `menu_save` -> fresh process -> `menu_load` without fabricating save bytes.
 - **Diagnostic-only shortcuts**:
   - `--phase <index>`, `--dev-snapshot`, `--resume-from <frame>`, `seed_save`, and legacy `battle_demo_*` are local debugging scopes only.
@@ -30,7 +30,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 
 ## 3. Triaging Exploration Failures
 
-1. **Inspect the diagnostic bundle first**: check the failed phase JSON (`e2e-results/<scenario>.phase<N>.json`), `checkpoint-manifest.json`, `probe_dump`, and `L1–L3` fields before changing steps.
+1. **Inspect the diagnostic bundle first**: check the failed phase JSON (`e2e-results/<scenario>.phase<N>.json`), `checkpoint-manifest.json`, `probe_dump`, and engine-anomaly / UI-visibility / pixel-integrity diagnostic fields before changing steps.
 2. **Separate functional failure from liveness/timeout**:
    - Observed the expected `UpdateCompleted` boundary but landed in the wrong state/position/flag -> **functional/script defect** (fix the scenario navigation or production bug).
    - Never observed the required production boundary before a wait/run timeout -> **liveness/timeout anomaly**; preserve the exact wait identity, input/update counts, and raw logs, and stop rather than extending waits or retrying blindly.

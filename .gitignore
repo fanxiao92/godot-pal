@@ -51,7 +51,7 @@ src/Pal.Game/Assets/
 src/Pal.Game/gdunit4_testadapter_v5/
 tests/Pal.Game.Tests/gdunit4_testadapter_v5/
 
-# Front-door Makefile / Pal.Cli local run artifacts (summaries, TRX, coverage, reports).
+# Front-door Makefile / Pal.Build local run artifacts (summaries, TRX, coverage, reports).
 /.artifacts/
 
 # Local Claude Code bridge (.claude/skills -> .agents/skills via make sync-skills) and local session state.

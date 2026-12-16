@@ -1,6 +1,6 @@
 # 文档目录
 
-本目录面向人类维护者，按阅读意图组织系统的常青架构、核心子系统设计、开发验证指南与架构决策记录（ADR）。实时 CLI 参数、命令白名单与能力覆盖以代码和 `make help` / `dotnet run --project tools/Pal.Cli -- --help` 为准。
+本目录面向人类维护者，按阅读意图组织系统的常青架构、核心子系统设计、开发验证指南与架构决策记录（ADR）。实时 CLI 参数、命令白名单与能力覆盖以代码和 `make help` / `dotnet run --project tools/Pal.Build -- --help` 为准。
 
 ## 1. 系统总览与领域词汇
 
@@ -12,13 +12,13 @@
 
 - [数据、事件脚本与世界存读档](design/data-and-script.md) — 原版 MKF 数据表映射、忠实低层脚本转写、事件 VM 与稀疏增量存档边界
 - [战斗系统、离线求解器与表现验证](design/battle-and-solver.md) — `Pal.Core` 战斗状态机与原版 LCG、`BattleSetup` 边界、离线求解与 `#431` 战斗表现模式架构
-  - 离线求解器完整 CLI 契约见 [tools/Pal.SolveBattle/README.md](../tools/Pal.SolveBattle/README.md)
-- [渲染、字库与音视频管线](design/rendering-and-audio.md) — 路线 C 索引调色板与共享 256×1 LUT、四类点阵字库、RIX/OPL2 实时合成与 FBP/RNG/AVI 演出链路
-- [外部 `.pck` 与三层资产闭环](design/assets-and-pck.md) — 单一虚拟根 `res://Assets/Pal`、12 域离线打包管线与层 A/B/C 防遗漏护栏
+  - 离线求解器完整 CLI 契约见 [tools/Pal.BattleSolver.Cli/README.md](../tools/Pal.BattleSolver.Cli/README.md)
+- [渲染、字库与音视频管线](design/rendering-and-audio.md) — 索引调色板分层渲染与共享 256×1 LUT、四类点阵字库、RIX/OPL2 实时合成与 FBP/RNG/AVI 演出链路
+- [外部 `.pck` 与三层资产闭环](design/assets-and-pck.md) — 单一虚拟根 `res://Assets/Pal`、12 域离线打包管线与三层防遗漏资产闭环护栏
 
 ## 3. 开发与验证指南
 
-- [开发、验证分层与本地并发指南](testing.md) — T0–T3 验证档位心智模型、改动选测参考、外部双 `.pck` 运行方式与多 worktree 并发护栏锁
+- [开发、验证分层与本地并发指南](testing.md) — 验证分层心智模型、改动选测参考、外部双 `.pck` 运行方式与多 worktree 并发护栏锁
 - **实时代码派生账本**：能力账本与资产消费账本由代码真源实时导出（不提交静态漂移副本），运行 `make check-ledger` 校验零漂移与双向对齐。
 
 ## 4. 架构决策记录（ADR）

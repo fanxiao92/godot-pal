@@ -1,6 +1,6 @@
 # Battle E2E & Presentation Reference
 
-Load this reference when triaging real-flow battle failures, running the offline solver, or executing DEBUG/E2E battle presentation verification. Full solver CLI options, near-miss schema, equipment plan rules, and batch manifest schema live in [tools/Pal.SolveBattle/README.md](../../../../tools/Pal.SolveBattle/README.md).
+Load this reference when triaging real-flow battle failures, running the offline solver, or executing DEBUG/E2E battle presentation verification. Full solver CLI options, near-miss schema, equipment plan rules, and batch manifest schema live in [tools/Pal.BattleSolver.Cli/README.md](../../../../tools/Pal.BattleSolver.Cli/README.md).
 
 ## 1. Exporting Battle Setup & Canonical Data
 
@@ -11,7 +11,7 @@ Load this reference when triaging real-flow battle failures, running the offline
 
 ## 2. Running the Offline Solver & Reading Reports
 
-Full CLI flags, budgets, `nearMisses` schema, `--equipment-plan` rules, and batch manifest schema live in [tools/Pal.SolveBattle/README.md](../../../../tools/Pal.SolveBattle/README.md). Common invocations and triage gotchas:
+Full CLI flags, budgets, `nearMisses` schema, `--equipment-plan` rules, and batch manifest schema live in [tools/Pal.BattleSolver.Cli/README.md](../../../../tools/Pal.BattleSolver.Cli/README.md). Common invocations and triage gotchas:
 
 ```bash
 make solve-battle ARGS="--input <battle-setup.json> [--data <data.json>] [--equipment-plan <plan.json>] [--goal win|lose|win-or-escape|continue-game] --summary --quiet --out <report.json>"
@@ -41,5 +41,5 @@ Architecture spec, `#if DEBUG` isolation, the two mutually exclusive routes, `Ba
   ```bash
   make e2e SCENARIO=<case.yaml> OUT=<fresh-run> ARGS="--scope full"
   ```
-- **Golden bootstrap & verification**: Always use a dedicated new `scenarioName` (never overwrite canonical gameplay goldens). Bootstrap the baseline once with `--update-golden`, then run a **second fresh GPU process without `--update-golden`** at `0%` tolerance and verify `0%` diff, exact PNG SHA256 equality, `DataVersion`, `EventHash`, and `L1–L3` checks.
+- **Golden bootstrap & verification**: Always use a dedicated new `scenarioName` (never overwrite canonical gameplay goldens). Bootstrap the baseline once with `--update-golden`, then run a **second fresh GPU process without `--update-golden`** at `0%` tolerance and verify `0%` diff, exact PNG SHA256 equality, `DataVersion`, `EventHash`, and engine-anomaly / UI-visibility / pixel-integrity checks.
 - **Anti-cheat boundary**: `recover: true` and `maxLevel: true` are presentation-only; presentation passes (`presentationPassed`) never count as real gameplay passes (`gameplayPassed`).

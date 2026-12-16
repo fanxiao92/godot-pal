@@ -53,7 +53,7 @@ public sealed class CapabilityLedgerExporterTests
         Assert.Contains("| 离线提取转写 (`Pal.Extract`) | 165 | 0 | 0 | 165 | 100.0% |", md);
         Assert.Contains("| `Pal.Core` `trigger` 执行器 | 164 | 0 | 0 | 164 | 100.0% |", md);
         Assert.Contains("| `Pal.Core` `auto` 执行器 | 156 | 0 | 0 | 156 | 100.0% |", md);
-        Assert.Contains("✅ M9 脚本闭环 (164/164 trigger, 156/156 auto; 0 条未实现)", md);
+        Assert.Contains("✅ 完整脚本闭环 (164/164 trigger, 156/156 auto; 0 条未实现)", md);
 
         // No table row in the entire ledger should contain ❌ or ⚠️ (only the header/legend lines mention the symbols).
         foreach (string line in md.Split('\n'))

@@ -11,13 +11,13 @@
 本地原始 MKF 归档 (PAL_RAW_DATA_DIR)
   ──▶ Pal.Extract (解析数据/脚本/图像/音频)
   ──▶ Godot Headless 导入 (12 域原生资源)
-  ──▶ 层 A 全量闭环审计 (CampaignClosureAuditor)
+  ──▶ 实料准备全量闭环审计 (CampaignClosureAuditor)
   ──▶ 外部只读双包: pal-assets.pck + pal-audio.pck (虚拟根 res://Assets/Pal)
 
 ====================== 硬边界（运行时零 MKF 依赖）======================
 
 [阶段二 · 游戏运行时]
-外部只读双 .pck ──▶ Pal.Game (外壳 / 路线 C 渲染 / 音频播放 / 存档 I/O)
+外部只读双 .pck ──▶ Pal.Game (外壳 / 索引调色板分层渲染 / 音频播放 / 存档 I/O)
                         ↕ 命令与不可变状态快照
                     Pal.Core (纯 .NET 确定性规则 / 事件 VM / 战斗 / 音频合成)
 ```
@@ -28,12 +28,12 @@
 
 - **`src/Pal.Core`**：纯 .NET 核心领域库。承载多场景世界状态（`DynamicEventWorld`）、`trigger`/`auto` 脚本解释器（`SharedScriptInterpreter` / `TriggerScriptSession`）、经典战斗状态机（`ClassicBattleSession` / `BattleSession`）、原版 LCG（`OriginalBattleRandom`）、跨场景稀疏增量存档（`PlayerSaveRestorePlan`）、RIX/OPL2 实时音频合成（`RixSequencer` / `Opl2Synth`）、RNG 过场解码及路径脱敏（`LogPathRedactor`）。
 - **`src/Pal.BattleSolver`**：纯 .NET 离线战斗求解库。复用 `Pal.Core` 无头战斗执行器进行确定性束搜索、生成近失轨迹诊断与离线装备换装假设推演。
-- **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 路线 C 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
-- **`tools/Pal.Cli`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`UnitBoundaryChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
-- **`tools/Pal.Extract`**：离线资产与数据工具链。解析原版 98 柔情版 15 个 MKF 归档与词表/消息表，执行忠实低层脚本转写、层 A 实料闭环审计（`Win95AssetBaseline` / `CampaignClosureAuditor`）以及能力与资产消费账本实时导出（`CapabilityLedgerExporter` / `AssetConsumptionRegistry`）。
-- **`tools/Pal.SolveBattle`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.SolveBattle/README.md](tools/Pal.SolveBattle/README.md)。
+- **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
+- **`tools/Pal.Build`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`UnitBoundaryChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
+- **`tools/Pal.Extract`**：离线资产与数据工具链。解析原版 98 柔情版 15 个 MKF 归档与词表/消息表，执行忠实低层脚本转写、实料准备闭环审计（`Win95AssetBaseline` / `CampaignClosureAuditor`）以及能力与资产消费账本实时导出（`CapabilityLedgerExporter` / `AssetConsumptionRegistry`）。
+- **`tools/Pal.BattleSolver.Cli`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)。
 - **`tools/Pal.Analyzers`**：Roslyn 编译期护栏分析器，将核心边界规则（如禁用 `OS.GetCmdlineArgs`、禁用原始二进制日志载荷、禁止 Godot 节点生命周期误用）固化为编译错误。
-- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Cli.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
+- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Build.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
 
 ## 3. Architectural Invariants
 
@@ -47,7 +47,7 @@
 
 ## 4. Cross-Cutting Concerns
 
-- **三层防遗漏资产闭环**：通过层 A（本地实料 100% 准备审计）、层 B（无版权 CI 消费账本与编译期封禁）与层 C（运行时脱敏探针与 E2E 必达门禁）防止原版资产遗漏或占位回流。详见 [docs/design/assets-and-pck.md](docs/design/assets-and-pck.md) 与 [ADR-0016](docs/adr/0016-three-layer-asset-closure-guardrails.md)。
+- **三层防遗漏资产闭环**：通过实料准备全量审计（本地实料 100% 准备核验）、零版权静态消费账本（无版权 CI 账本校验与编译期封禁）与运行时脱敏消费探针（实机 E2E 必达门禁）防止原版资产遗漏或占位回流。详见 [docs/design/assets-and-pck.md](docs/design/assets-and-pck.md) 与 [ADR-0016](docs/adr/0016-three-layer-asset-closure-guardrails.md)。
 - **双通道结构化日志**：机器协议输出（`ProtocolOutput` / `TextWriter`）与人类诊断日志（`ILogger<T>` + `[LoggerMessage]` + `Serilog` 组合根 + `GodotLogEventSink`）物理隔离，配合 `LogPathRedactor` 与 `PAL0015`/`CA2254`/`CA1848` 守住隐私与热路径零分配。详见 [ADR-0018](docs/adr/0018-structured-logging-architecture.md)。
 - **多 worktree 并发护栏锁**：以 git worktree 为并发隔离单位，通过固定三层加锁序（worktree 引擎锁 → GPU 槽位池 / Reference Oracle 互斥锁 → 金图写锁）和进程级 `user://` 重定向实现安全并发。详见 [docs/testing.md](docs/testing.md) 与 [ADR-0014](docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)。
 - **机械化防漂移护栏**：依赖拓扑（`UnitBoundaryChecker`）、仓库卫生与死链（`RepoHygieneChecker`）、测试影响映射（`affected-map.json`）、能力/资产账本（`make check-ledger`）及 Roslyn 分析器（`Pal.Analyzers`）共同构成自动化真源门禁。

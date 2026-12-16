@@ -1,0 +1,611 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Xml;
+using Pal.Build.Tests.Fixtures;
+using Xunit;
+
+namespace Pal.Build.Tests;
+
+public sealed class TestOrchestrationTests
+{
+    private const string PinnedGodotVersion = "4.7.2.stable.mono.official.ed1daf0bf";
+
+    private const string PassingTrxXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+          <Results>
+            <UnitTestResult testName="Pal.Tests.PassingCase" outcome="Passed" duration="00:00:00.100" />
+          </Results>
+          <ResultSummary outcome="Completed">
+            <Counters total="1" executed="1" passed="1" failed="0" error="0" timeout="0" aborted="0" />
+          </ResultSummary>
+        </TestRun>
+        """;
+
+    private const string FailingTrxXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+          <Results>
+            <UnitTestResult testName="Pal.Tests.FailingCase" outcome="Failed" duration="00:00:00.200">
+              <Output>
+                <ErrorInfo>
+                  <Message>Boom assertion failed</Message>
+                </ErrorInfo>
+              </Output>
+            </UnitTestResult>
+          </Results>
+          <ResultSummary outcome="Failed">
+            <Counters total="1" executed="1" passed="0" failed="1" error="0" timeout="0" aborted="0" />
+          </ResultSummary>
+        </TestRun>
+        """;
+
+    private const string SampleCoberturaXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <coverage>
+          <packages>
+            <package name="Pal.Core" line-rate="0.854" branch-rate="0.721" />
+          </packages>
+        </coverage>
+        """;
+
+    private const string E2ERunSettingsXml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <RunSettings>
+          <RunConfiguration>
+            <MaxCpuCount>1</MaxCpuCount>
+            <TestSessionTimeout>900000</TestSessionTimeout>
+            <TreatNoTestsAsError>true</TreatNoTestsAsError>
+          </RunConfiguration>
+          <GdUnit4>
+            <CompileProcessTimeout>180000</CompileProcessTimeout>
+            <GodotConnectTimeout>15000</GodotConnectTimeout>
+          </GdUnit4>
+        </RunSettings>
+        """;
+
+    private const string ValidConsumedAssetsJson = """
+        {
+          "formatVersion": 1,
+          "categories": {
+            "fbp": { "2": 3 },
+            "uiSlice": { "0": 2, "18": 1, "40": 1, "44": 2, "66": 1, "69": 4 }
+          },
+          "uiSpriteSummary": {
+            "litCount": 6,
+            "totalTrackedFrames": 71,
+            "unlitFrames": [1, 2]
+          }
+        }
+        """;
+
+    [Fact]
+    public void TestUnit_WithCoverage_ConvergesTrxAndCoberturaIntoRunSummary()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        var covSource = Path.Combine(fixture.RootDir, "cov.xml");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+        FakeRepoFixture.WriteFile(covSource, SampleCoberturaXml);
+
+        var outDir = fixture.CreateArtifactDir("unit-cov");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+            ["PAL_FAKE_COV_SRC"] = covSource,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "core", "--filter", "FullyQualifiedName~Smoke", "--coverage", "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
+        var summaryPath = Path.Combine(outDir, "run-summary.json");
+        Assert.True(File.Exists(summaryPath));
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath, Encoding.UTF8));
+        Assert.Equal("passed", doc.RootElement.GetProperty("status").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("counts").GetProperty("passed").GetInt32());
+        Assert.Single(doc.RootElement.GetProperty("trxFiles").EnumerateArray());
+        Assert.Single(doc.RootElement.GetProperty("coverage").EnumerateArray());
+        Assert.Equal("Pal.Core", doc.RootElement.GetProperty("coverage")[0].GetProperty("package").GetString());
+        Assert.Equal(85.4, doc.RootElement.GetProperty("coverage")[0].GetProperty("lineRate").GetDouble());
+
+        var calls = fixture.ReadCalls();
+        Assert.Single(calls);
+        Assert.Contains("tests/unit.runsettings", calls[0].Replace('\\', '/'), StringComparison.Ordinal);
+        Assert.Contains("--collect:XPlat Code Coverage", calls[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TestUnit_MissingTrxOnExitZero_FailsClosedWithNoRetry()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var outDir = fixture.CreateArtifactDir("unit-missing-trx");
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: fixture.CreateIsolatedEnv());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("did not produce expected TRX", result.StdErr, StringComparison.Ordinal);
+        Assert.Single(fixture.ReadCalls()); // zero retry
+    }
+
+    [Fact]
+    public void TestUnit_FailingTrxOnExitZero_FailsClosedWithStatusFailed()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var trxSource = Path.Combine(fixture.RootDir, "fail.trx");
+        FakeRepoFixture.WriteFile(trxSource, FailingTrxXml);
+
+        var outDir = fixture.CreateArtifactDir("unit-fail-trx");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "unit", "--repo-root", fixture.RepoDir, "--project", "extract", "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, result.ExitCode);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "run-summary.json"), Encoding.UTF8));
+        Assert.Equal("failed", doc.RootElement.GetProperty("status").GetString());
+        Assert.Single(fixture.ReadCalls()); // zero retry
+    }
+
+    [Fact]
+    public void TestGame_RunsMandatoryLintFirst_ClearsAssetsPackDirByDefault_AndRespectsEngineLock()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var godotExe = WriteFakeGodot(fixture);
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src", "Pal.Game", ".godot"));
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", ".godot"));
+
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+        var lockPath = Path.Combine(fixture.RootDir, "engine.lock");
+        var outDir = fixture.CreateArtifactDir("game-default");
+
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+            ["PAL_ENGINE_LOCK_PATH"] = lockPath,
+            ["PAL_ASSETS_PACK_DIR"] = Path.Combine(fixture.RootDir, "should-be-cleared"),
+            ["PAL_FAKE_DUMP_ENV"] = "PAL_ASSETS_PACK_DIR",
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "game", "--repo-root", fixture.RepoDir, "--category", "Smoke", "--godot-path", godotExe, "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
+        var calls = fixture.ReadCalls();
+        var buildCall = Assert.Single(calls, c => c.StartsWith("dotnet build", StringComparison.Ordinal));
+        var testCall = Assert.Single(calls, c => c.StartsWith("dotnet test", StringComparison.Ordinal));
+        Assert.True(calls.ToList().IndexOf(buildCall) < calls.ToList().IndexOf(testCall), "lint build must run before dotnet test");
+        Assert.Contains("-p:WarningsAsErrors=PAL0007", buildCall, StringComparison.Ordinal);
+        Assert.Contains("TestCategory=Smoke", testCall, StringComparison.Ordinal);
+        Assert.Contains("TestCategory!=RealAssets", testCall, StringComparison.Ordinal);
+        Assert.Contains("TestCategory!=E2E", testCall, StringComparison.Ordinal);
+        Assert.Contains("ENV:PAL_ASSETS_PACK_DIR=", calls);
+
+        // Engine lock contention fails closed
+        using var holder = CrossProcessLockHolder.Start(lockPath, "other-game-run");
+        var contendedOut = fixture.CreateArtifactDir("game-contended");
+        var contended = PalCliProcessRunner.RunCli(
+            ["test", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", contendedOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, contended.ExitCode);
+        Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TestE2E_WithoutGpu_FailsClosed()
+    {
+        using var fixture = new FakeRepoFixture();
+        var outDir = fixture.CreateArtifactDir("e2e-no-gpu");
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--repo-root", fixture.RepoDir, "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: fixture.CreateIsolatedEnv());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("--gpu", result.StdErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TestE2E_FilterWithScenario_FailsClosed()
+    {
+        using var fixture = new FakeRepoFixture();
+        var outDir = fixture.CreateArtifactDir("e2e-filter-scenario");
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "sample", "--filter", "Foo", "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: fixture.CreateIsolatedEnv());
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("Filtered tests do not support configured YAML budgets", result.StdErr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TestE2E_DynamicBudget_L1Anomaly_LayerCGate_AndLockOrder()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var godotExe = WriteFakeGodot(fixture);
+        FakeRepoFixture.WriteFile(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "e2e-gpu.runsettings"), E2ERunSettingsXml);
+
+        var packDir = Path.Combine(fixture.RootDir, "packs");
+        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-assets.pck"), "res://Assets/Pal/Packs/pal-assets.manifest.tres", "assets", "raw:sha256-abcdef0123456789");
+        WriteMinimalGdpcPack(Path.Combine(packDir, "pal-audio.pck"), "res://Assets/Pal/Packs/pal-audio.manifest.tres", "audio", "raw:sha256-abcdef0123456789");
+
+        var yamlPath = Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", "E2E", "Scenarios", "mini-budget.yaml");
+        FakeRepoFixture.WriteFile(yamlPath, """
+            name: mini-budget
+            consumedAssetsProfiles: [title, menu]
+            timeoutSeconds: 120
+            phases:
+              - name: p0
+                battleCapacity: 1
+            """);
+
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        var consumedValid = Path.Combine(fixture.RootDir, "consumed-valid.json");
+        var consumedPrivatePath = Path.Combine(fixture.RootDir, "consumed-private.json");
+        var consumedBadVersion = Path.Combine(fixture.RootDir, "consumed-badver.json");
+        var consumedMissingHit = Path.Combine(fixture.RootDir, "consumed-missing.json");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+        FakeRepoFixture.WriteFile(consumedValid, ValidConsumedAssetsJson);
+        FakeRepoFixture.WriteFile(consumedPrivatePath, ValidConsumedAssetsJson.Replace("unlitFrames", @"C:\secret\leak"));
+        FakeRepoFixture.WriteFile(consumedBadVersion, ValidConsumedAssetsJson.Replace("\"formatVersion\": 1", "\"formatVersion\": 2"));
+        FakeRepoFixture.WriteFile(consumedMissingHit, """
+            {
+              "formatVersion": 1,
+              "categories": { "fbp": { "2": 0 }, "uiSlice": { "0": 1, "44": 1, "69": 1 } },
+              "uiSpriteSummary": { "litCount": 3, "totalTrackedFrames": 71, "unlitFrames": [] }
+            }
+            """);
+
+        var engineLock = Path.Combine(fixture.RootDir, "locks", "engine.lock");
+        var gpuLockDir = Path.Combine(fixture.RootDir, "locks", "gpu");
+        var goldenLock = Path.Combine(fixture.RootDir, "locks", "golden.lock");
+        var cacheDir = Path.Combine(fixture.RootDir, "cache");
+
+        Dictionary<string, string?> BuildEnv(string? consumedSrc, string? stdoutLine = null) =>
+            fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+            {
+                ["PAL_FAKE_TRX_SRC"] = trxSource,
+                ["PAL_FAKE_CONSUMED_SRC"] = consumedSrc,
+                ["PAL_FAKE_STDOUT_LINE"] = stdoutLine,
+                ["PAL_ENGINE_LOCK_PATH"] = engineLock,
+                ["PAL_GPU_SLOT_LOCK_DIR"] = gpuLockDir,
+                ["PAL_GPU_CONCURRENCY_LIMIT"] = "1",
+                ["PAL_GOLDEN_WRITE_LOCK_PATH"] = goldenLock,
+                ["PAL_CACHE_DIR"] = cacheDir,
+            });
+
+        // 1. Happy path: dynamic TestSessionTimeout = max(900000, (120000 + 3600000 + 30000) + 30000 + 180000 + 15000 + 60000) = 4035000
+        var passOut = fixture.CreateArtifactDir("e2e-pass");
+        var passRes = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", passOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedValid));
+
+        Assert.True(passRes.ExitCode == 0, $"stderr: {passRes.StdErr}\nstdout: {passRes.StdOut}");
+        Assert.Contains("gpSpriteUI 6/71 lit; unlit=[1,2]", passRes.StdOut, StringComparison.Ordinal);
+        var testCall = fixture.ReadCalls().Last(c => c.Contains("dotnet test", StringComparison.Ordinal));
+        Assert.Contains("RunConfiguration.TestSessionTimeout=4035000", testCall, StringComparison.Ordinal);
+
+        // 2. L1 anomaly fails closed even on exit 0
+        var l1Out = fixture.CreateArtifactDir("e2e-l1");
+        var l1Res = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", l1Out],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedValid, "SCRIPT ERROR: NullReferenceException at WorldScene.cs:42"));
+
+        Assert.Equal(1, l1Res.ExitCode);
+        Assert.Contains("L1 engine/script anomaly detected", l1Res.StdErr, StringComparison.Ordinal);
+
+        // 3. Layer C fail-closed: private path
+        var privOut = fixture.CreateArtifactDir("e2e-priv");
+        var privRes = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", privOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedPrivatePath));
+        Assert.Equal(1, privRes.ExitCode);
+        Assert.Contains("Sanitization violation", privRes.StdErr, StringComparison.Ordinal);
+
+        // 4. Layer C fail-closed: bad formatVersion
+        var verOut = fixture.CreateArtifactDir("e2e-badver");
+        var verRes = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", verOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedBadVersion));
+        Assert.Equal(1, verRes.ExitCode);
+        Assert.Contains("formatVersion", verRes.StdErr, StringComparison.Ordinal);
+
+        // 5. Layer C fail-closed: zero required hit
+        var missOut = fixture.CreateArtifactDir("e2e-missing-hit");
+        var missRes = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", missOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedMissingHit));
+        Assert.Equal(1, missRes.ExitCode);
+        Assert.Contains("fbp#2", missRes.StdErr, StringComparison.Ordinal);
+
+        // 6. Golden write lock contention when --update-golden
+        using var goldenHolder = CrossProcessLockHolder.Start(goldenLock, "other-golden-run");
+        var goldOut = fixture.CreateArtifactDir("e2e-golden-lock");
+        var goldRes = PalCliProcessRunner.RunCli(
+            ["test", "e2e", "--gpu", "--update-golden", "--repo-root", fixture.RepoDir, "--scenario", "mini-budget", "--assets-pck-dir", packDir, "--godot-path", godotExe, "--out", goldOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: BuildEnv(consumedValid));
+        Assert.Equal(1, goldRes.ExitCode);
+        Assert.Contains("golden frame write lock", goldRes.StdErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void CiGame_EmitsJunitSummaryMdAndAppendsGithubStepSummary()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var godotExe = WriteFakeGodot(fixture);
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "src", "Pal.Game", ".godot"));
+        Directory.CreateDirectory(Path.Combine(fixture.RepoDir, "tests", "Pal.Game.Tests", ".godot"));
+
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+
+        var outDir = fixture.CreateArtifactDir("ci-game");
+        var stepSummaryFile = Path.Combine(fixture.RootDir, "gh-step-summary.md");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+            ["PAL_ENGINE_LOCK_PATH"] = Path.Combine(fixture.RootDir, "ci-game.lock"),
+            ["GITHUB_STEP_SUMMARY"] = stepSummaryFile,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            ["ci", "game", "--repo-root", fixture.RepoDir, "--godot-path", godotExe, "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
+        var junitPath = Path.Combine(outDir, "junit", "Pal.Game.Tests.xml");
+        Assert.True(File.Exists(junitPath), $"Expected JUnit XML at {junitPath}");
+        var junitDoc = new XmlDocument();
+        junitDoc.Load(junitPath);
+        Assert.Equal("1", junitDoc.SelectSingleNode("/testsuites/testsuite")?.Attributes?["tests"]?.Value);
+
+        var summaryMd = Path.Combine(outDir, "summary.md");
+        Assert.True(File.Exists(summaryMd));
+        Assert.True(File.Exists(stepSummaryFile));
+        Assert.Contains("ci game", File.ReadAllText(stepSummaryFile, Encoding.UTF8), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void C1DemoPolicy_NdjsonProtocol_EmitsExpectedActions()
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? (OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet"),
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(false),
+            StandardErrorEncoding = new UTF8Encoding(false),
+        };
+        psi.ArgumentList.Add(PalCliProcessRunner.CliDllPath);
+        psi.ArgumentList.Add("c1-demo-policy");
+
+        using var proc = Process.Start(psi)!;
+        proc.StandardInput.WriteLine("""{"stepIndex":0,"probe":{"dialogueActive":true}}""");
+        proc.StandardInput.WriteLine("""{"stepIndex":0,"probe":{"dialogueActive":false}}""");
+        proc.StandardInput.WriteLine("""{"stepIndex":1,"probe":{"dialogueActive":false}}""");
+        proc.StandardInput.WriteLine("""{"stepIndex":2,"probe":{"dialogueActive":false}}""");
+        proc.StandardInput.Close();
+
+        var stdout = proc.StandardOutput.ReadToEnd();
+        Assert.True(proc.WaitForExit(15000));
+        Assert.Equal(0, proc.ExitCode);
+
+        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal(4, lines.Length);
+        Assert.Contains("\"kind\":\"key_tap\"", lines[0], StringComparison.Ordinal);
+        Assert.Contains("\"kind\":\"key_hold\"", lines[1], StringComparison.Ordinal);
+        Assert.Contains("\"kind\":\"capture\"", lines[2], StringComparison.Ordinal);
+        Assert.Contains("\"kind\":\"stop\"", lines[3], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TestIntegration_Prepare_RunsMandatoryLintAndAcquiresEngineLock()
+    {
+        using var fixture = new FakeRepoFixture();
+        WriteFakeSmartDotnet(fixture);
+        var godotExe = WriteFakeGodot(fixture);
+        var trxSource = Path.Combine(fixture.RootDir, "pass.trx");
+        FakeRepoFixture.WriteFile(trxSource, PassingTrxXml);
+
+        var lockPath = Path.Combine(fixture.RootDir, "prepare-engine.lock");
+        var outDir = fixture.CreateArtifactDir("int-prepare");
+        var env = fixture.CreateIsolatedEnv(extra: new Dictionary<string, string?>
+        {
+            ["PAL_FAKE_TRX_SRC"] = trxSource,
+            ["PAL_ENGINE_LOCK_PATH"] = lockPath,
+        });
+
+        var result = PalCliProcessRunner.RunCli(
+            ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", outDir],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.True(result.ExitCode == 0, $"stderr: {result.StdErr}\nstdout: {result.StdOut}");
+        var calls = fixture.ReadCalls();
+        var buildCall = Assert.Single(calls, c => c.StartsWith("dotnet build", StringComparison.Ordinal));
+        var testCall = Assert.Single(calls, c => c.StartsWith("dotnet test", StringComparison.Ordinal));
+        Assert.True(calls.ToList().IndexOf(buildCall) < calls.ToList().IndexOf(testCall));
+        Assert.Contains("Pal.Prepare.Tests.csproj", testCall, StringComparison.Ordinal);
+
+        using var holder = CrossProcessLockHolder.Start(lockPath, "other-prepare-run");
+        var contendedOut = fixture.CreateArtifactDir("int-prepare-contended");
+        var contended = PalCliProcessRunner.RunCli(
+            ["test", "integration", "--repo-root", fixture.RepoDir, "--project", "prepare", "--godot-path", godotExe, "--out", contendedOut],
+            workingDirectory: fixture.RepoDir,
+            environmentOverrides: env);
+
+        Assert.Equal(1, contended.ExitCode);
+        Assert.Contains("engine serial lock", contended.StdErr, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string WriteFakeGodot(FakeRepoFixture fixture)
+    {
+        fixture.WriteFakeExecutable(
+            "godot-mono",
+            $"@echo off\r\nif \"%~1\"==\"--version\" (\r\n  echo {PinnedGodotVersion}\r\n  exit /b 0\r\n)\r\n>> \"%PAL_TEST_CALLS_LOG%\" echo godot %*\r\nexit /b 0\r\n",
+            $"#!/usr/bin/env sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"{PinnedGodotVersion}\"\n  exit 0\nfi\nprintf 'godot %s\\n' \"$*\" >> \"$PAL_TEST_CALLS_LOG\"\nexit 0\n");
+        return Path.Combine(fixture.BinDir, OperatingSystem.IsWindows() ? "godot-mono.cmd" : "godot-mono");
+    }
+
+    private static void WriteFakeSmartDotnet(FakeRepoFixture fixture)
+    {
+        var winScript = """
+            @echo off
+            setlocal
+            >> "%PAL_TEST_CALLS_LOG%" echo dotnet %*
+            if defined PAL_FAKE_DUMP_ENV (
+              for %%E in (%PAL_FAKE_DUMP_ENV%) do (
+                call >> "%PAL_TEST_CALLS_LOG%" echo ENV:%%E=%%%%E%%
+              )
+            )
+            if "%~1"=="build" (
+              if defined PAL_FAKE_BUILD_EXIT exit /b %PAL_FAKE_BUILD_EXIT%
+              exit /b 0
+            )
+            if defined PAL_FAKE_STDOUT_LINE echo %PAL_FAKE_STDOUT_LINE%
+            set "RESDIR="
+            :parse
+            if "%~1"=="" goto done
+            if "%~1"=="--results-directory" (
+              set "RESDIR=%~2"
+              shift
+              shift
+              goto parse
+            )
+            shift
+            goto parse
+            :done
+            if defined PAL_FAKE_TRX_SRC if defined RESDIR (
+              if not exist "%RESDIR%" mkdir "%RESDIR%"
+              for %%I in ("%RESDIR%") do copy /y "%PAL_FAKE_TRX_SRC%" "%RESDIR%\%%~nxI.trx" >nul
+            )
+            if defined PAL_FAKE_COV_SRC if defined RESDIR (
+              if not exist "%RESDIR%\cov" mkdir "%RESDIR%\cov"
+              copy /y "%PAL_FAKE_COV_SRC%" "%RESDIR%\cov\coverage.cobertura.xml" >nul
+            )
+            if defined PAL_FAKE_CONSUMED_SRC if defined PAL_ARTIFACTS_DIR (
+              copy /y "%PAL_FAKE_CONSUMED_SRC%" "%PAL_ARTIFACTS_DIR%\consumed-assets.json" >nul
+            )
+            if defined PAL_FAKE_TEST_EXIT exit /b %PAL_FAKE_TEST_EXIT%
+            exit /b 0
+            """;
+
+        var unixScript = """
+            #!/usr/bin/env sh
+            printf 'dotnet %s\n' "$*" >> "$PAL_TEST_CALLS_LOG"
+            if [ -n "${PAL_FAKE_DUMP_ENV:-}" ]; then
+              for varname in $PAL_FAKE_DUMP_ENV; do
+                eval "val=\${$varname:-}"
+                printf 'ENV:%s=%s\n' "$varname" "$val" >> "$PAL_TEST_CALLS_LOG"
+              done
+            fi
+            if [ "$1" = "build" ]; then
+              exit "${PAL_FAKE_BUILD_EXIT:-0}"
+            fi
+            if [ -n "${PAL_FAKE_STDOUT_LINE:-}" ]; then
+              printf '%s\n' "$PAL_FAKE_STDOUT_LINE"
+            fi
+            RESDIR=""
+            TRXNAME=""
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                --results-directory)
+                  RESDIR="$2"
+                  shift 2
+                  ;;
+                trx\;LogFileName=*)
+                  TRXNAME="${1#trx;LogFileName=}"
+                  shift
+                  ;;
+                *)
+                  shift
+                  ;;
+              esac
+            done
+            if [ -n "${PAL_FAKE_TRX_SRC:-}" ] && [ -n "$RESDIR" ] && [ -n "$TRXNAME" ]; then
+              mkdir -p "$RESDIR"
+              cp "$PAL_FAKE_TRX_SRC" "$RESDIR/$TRXNAME"
+            fi
+            if [ -n "${PAL_FAKE_COV_SRC:-}" ] && [ -n "$RESDIR" ]; then
+              mkdir -p "$RESDIR/cov"
+              cp "$PAL_FAKE_COV_SRC" "$RESDIR/cov/coverage.cobertura.xml"
+            fi
+            if [ -n "${PAL_FAKE_CONSUMED_SRC:-}" ] && [ -n "${PAL_ARTIFACTS_DIR:-}" ]; then
+              cp "$PAL_FAKE_CONSUMED_SRC" "$PAL_ARTIFACTS_DIR/consumed-assets.json"
+            fi
+            exit "${PAL_FAKE_TEST_EXIT:-0}"
+            """;
+
+        fixture.WriteFakeExecutable("dotnet", winScript.Replace("\r\n", "\n").Replace("\n", "\r\n") + "\r\n", unixScript + "\n");
+    }
+
+    private static void WriteMinimalGdpcPack(string packPath, string manifestUri, string packKind, string prepareSignature)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(packPath)!);
+        var manifestContent = $"[gd_resource type=\"Resource\" format=3]\n\n[resource]\nPackKind = \"{packKind}\"\nPrepareSignature = \"{prepareSignature}\"\n";
+        var manifestBytes = Encoding.UTF8.GetBytes(manifestContent);
+        var pathBytes = Encoding.UTF8.GetBytes(manifestUri);
+        var paddedPathLen = (pathBytes.Length + 3) & ~3;
+        var paddedPathBytes = new byte[paddedPathLen];
+        Buffer.BlockCopy(pathBytes, 0, paddedPathBytes, 0, pathBytes.Length);
+
+        // GDPC v2 header: 4(magic) + 4(ver) + 12(maj/min/pat) + 4(flags) + 8(file_base) + 64(reserved) = 96 bytes
+        // Directory: 4(file_count) + 4(path_len) + paddedPathLen + 8(offset) + 8(size) + 16(md5) + 4(flags)
+        var dirBytes = 4 + 4 + paddedPathLen + 8 + 8 + 16 + 4;
+        var fileBase = (ulong)(96 + dirBytes);
+
+        using var fs = new FileStream(packPath, FileMode.Create, FileAccess.Write, FileShare.None);
+        using var bw = new BinaryWriter(fs, Encoding.UTF8, leaveOpen: false);
+        bw.Write(Encoding.ASCII.GetBytes("GDPC"));
+        bw.Write((uint)2); // version
+        bw.Write((uint)4); // major
+        bw.Write((uint)7); // minor
+        bw.Write((uint)2); // patch
+        bw.Write((uint)0); // flags
+        bw.Write(fileBase); // file_base
+        bw.Write(new byte[64]); // reserved[16]
+        bw.Write((uint)1); // file_count
+        bw.Write((uint)paddedPathLen);
+        bw.Write(paddedPathBytes);
+        bw.Write((ulong)0); // entry offset relative to file_base
+        bw.Write((ulong)manifestBytes.Length);
+        bw.Write(new byte[16]); // md5
+        bw.Write((uint)0); // entry flags
+        bw.Write(manifestBytes);
+    }
+}

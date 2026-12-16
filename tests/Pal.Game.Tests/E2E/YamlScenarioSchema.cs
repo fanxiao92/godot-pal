@@ -28,7 +28,7 @@ public sealed class YamlScenarioDocument
     public string? CheckpointDir { get; set; }
 
     /// <summary>
-    /// Optional multi-process phases. When non-empty, Pal.Cli invokes one separate
+    /// Optional multi-process phases. When non-empty, Pal.Build invokes one separate
     /// dotnet test process per phase (passing PAL_E2E_PHASE_INDEX=0, 1, ...).
     /// When empty, Sessions (or top-level Args/Steps) run in a single process.
     /// </summary>
