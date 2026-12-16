@@ -1,6 +1,6 @@
 # 外部 `.pck` 与三层资产闭环
 
-> **受众**：人类维护者 · **代码真源**：`tools/Pal.Extract`、`tools/Pal.Cli`、`src/Pal.Game`（架构决策见 [ADR-0016](../adr/0016-three-layer-asset-closure-guardrails.md) 与 [ADR-0017](../adr/0017-canonical-external-pck-single-source-of-truth.md)）。
+> **受众**：人类维护者 · **代码真源**：`tools/Pal.Extract`、`tools/Pal.Build`、`src/Pal.Game`（架构决策见 [ADR-0016](../adr/0016-three-layer-asset-closure-guardrails.md) 与 [ADR-0017](../adr/0017-canonical-external-pck-single-source-of-truth.md)）。
 
 ## 1. 单一真相源：双轨正交的资产体系
 

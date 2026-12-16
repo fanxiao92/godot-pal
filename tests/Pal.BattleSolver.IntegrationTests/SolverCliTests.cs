@@ -204,12 +204,12 @@ public sealed class SolverCliTests
         };
         if (frontDoor)
         {
-            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Cli.dll"));
+            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "pal-cli", "Pal.Build.dll"));
             start.ArgumentList.Add("solve-battle");
             start.ArgumentList.Add("--repo-root");
             start.ArgumentList.Add(RepositoryDirectory());
         }
-        else start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cli", "Pal.SolveBattle.dll"));
+        else start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "cli", "Pal.BattleSolver.Cli.dll"));
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
         return await CliProcessCapture.Run(start, evidence, TimeSpan.FromSeconds(30));
     }

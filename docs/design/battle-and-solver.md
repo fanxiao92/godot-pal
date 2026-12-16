@@ -1,6 +1,6 @@
 # 战斗系统、离线求解器与表现验证
 
-> **受众**：人类维护者 · **代码真源**：`src/Pal.Core/Battle`、`src/Pal.BattleSolver`、`tools/Pal.SolveBattle`（离线求解器完整 CLI 参数与报告契约见 [tools/Pal.SolveBattle/README.md](../../tools/Pal.SolveBattle/README.md)）。
+> **受众**：人类维护者 · **代码真源**：`src/Pal.Core/Battle`、`src/Pal.BattleSolver`、`tools/Pal.BattleSolver.Cli`（离线求解器完整 CLI 参数与报告契约见 [tools/Pal.BattleSolver.Cli/README.md](../../tools/Pal.BattleSolver.Cli/README.md)）。
 
 ## 1. 核心战斗状态机与确定性契约
 
@@ -25,7 +25,7 @@
 - **无头热路径零开销**：求解器在所有无头推演调用中显式传入 `NullLoggerFactory.Instance`（见 [ADR-0018](../adr/0018-structured-logging-architecture.md)），确保高频束搜索期间零日志分配。
 - **确定性搜索与诊断**：在限定搜索预算内按目标（`win`、`lose`、`win-or-escape`、`continue-game`）搜索合法指令序列；未找到解时仅声明在当前预算范围内未找到（`not_found_within_scope`），并输出最多 3 条真实执行的近失轨迹（`nearMisses`）辅助分析资源、血量或伤害瓶颈。
 - **离线假设换装推演**：支持通过有序装备计划（`BattleEquipmentPlan`）在真实脚本重放边界内评估换装或真实商店购装假设，绝不修改原开局快照或真实游戏世界。
-- **命令行与报告契约**：完整参数、预算默认值、批量清单与报告字段定义见 [tools/Pal.SolveBattle/README.md](../../tools/Pal.SolveBattle/README.md)。
+- **命令行与报告契约**：完整参数、预算默认值、批量清单与报告字段定义见 [tools/Pal.BattleSolver.Cli/README.md](../../tools/Pal.BattleSolver.Cli/README.md)。
 
 ## 4. 战斗表现模式（`#431`，DEBUG / E2E Only）
 

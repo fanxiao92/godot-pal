@@ -10,7 +10,7 @@
     <!-- C# editor scenes need the Game host built, not its assembly or test dependencies. -->
     <ProjectReference Include="../../src/Pal.Game/Pal.Game.csproj" ReferenceOutputAssembly="false" Private="false" />
     <ProjectReference Include="../Pal.Game.Tests/Pal.Game.Tests.csproj" ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="../../tools/Pal.Cli/Pal.Cli.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(PalSkipBuildPalCli)' != 'true'" />
+    <ProjectReference Include="../../tools/Pal.Build/Pal.Build.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(PalSkipBuildPalBuild)' != 'true'" />
     <ProjectReference Include="../../tools/Pal.Extract/Pal.Extract.csproj" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -24,7 +24,7 @@
   <Target Name="CopyCliForProjectedChainTests" AfterTargets="Build">
     <ItemGroup>
       <CliFiles Include="../../tools/Pal.Extract/bin/$(Configuration)/net10.0/**/*" />
-      <PalCliFiles Include="../../tools/Pal.Cli/bin/$(Configuration)/net10.0/**/*" />
+      <PalCliFiles Include="../../tools/Pal.Build/bin/$(Configuration)/net10.0/**/*" />
     </ItemGroup>
     <Copy SourceFiles="@(CliFiles)" DestinationFolder="$(OutDir)cli/%(RecursiveDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(PalCliFiles)" DestinationFolder="$(OutDir)pal-cli/%(RecursiveDir)" SkipUnchangedFiles="true" />

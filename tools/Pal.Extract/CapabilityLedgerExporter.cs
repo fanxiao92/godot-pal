@@ -102,7 +102,7 @@ public static class CapabilityLedgerExporter
                 "src/Pal.Core/Battle/BattlePresentationPlan.cs",
                 "src/Pal.Core/State/PartyPoisonState.cs",
                 "src/Pal.BattleSolver/BattleSolver.cs",
-                "tools/Pal.SolveBattle/Program.cs",
+                "tools/Pal.BattleSolver.Cli/Program.cs",
                 "src/Pal.Game/Scripts/Battle/PalStoryBattleView.cs",
                 "src/Pal.Game/Scripts/Battle/StoryBattleNumbers.cs",
                 "src/Pal.Game/Scripts/Main.BattlePresentation.cs",

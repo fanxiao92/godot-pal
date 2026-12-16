@@ -1,0 +1,612 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Pal.Build.Core;
+
+namespace Pal.Build.Assets;
+
+public sealed record ExternalPackManifestInfo(
+    bool Found,
+    string PackKind,
+    string PrepareSignature,
+    int FileCount);
+
+public sealed record ExternalAssetPackConfig(
+    bool Enabled,
+    string Source,
+    string PackDir,
+    string[] Packs,
+    string PrepareSignature,
+    string CacheKey,
+    string GoldensDir,
+    bool GoldensHit,
+    string AudioManifestUri,
+    string CutsceneManifestUri,
+    string CampaignDataUri);
+
+public sealed record T3StagingInfo(
+    bool Configured,
+    string? RawHash,
+    string? PrepareSignature,
+    string CacheRoot,
+    string? StagingDir,
+    string? GoldensDir,
+    bool StagingHit,
+    bool GoldensHit,
+    string? GoldenManifest,
+    bool PreparedNow = false,
+    string[]? RebuiltSubdomains = null,
+    string CutsceneVideosStatus = "cached");
+
+public sealed record T3SubdomainSpec(
+    string Name,
+    string Subdir,
+    string MarkerRelPath,
+    string Hash);
+
+public static partial class ExternalAssetPackInspector
+{
+    public const string ExternalAssetsPackFileName = "pal-assets.pck";
+    public const string ExternalAudioPackFileName = "pal-audio.pck";
+    public const string ExternalPatchPackPrefix = "pal-patch-";
+    public const string ExternalPackManifestUriPrefix = "res://Assets/Pal/Packs";
+    public const string ExternalWorktreeLocalPackRelDir = ".artifacts/asset-packs";
+
+    public static readonly string[] CoreRawArchives =
+    [
+        "sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf",
+        "pat.mkf", "rgm.mkf", "m_chs.slf", "m_eng.slf",
+        "mus.mkf", "sounds.mkf",
+    ];
+
+    public static readonly string[] OptionalRawArchives =
+    [
+        "m.msg", "word.dat", "abc.mkf", "f.mkf", "fbp.mkf", "fire.mkf", "ball.mkf", "rng.mkf",
+    ];
+
+    [GeneratedRegex(@"(?m)^\s*PackKind\s*=\s*""([^""]*)""\s*$", RegexOptions.Compiled)]
+    private static partial Regex PackKindRegex();
+
+    [GeneratedRegex(@"(?m)^\s*PrepareSignature\s*=\s*""([^""]*)""\s*$", RegexOptions.Compiled)]
+    private static partial Regex PrepareSignatureRegex();
+
+    [GeneratedRegex(@"raw:sha256-([0-9a-fA-F]+)", RegexOptions.Compiled)]
+    private static partial Regex RawSha256Regex();
+
+    public static string GetRawDataDirectory()
+    {
+        var rawDir = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+        if (string.IsNullOrWhiteSpace(rawDir))
+        {
+            throw new InvalidOperationException(
+                "PAL_RAW_DATA_DIR is not set. Set PAL_RAW_DATA_DIR to the local directory containing original PAL game archives (SSS.MKF, DATA.MKF, MAP.MKF, GOP.MKF, MGO.MKF, PAT.MKF, RGM.MKF, m_chs.slf, m_eng.slf).");
+        }
+
+        var full = Path.GetFullPath(rawDir);
+        if (!Directory.Exists(full))
+        {
+            throw new InvalidOperationException("PAL_RAW_DATA_DIR does not point to an existing directory (private path omitted).");
+        }
+
+        return full;
+    }
+
+    public static string ComputeFileSha256Lower(string path)
+    {
+        using var fs = File.OpenRead(path);
+        var hash = SHA256.HashData(fs);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    public static string ComputeStringSha256Short(string text)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(text));
+        return Convert.ToHexString(hash).ToLowerInvariant()[..16];
+    }
+
+    public static SortedDictionary<string, string> GetRawArchiveMap(string rawDataDir)
+    {
+        var byLower = new Dictionary<string, FileInfo>(StringComparer.Ordinal);
+        foreach (var filePath in Directory.EnumerateFiles(rawDataDir))
+        {
+            var fi = new FileInfo(filePath);
+            byLower[fi.Name.ToLowerInvariant()] = fi;
+        }
+
+        var missing = CoreRawArchives.Where(name => !byLower.ContainsKey(name)).ToList();
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException($"PAL_RAW_DATA_DIR is missing required archive(s): {string.Join(", ", missing)}.");
+        }
+
+        var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in CoreRawArchives.Concat(OptionalRawArchives).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+        {
+            if (byLower.TryGetValue(name, out var fi))
+            {
+                var h = ComputeFileSha256Lower(fi.FullName);
+                hashes[name] = $"{name}|{fi.Length}|{h}";
+            }
+        }
+
+        return hashes;
+    }
+
+    public static string GetCutsceneAviFingerprint(string? rawDataDir)
+    {
+        if (string.IsNullOrWhiteSpace(rawDataDir) || !Directory.Exists(rawDataDir))
+        {
+            return "avi:none";
+        }
+
+        var searchDirs = new List<string> { rawDataDir };
+        var aviSubdir = Directory.EnumerateDirectories(rawDataDir)
+            .FirstOrDefault(d => string.Equals(Path.GetFileName(d), "avi", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(aviSubdir))
+        {
+            searchDirs.Add(aviSubdir);
+        }
+
+        var parts = new List<string>();
+        for (var i = 1; i <= 6; i++)
+        {
+            var name = $"{i}.avi";
+            FileInfo? match = null;
+            foreach (var dir in searchDirs)
+            {
+                var file = Directory.EnumerateFiles(dir)
+                    .FirstOrDefault(f => string.Equals(Path.GetFileName(f), name, StringComparison.OrdinalIgnoreCase));
+                if (file is not null)
+                {
+                    match = new FileInfo(file);
+                    break;
+                }
+            }
+
+            if (match is not null)
+            {
+                var h = ComputeFileSha256Lower(match.FullName);
+                parts.Add($"{name}|{match.Length}|{h}");
+            }
+        }
+
+        return parts.Count == 0 ? "avi:none" : string.Join(';', parts);
+    }
+
+    public static string GetRawDataHash(string rawDataDir)
+    {
+        var hashes = GetRawArchiveMap(rawDataDir);
+        return ComputeStringSha256Short(string.Join('\n', hashes.Values));
+    }
+
+    public static IReadOnlyList<T3SubdomainSpec> GetSubdomainPlan(
+        IReadOnlyDictionary<string, string> rawFileHashes,
+        string aviFingerprint = "avi:none")
+    {
+        string ComputeHash(string name, string[] archives, string paramsText)
+        {
+            var parts = new List<string>
+            {
+                $"name={name}",
+                "root=res://Assets/Pal",
+                $"params={paramsText}",
+            };
+
+            foreach (var arch in archives.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                parts.Add(rawFileHashes.TryGetValue(arch, out var entry) ? entry : $"{arch}|<absent>");
+            }
+
+            return ComputeStringSha256Short(string.Join('\n', parts));
+        }
+
+        return
+        [
+            new T3SubdomainSpec("dialogue", "Dialogue", "Dialogue/Dialogue/Font.tres",
+                ComputeHash("dialogue", ["m_chs.slf", "m_eng.slf", "rgm.mkf", "data.mkf"], "extract-dialogue-all-portraits")),
+            new T3SubdomainSpec("world", "World", "World/WorldManifest.tres",
+                ComputeHash("world", ["sss.mkf", "data.mkf", "map.mkf", "gop.mkf", "mgo.mkf", "pat.mkf"], "scenes=all;palette=0;lighting=day;no-preview")),
+            new T3SubdomainSpec("audio", "Audio", "Audio/PalAudioManifest.tres",
+                ComputeHash("audio", ["mus.mkf", "sounds.mkf"], "bgm=all;sfx=all;fmt=2")),
+            new T3SubdomainSpec("cutscenes", "Cutscenes", "Cutscenes/PalCutsceneManifest.tres",
+                ComputeHash("cutscenes", ["rng.mkf", "fbp.mkf", "mgo.mkf"], "rng=all;fbp=all;mgo=default")),
+            new T3SubdomainSpec("cutscene-videos", "CutsceneVideos", string.Empty,
+                ComputeHash("cutscene-videos", [], $"avi-1..6:yuv420p;{aviFingerprint}")),
+            new T3SubdomainSpec("fire-effects", "FireEffects", "FireEffects/Sprites",
+                ComputeHash("fire-effects", ["fire.mkf", "pat.mkf"], "mode=fire")),
+            new T3SubdomainSpec("effect-sprite", "EffectSprite", "EffectSprite/Sprites/10.res",
+                ComputeHash("effect-sprite", ["data.mkf", "pat.mkf"], "mode=effect")),
+            new T3SubdomainSpec("ui-sprite", "UiSprite", "UiSprite/Sprites/9.res",
+                ComputeHash("ui-sprite", ["data.mkf", "pat.mkf"], "mode=ui")),
+            new T3SubdomainSpec("fighter-sprites", "FighterSprites", "FighterSprites/Sprites",
+                ComputeHash("fighter-sprites", ["f.mkf", "pat.mkf"], "mode=f")),
+            new T3SubdomainSpec("enemy-sprites", "EnemySprites", "EnemySprites/Sprites",
+                ComputeHash("enemy-sprites", ["abc.mkf", "pat.mkf"], "mode=abc")),
+            new T3SubdomainSpec("item-bitmaps", "ItemBitmaps", "ItemBitmaps/Sprites",
+                ComputeHash("item-bitmaps", ["ball.mkf", "pat.mkf"], "archive=ball")),
+            new T3SubdomainSpec("campaign-data", "CampaignData", "CampaignData/PalCampaignData.tres",
+                ComputeHash("campaign-data", ["sss.mkf", "data.mkf", "m_chs.slf", "m_eng.slf", "word.dat"], "export-campaign-data")),
+        ];
+    }
+
+    public static T3StagingInfo GetStagingInfo(bool requireRawData)
+    {
+        var cacheRoot = SingleDomainPrepareExecutor.ResolveCacheRoot();
+        var rawEnv = Environment.GetEnvironmentVariable("PAL_RAW_DATA_DIR");
+        var rawPresent = !string.IsNullOrWhiteSpace(rawEnv) && Directory.Exists(rawEnv);
+
+        string rawDir;
+        if (requireRawData)
+        {
+            rawDir = GetRawDataDirectory();
+        }
+        else if (rawPresent)
+        {
+            rawDir = Path.GetFullPath(rawEnv!);
+        }
+        else
+        {
+            return new T3StagingInfo(
+                Configured: false,
+                RawHash: null,
+                PrepareSignature: null,
+                CacheRoot: cacheRoot,
+                StagingDir: null,
+                GoldensDir: null,
+                StagingHit: false,
+                GoldensHit: false,
+                GoldenManifest: null);
+        }
+
+        var rawHash = GetRawDataHash(rawDir);
+        var stagingDir = Path.GetFullPath(Path.Combine(cacheRoot, "staging", rawHash));
+        var goldensDir = Path.GetFullPath(Path.Combine(cacheRoot, "goldens", rawHash));
+        var stagingManifest = Path.Combine(stagingDir, "cache-manifest.json");
+        var goldenManifest = Path.Combine(goldensDir, "golden-manifest.json");
+
+        return new T3StagingInfo(
+            Configured: true,
+            RawHash: rawHash,
+            PrepareSignature: $"raw:sha256-{rawHash}",
+            CacheRoot: cacheRoot,
+            StagingDir: stagingDir,
+            GoldensDir: goldensDir,
+            StagingHit: File.Exists(stagingManifest),
+            GoldensHit: File.Exists(goldenManifest),
+            GoldenManifest: goldenManifest);
+    }
+
+    public static ExternalPackManifestInfo ReadPackManifest(string packPath, string manifestUri)
+    {
+        var packName = Path.GetFileName(packPath);
+        const uint maxFileCount = 1_000_000;
+        const ulong maxManifestBytes = 16UL * 1024 * 1024;
+
+        using var fs = new FileStream(packPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
+
+        var fileLen = fs.Length;
+        var fileLenU64 = (ulong)fileLen;
+        if (fileLen < 24)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' is truncated or invalid (not a valid GDPC .pck file). Re-run `make assets-pack` to regenerate compatible asset packs.");
+        }
+
+        var magicBytes = br.ReadBytes(4);
+        if (magicBytes.Length != 4)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' is truncated while reading GDPC header. Re-run `make assets-pack`.");
+        }
+
+        var magic = Encoding.ASCII.GetString(magicBytes);
+        if (!string.Equals(magic, "GDPC", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' has invalid GDPC magic '{magic}'. Re-run `make assets-pack` to regenerate compatible asset packs.");
+        }
+
+        var gdpcVersion = br.ReadUInt32();
+        if (gdpcVersion is not (2u or 3u or 4u))
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' has unsupported GDPC container format version {gdpcVersion}. Re-run `make assets-pack` to regenerate compatible asset packs.");
+        }
+
+        var minHeaderAndCount = gdpcVersion >= 3u ? 108L : 100L;
+        if (fileLen < minHeaderAndCount)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' is truncated (length {fileLen} < minimum GDPC v{gdpcVersion} header size {minHeaderAndCount}). Re-run `make assets-pack`.");
+        }
+
+        _ = br.ReadUInt32(); // major
+        _ = br.ReadUInt32(); // minor
+        _ = br.ReadUInt32(); // patch
+        var packFlags = br.ReadUInt32();
+        if ((packFlags & 1u) != 0)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' has an encrypted directory, which is unsupported. Re-run `make assets-pack`.");
+        }
+
+        var fileBaseU64 = br.ReadUInt64();
+        if (fileBaseU64 > fileLenU64)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' has an out-of-range file_base ({fileBaseU64} > {fileLenU64}). Re-run `make assets-pack`.");
+        }
+
+        var dirOffsetU64 = gdpcVersion >= 3u ? br.ReadUInt64() : 0UL;
+        fs.Seek(16 * 4, SeekOrigin.Current); // reserved[16]
+
+        if (gdpcVersion >= 3u)
+        {
+            if (dirOffsetU64 >= fileLenU64 || (fileLenU64 - dirOffsetU64) < 4UL)
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' has an out-of-range directory offset ({dirOffsetU64}). Re-run `make assets-pack`.");
+            }
+
+            fs.Seek(checked((long)dirOffsetU64), SeekOrigin.Begin);
+        }
+        else if ((fileLen - fs.Position) < 4)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' is truncated before directory file count. Re-run `make assets-pack`.");
+        }
+
+        var fileCount = br.ReadUInt32();
+        if (fileCount > maxFileCount)
+        {
+            throw new InvalidOperationException(
+                $"External asset pack '{packName}' has an unreasonable directory entry count ({fileCount} > {maxFileCount}). Re-run `make assets-pack`.");
+        }
+
+        for (uint i = 0; i < fileCount; i++)
+        {
+            if ((fileLen - fs.Position) < 4)
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' is truncated in directory entry {i} (path length). Re-run `make assets-pack`.");
+            }
+
+            var pathLenU32 = br.ReadUInt32();
+            if (pathLenU32 == 0 || pathLenU32 > 65536u)
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' has corrupt directory entry path length ({pathLenU32}).");
+            }
+
+            var pathLen = (int)pathLenU32;
+            if ((fileLen - fs.Position) < (pathLen + 36L))
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' is truncated in directory entry {i}. Re-run `make assets-pack`.");
+            }
+
+            var pathBytes = br.ReadBytes(pathLen);
+            if (pathBytes.Length != pathLen)
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' is truncated while reading path in directory entry {i}.");
+            }
+
+            var rawPath = Encoding.UTF8.GetString(pathBytes).TrimEnd('\0');
+            var normPath = rawPath.StartsWith("res://", StringComparison.Ordinal) ? rawPath : "res://" + rawPath;
+            var entryOffsetU64 = br.ReadUInt64();
+            var entrySizeU64 = br.ReadUInt64();
+            var md5Bytes = br.ReadBytes(16);
+            if (md5Bytes.Length != 16)
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packName}' is truncated while reading MD5 in directory entry {i}.");
+            }
+
+            var entryFlags = br.ReadUInt32();
+
+            if (string.Equals(normPath, manifestUri, StringComparison.OrdinalIgnoreCase))
+            {
+                if ((entryFlags & 1u) != 0)
+                {
+                    throw new InvalidOperationException(
+                        $"External asset pack '{packName}' has an encrypted manifest '{manifestUri}', which is unsupported.");
+                }
+
+                if (entryOffsetU64 > (fileLenU64 - fileBaseU64))
+                {
+                    throw new InvalidOperationException(
+                        $"External asset pack '{packName}' has corrupt manifest offset for '{manifestUri}'.");
+                }
+
+                var absOffset = checked((long)(fileBaseU64 + entryOffsetU64));
+                var remainingFromOffset = (ulong)(fileLen - absOffset);
+                if (entrySizeU64 > remainingFromOffset || entrySizeU64 > maxManifestBytes)
+                {
+                    throw new InvalidOperationException(
+                        $"External asset pack '{packName}' has corrupt manifest bounds for '{manifestUri}'.");
+                }
+
+                var manifestLen = (int)entrySizeU64;
+                fs.Seek(absOffset, SeekOrigin.Begin);
+                var manifestBytes = br.ReadBytes(manifestLen);
+                if (manifestBytes.Length != manifestLen)
+                {
+                    throw new InvalidOperationException(
+                        $"External asset pack '{packName}' is truncated while reading manifest '{manifestUri}'.");
+                }
+
+                var manifestText = Encoding.UTF8.GetString(manifestBytes);
+                var packKindMatch = PackKindRegex().Match(manifestText);
+                var packKind = packKindMatch.Success ? packKindMatch.Groups[1].Value : string.Empty;
+                var prepSigMatch = PrepareSignatureRegex().Match(manifestText);
+                var prepSig = prepSigMatch.Success ? prepSigMatch.Groups[1].Value : string.Empty;
+
+                return new ExternalPackManifestInfo(true, packKind, prepSig, (int)fileCount);
+            }
+        }
+
+        return new ExternalPackManifestInfo(false, string.Empty, string.Empty, (int)fileCount);
+    }
+
+    public static (string PackDir, string[] Packs, string PrepareSignature) ValidatePackDirectory(
+        string packDir,
+        string sourceLabel,
+        bool isExplicit)
+    {
+        var noFallback = isExplicit ? " Explicit override is fail-closed and will not fall back." : string.Empty;
+        var hint = $"Place {ExternalAssetsPackFileName} and {ExternalAudioPackFileName} in the pack directory, or specify PAL_ASSETS_PACK_DIR / --assets-pck-dir <dir>. Generate them locally with `make assets-pack`.";
+
+        if (!Directory.Exists(packDir))
+        {
+            throw new InvalidOperationException(
+                $"External asset pack directory from {sourceLabel} does not exist.{noFallback} {hint}");
+        }
+
+        var topFiles = Directory.EnumerateFiles(packDir).Select(p => new FileInfo(p)).ToList();
+        var assetsFile = topFiles.FirstOrDefault(f => string.Equals(f.Name, ExternalAssetsPackFileName, StringComparison.OrdinalIgnoreCase));
+        var audioFile = topFiles.FirstOrDefault(f => string.Equals(f.Name, ExternalAudioPackFileName, StringComparison.OrdinalIgnoreCase));
+
+        var missing = new List<string>();
+        if (assetsFile is null) missing.Add(ExternalAssetsPackFileName);
+        if (audioFile is null) missing.Add(ExternalAudioPackFileName);
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Missing required external asset pack(s) in {sourceLabel}: {string.Join(", ", missing)}.{noFallback} {hint}");
+        }
+
+        var checks = new List<(FileInfo File, string ManifestUri, bool Required, string ExpectedKind)>
+        {
+            (assetsFile!, $"{ExternalPackManifestUriPrefix}/pal-assets.manifest.tres", true, "assets"),
+            (audioFile!, $"{ExternalPackManifestUriPrefix}/pal-audio.manifest.tres", true, "audio"),
+        };
+
+        var patchFiles = topFiles
+            .Where(f => f.Name.Length > ExternalPatchPackPrefix.Length + 4
+                && f.Name.StartsWith(ExternalPatchPackPrefix, StringComparison.OrdinalIgnoreCase)
+                && f.Name.EndsWith(".pck", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f.Name.ToLowerInvariant(), StringComparer.Ordinal)
+            .ThenBy(f => f.Name, StringComparer.Ordinal);
+
+        foreach (var pf in patchFiles)
+        {
+            var stem = Path.GetFileNameWithoutExtension(pf.Name);
+            checks.Add((pf, $"{ExternalPackManifestUriPrefix}/{stem}.manifest.tres", false, "patch"));
+        }
+
+        var prepareSignature = string.Empty;
+        var validatedNames = new List<string>();
+        foreach (var (packFile, manifestUri, required, expectedKind) in checks)
+        {
+            var manifest = ReadPackManifest(packFile.FullName, manifestUri);
+            if (!manifest.Found)
+            {
+                if (required)
+                {
+                    throw new InvalidOperationException(
+                        $"Required external asset pack '{packFile.Name}' is missing native manifest '{manifestUri}'.{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
+                }
+
+                validatedNames.Add(packFile.Name);
+                continue;
+            }
+
+            if (!string.Equals(manifest.PackKind, expectedKind, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packFile.Name}' has mismatched PackKind '{manifest.PackKind}' (expected '{expectedKind}').{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
+            }
+
+            if (string.IsNullOrWhiteSpace(manifest.PrepareSignature))
+            {
+                throw new InvalidOperationException(
+                    $"External asset pack '{packFile.Name}' has an empty PrepareSignature in '{manifestUri}'.{noFallback} Re-run `make assets-pack` to regenerate compatible asset packs.");
+            }
+
+            if (string.Equals(expectedKind, "assets", StringComparison.Ordinal))
+            {
+                prepareSignature = manifest.PrepareSignature;
+            }
+
+            validatedNames.Add(packFile.Name);
+        }
+
+        return (packDir, validatedNames.ToArray(), prepareSignature);
+    }
+
+    public static ExternalAssetPackConfig ResolveExternalAssetPackConfig(
+        string repoRoot,
+        string? explicitPackDir,
+        string? envPackDirOverride = null,
+        bool useEnvOverride = false)
+    {
+        var effectiveEnv = useEnvOverride ? envPackDirOverride : Environment.GetEnvironmentVariable("PAL_ASSETS_PACK_DIR");
+
+        string source;
+        string sourceLabel;
+        string resolvedDir;
+        bool isExplicit;
+
+        if (explicitPackDir is not null)
+        {
+            var trimmed = explicitPackDir.Trim();
+            if (trimmed.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "External asset packs: --assets-pck-dir cannot be empty. Explicit override is fail-closed and will not fall back. Generate them locally with `make assets-pack`.");
+            }
+
+            source = "cli";
+            sourceLabel = "CLI --assets-pck-dir";
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repoRoot, trimmed);
+            isExplicit = true;
+        }
+        else if (!string.IsNullOrEmpty(effectiveEnv))
+        {
+            var trimmed = effectiveEnv.Trim();
+            if (trimmed.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "External asset packs: PAL_ASSETS_PACK_DIR cannot be empty. Explicit override is fail-closed and will not fall back. Generate them locally with `make assets-pack`.");
+            }
+
+            source = "env";
+            sourceLabel = "environment variable PAL_ASSETS_PACK_DIR";
+            resolvedDir = RepoRootResolver.ResolvePathUnderRoot(repoRoot, trimmed);
+            isExplicit = true;
+        }
+        else
+        {
+            source = "worktree-local";
+            sourceLabel = $"worktree-local directory ({ExternalWorktreeLocalPackRelDir})";
+            resolvedDir = Path.GetFullPath(Path.Combine(repoRoot, ExternalWorktreeLocalPackRelDir));
+            isExplicit = false;
+        }
+
+        var validated = ValidatePackDirectory(resolvedDir, sourceLabel, isExplicit);
+
+        var cacheRoot = SingleDomainPrepareExecutor.ResolveCacheRoot();
+        var match = RawSha256Regex().Match(validated.PrepareSignature);
+        var goldenKey = match.Success
+            ? match.Groups[1].Value.ToLowerInvariant()
+            : ComputeStringSha256Short(validated.PrepareSignature);
+
+        var goldensDir = Path.GetFullPath(Path.Combine(cacheRoot, "goldens", goldenKey));
+        var goldenManifest = Path.GetFullPath(Path.Combine(goldensDir, "golden-manifest.json"));
+
+        return new ExternalAssetPackConfig(
+            Enabled: true,
+            Source: source,
+            PackDir: validated.PackDir,
+            Packs: validated.Packs,
+            PrepareSignature: validated.PrepareSignature,
+            CacheKey: $"pck:{validated.PrepareSignature}",
+            GoldensDir: goldensDir,
+            GoldensHit: File.Exists(goldenManifest),
+            AudioManifestUri: "res://Assets/Pal/Audio/PalAudioManifest.tres",
+            CutsceneManifestUri: "res://Assets/Pal/Cutscenes/PalCutsceneManifest.tres",
+            CampaignDataUri: "res://Assets/Pal/CampaignData/PalCampaignData.tres");
+    }
+}

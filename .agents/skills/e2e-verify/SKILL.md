@@ -1,11 +1,11 @@
 ---
 name: e2e-verify
-description: Run and converge real-GPU T3 E2E scenarios or DEBUG/E2E battle presentation verification via `make e2e` (`Pal.Cli test e2e --gpu`). Use for T3 regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
+description: Run and converge real-GPU T3 E2E scenarios or DEBUG/E2E battle presentation verification via `make e2e` (`Pal.Build test e2e --gpu`). Use for T3 regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
 ---
 
 # E2E Verification (`e2e-verify`)
 
-Converge real-GPU T3 YAML scenarios and DEBUG/E2E battle presentation checks through `make e2e` (`Pal.Cli test e2e --gpu`).
+Converge real-GPU T3 YAML scenarios and DEBUG/E2E battle presentation checks through `make e2e` (`Pal.Build test e2e --gpu`).
 
 ## Modes & References
 

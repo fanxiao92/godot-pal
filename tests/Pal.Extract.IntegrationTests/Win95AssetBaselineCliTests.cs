@@ -40,7 +40,7 @@ public sealed class Win95AssetBaselineCliTests : IDisposable
     public void AssetStagingPipeline_exports_full_campaign_and_omits_deprecated_subdomains()
     {
         string repoRoot = FindRepoRoot();
-        string stagingPipelinePath = Path.Combine(repoRoot, "tools", "Pal.Cli", "Assets", "AssetStagingPipeline.cs");
+        string stagingPipelinePath = Path.Combine(repoRoot, "tools", "Pal.Build", "Assets", "AssetStagingPipeline.cs");
         string text = File.ReadAllText(stagingPipelinePath);
 
         Assert.DoesNotContain("SummonSprites", text, StringComparison.OrdinalIgnoreCase);

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Pal.Prepare.Tests;
 
-/// <summary>Synthetic fixture tests for <c>Pal.Cli assets pack</c>
+/// <summary>Synthetic fixture tests for <c>Pal.Build assets pack</c>
 /// and <c>res://Editor/PackExternalAssets.tscn</c>: verifies canonical <c>res://Assets/Pal/...</c>
 /// domain split (<c>pal-assets.pck</c> / <c>pal-audio.pck</c>), versionless native <c>.tres</c>
 /// manifest embedding, metadata exclusion (<c>.gdignore</c>/<c>.stamps</c>/<c>cache-manifest.json</c>),

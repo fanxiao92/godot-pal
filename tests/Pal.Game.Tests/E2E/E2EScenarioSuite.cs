@@ -14,7 +14,7 @@ namespace Pal.Game.Tests.E2E;
 
 /// <summary>
 /// T3 GPU YAML End-to-End regression suite. Invoked exclusively by
-/// `make e2e` (`Pal.Cli test e2e --gpu`) via e2e-gpu.runsettings; excluded from T1 headless CI.
+/// `make e2e` (`Pal.Build test e2e --gpu`) via e2e-gpu.runsettings; excluded from T1 headless CI.
 /// </summary>
 [TestSuite, RequireGodotRuntime]
 [TestCategory("E2E"), TestCategory("RealAssets")]
@@ -550,10 +550,10 @@ public class E2EHarnessSmokeTests
     public async Task M12_4_external_policy_bridge_ndjson_protocol_and_offline_replay_work_headless()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(ProjectSettings.GlobalizePath("res://"), "..", ".."));
-        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Cli", "bin", "Debug", "net10.0", "Pal.Cli.dll");
+        string palCliDll = Path.Combine(repoRoot, "tools", "Pal.Build", "bin", "Debug", "net10.0", "Pal.Build.dll");
         string[] policyArgs = File.Exists(palCliDll)
             ? [palCliDll, "c1-demo-policy"]
-            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Cli", "Pal.Cli.csproj"), "--", "c1-demo-policy"];
+            : ["run", "--project", Path.Combine(repoRoot, "tools", "Pal.Build", "Pal.Build.csproj"), "--", "c1-demo-policy"];
 
         using var bridge = new ExternalPolicyBridge(
             "c1-demo-ai",

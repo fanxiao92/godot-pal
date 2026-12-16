@@ -29,11 +29,11 @@
 - **`src/Pal.Core`**：纯 .NET 核心领域库。承载多场景世界状态（`DynamicEventWorld`）、`trigger`/`auto` 脚本解释器（`SharedScriptInterpreter` / `TriggerScriptSession`）、经典战斗状态机（`ClassicBattleSession` / `BattleSession`）、原版 LCG（`OriginalBattleRandom`）、跨场景稀疏增量存档（`PlayerSaveRestorePlan`）、RIX/OPL2 实时音频合成（`RixSequencer` / `Opl2Synth`）、RNG 过场解码及路径脱敏（`LogPathRedactor`）。
 - **`src/Pal.BattleSolver`**：纯 .NET 离线战斗求解库。复用 `Pal.Core` 无头战斗执行器进行确定性束搜索、生成近失轨迹诊断与离线装备换装假设推演。
 - **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 路线 C 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
-- **`tools/Pal.Cli`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`UnitBoundaryChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
+- **`tools/Pal.Build`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`UnitBoundaryChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
 - **`tools/Pal.Extract`**：离线资产与数据工具链。解析原版 98 柔情版 15 个 MKF 归档与词表/消息表，执行忠实低层脚本转写、层 A 实料闭环审计（`Win95AssetBaseline` / `CampaignClosureAuditor`）以及能力与资产消费账本实时导出（`CapabilityLedgerExporter` / `AssetConsumptionRegistry`）。
-- **`tools/Pal.SolveBattle`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.SolveBattle/README.md](tools/Pal.SolveBattle/README.md)。
+- **`tools/Pal.BattleSolver.Cli`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)。
 - **`tools/Pal.Analyzers`**：Roslyn 编译期护栏分析器，将核心边界规则（如禁用 `OS.GetCmdlineArgs`、禁用原始二进制日志载荷、禁止 Godot 节点生命周期误用）固化为编译错误。
-- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Cli.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
+- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Build.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
 
 ## 3. Architectural Invariants
 

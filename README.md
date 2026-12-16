@@ -14,7 +14,7 @@
 | --- | --- |
 | 语言与运行时 | C# / `.NET 10`（SDK 版本以 `global.json` 为准） |
 | 游戏引擎 | Godot `.NET 4.7.2-stable`（标准非自包含版，禁用 `_sc_`/`._sc_` 便携模式） |
-| 统一任务入口 | 仓库根目录 `Makefile`（底层委托跨平台 CLI `tools/Pal.Cli`） |
+| 统一任务入口 | 仓库根目录 `Makefile`（底层委托跨平台 CLI `tools/Pal.Build`） |
 | 原版数据前置 | 本地正版 98 柔情版（WIN95）原始 MKF 归档目录（通过环境变量 `PAL_RAW_DATA_DIR` 指定） |
 | 可选过场转码 | 若原版数据包含过场 `AVI`（`1..6.avi`），打包时需本机可用 `ffmpeg` |
 
@@ -60,9 +60,9 @@ make full          # 运行可提交全量本地验证套件（含 headless 游�
 | `src/Pal.Core` | 纯 .NET 游戏核心逻辑（场景、事件 VM、战斗、存档、音频合成、日志脱敏），零 Godot 依赖 |
 | `src/Pal.BattleSolver` | 纯 .NET 离线战斗求解库（束搜索、近失轨迹诊断、装备换装推演），零 Godot 依赖 |
 | `src/Pal.Game` | Godot .NET 运行时客户端（320×200 路线 C 索引调色板渲染、UI、音频输出与场景宿主） |
-| `tools/Pal.Cli` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |
+| `tools/Pal.Build` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |
 | `tools/Pal.Extract` | 纯 .NET 离线 MKF 解析、数据/事件转写、资产审计与能力/消费账本导出工具 |
-| `tools/Pal.SolveBattle` | 离线战斗求解命令行入口（详见 [tools/Pal.SolveBattle/README.md](tools/Pal.SolveBattle/README.md)） |
+| `tools/Pal.BattleSolver.Cli` | 离线战斗求解命令行入口（详见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)） |
 | `tools/Pal.Analyzers` | Roslyn 编译期架构与日志护栏分析器（`PAL0001`–`PAL0015`） |
 | `tests/` | 分层测试工程（纯 .NET 单元/集成测试、离线准备测试与独立 GdUnit4 游戏测试 `Pal.Game.Tests`） |
 | `docs/` | 面向维护者的文档目录、验证指南、核心子系统设计与架构决策记录（ADR） |

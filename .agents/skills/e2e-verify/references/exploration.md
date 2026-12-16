@@ -20,7 +20,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 
 ## 2. Canonical Scenarios & M12 / M13 Practices
 
-- Check the canonical default scenario list in `tools/Pal.Cli/Testing/TestOrchestrator.cs` (do not hardcode stale scenario counts or old cache versions).
+- Check the canonical default scenario list in `tools/Pal.Build/Testing/TestOrchestrator.cs` (do not hardcode stale scenario counts or old cache versions).
 - **M12 / C1 patterns** (reference existing tracked scenarios under `tests/Pal.Game.Tests/E2E/Scenarios/`):
   - Full-campaign new-game progression (`S0–S2` / `S3–S5`) uses real dialogue, cross-scene transitions, shop purchases, `menu_equip_item`, and clean `Exploring` checkpoints.
   - Cross-process persistence (`world-new-game-cross-scene`, `save-load-restore`) verifies real `menu_save` -> fresh process -> `menu_load` without fabricating save bytes.

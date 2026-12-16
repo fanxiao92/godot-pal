@@ -1,6 +1,6 @@
 # Coding Standards
 
-Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0016`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Cli/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Cli/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
+Review-time standards for `/code-review` (Standards axis). Deterministic checks belong in `tools/Pal.Analyzers` (`PAL0001`–`PAL0016`), `BannedApiAnalyzers` (`RS0030`), `tools/Pal.Build/Arch/UnitBoundaryChecker.cs`, `tools/Pal.Build/Arch/RepoHygieneChecker.cs`, and CI — this file holds judgement-call rules that no linter enforces.
 
 > **Layer 4 First & `TODO(enforce)` Latch**: Prefer adding a compiler, analyzer, `BannedSymbols`, `RepoHygieneChecker`, or unit-test gate over adding prose rules here or in `AGENTS.md`. If a rule must land as temporary prose first, tag it with `<!-- TODO(enforce): <target-gate> -->`; `context-audit` tracks these tags and removes the prose only after the Layer 4 gate passes CI (Enforce-Before-Delete).
 
@@ -28,11 +28,11 @@ Review-time standards for `/code-review` (Standards axis). Deterministic checks 
 - **Share menu-driver state machines**: Reuse common list-lookup, directional navigation, and dialogue-advance helpers across `GameplayDriver` menu actions (`menu_use_item`, `menu_equip_item`, `menu_cast_magic`) instead of duplicating polling loops per action.
 - **Keep action fields single-purpose**: Give distinct semantic roles (e.g. caster slot vs. target slot) distinct YAML/step fields rather than overloading one field with dual meaning.
 
-## `Makefile` & `Pal.Cli` Front-Door Contracts
+## `Makefile` & `Pal.Build` Front-Door Contracts
 
-- **Uniform error persistence**: Every `Pal.Cli` command and early-return error path (including argument parsing and `report`) must write `errorMsg` to stderr and persist `run-summary.json` with `status: "error"|"failed"` and exit `1`.
+- **Uniform error persistence**: Every `Pal.Build` command and early-return error path (including argument parsing and `report`) must write `errorMsg` to stderr and persist `run-summary.json` with `status: "error"|"failed"` and exit `1`.
 - **Verify TRX outcome alongside exit code**: Test runner wrappers must check both process exit code and TRX `outcome`/`failed` counts; exit `0` alone is not sufficient proof of a completed passing run.
-- **Keep CLI docs aligned with implemented flags**: When adding or changing targets or flags in `Makefile`, `tools/Pal.Cli`, `tools/Pal.SolveBattle`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.
+- **Keep CLI docs aligned with implemented flags**: When adding or changing targets or flags in `Makefile`, `tools/Pal.Build`, `tools/Pal.BattleSolver.Cli`, or `tools/Pal.Extract`, update usage strings and companion `README.md`/skill references in the same change.
 
 ## Structured Logging & Privacy (ADR-0018)
 
