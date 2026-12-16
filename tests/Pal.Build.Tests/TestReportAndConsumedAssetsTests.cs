@@ -72,7 +72,7 @@ public sealed class TestReportAndConsumedAssetsTests
         Assert.Contains("82.4%", md, StringComparison.Ordinal);
         Assert.Contains("Pal.Core.UnitTests.SampleFail", md, StringComparison.Ordinal);
         Assert.Contains("Expected 1 but got 2", md, StringComparison.Ordinal);
-        Assert.Contains("T3 端到端", md, StringComparison.Ordinal);
+        Assert.Contains("GPU 端到端", md, StringComparison.Ordinal);
     }
 
     [Fact]

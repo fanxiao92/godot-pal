@@ -15,7 +15,7 @@
 战斗核心与外部世界、渲染表现层之间通过单一显式契约解耦：
 
 - **唯一输入边界（`BattleSetup`）**：进入战斗时，世界事件层（`TriggerScriptSession` / `DynamicEventWorld`）将当前队伍、角色属性与装备、背包、敌方编组、战场环境、随机续接状态及胜负分支约定冻结为不可变的 `BattleSetup`（配合规范固定数据）。战斗核心不反向持有世界对象引用。
-- **单向表现意图**：战斗推进过程中仅向外产出结构化表现意图（`BattleVisualIntent`、`BattleSfxModels`、`BattleSpellVisualModels`、`BattleHudLayout`），由 `Pal.Game` 表现层按路线 C 渲染管线与音频系统播放动画和音效；表现层不修改核心战斗数值。
+- **单向表现意图**：战斗推进过程中仅向外产出结构化表现意图（`BattleVisualIntent`、`BattleSfxModels`、`BattleSpellVisualModels`、`BattleHudLayout`），由 `Pal.Game` 表现层按索引调色板分层渲染管线与音频系统播放动画和音效；表现层不修改核心战斗数值。
 - **结果回写**：战斗结束后，`DynamicEventWorld` 仅根据确定的战果快照回写队伍状态、经验/金钱/物品消耗与胜负脚本分支。
 
 ## 3. 离线战斗求解器（`Pal.BattleSolver`）
@@ -49,5 +49,5 @@
 
 ### 确定性金图命名空间与报告隔离
 
-- **按 `scenarioName` 隔离金图**：金图目录按 `<goldenDir>/<scenarioName>/<frameName>.png` 命名，新增表现用例必须使用独立 `scenarioName`，避免污染既有规范场景金图；基线生成后须经独立无更新进程在 `0%` 容差下复验像素、SHA256、`DataVersion`、`EventHash` 与 `L1–L3` 门禁。
+- **按 `scenarioName` 隔离金图**：金图目录按 `<goldenDir>/<scenarioName>/<frameName>.png` 命名，新增表现用例必须使用独立 `scenarioName`，避免污染既有规范场景金图；基线生成后须经独立无更新进程在 `0%` 容差下复验像素、SHA256、`DataVersion`、`EventHash` 以及引擎异常、UI 可见性与像素完整性门禁。
 - **报告显式降级标记**：诊断包、阶段 JSON、`run-summary.json` 与报告引擎强制记录 `Mode=presentation`、`GameplayEligible=false`，通过结果统一标注为**“表现验证，未走真实流程”**（归入 `presentationPassed`，绝不计入 `gameplayPassed`），不可替代真实剧情通关或人工桌面观感确认。

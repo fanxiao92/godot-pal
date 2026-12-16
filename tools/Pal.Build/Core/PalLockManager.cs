@@ -78,7 +78,7 @@ public static partial class PalLockManager
             Name = "Global shared cache write lock",
             HeldPathEnvVar = "PAL_CACHE_WRITE_LOCK_HELD_PATH",
             TokenEnvVar = "PAL_CACHE_WRITE_LOCK_TOKEN",
-            ContentionMessageTemplate = "Global shared cache write lock is already held ({0}); concurrent writes to shared T3 asset cache or shared external pack output are not allowed.",
+            ContentionMessageTemplate = "Global shared cache write lock is already held ({0}); concurrent writes to shared local staging cache or shared external pack output are not allowed.",
         },
         [PalLockKind.GpuSlot] = new ManagedLockState
         {

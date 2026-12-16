@@ -51,7 +51,7 @@ make unit          # 运行全部纯 .NET 单元测试
 make full          # 运行可提交全量本地验证套件（含 headless 游戏测试）
 ```
 
-更完整的验证分层（T0–T3）、多 worktree 并发规则与本地实机 E2E 说明见 [docs/testing.md](docs/testing.md)。
+更完整的验证分层、多 worktree 并发规则与本地实机 GPU E2E 说明见 [docs/testing.md](docs/testing.md)。
 
 ## 4. 仓库模块结构
 
@@ -59,7 +59,7 @@ make full          # 运行可提交全量本地验证套件（含 headless 游�
 | --- | --- |
 | `src/Pal.Core` | 纯 .NET 游戏核心逻辑（场景、事件 VM、战斗、存档、音频合成、日志脱敏），零 Godot 依赖 |
 | `src/Pal.BattleSolver` | 纯 .NET 离线战斗求解库（束搜索、近失轨迹诊断、装备换装推演），零 Godot 依赖 |
-| `src/Pal.Game` | Godot .NET 运行时客户端（320×200 路线 C 索引调色板渲染、UI、音频输出与场景宿主） |
+| `src/Pal.Game` | Godot .NET 运行时客户端（320×200 索引调色板分层渲染、UI、音频输出与场景宿主） |
 | `tools/Pal.Build` | 跨平台统一前端 CLI（测试编排、并发护栏锁、架构/卫生检查、Godot 管理、打包与巡检） |
 | `tools/Pal.Extract` | 纯 .NET 离线 MKF 解析、数据/事件转写、资产审计与能力/消费账本导出工具 |
 | `tools/Pal.BattleSolver.Cli` | 离线战斗求解命令行入口（详见 [tools/Pal.BattleSolver.Cli/README.md](tools/Pal.BattleSolver.Cli/README.md)） |

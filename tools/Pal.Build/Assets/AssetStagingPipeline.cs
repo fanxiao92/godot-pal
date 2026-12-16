@@ -412,7 +412,7 @@ public static class AssetStagingPipeline
                     effectiveIo.StdErr.WriteLine(result.StdErr.TrimEnd());
                 }
 
-                throw new InvalidOperationException($"Layer A assets closure audit failed (exit {result.ExitCode}).");
+                throw new InvalidOperationException($"Raw-asset closure audit failed (exit {result.ExitCode}).");
             }
         }
         finally
@@ -518,7 +518,7 @@ public static class AssetStagingPipeline
 
             var assetState = t3AssetsHit ? "HIT" : "MISS";
             var goldenState = t3GoldensHit ? "HIT" : "MISS";
-            effectiveIo.StdOut.WriteLine($"T3 cache: key={t3CacheKey} assets={assetState} goldens={goldenState} (private paths omitted)");
+            effectiveIo.StdOut.WriteLine($"Local staging cache: key={t3CacheKey} assets={assetState} goldens={goldenState} (private paths omitted)");
         }
     }
 

@@ -148,7 +148,7 @@ public static class ExternalAssetPacker
                 effectiveIo).ConfigureAwait(false);
         }
 
-        logger.LogInformation("Running mandatory Layer A full closure audit on internal staging before writing .pck: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
+        logger.LogInformation("Running mandatory raw-asset full closure audit on internal staging before writing .pck: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
         await AssetStagingPipeline.RunAssetsAuditAsync(
             repoRoot,
             assetsPckDir: null,

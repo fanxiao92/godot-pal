@@ -7,7 +7,7 @@
 5. **异常止损与验证不可互代**：统一入口为根目录 `Makefile`（底层委托 .NET 跨平台 `tools/Pal.Build`）；同时核对退出码与 TRX/`run-summary.json`，门内不自动重试。遇崩溃、超时、中止或未知退出立即保留现场停止，不重跑或放宽断言。Unit、headless、GPU 像素与人工桌面观感不可互相替代；实机不过关严禁改数值/逻辑作弊。
 6. **按需导航**：
    - 系统全景与术语：见 [ARCHITECTURE.md](ARCHITECTURE.md)、[GLOSSARY.md](GLOSSARY.md) 与 [docs/README.md](docs/README.md)。
-   - 验证选层与测试入口（T0/T1/T2、`make inspect`、`make solve-battle`）：见 [docs/testing.md](docs/testing.md) 与 [change-verify](.agents/skills/change-verify/SKILL.md)；T3 实机 GPU E2E 见 [e2e-verify](.agents/skills/e2e-verify/SKILL.md)。
+   - 验证选层与测试入口（增量选测、单测、无版权引擎测试、`make inspect`、`make solve-battle`）：见 [docs/testing.md](docs/testing.md) 与 [change-verify](.agents/skills/change-verify/SKILL.md)；本地实机 GPU E2E 见 [e2e-verify](.agents/skills/e2e-verify/SKILL.md)。
    - 代码审查判断标准：见 [CODING_STANDARDS.md](CODING_STANDARDS.md)。
    - 上下文防漂移审计（`AGENTS.md` 超软阈值、里程碑收尾、模型升级或规则冲突）：见 [context-audit](.agents/skills/context-audit/SKILL.md)。
 

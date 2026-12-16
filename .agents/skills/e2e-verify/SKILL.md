@@ -1,11 +1,11 @@
 ---
 name: e2e-verify
-description: Run and converge real-GPU T3 E2E scenarios or DEBUG/E2E battle presentation verification via `make e2e` (`Pal.Build test e2e --gpu`). Use for T3 regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
+description: Run and converge real-GPU E2E scenarios or DEBUG/E2E battle presentation verification via `make e2e` (`Pal.Build test e2e --gpu`). Use for real-GPU regression loops, battle solver/script adjustments, exploration scenario triage, or battle presentation golden verification; do not use for pure .NET unit tests or headless CI-only runs.
 ---
 
 # E2E Verification (`e2e-verify`)
 
-Converge real-GPU T3 YAML scenarios and DEBUG/E2E battle presentation checks through `make e2e` (`Pal.Build test e2e --gpu`).
+Converge real-GPU YAML E2E scenarios and DEBUG/E2E battle presentation checks through `make e2e` (`Pal.Build test e2e --gpu`).
 
 ## Modes & References
 
@@ -13,7 +13,7 @@ Read only the reference needed for the active branch:
 
 - **Battle flow, solver triage, or battle presentation mode** -> [references/battle.md](references/battle.md)
 - **Scene exploration, YAML primitives, phases, or checkpoints** -> [references/exploration.md](references/exploration.md)
-- **Tier selection, verification matrix, and M13 scope** -> [docs/README.md](../../../docs/README.md)
+- **Verification layering and local concurrency guide** -> [docs/testing.md](../../../docs/testing.md)
 
 ## Asset Mounting (Canonical External Read-Only `.pck`)
 
@@ -22,22 +22,22 @@ Read only the reference needed for the active branch:
    - Run `make e2e SCENARIO=<name|path> OUT=<fresh-dir> [ARGS="--assets-pck-dir <dir>"]` directly.
 2. **Checkpoint `contentIdentity` & golden cache isolation**:
    - Relay checkpoints bind to the active asset pack's `contentIdentity` (`BundleSha256`). When switching `.pck` bundles, regenerate predecessor checkpoints against the active pack; `load_checkpoint` fails fast on mismatch.
-   - When regenerating upstream checkpoints (e.g. C1 `S5`) without mutating shared local goldens in `%LOCALAPPDATA%\godot-pal-cache`, scope the run with a temporary `$env:PAL_CACHE_DIR` under `.artifacts/`.
-3. **Generating or auditing packs**: require `PAL_RAW_DATA_DIR` only when generating packs via `make assets-pack` (which embeds Layer A closure audit before writing `.pck`) or auditing packs via `make assets-audit`.
+   - When regenerating upstream campaign relay checkpoints without mutating shared local goldens in `%LOCALAPPDATA%\godot-pal-cache`, scope the run with a temporary `$env:PAL_CACHE_DIR` under `.artifacts/`.
+3. **Generating or auditing packs**: require `PAL_RAW_DATA_DIR` only when generating packs via `make assets-pack` (which embeds raw-asset closure auditing before writing `.pck`) or auditing packs via `make assets-audit`.
 
 ## Convergence Loop
 
-Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Prepare processes):
+Execute every real-GPU E2E run serially within a worktree (no conflicting Godot/GdUnit/Prepare processes):
 
 1. **Run** the target scenario via `make e2e SCENARIO=<name|path> OUT=<fresh-dir> [ARGS="--assets-pck-dir <dir>"]`.
 2. **Classify** any failure before touching code or YAML:
    - **Battle** (`battle`): unwinnable/lost fight, solver `not_found_within_scope` / `invalid_input`, replay mismatch, or budget cap.
    - **Exploration** (`exploration`): wrong pathing, missed trigger/dialogue/shop/save boundary, or broken checkpoint handoff.
-   - **Engine error** (`engine`): `L1` anomaly, runtime exception, shader/resource error, or native failure.
-   - **Visual** (`visual`): `L2` visibility/compositor failure or `L3`/golden pixel diff above tolerance.
+   - **Engine error** (`engine`): engine/script anomaly, runtime exception, shader/resource error, or native failure.
+   - **Visual** (`visual`): UI visibility/compositor drift or pixel-integrity / golden pixel diff above tolerance.
 3. **Record and fix**: write down the concrete root cause, evidence artifact path, stable problem ID, and the exact change before re-running. **Never re-run without a concrete change.**
 4. **Review before full relay**: when convergence modified production or driver C# code, run `/code-review` after per-phase passes and resolve findings before launching the final multi-phase `--scope full` relay.
-5. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and `L1–L3` results together.
+5. **Re-run** into a fresh `--out` directory and verify exit code, `run-summary.json`, TRX `outcome`/`failed`, and engine-anomaly / UI-visibility / pixel-integrity checks together.
 
 ## Bounded Retry & Hard Stops
 
@@ -52,5 +52,5 @@ Execute every T3 run serially within a worktree (no conflicting Godot/GdUnit/Pre
   - When a real-flow battle cannot be won, adjust the scenario strictly through real player actions (buying items/equipment at shops, equipping items, legitimate leveling, adjusting party setup).
   - Modifying battle data/formulas/logic, injecting cheats, or using presentation-mode `Recover` to claim real gameplay passes is strictly forbidden.
 - **Scope honesty**:
-  - Battle presentation runs (`Mode=presentation`, `GameplayEligible=false`) verify rendering/VFX only and never count as real gameplay passes or replace human `L4` visual review.
+  - Battle presentation runs (`Mode=presentation`, `GameplayEligible=false`) verify rendering/VFX only and never count as real gameplay passes or replace human desktop visual review.
   - Real raw/derived assets, exported battle Setup/Data/Result/SolveReport, copyright screenshots, and local absolute paths stay in ignored local directories and are never committed or uploaded.

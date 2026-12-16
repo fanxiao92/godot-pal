@@ -184,7 +184,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
     {
         var gpuOption = new Option<bool>("--gpu")
         {
-            Description = "Real GPU mode (required for T3 E2E).",
+            Description = "Real GPU mode (required for E2E).",
         };
         var scenarioOption = new Option<string?>("--scenario")
         {
@@ -223,7 +223,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command("e2e", "[T3] End-to-end GPU YAML regression scenarios (--gpu required).");
+        var cmd = new Command("e2e", "End-to-end real-GPU YAML regression scenarios (--gpu required).");
         cmd.Options.Add(gpuOption);
         cmd.Options.Add(scenarioOption);
         cmd.Options.Add(phaseOption);

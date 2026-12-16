@@ -185,7 +185,7 @@ public static class CapabilityLedgerExporter
             "`PaletteDecoder`, `FbpImageDecoder`",
             "`Events/TriggerScriptSession`, `Events/DynamicEventWorld` (调色板/屏效/屏缓冲状态机)",
             "`Rendering/PalLutPaletteController`, `Rendering/PalOffscreenCompositor`, `Rendering/PalIndexedTextureFactory`, `Rendering/PalIndexedDrawLayer`, `Dialogue/PalDialoguePaletteSurface`",
-            "✅ M9 路线 C 索引调色板 LUT、320×200 离屏波浪/屏缓冲与全 10 条屏效闭环",
+            "✅ 索引调色板分层渲染（LUT）、320×200 离屏波浪/屏缓冲与全 10 条屏效闭环",
             [
                 "tools/Pal.Extract/PaletteDecoder.cs",
                 "src/Pal.Game/Scripts/Rendering/PalLutPaletteController.cs",
@@ -223,7 +223,7 @@ public static class CapabilityLedgerExporter
             "`AudioExporter`, `WavPcmCodec`",
             "`Audio/AudioStateMachine`, `Audio/RixSequencer`, `Audio/Opl2Synth`, `Audio/RixStreamPlayer`, `Events/TriggerScriptSession`",
             "`Audio/PalAudioHost`, `Resources/PalAudioManifest`, `Resources/PalRixTrack`, `Main.World`",
-            "✅ M9/ADR-0011 纯 .NET RIX/OPL2 实时合成、Sounds.mkf 压缩导出与全量音频运行时",
+            "✅ 纯 .NET RIX/OPL2 实时合成、Sounds.mkf 压缩导出与全量音频运行时",
             [
                 "tools/Pal.Extract/AudioExporter.cs",
                 "tools/Pal.Extract/WavPcmCodec.cs",
@@ -241,7 +241,7 @@ public static class CapabilityLedgerExporter
             "`RngMovieExtractor`, `CutsceneExporter`, `FbpImageDecoder`",
             "`Cutscene/IndexedCanvas64K`, `Cutscene/RngBytecodeDecoder`, `Cutscene/EndingSequenceSession`",
             "`Cutscene/PalCutscenePlayer`, `Cutscene/PalTitleMenuController`, `Cutscene/PalCutsceneVideoHelper`, `Resources/PalCutsceneManifest`, `Main.Cutscene`",
-            "✅ M9 RNG/FBP/可选 AVI 过场、98 柔情版标题主菜单与 0x00A0 结局闭环",
+            "✅ RNG/FBP/可选 AVI 过场、98 柔情版标题主菜单与 0x00A0 结局闭环",
             [
                 "tools/Pal.Extract/RngMovieExtractor.cs",
                 "tools/Pal.Extract/CutsceneExporter.cs",
@@ -285,7 +285,7 @@ public static class CapabilityLedgerExporter
             .ToArray();
         int inactiveCount = total - activeDescriptors.Length;
 
-        string scriptCoverageText = $"✅ M9 脚本闭环 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto; {trigMissing + autoMissing} 条未实现)";
+        string scriptCoverageText = $"✅ 完整脚本闭环 ({trigFull + trigPartial}/{trigApplicable} trigger, {autoFull + autoPartial}/{autoApplicable} auto; {trigMissing + autoMissing} 条未实现)";
 
         var sb = new StringBuilder(32 * 1024);
         void Line(string text = "")
@@ -299,7 +299,7 @@ public static class CapabilityLedgerExporter
         Line();
         Line("# `sdlpal` 对位与能力账本");
         Line();
-        Line("> **状态**：本文件由代码真源（`OpcodeRegistry.ByOpcode`、`TriggerScriptSession.SupportedOpcodes`、`DynamicEventSession.SupportedOpcodes` 与受验宿主清单）自动生成。由 `make check-ledger` 在 T1 CI 执行零漂移门禁校验，严禁手改。");
+        Line("> **状态**：本文件由代码真源（`OpcodeRegistry.ByOpcode`、`TriggerScriptSession.SupportedOpcodes`、`DynamicEventSession.SupportedOpcodes` 与受验宿主清单）自动生成。由 `make check-ledger` 在 CI 执行零漂移门禁校验，严禁手改。");
         Line();
         Line("## 1. 能力覆盖总览");
         Line();

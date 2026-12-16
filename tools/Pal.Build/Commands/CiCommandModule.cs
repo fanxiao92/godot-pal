@@ -26,7 +26,7 @@ public sealed class CiCommandModule : IPalCommandModule
 
     private static void RegisterCiDotnet(Command ciCommand, PalCommandExecutor executor)
     {
-        var cmd = new Command("dotnet", "[T1/T2 Job 1] LFS pointer guard, unit boundary, repo hygiene, map self-check, ledger, unit (--coverage), and pure-.NET integration.");
+        var cmd = new Command("dotnet", "[CI Job 1] LFS pointer guard, unit boundary, repo hygiene, map self-check, ledger, unit (--coverage), and pure-.NET integration.");
         cmd.SetAction((parseResult, ct) => executor.ExecuteAsync(
             parseResult,
             "ci dotnet",
@@ -86,7 +86,7 @@ public sealed class CiCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command("prepare", "[T1/T2 Job 2] Prepare integration tests (requires Godot).");
+        var cmd = new Command("prepare", "[CI Job 2] Prepare integration tests (requires Godot).");
         cmd.Options.Add(godotPathOption);
         cmd.SetAction((parseResult, ct) =>
         {
@@ -109,7 +109,7 @@ public sealed class CiCommandModule : IPalCommandModule
             Description = "Explicit Godot executable path.",
         };
 
-        var cmd = new Command("game", "[T1/T2 Job 3] Pal.Game.Tests non-RealAssets/non-E2E suite with JUnit & blame-hang (requires Godot).");
+        var cmd = new Command("game", "[CI Job 3] Pal.Game.Tests non-RealAssets/non-E2E suite with JUnit & blame-hang (requires Godot).");
         cmd.Options.Add(godotPathOption);
         cmd.SetAction((parseResult, ct) =>
         {

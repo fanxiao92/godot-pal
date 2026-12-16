@@ -534,7 +534,7 @@ public static class TestReportEngine
         if (e2eBlocks.Count > 0)
         {
             lines.Add(string.Empty);
-            lines.Add("#### T3 端到端回归（本地 GPU + 金图比对）");
+            lines.Add("#### GPU 端到端回归（本地 GPU + 金图比对）");
             foreach (var (sum, e2e) in e2eBlocks)
             {
                 var cacheKey = TryGetString(e2e, "cacheKey");
@@ -698,8 +698,8 @@ public static class TestReportEngine
         else if (string.Equals(format, "pr-comment", StringComparison.OrdinalIgnoreCase))
         {
             lines.Add(string.Empty);
-            lines.Add("#### T3 端到端 / 截图对比");
-            lines.Add("- 本次报告未包含 T3 GPU 端到端产物（如需 T3 证据，请运行 `make e2e`）。");
+            lines.Add("#### GPU 端到端 / 截图对比");
+            lines.Add("- 本次报告未包含本地 GPU 端到端产物（如需实机证据，请运行 `make e2e`）。");
         }
 
         return string.Join("\n", lines) + "\n";

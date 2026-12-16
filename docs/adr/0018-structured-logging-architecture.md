@@ -11,7 +11,7 @@ date: 2026-12-15
 
 ## 背景
 
-在全战役核心逻辑（`Pal.Core` / `Pal.BattleSolver`）、离线工具链（`Pal.Cli` / `Pal.Extract` / `Pal.SolveBattle`）及 Godot 客户端（`Pal.Game`）演进过程中，仓库一直缺乏统一的结构化日志基础设施：
+在全战役核心逻辑（`Pal.Core` / `Pal.BattleSolver`）、离线工具链（`Pal.Build` / `Pal.Extract` / `Pal.BattleSolver.Cli`）及 Godot 客户端（`Pal.Game`）演进过程中，仓库一直缺乏统一的结构化日志基础设施：
 
 1. **协议输出与诊断日志混杂**：CLI 工具与 Godot 运行时同时通过裸 `Console.Write*` / `GD.Print*` 输出机器解析契约（如 `PAL_SUMMARY_JSON=`、`PAL_GAME_READY:`、`PAL_WORLD_LOAD_FAILED:`、`PAL_PREPARE_*:`）和面向排障的诊断文本，导致日志等级调整或格式改造极易破坏下游脚本与测试断言；
 2. **纯 .NET 核心缺少可观测性**：`Pal.Core` 与 `Pal.BattleSolver` 无标准化日志抽象，无法在不破坏纯内存确定性边界的前提下输出状态机迁移、脚本执行、存读档恢复、战斗求解等结构化事件；
@@ -34,7 +34,7 @@ date: 2026-12-15
 ### 2. 分层依赖拓扑与双层包白名单
 
 - **纯核心库与纯单元测试**（`Pal.Core`、`Pal.BattleSolver`、`Pal.Core.UnitTests`、`Pal.BattleSolver.UnitTests`、`Pal.Extract.UnitTests`）：仅允许引用 `Microsoft.Extensions.Logging.Abstractions`（`10.0.16`，随包内置源码生成器），严禁引入任何 Serilog 或具体实现包。
-- **CLI 组合根宿主**（`Pal.Cli`、`Pal.Extract`、`Pal.SolveBattle`）：在各自 `Program.cs` 组合根装配 `Serilog`（`4.4.2`）、`Serilog.Extensions.Logging`（`10.0.0`）、`Serilog.Sinks.Console`、`Serilog.Settings.Configuration`、`Microsoft.Extensions.Configuration.Json`（按需 `Serilog.Sinks.File`）。`tools/Pal.Extract` 的库类型保持仅依赖 `Microsoft.Extensions.Logging.Abstractions`，将 Serilog 宿主装配严格限定于 `Program.cs`；`UnitBoundaryChecker` 将包白名单拆分为**纯核心层**与 **`Pal.Extract` CLI 宿主层**两级，防止实现包反向渗入纯库。
+- **CLI 组合根宿主**（`Pal.Build`、`Pal.Extract`、`Pal.BattleSolver.Cli`）：在各自 `Program.cs` 组合根装配 `Serilog`（`4.4.2`）、`Serilog.Extensions.Logging`（`10.0.0`）、`Serilog.Sinks.Console`、`Serilog.Settings.Configuration`、`Microsoft.Extensions.Configuration.Json`（按需 `Serilog.Sinks.File`）。`tools/Pal.Extract` 的库类型保持仅依赖 `Microsoft.Extensions.Logging.Abstractions`，将 Serilog 宿主装配严格限定于 `Program.cs`；`UnitBoundaryChecker` 将包白名单拆分为**纯核心层**与 **`Pal.Extract` CLI 宿主层**两级，防止实现包反向渗入纯库。
 - **Godot 宿主**（`src/Pal.Game`）：在 `GameStartup` / `Editor` 组合根装配 `Serilog`、`Serilog.Extensions.Logging`、`Serilog.Settings.Configuration`、`Microsoft.Extensions.Configuration.Json`、`Serilog.Sinks.File`（仅 opt-in）与自研 `GodotLogEventSink`。
 
 ### 3. 纯库注入边界与热路径零开销

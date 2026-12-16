@@ -572,7 +572,7 @@ public static class TestOrchestrator
         if (!options.Gpu)
         {
             throw new InvalidOperationException(
-                "T3 E2E scenarios require real GPU rendering: pass --gpu (T3 E2E is local GPU-only and never runs headless).");
+                "Real-GPU E2E scenarios require graphical rendering: pass --gpu (E2E is local GPU-only and never runs headless).");
         }
 
         if (!string.IsNullOrWhiteSpace(options.Filter) &&

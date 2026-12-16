@@ -59,7 +59,7 @@ public sealed class AssetsCommandModule : IPalCommandModule
             Description = "Subprocess timeout in seconds for single-domain prepare.",
         };
 
-        var cmd = new Command("prepare", "Prepare 12-domain offline native assets (with Layer A audit) or a single asset domain.");
+        var cmd = new Command("prepare", "Prepare 12-domain offline native assets (with raw-asset closure audit) or a single asset domain.");
         cmd.Options.Add(domainOption);
         cmd.Options.Add(inputOption);
         cmd.Options.Add(outputOption);
@@ -115,7 +115,7 @@ public sealed class AssetsCommandModule : IPalCommandModule
                     }
 
                     var logger = ctx.Io.CreateLogger<AssetsCommandModule>();
-                    logger.LogInformation("Running mandatory Layer A full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
+                    logger.LogInformation("Running mandatory raw-asset full closure audit on staging: CutsceneVideosStatus={CutsceneVideosStatus}", stagingInfo.CutsceneVideosStatus);
                     await AssetStagingPipeline.RunAssetsAuditAsync(
                         ctx.RepoRoot,
                         assetsPckDir: null,
@@ -295,7 +295,7 @@ public sealed class AssetsCommandModule : IPalCommandModule
             Description = "Explicit prepared staging directory to audit instead of .pck directory.",
         };
 
-        var cmd = new Command("audit", "Run pure-.NET Layer A campaign closure audit against raw archives.");
+        var cmd = new Command("audit", "Run pure-.NET raw-asset campaign closure audit against raw archives.");
         cmd.Options.Add(assetsPckDirOption);
         cmd.Options.Add(preparedDirOption);
 
