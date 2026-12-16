@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Pal.Cli.Core;
@@ -61,6 +62,19 @@ public static class RepoHygieneChecker
     private static readonly Regex E2eWonConditionRegex = new(@"^\s*condition:\s*.*\b(?:worldBattle|battle)\.lastOutcome\s*==\s*Won\b", RegexOptions.Compiled);
     private static readonly Regex E2eBattleActiveConditionRegex = new(@"^\s*condition:\s*.*\b(?:worldBattle|battle)\.active\b", RegexOptions.Compiled);
     private static readonly Regex E2eAutoBattleRegex = new(@"^\s*autoBattleOnEncounter:\s*true\b", RegexOptions.Compiled);
+    private static readonly Regex MakefileShellFuncRegex = new(@"\$[\(\{]shell\b", RegexOptions.Compiled);
+    private static readonly Regex MakefileShellOperatorRegex = new(@"&&|\|\||[;|><`]|\$\$\(", RegexOptions.Compiled);
+    private static readonly Regex ReadmeNoAgentRegex = new(
+        @"(?:AGENTS\.md|CODING_STANDARDS\.md|CLAUDE\.md|\.agents/|docs/agents/|SKILL\.md|\bwayfinder\b)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex AdrFileNameRegex = new(@"^(\d{4})-.+\.md$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex AdrDateRegex = new(@"^\d{4}-\d{2}-\d{2}$", RegexOptions.Compiled);
+    private static readonly Regex AdrSupersededByRegex = new(@"^ADR-(\d{4})$", RegexOptions.Compiled);
+    private static readonly Regex MakeTargetRefRegex = new(@"`make\s+([A-Za-z0-9<][A-Za-z0-9_<>.-]*)(?:\s[^`]*)?`", RegexOptions.Compiled);
+    private static readonly Regex MakefileTargetDefRegex = new(@"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?!=)", RegexOptions.Compiled);
+    private static readonly Regex MakefilePhonyRegex = new(@"^\.PHONY\s*:\s*(.+)$", RegexOptions.Compiled);
+    private const int AgentsSoftMaxLines = 80;
+    private const long AgentsSoftMaxBytes = 6 * 1024;
 
     private static readonly string[] RetiredScripts =
     [
@@ -170,6 +184,21 @@ public static class RepoHygieneChecker
 
         // 13. Retired legacy directories and retired M15 contract literals.
         CheckRetiredDirsAndLiterals(root, failures);
+
+        // 14. Zero shell dialect in root Makefile recipes.
+        CheckMakefilePortable(root, failures);
+
+        // 15. Root README.md zero Agent Context intrusion.
+        CheckReadmeNoAgent(root, failures);
+
+        // 16. ADR frontmatter contract and docs/adr/README.md two-way alignment.
+        var retiredAdrPaths = CheckAdrContracts(root, failures);
+
+        // 17. Active docs backtick `make <target>` references match root Makefile targets.
+        CheckMakeTargetReferences(root, docFiles, retiredAdrPaths, failures);
+
+        // 18. Non-blocking soft WARN when AGENTS.md exceeds budget threshold.
+        CheckAgentsBudgetWarning(root, writer);
 
         if (failures.Count > 0)
         {
@@ -1046,6 +1075,431 @@ public static class RepoHygieneChecker
                 failures.Add($"[hygiene:retired-literal] {relLit} references retired M15 contract literal '{lm.Value}'");
                 break;
             }
+        }
+    }
+
+    private static void CheckMakefilePortable(string root, List<string> failures)
+    {
+        var makefilePath = Path.Combine(root, "Makefile");
+        if (!File.Exists(makefilePath))
+        {
+            return;
+        }
+
+        var lines = File.ReadAllLines(makefilePath, Encoding.UTF8);
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var raw = lines[i];
+            var lineNo = i + 1;
+            var trimmedStart = raw.TrimStart();
+            if (trimmedStart.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (MakefileShellFuncRegex.IsMatch(raw))
+            {
+                failures.Add($"[hygiene:makefile-portable] Makefile:{lineNo} uses forbidden $(shell ...) function.");
+                continue;
+            }
+
+            if (!raw.StartsWith('\t'))
+            {
+                continue;
+            }
+
+            var recipe = raw.TrimStart('\t').TrimStart('@', '-', '+').TrimStart();
+            if (string.IsNullOrEmpty(recipe) || recipe.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (recipe.StartsWith("$(info", StringComparison.Ordinal) ||
+                recipe.StartsWith("$(error", StringComparison.Ordinal) ||
+                recipe.StartsWith("$(warning", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var isDotnet =
+                recipe.StartsWith("$(DOTNET)", StringComparison.Ordinal) ||
+                recipe.Equals("dotnet", StringComparison.Ordinal) ||
+                recipe.StartsWith("dotnet ", StringComparison.Ordinal);
+
+            if (!isDotnet)
+            {
+                failures.Add($"[hygiene:makefile-portable] Makefile:{lineNo} recipe must invoke $(DOTNET)/dotnet or GNU Make $(info)/$(error) without shell commands: {recipe}");
+                continue;
+            }
+
+            var opMatch = MakefileShellOperatorRegex.Match(recipe);
+            if (opMatch.Success)
+            {
+                failures.Add($"[hygiene:makefile-portable] Makefile:{lineNo} recipe contains non-portable shell operator '{opMatch.Value}': {recipe}");
+            }
+        }
+    }
+
+    private static void CheckReadmeNoAgent(string root, List<string> failures)
+    {
+        var readmePath = Path.Combine(root, "README.md");
+        if (!File.Exists(readmePath))
+        {
+            return;
+        }
+
+        var rawText = File.ReadAllText(readmePath, Encoding.UTF8);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in ReadmeNoAgentRegex.Matches(rawText))
+        {
+            if (seen.Add(match.Value))
+            {
+                failures.Add($"[hygiene:readme-no-agent] README.md must stay human-only and must not reference Agent Context identifier '{match.Value}'");
+            }
+        }
+    }
+
+    private static HashSet<string> CheckAdrContracts(string root, List<string> failures)
+    {
+        var retiredAdrPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var adrDir = Path.Combine(root, "docs", "adr");
+        if (!Directory.Exists(adrDir))
+        {
+            return retiredAdrPaths;
+        }
+
+        var adrFiles = Directory.EnumerateFiles(adrDir, "*.md", SearchOption.TopDirectoryOnly)
+            .Select(Path.GetFullPath)
+            .Where(f => AdrFileNameRegex.IsMatch(Path.GetFileName(f)))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (adrFiles.Count == 0)
+        {
+            return retiredAdrPaths;
+        }
+
+        var adrByNumber = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var adrFile in adrFiles)
+        {
+            var fileName = Path.GetFileName(adrFile);
+            var num = AdrFileNameRegex.Match(fileName).Groups[1].Value;
+            adrByNumber[num] = fileName;
+        }
+
+        var adrStatusByFileName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var adrFile in adrFiles)
+        {
+            var fileName = Path.GetFileName(adrFile);
+            var rel = RepoRootResolver.ConvertToRepoRelativePath(root, adrFile);
+            var ownNum = AdrFileNameRegex.Match(fileName).Groups[1].Value;
+            var lines = File.ReadAllLines(adrFile, Encoding.UTF8);
+
+            if (!TryParseYamlFrontmatter(lines, out var fields))
+            {
+                failures.Add($"[hygiene:adr-contract] {rel} is missing valid YAML frontmatter ('---' ... '---').");
+                continue;
+            }
+
+            if (!fields.TryGetValue("status", out var status) ||
+                (!string.Equals(status, "Accepted", StringComparison.Ordinal) &&
+                 !string.Equals(status, "Superseded", StringComparison.Ordinal) &&
+                 !string.Equals(status, "Deprecated", StringComparison.Ordinal)))
+            {
+                failures.Add($"[hygiene:adr-contract] {rel} has invalid or missing frontmatter 'status' (expected Accepted|Superseded|Deprecated).");
+            }
+            else
+            {
+                adrStatusByFileName[fileName] = status;
+                if (string.Equals(status, "Superseded", StringComparison.Ordinal) ||
+                    string.Equals(status, "Deprecated", StringComparison.Ordinal))
+                {
+                    retiredAdrPaths.Add(adrFile);
+                }
+            }
+
+            if (!fields.TryGetValue("date", out var dateVal) ||
+                !AdrDateRegex.IsMatch(dateVal) ||
+                !DateOnly.TryParseExact(dateVal, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            {
+                failures.Add($"[hygiene:adr-contract] {rel} has invalid or missing frontmatter 'date' (expected YYYY-MM-DD).");
+            }
+
+            if (string.Equals(status, "Superseded", StringComparison.Ordinal))
+            {
+                if (!fields.TryGetValue("superseded_by", out var supersededBy) ||
+                    !AdrSupersededByRegex.IsMatch(supersededBy))
+                {
+                    failures.Add($"[hygiene:adr-contract] {rel} is Superseded and must specify 'superseded_by: ADR-NNNN'.");
+                }
+                else
+                {
+                    var targetNum = AdrSupersededByRegex.Match(supersededBy).Groups[1].Value;
+                    if (string.Equals(targetNum, ownNum, StringComparison.Ordinal) || !adrByNumber.ContainsKey(targetNum))
+                    {
+                        failures.Add($"[hygiene:adr-contract] {rel} specifies 'superseded_by: {supersededBy}' which does not point to another existing ADR.");
+                    }
+                }
+            }
+
+            if (string.Equals(status, "Deprecated", StringComparison.Ordinal))
+            {
+                if (!fields.TryGetValue("deprecated_reason", out var reason) || string.IsNullOrWhiteSpace(reason))
+                {
+                    failures.Add($"[hygiene:adr-contract] {rel} is Deprecated and must specify a non-empty 'deprecated_reason'.");
+                }
+            }
+        }
+
+        var indexPath = Path.Combine(adrDir, "README.md");
+        if (!File.Exists(indexPath))
+        {
+            failures.Add("[hygiene:adr-contract] docs/adr/README.md index is required when ADR files exist.");
+            return retiredAdrPaths;
+        }
+
+        var indexedActive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var indexedHistorical = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var indexLines = GetUnfencedLines(File.ReadAllLines(indexPath, Encoding.UTF8));
+        var currentSection = "none";
+
+        foreach (var line in indexLines)
+        {
+            var hm = HeadingLineRegex.Match(line);
+            if (hm.Success)
+            {
+                var heading = hm.Groups[1].Value;
+                if (heading.Contains("Accepted", StringComparison.OrdinalIgnoreCase) || heading.Contains("活跃", StringComparison.Ordinal))
+                {
+                    currentSection = "active";
+                }
+                else if (heading.Contains("Superseded", StringComparison.OrdinalIgnoreCase) ||
+                         heading.Contains("Deprecated", StringComparison.OrdinalIgnoreCase) ||
+                         heading.Contains("历史", StringComparison.Ordinal))
+                {
+                    currentSection = "historical";
+                }
+                else
+                {
+                    currentSection = "none";
+                }
+
+                continue;
+            }
+
+            if (currentSection == "none")
+            {
+                continue;
+            }
+
+            foreach (Match lm in MarkdownLinkRegex.Matches(line))
+            {
+                var rawTarget = lm.Groups[1].Value;
+                if (ExternalSchemeRegex.IsMatch(rawTarget))
+                {
+                    continue;
+                }
+
+                var hashIdx = rawTarget.IndexOf('#');
+                var filePart = hashIdx >= 0 ? rawTarget[..hashIdx] : rawTarget;
+                if (filePart.StartsWith("./", StringComparison.Ordinal))
+                {
+                    filePart = filePart[2..];
+                }
+
+                if (filePart.Contains('/') || !AdrFileNameRegex.IsMatch(filePart))
+                {
+                    continue;
+                }
+
+                if (currentSection == "active")
+                {
+                    indexedActive.Add(filePart);
+                }
+                else
+                {
+                    indexedHistorical.Add(filePart);
+                }
+            }
+        }
+
+        foreach (var both in indexedActive.Intersect(indexedHistorical, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"[hygiene:adr-contract] docs/adr/README.md lists {both} in both Active and Historical sections.");
+        }
+
+        foreach (var activeEntry in indexedActive)
+        {
+            if (!adrStatusByFileName.TryGetValue(activeEntry, out var st) ||
+                !string.Equals(st, "Accepted", StringComparison.Ordinal))
+            {
+                failures.Add($"[hygiene:adr-contract] docs/adr/README.md Active section references {activeEntry} which is missing or not Accepted.");
+            }
+        }
+
+        foreach (var histEntry in indexedHistorical)
+        {
+            if (!adrStatusByFileName.TryGetValue(histEntry, out var st) ||
+                (!string.Equals(st, "Superseded", StringComparison.Ordinal) &&
+                 !string.Equals(st, "Deprecated", StringComparison.Ordinal)))
+            {
+                failures.Add($"[hygiene:adr-contract] docs/adr/README.md Historical section references {histEntry} which is missing or not Superseded/Deprecated.");
+            }
+        }
+
+        foreach (var (fileName, status) in adrStatusByFileName)
+        {
+            if (string.Equals(status, "Accepted", StringComparison.Ordinal))
+            {
+                if (!indexedActive.Contains(fileName))
+                {
+                    failures.Add($"[hygiene:adr-contract] docs/adr/{fileName} (Accepted) is missing from docs/adr/README.md Active section.");
+                }
+            }
+            else if (!indexedHistorical.Contains(fileName))
+            {
+                failures.Add($"[hygiene:adr-contract] docs/adr/{fileName} ({status}) is missing from docs/adr/README.md Historical section.");
+            }
+        }
+
+        return retiredAdrPaths;
+    }
+
+    private static bool TryParseYamlFrontmatter(string[] lines, out Dictionary<string, string> fields)
+    {
+        fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (lines.Length < 3 || !string.Equals(lines[0].Trim(), "---", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var closingIndex = -1;
+        for (var i = 1; i < lines.Length; i++)
+        {
+            if (string.Equals(lines[i].Trim(), "---", StringComparison.Ordinal))
+            {
+                closingIndex = i;
+                break;
+            }
+        }
+
+        if (closingIndex < 0)
+        {
+            return false;
+        }
+
+        for (var i = 1; i < closingIndex; i++)
+        {
+            var trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith('#'))
+            {
+                continue;
+            }
+
+            var colon = trimmed.IndexOf(':');
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            var key = trimmed[..colon].Trim();
+            var val = trimmed[(colon + 1)..].Trim();
+            if (val.Length >= 2 &&
+                ((val[0] == '"' && val[^1] == '"') || (val[0] == '\'' && val[^1] == '\'')))
+            {
+                val = val[1..^1].Trim();
+            }
+
+            fields[key] = val;
+        }
+
+        return true;
+    }
+
+    private static void CheckMakeTargetReferences(
+        string root,
+        List<string> docFiles,
+        HashSet<string> retiredAdrPaths,
+        List<string> failures)
+    {
+        var makefilePath = Path.Combine(root, "Makefile");
+        if (!File.Exists(makefilePath))
+        {
+            return;
+        }
+
+        var validTargets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var raw in File.ReadAllLines(makefilePath, Encoding.UTF8))
+        {
+            if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith('\t') || raw.TrimStart().StartsWith('#'))
+            {
+                continue;
+            }
+
+            var phonyMatch = MakefilePhonyRegex.Match(raw);
+            if (phonyMatch.Success)
+            {
+                foreach (var token in phonyMatch.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    validTargets.Add(token.Trim());
+                }
+
+                continue;
+            }
+
+            var targetMatch = MakefileTargetDefRegex.Match(raw);
+            if (targetMatch.Success)
+            {
+                validTargets.Add(targetMatch.Groups[1].Value);
+            }
+        }
+
+        if (validTargets.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var doc in docFiles)
+        {
+            var relDoc = RepoRootResolver.ConvertToRepoRelativePath(root, doc);
+            if (ArchiveDocExemptRegex.IsMatch(relDoc) ||
+                GeneratedDocRegex.IsMatch(relDoc) ||
+                retiredAdrPaths.Contains(doc))
+            {
+                continue;
+            }
+
+            var unfenced = StripFencedCodeBlocks(File.ReadAllText(doc, Encoding.UTF8));
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match m in MakeTargetRefRegex.Matches(unfenced))
+            {
+                var target = m.Groups[1].Value;
+                if (target.Contains('<') || target.Contains('>'))
+                {
+                    continue;
+                }
+
+                if (!validTargets.Contains(target) && reported.Add(target))
+                {
+                    failures.Add($"[hygiene:make-target-ref] {relDoc} references unknown Makefile target 'make {target}'");
+                }
+            }
+        }
+    }
+
+    private static void CheckAgentsBudgetWarning(string root, TextWriter writer)
+    {
+        var agentsPath = Path.Combine(root, "AGENTS.md");
+        if (!File.Exists(agentsPath))
+        {
+            return;
+        }
+
+        var lineCount = File.ReadAllLines(agentsPath, Encoding.UTF8).Length;
+        var byteCount = new FileInfo(agentsPath).Length;
+        if (lineCount > AgentsSoftMaxLines || byteCount > AgentsSoftMaxBytes)
+        {
+            writer.WriteLine($"WARN [hygiene:agents-budget] AGENTS.md is {lineCount} lines / {byteCount} bytes (soft threshold: {AgentsSoftMaxLines} lines / {AgentsSoftMaxBytes} bytes); consider running context-audit.");
         }
     }
 

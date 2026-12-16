@@ -1,7 +1,11 @@
+---
+status: Accepted
+date: 2026-12-15
+---
+
 # ADR-0018：统一结构化日志架构、双通道解耦与编译期护栏
 
-- **状态**：Accepted
-- **日期**：2026-12-15
+- **现状文档**：双通道输出与统一结构化日志现状见 [ARCHITECTURE.md](../../ARCHITECTURE.md)
 - **关联规格**：[结构化日志架构父规格 #499](https://github.com/fanxiao92/godot-pal/issues/499)（设计脉络 [#489](https://github.com/fanxiao92/godot-pal/issues/489)，决策子票 [#490](https://github.com/fanxiao92/godot-pal/issues/490)–[#494](https://github.com/fanxiao92/godot-pal/issues/494)、[#496](https://github.com/fanxiao92/godot-pal/issues/496)–[#498](https://github.com/fanxiao92/godot-pal/issues/498)；分阶段实施子票 [#500](https://github.com/fanxiao92/godot-pal/issues/500)、[#501](https://github.com/fanxiao92/godot-pal/issues/501)、[#502](https://github.com/fanxiao92/godot-pal/issues/502)、[#503](https://github.com/fanxiao92/godot-pal/issues/503)）
 - **演进关系**：建立全仓库（`Pal.Core`、`Pal.BattleSolver`、控制台 CLI 主机与 `Pal.Game` Godot 主机）统一的结构化日志基线；与 [ADR-0014](0014-multi-worktree-godot-concurrency-and-external-pck.md)（多 worktree `user://` 隔离）、[ADR-0016](0016-three-layer-asset-closure-guardrails.md)（三层资产闭环）及 [ADR-0017](0017-canonical-external-pck-single-source-of-truth.md)（单一命令行入口 `--assets-pck-dir` 与外部 `.pck` 单一真相源）正交协作，不新增任何命令行参数或环境变量。
 
@@ -17,10 +21,7 @@
 
 ## 核心领域术语
 
-- **`ProtocolOutput` / `TextWriter`（通道 1：协议与数据输出）**：面向机器解析或固定契约的原始输出通道，永久与 `ILogger` / Serilog 解耦，不受日志级别、模板或配置文件影响。CLI 主机通过显式 `TextWriter` 输出结构化载荷（JSON、`PAL_SUMMARY_JSON=`、路径、Markdown、`--help`）与契约 `stderr` 错误行；`Pal.Game` 通过薄封装 `ProtocolOutput` 输出既有机器标记（`PAL_GAME_READY:`、`PAL_WORLD_MANIFEST_LOADED:`、`PAL_WORLD_LOAD_FAILED:`、`PAL_PREPARE_*`、`PAL_PACK_EXTERNAL_ASSETS:` 及启动/准备失败 `stderr` 诊断）。
-- **`ILogger<T>`（通道 2：统一结构化日志）**：全仓库唯一的诊断日志接口。每个类型仅使用单一类别（`TSelf` 完整类型名），通过 `LogLevel` 分层（`Debug` 记录细粒度步骤，`Information` 记录粗粒度里程碑与摘要）并配合 `[LoggerMessage]` 源码生成强类型事件名与结构化参数；禁止拆设 `Pal.Summary.*` 第二类别、禁止 `BeginScope`、禁止全局数字 `EventId` 号段。
-- **`GodotLogEventSink`**：`src/Pal.Game` 内维护的薄 `ILogEventSink`（约 50 行），将 `Verbose`/`Debug`/`Information` 纯文本路由至 `GD.Print`（绝不使用 `GD.PrintRich` 或 ANSI 转义码），`Warning` 路由至 `GD.PushWarning`，`Error`/`Fatal` 路由至 `GD.PushError`，天然接入 Godot 编辑器着色与 `ERROR:` 失败门禁。
-- **`LogPathRedactor`**：位于 `Pal.Core` 的纯 .NET 确定性路径脱敏与相对化原语，将本机绝对路径规范化为 `<worktree>/...`、`<external-assets>/...` 或 `<home>/...`，同时原样保留 Godot 虚拟路径 `res://...` 与 `user://...`，防止用户私密目录泄漏至日志或 CI 产物。
+本文涉及的“双通道输出”“日志路径脱敏”等领域术语统一维护于根目录 [GLOSSARY.md](../../GLOSSARY.md)。
 
 ## 决策
 

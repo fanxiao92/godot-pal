@@ -1,0 +1,53 @@
+# Architecture
+
+本文档面向人类维护者，提供 `godot-pal` 的高层架构鸟瞰、模块边界、关键不变量与横切机制。按子系统深入阅读请见 [docs/README.md](docs/README.md)。
+
+## 1. Bird's Eye View
+
+`godot-pal` 采用**两阶段完全隔离**的架构：离线转换阶段与游戏运行时阶段之间隔着一道不可逾越的硬墙。
+
+```text
+[阶段一 · 离线转换与打包]
+本地原始 MKF 归档 (PAL_RAW_DATA_DIR)
+  ──▶ Pal.Extract (解析数据/脚本/图像/音频)
+  ──▶ Godot Headless 导入 (12 域原生资源)
+  ──▶ 层 A 全量闭环审计 (CampaignClosureAuditor)
+  ──▶ 外部只读双包: pal-assets.pck + pal-audio.pck (虚拟根 res://Assets/Pal)
+
+====================== 硬边界（运行时零 MKF 依赖）======================
+
+[阶段二 · 游戏运行时]
+外部只读双 .pck ──▶ Pal.Game (外壳 / 路线 C 渲染 / 音频播放 / 存档 I/O)
+                        ↕ 命令与不可变状态快照
+                    Pal.Core (纯 .NET 确定性规则 / 事件 VM / 战斗 / 音频合成)
+```
+
+运行时只通过单一虚拟根 `res://Assets/Pal` 消费打包后的原生资源，游戏代码中不包含任何原始 MKF 解析逻辑。无版权自动化测试则通过纯代码合成的 `SyntheticCampaignFixture` 复现与生产一致的 11 必选域契约，实现离线 CI 与实机资产的正交解耦。
+
+## 2. Codemap
+
+- **`src/Pal.Core`**：纯 .NET 核心领域库。承载多场景世界状态（`DynamicEventWorld`）、`trigger`/`auto` 脚本解释器（`SharedScriptInterpreter` / `TriggerScriptSession`）、经典战斗状态机（`ClassicBattleSession` / `BattleSession`）、原版 LCG（`OriginalBattleRandom`）、跨场景稀疏增量存档（`PlayerSaveRestorePlan`）、RIX/OPL2 实时音频合成（`RixSequencer` / `Opl2Synth`）、RNG 过场解码及路径脱敏（`LogPathRedactor`）。
+- **`src/Pal.BattleSolver`**：纯 .NET 离线战斗求解库。复用 `Pal.Core` 无头战斗执行器进行确定性束搜索、生成近失轨迹诊断与离线装备换装假设推演。
+- **`src/Pal.Game`**：Godot .NET 运行时客户端。唯一命令行入口为 `GameStartup`；负责外部双 `.pck` 挂载与 11 域启动硬校验、320×200 路线 C 索引调色板分层渲染（`PalLutPaletteController` / `PalUiBoxDrawer` / `PalIndexedTextBuffer`）、点阵字库渲染（`PalDialogueFont`）、音频输出、输入映射与 E2E 驱动。
+- **`tools/Pal.Cli`**：跨平台统一工程前端。封装测试分层编排、多 worktree 并发护栏锁、架构与仓库卫生检查（`UnitBoundaryChecker` / `RepoHygieneChecker`）、固定版 Godot 管理、资产打包/审计、纯 .NET 只读世界巡检与 Win64 空壳打包。
+- **`tools/Pal.Extract`**：离线资产与数据工具链。解析原版 98 柔情版 15 个 MKF 归档与词表/消息表，执行忠实低层脚本转写、层 A 实料闭环审计（`Win95AssetBaseline` / `CampaignClosureAuditor`）以及能力与资产消费账本实时导出（`CapabilityLedgerExporter` / `AssetConsumptionRegistry`）。
+- **`tools/Pal.SolveBattle`**：离线战斗求解命令行包装器，对外契约见 [tools/Pal.SolveBattle/README.md](tools/Pal.SolveBattle/README.md)。
+- **`tools/Pal.Analyzers`**：Roslyn 编译期护栏分析器，将核心边界规则（如禁用 `OS.GetCmdlineArgs`、禁用原始二进制日志载荷、禁止 Godot 节点生命周期误用）固化为编译错误。
+- **`tests/`**：按依赖严格分层的测试套件——纯 .NET 单元与集成测试（`Pal.Core.UnitTests`、`Pal.BattleSolver.*`、`Pal.Extract.*`、`Pal.Cli.Tests`、`Pal.Analyzers.Tests`）、离线准备测试（`Pal.Prepare.Tests`）以及独立 GdUnit4 游戏测试工程（`Pal.Game.Tests`）。
+
+## 3. Architectural Invariants
+
+以下是单读局部代码不易察觉、但全仓强制执行的架构不变量：
+
+1. **纯核心零引擎依赖**：`Pal.Core`、`Pal.BattleSolver` 及其纯 .NET 单元测试项目严禁引用 `GodotSharp` 或任何具体日志实现包（仅允许 `Microsoft.Extensions.Logging.Abstractions`），由 `UnitBoundaryChecker` 在 CI 机械校验。
+2. **生产零原始 MKF 与零静默回退**：生产客户端只能从外部只读双 `.pck`（`res://Assets/Pal`）启动；`Main` 启动时硬校验全部 11 个必选资源域，缺字、缺包或清单异常一律 fail-closed，绝不静默回退至系统字体、占位纹理或旧格式分支。
+3. **单一入口与确定性战斗边界**：生产客户端仅 `GameStartup` 读取命令行参数且只接受 `--assets-pck-dir`（由 `PAL0013` 编译期锁死）；战斗核心仅消费显式构造的 `BattleSetup` 与规范固定数据（`BattleDataRepository`），战斗表现层与核心状态机解耦。
+4. **版权与参考源隔离**：仓库永不提交任何原版/派生素材、外部 `.pck` 或导出战斗快照；`reference/sdlpal/` 仅作只读规格参考，永不编译、永不进入构建或 CI 链路。
+5. **非自包含与可复现执行**：本地引擎执行禁止 Godot `_sc_`/`._sc_` 自包含模式，确保多 worktree 间 `user://` 与着色器缓存严格隔离。
+
+## 4. Cross-Cutting Concerns
+
+- **三层防遗漏资产闭环**：通过层 A（本地实料 100% 准备审计）、层 B（无版权 CI 消费账本与编译期封禁）与层 C（运行时脱敏探针与 E2E 必达门禁）防止原版资产遗漏或占位回流。详见 [docs/design/assets-and-pck.md](docs/design/assets-and-pck.md) 与 [ADR-0016](docs/adr/0016-three-layer-asset-closure-guardrails.md)。
+- **双通道结构化日志**：机器协议输出（`ProtocolOutput` / `TextWriter`）与人类诊断日志（`ILogger<T>` + `[LoggerMessage]` + `Serilog` 组合根 + `GodotLogEventSink`）物理隔离，配合 `LogPathRedactor` 与 `PAL0015`/`CA2254`/`CA1848` 守住隐私与热路径零分配。详见 [ADR-0018](docs/adr/0018-structured-logging-architecture.md)。
+- **多 worktree 并发护栏锁**：以 git worktree 为并发隔离单位，通过固定三层加锁序（worktree 引擎锁 → GPU 槽位池 / Reference Oracle 互斥锁 → 金图写锁）和进程级 `user://` 重定向实现安全并发。详见 [docs/testing.md](docs/testing.md) 与 [ADR-0014](docs/adr/0014-multi-worktree-godot-concurrency-and-external-pck.md)。
+- **机械化防漂移护栏**：依赖拓扑（`UnitBoundaryChecker`）、仓库卫生与死链（`RepoHygieneChecker`）、测试影响映射（`affected-map.json`）、能力/资产账本（`make check-ledger`）及 Roslyn 分析器（`Pal.Analyzers`）共同构成自动化真源门禁。

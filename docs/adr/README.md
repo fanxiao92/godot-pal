@@ -1,0 +1,21 @@
+# 架构决策记录（ADR）
+
+本目录收录 `godot-pal` 中**难以逆转、无上下文令人费解、且经过真实方案权衡**的架构决策记录（Architecture Decision Records）。
+
+- **与常青文档的边界**：ADR 仅记录“当初为什么这样选”，实施完毕即作为历史快照冻结；系统当前实现与操作说明见 [ARCHITECTURE.md](../../ARCHITECTURE.md)、[docs/design/](../README.md) 与 [GLOSSARY.md](../../GLOSSARY.md)。
+- **三态状态机**：每份 ADR 顶部通过 YAML frontmatter 声明 `status`（仅允许 `Accepted` / `Superseded` / `Deprecated`）与 `date`（`YYYY-MM-DD`）。`Superseded` 必填 `superseded_by: ADR-NNNN`，`Deprecated` 必填 `deprecated_reason`。
+- **原地保留、编号永不复用**：退役的 ADR 原地保留在 `docs/adr/NNNN-*.md`（不搬迁至子目录，避免 Issue/PR/代码注释断链），仅从此索引的“活跃 ADR”区移至“历史 ADR”区。
+
+## 活跃 ADR（Accepted）
+
+| 编号 | 决策主题 | 拍板日期 | 对应现状文档 |
+| :--- | :--- | :--- | :--- |
+| ADR-0014 | [多 git worktree 并行运行本地 Godot、独立只读 `.pck` 挂载与分级护栏锁](0014-multi-worktree-godot-concurrency-and-external-pck.md) | 2026-12-07 | [ARCHITECTURE.md](../../ARCHITECTURE.md)、[testing.md](../testing.md) |
+| ADR-0015 | [路线 C 分层混合 UI 渲染与四类码位点阵字库](0015-route-c-layered-ui-and-four-class-bitmap-font.md) | 2026-12-08 | [rendering-and-audio.md](../design/rendering-and-audio.md) |
+| ADR-0016 | [三层防遗漏资产闭环护栏架构](0016-three-layer-asset-closure-guardrails.md) | 2026-12-08 | [assets-and-pck.md](../design/assets-and-pck.md) |
+| ADR-0017 | [外部 `.pck` 单一真相源与无版权最小合成测试替身架构](0017-canonical-external-pck-single-source-of-truth.md) | 2026-12-12 | [assets-and-pck.md](../design/assets-and-pck.md) |
+| ADR-0018 | [统一结构化日志架构、双通道解耦与编译期护栏](0018-structured-logging-architecture.md) | 2026-12-15 | [ARCHITECTURE.md](../../ARCHITECTURE.md) |
+
+## 历史 ADR（Superseded / Deprecated）
+
+_当前暂无已退役 ADR。当某项既有决策被新 ADR 取代或依赖前提消失时，将其从上方移入本区并附替代链接或退役原因，原文件原地保留。_

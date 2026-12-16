@@ -1,7 +1,11 @@
+---
+status: Accepted
+date: 2026-12-07
+---
+
 # ADR-0014：多 git worktree 并行运行本地 Godot、独立只读 `.pck` 挂载与分级护栏锁
 
-- **状态**：Accepted（M15 `#458` 同步修订）
-- **日期**：2026-12-07（修订：2026-12-12）
+- **现状文档**：并发隔离与分级护栏锁现状见 [ARCHITECTURE.md](../../ARCHITECTURE.md) 与 [开发、验证分层与本地并发指南](../testing.md)
 - **关联规格**：[父规格 #435](https://github.com/fanxiao92/godot-pal/issues/435)（实施子票 [#436](https://github.com/fanxiao92/godot-pal/issues/436)、[#437](https://github.com/fanxiao92/godot-pal/issues/437)、[#438](https://github.com/fanxiao92/godot-pal/issues/438)、[#439](https://github.com/fanxiao92/godot-pal/issues/439)）；外部 `.pck` 单一真相源见 [ADR-0017](0017-canonical-external-pck-single-source-of-truth.md)
 - **演进关系**：演进早期“全局无条件串行锁”条款为“单 worktree 内串行、跨 worktree 隔离并发 + 分级全局护栏锁”（完整保留单条主线战役分段检查点串行接力）；完整维持仓外 Reference Oracle 的独占互斥与合规隔离边界；全面对接 [ADR-0017](0017-canonical-external-pck-single-source-of-truth.md) 的外部只读双 `.pck` 单一真相源契约。
 

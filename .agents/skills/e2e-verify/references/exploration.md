@@ -34,9 +34,7 @@ All YAML actions drive real input and observe real production boundaries (`Main.
 2. **Separate functional failure from liveness/timeout**:
    - Observed the expected `UpdateCompleted` boundary but landed in the wrong state/position/flag -> **functional/script defect** (fix the scenario navigation or production bug).
    - Never observed the required production boundary before a wait/run timeout -> **liveness/timeout anomaly**; preserve the exact wait identity, input/update counts, and raw logs, and stop rather than extending waits or retrying blindly.
-3. **Preflight coordinates & static guards before GPU runs**:
-   - Use pure-.NET `make inspect ARGS="..."` (no Godot lock, no disk writes) to query `--scene-graph <from..to>`, verify walkability + `FindSearchTarget` 13-sample rays via `--walk-check <sceneId> --from x,y --to x,y --interact`, and scan retail script/magic anomalies via `--corpus-audit` before spending GPU time.
-   - Never reference `worldBattle.active` or `battle.active` inside a `walk_to` `condition` when `autoBattleOnEncounter: true` (this skips `RunSolvedBattlesAsync` and is rejected statically by `YamlScenarioSchema` and `check-arch`).
+3. **Preflight coordinates before GPU runs**: Use pure-.NET `make inspect` (see Section 4) to verify scene graphs, walkability, and script/magic anomalies before spending GPU time.
 4. **Avoid brittle timing**:
    - Anchor steps on observable game state (`assert`, `advance_dialogue`, `walk_to`, `checkpoint`) instead of fixed frame delays.
    - For time-advancing animations (red fade, RNG cutscenes, screen wave, palette/interlaced fades), `wait` for an observable converged or visible state probe (e.g. `storyRedFadeStep >= 32`, `cutscene.rngFramesPresented >= 16`) before `capture` instead of relying on `settleFrames`.
