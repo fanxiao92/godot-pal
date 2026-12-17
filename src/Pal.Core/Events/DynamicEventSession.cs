@@ -1476,8 +1476,9 @@ public sealed class DynamicEventSession
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
     private readonly Stack<ParkedWait> parkedWaits = new();
-    private sealed record ParkedWait(TriggerScriptSession Trigger, bool WritesBackEntry,
+    private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
         int? OnEnterSceneId, DynamicEventTriggerRequest? Request, int ObjectIndex);
+    private readonly Stack<(TriggerTransitionRequest Request, int ObjectId, TriggerScriptSession? Owner)> autoTransitions = new();
     private bool triggerWritesBackEntry = true;
     private int? triggerOnEnterSceneId;
 
@@ -1490,7 +1491,8 @@ public sealed class DynamicEventSession
     /// <summary>True after fadeToRed (0x004F) executes in auto or trigger context.</summary>
     public bool FadedToRed { get; private set; }
     /// <summary>Pending transition parked by a shared instruction in auto context (e.g. fadeOut/delay/waitForAnyKey).</summary>
-    public TriggerTransitionRequest? PendingAutoTransition { get; private set; }
+    public TriggerTransitionRequest? PendingAutoTransition =>
+        autoTransitions.TryPeek(out var top) && top.Owner == Trigger ? top.Request : null;
     /// <summary>Pending reload parked by requestReload (0x004E) in auto context.</summary>
     public TriggerLostReloadRequest? PendingAutoLostReload { get; private set; }
     /// <summary>Pending ending sequence parked by quitGame (0x00A0) in auto context.</summary>
@@ -1633,7 +1635,7 @@ public sealed class DynamicEventSession
     public bool AcknowledgeAutoTransition(Guid requestId)
     {
         if (PendingAutoTransition is not { } req || req.Id != requestId) return false;
-        PendingAutoTransition = null;
+        autoTransitions.Pop();
         return true;
     }
 
@@ -1772,8 +1774,10 @@ public sealed class DynamicEventSession
     {
         // SDL_TICKS_PASSED contract shared with exploration; a late tick advances once, never twice.
         if (!updateClock.TakeDue(ticksMilliseconds)) return false;
-        if (PendingAutoTransition is not null || PendingAutoLostReload is not null
-            || PendingAutoEnding is not null || PendingAutoShopRequest is not null) return false;
+        if (PendingAutoLostReload is not null || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
+            return false;
+        if (PendingAutoTransition is { } auto)
+            return auto.SceneFrameCount > 0 && AdvanceSceneTransition(auto, AcknowledgeAutoTransition);
         switch (Phase)
         {
             case DynamicEventPhase.Trigger:
@@ -1789,6 +1793,32 @@ public sealed class DynamicEventSession
             default:
                 return UpdateExploringTick(ticksMilliseconds);
         }
+    }
+
+    /// <summary>Advances one due menu-script frame without polling exploration input. A blocking
+    /// auto call retains its outer menu script on the same stack as a world trigger.</summary>
+    public bool AdvanceMenuScriptTick(TriggerScriptSession script, uint ticksMilliseconds)
+    {
+        ArgumentNullException.ThrowIfNull(script);
+        if (script.BoundWorld != world || PendingTrigger is not null || PendingAutoLostReload is not null
+            || PendingAutoEnding is not null || PendingAutoShopRequest is not null) return false;
+        if (Trigger is null)
+        {
+            if (Phase != DynamicEventPhase.Exploring || (script.Phase is not (TriggerScriptPhase.WaitingForSceneWait
+                or TriggerScriptPhase.WaitingForMovement) && script.PendingTransition is not { SceneFrameCount: > 0 }))
+                return false;
+            Trigger = script;
+            Phase = DynamicEventPhase.Trigger;
+        }
+        bool changed = PendingAutoTransition is { } auto
+            ? auto.SceneFrameCount > 0 && AdvanceSceneTransition(auto, AcknowledgeAutoTransition)
+            : UpdateTriggerTick(ticksMilliseconds);
+        if (Trigger == script && PendingAutoTransition is null)
+        {
+            Trigger = null;
+            Phase = DynamicEventPhase.Exploring;
+        }
+        return changed;
     }
 
     private bool UpdateTriggerTick(uint ticksMilliseconds)
@@ -1823,6 +1853,8 @@ public sealed class DynamicEventSession
                 if (arrived) trigger.AcknowledgeMovement(movement.Id, true);
                 return true;
             }
+            case TriggerScriptPhase.WaitingForTransition when trigger.PendingTransition is { SceneFrameCount: > 0 } transition:
+                return AdvanceSceneTransition(transition, trigger.AcknowledgeTransition);
             case TriggerScriptPhase.Completed:
                 CompleteTrigger(ticksMilliseconds);
                 return true;
@@ -1976,6 +2008,29 @@ public sealed class DynamicEventSession
         return new(Guid.NewGuid(), pos.FileId, pos.Label, obj.Id, obj.TriggerEntry);
     }
 
+    private bool AdvanceSceneTransition(TriggerTransitionRequest transition, Func<Guid, bool> acknowledge)
+    {
+        // Keep the last rendered frame up until the next FRAME_TIME boundary.
+        if (transition.SceneFramesCompleted == transition.SceneFrameCount)
+            return acknowledge(transition.Id);
+
+        if (transition.Kind == "moveViewport")
+        {
+            var command = events.CommandAt(transition.Position.SourceAddress);
+            world.MoveViewport(command.OffsetX, command.OffsetY, 1);
+        }
+        if (RunAutoScripts(runTriggers: false, activeTransition: transition)) FinishTransitionFrame(transition);
+        return true;
+    }
+
+    private void FinishTransitionFrame(TriggerTransitionRequest transition)
+    {
+        world.TickChaseSpeedCycles();
+        world.AdvanceFrameNumber();
+        ApplyWorld();
+        transition.SceneFramesCompleted++;
+    }
+
     private void FinishWaitTick(TriggerScriptSession trigger, TriggerSceneWaitRequest wait)
     {
         if (wait.UpdateGestures) CycleLeaderGesture();
@@ -2004,8 +2059,16 @@ public sealed class DynamicEventSession
             triggerWritesBackEntry = outer.WritesBackEntry;
             triggerOnEnterSceneId = outer.OnEnterSceneId;
             PendingTrigger = outer.Request;
-            var wait = outer.Trigger.PendingSceneWait!;
-            if (RunAutoScripts(wait.RunTriggers, outer.ObjectIndex)) FinishWaitTick(outer.Trigger, wait);
+            if (Trigger is null) Phase = DynamicEventPhase.Exploring;
+            if ((PendingAutoTransition ?? Trigger?.PendingTransition) is { SceneFrameCount: > 0 } transition)
+            {
+                if (RunAutoScripts(false, outer.ObjectIndex, transition)) FinishTransitionFrame(transition);
+            }
+            else
+            {
+                var wait = outer.Trigger!.PendingSceneWait!;
+                if (RunAutoScripts(wait.RunTriggers, outer.ObjectIndex)) FinishWaitTick(outer.Trigger, wait);
+            }
             return;
         }
         Trigger = null;
@@ -2018,14 +2081,17 @@ public sealed class DynamicEventSession
 
     // A blocking PAL_RunTriggerScript suspends PAL_GameUpdate inside the object loop.
     // Resume after this object's auto instruction, before its collision check.
-    private bool RunAutoScripts(bool runTriggers, int resumeAfterInstruction = -1)
+    private bool RunAutoScripts(bool runTriggers, int resumeAfterInstruction = -1,
+        TriggerTransitionRequest? activeTransition = null)
     {
         for (int i = Math.Max(0, resumeAfterInstruction); i < world.Objects.Count; i++)
         {
-            if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null
+            if (world.EnteringScene || (PendingAutoTransition is { } pending && pending != activeTransition) || PendingAutoLostReload is not null
                 || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
                 break;
             var obj = world.Objects[i];
+            // An auto instruction that owns an in-flight transition cannot run its successor yet.
+            if (autoTransitions.Count > 0 && autoTransitions.Any(t => t.ObjectId == obj.Id)) continue;
             if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
             {
                 var previous = Trigger;
@@ -2055,8 +2121,8 @@ public sealed class DynamicEventSession
             if (child.FadedToRed) FadedToRed = true;
             return;
         }
-        if (Trigger is { } outer)
-            parkedWaits.Push(new(outer, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, objectIndex));
+        if (Trigger is not null || PendingAutoTransition is { SceneFrameCount: > 0 })
+            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, objectIndex));
         Trigger = child;
         PendingTrigger = null;
         triggerWritesBackEntry = false;
@@ -2162,7 +2228,7 @@ public sealed class DynamicEventSession
                         return 0;
                     }
                     if (outcome.Transition is { } transition)
-                        PendingAutoTransition = transition;
+                        autoTransitions.Push((transition, obj.Id, Trigger));
                     if (outcome.Shop is { } shopRequest)
                         PendingAutoShopRequest = shopRequest;
                     return outcome.NextAddress;

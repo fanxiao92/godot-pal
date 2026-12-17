@@ -99,6 +99,93 @@ public sealed class MovementChaseSpatialOpcodesTests
         return bundle;
     }
 
+    private static DynamicEventSession StartSceneTransition(int opcode, string command)
+    {
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, opcode, command, 6);
+            SetCmd(cmds, 2, 0x0054, """{"op":"useNightPalette"}""", 6);
+            SetCmd(cmds, 4, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":1,"yOffset":0}""", 6);
+            SetCmd(cmds, 5, 0x0003, """{"op":"goto","to":"L0004","limit":0}""", 6);
+        });
+        var npc = new SceneObject(1, 224, 160, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42)) { AutoEntry = 4 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [npc]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 1, 0);
+        session.World.EnteringScene = true;
+        Assert.True(session.Update(0));
+        return session;
+    }
+
+    [Theory]
+    [InlineData(0x0093, "{\"op\":\"sceneFade\",\"step\":16}", 4)]
+    [InlineData(0x0093, "{\"op\":\"sceneFade\",\"step\":-24}", 3)]
+    [InlineData(0x0080, "{\"op\":\"toggleDayNightPalette\",\"paletteOnly\":0}", 32)]
+    public void Scene_fades_run_one_auto_instruction_per_frame_and_hold_the_last_frame(int opcode, string command, int frames)
+    {
+        var session = StartSceneTransition(opcode, command);
+        var trigger = session.Trigger!;
+        for (int i = 1; i <= frames; i++)
+        {
+            Assert.True(session.Update((uint)i * 100));
+            Assert.Equal(224 + i, session.World.Objects[0].X);
+            Assert.Equal((uint)i, session.World.FrameNumber);
+            Assert.Equal(TriggerScriptPhase.WaitingForTransition, trigger.Phase);
+        }
+        Assert.True(session.Update((uint)(frames + 1) * 100));
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.Equal((160, 112), (session.World.PartyOffsetX, session.World.PartyOffsetY));
+    }
+
+    [Fact]
+    public void Auto_scroll_advances_other_objects_without_reentering_the_scrolling_object()
+    {
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x007F, """{"op":"moveViewport","xOffset":-3,"yOffset":0,"frames":2}""", 6);
+            SetCmd(cmds, 2, 0x0054, """{"op":"useNightPalette"}""", 6);
+            SetCmd(cmds, 4, 0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}""", 6);
+            SetCmd(cmds, 5, 0x0003, """{"op":"goto","to":"L0004","limit":0}""", 6);
+        });
+        var director = new SceneObject(1, 192, 160, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42)) { AutoEntry = 1 };
+        var npc = director with { Id = 2, X = 224, AutoEntry = 4 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [director, npc]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 0, 0);
+        session.Update(0);
+        Assert.Equal("moveViewport", session.PendingAutoTransition?.Kind);
+        Assert.True(session.Update(100));
+        Assert.Equal((163, 225), (session.World.PartyOffsetX, session.World.Objects[1].X));
+        Assert.True(session.Update(200));
+        Assert.Equal((166, 226), (session.World.PartyOffsetX, session.World.Objects[1].X));
+        Assert.True(session.Update(300));
+        Assert.Null(session.PendingAutoTransition);
+        Assert.False(session.World.NightPalette);
+        session.Update(400);
+        Assert.True(session.World.NightPalette);
+    }
+
+    [Fact]
+    public void MoveViewport_scrolls_one_frame_at_a_time_with_autos_and_keeps_the_leader_fixed()
+    {
+        var session = StartSceneTransition(0x007F, """{"op":"moveViewport","xOffset":4,"yOffset":-2,"frames":3}""");
+        var world = session.World;
+        var trigger = session.Trigger!;
+        Assert.Equal((160, 112), (world.PartyOffsetX, world.PartyOffsetY));
+        Assert.True(session.Update(100));
+        Assert.Equal((156, 114, 225, 1u), (world.PartyOffsetX, world.PartyOffsetY, world.Objects[0].X, world.FrameNumber));
+        Assert.False(session.Update(199));
+        Assert.True(session.Update(200));
+        Assert.Equal((152, 116, 226, 2u), (world.PartyOffsetX, world.PartyOffsetY, world.Objects[0].X, world.FrameNumber));
+        Assert.True(session.Update(500)); // a late host update must not skip intermediate frames
+        Assert.Equal((148, 118, 227, 3u), (world.PartyOffsetX, world.PartyOffsetY, world.Objects[0].X, world.FrameNumber));
+        Assert.Equal((320, 320), (world.Leader.X, world.Leader.Y));
+        Assert.False(world.NightPalette);
+        Assert.False(session.Update(599));
+        Assert.True(session.Update(600));
+        Assert.True(world.NightPalette);
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.Equal(3u, world.FrameNumber);
+    }
+
     [Fact]
     public void WalkToSlow_0x0011_and_WalkToFast_0x007C_obey_dwFrameNum_parity_gate_while_WalkToFastest_0x0082_does_not()
     {

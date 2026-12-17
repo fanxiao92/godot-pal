@@ -75,8 +75,8 @@ public partial class Main
     private IReadOnlyList<BattleEquipMenuBinding>? worldEquipMenu;
     private IReadOnlyDictionary<int, BattleEquipmentObject>? worldEquipmentObjects;
 
-    /// <summary>Active world trigger script, giving priority to menu item/magic scripts while running.</summary>
-    public TriggerScriptSession? ActiveWorldTriggerScript => worldMenuScript ?? dynamicSession?.Trigger;
+    /// <summary>A nested auto call temporarily owns presentation even during a menu script.</summary>
+    public TriggerScriptSession? ActiveWorldTriggerScript => dynamicSession?.Trigger ?? worldMenuScript;
 
     private sealed class WorldTransitionDriver(Guid transitionId, ScreenTransitionSession session, uint startedAtMs)
     {
@@ -99,7 +99,7 @@ public partial class Main
     public ScreenTransitionSession? ActiveWorldTransition =>
         worldBattleRequest is not null && worldBattleCursor?.Driver is { } battleDriver ? battleDriver.Session
             : worldBattleRequest is not null && worldBattleCursor?.FadeToRed is { } battleRed ? battleRed
-            : worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
+            : worldAutoTransition?.Session ?? worldMenuTransition?.Session ?? worldTriggerTransition?.Session ?? worldFadeToRedSession;
     /// <summary>Palette ID last applied to the Route C LUT.</summary>
     public int WorldAppliedPaletteId => worldAppliedPaletteId;
     /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
@@ -396,7 +396,7 @@ public partial class Main
 
     private void BindDynamicDisplay()
     {
-        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        var activeTriggerSession = ActiveWorldTriggerScript;
         if (activeTriggerSession?.PendingDisplay is not { } request)
         {
             dynamicBoundDisplay = Guid.Empty;
@@ -424,7 +424,7 @@ public partial class Main
 
     private void DynamicDisplayUpdated()
     {
-        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        var activeTriggerSession = ActiveWorldTriggerScript;
         if (activeTriggerSession?.PendingDisplay is not { } request
             || request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
         if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
@@ -865,6 +865,16 @@ public partial class Main
             driver = null;
             return;
         }
+        if (transition.Kind == "moveViewport")
+        {
+            driver = null;
+            deadline = 0;
+            if (transition.SceneFrameCount > 0) return; // DynamicEventSession owns scrolling and its final hold.
+            RenderWorldScene(); // 0/0 recenter redraws without a delay.
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
         if (transition.Kind == "waitForAnyKey")
         {
             driver = null;
@@ -910,6 +920,9 @@ public partial class Main
             return;
         }
 
+        // Scene-driven fades still run on the world clock without a compositor.
+        if (transition.SceneFrameCount > 0 && worldCompositor is null) return;
+
         // Unified M9-1 / M9-4 ScreenTransitionSession -> Route C 256x1 LUT & 16-level 6-phase interlaced fade pipeline
         if (transition.ScreenTransition is { } spec && worldCompositor is not null)
         {
@@ -941,10 +954,14 @@ public partial class Main
                     worldCompositor.Palette.SetPalette(session.CurrentPalette);
                     SyncWorldPaletteColorsFromLut();
                 }
-                return;
+                if (transition.SceneFramesCompleted == 0) return;
             }
 
-            int deltaMs = Math.Max(0, unchecked((int)(now - driver.LastTickMs)));
+            // Follow the actual PAL_GameUpdate frames, including late ticks and nested calls.
+            // A second wall clock can finish the fade before the last auto instruction runs.
+            int deltaMs = spec.RequiresSceneUpdatePerStep
+                ? (transition.SceneFramesCompleted - driver.Session.CurrentStep) * spec.StepIntervalMs
+                : Math.Max(0, unchecked((int)(now - driver.LastTickMs)));
             driver.LastTickMs = now;
             var step = driver.Session.Advance(deltaMs);
 
@@ -959,12 +976,15 @@ public partial class Main
                 worldCompositor.SetFadeStep(Math.Clamp(driver.Session.CurrentStep, 0, 71));
             }
 
-            if (step.SceneUpdatesDue > 0)
-            {
-                RenderWorldScene(clearRestoreOverlay: true);
-            }
-
             if (!step.Completed) return;
+            if (spec.RequiresSceneUpdatePerStep)
+            {
+                // The normal changed-world draw presents the actors and LUT together. Core
+                // holds the final frame until the next scene tick and resumes the script.
+                worldAppliedPaletteId = spec.PaletteId;
+                worldAppliedNightPalette = spec.TargetNightPalette;
+                return;
+            }
 
             if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene)
                 worldCompositor.SetFadeStep(-1);
@@ -978,7 +998,7 @@ public partial class Main
             return;
         }
 
-        // Non-screen transitions (delay / redraw / moveViewport)
+        // Non-screen transitions (delay / redraw)
         driver = null;
         if (deadline == 0)
         {
@@ -1292,7 +1312,7 @@ public partial class Main
         && !WorldLoadFailureTerminal
         && !WorldBattleActive
         && shop is not { Mode: not ExplorationShopMode.Closed }
-        && dynamicSession is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null }
+        && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
     private void ApplyWorldMenuInput()
@@ -1615,24 +1635,19 @@ public partial class Main
 
     private void StepWorldMenuScript(TriggerScriptSession script)
     {
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        bool changed = worldMenuScriptUpdates.TakeDue(now) && dynamicSession!.AdvanceMenuScriptTick(script, now);
         if (Display is not null) BindDynamicDisplay();
+        var active = dynamicSession!.Trigger ?? script;
         CompleteWorldTransitionCore(
-            script.PendingTransition,
+            active.PendingTransition,
             ref worldMenuTransitionDeadline,
             ref worldMenuTransition,
-            id => script.AcknowledgeTransition(id),
+            active.AcknowledgeTransition,
             SyncWorldConfirmState);
+        CompleteWorldAutoTransition();
         SyncWorldConfirmState();
-        if (script.Phase is TriggerScriptPhase.WaitingForSceneWait or TriggerScriptPhase.WaitingForMovement)
-        {
-            uint now = unchecked((uint)Time.GetTicksMsec());
-            if (worldMenuScriptUpdates.TakeDue(now))
-            {
-                dynamicSession!.World.AdvanceTriggerTick(script);
-                if (Display is not null) BindDynamicDisplay();
-                SyncWorldConfirmState();
-            }
-        }
+        if (changed) RenderWorldScene();
     }
 
     private void ClearWorldMenuScript()

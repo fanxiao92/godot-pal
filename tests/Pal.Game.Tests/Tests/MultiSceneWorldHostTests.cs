@@ -581,6 +581,36 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Trigger_scroll_and_scene_fade_present_each_auto_step_on_the_same_update()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var npc = world.Objects.Single(o => o.Id == 2);
+            int Left() => host.Main.WorldRenderPlan!.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2).Left;
+            int initial = Left();
+            var frames = new List<(int Camera, int Npc, int PaletteStep)>();
+            void Sample()
+            {
+                if (npc.X > 224 + frames.Count)
+                    frames.Add((host.Main.WorldRenderPlan!.CameraX, Left() - initial, host.Main.ActiveWorldTransition?.CurrentStep ?? 0));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((4, -3, 0), (8, -6, 0), (12, -9, 0),
+                (12, -8, 1), (12, -7, 2), (12, -6, 3), (12, -5, 4));
+            AssertThat(npc.X).IsEqual(231);
+            AssertThat((int)host.Main.WorldCompositor!.Palette.ActivePalette[0].G).IsEqual(30);
+        }, (0x0024, """{"op":"setAutoEntry","eventObjectId":2,"entry":5}"""),
+           (0x007F, """{"op":"moveViewport","xOffset":4,"yOffset":0,"frames":3}"""),
+           (0x0093, """{"op":"sceneFade","step":16}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}"""),
+           (0x0003, """{"op":"goto","to":"L0005","limit":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_fade_to_red_finishes_once_before_the_next_instruction()
     {
         await RunVisualTrigger(async host =>

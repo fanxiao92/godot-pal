@@ -1215,9 +1215,17 @@ internal static class SharedScriptInterpreter
                 return true;
             case "moveViewport" when world is not null:
             {
-                int? transitionParam = world.MoveViewport(command.OffsetX, command.OffsetY, command.Frames);
-                outcome = transitionParam is int param
-                    ? new(Next(command), Transition: new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "moveViewport", param))
+                if (command.Frames != 0xFFFF && (command.OffsetX != 0 || command.OffsetY != 0))
+                {
+                    // script.c 0x007F is a do/while with a signed frame limit.
+                    int count = Math.Max(1, (int)(short)command.Frames);
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, command.Op, count));
+                    return true;
+                }
+                int? redraw = world.MoveViewport(command.OffsetX, command.OffsetY, command.Frames);
+                outcome = redraw is int param
+                    ? new(Next(command), Transition: new TriggerTransitionRequest(Guid.NewGuid(), command.Position, command.Op, param))
                     : new(Next(command));
                 return true;
             }

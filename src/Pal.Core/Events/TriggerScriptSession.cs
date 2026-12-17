@@ -1827,7 +1827,13 @@ public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, i
 /// ScreenTransitionSpec, RngPlaybackSpec, or BattleMagicCastSegmentSpec.</summary>
 public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter,
     ScreenTransitionSpec? ScreenTransition = null, RngPlaybackSpec? RngPlayback = null, bool RestoreRngBackup = false,
-    BattleMagicCastSegmentSpec? MagicCastSegment = null);
+    BattleMagicCastSegmentSpec? MagicCastSegment = null)
+{
+    /// <summary>Scene-driven transitions advance on the world clock, not a host delay.</summary>
+    public int SceneFrameCount => ScreenTransition is { RequiresSceneUpdatePerStep: true } spec
+        ? spec.StepCount : Kind == "moveViewport" ? Parameter : 0;
+    public int SceneFramesCompleted { get; internal set; }
+}
 /// <summary>The parked 0x00A0 quitGame ending sequence (WIN95 PAL_EndingScreen, excluding PAL_AdditionalCredits).</summary>
 public sealed record TriggerEndingRequest(Guid Id, TriggerPosition Position, EndingSequenceSession Session);
 internal sealed class PrivateScriptExternalInputException : Exception;
