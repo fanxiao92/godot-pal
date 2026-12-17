@@ -29,7 +29,7 @@ public class WorldSaveMenuShopBoundaryTests
             using var fixture = SyntheticCampaignFixture.Create().Build();
 
             // Process/instance 1: browse 5 slots, cancel without writing, then walk East and confirm save to Slot 2.
-            using (var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "en", saveDirectory: saveNs)))
+            using (var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "zh-Hans", saveDirectory: saveNs)))
             {
                 await host.AwaitUpdates(1);
                 AssertThat(host.Main.CurrentRecoverySlot).IsNull();
@@ -42,6 +42,7 @@ public class WorldSaveMenuShopBoundaryTests
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems open");
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu, "SystemMenu Save open");
+                AssertThat(host.Main.MenuView!.SystemItemLines.ToArray()).ContainsExactly("进度一", "进度二", "进度三", "进度四", "进度五");
                 host.Tap(Key.Down);
                 await host.WaitFor(() => host.Main.Menu?.SelectedSaveSlot == 2, "browse to slot 2");
                 host.Tap(Key.Down);
@@ -81,6 +82,11 @@ public class WorldSaveMenuShopBoundaryTests
 
                 AssertThat(host.Main.SaveStorage!.SlotExists(1)).IsFalse();
                 AssertThat(host.Main.SaveStorage!.SlotExists(3)).IsFalse();
+                // Make the counter distinct from both the slot number and this session's save count.
+                var save = PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(2)!, host.Main.SaveContentIdentity!);
+                var frequent = new PlayerSaveV2(save.FormatVersion, 2, 12345, save.ContentIdentity,
+                    save.Roles, save.PartyRoleIds, save.Inventory, save.Cash, save.World);
+                AssertThat(host.Main.SaveStorage.WriteSlot(2, PlayerSaveJson.EncodeToUtf8(frequent)).Published).IsTrue();
                 host.AssertHealthy();
             }
 
@@ -100,6 +106,7 @@ public class WorldSaveMenuShopBoundaryTests
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
                     && host2.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "SystemMenu Load");
+                AssertThat(host2.Main.MenuView!.RenderedNumberDigitCount).IsEqual(9); // four zeroes plus 12345
                 host2.Tap(Key.Down);
                 await host2.WaitFor(() => host2.Main.Menu?.SelectedSaveSlot == 2, "select slot 2 for load");
                 host2.Tap(Key.Enter);
@@ -110,7 +117,7 @@ public class WorldSaveMenuShopBoundaryTests
                 AssertThat(host2.Main.WorldLoadFailureTerminal).IsFalse();
 
                 // Write corrupt JSON into Slot 3 -> attempting Load on Slot 3 must reject cleanly & preserve recoverySlot == 2
-                File.WriteAllText(Path.Combine(saveDisk, "save-slot-3.json"), "{not-valid-json");
+                File.WriteAllText(ProjectSettings.GlobalizePath(host2.Main.SaveStorage!.SlotPath(3)), "{not-valid-json");
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for corrupt load");
                 host2.Tap(Key.Down);

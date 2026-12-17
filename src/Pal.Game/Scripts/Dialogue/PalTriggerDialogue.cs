@@ -170,7 +170,7 @@ public partial class PalTriggerDialogue : Node
 
     private void ValidateRequest(TriggerDialogueRequest request)
     {
-        try { PalDialogueDisplay.ValidateContent(request.Content, request.Context.Color, _font!, Portrait(request), _prompts, _palette); }
+        try { PalDialogueDisplay.ValidateContent(request.Content, request.Context.Color, _font!, Portrait(request), _prompts, _palette, request.Context.Box); }
         catch (InvalidDataException error) { throw RequestError(request, error); }
     }
 

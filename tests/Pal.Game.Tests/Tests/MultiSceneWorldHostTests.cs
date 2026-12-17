@@ -158,12 +158,10 @@ public class MultiSceneWorldHostTests
             // Search Object 1 (standing directly in front of leader at (144, 120), south-west of (160, 112))
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.PendingWorldConfirm is not null);
-            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
 
-            // Toggle confirm selection No -> Yes using direction keys, then confirm Yes with Enter
+            // Explicitly choose Yes to follow the chained scene change.
             host.Tap(Key.Right);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes);
-            host.Tap(Key.Left);
             await host.Wait(() => host.Main.WorldConfirmSelectionIsYes);
             host.Tap(Key.Enter);
 
