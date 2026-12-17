@@ -1404,10 +1404,13 @@ public sealed partial class DynamicEventWorld
 
     /// <summary>play.c PAL_GameUpdate: every object with a nonzero vanish word counts it one step
     /// toward zero (negative counts up); objects skipped entirely this tick.</summary>
-    internal void CountVanishTimes()
+    internal void CountVanishTimes(int startIndex = 0)
     {
-        foreach (var obj in activeObjects)
+        for (int i = startIndex; i < activeObjects.Count; i++)
+        {
+            var obj = activeObjects[i];
             obj.VanishTime = ScriptWorldUpdateRules.CountVanishTime(obj.VanishTime);
+        }
     }
 
     /// <summary>play.c PAL_GameUpdate: a negative state (hidden by 0x0052) restores when the
@@ -1472,6 +1475,7 @@ public sealed class DynamicEventSession
     private bool searchPressed;
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
+    private int? resumeVanishIndex;
     private readonly Stack<ParkedWait> parkedWaits = new();
     private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
         int? OnEnterSceneId, DynamicEventTriggerRequest? Request, int ObjectIndex);
@@ -1915,11 +1919,12 @@ public sealed class DynamicEventSession
 
         // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
         int viewportX = world.ViewportX, viewportY = world.ViewportY;
-        foreach (var obj in world.Objects)
+        for (int i = 0; i < world.Objects.Count; i++)
         {
+            var obj = world.Objects[i];
             if (obj.VanishTime != 0)
             {
-                obj.VanishTime += obj.VanishTime < 0 ? 1 : -1;
+                obj.VanishTime = ScriptWorldUpdateRules.CountVanishTime(obj.VanishTime);
                 continue;
             }
             if (obj.State < 0)
@@ -1946,6 +1951,7 @@ public sealed class DynamicEventSession
                     {
                         ApplyWorld();
                         PendingTrigger = CreateTriggerRequest(obj);
+                        resumeVanishIndex = i + 1;
                         Phase = DynamicEventPhase.Trigger;
                         return true;
                     }
@@ -2088,6 +2094,17 @@ public sealed class DynamicEventSession
                 if (RunAutoScripts(wait.RunTriggers, outer.ObjectIndex)) FinishWaitTick(outer.Trigger, wait);
             }
             return;
+        }
+        // PAL_GameUpdate(TRUE) resumes the interrupted object pass only after the outer
+        // touch call returns. Earlier objects already counted down before the host parked.
+        if (resumeVanishIndex is int next)
+        {
+            resumeVanishIndex = null;
+            if (!world.EnteringScene && world.PendingSceneChange is null)
+            {
+                world.CountVanishTimes(next);
+                ApplyWorld();
+            }
         }
         Trigger = null;
         triggerWritesBackEntry = true;

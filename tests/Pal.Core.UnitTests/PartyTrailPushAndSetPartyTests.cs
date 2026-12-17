@@ -286,6 +286,22 @@ public class PartyTrailPushAndSetPartyTests
     }
 
     [Fact]
+    public void Touch_return_finishes_the_same_vanish_pass_without_recounting_earlier_objects()
+    {
+        var before = new SceneObject(1, 320, 256, 1, 3, 0, 0, 0, 0, 0);
+        var touch = new SceneObject(2, 384, 256, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 4, TriggerEntry = 1 };
+        var after = before with { Id = 3, VanishTime = -2 };
+        var (session, _) = CreateSession([EndKeep(0), EndKeep(1)], onEnter: 0, objects: [before, touch, after]);
+        var objects = session.World.Objects;
+        Assert.True(session.Update(0));
+        Assert.Equal((2, -2), (objects[0].VanishTime, objects[2].VanishTime));
+        Assert.False(session.Update(100)); // host has not presented the trigger yet
+        session.StartTrigger(session.PendingTrigger!.Id);
+        Assert.True(session.Update(200));
+        Assert.Equal((2, -1), (objects[0].VanishTime, objects[2].VanishTime));
+    }
+
+    [Fact]
     public void Non_blocking_or_spriteless_event_object_does_not_push_player()
     {
         var nonBlocker = new SceneObject(
