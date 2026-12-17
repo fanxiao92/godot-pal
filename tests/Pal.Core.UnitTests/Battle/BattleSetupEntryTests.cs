@@ -1571,7 +1571,14 @@ public sealed class BattleSetupEntryTests
         var reference = Prepare();
         using var referenceRandom = reference.Random;
         reference.Trigger.StartAtAddress(3, 0);
-        if (reference.Trigger.PendingTransition is { } transition)
+        if (effect == "fadeRed")
+        {
+            var red = Assert.IsType<TriggerTransitionRequest>(reference.Trigger.PendingTransition);
+            Assert.Equal("fadeToRed", red.Kind);
+            Assert.Same(reference.World.LastFadeToRedSpec, red.ScreenTransition);
+            Assert.True(reference.Trigger.AcknowledgeTransition(red.Id));
+        }
+        else if (reference.Trigger.PendingTransition is { } transition)
         {
             Assert.Equal("redraw", transition.Kind);
             Assert.True(transition.RestoreRngBackup);

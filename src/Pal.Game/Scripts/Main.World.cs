@@ -897,6 +897,19 @@ public partial class Main
         if (transition.RngPlayback is { } rngSpec && StepWorldRngTransition(transition, rngSpec, acknowledge, onAcknowledged))
             return;
 
+        // The resident palette sync already drives this exact red fade, including the handoff
+        // from a private battle. Never start a second clock or acknowledge an earlier fade.
+        if (transition.ScreenTransition is { Kind: ScreenTransitionKind.FadeToRed } red && worldCompositor is not null)
+        {
+            deadline = 0;
+            driver = null;
+            if (!ReferenceEquals(worldAppliedFadeToRedSpec, red) || worldFadeToRedSession is not { IsCompleted: true })
+                return;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
         // Unified M9-1 / M9-4 ScreenTransitionSession -> Route C 256x1 LUT & 16-level 6-phase interlaced fade pipeline
         if (transition.ScreenTransition is { } spec && worldCompositor is not null)
         {
@@ -971,6 +984,7 @@ public partial class Main
         {
             int delay = transition.Kind switch
             {
+                "fadeToRed" => transition.ScreenTransition!.TotalDurationMs,
                 "delay" => Math.Max(1, transition.Parameter),
                 "redraw" => Math.Max(60, transition.Parameter),
                 _ => 60,

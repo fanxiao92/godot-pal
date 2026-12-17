@@ -860,7 +860,9 @@ internal static class SharedScriptInterpreter
             case "fadeToRed":
                 world?.RecordFadeToRed();
                 ctx.SetFadedToRed();
-                outcome = new(Next(command));
+                outcome = new(Next(command), Transition: world?.LastFadeToRedSpec is { } red
+                    ? new TriggerTransitionRequest(Guid.NewGuid(), command.Position, command.Op, 0, red)
+                    : null);
                 return true;
             case "markFailed":
                 ctx.MarkFailed();

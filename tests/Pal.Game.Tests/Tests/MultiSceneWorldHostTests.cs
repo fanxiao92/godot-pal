@@ -581,6 +581,28 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Trigger_fade_to_red_finishes_once_before_the_next_instruction()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.ActiveWorldTransition is { CurrentStep: > 0 });
+            var red = host.Main.ActiveWorldTransition!;
+            AssertThat(red.IsCompleted).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            AssertThat(world.NightPalette).IsFalse();
+            await host.Wait(() => red.CurrentStep >= 16);
+            AssertThat(world.NightPalette).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            await host.Wait(() => world.NightPalette);
+            AssertThat(red.CurrentStep).IsEqual(32);
+            AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+        }, (0x004F, """{"op":"fadeToRed"}"""),
+           (0x0054, """{"op":"useNightPalette"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_fade_to_scene_replaces_an_older_backup_once_before_fading()
     {
         const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
