@@ -44,7 +44,7 @@ internal static class NpcMovementRules
     {
         int x = unchecked((short)(pose.X + (direction is 0 or 1 ? -2 : 2) * speed));
         int y = unchecked((short)(pose.Y + (direction is 1 or 2 ? -1 : 1) * speed));
-        int frame = spriteFrames > 0 ? (pose.Frame + 1) % (spriteFrames == 3 ? 4 : spriteFrames) : pose.Frame;
+        int frame = spriteFrames > 0 ? unchecked((ushort)(pose.Frame + 1)) % spriteFrames : pose.Frame;
         return new(x, y, direction, frame);
     }
     internal static NpcMovementPose Chase(NpcMovementPose pose, int callerId, int spriteFrames,

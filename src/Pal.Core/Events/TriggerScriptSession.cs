@@ -51,8 +51,16 @@ public sealed partial class TriggerScriptSession
     private readonly TriggerEventCollection _events;
     private readonly DialogueLanguagePackage _language;
     private int _address;
-    private int _lastCaller;
-    internal int LastCaller => _lastCaller;
+    private int _standaloneLastCaller;
+    internal int LastCaller
+    {
+        get => _world?.LastEventObject ?? _standaloneLastCaller;
+        private set
+        {
+            if (_world is not null) _world.LastEventObject = value;
+            else _standaloneLastCaller = value;
+        }
+    }
     private BattleScriptState? _battleScriptState;
     internal Func<int, int, ClassicBattleSession, (int NextEntry, bool Success)>? SetupNestedRunner { get; set; }
     internal Func<int, int, int>? SetupPrivateNestedRunner { get; set; }
@@ -66,7 +74,7 @@ public sealed partial class TriggerScriptSession
         BattleScriptState? battleScriptState = null)
     {
         Caller = caller;
-        _lastCaller = lastCaller;
+        LastCaller = lastCaller;
         ScriptSuccess = true;
         _battleScriptState = battleScriptState;
         if (lifecycle is null) return;
@@ -485,7 +493,7 @@ public sealed partial class TriggerScriptSession
         if (caller is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(caller));
         if (sourceAddress < 0 || sourceAddress >= _events.InstructionCount) throw new ArgumentOutOfRangeException(nameof(sourceAddress));
         if (sourceRequestId == Guid.Empty) throw new ArgumentException("A source request ID must be nonempty.", nameof(sourceRequestId));
-        int resolvedCaller = caller == 65535 ? _lastCaller : caller;
+        int resolvedCaller = caller == 65535 ? LastCaller : caller;
         if (sourceAddress == 0)
         {
             CallId = Guid.NewGuid();
@@ -493,7 +501,7 @@ public sealed partial class TriggerScriptSession
             SourceRequestId = sourceRequestId;
             ScriptSuccess = true;
             Caller = resolvedCaller;
-            _lastCaller = Caller;
+            LastCaller = Caller;
             ReturnEntry = _address = 0;
             Context = Context with { DelayMilliseconds = 24 };
             Complete();
@@ -509,7 +517,7 @@ public sealed partial class TriggerScriptSession
         _currentEquipPart = -1;
         _unboundIdleCount = 0;
         Caller = resolvedCaller;
-        _lastCaller = Caller;
+        LastCaller = Caller;
         _startedScriptEntry = sourceAddress;
         ReturnEntry = _address = sourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
@@ -541,7 +549,7 @@ public sealed partial class TriggerScriptSession
         if (caller is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(caller));
         var entry = _events.GetEntry(fileId, entryId);
         if (entry.Kind != "trigger") throw new InvalidDataException($"{fileId}.json entry {entryId} @{entry.SourceAddress:X4}: auto context is unsupported.");
-        ValidateCapabilityClosure(entry.SourceAddress, TriggerScriptContext.Event, requirements, caller == 65535 ? _lastCaller : caller);
+        ValidateCapabilityClosure(entry.SourceAddress, TriggerScriptContext.Event, requirements, caller == 65535 ? LastCaller : caller);
         return entry;
     }
 
@@ -556,8 +564,8 @@ public sealed partial class TriggerScriptSession
         ScriptSuccess = true;
         _currentEquipPart = -1;
         _unboundIdleCount = 0;
-        Caller = caller == 65535 ? _lastCaller : caller;
-        _lastCaller = Caller;
+        Caller = caller == 65535 ? LastCaller : caller;
+        LastCaller = Caller;
         _startedScriptEntry = entry.SourceAddress;
         ReturnEntry = _address = entry.SourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
@@ -582,6 +590,8 @@ public sealed partial class TriggerScriptSession
         if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is not { } request || request.Id != requestId
             || _mergedBattleRequestId == requestId || !request.Session.OwnsResult(completion)) return false;
         MergeBattleResult(request, completion!);
+        // script.c 0x0007: the next instruction may itself start another battle.
+        if (_world is not null) _world.AutoBattle = false;
         // The reload diagnostic carries the enemy team/context of the battle that actually lost.
         if (completion!.Outcome == ClassicBattlePhase.Lost) _lostBattleContext = (request.EnemyTeamId, request.IsBoss);
         // script.c 0x0007: kBattleResultLost jumps operand[1] when present, kBattleResultFleed
@@ -698,7 +708,7 @@ public sealed partial class TriggerScriptSession
         _hookReturnEntry = hook.ScriptAddress;
         ScriptSuccess = true;
         Context = Context with { DelayMilliseconds = 24 };
-        _lastCaller = Caller = hook.RoleId;
+        LastCaller = Caller = hook.RoleId;
         _address = hook.ScriptAddress;
         Continue();
     }
@@ -722,7 +732,7 @@ public sealed partial class TriggerScriptSession
         // globals as any trigger entry, and its returned entry is not consumed by battle.c.
         ScriptSuccess = true;
         Context = Context with { DelayMilliseconds = 24 };
-        _lastCaller = Caller = script.EnemySlot;
+        LastCaller = Caller = script.EnemySlot;
         _address = script.ScriptAddress;
         Continue();
     }
@@ -1342,12 +1352,12 @@ public sealed partial class TriggerScriptSession
                     int calleeCaller = command.EventObjectId switch
                     {
                         0 => Caller,
-                        0xffff => _lastCaller,
+                        0xffff => LastCaller,
                         _ => command.EventObjectId,
                     };
                     _callFrames.Push(new CallFrame(Next(command), Caller));
                     Caller = calleeCaller;
-                    _lastCaller = Caller;
+                    LastCaller = Caller;
                     ScriptSuccess = true;
                     Context = Context with { DelayMilliseconds = 24 };
                     _address = _events.ResolveControlTarget(command);
@@ -1468,7 +1478,7 @@ public sealed partial class TriggerScriptSession
                     break;
                 case "restoreScreen":
                     // script.c 0x008E: PAL_ClearDialog(TRUE) + VIDEO_RestoreScreen + VIDEO_UpdateScreen.
-                    Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
+                    Context = Context with { Box = "upper", PortraitId = 0 };
                     ScreenRestoreCount++;
                     _world?.RequestScreenRestore();
                     _address = Next(command);
@@ -1543,9 +1553,9 @@ public sealed partial class TriggerScriptSession
                     if (PendingBattle is null && _setupLifecycle is null && onTeleport != 0)
                     {
                         if (_battleScriptState is not null)
-                            ValidateCapabilityClosure(onTeleport, TriggerScriptContext.Event, caller: _lastCaller);
+                            ValidateCapabilityClosure(onTeleport, TriggerScriptContext.Event, caller: LastCaller);
                         _callFrames.Push(new CallFrame(Next(command), Caller));
-                        Caller = _lastCaller;
+                        Caller = LastCaller;
                         ScriptSuccess = true;
                         Context = Context with { DelayMilliseconds = 24 };
                         _address = onTeleport;
@@ -1647,6 +1657,7 @@ public sealed partial class TriggerScriptSession
     {
         if (_callFrames.Count == 0) return false;
         _currentEquipPart = -1;
+        EndDialog();
         var frame = _callFrames.Pop();
         Caller = frame.Caller;
         _address = frame.Continuation;
@@ -1781,9 +1792,12 @@ public sealed partial class TriggerScriptSession
             return;
         }
         Phase = TriggerScriptPhase.Completed;
-        Context = new TriggerDialogueContext("upper", 0, DialogueTextTokenizer.DefaultColor, false, Context.DelayMilliseconds);
+        EndDialog();
         EventsLog.ScriptCompleted(_logger, _startedScriptEntry, Phase, ScriptSuccess, ReturnEntry);
     }
+
+    private void EndDialog() =>
+        Context = new TriggerDialogueContext("upper", 0, DialogueTextTokenizer.DefaultColor, false, Context.DelayMilliseconds);
 }
 
 public sealed record TriggerDialogueContext(string Box, int PortraitId, int Color, bool PlayingRng, int DelayMilliseconds);

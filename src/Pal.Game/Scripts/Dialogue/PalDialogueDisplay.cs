@@ -42,6 +42,7 @@ public partial class PalDialogueDisplay : Control
     private bool _acceleratePressed;
     private int _lastPaletteRotation;
     private string _box = "upper";
+    private (Texture2D Texture, Vector2 Position)[]? collectedItemLayers;
     private bool failed;
 
     /// <summary>The dialogue box the current request selected (upper, lower, centerWindow, center).</summary>
@@ -113,6 +114,7 @@ public partial class PalDialogueDisplay : Control
     public void Clear()
     {
         _session = null;
+        collectedItemLayers = null;
         _portrait = null;
         _portraitId = 0;
         _advancePressed = false;
@@ -155,6 +157,25 @@ public partial class PalDialogueDisplay : Control
         Attach(request.Display, font, portrait, prompts, currentScenePalette, request.Context.PortraitId);
     }
 
+    // script.c 0x0034: the box and BALL image sit at screen center, separate from the text window.
+    internal void StartCollectedItem(string text, PalFrame? icon, PalDialogueFont font,
+        PalDialogueIndexedImage[] prompts, Color[] palette)
+    {
+        var block = new DialogueMessageBlock(0, 0, [DialogueMessagePart.FromText(text)]);
+        ValidateContent(block, DialogueTextTokenizer.DefaultColor, font, null, prompts, palette);
+        var session = new DialogueDisplaySession(block, DialogueTextTokenizer.DefaultColor, 0, initialDelayMilliseconds: 0);
+        session.Update(0, advancePressed: false, acceleratePressed: false);
+        var sheet = _uiSheet ?? throw new InvalidOperationException("Alchemy requires a bound UI sprite sheet.");
+        var box = sheet.GetSlice(PalUiSpriteSheet.ItemPreviewBox);
+        var origin = new Vector2((PalOffscreenCompositor.LogicalWidth - box.Width) / 2,
+            (PalOffscreenCompositor.LogicalHeight - box.Height) / 2);
+        (Texture2D, Vector2)[] layers = icon is null
+            ? [(box.Texture, origin)]
+            : [(box.Texture, origin), (PalIndexedTextureFactory.CreateRg8FromFrame(icon), origin + new Vector2(8, 7))];
+        _box = "centerWindow";
+        Attach(session, font, null, prompts, palette, 0, layers);
+    }
+
     internal static void ValidateContent(DialogueMessageBlock block, int color, PalDialogueFont font,
         PalDialogueIndexedImage? portrait, PalDialogueIndexedImage[] prompts, Color[] currentScenePalette)
     {
@@ -189,8 +210,10 @@ public partial class PalDialogueDisplay : Control
     }
 
     private void Attach(DialogueDisplaySession session, PalDialogueFont font, PalDialogueIndexedImage? portrait,
-        PalDialogueIndexedImage[] prompts, Color[] currentScenePalette, int portraitId)
+        PalDialogueIndexedImage[] prompts, Color[] currentScenePalette, int portraitId,
+        (Texture2D Texture, Vector2 Position)[]? itemLayers = null)
     {
+        collectedItemLayers = itemLayers;
         _advancePressed = false;
         _acceleratePressed = false;
         _font = font;
@@ -313,6 +336,7 @@ public partial class PalDialogueDisplay : Control
         else
         {
             LastPortraitPosition = Vector2I.Zero;
+            if (collectedItemLayers is not null) portraitLayer.SetCommands(collectedItemLayers);
         }
 
         // 2. Centered single-line box 44..46 for centerWindow (text.c kDialogCenterWindow)
@@ -327,12 +351,14 @@ public partial class PalDialogueDisplay : Control
                 int midTiles = Math.Max(2, (maxLineWidth + midTileWidth - 1) / midTileWidth);
                 var tempPlan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, Vector2I.Zero, midTiles, PalUiBoxDrawer.DefaultShadowOffset);
                 int boxX = Math.Max(0, (PalOffscreenCompositor.LogicalWidth - tempPlan.BodyRect.Size.X) / 2);
-                int boxY = 80;
-                var plan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, new Vector2I(boxX, boxY), midTiles, PalUiBoxDrawer.DefaultShadowOffset);
+                // PAL_StartDialogWithOffset(..., 0, -10) and iDialogShadow = 5 for alchemy only.
+                int boxY = collectedItemLayers is not null ? 40 - 10 : 80;
+                int shadow = collectedItemLayers is not null ? 5 : PalUiBoxDrawer.DefaultShadowOffset;
+                var plan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, new Vector2I(boxX, boxY), midTiles, shadow);
                 activeBoxPlans.Add(plan);
                 boxLayer.SetPlans(activeBoxPlans);
                 textX = boxX + Math.Max(8, (plan.BodyRect.Size.X - maxLineWidth) / 2);
-                firstLineY = boxY + 9;
+                firstLineY = boxY + (collectedItemLayers is not null ? 10 : 9);
             }
             else
             {
@@ -379,7 +405,7 @@ public partial class PalDialogueDisplay : Control
         textBuffer.Commit();
 
         // 5. Waiting-for-advance prompt animation frame (RG8 indexed texture)
-        if (snapshot.Phase == DialogueDisplayPhase.WaitingForAdvance)
+        if (collectedItemLayers is null && snapshot.Phase == DialogueDisplayPhase.WaitingForAdvance)
         {
             var promptImg = _prompts[snapshot.PromptFrame];
             promptLayer.SetCommands([(GetOrCreateRg8Texture(promptImg), new Vector2(promptX, promptY))]);

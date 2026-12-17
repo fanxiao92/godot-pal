@@ -296,7 +296,7 @@ public class MultiSceneWorldHostTests
     {
         // Script program:
         // L0000: end keep
-        // L0001: waitForAnyKey (0x004D) -> must stay parked until a key is pressed
+        // L0001: waitForAnyKey (0x004D) -> only search/menu keys release the pause
         // L0002: delay delayUnits=1 (0x0085 -> 80ms)
         // L0003: setState obj=2, state=0 (0x0049)
         // L0004: end keep
@@ -347,7 +347,13 @@ public class MultiSceneWorldHostTests
             AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
             AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
 
-            // Press a key -> acknowledges waitForAnyKey, then completes 0x0085 delay (80ms) and sets Obj 2 state=0
+            host.Tap(Key.Up);
+            host.Tap(Key.H);
+            int afterIgnoredKeys = host.Updates;
+            await host.Wait(() => host.Updates >= afterIgnoredKeys + 4);
+            AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+
+            // Confirm, then complete the 0x0085 delay (80ms) and set Obj 2 state=0.
             host.Tap(Key.Space);
             await host.Wait(() => host.Main.Dynamic!.Trigger is null
                 && host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State == 0);

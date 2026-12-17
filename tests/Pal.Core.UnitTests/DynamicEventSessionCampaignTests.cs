@@ -112,6 +112,7 @@ public class DynamicEventSessionCampaignTests
         session.Update(200);
         Assert.NotNull(session.PendingTrigger);
 
+        world.AutoBattle = true;
         var trigger = session.StartTrigger(session.PendingTrigger!.Id);
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, trigger.Phase);
         Assert.Equal([0, 3], world.PartyRoles.ToArray());
@@ -132,7 +133,10 @@ public class DynamicEventSessionCampaignTests
         Assert.Equal(0u, newGame.CashLiveState.Cash);
         Assert.Equal(120u, req.Session.Result.State.Cash);
 
+        Assert.False(trigger.AcknowledgeBattle(Guid.NewGuid(), req.Session.Result));
+        Assert.True(world.AutoBattle);
         Assert.True(trigger.AcknowledgeBattle(req.Id, req.Session.Result));
+        Assert.False(world.AutoBattle);
         Assert.Equal(120u, newGame.CashLiveState.Cash);
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(0, world.AllObjects.Single(o => o.Id == 2).State);
@@ -171,6 +175,13 @@ public class DynamicEventSessionCampaignTests
         session.Update(200);
         var trigger = session.StartTrigger(session.PendingTrigger!.Id);
 
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, trigger.Phase);
+        var popup = Assert.IsType<TriggerTransitionRequest>(trigger.PendingTransition);
+        Assert.Equal(("showCollectedItem", 202), (popup.Kind, popup.Parameter));
+        Assert.Equal(1, newGame.InventoryLiveState.GetAmount(202));
+        Assert.False(trigger.AcknowledgeTransition(Guid.NewGuid()));
+        Assert.True(trigger.AcknowledgeTransition(popup.Id));
+        Assert.False(trigger.AcknowledgeTransition(popup.Id));
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(3, world.CollectValue);
         Assert.Equal(202, trigger.LastTransformedItemId);

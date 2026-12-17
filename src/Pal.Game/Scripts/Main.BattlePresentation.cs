@@ -315,7 +315,7 @@ public partial class Main
                     else if (IsCancelKey(key)) cursor!.ChoiceDecision = false;
                 }
                 else if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
-                else cursor!.AnyKey = true;
+                else if (IsConfirmKey(key) || IsCancelKey(key)) cursor!.AnyKey = true;
             }
             GetViewport().SetInputAsHandled();
         }
@@ -553,7 +553,12 @@ public partial class Main
                     cursor.ResolvedScreenTransition = transition.ScreenTransition ?? ResolveBattleScreenTransition(cursor, transition);
                     cursor.ScreenTransitionResolved = true;
                 }
-                if (transition.Kind == "waitForAnyKey")
+                if (transition.Kind == "showCollectedItem")
+                {
+                    if (!StepCollectedItem(transition.Parameter, now, ref cursor.Deadline)) return true;
+                    Display!.SetProcess(false);
+                }
+                else if (transition.Kind == "waitForAnyKey")
                 {
                     if (cursor.Deadline == 0)
                     {

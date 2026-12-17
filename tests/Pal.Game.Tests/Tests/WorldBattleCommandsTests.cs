@@ -62,7 +62,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Updates > parked + heldUpdates);
             AssertThat(request.Session.PendingPause?.Sequence ?? -1).IsEqual(pause);
             AssertThat(request.Session.Result is null).IsTrue();
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => request.Session.PendingPause?.Kind == "playRng"
                 && host.Main.ActiveBattleCutscenePlayer is { IsRngPlaying: true, RngFramesPresented: 1 });
             var player = host.Main.ActiveBattleCutscenePlayer!;
@@ -70,7 +70,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey" && !player.IsRngPlaying);
             AssertThat(player.RngFramesPresented).OverrideFailureMessage(
                 "The skip case must take the actual input-driven RNG skip branch.").IsEqual(skip ? 1 : 2);
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             var result = request.Session.Result!;
             AssertThat(request.Session.OwnsResult(result)).IsTrue();
@@ -344,7 +344,7 @@ public class WorldBattleCommandsTests
                 AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
                     .OverrideFailureMessage("The private palette intent must be presented before the owned ACK.").IsTrue();
                 AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(effect == "opening-palette");
-                host.Tap(Key.H);
+                host.Tap(Key.Space);
                 await host.Wait(() => !host.Main.WorldBattleActive);
             }
             int returned = host.Updates;
@@ -449,7 +449,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.Display!.Current!.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
             host.Tap(Key.Enter);
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             int returned = host.Updates;
             await host.Wait(() => host.Updates >= returned + 2);
@@ -527,7 +527,7 @@ public class WorldBattleCommandsTests
             AssertThat(host.Main.Dynamic.World.ScreenBackupRevision).IsEqual(0);
             AssertThat(host.Main.Dynamic.World.ScreenRestoreRevision).IsEqual(0);
             AssertThat(host.Main.Dynamic.World.ScreenWave).IsEqual(0);
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             int returnedUpdate = host.Updates;
             await host.Wait(() => host.Updates >= returnedUpdate + 2);
@@ -612,7 +612,12 @@ public class WorldBattleCommandsTests
             before = host.Updates;
             await host.Wait(() => host.Updates >= before + 4);
             AssertThat(session.PendingPause?.Sequence != waiting).OverrideFailureMessage(
-                "A real key must receipt the private any-key pause at UpdateCompleted.").IsTrue();
+                "Only search/menu keys may receipt a 0x004D pause.").IsFalse();
+            AssertThat(sawFade).IsFalse();
+            host.Tap(anyKey == Key.H ? Key.Escape : Key.Enter);
+            before = host.Updates;
+            await host.Wait(() => host.Updates >= before + 4);
+            AssertThat(session.PendingPause?.Sequence != waiting).IsTrue();
             AssertThat(sawFade).OverrideFailureMessage("The private transition must expose the existing real screen driver.").IsTrue();
             AssertThat(sawPrivateFade).IsTrue();
             await host.Wait(() => !host.Main.WorldBattleActive);

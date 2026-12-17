@@ -408,11 +408,20 @@ public class WorldCampaignHostTests
         try
         {
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
-            host.Main.Dynamic!.World.CollectValue = 3;
-
+            var world = host.Main.Dynamic!.World;
+            world.CollectValue = 1; // force store[0][0] (item 201)
+            var marker = world.AllObjects.Single(o => o.Id == 2);
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 2).State == 5);
-            AssertThat(host.Main.Dynamic!.World.CollectValue).IsLess(3);
+            await host.Wait(() => host.Main.Display?.DisplayBox == "centerWindow" || marker.State == 5);
+            AssertThat(marker.State).IsEqual(2);
+            var display = host.Main.Display!;
+            AssertThat(display.Current!.VisibleText).IsEqual("获得鼠儿果");
+            AssertThat(display.ActiveBoxPlans.Single().BodyRect.Position.Y).IsEqual(30);
+            AssertThat(display.GetNode<Pal.Game.Rendering.PalIndexedDrawLayer>("DialoguePortraitLayer").CommandCount).IsEqual(2);
+            AssertThat(world.CollectValue).IsEqual(0);
+            host.Tap(Key.Enter);
+            await host.Wait(() => marker.State == 5);
+            AssertThat(display.GetNode<Pal.Game.Rendering.PalIndexedDrawLayer>("DialoguePortraitLayer").CommandCount).IsEqual(0);
         }
         finally
         {
@@ -548,10 +557,11 @@ public class WorldCampaignHostTests
             campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = [1] });
             // Item 101: bitmap=0, price=100, sellable flag (1<<5 = 32)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 100, 0, 0, 0, 0, 32] });
-            campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "item", RawWords = [0, 20, 0, 0, 0, 0, 32] });
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "item", RawWords = [1, 20, 0, 0, 0, 0, 32] });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 202, View = "item", RawWords = [0, 30, 0, 0, 0, 0, 32] });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 203, View = "item", RawWords = [0, 40, 0, 0, 0, 0, 32] });
             campaign.WordsZhHans[101] = "止血草";
+            campaign.WordsZhHans[42] = "获得";
             campaign.WordsZhHans[201] = "鼠儿果";
             campaign.WordsZhHans[202] = "还魂香";
             campaign.WordsZhHans[203] = "天仙玉露";
@@ -582,6 +592,7 @@ public class WorldCampaignHostTests
                 Save(cutsceneManifest, "Cutscenes/PalCutsceneManifest.tres");
                 CutsceneManifestUri = RootUri + "/Cutscenes/PalCutsceneManifest.tres";
             }
+            Save(Pal.Game.Tests.Synthetic.SyntheticFont.Create(["获得鼠儿果还魂香天仙玉露止血草", "开始新游戏读取进度存储进度系统状态道具法术装备是否"], FakeSha), "Dialogue/Dialogue/Font.tres");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }
 

@@ -453,12 +453,12 @@ public partial class Main
         // 1b. 0x0007 world battle owns battle input while active
         if (HandleWorldCampaignInput(key)) return true;
 
-        // 2. 0x004D waitForAnyKey owns any non-echo key press while parked
+        // 2. 0x004D captures input, but PAL_WaitForKey only accepts search/menu.
         if (IsWaitingForWorldAnyKey())
         {
             if (key.Pressed)
             {
-                if (!key.Echo) pendingWorldAnyKey = true;
+                if (!key.Echo && (IsConfirmKey(key) || IsCancelKey(key))) pendingWorldAnyKey = true;
                 GetViewport().SetInputAsHandled();
                 return true;
             }
@@ -822,6 +822,32 @@ public partial class Main
             ref worldAutoTransition,
             id => dynamicSession!.AcknowledgeAutoTransition(id));
 
+    // script.c 0x0034 uses word 42, the item name and its BALL bitmap. Bind only once
+    // per pause; either a dialogue advance or the center window's 1.4 s limit releases it.
+    private bool StepCollectedItem(int itemId, uint now, ref uint deadline)
+    {
+        if (Display is null || worldCampaign is null)
+            throw new InvalidOperationException("Alchemy requires campaign and dialogue resources.");
+        if (deadline == 0)
+        {
+            var words = worldCampaign.Words;
+            string prefix = words.GetValueOrDefault(42, SelectedLanguage == "en" ? "Obtained " : "获得");
+            string name = words.GetValueOrDefault(itemId, $"Item{itemId}");
+            var sprite = worldCampaign.LoadItemBitmapsForObjects([itemId])?.GetValueOrDefault(itemId);
+            var icon = sprite?.Frames.FirstOrDefault(frame => frame.Index == 0);
+            Display.StartCollectedItem($"{prefix}@{name}@", icon, dynamicFont!, dynamicPrompts!, dynamicPalette!);
+            Display.SetProcess(true);
+            deadline = unchecked(now + 1400u);
+            if (deadline == 0) deadline = 1;
+            return false;
+        }
+        if (Display.Current?.Phase != DialogueDisplayPhase.Completed && unchecked((int)(now - deadline)) < 0)
+            return false;
+        Display.Clear();
+        deadline = 0;
+        return true;
+    }
+
     private void CompleteWorldTransitionCore(
         TriggerTransitionRequest? transition,
         ref uint deadline,
@@ -854,6 +880,14 @@ public partial class Main
         }
 
         uint now = unchecked((uint)Time.GetTicksMsec());
+
+        if (transition.Kind == "showCollectedItem")
+        {
+            if (!StepCollectedItem(transition.Parameter, now, ref deadline)) return;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
 
         // 0x0037 playRng: deterministic RNG differential frame playback routed through Route C LUT overlay
         if (transition.RngPlayback is { } rngSpec && StepWorldRngTransition(transition, rngSpec, acknowledge, onAcknowledged))

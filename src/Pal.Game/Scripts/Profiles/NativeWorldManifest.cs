@@ -194,6 +194,7 @@ public sealed class NativeWorldManifest
                 TriggerMode = (ushort)obj.TriggerMode,
                 TriggerEntry = (ushort)obj.TriggerEntry,
                 AutoEntry = (ushort)obj.AutoEntry,
+                SpriteFramesAuto = (ushort)obj.AutoSpriteFrames,
             });
         }
 
@@ -422,7 +423,7 @@ public sealed class NativeWorldManifest
             frames.Add(frame.Index, new SceneFrame(frame.Index, frame.Width, frame.Height));
         }
         Require(Enumerable.Range(0, sprite.FrameCount).All(frames.ContainsKey), $"sprite {sprite.SpriteId}: nominal frame missing");
-        return new SceneSprite(sprite.SpriteId, frames.Values);
+        return new SceneSprite(sprite.SpriteId, frames.Values, sprite.FrameCount);
     }
 
     private static void LoadSpriteInto(

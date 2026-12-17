@@ -34,10 +34,14 @@ public sealed class SceneSprite
     public int SpriteId { get; }
     public IReadOnlyDictionary<int, SceneFrame> Frames { get; }
 
-    public SceneSprite(int spriteId, IEnumerable<SceneFrame> frames)
+    // Extra addressable frames beyond the nominal sprite count do not extend auto animation.
+    public int FrameCount { get; }
+
+    public SceneSprite(int spriteId, IEnumerable<SceneFrame> frames, int? frameCount = null)
     {
         SpriteId = spriteId;
         Frames = SceneFrame.IndexFrames(frames);
+        FrameCount = frameCount ?? Frames.Count;
     }
 }
 
@@ -51,6 +55,8 @@ public sealed record SceneObject(ushort Id, ushort X, ushort Y, short State, sho
     public ushort TriggerEntry { get; init; }
     // script.c wAutoScript: the object's auto-script entry (play.c PAL_GameUpdate writeback target).
     public ushort AutoEntry { get; init; }
+    // EVENTOBJECT.nSpriteFramesAuto, before the active scene binds the loaded sprite.
+    public ushort SpriteFramesAuto { get; init; }
 }
 
 public sealed record SceneSearchMatch(ushort ObjectId, int SampleIndex);

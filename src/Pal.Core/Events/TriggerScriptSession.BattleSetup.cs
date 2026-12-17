@@ -59,7 +59,7 @@ public sealed partial class TriggerScriptSession
         var deps = BattleWorldDependencyAnalyzer.Analyze(
             _events, _battleContent, configuration, ObjectTable, EnemyTemplates, world?.ObjectScripts,
             roleSnapshots, party, inventorySlots, poisonRows, StoreZeroItems,
-            world?.EffectiveSceneId ?? 0, Caller, _lastCaller,
+            world?.EffectiveSceneId ?? 0, Caller, LastCaller,
             world is null ? null : world.GetSceneOnTeleport);
 
         var script = new BattleScriptSnapshot(
@@ -67,7 +67,7 @@ public sealed partial class TriggerScriptSession
             world?.CollectValue ?? 0,
             world?.AutoBattle ?? false,
             Caller,
-            _lastCaller)
+            LastCaller)
         {
             Battlefield = world?.Battlefield ?? configuration.Battlefield,
             ScriptSuccess = ScriptSuccess
@@ -159,7 +159,7 @@ public sealed partial class TriggerScriptSession
         if (MagicTable is { } magics)
             foreach (var row in state.MagicDamage) magics.GetOrCreate(row.MagicNumber).BaseDamage = row.BaseDamage;
         random.RestoreState(result.RandomState);
-        _lastCaller = state.Script.LastCaller;
+        LastCaller = state.Script.LastCaller;
         ScriptSuccess = state.Script.ScriptSuccess;
         ReplayTriggerGlobalsFromWorldEffects(state.WorldEffects);
         _world?.PublishWorldChanged();

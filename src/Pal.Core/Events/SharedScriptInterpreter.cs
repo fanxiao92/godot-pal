@@ -792,7 +792,8 @@ internal static class SharedScriptInterpreter
                     int itemId = idx < ctx.StoreZeroItems.Count ? ctx.StoreZeroItems[idx] : ctx.StoreZeroItems[^1];
                     ctx.InventoryLiveState.AddItem(itemId, 1);
                     ctx.RecordTransformedItem?.Invoke(itemId);
-                    outcome = new(Next(command));
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, "showCollectedItem", itemId));
                 }
                 else
                 {

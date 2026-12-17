@@ -32,6 +32,9 @@ public sealed class DynamicEventObject(SceneObject initial)
     // Owned by the event object (the reference's pEvtObj field) and therefore per caller.
     public int TriggerIdleCount { get; internal set; }
     public SceneSprite? Sprite { get; internal set; } = initial.Sprite;
+    public int SpriteFramesAuto { get; internal set; } = initial.SpriteFramesAuto;
+    // PAL_NPCWalkOneStep: only directional three-frame sprites use a four-step gait.
+    internal int StepFrameCount => Initial.SpriteFrames switch { 0 => SpriteFramesAuto, 3 => 4, var n => n };
     internal SceneObject Initial { get; } = initial;
 }
 
@@ -155,6 +158,8 @@ public sealed partial class DynamicEventWorld
     public int ChaseSpeedChangeCycles { get; internal set; }
     /// <summary>global.h dwFrameNum incremented per PAL_GameUpdate tick (used by 0x0011/0x007C parity gate).</summary>
     public uint FrameNumber { get; internal set; }
+    // PAL_RunTriggerScript's static wLastEventObject is shared by invocations in this world.
+    internal int LastEventObject { get; set; }
     /// <summary>script.c 0x0065 roleId -> MGO sprite number overrides.</summary>
     public IReadOnlyDictionary<int, int> PlayerSpriteNumbers =>
         new System.Collections.ObjectModel.ReadOnlyDictionary<int, int>(playerSpriteNumbers);
@@ -211,7 +216,7 @@ public sealed partial class DynamicEventWorld
             X = obj.X, Y = obj.Y, Layer = obj.Layer, Direction = obj.Direction, CurrentFrame = obj.CurrentFrame,
             State = obj.State, VanishTime = obj.VanishTime, TriggerMode = obj.TriggerMode,
             TriggerEntry = obj.TriggerEntry, AutoEntry = obj.AutoEntry, AutoIdleCount = obj.AutoIdleCount,
-            TriggerIdleCount = obj.TriggerIdleCount
+            TriggerIdleCount = obj.TriggerIdleCount, SpriteFramesAuto = obj.SpriteFramesAuto
         }).ToArray());
         objectById = allObjects.ToDictionary(o => o.Id);
         foreach (var (sceneId, entry) in source.scenes) scenes.Add(sceneId, entry.Clone());
@@ -253,6 +258,7 @@ public sealed partial class DynamicEventWorld
         ChaseRange = source.ChaseRange;
         ChaseSpeedChangeCycles = source.ChaseSpeedChangeCycles;
         FrameNumber = source.FrameNumber;
+        LastEventObject = source.LastEventObject;
         EnteringScene = source.EnteringScene;
         PendingPlayerSpriteReload = source.PendingPlayerSpriteReload;
         PendingSceneChange = source.PendingSceneChange;
@@ -588,6 +594,7 @@ public sealed partial class DynamicEventWorld
         {
             int spriteNum = obj.Initial.SpriteNumber;
             obj.Sprite = spriteNum != 0 && activeSceneSprites.TryGetValue(spriteNum, out var sprite) ? sprite : null;
+            if (obj.Sprite is { } loaded) obj.SpriteFramesAuto = loaded.FrameCount;
         }
     }
 
@@ -802,7 +809,7 @@ public sealed partial class DynamicEventWorld
     {
         var obj = Require(objectId, position);
         var pose = NpcMovementRules.OffsetStep(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
-            xOffset, yOffset, obj.Initial.SpriteFrames);
+            xOffset, yOffset, obj.StepFrameCount);
         obj.X = pose.X;
         obj.Y = pose.Y;
         obj.Direction = pose.Direction;
@@ -951,7 +958,7 @@ public sealed partial class DynamicEventWorld
     {
         var obj = Require(callerId, null);
         var next = NpcMovementRules.Chase(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
-            callerId, obj.Initial.SpriteFrames, Leader.X, Leader.Y, ChaseRange, FrameNumber,
+            callerId, obj.StepFrameCount, Leader.X, Leader.Y, ChaseRange, FrameNumber,
             chaseRangeWord, speedWord, floating, ActiveRules, random);
         obj.X = next.X; obj.Y = next.Y; obj.Direction = next.Direction; obj.CurrentFrame = next.Frame;
         PublishWorldChanged();
@@ -1123,7 +1130,7 @@ public sealed partial class DynamicEventWorld
     internal void WalkOneStep(int objectId, int direction, int speed)
     {
         var obj = Require(objectId, null);
-        var next = NpcMovementRules.Step(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), direction, speed, obj.Initial.SpriteFrames);
+        var next = NpcMovementRules.Step(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), direction, speed, obj.StepFrameCount);
         obj.Direction = next.Direction; obj.X = next.X; obj.Y = next.Y; obj.CurrentFrame = next.Frame;
         PublishWorldChanged();
     }
@@ -1134,7 +1141,7 @@ public sealed partial class DynamicEventWorld
     {
         var obj = Require(objectId, null);
         var next = NpcMovementRules.Towards(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
-            targetX, targetY, speed, obj.Initial.SpriteFrames);
+            targetX, targetY, speed, obj.StepFrameCount);
         obj.X = next.Pose.X; obj.Y = next.Pose.Y; obj.Direction = next.Pose.Direction;
         obj.CurrentFrame = next.AnimatedFrame;
         if (next.Stepped) PublishWorldChanged();
@@ -1454,7 +1461,9 @@ public sealed class DynamicEventSession
     private bool searchPressed;
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
-    private Guid boundCall;
+    private readonly Stack<ParkedWait> parkedWaits = new();
+    private sealed record ParkedWait(TriggerScriptSession Trigger, bool WritesBackEntry,
+        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, int ObjectIndex);
     private bool triggerWritesBackEntry = true;
     private int? triggerOnEnterSceneId;
 
@@ -1741,7 +1750,6 @@ public sealed class DynamicEventSession
             trigger.StartAtAddress(request.SourceAddress, request.Caller, requestId);
         Trigger = trigger;
         triggerWritesBackEntry = true;
-        boundCall = trigger.CallId;
         return trigger;
     }
 
@@ -1786,13 +1794,9 @@ public sealed class DynamicEventSession
                         world.CountVanishTimes();
                         world.RestoreNegativeStates();
                     }
-                    if (!world.EnteringScene) RunAutoScripts(wait.RunTriggers);
+                    if (!world.EnteringScene && !RunAutoScripts(wait.RunTriggers)) return true;
                 }
-                if (wait.UpdateGestures) CycleLeaderGesture();
-                world.TickChaseSpeedCycles();
-                world.AdvanceFrameNumber();
-                ApplyWorld();
-                trigger.AcknowledgeSceneWait(wait.Id);
+                FinishWaitTick(trigger, wait);
                 return true;
             }
             case TriggerScriptPhase.WaitingForMovement:
@@ -1843,7 +1847,6 @@ public sealed class DynamicEventSession
                     Trigger = enterTrigger;
                     triggerWritesBackEntry = false;
                     triggerOnEnterSceneId = enterSceneId;
-                    boundCall = enterTrigger.CallId;
                     Phase = DynamicEventPhase.Trigger;
                     ApplyWorld();
                     return true;
@@ -1858,9 +1861,8 @@ public sealed class DynamicEventSession
             }
             else
             {
-                // EnteringScene with no onEnter script: clear flag and short-circuit this tick without Touch/Auto/Search.
+                // PAL_ClearKeyState also runs for entry zero; the world still gets this tick.
                 searchPressed = false;
-                return false;
             }
         }
 
@@ -1960,6 +1962,15 @@ public sealed class DynamicEventSession
         return new(Guid.NewGuid(), pos.FileId, pos.Label, obj.Id, obj.TriggerEntry);
     }
 
+    private void FinishWaitTick(TriggerScriptSession trigger, TriggerSceneWaitRequest wait)
+    {
+        if (wait.UpdateGestures) CycleLeaderGesture();
+        world.TickChaseSpeedCycles();
+        world.AdvanceFrameNumber();
+        ApplyWorld();
+        trigger.AcknowledgeSceneWait(wait.Id);
+    }
+
     private void CompleteTrigger(uint ticksMilliseconds)
     {
         // The parked outer call's return entry (script.c wNextScriptEntry) and its success flag
@@ -1973,32 +1984,42 @@ public sealed class DynamicEventSession
         LastScriptSuccess = trigger.ScriptSuccess;
         if (trigger.Music is { } music) Music = music;
         if (trigger.FadedToRed) FadedToRed = true;
+        if (parkedWaits.TryPop(out var outer))
+        {
+            Trigger = outer.Trigger;
+            triggerWritesBackEntry = outer.WritesBackEntry;
+            triggerOnEnterSceneId = outer.OnEnterSceneId;
+            PendingTrigger = outer.Request;
+            var wait = outer.Trigger.PendingSceneWait!;
+            if (RunAutoScripts(wait.RunTriggers, outer.ObjectIndex)) FinishWaitTick(outer.Trigger, wait);
+            return;
+        }
         Trigger = null;
         triggerWritesBackEntry = true;
         triggerOnEnterSceneId = null;
-        boundCall = Guid.Empty;
         PendingTrigger = null;
         Phase = DynamicEventPhase.Returning;
         returnDeadline = unchecked(ticksMilliseconds + 50);
     }
 
-    private void RunAutoScripts(bool runTriggers)
+    // A blocking PAL_RunTriggerScript suspends PAL_GameUpdate inside the object loop.
+    // Resume after this object's auto instruction, before its collision check.
+    private bool RunAutoScripts(bool runTriggers, int resumeAfterInstruction = -1)
     {
-        bool wasInTrigger = Phase == DynamicEventPhase.Trigger;
-        foreach (var obj in world.Objects)
+        for (int i = Math.Max(0, resumeAfterInstruction); i < world.Objects.Count; i++)
         {
             if (world.EnteringScene || PendingAutoTransition is not null || PendingAutoLostReload is not null
                 || PendingAutoEnding is not null || PendingAutoShopRequest is not null)
-                return;
-            if (!wasInTrigger && Phase == DynamicEventPhase.Trigger)
-                return;
-            if (obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
+                break;
+            var obj = world.Objects[i];
+            if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
             {
-                obj.AutoEntry = RunAutoOneTick(obj);
-                if (world.EnteringScene) return;
+                var previous = Trigger;
+                obj.AutoEntry = RunAutoOneTick(obj, i);
+                if (Trigger != previous) return false;
+                if (world.EnteringScene) break;
             }
             if (runTriggers && !world.EnteringScene
-                && (wasInTrigger || Phase != DynamicEventPhase.Trigger)
                 && PendingAutoTransition is null && PendingAutoLostReload is null
                 && PendingAutoEnding is null && PendingAutoShopRequest is null
                 && obj.State >= 2 && obj.Initial.SpriteNumber != 0)
@@ -2006,11 +2027,32 @@ public sealed class DynamicEventSession
                 world.TryPushPlayerAwayFromBlocker(obj, BuildRules());
             }
         }
+        return true;
+    }
+
+    private void RunAutoTrigger(int target, int caller, int objectIndex)
+    {
+        var child = CreateTriggerSession();
+        child.StartAtAddress(target, caller);
+        if (child.Phase == TriggerScriptPhase.Completed)
+        {
+            LastScriptSuccess = child.ScriptSuccess;
+            if (child.Music is { } music) Music = music;
+            if (child.FadedToRed) FadedToRed = true;
+            return;
+        }
+        if (Trigger is { } outer)
+            parkedWaits.Push(new(outer, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, objectIndex));
+        Trigger = child;
+        PendingTrigger = null;
+        triggerWritesBackEntry = false;
+        triggerOnEnterSceneId = null;
+        Phase = DynamicEventPhase.Trigger;
     }
 
     /// <summary>play.c PAL_RunAutoScript: one instruction per tick; jumps continue in the same
     /// tick; the returned address is written back to the object's auto entry.</summary>
-    private int RunAutoOneTick(DynamicEventObject obj)
+    private int RunAutoOneTick(DynamicEventObject obj, int objectIndex)
     {
         int address = obj.AutoEntry;
         while (address != 0)
@@ -2036,21 +2078,7 @@ public sealed class DynamicEventSession
                     if (target != 0)
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
-                        var trigger = CreateTriggerSession();
-                        trigger.StartAtAddress(target, calleeCaller);
-                        if (trigger.Phase == TriggerScriptPhase.Completed)
-                        {
-                            LastScriptSuccess = trigger.ScriptSuccess;
-                            if (trigger.Music is { } music) Music = music;
-                            if (trigger.FadedToRed) FadedToRed = true;
-                        }
-                        else
-                        {
-                            Trigger = trigger;
-                            triggerWritesBackEntry = false;
-                            boundCall = trigger.CallId;
-                            Phase = DynamicEventPhase.Trigger;
-                        }
+                        RunAutoTrigger(target, calleeCaller, objectIndex);
                     }
                     return nextAddress;
                 }
@@ -2080,21 +2108,7 @@ public sealed class DynamicEventSession
                     int onTeleport = world.GetSceneOnTeleport(world.EffectiveSceneId);
                     if (onTeleport != 0)
                     {
-                        var trigger = CreateTriggerSession();
-                        trigger.StartAtAddress(onTeleport, 0xFFFF);
-                        if (trigger.Phase == TriggerScriptPhase.Completed)
-                        {
-                            LastScriptSuccess = trigger.ScriptSuccess;
-                            if (trigger.Music is { } music) Music = music;
-                            if (trigger.FadedToRed) FadedToRed = true;
-                        }
-                        else
-                        {
-                            Trigger = trigger;
-                            triggerWritesBackEntry = false;
-                            boundCall = trigger.CallId;
-                            Phase = DynamicEventPhase.Trigger;
-                        }
+                        RunAutoTrigger(onTeleport, 0xFFFF, objectIndex);
                         return Next(address);
                     }
                     LastScriptSuccess = false;
@@ -2146,7 +2160,13 @@ public sealed class DynamicEventSession
 
     // The shared per-object idle counter: gate passes (and keeps counting) until the limit; the
     // first gate failure resets the counter and falls through (script.c 0x0002/0x0003).
-    private static bool AutoIdleGate(DynamicEventObject obj, int limit) => limit == 0 || ++obj.AutoIdleCount < limit;
+    private static bool AutoIdleGate(DynamicEventObject obj, int limit)
+    {
+        if (limit == 0 || ++obj.AutoIdleCount < limit) return true;
+        obj.AutoIdleCount = 0;
+        return false;
+    }
+
     private int Next(int address) => events.CommandAt(address).NextAddress ?? 0;
 
     private void CycleLeaderGesture() =>
@@ -2161,7 +2181,7 @@ public sealed class DynamicEventSession
         X = (ushort)obj.X, Y = (ushort)obj.Y, Layer = (short)obj.Layer, Direction = (ushort)obj.Direction, CurrentFrame = (ushort)obj.CurrentFrame,
         State = (short)obj.State, VanishTime = (short)obj.VanishTime,
         TriggerMode = (ushort)obj.TriggerMode, TriggerEntry = (ushort)obj.TriggerEntry, AutoEntry = (ushort)obj.AutoEntry,
-        Sprite = obj.Sprite ?? obj.Initial.Sprite,
+        Sprite = obj.Sprite ?? obj.Initial.Sprite, SpriteFramesAuto = (ushort)obj.SpriteFramesAuto,
     };
 
     private void ReplayAutoEquipmentsIfBound()
