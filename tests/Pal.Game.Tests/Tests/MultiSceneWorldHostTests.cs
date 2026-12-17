@@ -689,6 +689,37 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Trigger_enabled_wait_enters_the_new_scene_then_runs_touch_and_auto_before_resuming()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(3);
+            AssertThat(world.EnteringScene).IsFalse();
+            AssertThat(world.CurrentScene!.OnEnter).IsEqual(10);
+            var npc = world.Objects.Single();
+            AssertThat((npc.Id, npc.TriggerEntry, npc.AutoEntry, npc.X)).IsEqual((4, 14, 15, 145));
+            AssertThat(host.Main.WorldRenderPlan!.LeaderFrameIndex).IsEqual(7);
+            AssertThat(host.Main.ActiveWorldTriggerScript!.Caller).IsEqual(1);
+        }, (0x006D, """{"op":"setSceneScripts","sceneId":3,"onEnter":7,"onTeleport":0}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":1,"updateGestures":1}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0040, """{"op":"setTriggerMode","eventObjectId":4,"mode":6}"""),
+           (0x0025, """{"op":"setTriggerEntry","eventObjectId":4,"entry":11}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":7,"memberIndex":0}"""),
+           (0x0024, """{"op":"setAutoEntry","eventObjectId":4,"entry":14}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":4,"xOffset":1,"yOffset":0}"""),
+           (0, """{"op":"end","mode":"keep"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_change_scene_checks_the_new_object_window_before_the_host_switches()
     {
         await RunVisualTrigger(async host =>

@@ -608,8 +608,9 @@ public partial class Main
         var world = dynamic.World;
         if (world.PendingSceneChange is { } pending)
         {
-            // Only a scene switch waits for the script to return. 0x0099 reloads in place.
-            if (dynamic.Trigger is not null) return false;
+            // A trigger-enabled 0x0009 calls PAL_GameUpdate(TRUE) in the destination scene.
+            // Other script pauses still defer 0x0059 until return; 0x0099 reloads in place.
+            if (dynamic.Trigger is { PendingSceneWait: not { RunTriggers: true } }) return false;
             SyncWorldPlayerSprites(world);
             var switchWatch = Stopwatch.StartNew();
             int targetSceneId = pending.TargetSceneId;

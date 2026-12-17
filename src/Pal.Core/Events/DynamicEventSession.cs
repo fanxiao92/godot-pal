@@ -1527,9 +1527,12 @@ public sealed class DynamicEventSession
     private uint returnDeadline;
     private int? resumeVanishIndex;
     private readonly Stack<ParkedWait> parkedWaits = new();
+    private enum ScenePass { Touch, Auto }
     private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
-        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, int ObjectIndex);
-    private readonly Stack<(TriggerTransitionRequest Request, int ObjectId, TriggerScriptSession? Owner)> autoTransitions = new();
+        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, ScenePass Pass, int ObjectIndex);
+    private readonly Stack<(TriggerTransitionRequest Request, int ObjectId, TriggerScriptSession? Owner, int? ResumeIndex)> autoTransitions = new();
+    private int? autoShopResumeIndex;
+    private TriggerScriptSession? activeMenuScript;
     private bool triggerWritesBackEntry = true;
     private int? triggerOnEnterSceneId;
 
@@ -1666,7 +1669,9 @@ public sealed class DynamicEventSession
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
         if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
-        Phase = DynamicEventPhase.Exploring;
+        // An outer 0x0009 can still own the next tick. Never resume an old scene's vanish pass.
+        Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
+        resumeVanishIndex = null;
         searchPressed = false;
         exploration.ReplaceRules(newSceneRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
         ValidateActiveSceneAutos();
@@ -1686,7 +1691,11 @@ public sealed class DynamicEventSession
     public bool AcknowledgeAutoTransition(Guid requestId)
     {
         if (PendingAutoTransition is not { } req || req.Id != requestId) return false;
-        autoTransitions.Pop();
+        if (autoTransitions.Pop().ResumeIndex is int index)
+        {
+            ResumeAutoFrame(index);
+            ReleaseMenuScript();
+        }
         return true;
     }
 
@@ -1694,6 +1703,12 @@ public sealed class DynamicEventSession
     {
         if (PendingAutoShopRequest is not { } req || req.Id != requestId) return false;
         PendingAutoShopRequest = null;
+        if (autoShopResumeIndex is int index)
+        {
+            autoShopResumeIndex = null;
+            ResumeAutoFrame(index);
+            ReleaseMenuScript();
+        }
         return true;
     }
 
@@ -1858,18 +1873,24 @@ public sealed class DynamicEventSession
             if (Phase != DynamicEventPhase.Exploring || (script.Phase is not (TriggerScriptPhase.WaitingForSceneWait
                 or TriggerScriptPhase.WaitingForMovement) && script.PendingTransition is not { SceneFrameCount: > 0 }))
                 return false;
-            Trigger = script;
+            activeMenuScript = Trigger = script;
             Phase = DynamicEventPhase.Trigger;
         }
         bool changed = PendingAutoTransition is { } auto
             ? auto.SceneFrameCount > 0 && AdvanceSceneTransition(auto, AcknowledgeAutoTransition)
             : UpdateTriggerTick(ticksMilliseconds);
-        if (Trigger == script && PendingAutoTransition is null)
+        ReleaseMenuScript();
+        return changed;
+    }
+
+    private void ReleaseMenuScript()
+    {
+        if (activeMenuScript is not null && Trigger == activeMenuScript
+            && PendingAutoTransition is null && PendingAutoShopRequest is null)
         {
-            Trigger = null;
+            activeMenuScript = Trigger = null;
             Phase = DynamicEventPhase.Exploring;
         }
-        return changed;
     }
 
     private bool UpdateTriggerTick(uint ticksMilliseconds)
@@ -1879,20 +1900,12 @@ public sealed class DynamicEventSession
         {
             case TriggerScriptPhase.WaitingForSceneWait:
             {
-                // script.c 0x0009: one real scene update per waited frame. The trigger checks
-                // (operand1) gate the vanish countdowns; autos always run (play.c PAL_GameUpdate).
+                // Only the start of a 0x0009 frame resets gestures. A suspended scene pass
+                // continues at its saved object, never through this entry point.
                 var wait = trigger.PendingSceneWait!;
                 if (wait.UpdateGestures) world.ResetPartyGesturesToStanding(exploration.Rules);
-                if (!world.EnteringScene)
-                {
-                    if (wait.RunTriggers)
-                    {
-                        world.CountVanishTimes();
-                        world.RestoreNegativeStates();
-                    }
-                    if (!world.EnteringScene && !RunAutoScripts(wait.RunTriggers)) return true;
-                }
-                FinishWaitTick(trigger, wait);
+                if (wait.RunTriggers && world.PendingSceneChange is null && !RunSceneEntry(out _)) return true;
+                ContinueWaitFrame(trigger, 0);
                 return true;
             }
             case TriggerScriptPhase.WaitingForMovement:
@@ -1919,58 +1932,29 @@ public sealed class DynamicEventSession
         }
     }
 
-    private bool UpdateExploringTick(uint ticksMilliseconds)
+    private bool RunSceneEntry(out bool onEnterRan)
     {
-        // Two-phase scene/map reload parked waiting for host CommitSceneChange / CommitMapReload.
-        if (world.PendingSceneChange is not null || world.PendingMapReload is not null)
-            return false;
+        onEnterRan = false;
+        if (!world.EnteringScene) return true;
+        world.EnteringScene = false;
+        searchPressed = false;
+        int entryAddress = world.GetSceneOnEnter(world.SceneId);
+        onEnterRan = entryAddress != 0;
+        return !onEnterRan || RunSceneScript(entryAddress, 0xFFFF, ScenePass.Touch, 0, world.SceneId);
+    }
 
-        // play.c PAL_GameUpdate(TRUE): fEnteringScene runs wScriptOnEnter (caller 0xFFFF) and writes back its return entry.
-        bool onEnterRan = false;
-        if (world.EnteringScene)
-        {
-            world.EnteringScene = false;
-            int enterSceneId = world.SceneId;
-            int onEnter = world.GetSceneOnEnter(enterSceneId);
-            if (onEnter != 0)
-            {
-                onEnterRan = true;
-                var enterTrigger = CreateTriggerSession();
-                enterTrigger.StartAtAddress(onEnter, 0xFFFF);
-                if (enterTrigger.Phase == TriggerScriptPhase.Completed)
-                {
-                    world.SetSceneOnEnter(enterSceneId, enterTrigger.ReturnEntry);
-                    LastScriptSuccess = enterTrigger.ScriptSuccess;
-                    if (enterTrigger.Music is { } music) Music = music;
-                    if (enterTrigger.FadedToRed) FadedToRed = true;
-                }
-                else
-                {
-                    Trigger = enterTrigger;
-                    triggerWritesBackEntry = false;
-                    triggerOnEnterSceneId = enterSceneId;
-                    Phase = DynamicEventPhase.Trigger;
-                    ApplyWorld();
-                    return true;
-                }
-                searchPressed = false; // PAL_ClearKeyState
-                if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
-                {
-                    // Chained scene change: short-circuit immediately without running Touch/Auto/Input.
-                    ApplyWorld();
-                    return true;
-                }
-            }
-            else
-            {
-                // PAL_ClearKeyState also runs for entry zero; the world still gets this tick.
-                searchPressed = false;
-            }
-        }
+    private void ContinueWaitFrame(TriggerScriptSession trigger, int nextObject)
+    {
+        var wait = trigger.PendingSceneWait!;
+        if (wait.RunTriggers && !world.EnteringScene && !RunTouchChecks(nextObject)) return;
+        if (!world.EnteringScene && !RunAutoScripts(wait.RunTriggers)) return;
+        FinishWaitTick(trigger, wait);
+    }
 
-        // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
-        int viewportX = world.ViewportX, viewportY = world.ViewportY;
-        for (int i = 0; i < world.Objects.Count; i++)
+    // Loop 1: vanish countdowns, hidden-state restoration, and Touch triggers (TriggerMode >= 4).
+    private bool RunTouchChecks(int startIndex)
+    {
+        for (int i = startIndex; i < world.Objects.Count; i++)
         {
             var obj = world.Objects[i];
             if (obj.VanishTime != 0)
@@ -1980,11 +1964,8 @@ public sealed class DynamicEventSession
             }
             if (obj.State < 0)
             {
-                if (obj.X < viewportX || obj.X > viewportX + 320 || obj.Y < viewportY || obj.Y > viewportY + 320)
-                {
-                    obj.State = Math.Abs(obj.State);
-                    obj.CurrentFrame = 0;
-                }
+                (obj.State, obj.CurrentFrame) = ScriptWorldUpdateRules.RestoreNegativeState(
+                    obj.State, obj.CurrentFrame, obj.X, obj.Y, world.ViewportX, world.ViewportY);
             }
             else if (obj.State > 0 && obj.TriggerMode >= 4)
             {
@@ -2002,17 +1983,34 @@ public sealed class DynamicEventSession
                     if (obj.TriggerEntry != 0)
                     {
                         ApplyWorld();
+                        if (Trigger is not null)
+                        {
+                            if (!RunSceneScript(obj.TriggerEntry, obj.Id, ScenePass.Touch, i + 1)) return false;
+                            if (world.EnteringScene) break;
+                            continue;
+                        }
+                        // Ordinary exploration first presents the interaction pose to the host.
                         PendingTrigger = CreateTriggerRequest(obj);
                         resumeVanishIndex = i + 1;
                         Phase = DynamicEventPhase.Trigger;
-                        return true;
+                        return false;
                     }
                 }
             }
         }
 
-        if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null)
+        return true;
+    }
+
+    private bool UpdateExploringTick(uint ticksMilliseconds)
+    {
+        if (world.PendingSceneChange is not null || world.PendingMapReload is not null) return false;
+        if (!RunSceneEntry(out bool onEnterRan) || world.EnteringScene || world.PendingMapReload is not null)
+        {
+            ApplyWorld();
             return true;
+        }
+        if (!RunTouchChecks(0) || world.EnteringScene || world.PendingMapReload is not null) return true;
         RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
@@ -2106,9 +2104,8 @@ public sealed class DynamicEventSession
 
     private void FinishWaitTick(TriggerScriptSession trigger, TriggerSceneWaitRequest wait)
     {
-        world.TickChaseSpeedCycles();
-        world.AdvanceFrameNumber();
-        ApplyWorld();
+        if (world.EnteringScene) ApplyWorld(); // PAL_GameUpdate returns early on a scene switch.
+        else FinishSceneFrame();
         trigger.AcknowledgeSceneWait(wait.Id);
     }
 
@@ -2118,13 +2115,7 @@ public sealed class DynamicEventSession
         // are both saved; the searched/touched object keeps the entry for the next interaction.
         // Auto-initiated 0x0004 calls do NOT overwrite the object's wTriggerScript.
         var trigger = Trigger!;
-        if (triggerOnEnterSceneId is int enterSceneId)
-            world.SetSceneOnEnter(enterSceneId, trigger.ReturnEntry);
-        else if (triggerWritesBackEntry && world.Find(trigger.Caller) is { } callerObj)
-            callerObj.TriggerEntry = trigger.ReturnEntry;
-        LastScriptSuccess = trigger.ScriptSuccess;
-        if (trigger.Music is { } music) Music = music;
-        if (trigger.FadedToRed) FadedToRed = true;
+        RecordSceneReturn(trigger, triggerWritesBackEntry, triggerOnEnterSceneId);
         if (parkedWaits.TryPop(out var outer))
         {
             Trigger = outer.Trigger;
@@ -2132,19 +2123,8 @@ public sealed class DynamicEventSession
             triggerOnEnterSceneId = outer.OnEnterSceneId;
             PendingTrigger = outer.Request;
             if (Trigger is null) Phase = DynamicEventPhase.Exploring;
-            if ((PendingAutoTransition ?? Trigger?.PendingTransition) is { SceneFrameCount: > 0 } transition)
-            {
-                if (RunAutoScripts(false, outer.ObjectIndex, transition)) FinishTransitionFrame(transition);
-            }
-            else if (outer.Trigger?.PendingMovement is { } movement)
-            {
-                if (RunAutoScripts(false, outer.ObjectIndex)) FinishPartyFrame(outer.Trigger, movement);
-            }
-            else
-            {
-                var wait = outer.Trigger!.PendingSceneWait!;
-                if (RunAutoScripts(wait.RunTriggers, outer.ObjectIndex)) FinishWaitTick(outer.Trigger, wait);
-            }
+            if (outer.Pass == ScenePass.Touch) ContinueWaitFrame(outer.Trigger!, outer.ObjectIndex);
+            else ResumeAutoFrame(outer.ObjectIndex);
             return;
         }
         // PAL_GameUpdate(TRUE) resumes the interrupted object pass only after the outer
@@ -2166,6 +2146,20 @@ public sealed class DynamicEventSession
         returnDeadline = unchecked(ticksMilliseconds + 50);
     }
 
+    private void ResumeAutoFrame(int objectIndex)
+    {
+        if ((PendingAutoTransition ?? Trigger?.PendingTransition) is { SceneFrameCount: > 0 } transition)
+        {
+            if (RunAutoScripts(false, objectIndex, transition)) FinishTransitionFrame(transition);
+        }
+        else if (Trigger?.PendingMovement is { } movement)
+        {
+            if (RunAutoScripts(false, objectIndex)) FinishPartyFrame(Trigger, movement);
+        }
+        else if (Trigger?.PendingSceneWait is { } wait && RunAutoScripts(wait.RunTriggers, objectIndex))
+            FinishWaitTick(Trigger, wait);
+    }
+
     // A blocking PAL_RunTriggerScript suspends PAL_GameUpdate inside the object loop.
     // Resume after this object's auto instruction, before its collision check.
     private bool RunAutoScripts(bool runTriggers, int resumeAfterInstruction = -1,
@@ -2183,7 +2177,9 @@ public sealed class DynamicEventSession
             {
                 var previous = Trigger;
                 obj.AutoEntry = RunAutoOneTick(obj, i);
-                if (Trigger != previous) return false;
+                if (Trigger != previous || (PendingAutoTransition is { } started && started != activeTransition)
+                    || PendingAutoShopRequest is not null)
+                    return false;
                 if (world.EnteringScene) break;
             }
             if (runTriggers && !world.EnteringScene
@@ -2197,24 +2193,33 @@ public sealed class DynamicEventSession
         return true;
     }
 
-    private void RunAutoTrigger(int target, int caller, int objectIndex)
+    private bool RunSceneScript(int target, int caller, ScenePass pass, int objectIndex, int? enterSceneId = null)
     {
         var child = CreateTriggerSession();
         child.StartAtAddress(target, caller);
+        bool writesBack = pass == ScenePass.Touch && enterSceneId is null;
         if (child.Phase == TriggerScriptPhase.Completed)
         {
-            LastScriptSuccess = child.ScriptSuccess;
-            if (child.Music is { } music) Music = music;
-            if (child.FadedToRed) FadedToRed = true;
-            return;
+            RecordSceneReturn(child, writesBack, enterSceneId);
+            return true;
         }
         if (Trigger is not null || PendingAutoTransition is { SceneFrameCount: > 0 })
-            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, objectIndex));
+            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, pass, objectIndex));
         Trigger = child;
         PendingTrigger = null;
-        triggerWritesBackEntry = false;
-        triggerOnEnterSceneId = null;
+        triggerWritesBackEntry = writesBack;
+        triggerOnEnterSceneId = enterSceneId;
         Phase = DynamicEventPhase.Trigger;
+        return false;
+    }
+
+    private void RecordSceneReturn(TriggerScriptSession trigger, bool writesBack, int? enterSceneId)
+    {
+        if (enterSceneId is int scene) world.SetSceneOnEnter(scene, trigger.ReturnEntry);
+        else if (writesBack && world.Find(trigger.Caller) is { } obj) obj.TriggerEntry = trigger.ReturnEntry;
+        LastScriptSuccess = trigger.ScriptSuccess;
+        if (trigger.Music is { } music) Music = music;
+        if (trigger.FadedToRed) FadedToRed = true;
     }
 
     /// <summary>play.c PAL_RunAutoScript: one instruction per tick; jumps continue in the same
@@ -2245,7 +2250,7 @@ public sealed class DynamicEventSession
                     if (target != 0)
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
-                        RunAutoTrigger(target, calleeCaller, objectIndex);
+                        RunSceneScript(target, calleeCaller, ScenePass.Auto, objectIndex);
                     }
                     return nextAddress;
                 }
@@ -2275,7 +2280,7 @@ public sealed class DynamicEventSession
                     int onTeleport = world.GetSceneOnTeleport(world.EffectiveSceneId);
                     if (onTeleport != 0)
                     {
-                        RunAutoTrigger(onTeleport, 0xFFFF, objectIndex);
+                        RunSceneScript(onTeleport, 0xFFFF, ScenePass.Auto, objectIndex);
                         return Next(address);
                     }
                     LastScriptSuccess = false;
@@ -2314,10 +2319,14 @@ public sealed class DynamicEventSession
                         PendingAutoEnding = ending;
                         return 0;
                     }
+                    int? resumeIndex = Trigger is not null || PendingAutoTransition is not null ? objectIndex : null;
                     if (outcome.Transition is { } transition)
-                        autoTransitions.Push((transition, obj.Id, Trigger));
+                        autoTransitions.Push((transition, obj.Id, Trigger, resumeIndex));
                     if (outcome.Shop is { } shopRequest)
+                    {
+                        autoShopResumeIndex = resumeIndex;
                         PendingAutoShopRequest = shopRequest;
+                    }
                     return outcome.NextAddress;
                 }
             }

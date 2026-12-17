@@ -236,6 +236,90 @@ public sealed class MovementChaseSpatialOpcodesTests
     }
 
     [Fact]
+    public void Menu_wait_continues_from_entry_to_touch_to_auto_without_restarting_the_frame()
+    {
+        var events = BuildEvents(19, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""", 19);
+            SetCmd(cmds, 2, 0x0009, """{"op":"waitUpdate","frames":2,"runTriggers":1,"updateGestures":1}""", 19);
+            SetCmd(cmds, 4, 0x004D, """{"op":"waitForAnyKey"}""", 19);
+            SetCmd(cmds, 5, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":7,"memberIndex":0}""", 19);
+            SetCmd(cmds, 7, 0x004D, """{"op":"waitForAnyKey"}""", 19);
+            SetCmd(cmds, 8, 0x0049, """{"op":"setState","eventObjectId":2,"state":0}""", 19);
+            SetCmd(cmds, 9, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":6,"memberIndex":0}""", 19);
+            SetCmd(cmds, 10, 0x0001, """{"op":"end","mode":"advance"}""", 19);
+            SetCmd(cmds, 12, 0x0004, """{"op":"call","to":"L0014","eventObjectId":0}""", 19);
+            SetCmd(cmds, 14, 0x004D, """{"op":"waitForAnyKey"}""", 19);
+            SetCmd(cmds, 15, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":8,"memberIndex":0}""", 19);
+            SetCmd(cmds, 17, 0x007D, """{"op":"moveObject","eventObjectId":5,"xOffset":1,"yOffset":0}""", 19);
+        });
+        var before = new SceneObject(1, 192, 160, 1, 4, 0, 0, 0, 0, 0);
+        var touch = new SceneObject(2, 320, 320, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 4, TriggerEntry = 7 };
+        var after = before with { Id = 3, VanishTime = -4 };
+        var auto = before with { Id = 4, VanishTime = 0, AutoEntry = 12 };
+        var last = auto with { Id = 5, AutoEntry = 17 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [before, touch, after, auto, last]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 4, 0);
+        var world = session.World;
+        world.EnteringScene = true;
+        var menu = session.CreateScriptSession();
+        menu.StartAtAddress(1, 1);
+        Assert.True(session.AdvanceMenuScriptTick(menu, 0));
+        Assert.False(world.EnteringScene);
+        Assert.Equal((0, 2), (world.ResolveLeaderFrame(3), world.Leader.StepPhase));
+        Assert.Equal(4, world.Objects[0].VanishTime);
+        void Resume(int address, uint time)
+        {
+            var child = Assert.IsType<TriggerScriptSession>(session.Trigger);
+            Assert.Equal(address, child.PendingTransition!.Position.SourceAddress);
+            Assert.Equal(2, menu.PendingSceneWait!.FramesRemaining);
+            Assert.Equal(0u, world.FrameNumber);
+            Assert.False(session.AdvanceMenuScriptTick(menu, time - 1));
+            Assert.True(child.AcknowledgeTransition(child.PendingTransition.Id));
+            Assert.True(session.AdvanceMenuScriptTick(menu, time));
+        }
+        Resume(4, 100);
+        Assert.Equal((7, 3, -4), (world.ResolveLeaderFrame(3), world.Objects[0].VanishTime, world.Objects[2].VanishTime));
+        Resume(7, 200);
+        Assert.Equal(11, world.Objects[1].TriggerEntry);
+        Assert.Equal((6, 3, -3), (world.ResolveLeaderFrame(3), world.Objects[0].VanishTime, world.Objects[2].VanishTime));
+        Resume(14, 300);
+        Assert.Equal((8, 193, 1u), (world.ResolveLeaderFrame(3), world.Objects[4].X, world.FrameNumber));
+        Assert.Null(session.Trigger);
+        Assert.True(session.AdvanceMenuScriptTick(menu, 400));
+        Assert.Equal((0, 2, -2, 2u), (world.ResolveLeaderFrame(3), world.Objects[0].VanishTime, world.Objects[2].VanishTime, world.FrameNumber));
+        Assert.Equal(TriggerScriptPhase.Completed, menu.Phase);
+    }
+
+    [Fact]
+    public void Direct_auto_transition_suspends_wait_until_remaining_objects_finish()
+    {
+        var events = BuildEvents(9, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":1}""", 9);
+            SetCmd(cmds, 2, 0x0054, """{"op":"useNightPalette"}""", 9);
+            SetCmd(cmds, 4, 0x004D, """{"op":"waitForAnyKey"}""", 9);
+            SetCmd(cmds, 6, 0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}""", 9);
+        });
+        var first = new SceneObject(1, 192, 160, 1, 0, 0, 0, 0, 0, 0) { AutoEntry = 4 };
+        var second = first with { Id = 2, AutoEntry = 6 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [first, second]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 1, 0);
+        var world = session.World;
+        world.EnteringScene = true;
+        Assert.True(session.Update(0));
+        Assert.True(session.Update(100));
+        var key = session.PendingAutoTransition!;
+        Assert.False(world.NightPalette);
+        Assert.Equal((2, 192, 0u), (world.Leader.StepPhase, world.Objects[1].X, world.FrameNumber));
+        Assert.False(session.Update(200));
+        Assert.True(session.AcknowledgeAutoTransition(key.Id));
+        Assert.False(session.AcknowledgeAutoTransition(key.Id));
+        Assert.True(world.NightPalette);
+        Assert.Equal((2, 193, 1u), (world.Leader.StepPhase, world.Objects[1].X, world.FrameNumber));
+    }
+
+    [Fact]
     public void A_blocking_auto_call_resumes_the_same_party_frame_at_the_next_object()
     {
         var events = BuildEvents(9, cmds =>
