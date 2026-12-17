@@ -1231,7 +1231,9 @@ public sealed partial class DynamicEventWorld
             tx += xOff;
             ty += yOff;
         }
-        SyncPartyMemberPosesFromTrail(preserveExistingPositions: false);
+        // 0x0046 places consecutive party slots, unlike walking's fixed follower trail indices 3/4.
+        RestorePartyMovement(PartyMovementRules.SyncMembers(CapturePartyMovement(),
+            preserveExistingPositions: false, firstFollowerTrailSlot: PartyRoles.Count));
         PublishWorldChanged();
     }
 
