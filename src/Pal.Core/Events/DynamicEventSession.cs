@@ -59,6 +59,7 @@ public sealed partial class DynamicEventWorld
     private readonly PartyTrailSlot[] partyTrail = new PartyTrailSlot[5];
     private readonly List<PartyMemberPose> partyMemberPoses = new();
     private readonly Dictionary<int, int> playerSpriteNumbers = new();
+    private Dictionary<int, int>? spritesBeforeDeferredChange;
     private readonly List<TriggerSoundRequest> soundRequests = new();
     private readonly List<TriggerMagicCastAnimationRequest> magicCastAnimationRequests = new();
     private readonly List<ScreenBufferOperation> screenBufferOperations = new();
@@ -126,7 +127,7 @@ public sealed partial class DynamicEventWorld
     public bool NightPalette { get; internal set; }
     /// <summary>global.h fNeedToFadeIn (set by 0x0050/0x0093&lt;0, cleared by 0x0051/0x008C/0x0093&gt;=0).</summary>
     public bool NeedToFadeIn { get; internal set; }
-    /// <summary>True when host palette changes (0x0053/0x0054/0x008B) are not gated by NeedToFadeIn.</summary>
+    /// <summary>Whether 0x008B can apply immediately. 0x0053 and 0x0054 only select the palette flag.</summary>
     public bool CanApplyPaletteImmediately => !NeedToFadeIn;
     /// <summary>Immediate day-half palette apply request armed by 0x008B when !NeedToFadeIn.</summary>
     public ScreenPaletteApplyRequest? PendingPaletteApply { get; internal set; }
@@ -163,8 +164,18 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c 0x0065 roleId -> MGO sprite number overrides.</summary>
     public IReadOnlyDictionary<int, int> PlayerSpriteNumbers =>
         new System.Collections.ObjectModel.ReadOnlyDictionary<int, int>(playerSpriteNumbers);
+    /// <summary>Sprite selected at the last player resource load, not a deferred 0x0065 save target.</summary>
+    public int GetDisplaySpriteNumber(int roleId) =>
+        (spritesBeforeDeferredChange ?? playerSpriteNumbers).GetValueOrDefault(roleId);
+
     /// <summary>True after 0x0065 (reload!=0), 0x0075 (setParty), or 0x0098 (followers>0) requests a host player-sprite reload.</summary>
-    public bool PendingPlayerSpriteReload { get; internal set; }
+    public bool PendingPlayerSpriteReload { get; private set; }
+
+    private void RequestPlayerSpriteReload()
+    {
+        spritesBeforeDeferredChange = null;
+        PendingPlayerSpriteReload = true;
+    }
     /// <summary>Two-phase scene change armed by 0x0059; committed via CommitSceneChange.</summary>
     public PendingSceneChangeRequest? PendingSceneChange { get; internal set; }
     /// <summary>Two-phase current-scene hot map reload armed by 0x0099(0xFFFF, mapNum); committed via CommitMapReload.</summary>
@@ -261,6 +272,7 @@ public sealed partial class DynamicEventWorld
         LastEventObject = source.LastEventObject;
         EnteringScene = source.EnteringScene;
         PendingPlayerSpriteReload = source.PendingPlayerSpriteReload;
+        if (source.spritesBeforeDeferredChange is { } previous) spritesBeforeDeferredChange = new(previous);
         PendingSceneChange = source.PendingSceneChange;
         PendingMapReload = source.PendingMapReload;
         ActiveRules = source.ActiveRules;
@@ -422,12 +434,12 @@ public sealed partial class DynamicEventWorld
             .ToArray());
     }
 
-    /// <summary>True when eventObjectId belongs to the currently active scene's object window.</summary>
+    /// <summary>Script object checks follow 0x0059 immediately, before the host swaps scene resources.</summary>
     public bool IsObjectInCurrentScene(int eventObjectId)
     {
         if (eventObjectId <= 0) return false;
         if (!isCampaignWorld) return objectById.ContainsKey(eventObjectId);
-        return scenes.TryGetValue(SceneId, out var scene)
+        return scenes.TryGetValue(EffectiveSceneId, out var scene)
             && eventObjectId > scene.EventObjectStartIndex
             && eventObjectId <= scene.EventObjectEndIndex
             && objectById.ContainsKey(eventObjectId);
@@ -920,7 +932,7 @@ public sealed partial class DynamicEventWorld
         var next = PartyMovementRules.SetFollowers(CapturePartyMovement(), spriteNum0, spriteNum1);
         Followers = next.Followers;
         RestorePartyMovement(next);
-        if (Followers.Count > 0) PendingPlayerSpriteReload = true;
+        if (Followers.Count > 0) RequestPlayerSpriteReload();
         PublishWorldChanged();
     }
 
@@ -935,10 +947,12 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c 0x0065: set player role MGO sprite number and optional reload flag.</summary>
     internal void SetPlayerSprite(int playerRole, int spriteNum, bool reload)
     {
+        // Capture at opcode time: a previous reload can still be awaiting its host receipt.
+        if (!reload) spritesBeforeDeferredChange ??= new(playerSpriteNumbers);
         playerSpriteNumbers[playerRole] = spriteNum;
         if (RoleLiveState is not null && RoleLiveState.Roles.ContainsKey(playerRole))
             RoleLiveState.SetField(playerRole, 2, spriteNum);
-        if (reload) PendingPlayerSpriteReload = true;
+        if (reload) RequestPlayerSpriteReload();
         PublishWorldChanged();
     }
 
@@ -950,7 +964,7 @@ public sealed partial class DynamicEventWorld
         if (RoleLiveState is not null && RoleLiveState.Roles.ContainsKey(playerRole))
             RoleLiveState.SetField(playerRole, 2, spriteNum);
         if (changed && spriteNum > 0)
-            PendingPlayerSpriteReload = true;
+            RequestPlayerSpriteReload();
     }
 
     /// <summary>script.c 0x004C PAL_MonsterChasePlayer.</summary>
@@ -1242,7 +1256,7 @@ public sealed partial class DynamicEventWorld
     {
         var roles = new[] { role0, role1, role2 }.Where(r => r != 0).Select(r => r - 1).Distinct().ToArray();
         PartyRoles = Array.AsReadOnly(roles.Length > 0 ? roles : [0]);
-        PendingPlayerSpriteReload = true;
+        RequestPlayerSpriteReload();
         PartyCompositionVersion++;
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
         PublishWorldChanged();

@@ -550,6 +550,8 @@ public partial class Main
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
+            if (world.PendingMapReload is not null && world.PendingSceneChange is null)
+                TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             CompleteWorldTransition();
@@ -604,10 +606,11 @@ public partial class Main
     {
         var dynamic = dynamicSession!;
         var world = dynamic.World;
-        if (dynamic.Trigger is not null) return false;
-
         if (world.PendingSceneChange is { } pending)
         {
+            // Only a scene switch waits for the script to return. 0x0099 reloads in place.
+            if (dynamic.Trigger is not null) return false;
+            SyncWorldPlayerSprites(world);
             var switchWatch = Stopwatch.StartNew();
             int targetSceneId = pending.TargetSceneId;
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
@@ -654,8 +657,8 @@ public partial class Main
 
         if (world.PendingMapReload is { } reload)
         {
-            // Phase 1: load & validate reloaded map fail-closed
-            bool routeC = worldCompositor is not null;
+            // The new scope must also contain sprites requested in the same script slice.
+            SyncWorldPlayerSprites(world);
             var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId);
             candidate.MapScene.Visible = false;
             try
@@ -761,6 +764,7 @@ public partial class Main
         {
             worldDrawn = false;
             _ = dynamic.StartTrigger(request.Id);
+            if (dynamic.World.PendingMapReload is not null) TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
             SyncWorldConfirmState();
         }
@@ -803,7 +807,7 @@ public partial class Main
     }
 
     private static int ResolveRoleSpriteId(NativeWorldManifest manifest, DynamicEventWorld world, int roleId, int fallback = 0) =>
-        world.PlayerSpriteNumbers.TryGetValue(roleId, out int custom) && custom > 0
+        world.GetDisplaySpriteNumber(roleId) is > 0 and var custom
             ? custom
             : manifest.RoleDefaultSpriteIds.TryGetValue(roleId, out int def) ? def : fallback;
 
@@ -901,11 +905,10 @@ public partial class Main
             {
                 if (spec.RequiresBackupBeforeStart)
                 {
-                    if (spec.Kind == ScreenTransitionKind.FadeScene || !worldCompositor.HasBackup)
-                        worldCompositor.BackupScreen();
+                    worldCompositor.BackupScreen();
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
-                else if (transition.Kind == "redraw")
+                else if (transition.Kind == "redraw" || spec.Kind == ScreenTransitionKind.FadeIn)
                 {
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
@@ -1066,10 +1069,8 @@ public partial class Main
         dynamicPalette = worldPalette;
     }
 
-    private bool SyncWorldResidentSpritesAndPalette()
+    private bool SyncWorldPlayerSprites(DynamicEventWorld world)
     {
-        var world = dynamicSession!.World;
-        bool visualChanged = false;
         if (world.PendingPlayerSpriteReload)
         {
             foreach (int roleId in world.PartyRoles)
@@ -1089,9 +1090,15 @@ public partial class Main
                     worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
-            world.AcknowledgePlayerSpriteReload();
-            visualChanged = true;
+            return world.AcknowledgePlayerSpriteReload();
         }
+        return false;
+    }
+
+    private bool SyncWorldResidentSpritesAndPalette()
+    {
+        var world = dynamicSession!.World;
+        bool visualChanged = SyncWorldPlayerSprites(world);
 
         // 0x0075 setParty: refresh exploration menu member list whenever party composition changes
         if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion)
@@ -1106,6 +1113,7 @@ public partial class Main
             visualChanged = true;
         }
 
+        // 0x0053/0x0054 select a future palette; only an explicit apply or fade changes the LUT.
         // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
         if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
@@ -1129,21 +1137,6 @@ public partial class Main
             && worldAutoTransition is null
             && worldFadeToRedSession is null
             && world.ConsumeNeedToFadeIn())
-        {
-            var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-            worldCompositor.Palette.SetPalette(rgb);
-            SyncWorldPaletteColorsFromLut();
-            worldAppliedPaletteId = world.PaletteId;
-            worldAppliedNightPalette = world.NightPalette;
-        }
-
-        // 0x0053 / 0x0054 useDayPalette / useNightPalette: gated by !NeedToFadeIn (CanApplyPaletteImmediately)
-        if (worldCompositor is not null
-            && world.CanApplyPaletteImmediately
-            && worldTriggerTransition is null
-            && worldAutoTransition is null
-            && worldFadeToRedSession is null
-            && world.NightPalette != worldAppliedNightPalette)
         {
             var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
             worldCompositor.Palette.SetPalette(rgb);
@@ -1182,6 +1175,8 @@ public partial class Main
     private void RenderWorldScene(bool clearRestoreOverlay = true)
     {
         if (worldManifest is null || worldActiveScene is null || dynamicSession is null || mapScene is null) return;
+        // Redraw and fade can submit a plan before the normal end-of-update sync.
+        SyncWorldPlayerSprites(dynamicSession.World);
         var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession);
         WorldRenderPlan = plan;
         if (worldCompositor is not null)
