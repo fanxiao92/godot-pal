@@ -182,6 +182,25 @@ public sealed class MovementChaseSpatialOpcodesTests
     }
 
     [Fact]
+    public void Battle_bound_redraw_does_not_reset_the_exploration_pose()
+    {
+        var events = BuildEvents(4, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""", 4);
+            SetCmd(cmds, 2, 0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":1}""", 4);
+        });
+        var world = MakeWorld([]).World;
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), world);
+        var player = new ClassicBattlePlayer(0, Hp: 100, MaxHp: 100, Attack: 30, Defense: 10, Dexterity: 20);
+        var enemy = new ClassicBattleEnemy(1, Level: 1, Hp: 100, Attack: 10, Defense: 5, Dexterity: 10, PhysicalResistance: 1);
+        trigger.BindBattle(new ClassicBattleSession(new ClassicBattleDefinition([player], [enemy]), new FixedRandom()));
+        trigger.StartAtAddress(1, 1);
+        Assert.Equal("redraw", trigger.PendingTransition!.Kind);
+        Assert.Equal(9, world.ResolveLeaderFrame(3));
+        Assert.Equal(0, world.Leader.StepPhase);
+    }
+
+    [Fact]
     public void Layer_only_move_keeps_the_current_gait_and_member_frames()
     {
         var events = BuildEvents(6, cmds =>

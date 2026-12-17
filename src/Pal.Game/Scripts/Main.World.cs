@@ -321,25 +321,18 @@ public partial class Main
                 ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
         }
         var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        var d = DirAccess.Open(dir);
-        if (d is not null)
+        // As with fighter sprites, a mounted pack's listing can omit loose native resources.
+        IEnumerable<string> files = ResourceLoader.ListDirectory(dir);
+        string looseDirectory = ProjectSettings.GlobalizePath(dir);
+        if (Directory.Exists(looseDirectory))
+            files = files.Concat(Directory.EnumerateFiles(looseDirectory, "Portrait-*.tres").Select(file => Path.GetFileName(file)));
+        foreach (string entry in files.Distinct(StringComparer.Ordinal))
         {
-            d.ListDirBegin();
-            string entry = d.GetNext();
-            while (entry.Length > 0)
-            {
-                if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
-                {
-                    string numText = entry["Portrait-".Length..^".tres".Length];
-                    if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
-                    {
-                        var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-                        if (img is not null) portraits[pid] = img;
-                    }
-                }
-                entry = d.GetNext();
-            }
-            d.ListDirEnd();
+            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".tres", StringComparison.Ordinal)) continue;
+            string numText = entry["Portrait-".Length..^".tres".Length];
+            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)) continue;
+            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            if (img is not null) portraits[pid] = img;
         }
         dynamicFont = font;
         dynamicPrompts = prompts;
@@ -999,8 +992,19 @@ public partial class Main
             return;
         }
 
-        // Non-screen transitions (delay / redraw)
+        // 0x0005 only delays after PAL_MakeScene. The RNG path just restores its pixels.
         driver = null;
+        if (transition.RestoreRngBackup)
+        {
+            deadline = 0;
+            if (dynamicSession is not null)
+                worldCutscenePlayer?.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
+        // Non-screen transitions (delay / redraw)
         if (deadline == 0)
         {
             int delay = transition.Kind switch
@@ -1012,10 +1016,7 @@ public partial class Main
             };
             deadline = unchecked(now + (uint)delay);
             if (deadline == 0) deadline = 1;
-            if (transition.RestoreRngBackup && worldCutscenePlayer is not null && dynamicSession is not null)
-                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
-            else
-                RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
+            RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
             return;
         }
         if (unchecked((int)(now - deadline)) < 0) return;
