@@ -61,7 +61,9 @@ public sealed class PlayerSaveWorldRestorePlanTests
         }, candidate.World.PartyTrail);
         Assert.Equal(new TriggerMusicState(3, 1), candidate.Music);
         Assert.Equal(3, candidate.World.Audio.MusicId);
-        Assert.False(candidate.World.Audio.Loop);
+        // res.c restores scene music looping even when the saved script requested a one-shot.
+        Assert.Equal(candidate.Music, candidate.World.Audio.PersistedMusic);
+        Assert.True(candidate.World.Audio.Loop);
         Assert.Equal(19, candidate.World.Audio.BattleMusicId);
         Assert.Equal(Pal.Core.Audio.AudioFadePhase.FadingIn, candidate.World.Audio.FadePhase);
         candidate.World.Audio.Advance(0.5);

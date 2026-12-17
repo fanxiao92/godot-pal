@@ -224,6 +224,106 @@ public class AudioPipelineAndHostTests
     }
 
     [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_uses_distinct_cd_tracks_and_falls_back_when_the_requested_track_is_missing()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(7, 22050, 4410, 2205, 4410), (9, 22050, 4410, 2205, 4410),
+                (10007, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 2205)]);
+        using var withoutCd = new SyntheticAudioFixture(
+            bgmSpecs: [(9, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 2205)]);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
+
+        state.ApplyPlayCdMusic(7, fallbackMusicId: 9);
+        host.Sync(0.0);
+        var cd = host.GetSnapshot();
+        AssertThat(cd.CdTrack).IsEqual(7);
+        AssertThat(cd.CurrentBgmId).IsEqual(0);
+        AssertThat(cd.BgmStreamUri).EndsWith("/Bgm/bgm_10007.res");
+        AssertThat(cd.BgmPlayerPlaying).IsTrue();
+        AssertThat(cd.BgmLoop).IsTrue();
+        ulong playback = host.BgmPlayer.GetStreamPlayback().GetInstanceId();
+        state.ApplyPlayCdMusic(0xFFFF, fallbackMusicId: 9);
+        host.Sync(0.0);
+        AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(playback);
+
+        state.ApplyPlayCdMusic(8, fallbackMusicId: 9);
+        host.Sync(0.0);
+        AssertThat(host.GetSnapshot().CdTrack).IsNull();
+        AssertThat(host.GetSnapshot().BgmStreamUri).EndsWith("/Bgm/bgm_0009.res");
+        state.ApplyPlayCdMusic(7, fallbackMusicId: 9);
+        host.Sync(0.0);
+        host.SetManifest(NativeAudioManifest.Load(withoutCd.ManifestUri));
+        AssertThat(state.CdAvailable).IsFalse();
+        AssertThat(host.GetSnapshot().CdTrack).IsNull();
+        AssertThat(host.GetSnapshot().BgmStreamUri).IsEqual(withoutCd.OutputUri + "/Bgm/bgm_0009.res");
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_changes_loop_mode_without_restarting_the_same_track()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 44100, 22050, 44100)],
+            sfxSpecs: [(45, 22050, 2205)]);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
+        state.ApplySetMusic(5, 0);
+        host.Sync(0.0);
+        ulong playback = host.BgmPlayer.GetStreamPlayback().GetInstanceId();
+        var wav = (AudioStreamWav)host.BgmPlayer.Stream;
+
+        state.ApplySetMusic(5, 1);
+        host.Sync(0.0);
+        AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(playback);
+        AssertThat(wav.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Disabled);
+
+        state.ApplySetMusic(5, 0);
+        host.Sync(0.0);
+        AssertThat(host.BgmPlayer.GetStreamPlayback().GetInstanceId()).IsEqual(playback);
+        AssertThat(wav.LoopMode).IsEqual(AudioStreamWav.LoopModeEnum.Forward);
+        AssertThat(wav.LoopBegin).IsEqual(22050);
+        AssertThat(wav.LoopEnd).IsEqual(44100);
+    }
+
+    [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_skips_repeated_sound_only_while_the_last_voice_is_playing()
+    {
+        using var audio = new SyntheticAudioFixture(
+            bgmSpecs: [(5, 22050, 4410, 2205, 4410)],
+            sfxSpecs: [(45, 22050, 44100)]);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost(sfxPoolSize: 2);
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, NativeAudioManifest.Load(audio.ManifestUri));
+
+        state.PlaySound(45);
+        state.PlaySound(45);
+        host.Sync(0.0);
+        state.PlaySound(45, AudioSoundSource.Battle);
+        host.Sync(0.0);
+        var first = host.GetSnapshot();
+        AssertThat(first.TotalSfxDispatched).IsEqual(1L);
+        AssertThat(first.ActiveSfxVoiceCount).IsEqual(1);
+
+        host.SfxPlayers[first.RecentSfxEvents[0].PoolSlot].Stop();
+        state.PlaySound(45);
+        host.Sync(0.0);
+        var replay = host.GetSnapshot();
+        AssertThat(replay.TotalSfxDispatched).IsEqual(2L);
+        AssertThat(replay.ActiveSfxVoiceCount).IsEqual(1);
+        AssertThat(replay.RecentSfxEvents[1].PoolSlot).IsNotEqual(first.RecentSfxEvents[0].PoolSlot);
+    }
+
+    [TestCase(Timeout = 15000)]
     public async Task PalAudioHost_drives_bgm_fade_switching_mute_and_concurrent_sfx_pool_under_dummy_driver()
     {
         using var audio = new SyntheticAudioFixture(
