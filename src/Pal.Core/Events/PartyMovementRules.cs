@@ -113,7 +113,7 @@ internal static class PartyMovementRules
     }
 
     internal static PartyRideStep RideTowards(PartyMovementValues party, NpcMovementPose mount,
-        int targetX, int targetY, int speed, StaticSceneRules? rules)
+        int targetX, int targetY, int speed)
     {
         int xOffset = targetX - party.X, yOffset = targetY - party.Y;
         if (xOffset == 0 && yOffset == 0) return new(party, mount, true, false);
@@ -123,7 +123,10 @@ internal static class PartyMovementRules
         int nextX = unchecked((short)(party.X + dx)), nextY = unchecked((short)(party.Y + dy));
         party = ShiftTrail(party, nextX, nextY, dir) with { X = nextX, Y = nextY, Direction = dir };
         mount = mount with { X = unchecked((ushort)(mount.X + dx)), Y = unchecked((ushort)(mount.Y + dy)) };
-        return new(Gestures(party, true, rules), mount, nextX == targetX && nextY == targetY, true);
+        // PAL_PartyRideEventObject moves the viewport, not the riders' screen positions or frames.
+        var riders = party.Members.Select(p => p with { X = p.X + dx, Y = p.Y + dy }).ToArray();
+        return new(party with { Members = Array.AsReadOnly(riders), Walking = false },
+            mount, nextX == targetX && nextY == targetY, true);
     }
 
     internal static PartyMovementValues MoveBy(PartyMovementValues party, int xOffset, int yOffset,
@@ -133,7 +136,8 @@ internal static class PartyMovementRules
         bool moved = xOffset != 0 || yOffset != 0;
         party = party with { X = unchecked((short)(party.X + xOffset)), Y = unchecked((short)(party.Y + yOffset)),
             Layer = unchecked((ushort)(layerUnits * 8)), StepPhase = moved ? (party.StepPhase + 1) % 4 : party.StepPhase };
-        return Gestures(party, moved, rules);
+        // 0x006E always shifts the trail, but only an actual move updates gestures.
+        return moved ? Gestures(party, true, rules) : party;
     }
     internal static PartyMovementValues SyncMembers(PartyMovementValues party, bool preserveExistingPositions,
         bool gathered = false, int firstFollowerTrailSlot = 3)

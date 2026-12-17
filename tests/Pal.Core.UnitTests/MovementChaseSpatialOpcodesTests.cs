@@ -136,6 +136,29 @@ public sealed class MovementChaseSpatialOpcodesTests
         Assert.Equal((160, 112), (session.World.PartyOffsetX, session.World.PartyOffsetY));
     }
 
+    [Fact]
+    public void Layer_only_move_keeps_the_current_gait_and_member_frames()
+    {
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}""", 6);
+            SetCmd(cmds, 2, 0x006E, """{"op":"moveParty","xOffset":16,"yOffset":8,"layerUnits":0}""", 6);
+            SetCmd(cmds, 3, 0x004D, """{"op":"waitForAnyKey"}""", 6);
+            SetCmd(cmds, 4, 0x006E, """{"op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":3}""", 6);
+        });
+        var world = MakeWorld([]).World;
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), world);
+        trigger.StartAtAddress(1, 1);
+        var partner = Assert.Single(world.PartyMemberPoses);
+        Assert.True(world.IsPartyWalking);
+        Assert.Equal(1, world.ResolveLeaderFrame(3));
+        Assert.True(trigger.AcknowledgeTransition(trigger.PendingTransition!.Id));
+        Assert.Equal((176, 120, 24), (world.Leader.X, world.Leader.Y, world.Leader.Layer));
+        Assert.True(world.IsPartyWalking);
+        Assert.Equal(1, world.ResolveLeaderFrame(3));
+        Assert.Equal(partner, Assert.Single(world.PartyMemberPoses));
+    }
+
     [Theory]
     [InlineData(0x007A, "partyWalkTo")]
     [InlineData(0x0044, "rideEventObject")]

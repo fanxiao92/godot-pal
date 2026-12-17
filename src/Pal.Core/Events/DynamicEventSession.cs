@@ -723,8 +723,12 @@ public sealed partial class DynamicEventWorld
         Leader = Leader with { X = unchecked((short)value.X), Y = unchecked((short)value.Y),
             Direction = value.Direction, Layer = unchecked((ushort)value.Layer), StepPhase = value.StepPhase };
         for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = value.Trail[i];
-        partyMemberPoses.Clear();
-        partyMemberPoses.AddRange(value.Members);
+        // A layer-only move keeps the captured list itself.
+        if (!ReferenceEquals(partyMemberPoses, value.Members))
+        {
+            partyMemberPoses.Clear();
+            partyMemberPoses.AddRange(value.Members);
+        }
         IsPartyWalking = value.Walking;
     }
 
@@ -815,7 +819,7 @@ public sealed partial class DynamicEventWorld
     {
         var obj = Require(objectId, null);
         var step = PartyMovementRules.RideTowards(CapturePartyMovement(),
-            new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), targetX, targetY, speed, ActiveRules);
+            new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame), targetX, targetY, speed);
         if (!step.Changed) return step.Arrived;
         RestorePartyMovement(step.Party);
         obj.X = step.Mount.X; obj.Y = step.Mount.Y;

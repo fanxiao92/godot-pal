@@ -581,6 +581,37 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Ride_moves_the_mount_and_camera_but_keeps_the_party_seated_through_a_layer_change()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingMovement is not null);
+            var frames = new List<(int Camera, bool Walking, int Leader, int Partner, int RelativeX)>();
+            void Sample()
+            {
+                var plan = host.Main.WorldRenderPlan!;
+                if (plan.CameraX <= frames.Count * 8) return;
+                var partner = plan.Commands.Single(c => c.Source == SceneDrawSource.Leader && c.ResourceId == 2);
+                frames.Add((plan.CameraX, world.IsPartyWalking, plan.LeaderFrameIndex, partner.FrameIndex,
+                    world.PartyMemberPoses[0].X - world.Leader.X));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((8, false, 9, 7, 16), (16, false, 9, 7, 16),
+                (24, false, 9, 7, 16), (32, false, 9, 7, 16));
+            AssertThat(world.Objects[0].X).IsEqual(176);
+            AssertThat((int)world.Leader.Layer).IsEqual(16);
+        }, (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
+           (0x0046, """{"op":"setPartyPos","x":5,"y":7,"h":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":1,"gesture":4,"memberIndex":1}"""),
+           (0x0044, """{"op":"rideEventObject","x":6,"y":8,"h":0}"""),
+           (0x006E, """{"op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":2}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_scroll_and_scene_fade_present_each_auto_step_on_the_same_update()
     {
         await RunVisualTrigger(async host =>
