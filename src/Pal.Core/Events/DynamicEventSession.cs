@@ -756,6 +756,14 @@ public sealed partial class DynamicEventWorld
         PublishWorldChanged();
     }
 
+    // PAL_Search writes wFrame directly for party roles, never followers or the step clock.
+    internal void FaceSearchTarget()
+    {
+        IsPartyWalking = false;
+        for (int i = 0; i < PartyRoles.Count; i++)
+            explicitPartyFrames[i] = Leader.Direction * 3;
+    }
+
     /// <summary>Resolves the active sprite frame index for the party leader (gpGlobals->rgParty[0].wFrame).</summary>
     public int ResolveLeaderFrame(int walkFrames)
     {
@@ -1988,6 +1996,7 @@ public sealed class DynamicEventSession
                         obj.CurrentFrame = 0;
                         int xOffset = world.Leader.X - obj.X, yOffset = world.Leader.Y - obj.Y;
                         obj.Direction = xOffset > 0 ? (yOffset > 0 ? 3 : 2) : (yOffset > 0 ? 0 : 1);
+                        world.ResetPartyGesturesToStanding(exploration.Rules);
                     }
                     searchPressed = false; // PAL_ClearKeyState
                     if (obj.TriggerEntry != 0)
@@ -2034,6 +2043,7 @@ public sealed class DynamicEventSession
             {
                 searched.CurrentFrame = 0; // PAL_Search: standing gesture, facing the party.
                 searched.Direction = (Current.Leader.Direction + 2) % 4;
+                world.FaceSearchTarget();
                 ApplyWorld();
             }
             if (searched.TriggerEntry != 0)

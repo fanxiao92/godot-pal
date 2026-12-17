@@ -137,6 +137,51 @@ public sealed class MovementChaseSpatialOpcodesTests
     }
 
     [Fact]
+    public void Search_faces_all_party_slots_toward_the_npc_without_turning_followers()
+    {
+        var events = BuildEvents(5, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":3}""", 5);
+            SetCmd(cmds, 2, 0x0098, """{"op":"setFollower","spriteNum0":82,"spriteNum1":0}""", 5);
+        });
+        var npc = new SceneObject(1, 352, 304, 1, 0, 0, 42, 3, 1, 2, MinimalSprite(42))
+            { TriggerMode = 1, TriggerEntry = 4 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [npc]),
+            new StaticLeader(320, 320, 0, 0, 0, 4, MinimalSprite()), events, MinimalLanguage(), 1, 1, 0);
+        var world = session.World;
+        world.EnteringScene = true;
+        session.Update(0);
+        session.Press(ExplorationKey.NorthPrimary);
+        session.PressSearch();
+        Assert.True(session.Update(100));
+        Assert.Equal(1, session.PendingTrigger!.Caller);
+        Assert.Equal((0, 0), (world.Objects[0].Direction, world.Objects[0].CurrentFrame));
+        Assert.Equal(6, world.ResolveLeaderFrame(4)); // PAL_Search uses direction * 3 even for four-frame roles.
+        Assert.False(world.IsPartyWalking);
+        Assert.Equal(6, world.ResolvePartyMemberFrame(1, 0));
+        Assert.Equal(6, world.ResolvePartyMemberFrame(2, 0));
+        Assert.Equal(2, world.ResolvePartyMemberFrame(3, 2));
+    }
+
+    [Theory]
+    [InlineData(3, 0, 2)]
+    [InlineData(0, 9, 0)]
+    public void Touch_stands_before_presenting_a_directional_npc_only(int spriteFrames, int frame, int phase)
+    {
+        var events = BuildEvents(4, cmds =>
+            SetCmd(cmds, 1, 0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""", 4));
+        var npc = new SceneObject(1, 320, 320, 1, 0, 0, 42, (ushort)spriteFrames, 0, 0, MinimalSprite(42))
+            { TriggerMode = 4, TriggerEntry = 3 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [npc]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 1, 0);
+        session.World.EnteringScene = true;
+        Assert.True(session.Update(0));
+        Assert.Equal(1, session.PendingTrigger!.Caller);
+        Assert.Equal(frame, session.World.ResolveLeaderFrame(3));
+        Assert.Equal(phase, session.Current.Leader.StepPhase);
+    }
+
+    [Fact]
     public void Layer_only_move_keeps_the_current_gait_and_member_frames()
     {
         var events = BuildEvents(6, cmds =>
