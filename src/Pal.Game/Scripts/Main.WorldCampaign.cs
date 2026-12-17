@@ -539,7 +539,12 @@ public partial class Main
                 throw new InvalidDataException("World 0x0007 startBattle requires --campaign-data.");
 
             var world = dynamicSession.World;
-            var palette = worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
+            // 0x0053/0x0054 select the next palette without repainting exploration. Battle entry
+            // consumes that selection unless the script is still holding the screen faded out.
+            bool applyLighting = !world.NeedToFadeIn && world.NightPalette != worldAppliedNightPalette;
+            var palette = applyLighting
+                ? Rendering.PalIndexedTextureFactory.ToColors(LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette))
+                : worldPalette ?? worldManifest!.LoadPaletteColors(worldAppliedPaletteId, worldAppliedNightPalette);
             var manifest = worldCutsceneManifest
                 ?? throw new InvalidDataException("World battle requires configured cutscene manifest.");
             Pal.Game.Resources.PalFbpImage battleBackground = manifest.LoadFbpImage(world.Battlefield)
@@ -553,6 +558,12 @@ public partial class Main
                 equipment: worldEquipment,
                 liveRoles: roleLiveState);
             BeginNativeBattlePresentation(pending, palette, visual, world.Audio, world.CutsceneCanvas, now);
+            if (applyLighting)
+            {
+                worldAppliedPaletteId = world.PaletteId;
+                worldAppliedNightPalette = world.NightPalette;
+                worldPalette = dynamicPalette = palette;
+            }
             MainLog.WorldBattleStarted(logger, pending.EnemyTeamId, pending.IsBoss, string.Join(",", world.PartyRoles));
             return true;
         }

@@ -482,6 +482,181 @@ public class MultiSceneWorldHostTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_map_reload_draws_new_terrain_before_script_returns()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            AssertThat(host.Main.ActiveScene!.MapId).IsEqual(2);
+            AssertThat(host.Main.WorldMapReloads).IsEqual(1);
+            AssertThat(host.Main.WorldRenderPlan!.Commands.Where(c => c.Source == SceneDrawSource.Background)
+                .Select(c => c.ResourceId).Distinct().Single()).IsEqual(2);
+        }, (0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":2}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_deferred_sprite_preserves_last_reload_until_party_reloads()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(world.PlayerSpriteNumbers[0]).IsEqual(1);
+            AssertThat(DrawnParty(host).Single()).IsEqual(21);
+
+            // The first host update of 0x004D clears input left over from starting the trigger.
+            int parkedAt = host.Updates;
+            await host.Wait(() => host.Updates > parkedAt);
+            AssertThat(DrawnParty(host).Single()).IsEqual(21);
+            int version = world.PartyCompositionVersion;
+            host.Tap(Key.Space);
+            await host.Wait(() => world.PartyCompositionVersion != version);
+            AssertThat(DrawnParty(host).Single()).IsEqual(1);
+        }, (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":21,"reload":1}"""),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":1,"reload":0}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0x0075, """{"op":"setParty","roleId0":1,"roleId1":0,"roleId2":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_sprite_changes_draw_the_reloaded_party_on_first_redraw_and_fade_in()
+    {
+        const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "redraw");
+            AssertThat(DrawnParty(host).Single()).IsEqual(22);
+
+            await host.Wait(() => world.PartyRoles.Count == 2);
+            AssertThat(DrawnParty(host)).Contains(22, 23);
+            await host.Wait(() => world.Followers.Count == 1);
+            AssertThat(DrawnParty(host)).Contains(22, 23, 20);
+
+            await host.Wait(() => host.Main.ActiveWorldTransition is not null);
+            AssertThat(host.Main.Dynamic!.Trigger!.PendingTransition!.Kind).IsEqual("fadeIn");
+            AssertThat(world.Followers.Count).IsEqual(0);
+            var actors = DrawnParty(host);
+            AssertThat(actors.Length).IsEqual(2);
+            AssertThat(actors).Contains(22, 23);
+        }, (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":22,"reload":1}"""),
+           (0x0005, redraw),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":1,"spriteNum":23,"reload":0}"""),
+           (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
+           (0x0005, redraw),
+           (0x0098, """{"op":"setFollower","spriteNum0":20,"spriteNum1":0}"""),
+           (0x0005, redraw),
+           (0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":0}"""),
+           (0x0051, """{"op":"fadeIn","delay":1}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_palette_flags_do_not_repaint_before_an_explicit_fade()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var palette = host.Main.WorldCompositor!.Palette;
+            int writes = palette.LutUpdateCount;
+            await host.Wait(() => world.NightPalette);
+            AssertThat(host.Main.WorldAppliedNightPalette).IsFalse();
+            AssertThat(palette.LutUpdateCount).IsEqual(writes);
+            AssertThat((int)palette.ActivePalette[0].G).IsEqual(40);
+
+            // The fade uses the night flag; the following day flag must leave that LUT intact.
+            await host.Wait(() => !world.NightPalette);
+            AssertThat(host.Main.WorldAppliedNightPalette).IsTrue();
+            AssertThat((int)palette.ActivePalette[0].G).IsEqual(15);
+        }, (0x0054, """{"op":"useNightPalette"}"""),
+           (0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":0}"""),
+           (0x0051, """{"op":"fadeIn","delay":1}"""),
+           (0x0053, """{"op":"useDayPalette"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_fade_to_scene_replaces_an_older_backup_once_before_fading()
+    {
+        const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
+        await RunVisualTrigger(async host =>
+        {
+            var compositor = host.Main.WorldCompositor!;
+            int initial = compositor.BackupCount;
+            await host.Wait(() => compositor.BackupCount > initial);
+            AssertThat(DrawnParty(host).Single()).IsEqual(1);
+            await host.Wait(() => DrawnParty(host).Single() == 22);
+            AssertThat(compositor.BackupCount).IsEqual(initial + 1);
+
+            await host.Wait(() => host.Main.ActiveWorldTransition is not null);
+            AssertThat(host.Main.Dynamic!.Trigger!.PendingTransition!.Kind).IsEqual("fadeToScene");
+            AssertThat(compositor.BackupCount).IsEqual(initial + 2);
+            await host.Wait(() => compositor.FadeStep > 0);
+            AssertThat(compositor.BackupCount).IsEqual(initial + 2);
+        }, (0x00A6, """{"op":"backupScreen"}"""),
+           (0x0005, redraw),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":22,"reload":1}"""),
+           (0x0005, redraw),
+           (0x009B, """{"op":"fadeToScene"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_change_scene_checks_the_new_object_window_before_the_host_switches()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(1);
+            AssertThat(world.EffectiveSceneId).IsEqual(3);
+            // Both objects are directly in front of the leader. Only scene 3's object can match.
+            AssertThat(world.AllObjects.Single(o => o.Id == 1).TriggerMode).IsEqual(1);
+            AssertThat(world.AllObjects.Single(o => o.Id == 4).TriggerMode).IsEqual(6);
+            AssertThat(world.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
+            AssertThat(world.AllObjects.Single(o => o.Id == 3).State).IsEqual(0);
+        }, (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0081, """{"op":"notFacingObjectJump","eventObjectId":1,"zoneUnits":1,"to":"L0004"}"""),
+           (0x0049, """{"op":"setState","eventObjectId":2,"state":0}"""),
+           (0x0081, """{"op":"notFacingObjectJump","eventObjectId":4,"zoneUnits":1,"to":"L0006"}"""),
+           (0x0049, """{"op":"setState","eventObjectId":3,"state":0}"""));
+    }
+
+    private static int[] DrawnParty(WorldHost host) => host.Main.WorldRenderPlan!.Commands
+        .Where(c => c.Source == SceneDrawSource.Leader).Select(c => c.ResourceId).ToArray();
+
+    private static async Task RunVisualTrigger(Func<WorldHost, Task> verify, params (int Opcode, string Body)[] script)
+    {
+        var commands = new JsonArray();
+        void Add(int opcode, string body, bool last = false)
+        {
+            int index = commands.Count;
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = last ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""");
+            commands.Add(node);
+        }
+        Add(0, """{"op":"end","mode":"keep"}""");
+        foreach (var (opcode, body) in script) Add(opcode, body);
+        Add(0x004D, """{"op":"waitForAnyKey"}""");
+        Add(0, """{"op":"end","mode":"keep"}""", last: true);
+
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 0, scene1OnTeleport: 0, scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0, obj1Trigger: 1, obj4Trigger: 0,
+            commandsJson: commands.ToJsonString());
+        string saveRoot = "user://world-visual-trigger-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new WorldHost(GameSceneConfiguration.Create(assetRootUri: fixture.AssetRootUri,
+                titleMenu: false, language: "en", saveDirectory: saveRoot, battleSeed: 1));
+            await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+            host.Tap(Key.Enter);
+            await verify(host);
+            host.AssertHealthy();
+        }
+        finally { CleanupNamespace(saveRoot); }
+    }
+
     private static async Task SaveSlotViaMenu(WorldHost host, int slot)
     {
         var menu = host.Main.Menu!;
@@ -729,8 +904,8 @@ public class MultiSceneWorldHostTests
             var map1 = SaveMap(1);
             var map2 = SaveMap(2);
 
-            // 3. Sprites: party roles 1..6, scene NPCs 10..12, followers 20..21
-            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21];
+            // 3. Party 1..6, NPCs 10..12, followers 20..21; overrides 22..23 are not initially resident.
+            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21, 22, 23];
             var sprites = new Dictionary<int, PalSprite>();
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)
