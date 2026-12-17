@@ -136,6 +136,68 @@ public sealed class MovementChaseSpatialOpcodesTests
         Assert.Equal((160, 112), (session.World.PartyOffsetX, session.World.PartyOffsetY));
     }
 
+    [Theory]
+    [InlineData(0x007A, "partyWalkTo")]
+    [InlineData(0x0044, "rideEventObject")]
+    public void Party_motion_runs_autos_on_each_step_including_arrival_before_the_next_opcode(int opcode, string op)
+    {
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, opcode, $$"""{"op":"{{op}}","x":11,"y":21,"h":0}""", 6);
+            SetCmd(cmds, 2, 0x0049, """{"op":"setState","eventObjectId":2,"state":0}""", 6);
+            SetCmd(cmds, 4, 0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}""", 6);
+            SetCmd(cmds, 5, 0x0003, """{"op":"goto","to":"L0004","limit":0}""", 6);
+        });
+        var mount = new SceneObject(1, 320, 320, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42))
+            { TriggerEntry = 1, TriggerMode = 4 };
+        var npc = new SceneObject(2, 224, 160, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42)) { AutoEntry = 4 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [mount, npc]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 0, 0);
+        Assert.True(session.Update(0));
+        var trigger = session.StartTrigger(session.PendingTrigger!.Id);
+        for (int i = 1; i <= 4; i++)
+        {
+            Assert.True(session.Update((uint)i * 100));
+            Assert.Equal(224 + i, session.World.Objects[1].X);
+            Assert.Equal((uint)i, session.World.FrameNumber);
+            Assert.Equal(320 + 8 * i, session.World.Leader.X);
+            Assert.Equal(opcode == 0x0044 ? 320 + 8 * i : 320, session.World.Objects[0].X);
+        }
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        Assert.Equal(0, session.World.Objects[1].State);
+    }
+
+    [Fact]
+    public void A_blocking_auto_call_resumes_the_same_party_frame_at_the_next_object()
+    {
+        var events = BuildEvents(9, cmds =>
+        {
+            SetCmd(cmds, 1, 0x007A, """{"op":"partyWalkTo","x":11,"y":21,"h":0}""", 9);
+            SetCmd(cmds, 3, 0x0004, """{"op":"call","to":"L0007","eventObjectId":0}""", 9);
+            SetCmd(cmds, 5, 0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}""", 9);
+            SetCmd(cmds, 7, 0x004D, """{"op":"waitForAnyKey"}""", 9);
+        });
+        var first = new SceneObject(1, 192, 160, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42)) { AutoEntry = 3 };
+        var second = first with { Id = 2, X = 224, AutoEntry = 5 };
+        var session = new DynamicEventSession(new StaticSceneRules(MinimalMap(101), [first, second]),
+            new StaticLeader(320, 320, 0, 0, 0, 3, MinimalSprite()), events, MinimalLanguage(), 1, 1, 0);
+        var world = session.World;
+        world.EnteringScene = true;
+        Assert.True(session.Update(0));
+        var outer = session.Trigger!;
+        Assert.True(session.Update(100));
+        var child = session.Trigger!;
+        Assert.NotSame(outer, child);
+        Assert.Equal((328, 224, 0u), (world.Leader.X, world.Objects[1].X, world.FrameNumber));
+        Assert.False(session.Update(200));
+        Assert.True(child.AcknowledgeTransition(child.PendingTransition!.Id));
+        Assert.True(session.Update(300));
+        Assert.Same(outer, session.Trigger);
+        Assert.Equal((328, 225, 1u), (world.Leader.X, world.Objects[1].X, world.FrameNumber));
+        Assert.True(session.Update(400));
+        Assert.Equal((336, 225, 2u), (world.Leader.X, world.Objects[1].X, world.FrameNumber));
+    }
+
     [Fact]
     public void Auto_scroll_advances_other_objects_without_reentering_the_scrolling_object()
     {

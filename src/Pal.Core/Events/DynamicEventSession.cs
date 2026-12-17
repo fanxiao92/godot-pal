@@ -692,19 +692,9 @@ public sealed partial class DynamicEventWorld
         switch (movement.Kind)
         {
             case TriggerMovementKind.PartyWalk:
-            {
-                bool arrived = StepPartyWalkTowards(movement.TargetX, movement.TargetY, movement.Speed);
-                TickChaseSpeedCycles();
-                AdvanceFrameNumber();
-                return arrived;
-            }
+                return StepPartyWalkTowards(movement.TargetX, movement.TargetY, movement.Speed);
             case TriggerMovementKind.RideEventObject:
-            {
-                bool arrived = StepPartyRideTowards(movement.ObjectId, movement.TargetX, movement.TargetY, movement.Speed);
-                TickChaseSpeedCycles();
-                AdvanceFrameNumber();
-                return arrived;
-            }
+                return StepPartyRideTowards(movement.ObjectId, movement.TargetX, movement.TargetY, movement.Speed);
             default:
             {
                 bool arrived;
@@ -1055,6 +1045,11 @@ public sealed partial class DynamicEventWorld
             {
                 var movement = trigger.PendingMovement!;
                 bool arrived = StepMovementRequest(movement);
+                if (movement.Kind != TriggerMovementKind.NpcWalk)
+                {
+                    TickChaseSpeedCycles();
+                    AdvanceFrameNumber();
+                }
                 if (arrived) trigger.AcknowledgeMovement(movement.Id, true);
                 return true;
             }
@@ -1845,10 +1840,14 @@ public sealed class DynamicEventSession
             }
             case TriggerScriptPhase.WaitingForMovement:
             {
-                // script.c 0x0010/0x0011/0x007C/0x0082/partyWalk/ride inside a trigger call:
-                // advances one step per due tick; the rest of the world stays frozen.
                 var movement = trigger.PendingMovement!;
                 bool arrived = world.StepMovementRequest(movement);
+                // Only party motion calls PAL_GameUpdate(FALSE); NPC walk opcodes keep their parity clock.
+                if (movement.Kind != TriggerMovementKind.NpcWalk)
+                {
+                    if (RunAutoScripts(false)) FinishPartyFrame(trigger, movement);
+                    return true;
+                }
                 ApplyWorld();
                 if (arrived) trigger.AcknowledgeMovement(movement.Id, true);
                 return true;
@@ -2023,11 +2022,24 @@ public sealed class DynamicEventSession
         return true;
     }
 
-    private void FinishTransitionFrame(TriggerTransitionRequest transition)
+    private void FinishSceneFrame()
     {
         world.TickChaseSpeedCycles();
         world.AdvanceFrameNumber();
         ApplyWorld();
+    }
+
+    private void FinishPartyFrame(TriggerScriptSession trigger, TriggerMovementRequest movement)
+    {
+        FinishSceneFrame();
+        // The auto or nested script may have repositioned the party during this frame.
+        if (world.Leader.X == movement.TargetX && world.Leader.Y == movement.TargetY)
+            trigger.AcknowledgeMovement(movement.Id, true);
+    }
+
+    private void FinishTransitionFrame(TriggerTransitionRequest transition)
+    {
+        FinishSceneFrame();
         transition.SceneFramesCompleted++;
     }
 
@@ -2063,6 +2075,10 @@ public sealed class DynamicEventSession
             if ((PendingAutoTransition ?? Trigger?.PendingTransition) is { SceneFrameCount: > 0 } transition)
             {
                 if (RunAutoScripts(false, outer.ObjectIndex, transition)) FinishTransitionFrame(transition);
+            }
+            else if (outer.Trigger?.PendingMovement is { } movement)
+            {
+                if (RunAutoScripts(false, outer.ObjectIndex)) FinishPartyFrame(outer.Trigger, movement);
             }
             else
             {
