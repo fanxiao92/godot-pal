@@ -121,14 +121,15 @@ public sealed partial class ClassicBattleSession
     public void EnableAutoBattle()
     {
         autoBattle = true;
-        Publish();
+        autoAttack = false;
+        CommitAutomaticCommands();
     }
 
-    /// <summary>Cancels auto-battle so the next round returns to manual command selection.</summary>
+    /// <summary>Cancels the player's auto-attack, never the story's auto-battle.</summary>
     public void DisableAutoBattle()
     {
-        if (!autoBattle) return;
-        autoBattle = false;
+        if (!autoAttack) return;
+        autoAttack = false;
         Publish();
     }
 
@@ -139,11 +140,16 @@ public sealed partial class ClassicBattleSession
         else DisableAutoBattle();
     }
 
-    /// <summary>Enables auto-battle and immediately commits physical attack (or AttackAll) for all
-    /// remaining selectable party members, transitioning to Resolving without manual menu prompts.</summary>
+    /// <summary>Player auto-attack only fills uncommitted commands; it grants no script privileges.</summary>
     public void SelectAutoBattle()
     {
-        autoBattle = true;
+        if (autoBattle) return;
+        autoAttack = true;
+        CommitAutomaticCommands();
+    }
+
+    private void CommitAutomaticCommands()
+    {
         if (Current.Phase == ClassicBattlePhase.Selecting)
         {
             ApplyAutoBattleSelections();
@@ -159,8 +165,32 @@ public sealed partial class ClassicBattleSession
         for (int i = 0; i < players.Length; i++)
         {
             if (!NeedsSelection(i)) continue;
-            targets[i] = canAttackAll[i] ? AllTargets : defaultEnemy;
+            if (autoBattle && PickAutoMagic(i) is { } spell)
+                magicSelections[i] = (spell.ObjectId, spell.All ? AllTargets : defaultEnemy, false);
+            else
+                targets[i] = canAttackAll[i] ? AllTargets : defaultEnemy;
         }
+    }
+
+    // PAL_BattleUIPickAutoMagic: story mode checks affordability but does not spend the MP.
+    private (int ObjectId, bool All)? PickAutoMagic(int actor)
+    {
+        if (!CanCastMagic(actor) || boundMagicTable is null) return null;
+        (int ObjectId, bool All)? choice = null;
+        int best = 0;
+        foreach (int objectId in players[actor].Magics)
+        {
+            if (objectId == 0) continue;
+            var obj = boundObjectTable?.GetMagic(objectId);
+            if (!boundMagicTable.TryGet(obj?.MagicId ?? objectId, out var magic) || magic is null
+                || magic.CostMp == 1 || magic.CostMp > playerMp[actor] || (short)magic.BaseDamage <= 0
+                || IsDefensiveMagic(obj, magic)) continue;
+            int power = (short)magic.BaseDamage + random.NextInclusive(0, 9999);
+            if (power <= best) continue;
+            best = power;
+            choice = (objectId, IsMagicApplyToAll(obj, magic, isDefensive: false));
+        }
+        return choice;
     }
 
     /// <summary>Binds optional runtime inventory, trigger script runner, object-script writeback, and live role
@@ -198,7 +228,7 @@ public sealed partial class ClassicBattleSession
         BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
 
         int costMp = magicRec?.CostMp ?? 0;
-        if (!autoBattle && playerMp[partyIndex] < costMp)
+        if (playerMp[partyIndex] < costMp)
             throw new InvalidOperationException($"Role {player.RoleId} has insufficient MP ({playerMp[partyIndex]} < {costMp}) for magic {magicObjectId}.");
 
         bool isDefensive = IsDefensiveMagic(magicObj, magicRec);
@@ -232,7 +262,7 @@ public sealed partial class ClassicBattleSession
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         if (itemObjectId is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(itemObjectId));
-        if (boundInventory is not null && boundInventory.GetAmount(itemObjectId) <= 0)
+        if (!HasAvailableItem(itemObjectId))
             throw new InvalidOperationException($"Item {itemObjectId} is not available in inventory.");
 
         ItemObjectInfo? itemObj = boundObjectTable?.GetItem(itemObjectId);
@@ -341,7 +371,7 @@ public sealed partial class ClassicBattleSession
         writeObjectScriptSlot?.Invoke(itemObjectId, 0, nextEntry);
     }
 
-    private void ExecutePlayerMagic(int actor, int magicObjectId, int targetSlot, bool isDefensive)
+    private bool TryExecutePlayerMagic(int actor, int magicObjectId, int targetSlot, bool isDefensive)
     {
         var caster = players[actor];
         MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
@@ -349,8 +379,9 @@ public sealed partial class ClassicBattleSession
         BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
 
         int costMp = magicRec?.CostMp ?? 0;
-        if (!autoBattle && costMp > 0)
-            playerMp[actor] = Math.Max(0, playerMp[actor] - costMp);
+        // fight.c:3305-3349: a faster action can silence the caster or drain MP after selection.
+        if (playerStatuses[actor][StatusSilence] > 0 || playerMp[actor] < costMp) return false;
+        if (!autoBattle) playerMp[actor] -= costMp;
 
         NotifyPlayerMagicCast(actor);
 
@@ -464,6 +495,7 @@ public sealed partial class ClassicBattleSession
                 LastActionTargets = Array.AsReadOnly(records.ToArray())
             };
         }
+        return true;
     }
 
     private void ExecutePlayerItem(int actor, int itemObjectId, int targetSlot, bool isThrow)
@@ -825,9 +857,9 @@ public sealed partial class ClassicBattleSession
         if (casterPartyIndex < 0 || casterPartyIndex >= players.Length)
             throw new ArgumentOutOfRangeException(nameof(casterPartyIndex));
 
+        if (!CanCooperate(casterPartyIndex))
+            throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
         int magicObjectId = cooperativeMagic[casterPartyIndex];
-        if (magicObjectId == 0)
-            throw new InvalidOperationException($"Party index {casterPartyIndex} has no cooperative magic configured.");
 
         var effectiveObjectTable = objectTable ?? boundObjectTable;
         var effectiveMagicTable = magicTable ?? boundMagicTable;
@@ -837,16 +869,11 @@ public sealed partial class ClassicBattleSession
         int magicNumber = magicObj?.MagicId ?? magicObjectId;
         BattleMagicRecord? magicRec = effectiveMagicTable is not null && effectiveMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
 
+        thisTurnCoop = true;
         NotifyCooperativeMagic(casterPartyIndex, magicRec?.SoundId ?? 0);
 
-        // Living responsive contributors (PAL_CLASSIC: caster + all alive non-disabled party members).
-        var contributors = new List<int>();
-        for (int i = 0; i < players.Length; i++)
-        {
-            if (playerHp[i] <= 0) continue;
-            if (i != casterPartyIndex && Unresponsive(i)) continue;
-            contributors.Add(i);
-        }
+        // Freeze contributors before paying HP: the cost itself can make a member dying.
+        var contributors = Enumerable.Range(0, players.Length).Where(CanContribute).ToArray();
 
         int hpCost = magicRec?.CostMp ?? 0;
         int combinedStr = 0;
@@ -895,7 +922,7 @@ public sealed partial class ClassicBattleSession
         }
 
         lastCooperativeMagic = new BattleCooperativeMagicResult(
-            casterPartyIndex, magicObjectId, resolvedTarget, Array.AsReadOnly(contributors.ToArray()), damageBySlot);
+            casterPartyIndex, magicObjectId, resolvedTarget, Array.AsReadOnly(contributors), damageBySlot);
         if (actionRecords.Count > 0)
         {
             Current = Current with
@@ -910,7 +937,7 @@ public sealed partial class ClassicBattleSession
 
     /// <summary>fight.c:4656-4855 PAL_BattleEnemyPerformAction enemy magic branch.
     /// Returns true if the enemy performed a magic action (or 0xFFFF no-op sentinel), false to fall through to physical attack.</summary>
-    private bool TryPerformEnemyMagic(int enemySlot)
+    private bool TryPerformEnemyMagic(int enemySlot, int singleTarget)
     {
         int magicObjectId = enemyMagicIds[enemySlot];
         int magicRate = enemyMagicRates[enemySlot];
@@ -940,11 +967,6 @@ public sealed partial class ClassicBattleSession
         NotifyEnemyMagicCast(enemySlot, magicRec?.SoundId ?? 0);
 
         bool hitAll = (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal) || magicObj?.IsApplyToAll == true;
-        int singleTarget = -1;
-        if (!hitAll)
-        {
-            do { singleTarget = random.NextInclusive(0, players.Length - 1); } while (playerHp[singleTarget] == 0);
-        }
 
         var autoDefend = new bool[players.Length];
         if (hitAll)
@@ -961,10 +983,7 @@ public sealed partial class ClassicBattleSession
         }
 
         // fight.c:4761-4770: run magic wScriptOnUse and (if ScriptSuccess) wScriptOnSuccess with target player's roleId.
-        int scriptTargetIndex = singleTarget >= 0
-            ? singleTarget
-            : Math.Max(0, Array.FindIndex(playerHp, hp => hp > 0));
-        int scriptCallerRoleId = players[scriptTargetIndex].RoleId;
+        int scriptCallerRoleId = players[singleTarget].RoleId;
         var (nextUse, useOk) = InvokeCombatTriggerScript(scriptOnUse, scriptCallerRoleId);
         if (scriptOnUse != 0) writeObjectScriptSlot?.Invoke(magicObjectId, 1, nextUse);
         if (useOk && scriptOnSuccess != 0)
@@ -1004,7 +1023,7 @@ public sealed partial class ClassicBattleSession
         {
             // Non-damage enemy magic (buff/debuff/heal/summon/status script): record the cast action.
             records.Add(new ClassicBattleAction(Current.Round, ClassicBattleSide.Enemy, scriptCallerRoleId, 0, false, false)
-            { ActorIndex = enemySlot, TargetIndex = scriptTargetIndex, AttackAll = hitAll, MagicObjectId = magicObjectId });
+            { ActorIndex = enemySlot, TargetIndex = singleTarget, AttackAll = hitAll, MagicObjectId = magicObjectId });
         }
 
         if (records.Count > 0)

@@ -89,6 +89,7 @@ internal sealed class BattleExecution
         lifecycle.UseSetupObjectScriptEntries();
         roles.ScriptRoleChanged += lifecycle.ApplySetupScriptRoleChange;
         lifecycle.EnableRoundBoundaryCheckpoints();
+        if (state.Script.AutoBattle) lifecycle.EnableStoryAutoBattle();
         roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
         Record("started");
     }

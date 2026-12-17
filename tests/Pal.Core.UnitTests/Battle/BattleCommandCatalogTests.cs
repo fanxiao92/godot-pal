@@ -93,7 +93,7 @@ public sealed class BattleCommandCatalogTests
     }
 
     [Fact]
-    public void Item_use_and_throw_are_distinct_owned_choices_without_reserving_the_last_copy()
+    public void Item_use_and_throw_are_distinct_and_ignore_stale_prebattle_reservations()
     {
         var objects = Objects(new Dictionary<int, ObjectUnionRecord>
         {
@@ -130,13 +130,32 @@ public sealed class BattleCommandCatalogTests
     }
 
     [Theory]
+    [InlineData(100, 19, 0)]
+    [InlineData(19, 100, 100)]
+    [InlineData(100, 0, 0)]
+    public void Cooperative_magic_requires_a_healthy_caster_and_partner(int casterHp, int allyHp, int thirdHp)
+    {
+        var battle = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, casterHp, 100, 50, 10, 30) { CooperativeMagic = 50 },
+             new(1, 100, 100, 50, 10, 30), new(2, 100, 100, 50, 10, 30)],
+            [new(7, 1, 1000, 10, 10, 1, 1)]), new OriginalBattleRandom(123));
+        battle.InflictDamageToPlayer(1, 100 - allyHp);
+        battle.InflictDamageToPlayer(2, 100 - thirdHp);
+        Assert.DoesNotContain(battle.QueryCommands(0).Options, o => o.Command.Kind == BattleCommandKind.CooperativeMagic);
+        Assert.Throws<InvalidOperationException>(() => battle.SelectCooperativeMagic(0, 0));
+        Assert.Throws<InvalidOperationException>(() => battle.ExecuteCooperativeMagic(0, 0));
+        Assert.Null(battle.Current.LastCooperativeMagic);
+        Assert.Equal(1000, battle.Current.EnemyHp);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Equipment_grants_all_attack_and_overrides_cooperative_magic_without_mp_or_hp_usefulness_gates(bool all)
+    public void Equipment_grants_all_attack_and_overrides_cooperative_magic_even_when_cost_exceeds_hp_and_mp(bool all)
     {
         var (setup, data) = Input(objects: Objects(new Dictionary<int, ObjectUnionRecord>
             { [40] = Magic(40, 10, 10), [42] = Magic(42, 12, 26) }),
-            magics: [new(10, 10, costMp: 150), new(12, 10, costMp: 150, type: 1)]);
+            magics: [new(10, 10, costMp: 150), new(12, 10, costMp: 150, type: 1)], partyCount: 2);
         var equipment = BattleEquipmentState.FromSnapshot(setup.State.Equipment);
         equipment.SetEffectRegisterField(0, 0, 4, 1);
         equipment.SetEffectRegisterField(0, 0, 65, 40);
@@ -153,6 +172,7 @@ public sealed class BattleCommandCatalogTests
         Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, 0));
         Assert.Throws<InvalidOperationException>(() => battle.Select(new(BattleCommandKind.CooperativeMagic, 0, all ? 0 : -1)));
         battle.Select(expected[1]);
+        battle.SelectDefend(1);
         Assert.True(battle.Advance());
         Assert.Equal(all ? 42 : 40, battle.Current.LastCooperativeMagic!.MagicObjectId);
         Assert.Equal(1, battle.Current.Players[0].Hp);
@@ -160,7 +180,7 @@ public sealed class BattleCommandCatalogTests
     }
 
     [Fact]
-    public void Three_members_can_commit_the_last_item_and_depleted_current_stock_disappears_next_round()
+    public void Only_first_of_three_members_can_commit_last_item_and_depleted_stock_disappears_next_round()
     {
         var (setup, data) = Input(objects: Objects(new Dictionary<int, ObjectUnionRecord> { [50] = Item(50, 9) }),
             inventory: [new(50, 1, 1)], partyCount: 3);
@@ -168,9 +188,18 @@ public sealed class BattleCommandCatalogTests
         for (int actor = 0; actor < 3; actor++)
         {
             var command = new BattleCommand(BattleCommandKind.UseItem, actor, 0, 50);
-            Assert.Contains(battle.QueryCommands(actor).Options, o => o.Command == command);
             Assert.Throws<InvalidOperationException>(() => battle.Select(new(BattleCommandKind.Defend, (actor + 1) % 3)));
-            battle.Select(command);
+            if (actor == 0)
+            {
+                Assert.Contains(battle.QueryCommands(actor).Options, o => o.Command == command);
+                battle.Select(command);
+            }
+            else
+            {
+                Assert.DoesNotContain(battle.QueryCommands(actor).Options, o => o.Command.Kind == BattleCommandKind.UseItem);
+                Assert.Throws<InvalidOperationException>(() => battle.Select(command));
+                battle.SelectDefend(actor);
+            }
             Assert.Equal(1, battle.State.Inventory!.Single().Amount);
             Assert.Empty(battle.QueryCommands(actor).Options);
         }
@@ -182,6 +211,7 @@ public sealed class BattleCommandCatalogTests
         }
         Assert.Equal(ClassicBattlePhase.Selecting, battle.Current.Phase);
         Assert.Equal(0, battle.State.Inventory!.Single().Amount);
+        Assert.All(battle.Current.Players.Skip(1), p => Assert.Equal(2, p.Counts.Defense));
         Assert.DoesNotContain(battle.QueryCommands(0).Options, o => o.Command.Kind is BattleCommandKind.UseItem or BattleCommandKind.ThrowItem);
         Assert.Throws<InvalidOperationException>(() => battle.SelectItem(0, 50, 0));
     }
@@ -278,6 +308,166 @@ public sealed class BattleCommandCatalogTests
         Assert.Contains(new BattleObjectScript(50, 0, 1), battle.State.ObjectScripts);
         Assert.Equal(1, battle.State.Inventory!.Single().Amount);
         Assert.Null(Record.Exception(() => battle.SelectMagic(1, 41, 0)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Losing_stock_after_selection_turns_use_into_defend_and_throw_into_attack(bool throwing)
+    {
+        var inventory = new InventoryLiveState([new(50, 1, 0)]);
+        var battle = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 80, 20, 100)], [new(7, 1, 1000, 10, 10, 1, 1)]), new OriginalBattleRandom(123));
+        battle.BindMagicContext(Objects(new Dictionary<int, ObjectUnionRecord> { [50] = Item(50, 1 | 4 | 8) }), null);
+        battle.BindCommandContext(inventory);
+        battle.SelectItem(0, 50, 0, isThrow: throwing);
+        inventory.RemoveItem(50, 1);
+
+        Assert.True(battle.ResolveNextAction());
+        Assert.Null(battle.Current.LastAction?.ItemObjectId);
+        Assert.Equal(!throwing, battle.Current.Players[0].IsDefending);
+        Assert.Equal(throwing, battle.Current.EnemyHp < 1000);
+        Assert.Equal(0, inventory.GetAmount(50));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Earlier_item_script_draining_mp_forces_attack_or_defend_instead_of_casting(bool defensive)
+    {
+        var (setup, _) = Input(partyCount: 2);
+        var roles = new RoleLiveState(setup.State.Roles);
+        var battle = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 30, 20, 100), new(5, 100, 100, 80, 20, 30) { Mp = 20, MaxMp = 20, Magics = [41] }],
+            [new(7, 1, 1000, 10, 10, 1, 1)]), new OriginalBattleRandom(123));
+        var objects = Objects(new Dictionary<int, ObjectUnionRecord>
+        {
+            [50] = new(50, ObjectUnionKind.Item, Item: new(0, 0, 1, 0, 0, 0, 9)),
+            [41] = Magic(41, 10, defensive ? 2 : 10)
+        });
+        battle.BindMagicContext(objects, new BattleMagicTable([new(10, 50, costMp: 10,
+            type: (int)(defensive ? BattleMagicType.ApplyToPlayer : BattleMagicType.Normal))]));
+        battle.BindCommandContext(new InventoryLiveState([new(50, 1, 0)]), (address, caller) =>
+        {
+            roles.SetField(caller, 10, 9);
+            return (address, true);
+        }, roleLiveState: roles);
+        battle.SelectItem(0, 50, 1);
+        battle.SelectMagic(1, 41, 0);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(9, battle.Current.Players[1].Mp);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(9, battle.Current.Players[1].Mp);
+        Assert.Null(battle.Current.LastAction?.MagicObjectId);
+        Assert.Equal(defensive, battle.Current.Players[1].IsDefending);
+        Assert.Equal(!defensive, battle.Current.EnemyHp < 1000);
+    }
+
+    [Fact]
+    public void Story_auto_battle_picks_attack_when_silenced_before_the_command()
+    {
+        var battle = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 80, 20, 100) { Magics = [41], Mp = 20, MaxMp = 20 }],
+            [new(7, 1, 1000, 10, 10, 1, 1)]), new OriginalBattleRandom(123));
+        battle.BindMagicContext(Objects(new Dictionary<int, ObjectUnionRecord> { [41] = Magic(41, 10, 10) }),
+            new BattleMagicTable([new(10, 50, costMp: 10)]));
+        Assert.True(battle.TrySetPlayerStatus(0, (int)BattleStatus.Silence, 2));
+        battle.EnableAutoBattle();
+        battle.RemovePlayerStatus(0, (int)BattleStatus.Silence);
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(1, battle.Current.Counts.Attack);
+        Assert.Null(battle.Current.LastAction?.MagicObjectId);
+    }
+
+    [Theory]
+    [InlineData(20, 41)]
+    [InlineData(19, null)]
+    public void Story_auto_battle_picks_affordable_damage_magic_for_free_or_attacks(int mp, int? expectedMagic)
+    {
+        var (setup, data) = Input(learned: [40, 41, 42, 43], mp: mp,
+            magics: [new(9, 30000, costMp: 1), new(10, 30, costMp: 20, type: (int)BattleMagicType.AttackAll),
+                new(11, 30000, costMp: 21), new(12, -1)],
+            objects: Objects(new Dictionary<int, ObjectUnionRecord>
+            {
+                [40] = Magic(40, 9, 10), [41] = Magic(41, 10, 26), [42] = Magic(42, 11, 10), [43] = Magic(43, 12, 10)
+            }));
+        setup = setup with { State = setup.State with { Script = setup.State.Script with { AutoBattle = true } } };
+        var battle = BattleSession.StartHeadless(setup, data);
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        battle.DisableAutoBattle();
+        Assert.True(battle.Current.AutoBattle);
+        Assert.True(battle.State.Script.AutoBattle);
+        for (int i = 0; i < 3; i++) Assert.True(battle.Advance());
+        Assert.Equal(ClassicBattleSide.Player, battle.Current.LastAction?.Attacker);
+        Assert.Equal(expectedMagic, battle.Current.LastAction?.MagicObjectId);
+        Assert.Equal(expectedMagic.HasValue ? 2 : 1, battle.Current.LastActionTargets.Count);
+        Assert.Equal(mp, battle.Current.Players[0].Mp);
+        battle.AcknowledgeRoundBoundary();
+        Assert.Equal(ClassicBattlePhase.Resolving, battle.Current.Phase);
+        Assert.Equal(2, battle.Current.Round);
+    }
+
+    [Fact]
+    public void Player_auto_attack_preserves_paid_manual_spell_and_only_attacks_with_the_remaining_member()
+    {
+        var (setup, data) = Input(learned: [41], magics: [new(10, 50, costMp: 10)],
+            objects: Objects(new Dictionary<int, ObjectUnionRecord> { [41] = Magic(41, 10, 10) }), partyCount: 2,
+            enemies: [new(7, 1, 1000, 1, 10, 1, 1)]);
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectMagic(0, 41, 0);
+        battle.SelectAutoBattle();
+        Assert.False(battle.State.Script.AutoBattle);
+        for (int i = 0; i < 3; i++) Assert.True(battle.Advance());
+        Assert.Equal(10, battle.Current.Players[0].Mp);
+        Assert.Equal(1, battle.Current.Players[0].Counts.MagicPower);
+        Assert.Equal(1, battle.Current.Players[1].Counts.Attack);
+        Assert.Equal(0, battle.Current.Players[1].Counts.MagicPower);
+        Assert.Equal(20, battle.Current.Players[1].Mp);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Throw_and_consuming_use_share_stock_but_reusable_use_does_not_reserve(bool consuming)
+    {
+        var (setup, data) = Input(objects: Objects(new Dictionary<int, ObjectUnionRecord>
+            { [50] = Item(50, 1 | 4 | (consuming ? 8 : 0)) }), inventory: [new(50, 2, 0)], partyCount: 3);
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectItem(0, 50, 0, isThrow: true);
+        battle.SelectItem(1, 50, 1);
+        var options = battle.QueryCommands(2).Options;
+        Assert.Equal(!consuming, options.Any(o => o.Command.Kind == BattleCommandKind.ThrowItem));
+        Assert.Equal(!consuming, options.Any(o => o.Command.Kind == BattleCommandKind.UseItem));
+        if (consuming)
+        {
+            Assert.Throws<InvalidOperationException>(() => battle.SelectItem(2, 50, 0, isThrow: true));
+            battle.SelectDefend(2);
+        }
+        else battle.SelectItem(2, 50, 0, isThrow: true);
+        Assert.Equal(2, battle.State.Inventory!.Single().Amount);
+        for (int i = 0; i < 5; i++) Assert.True(battle.Advance());
+        Assert.Equal(0, battle.State.Inventory!.Single().Amount);
+    }
+
+    [Fact]
+    public void Last_consumable_cannot_be_selected_twice_and_cancel_releases_it_without_spending()
+    {
+        var inventory = new InventoryLiveState([new(50, 1, 0)]);
+        var battle = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 30, 20, 20), new(1, 100, 100, 30, 20, 20)],
+            [new(7, 1, 1000, 10, 10, 10, 1)]), new OriginalBattleRandom(123));
+        battle.BindMagicContext(Objects(new Dictionary<int, ObjectUnionRecord> { [50] = Item(50, 1 | 8) }), null);
+        battle.BindCommandContext(inventory: inventory);
+
+        battle.SelectItem(0, 50, 0);
+        Assert.Throws<InvalidOperationException>(() => battle.SelectItem(1, 50, 1));
+        Assert.DoesNotContain(battle.QueryCommands(1).Options, o => o.Command.Kind == BattleCommandKind.UseItem);
+        Assert.Equal(1, inventory.GetAmount(50));
+        Assert.True(battle.CancelSelection());
+        Assert.Contains(battle.QueryCommands(0).Options, o => o.Command.Kind == BattleCommandKind.UseItem);
+        battle.SelectDefend(0);
+        battle.SelectItem(1, 50, 1);
+        Assert.Equal(1, inventory.GetAmount(50));
     }
 
     private static ObjectUnionRecord Item(int id, int flags) => new(id, ObjectUnionKind.Item, Item: new(0, 0, 0, 0, 0, 0, flags));

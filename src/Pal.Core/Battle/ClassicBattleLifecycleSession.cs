@@ -239,7 +239,14 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Enables auto-battle and immediately commits selections for all remaining selectable members.</summary>
+    internal void EnableStoryAutoBattle()
+    {
+        if (activeCombat is null) return;
+        activeCombat.EnableAutoBattle();
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Enables player auto-attack for all remaining selectable members.</summary>
     public void SelectAutoBattle()
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
@@ -247,7 +254,7 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Disables auto-battle so the next round returns to manual selection.</summary>
+    /// <summary>Disables player auto-attack without overriding story auto-battle.</summary>
     public void DisableAutoBattle()
     {
         if (activeCombat is null) return;
