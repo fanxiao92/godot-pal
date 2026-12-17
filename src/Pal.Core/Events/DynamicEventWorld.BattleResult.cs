@@ -227,7 +227,7 @@ public sealed partial class DynamicEventWorld
                     RequestScreenRestore();
                     rngBackupPending = false;
                 }
-                if (NeedToFadeIn) NeedToFadeIn = false;
+                else if (NeedToFadeIn) NeedToFadeIn = false;
                 break;
             case "setPlayingRng":
                 CurrentPlayingRng = cmd.Value;

@@ -1249,7 +1249,7 @@ public partial class Main
                 ? leader.StepPhase
                 : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
             : 0;
-        int leaderFrame = effectiveLeader.Direction * leaderWalkFrames + leaderStep;
+        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.Direction * leaderWalkFrames + leaderStep);
         if (!leaderSprite.Frames.ContainsKey(leaderFrame))
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
@@ -1264,7 +1264,7 @@ public partial class Main
                     if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
                     int walkFrames = manifest.RoleWalkFrames.TryGetValue(pose.RoleOrSpriteId, out int wf) && wf > 0 ? wf : 3;
                     int step = walkFrames == 4 ? pose.StepFrame4 : pose.StepFrame3;
-                    int frameIdx = pose.Direction * walkFrames + step;
+                    int frameIdx = world.ResolvePartyMemberFrame(pose.PartyIndex, pose.Direction * walkFrames + step);
                     if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                     extraActors.Add(new PartyRenderActor(sid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
                 }
@@ -1272,7 +1272,7 @@ public partial class Main
                 {
                     int followerSid = pose.RoleOrSpriteId;
                     if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
-                    int frameIdx = pose.Direction * 3 + pose.StepFrame3;
+                    int frameIdx = world.ResolvePartyMemberFrame(pose.PartyIndex, pose.Direction * 3 + pose.StepFrame3);
                     if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                     extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
                 }
@@ -1288,7 +1288,7 @@ public partial class Main
                 if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
                 var trail = world.PartyTrail.Count > 1 ? world.PartyTrail[1] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
                 int walkFrames = manifest.RoleWalkFrames.TryGetValue(roleId, out int wf) && wf > 0 ? wf : 3;
-                int frameIdx = trail.Direction * walkFrames;
+                int frameIdx = world.ResolvePartyMemberFrame(i, trail.Direction * walkFrames);
                 if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                 extraActors.Add(new PartyRenderActor(sid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
             }
@@ -1298,7 +1298,7 @@ public partial class Main
                 if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
                 int slotIdx = Math.Min(3 + fi, world.PartyTrail.Count - 1);
                 var trail = slotIdx >= 0 ? world.PartyTrail[slotIdx] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
-                int frameIdx = trail.Direction * 3;
+                int frameIdx = world.ResolvePartyMemberFrame(world.PartyRoles.Count + fi, trail.Direction * 3);
                 if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                 extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
             }

@@ -1514,12 +1514,17 @@ public sealed partial class TriggerScriptSession
                         _world.CutsceneCanvas.Restore();
                         _world.RequestScreenRestore();
                     }
-                    else if (_world.NeedToFadeIn)
+                    else
                     {
-                        // script.c 0x0005 -> PAL_MakeScene (scene.c:503-508):
-                        // redraw draws the scene and fades the palette back in when NeedToFadeIn is armed.
-                        _world.NeedToFadeIn = false;
-                        fadeInSpec = ScreenTransitionSpec.FadeIn(1, _world.PaletteId, _world.NightPalette);
+                        if (command.UpdateGestures != 0)
+                            _world.ResetPartyGesturesToStanding();
+                        if (_world.NeedToFadeIn)
+                        {
+                            // script.c 0x0005 -> PAL_MakeScene (scene.c:503-508):
+                            // redraw draws the scene and fades the palette back in when NeedToFadeIn is armed.
+                            _world.NeedToFadeIn = false;
+                            fadeInSpec = ScreenTransitionSpec.FadeIn(1, _world.PaletteId, _world.NightPalette);
+                        }
                     }
                     PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "redraw",
                         (command.Frames == 0 ? 1 : command.Frames) * 60,

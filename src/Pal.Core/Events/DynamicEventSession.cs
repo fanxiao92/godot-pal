@@ -58,6 +58,7 @@ public sealed partial class DynamicEventWorld
     private readonly Dictionary<(int ObjectId, int SlotIndex), int> objectScripts = new();
     private readonly PartyTrailSlot[] partyTrail = new PartyTrailSlot[5];
     private readonly List<PartyMemberPose> partyMemberPoses = new();
+    private readonly Dictionary<int, int> explicitPartyFrames = new();
     private readonly Dictionary<int, int> playerSpriteNumbers = new();
     private Dictionary<int, int>? spritesBeforeDeferredChange;
     private readonly List<TriggerSoundRequest> soundRequests = new();
@@ -95,6 +96,9 @@ public sealed partial class DynamicEventWorld
     public IReadOnlyList<PartyMemberPose> PartyMemberPoses => partyMemberPoses.AsReadOnly();
     /// <summary>True when the latest party gesture update was a walking step (PAL_UpdatePartyGestures fWalking).</summary>
     public bool IsPartyWalking { get; internal set; }
+    /// <summary>Explicit party member frame overrides written by script.c 0x0015 (gpGlobals->rgParty[i].wFrame = dir*3 + gesture),
+    /// cleared whenever PAL_UpdatePartyGestures overwrites party frames.</summary>
+    public IReadOnlyDictionary<int, int> ExplicitPartyFrames => explicitPartyFrames;
     /// <summary>Monotonically incremented whenever 0x0075 setParty updates the active party composition.</summary>
     public int PartyCompositionVersion { get; internal set; }
     /// <summary>script.c 0x0075 party roles (role+1 words); retained after the event.</summary>
@@ -238,6 +242,7 @@ public sealed partial class DynamicEventWorld
         PartyOffsetY = source.PartyOffsetY;
         Array.Copy(source.partyTrail, partyTrail, partyTrail.Length);
         partyMemberPoses.AddRange(source.partyMemberPoses);
+        foreach (var (memberIndex, frame) in source.explicitPartyFrames) explicitPartyFrames.Add(memberIndex, frame);
         IsPartyWalking = source.IsPartyWalking;
         PartyCompositionVersion = source.PartyCompositionVersion;
         PartyRoles = Array.AsReadOnly(source.PartyRoles.ToArray());
@@ -734,8 +739,37 @@ public sealed partial class DynamicEventWorld
     /// positions with formation offset + obstacle fallback and leader/follower step cadence.</summary>
     internal void UpdatePartyGestures(bool walking, StaticSceneRules? rules = null)
     {
+        explicitPartyFrames.Clear();
         RestorePartyMovement(PartyMovementRules.Gestures(CapturePartyMovement(), walking, rules ?? ActiveRules));
     }
+
+    /// <summary>script.c 0x0005/0x0009 operand2 != 0 -> PAL_UpdatePartyGestures(FALSE): resets all party
+    /// frames to standing (clearing any 0x0015 explicit pose) and toggles s_iThisStepFrame (&amp; 2 ^ 2).</summary>
+    internal void ResetPartyGesturesToStanding(StaticSceneRules? rules = null)
+    {
+        UpdatePartyGestures(false, rules);
+        Leader = Leader with { StepPhase = (Leader.StepPhase & 2) ^ 2 };
+        PublishWorldChanged();
+    }
+
+    /// <summary>Resolves the active sprite frame index for the party leader (gpGlobals->rgParty[0].wFrame).</summary>
+    public int ResolveLeaderFrame(int walkFrames)
+    {
+        if (explicitPartyFrames.TryGetValue(0, out int explicitFrame))
+            return explicitFrame;
+        int effectiveWalkFrames = walkFrames > 0 ? walkFrames : (Leader.WalkFramesWord == 0 ? 3 : Leader.WalkFramesWord);
+        int leaderStep = IsPartyWalking
+            ? (effectiveWalkFrames == 4
+                ? Leader.StepPhase
+                : ((Leader.StepPhase & 1) != 0 ? (Leader.StepPhase + 1) / 2 : 0))
+            : 0;
+        return Leader.Direction * effectiveWalkFrames + leaderStep;
+    }
+
+    /// <summary>Resolves the active sprite frame index for a trailing party member or follower slot
+    /// (gpGlobals->rgParty[partyIndex].wFrame), honoring any 0x0015 explicit gesture override.</summary>
+    public int ResolvePartyMemberFrame(int partyIndex, int fallbackFrame) =>
+        explicitPartyFrames.TryGetValue(partyIndex, out int explicitFrame) ? explicitFrame : fallbackFrame;
 
     private void SyncPartyMemberPosesFromTrail(bool preserveExistingPositions, bool gathered = false)
     {
@@ -769,6 +803,7 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c PAL_PartyWalkTo one tick (0x0070/0x007A/0x007B).</summary>
     internal bool StepPartyWalkTowards(int targetX, int targetY, int speed)
     {
+        explicitPartyFrames.Clear();
         var step = PartyMovementRules.Towards(CapturePartyMovement(), targetX, targetY, speed, ActiveRules);
         RestorePartyMovement(step.Party);
         PublishWorldChanged();
@@ -876,6 +911,7 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c 0x006E: shift trail, move viewport/leader by signed offsets, set layer = layerUnits*8.</summary>
     internal void MoveParty(int xOffset, int yOffset, int layerUnits)
     {
+        if (xOffset != 0 || yOffset != 0) explicitPartyFrames.Clear();
         RestorePartyMovement(PartyMovementRules.MoveBy(CapturePartyMovement(), xOffset, yOffset, layerUnits, ActiveRules));
         PublishWorldChanged();
     }
@@ -883,6 +919,7 @@ public sealed partial class DynamicEventWorld
     /// <summary>script.c 0x00A1: gather party &amp; all 5 trail slots onto leader position.</summary>
     internal void GatherParty()
     {
+        explicitPartyFrames.Clear();
         var slot = new PartyTrailSlot(Leader.X, Leader.Y, Leader.Direction);
         for (int i = 0; i < partyTrail.Length; i++) partyTrail[i] = slot;
         Leader = Leader with { StepPhase = 0 };
@@ -1033,12 +1070,12 @@ public sealed partial class DynamicEventWorld
             case TriggerScriptPhase.WaitingForSceneWait:
             {
                 var wait = trigger.PendingSceneWait!;
+                if (wait.UpdateGestures) ResetPartyGesturesToStanding();
                 if (wait.RunTriggers)
                 {
                     CountVanishTimes();
                     RestoreNegativeStates();
                 }
-                if (wait.UpdateGestures) Leader = Leader with { StepPhase = (Leader.StepPhase + 1) % 4 };
                 return trigger.AcknowledgeSceneWait(wait.Id);
             }
             case TriggerScriptPhase.WaitingForMovement:
@@ -1237,11 +1274,12 @@ public sealed partial class DynamicEventWorld
         PublishWorldChanged();
     }
 
-    /// <summary>script.c 0x0015: party direction plus the member gesture word.</summary>
+    /// <summary>script.c 0x0015: wPartyDirection = direction; rgParty[memberIndex].wFrame = direction * 3 + gesture.</summary>
     internal void SetPartyFacing(int direction, int gesture, int memberIndex)
     {
         Leader = Leader with { Direction = direction };
         if (memberIndex == 0) Leader = Leader with { StepPhase = 0 };
+        explicitPartyFrames[memberIndex] = direction * 3 + gesture;
         PublishWorldChanged();
     }
 
@@ -1832,6 +1870,7 @@ public sealed class DynamicEventSession
                 // script.c 0x0009: one real scene update per waited frame. The trigger checks
                 // (operand1) gate the vanish countdowns; autos always run (play.c PAL_GameUpdate).
                 var wait = trigger.PendingSceneWait!;
+                if (wait.UpdateGestures) world.ResetPartyGesturesToStanding(exploration.Rules);
                 if (!world.EnteringScene)
                 {
                     if (wait.RunTriggers)
@@ -2053,7 +2092,6 @@ public sealed class DynamicEventSession
 
     private void FinishWaitTick(TriggerScriptSession trigger, TriggerSceneWaitRequest wait)
     {
-        if (wait.UpdateGestures) CycleLeaderGesture();
         world.TickChaseSpeedCycles();
         world.AdvanceFrameNumber();
         ApplyWorld();
@@ -2283,9 +2321,6 @@ public sealed class DynamicEventSession
     }
 
     private int Next(int address) => events.CommandAt(address).NextAddress ?? 0;
-
-    private void CycleLeaderGesture() =>
-        world.Leader = world.Leader with { StepPhase = (world.Leader.StepPhase + 1) % 4 };
 
     private StaticSceneRules BuildRules() => exploration.Rules.WithObjects(world.Objects.Select(ObjectView));
 
