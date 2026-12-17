@@ -34,8 +34,7 @@ public sealed class BattleSession
         this.autoContinueUntilRound = autoContinueUntilRound;
         BattleLog.BattleSessionStarted(_logger, this.setup.Configuration.EnemyTeamId,
             this.setup.Configuration.IsBoss, enablePresentationPauses, this.setup.Configuration.Goal);
-        execution = new(this.setup, repository, acknowledged: 0, enablePresentationPauses, choices,
-            captureEventStates, autoContinueUntilRound, this.loggerFactory);
+        execution = StartExecution(this.loggerFactory);
         LogCompletionIfFinished();
     }
 
@@ -130,16 +129,26 @@ public sealed class BattleSession
         return true;
     }
 
-    private void Replay()
+    private BattleExecution StartExecution(ILoggerFactory executionLoggerFactory)
     {
         var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices,
-            captureEventStates, autoContinueUntilRound, NullLoggerFactory.Instance);
-        foreach (var input in inputs)
+            captureEventStates, autoContinueUntilRound, executionLoggerFactory);
+        try
         {
-            try { replay.Accept(input); }
-            catch (BattleSuspendedException) { break; }
+            replay.RunOpeningScripts();
+            foreach (var input in inputs) replay.Accept(input);
         }
-        execution = replay;
+        catch (BattleSuspendedException)
+        {
+            // Opening dialogue and choices can suspend before the first player input exists.
+            return replay;
+        }
+        return replay;
+    }
+
+    private void Replay()
+    {
+        execution = StartExecution(NullLoggerFactory.Instance);
         LogCompletionIfFinished();
     }
 

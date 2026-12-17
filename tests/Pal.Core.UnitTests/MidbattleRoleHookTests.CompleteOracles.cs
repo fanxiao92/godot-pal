@@ -65,7 +65,7 @@ public sealed partial class MidbattleRoleHookTests
                 (player.BoostAttack, player.BoostMagicPower, player.BoostDefense, player.BoostDexterity, player.BoostFlee));
             Assert.Equal(selected ? (int?)0 : null, player.SelectedEnemySlot);
         });
-        Assert.Equal(new ClassicBattleEnemyView(0, 7, enemyHp) { ObjectId = 7 }, Assert.Single(combat.Enemies));
+        Assert.Equal(new ClassicBattleEnemyView(0, 7, enemyHp) { ObjectId = enemyHp == 0 ? 0 : 7 }, Assert.Single(combat.Enemies));
         Assert.Equal(selected ? null : (int?)0, combat.SelectingPlayerIndex);
         Assert.Null(combat.LastFleeAttempt);
         if (selected)

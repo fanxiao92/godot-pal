@@ -39,12 +39,21 @@ public sealed partial class ClassicBattleSession
     private static ClassicBattleEnemy EmptyEnemySlot() =>
         new(0, 0, 0, 0, 0, 0, 0) { IsEmpty = true };
 
-    private void InitEnemySlot(int slot, ClassicBattleEnemy enemy)
+    private void ApplyEnemyTemplate(int slot, ClassicBattleEnemy enemy)
     {
         enemies[slot] = enemy;
-        enemyHp[slot] = enemy.Hp;
         enemyMaxHp[slot] = enemy.MaxHealth;
         enemyObjectIds[slot] = enemy.IsEmpty ? 0 : (enemy.ObjectId != 0 ? enemy.ObjectId : enemy.Id);
+        enemyMagicIds[slot] = enemy.MagicId;
+        enemyMagicRates[slot] = enemy.MagicRate;
+        enemyStealItems[slot] = enemy.StealItem;
+        enemyStealCounts[slot] = enemy.StealItemCount;
+    }
+
+    private void InitEnemySlot(int slot, ClassicBattleEnemy enemy)
+    {
+        ApplyEnemyTemplate(slot, enemy);
+        enemyHp[slot] = enemy.Hp;
         Array.Clear(enemyStatuses[slot]);
         if (enemy.Statuses.Count > 0)
             for (int s = 0; s < Math.Min(BattleEquipmentState.StatusCount, enemy.Statuses.Count); s++)
@@ -53,10 +62,6 @@ public sealed partial class ClassicBattleSession
             enemyPoisons[slot][p] = p < enemy.Poisons.Count && enemy.Poisons[p] != 0
                 ? new PoisonSlot(enemy.Poisons[p], 0)
                 : new PoisonSlot(0, 0);
-        enemyMagicIds[slot] = enemy.MagicId;
-        enemyMagicRates[slot] = enemy.MagicRate;
-        enemyStealItems[slot] = enemy.StealItem;
-        enemyStealCounts[slot] = enemy.StealItemCount;
         enemyTurnStartScripts[slot] = enemy.TurnStartScript;
         enemyReadyScripts[slot] = enemy.ReadyScript;
         enemyBattleEndScripts[slot] = enemy.BattleEndScript;
@@ -67,17 +72,17 @@ public sealed partial class ClassicBattleSession
     private bool IsEnemyUnresponsive(int slot) =>
         enemyStatuses[slot][StatusSleep] != 0 || enemyStatuses[slot][StatusDisabled] != 0 || enemyStatuses[slot][StatusConfused] != 0;
 
-    private void ApplyEnemyDamage(int slot, int damage)
+    private void ApplyEnemyDamage(int slot, int damage, int actorIndex = -1)
     {
-        if (slot < 0 || slot >= enemyCount || enemies[slot].IsEmpty || enemyObjectIds[slot] == 0) return;
-        int previousHp = enemyHp[slot];
-        enemyHp[slot] = Math.Max(0, previousHp - Math.Max(0, damage));
-        if (previousHp > 0 && enemyHp[slot] == 0)
-        {
-            experienceGained += enemies[slot].Experience;
-            cashGained += enemies[slot].Cash;
-            EmitBattleSfx(BattleSfxKind.EnemyDeath, enemies[slot].DeathSound, targetIndex: slot);
-        }
+        if (!IsValidEnemySlot(slot) || enemyHp[slot] == 0) return;
+        enemyHp[slot] = Math.Max(0, enemyHp[slot] - Math.Max(0, damage));
+        if (enemyHp[slot] != 0) return;
+
+        // fight.c:748-757: retire the target, not its action identity or victory script.
+        enemyObjectIds[slot] = 0;
+        experienceGained += enemies[slot].Experience;
+        cashGained += enemies[slot].Cash;
+        EmitBattleSfx(BattleSfxKind.EnemyDeath, enemies[slot].DeathSound, actorIndex, slot);
     }
 
     private int ResolveEnemySorceryResistance(int slot, RuntimeObjectUnionTable? objectTable)
@@ -1286,16 +1291,13 @@ public sealed partial class ClassicBattleSession
         return true;
     }
 
-    /// <summary>script.c 0x009F enemyTransform: replaces caller's enemy template while keeping its current HP.</summary>
+    /// <summary>script.c 0x009F: change form without reinitializing HP, statuses, poisons or script cursors.</summary>
     public bool TryTransformEnemy(int callerSlot, int objectId, RuntimeObjectUnionTable? objectTable = null,
         BattleEnemyTemplateTable? enemyTemplates = null)
     {
         if (!IsValidEnemySlot(callerSlot) || hidingTime > 0 || IsEnemyUnresponsive(callerSlot))
             return false;
-        int preservedHp = enemyHp[callerSlot];
-        ClassicBattleEnemy template = ResolveEnemyTemplate(objectId, callerSlot, objectTable, enemyTemplates);
-        InitEnemySlot(callerSlot, template);
-        enemyHp[callerSlot] = preservedHp;
+        ApplyEnemyTemplate(callerSlot, ResolveEnemyTemplate(objectId, callerSlot, objectTable, enemyTemplates));
         EmitBattleSfx(BattleSfxKind.EnemyTransform, BattleSfxIds.EnemyTransform, actorIndex: callerSlot);
         Publish();
         return true;
@@ -1346,6 +1348,28 @@ public sealed partial class ClassicBattleSession
         boundPartyPoisons = partyPoisons;
         this.runPlayerPoisonScript = runPlayerPoisonScript;
         this.runEnemyPoisonScript = runEnemyPoisonScript;
+        Publish();
+    }
+
+    internal void CurePartyPoisonsAfterBattle()
+    {
+        const int maxLevel = 3;
+        if (boundPartyPoisons is not null)
+            foreach (int roleId in boundPartyPoisons.PartyRoleIds)
+                boundPartyPoisons.CureByLevel(roleId, maxLevel, boundObjectTable);
+
+        // Standalone battles keep local slots for players without a bound party row.
+        for (int i = 0; i < players.Length; i++)
+        {
+            if (boundPartyPoisons?.PartyRoleIds.Contains(players[i].RoleId) == true) continue;
+            var row = playerPoisons[i];
+            for (int p = 0; p < row.Length; p++)
+            {
+                int id = row[p].PoisonId;
+                if (id != 0 && (boundObjectTable?.GetPoison(id)?.PoisonLevel ?? 0) <= maxLevel)
+                    row[p] = new PoisonSlot(0, 0);
+            }
+        }
         Publish();
     }
 

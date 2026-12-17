@@ -6,6 +6,47 @@ namespace Pal.Core.Tests;
 
 public sealed class ClassicBattleLifecycleSessionTests
 {
+    [Fact]
+    public void First_turn_hooks_run_in_slot_order_and_stop_on_result_before_selection()
+    {
+        var calls = new List<(int Address, int Slot)>();
+        var session = ClassicBattleLifecycleSession.CreateWithCombatScripts(
+            [Role()], [new(1, 100, 150, 40, 20, 100)],
+            [new(7, 0, 43, 0, 0, 0, 1) { TurnStartScript = 30 },
+             new(8, 0, 43, 0, 0, 0, 1) { TurnStartScript = 10 },
+             new(9, 0, 43, 0, 0, 0, 1) { TurnStartScript = 20 }],
+            new Dictionary<int, ClassicBattleGrowthData> { [1] = Growth() }, new ScriptedRandom([]),
+            runEnemyScript: (combat, address, slot) =>
+            {
+                calls.Add((address, slot));
+                if (slot == 1) combat.SetScriptBattleResult(1);
+                return 0;
+            });
+
+        Assert.Equal(new[] { (30, 0), (10, 1) }, calls);
+        Assert.Equal(ClassicBattlePhase.Lost, session.Current.Combat.Phase);
+        Assert.Equal(0, session.Current.Combat.Round);
+        Assert.NotNull(session.Completion);
+    }
+
+    [Fact]
+    public void Victory_cures_local_poison_slots_using_object_levels_without_a_world_party()
+    {
+        var session = ClassicBattleLifecycleSession.CreateWithCombatScripts(
+            [Role()], [new(1, 100, 150, 40, 20, 100) { Poisons = [1, 2] }],
+            [new(7, 0, 43, 0, 0, 0, 1)],
+            new Dictionary<int, ClassicBattleGrowthData> { [1] = Growth() }, WinningRandom());
+        session.BindMagicContext(new RuntimeObjectUnionTable([
+            new(0, ObjectUnionKind.Undetermined),
+            new(1, ObjectUnionKind.Poison, Poison: new(3, 0, 0, 0)),
+            new(2, ObjectUnionKind.Poison, Poison: new(4, 0, 0, 0))]), null);
+        Assert.Equal(new[] { 1, 2 }, session.Current.Combat.Players[0].PoisonIds);
+        session.SelectAttack(7);
+        Assert.True(session.ResolveNextAction());
+        Assert.Equal(ClassicBattlePhase.Won, session.Completion!.Outcome);
+        Assert.Equal(new[] { 2 }, session.Current.Combat.Players[0].PoisonIds);
+    }
+
     [Theory]
     [InlineData(100, 150, 20, 50, 125, 35)]
     [InlineData(101, 150, 21, 50, 125, 35)]

@@ -66,10 +66,22 @@ public sealed class ClassicBattleLifecycleSession
         bool isBossBattle = false,
         Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
         CashLiveState? cashLiveState = null,
-        ILoggerFactory? loggerFactory = null) =>
-        new(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle,
-            readRoleHookScript: null, cashLiveState: cashLiveState,
+        ILoggerFactory? loggerFactory = null)
+    {
+        var session = new ClassicBattleLifecycleSession(roles, players, enemies, growth, random, equipment,
+            runEnemyBattleEndScripts, isBossBattle, readRoleHookScript: null, cashLiveState: cashLiveState,
             enableCombatScripts: true, runEnemyScript: runEnemyScript, loggerFactory: loggerFactory);
+        session.RunOpeningScripts();
+        return session;
+    }
+
+    internal bool RunOpeningScripts()
+    {
+        if (activeCombat?.RunOpeningScripts() != true) return false;
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+        return true;
+    }
 
     internal ClassicBattleLifecycleSession(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
@@ -412,7 +424,7 @@ public sealed class ClassicBattleLifecycleSession
             }
             if (combat.Phase == ClassicBattlePhase.Lost)
                 attachedAudio?.EnterBattleDefeat();
-            FinishSettlement(combat);
+            FinishSettlement();
         }
         else Current = View(combat);
     }
@@ -529,19 +541,19 @@ public sealed class ClassicBattleLifecycleSession
             role.Hp += (role.MaxHp - role.Hp) / 2;
             role.Mp += (role.MaxMp - role.Mp) / 2;
         }
-        FinishSettlement(combat);
+        FinishSettlement();
     }
 
-    /// <summary>PAL_BattleEnd cleanup (battle.c 1815-1830 through global.c 2297): timed statuses
-    /// (at most 999) clear while persistent equipment statuses survive. No inventory, poison or
-    /// extra-slot effects exist in this supported baseline. The action owner is released before
-    /// publishing a lifecycle (not raw combat) completion.</summary>
-    private void FinishSettlement(ClassicBattleView combat)
+    /// <summary>PAL_BattleEnd (battle.c 1821-1830): clear timed statuses and low-level poisons
+    /// after any victory scripts, before publishing the lifecycle completion.</summary>
+    private void FinishSettlement()
     {
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
                 if (role.Statuses[i] <= 999) role.Statuses[i] = 0;
-        lastEnemyStrikeRawDamage = activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
+        activeCombat!.CurePartyPoisonsAfterBattle();
+        var combat = activeCombat.Current;
+        lastEnemyStrikeRawDamage = activeCombat.LastEnemyStrikeRawDamage;
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);

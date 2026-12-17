@@ -56,7 +56,8 @@ public sealed partial class ClassicBattleSession
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
     private readonly bool combatScriptsEnabled;
-    private Func<int, int, int>? runEnemyScript;
+    private readonly Func<int, int, int>? runEnemyScript;
+    private bool openingPending;
     private int actionIndex;
     private bool pendingSecondStrike;
     // fight.c 595: per-action HP backup read by the post-action role-hook checks.
@@ -114,8 +115,8 @@ public sealed partial class ClassicBattleSession
         ILoggerFactory? loggerFactory = null)
     {
         var session = new ClassicBattleSession(definition, random, equipment, isBossBattle, null, enableCombatScripts: true,
-            loggerFactory: loggerFactory);
-        session.runEnemyScript = runEnemyScript;
+            runEnemyScript: runEnemyScript, loggerFactory: loggerFactory);
+        session.RunOpeningScripts();
         return session;
     }
 
@@ -193,9 +194,11 @@ public sealed partial class ClassicBattleSession
         scriptActions = new (int, Action<ClassicBattleSession, int, int>, bool, bool)?[players.Length];
         magicSelections = new (int, int, bool)?[players.Length];
         itemSelections = new (int, int, bool)?[players.Length];
-        Current = new(ClassicBattlePhase.Selecting, 0, playerHp[0], enemyHp[0], counts[0], null);
+        openingPending = runEnemyScript is not null && enemyTurnStartScripts.Any(entry => entry != 0);
+        Current = new(openingPending ? ClassicBattlePhase.Resolving : ClassicBattlePhase.Selecting,
+            0, playerHp[0], enemyHp[0], counts[0], null);
         BattleLog.ClassicBattleStarted(_logger, players.Length, enemyCount, isBossBattle);
-        CommitRoundWhenComplete();
+        if (!openingPending) CommitRoundWhenComplete();
         Publish();
     }
 
@@ -721,6 +724,17 @@ public sealed partial class ClassicBattleSession
         }
     }
 
+    // battle.c:742-755. Defer selection (including automatic queue construction) until the
+    // host has bound the script context. No action or end-of-round tick precedes this pass.
+    internal bool RunOpeningScripts()
+    {
+        if (!openingPending) return false;
+        openingPending = false;
+        BeginNextRound();
+        Publish();
+        return true;
+    }
+
     private void BeginNextRound()
     {
         // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
@@ -899,16 +913,7 @@ public sealed partial class ClassicBattleSession
             actorIndex: partyIndex,
             targetIndex: slot);
         EmitBattleSfx(BattleSfxKind.PlayerWeapon, player.WeaponSound, actorIndex: partyIndex, targetIndex: slot);
-        int previousHp = enemyHp[slot];
-        enemyHp[slot] = Math.Max(0, enemyHp[slot] - damage);
-        // PAL_BattlePostActionCheck zeroed the slot's object after its single accumulation, so a
-        // corpse strike (the dual loop's kept slot) can never count the same KO twice.
-        if (previousHp > 0 && enemyHp[slot] == 0)
-        {
-            experienceGained += enemy.Experience;
-            cashGained += enemy.Cash;
-            EmitBattleSfx(BattleSfxKind.EnemyDeath, enemy.DeathSound, actorIndex: partyIndex, targetIndex: slot);
-        }
+        ApplyEnemyDamage(slot, damage, partyIndex);
         var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemy.Id, damage, critical, false)
         { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
             DualAttack = playerStatuses[partyIndex][StatusDualAttack] > 0 };
@@ -948,13 +953,8 @@ public sealed partial class ClassicBattleSession
             strike /= division;
             if (strike <= 0) strike = 1;
             int previousHp = enemyHp[slot];
-            enemyHp[slot] = Math.Max(0, (int)(previousHp - strike));
-            if (previousHp > 0 && enemyHp[slot] == 0)
-            {
-                experienceGained += enemy.Experience;
-                cashGained += enemy.Cash;
-                EmitBattleSfx(BattleSfxKind.EnemyDeath, enemy.DeathSound, actorIndex: partyIndex, targetIndex: slot);
-            }
+            int remainingHp = Math.Max(0, (int)(previousHp - strike));
+            ApplyEnemyDamage(slot, previousHp - remainingHp, partyIndex);
             records.Add(new(Current.Round, ClassicBattleSide.Player, enemy.Id, previousHp - enemyHp[slot], critical, false)
             { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
                 AttackAll = true, DualAttack = dualAttack });

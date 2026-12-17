@@ -407,9 +407,11 @@ public sealed class BattleSolverTests
     [InlineData(2, "found")]
     public void Round_limit_does_not_acknowledge_a_checkpoint_into_the_next_turn_start(int roundLimit, string conclusion)
     {
+        // The opening hook advances the cursor; only starting round two can win.
         var scripts = SolverBattleFixture.Scripts(
-            SolverBattleFixture.Command(1, 0x89, "setBattleResult", new() { ["result"] = 3 }),
-            SolverBattleFixture.Command(2, 0, "end", new() { ["mode"] = "keep" }));
+            SolverBattleFixture.Command(1, 1, "end", new() { ["mode"] = "advance" }),
+            SolverBattleFixture.Command(2, 0x89, "setBattleResult", new() { ["result"] = 3 }),
+            SolverBattleFixture.Command(3, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data) = SolverBattleFixture.Create(30000, playerAttack: 1,
             scripts: scripts, turnStartScript: 1);
         var report = new BattleSolver().Solve(new(setup, data, BattleGoal.Win, new(RoundLimit: roundLimit)), new FixedClock());

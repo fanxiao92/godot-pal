@@ -426,7 +426,7 @@ public sealed class BattleSetupEntryTests
     }
 
     [Fact]
-    public void Transformed_enemy_uses_the_current_end_entry_before_recovery()
+    public void Transformed_enemy_retains_its_original_current_end_entry_before_recovery()
     {
         var scripts = Scripts(
             Command(1, 0x9F, "enemyTransform", new() { ["objectId"] = 43 }),
@@ -437,15 +437,17 @@ public sealed class BattleSetupEntryTests
             Command(7, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data, _) = Input(scripts, magicScript: 1, enemyObjectScript: 4);
         setup = setup with { State = setup.State with { MagicDamage = [new(10, 0)],
-            ObjectScripts = [new(40, 1, 0), new(7, 0, 0), new(7, 1, 0), new(7, 2, 0),
-                new(43, 0, 0), new(43, 1, 6), new(43, 2, 0)] } };
+            ObjectScripts = [new(40, 1, 0), new(7, 0, 0), new(7, 1, 6), new(7, 2, 0),
+                new(43, 0, 0), new(43, 1, 4), new(43, 2, 0)] } };
         var battle = BattleSession.StartPresented(setup, data);
         battle.SelectMagic(0, 40, 0);
         Assert.True(battle.Advance());
         Assert.True(battle.Advance());
         battle.AcknowledgeRoundBoundary();
+        Assert.Equal(43, battle.Current.Enemies[0].ObjectId);
         battle.SelectAttack(0, 0);
         Assert.True(battle.Advance());
+        Assert.Equal(0, battle.Current.Enemies[0].ObjectId);
         Assert.True(battle.PendingPause?.Kind == "battleEnd", "Transformed enemy end entry must pause before settlement.");
         Assert.Equal(6, battle.PendingPause!.ScriptAddress);
         Assert.Equal(123u, battle.State.Cash);
@@ -473,7 +475,7 @@ public sealed class BattleSetupEntryTests
         {
             MagicDamage = [new(10, 0)],
             ObjectScripts = [new(40, 1, 0), new(7, 0, 0), new(7, 1, 0), new(7, 2, 0),
-                new(43, 0, 0), new(43, 1, 0), new(43, 2, 0)]
+                new(43, 0, 4), new(43, 1, 4), new(43, 2, 4)]
         } };
         var battle = BattleSession.StartHeadless(setup, data);
         battle.SelectMagic(0, 40, 0);
@@ -723,6 +725,45 @@ public sealed class BattleSetupEntryTests
         return Assert.IsType<BattleResult>(session.Result);
     }
 
+    [Theory]
+    [InlineData(3, ClassicBattlePhase.Won)]
+    [InlineData(1, ClassicBattlePhase.Lost)]
+    [InlineData(65535, ClassicBattlePhase.Escaped)]
+    public void Settlement_cures_low_poisons_for_the_whole_party_after_end_scripts(int word, ClassicBattlePhase outcome)
+    {
+        var scripts = Scripts(
+            Command(1, 0x89, "setBattleResult", new() { ["result"] = word }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, battleEndScript: 3,
+            enemy: new ClassicBattleEnemy(7, 0, 100, 1, 1, 1, 1) { TurnStartScript = 1 });
+        var slots = setup.State.Poisons[0].Slots.ToArray();
+        slots[1] = new(43, 17);
+        setup = setup with { State = setup.State with
+        {
+            PartyRoleIds = [0, 5], Poisons = [new(0, slots), new(5, slots.ToArray())],
+            PoisonLevels = [new(44, 3), new(43, 4)]
+        } };
+
+        var battle = BattleSession.StartPresented(setup, data);
+        if (outcome == ClassicBattlePhase.Won)
+        {
+            var pause = Assert.IsType<BattlePause>(battle.PendingPause);
+            Assert.Equal("battleEnd", pause.Kind);
+            Assert.All(battle.State.Poisons, row => Assert.Equal(new PoisonSlot(44, 9), row.Slots[15]));
+            Assert.True(battle.Acknowledge(pause.Sequence));
+        }
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.Equal(outcome, result.Outcome);
+        Assert.Equal(new[] { 0, 5 }, result.State.Poisons.Select(row => row.RoleId));
+        Assert.All(result.State.Poisons, row =>
+        {
+            Assert.Equal(new PoisonSlot(0, 0), row.Slots[15]);
+            Assert.Equal(new PoisonSlot(43, 17), row.Slots[1]);
+        });
+        Assert.All(battle.Current.Players, player => Assert.Equal(new[] { 43 }, player.PoisonIds));
+    }
+
     [Fact]
     public void Setup_only_entry_finishes_battle_and_keeps_full_private_state()
     {
@@ -749,7 +790,7 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(17, register.Fields[23]);
         Assert.Equal(0, register.AttackAll);
         Assert.Null(register.CooperativeMagic);
-        Assert.Equal(new PoisonSlot(44, 9), result.State.Poisons[0].Slots[15]);
+        Assert.Equal(new PoisonSlot(0, 0), result.State.Poisons[0].Slots[15]); // Fixed level 1.
         Assert.Equal(new BattleObjectScript(40, 1, 0), Assert.Single(result.State.ObjectScripts));
         Assert.Equal(new BattleMagicDamage(10, 543), Assert.Single(result.State.MagicDamage));
         Assert.Equal(100, fixedMagic.BaseDamage);
@@ -1669,6 +1710,30 @@ public sealed class BattleSetupEntryTests
         });
     }
 
+    [Fact]
+    public void Opening_choice_resumes_before_selection_and_can_finish_without_an_action()
+    {
+        var scripts = Scripts(
+            Command(1, 0x1E, "changeCash", new() { ["amount"] = 1, ["to"] = "L0002" }),
+            Command(2, 0x0A, "confirmNoJump", new() { ["to"] = "L0004" }),
+            Command(3, 0x89, "setBattleResult", new() { ["result"] = 1 }),
+            Command(4, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, enemy: new ClassicBattleEnemy(7, 0, 100, 1, 1, 1, 1) { TurnStartScript = 1 });
+        var battle = BattleSession.StartPresented(setup, data);
+
+        var pause = Assert.IsType<BattlePause>(battle.PendingPause);
+        Assert.Equal("choice", pause.Kind);
+        Assert.Null(battle.Current.SelectingPlayerIndex);
+        Assert.False(battle.Advance());
+        Assert.True(battle.SelectChoice(pause.Sequence, true));
+        var result = Assert.IsType<BattleResult>(battle.Result);
+        Assert.Equal(ClassicBattlePhase.Lost, result.Outcome);
+        Assert.Equal(21, result.BranchAddress);
+        Assert.Equal(124u, result.State.Cash);
+        Assert.Equal(0, battle.Current.Round);
+        Assert.DoesNotContain(result.Events, e => e.Kind == "action");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1703,7 +1768,7 @@ public sealed class BattleSetupEntryTests
         Assert.True(battle.PendingPause is { Kind: "roundBoundary" },
             "The completed Core round must be observable before any next-round turn-start effects.");
         Assert.Equal(1, battle.Current.Round);
-        Assert.Equal(123u, battle.State.Cash);
+        Assert.Equal(124u, battle.State.Cash); // Opening only; round two has not started.
         Assert.Contains(battle.Events, item => item.Kind == "action" && item.Combat.Round == 1
             && item.Combat.LastAction?.Attacker == ClassicBattleSide.Enemy);
         Assert.Equal(paralyzed ? 0 : 1, battle.Current.Players[0].Counts.Attack);
@@ -1744,7 +1809,7 @@ public sealed class BattleSetupEntryTests
         Assert.True(battle.PendingPause is { Kind: "roundBoundary" },
             "The last-action role-hook acknowledgement must stop after the completed round and before next-turn effects.");
         Assert.Equal(1, battle.Current.Round);
-        Assert.Equal(123u, battle.State.Cash);
+        Assert.Equal(124u, battle.State.Cash); // Opening only; round two has not started.
         Assert.Equal(3, battle.Events.Count(item => item.Kind == "action"));
         Assert.Single(battle.Current.Players.Where(player => player.Hp == 0));
         foreach (var player in battle.Current.Players)
