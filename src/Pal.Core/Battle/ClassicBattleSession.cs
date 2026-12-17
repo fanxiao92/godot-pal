@@ -1196,9 +1196,11 @@ public sealed partial class ClassicBattleSession
     private static void ValidatePlayer(ClassicBattlePlayer p, BattleEquipmentState? equipment, bool enableCombatScripts = false,
         IReadOnlySet<int>? boundEquipmentBattleSpriteIds = null)
     {
-        if (p.RoleId is < 0 or > 5 || p.Hp is < 1 or > 32767 || p.MaxHp is < 1 or > 65535 || p.Hp > p.MaxHp
+        // Scripted players may enter with independent current and maximum WORDs.
+        if (p.RoleId is < 0 or > 5 || p.Hp is < 1 or > 65535 || p.MaxHp is < 1 or > 65535
+            || (!enableCombatScripts && (p.Hp > 32767 || p.Hp > p.MaxHp))
             || !Word(p.Attack) || !Word(p.Defense) || !Word(p.Dexterity) || !Word(p.MagicPower) || !Word(p.FleeRate))
-            throw new InvalidDataException("Classic combat has invalid or unsupported player numeric data (current HP must be 1..32767).");
+            throw new InvalidDataException("Classic combat has invalid or unsupported player numeric data.");
         // A declared closure carries the formal equipment semantics; without one, zero equipment is
         // still the only supported domain. A replacement sprite also requires its exact effective
         // ID to be bound by the presentation host; unbound replacements fail before side effects.

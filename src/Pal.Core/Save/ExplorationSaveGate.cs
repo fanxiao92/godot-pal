@@ -150,15 +150,19 @@ public sealed class ExplorationSaveGate
         var roleRows = roles.Roles.Keys.Order().Select(roleId =>
         {
             var role = roles.Roles[roleId];
-            int? spriteNum = world.PlayerSpriteNumbers.TryGetValue(roleId, out int worldSpriteNum)
-                ? worldSpriteNum
-                : (role.SpriteNum != 0 ? role.SpriteNum : null);
+            // 0x0065 writes both owners; 0x001A writes only PLAYERROLES, including explicit zero.
+            // Only a legacy world without the shared role owner needs its own sprite override.
+            int spriteNum = world.RoleLiveState is null && world.PlayerSpriteNumbers.TryGetValue(roleId, out int worldSpriteNum)
+                ? worldSpriteNum : role.SpriteNum;
             return new PlayerSaveRole(roleId, role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
                 Experience(role.PrimaryExperience),
                 role.HiddenExperience.ToDictionary(pair => pair.Key, pair => Experience(pair.Value), StringComparer.Ordinal),
                 role.Equipment, role.Magics, role.CoveredByRoleId,
                 role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate, spriteNum,
-                role.BattleSprite);
+                role.BattleSprite, role.Avatar, role.NameWord, role.AttackAll, role.PoisonResistance,
+                role.ElementalResistance, role.WalkFrames, role.CooperativeMagic,
+                role.DeathSound, role.AttackSound, role.WeaponSound, role.CriticalSound,
+                role.MagicSound, role.CoverSound, role.DyingSound);
         }).ToArray();
         var inventoryRows = inventory.Slots
             .Where(slot => slot.ItemId != 0)

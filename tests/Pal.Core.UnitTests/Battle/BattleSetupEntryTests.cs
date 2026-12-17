@@ -401,6 +401,58 @@ public sealed class BattleSetupEntryTests
     }
 
     [Fact]
+    public void Scripted_battle_entry_keeps_live_vitals_above_the_current_maxima()
+    {
+        var (setup, data, _) = Input();
+        var roles = new RoleLiveState(setup.State.Roles);
+        roles.SetField(0, 9, 151);
+        roles.SetField(0, 10, 51);
+        setup = setup with { State = setup.State with { Roles = roles.Roles.Values.ToArray() } };
+
+        var battle = BattleSession.StartHeadless(setup, data);
+
+        var player = Assert.Single(battle.Current.Players);
+        Assert.Equal((151, 150, 51, 50), (player.Hp, player.MaxHp, player.Mp, player.MaxMp));
+    }
+
+    [Fact]
+    public void Restored_weapon_sound_reaches_combat_and_script_changes_survive_settlement()
+    {
+        var scripts = Scripts(
+            Command(1, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 1, ["field"] = 74, ["value"] = 59 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, battleEndScript: 1);
+        var roles = new RoleLiveState(setup.State.Roles);
+        roles.SetField(0, 70, 47);
+        setup = setup with { State = setup.State with { Roles = roles.Roles.Values.ToArray() } };
+        var battle = BattleSession.FromJsonHeadless(BattleSetupJson.Serialize(setup), data.ExportJson());
+        battle.SelectAttack(0, 0);
+        battle.Advance();
+
+        var settled = new RoleLiveState(Assert.IsType<BattleResult>(battle.Result).State.Roles);
+        Assert.Contains(battle.Events.SelectMany(e => e.Sounds),
+            sound => sound.Kind == BattleSfxKind.PlayerWeapon && sound.SoundId == 47);
+        Assert.Equal(47, settled.GetField(0, 70));
+        Assert.Equal(59, settled.GetField(0, 74));
+    }
+
+    [Fact]
+    public void Collect_enemy_wraps_the_setup_word_without_a_world()
+    {
+        var scripts = Scripts(
+            Command(1, 0x33, "collectEnemyForItems", new() { ["to"] = "L0002" }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1,
+            enemy: new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { CollectValue = 65535 });
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        battle.Advance();
+
+        Assert.Equal(11, Assert.IsType<BattleResult>(battle.Result).State.Script.CollectValue);
+        Assert.Equal(12, setup.State.Script.CollectValue);
+    }
+
+    [Fact]
     public void Collected_value_and_versioned_store_zero_execute_without_a_world()
     {
         var scripts = Scripts(

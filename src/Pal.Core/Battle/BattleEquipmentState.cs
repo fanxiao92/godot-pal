@@ -496,8 +496,9 @@ public sealed partial class BattleEquipmentState
     public int PoisonResistanceBonus(int roleId) => Bonus(poisonResistance, roleId);
     public int EffectiveMagicPower(int roleId, int baseMagicPower) => unchecked((ushort)(baseMagicPower + MagicPowerBonus(roleId)));
     public int EffectiveFleeRate(int roleId, int baseFleeRate) => unchecked((ushort)(baseFleeRate + FleeRateBonus(roleId)));
-    /// <summary>Panel projection only; the battle poison domain still does not consume it.</summary>
-    public int EffectivePoisonResistance(int roleId, int basePoisonResistance) => unchecked((ushort)(basePoisonResistance + PoisonResistanceBonus(roleId)));
+    // PAL_GetPlayer*Resistance sums in a WORD before imposing the 100 cap.
+    public int EffectivePoisonResistance(int roleId, int basePoisonResistance) =>
+        Math.Min(100, (int)unchecked((ushort)(basePoisonResistance + PoisonResistanceBonus(roleId))));
     public int ElementalResistanceBonus(int roleId, int elementIndex)
     {
         Role(roleId);
@@ -507,7 +508,7 @@ public sealed partial class BattleEquipmentState
         return unchecked((ushort)total);
     }
     public int EffectiveElementalResistance(int roleId, int elementIndex, int baseResistance) =>
-        unchecked((ushort)(baseResistance + ElementalResistanceBonus(roleId, elementIndex)));
+        Math.Min(100, (int)unchecked((ushort)(baseResistance + ElementalResistanceBonus(roleId, elementIndex))));
 
     /// <summary>Base panel plus equipment contribution, projected as the battle-consumable player record.</summary>
     public ClassicBattlePlayer EffectivePlayer(ClassicBattlePlayer player)
@@ -522,6 +523,8 @@ public sealed partial class BattleEquipmentState
         return player with
         {
             Attack = EffectiveAttack(player.RoleId, player.Attack),
+            MagicPower = EffectiveMagicPower(player.RoleId, player.MagicPower),
+            FleeRate = EffectiveFleeRate(player.RoleId, player.FleeRate),
             Defense = EffectiveDefense(player.RoleId, player.Defense),
             Dexterity = EffectiveDexterity(player.RoleId, player.Dexterity),
             PoisonResistance = EffectivePoisonResistance(player.RoleId, player.PoisonResistance),

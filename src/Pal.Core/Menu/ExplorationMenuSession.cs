@@ -243,7 +243,7 @@ public sealed class ExplorationMenuSession
     private readonly PartyPoisonState? poisons;
     private readonly IReadOnlyList<BattleEquipMenuBinding>? equipMenu;
     private readonly IReadOnlyDictionary<int, BattleEquipmentObject>? equipmentObjects;
-    private InventoryLiveState? inventory;
+    private readonly InventoryLiveState? inventory;
     private readonly IReadOnlyList<BattleUseMenuBinding>? useMenu;
     private readonly IReadOnlyList<BattleMagicMenuBinding>? magicMenu;
     private readonly bool hasExtendedSystemItems;
@@ -268,6 +268,7 @@ public sealed class ExplorationMenuSession
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(party);
         this.roles = roles;
+        this.inventory = inventory;
         this.equipment = equipment;
         this.growth = growth;
         this.words = words;
@@ -342,7 +343,6 @@ public sealed class ExplorationMenuSession
             }
             this.equipMenu = Array.AsReadOnly(equipMenu.ToArray());
             this.equipmentObjects = equipmentObjects;
-            this.inventory = inventory;
         }
         if (entries.Any(entry => entry.Page == ExplorationMenuPage.Items))
         {
@@ -361,7 +361,6 @@ public sealed class ExplorationMenuSession
                 Word(binding.ObjectId);
             }
             this.useMenu = Array.AsReadOnly(useMenu.ToArray());
-            this.inventory = inventory;
         }
         if (entries.Any(entry => entry.Page == ExplorationMenuPage.Magic))
         {
@@ -533,6 +532,7 @@ public sealed class ExplorationMenuSession
     public void Open()
     {
         if (Mode != ExplorationMenuMode.Closed) throw new InvalidOperationException("The menu is already open.");
+        inventory?.Compress();
         Mode = ExplorationMenuMode.MainMenu;
     }
 
