@@ -257,6 +257,11 @@ public sealed class ExplorationMenuMagicTests
         menu.CompleteMagicSuccess(four.Id, true);
         Assert.Equal(ExplorationMenuMode.MagicTargets, menu.Mode); // 6 >= 5
         Assert.Equal(6, roles.Roles[0].Mp);
+        var view = menu.MagicTargetsView();
+        Assert.Equal((5, 6, 30), (view.CostMp, view.CasterMp, view.Targets[1].Mp));
+        var stats = view.Attributes;
+        Assert.Equal((2, 35, 5, 18, 99, 2),
+            (stats.Level, stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
         menu.Press(ExplorationMenuKey.Confirm); // member 1 again
         var five = menu.PendingMagicUse!;
         menu.CompleteMagicUse(five.Id, true);
@@ -406,6 +411,11 @@ public sealed class ExplorationMenuMagicTests
             [ExplorationMenuSession.LevelWord] = "等级",
             [ExplorationMenuSession.HpWord] = "生命",
             [ExplorationMenuSession.MpWord] = "法力",
+            [ExplorationMenuSession.AttackPowerWord] = "武术",
+            [ExplorationMenuSession.MagicPowerWord] = "灵力",
+            [ExplorationMenuSession.DefenseWord] = "防御",
+            [ExplorationMenuSession.DexterityWord] = "身法",
+            [ExplorationMenuSession.FleeRateWord] = "吉运",
             [60100] = "大侠",
             [60101] = "小侠",
             [310] = "回春术",

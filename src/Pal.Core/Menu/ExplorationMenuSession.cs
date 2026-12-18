@@ -119,7 +119,11 @@ public sealed record ExplorationMenuEquipRole(string Name, bool Eligible, IReadO
 
 /// <summary>The equip role-selection page for one item: object, part slot, words and the party rows.</summary>
 public sealed record ExplorationMenuEquipSelection(int ObjectId, int Part, string Name, string PartLabel,
-    IReadOnlyList<ExplorationMenuEquipRole> Roles);
+    IReadOnlyList<ExplorationMenuEquipRole> Roles, int Amount, ExplorationMenuAttributes Attributes);
+
+/// <summary>Current effective values, not a preview of a hypothetical equipment change.</summary>
+public sealed record ExplorationMenuAttributes(int Level, int Attack, int MagicPower, int Defense, int Dexterity, int FleeRate,
+    string LevelLabel, string AttackLabel, string MagicPowerLabel, string DefenseLabel, string DexterityLabel, string FleeRateLabel);
 
 /// <summary>One items-page row (itemmenu.c PAL_ItemSelectMenu over usable stock): the object, its
 /// name word text, the consuming/apply-to-all words, the item's BALL bitmap word
@@ -139,7 +143,8 @@ public sealed record ExplorationMenuItemTarget(int RoleId, string Name, int Hp, 
 /// rows while picking), the party rows and the resolved HP/MP label words the reference's
 /// stat box draws.</summary>
 public sealed record ExplorationMenuItemTargetView(int ObjectId, string Name, int Bitmap,
-    IReadOnlyList<ExplorationMenuItemTarget> Targets, string HpLabel, string MpLabel);
+    IReadOnlyList<ExplorationMenuItemTarget> Targets, string HpLabel, string MpLabel,
+    int Amount, ExplorationMenuAttributes Attributes);
 
 /// <summary>play.c PAL_GameUseItem's one committed script run: the object plus the caller word
 /// PAL_RunTriggerScript receives — the selected member's role id, or the apply-to-all 0xFFFF
@@ -165,7 +170,8 @@ public sealed record ExplorationMenuMagicTarget(int RoleId, string Name, int Hp,
 /// <summary>The magic target-selection page for one single-target magic: the object, the party
 /// rows and the resolved HP/MP label words the reference's stat box draws.</summary>
 public sealed record ExplorationMenuMagicTargetView(int ObjectId, string Name,
-    IReadOnlyList<ExplorationMenuMagicTarget> Targets, string HpLabel, string MpLabel);
+    IReadOnlyList<ExplorationMenuMagicTarget> Targets, string HpLabel, string MpLabel,
+    int CostMp, int CasterMp, ExplorationMenuAttributes Attributes);
 
 /// <summary>uigame.c PAL_InGameMagicMenu's committed cast: the object plus the caller word each
 /// PAL_RunTriggerScript receives — the selected target's role id for single-target magics, or
@@ -405,6 +411,7 @@ public sealed class ExplorationMenuSession
     /// <summary>The remembered magic caster cursor (uigame.c PAL_InGameMagicMenu's static w);
     /// it survives closes and reopens. A single-member party never uses the select (w stays 0).</summary>
     public int SelectedMagicCaster { get; private set; }
+    public int CasterMp => roles.Roles[Party[SelectedMagicCaster].RoleId].Mp;
     /// <summary>The remembered magic cursor (uigame.c's wMagic): the last selected magic object
     /// WORD, reset to 0 on every entry into the magic menu and kept across casts within it.</summary>
     public int SelectedMagic { get; private set; }
@@ -958,11 +965,7 @@ public sealed class ExplorationMenuSession
         var table = growth[member.RoleId].LevelUpExperience;
         if (role.Level < 0 || role.Level >= table.Count)
             throw new InvalidDataException($"Role {member.RoleId} level {role.Level} is at or beyond its level-up table.");
-        int baseAttack = member.PanelDeclared ? role.Attack : member.AuthoredAttack;
-        int baseMagicPower = member.PanelDeclared ? role.MagicPower : member.AuthoredMagicPower;
-        int baseDefense = member.PanelDeclared ? role.Defense : member.AuthoredDefense;
-        int baseDexterity = member.PanelDeclared ? role.Dexterity : member.AuthoredDexterity;
-        int baseFleeRate = member.PanelDeclared ? role.FleeRate : member.AuthoredFleeRate;
+        var stats = Attributes(member);
         var gear = new List<ExplorationMenuEquipment>();
         foreach (int objectId in role.Equipment)
             if (objectId != 0) gear.Add(new(objectId, Word(objectId)));
@@ -973,15 +976,23 @@ public sealed class ExplorationMenuSession
         return new(StatusMemberIndex, member.RoleId, Word(member.NameWord), role.Hp == 0,
             role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
             role.PrimaryExperience.Value, table[role.Level],
-            equipment.EffectiveAttack(member.RoleId, baseAttack),
-            equipment.EffectiveMagicPower(member.RoleId, baseMagicPower),
-            equipment.EffectiveDefense(member.RoleId, baseDefense),
-            equipment.EffectiveDexterity(member.RoleId, baseDexterity),
-            equipment.EffectiveFleeRate(member.RoleId, baseFleeRate),
+            stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate,
             role.Statuses, gear.AsReadOnly(), poisonRows.AsReadOnly(),
-            Word(LevelWord), Word(HpWord), Word(MpWord), Word(ExperienceWord),
-            Word(AttackPowerWord), Word(MagicPowerWord), Word(DefenseWord),
-            Word(DexterityWord), Word(FleeRateWord));
+            stats.LevelLabel, Word(HpWord), Word(MpWord), Word(ExperienceWord),
+            stats.AttackLabel, stats.MagicPowerLabel, stats.DefenseLabel, stats.DexterityLabel, stats.FleeRateLabel);
+    }
+
+    private ExplorationMenuAttributes Attributes(ExplorationMenuMember member)
+    {
+        int id = member.RoleId;
+        var role = roles.Roles[id];
+        return new(role.Level,
+            equipment.EffectiveAttack(id, member.PanelDeclared ? role.Attack : member.AuthoredAttack),
+            equipment.EffectiveMagicPower(id, member.PanelDeclared ? role.MagicPower : member.AuthoredMagicPower),
+            equipment.EffectiveDefense(id, member.PanelDeclared ? role.Defense : member.AuthoredDefense),
+            equipment.EffectiveDexterity(id, member.PanelDeclared ? role.Dexterity : member.AuthoredDexterity),
+            equipment.EffectiveFleeRate(id, member.PanelDeclared ? role.FleeRate : member.AuthoredFleeRate),
+            Word(LevelWord), Word(AttackPowerWord), Word(MagicPowerWord), Word(DefenseWord), Word(DexterityWord), Word(FleeRateWord));
     }
 
     /// <summary>All stocked slots in bag order; owning an item need not make it equipable.</summary>
@@ -1011,7 +1022,8 @@ public sealed class ExplorationMenuSession
         return new(binding.ObjectId, binding.Part, Word(binding.ObjectId), PartLabel(binding.Part),
             Party.Select(member => new ExplorationMenuEquipRole(Word(member.NameWord),
                 binding.Eligible(member.RoleId),
-                roles.Roles[member.RoleId].Equipment.Where(objectId => objectId != 0).Select(Word).ToArray())).ToArray());
+                roles.Roles[member.RoleId].Equipment.Where(objectId => objectId != 0).Select(Word).ToArray())).ToArray(),
+            inventory!.GetAmount(binding.ObjectId), Attributes(Party[SelectedEquipRole]));
     }
 
     /// <summary>All stocked rows in inventory order, then the
@@ -1037,7 +1049,7 @@ public sealed class ExplorationMenuSession
                 var role = roles.Roles[member.RoleId];
                 return new ExplorationMenuItemTarget(member.RoleId, Word(member.NameWord),
                     role.Hp, role.MaxHp, role.Mp, role.MaxMp);
-            }).ToArray(), Word(HpWord), Word(MpWord));
+            }).ToArray(), Word(HpWord), Word(MpWord), inventory!.GetAmount(ItemSelection), Attributes(Party[SelectedUseRole]));
     }
 
     /// <summary>Host receipt for the committed script run: consuming items remove one copy only
@@ -1102,7 +1114,8 @@ public sealed class ExplorationMenuSession
                 var role = roles.Roles[member.RoleId];
                 return new ExplorationMenuMagicTarget(member.RoleId, Word(member.NameWord),
                     role.Hp, role.MaxHp, role.Mp, role.MaxMp);
-            }).ToArray(), Word(HpWord), Word(MpWord));
+            }).ToArray(), Word(HpWord), Word(MpWord), MagicBinding(SelectedMagic).CostMp, CasterMp,
+            Attributes(Party[SelectedMagicTarget]));
     }
 
     /// <summary>Host receipt for the committed on-use run (uigame.c 810-818): a failed on-use

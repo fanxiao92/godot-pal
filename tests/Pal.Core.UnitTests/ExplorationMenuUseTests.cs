@@ -205,6 +205,29 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Item_target_refreshes_permanent_stat_changes_and_stock_after_each_use()
+    {
+        var (menu, _, roles) = Menu(livePanel: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        var before = menu.ItemTargetsView();
+        Assert.Equal((2, 2, 0), (before.Amount, before.Attributes.Level, before.Attributes.Attack));
+        menu.Press(ExplorationMenuKey.Confirm);
+        roles.AddField(0, 17, 12);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        var after = menu.ItemTargetsView();
+        Assert.Equal((1, 12), (after.Amount, after.Attributes.Attack));
+        menu.Press(ExplorationMenuKey.Right);
+        var stats = menu.ItemTargetsView().Attributes;
+        Assert.Equal((35, 5, 18, 99, 2), (stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        Assert.Equal(0, menu.ItemTargetsView().Amount);
+    }
+
+    [Fact]
     public void Item_use_consumes_only_on_success_repeats_the_target_loop_and_returns_after_all()
     {
         var (menu, inventory, roles) = Menu();
@@ -332,7 +355,7 @@ public sealed class ExplorationMenuUseTests
     private static (ExplorationMenuSession menu, InventoryLiveState inventory, RoleLiveState roles) Menu(
         InventoryLiveState? inventory = null, bool noUseMenu = false, bool noInventory = false,
         bool duplicateBinding = false, bool missingItemWord = false, int role1Hp = 95, bool wearsUsable = true,
-        bool longList = false)
+        bool longList = false, bool livePanel = false)
     {
         int[] role1Equipment = wearsUsable ? [901, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0];
         var roles = new RoleLiveState([Role(0, 100, [0, 0, 0, 0, 0, 0]), Role(1, role1Hp, role1Equipment)]);
@@ -381,7 +404,7 @@ public sealed class ExplorationMenuUseTests
         var session = new ExplorationMenuSession(
             [new(ExplorationMenuPage.Status, ExplorationMenuSession.StatusEntryWord),
              new(ExplorationMenuPage.Items, ExplorationMenuSession.ItemsEntryWord)],
-            [new ExplorationMenuMember(0, 60100, false, 40, 6, 20, 100, 3),
+            [new ExplorationMenuMember(0, 60100, livePanel, 40, 6, 20, 100, 3),
              new ExplorationMenuMember(1, 60101, false, 35, 5, 18, 99, 2)],
             roles, equipment,
             new Dictionary<int, ClassicBattleGrowthData>

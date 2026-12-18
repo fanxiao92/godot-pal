@@ -157,6 +157,30 @@ public sealed class EquipmentMenuEquipTests
     }
 
     [Fact]
+    public void Equipment_selection_follows_the_highlighted_role_and_the_displaced_item_after_a_swap()
+    {
+        var menu = Menu();
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        var view = menu.EquipRolesView();
+        var stats = view.Attributes;
+        Assert.Equal(2, view.Amount);
+        Assert.Equal((40, 6, 20, 100, 3), (stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
+        menu.Press(ExplorationMenuKey.Right);
+        Assert.Equal(19, menu.EquipRolesView().Attributes.Defense); // 18 + old helm
+        menu.Press(ExplorationMenuKey.Left);
+        menu.Press(ExplorationMenuKey.Confirm); // put on 901, then replace it with 902
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(43, menu.EquipRolesView().Attributes.Attack);
+        menu.Press(ExplorationMenuKey.Confirm);
+        view = menu.EquipRolesView();
+        Assert.Equal((901, 2, 50, 20), (view.ObjectId, view.Amount, view.Attributes.Attack, view.Attributes.Defense));
+    }
+
+    [Fact]
     public void Equipment_menu_page_checks_eligibility_without_half_changes()
     {
         var menu = Menu();
