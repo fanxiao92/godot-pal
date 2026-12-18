@@ -157,6 +157,26 @@ public sealed class EquipmentMenuEquipTests
     }
 
     [Fact]
+    public void Cancelling_after_swapping_the_last_row_clamps_the_cursor_to_the_repacked_bag()
+    {
+        var inventory = new InventoryLiveState([new(901, 2, 0), new(902, 1, 0)]);
+        var menu = Menu(inventory: inventory);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm); // wear 901 and keep one copy in stock
+        menu.Press(ExplorationMenuKey.End);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm); // replace it with the last 902
+        Assert.Equal(901, menu.EquipRolesView().ObjectId);
+        menu.Press(ExplorationMenuKey.Cancel);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        Assert.Equal(901, Assert.Single(menu.EquipItemsView()).ObjectId);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[1]);
+    }
+
+    [Fact]
     public void Equipment_selection_follows_the_highlighted_role_and_the_displaced_item_after_a_swap()
     {
         var menu = Menu();

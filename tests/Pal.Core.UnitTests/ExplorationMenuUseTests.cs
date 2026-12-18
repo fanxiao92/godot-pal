@@ -132,6 +132,33 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Full_bag_preserves_the_last_stock_row_instead_of_overflowing_with_equipped_copies()
+    {
+        var inventory = new InventoryLiveState(Enumerable.Range(300, InventoryLiveState.Capacity)
+            .Select(id => new InventorySlot(id, 1, 0)).ToArray());
+        var (menu, _, _) = Menu(inventory, longList: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.End);
+        Assert.Equal(255, menu.SelectedEquipItem);
+        Assert.Equal(256, menu.ItemsView().Count);
+        Assert.Equal(555, menu.ItemsView()[menu.SelectedEquipItem].ObjectId);
+
+        // Using up the first stack must reclaim its slot without closing the main menu.
+        menu.Press(ExplorationMenuKey.Home);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        menu.Press(ExplorationMenuKey.Cancel);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        Assert.Equal(301, inventory.Slots[0].ItemId);
+        Assert.True(menu.ItemsView()[255].Equipped);
+        Assert.Equal(1, inventory.AddItem(556, 1));
+        Assert.Equal(556, menu.ItemsView()[255].ObjectId);
+    }
+
+    [Fact]
     public void Items_browse_unusable_and_reserved_stock_in_bag_order_but_only_confirm_available_items()
     {
         var inventory = new InventoryLiveState([new(302, 7, 0), new(901, 0, 0), new(301, 1, 1), new(300, 2, 0)]);
@@ -421,7 +448,7 @@ public sealed class ExplorationMenuUseTests
                new BattleUseMenuBinding(901, false, false, 252)];
         if (longList)
         {
-            foreach (int id in Enumerable.Range(302, 21)) words[id] = $"I{id}";
+            foreach (int id in Enumerable.Range(302, 255)) words[id] = $"I{id}";
             useMenu = [.. useMenu!, .. Enumerable.Range(302, 21).Select(id => new BattleUseMenuBinding(id, true, false, 0))];
         }
         int[][] grid = [[0, 0, 0, 0, 0, 0], role1Equipment, [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];

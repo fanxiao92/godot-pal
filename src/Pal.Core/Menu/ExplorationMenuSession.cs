@@ -607,15 +607,13 @@ public sealed class ExplorationMenuSession
                         {
                             // play.c PAL_GameEquipItem opens the equipable item select at the
                             // remembered inventory cursor (gpGlobals->iCurInvMenuItem).
-                            Mode = ExplorationMenuMode.EquipItems;
-                            ClampEquipCursor();
+                            EnterInventoryList(ExplorationMenuMode.EquipItems);
                         }
                         else if (Entries[SelectedEntry].Page == ExplorationMenuPage.Items)
                         {
                             // play.c PAL_GameUseItem opens PAL_ItemSelectMenu(kItemFlagUsable) at
                             // the same remembered inventory cursor (gpGlobals->iCurInvMenuItem).
-                            Mode = ExplorationMenuMode.Items;
-                            ClampUseCursor();
+                            EnterInventoryList(ExplorationMenuMode.Items);
                         }
                         else if (Entries[SelectedEntry].Page == ExplorationMenuPage.Magic)
                         {
@@ -716,13 +714,12 @@ public sealed class ExplorationMenuSession
                         {
                             // wLastUnequippedItem 0 (or an object without a menu binding) ends
                             // the role screen: PAL_EquipItemMenu returns to the item select.
-                            Mode = ExplorationMenuMode.EquipItems;
-                            ClampEquipCursor();
+                            EnterInventoryList(ExplorationMenuMode.EquipItems);
                         }
                         break;
                     }
                     case ExplorationMenuKey.Cancel:
-                        Mode = ExplorationMenuMode.EquipItems;
+                        EnterInventoryList(ExplorationMenuMode.EquipItems);
                         break;
                 }
                 break;
@@ -778,8 +775,7 @@ public sealed class ExplorationMenuSession
                 // no deduction, straight back to the item list.
                 if (Available(ItemSelection) <= 0)
                 {
-                    Mode = ExplorationMenuMode.Items;
-                    ClampUseCursor();
+                    EnterInventoryList(ExplorationMenuMode.Items);
                     break;
                 }
                 // Left/Up and Right/Down wrap over the party (sSelectedPlayer wraps at both
@@ -798,8 +794,7 @@ public sealed class ExplorationMenuSession
                         Mode = ExplorationMenuMode.ItemScript;
                         break;
                     case ExplorationMenuKey.Cancel:
-                        Mode = ExplorationMenuMode.Items;
-                        ClampUseCursor();
+                        EnterInventoryList(ExplorationMenuMode.Items);
                         break;
                 }
                 break;
@@ -1234,9 +1229,12 @@ public sealed class ExplorationMenuSession
 
     private string PartLabel(int part) => Word(PartWordBase + part);
 
-    private void ClampEquipCursor()
+    private void EnterInventoryList(ExplorationMenuMode mode)
     {
-        int count = inventory!.Slots.Count(slot => slot.Amount > 0);
+        // PAL_ItemSelectMenuInit runs on each entry, including after using or exchanging the last copy.
+        Mode = mode;
+        inventory!.Compress();
+        int count = mode == ExplorationMenuMode.Items ? UseRows().Count : inventory.Slots.Count(slot => slot.Amount > 0);
         if (SelectedEquipItem >= count) SelectedEquipItem = Math.Max(0, count - 1);
     }
 
@@ -1255,7 +1253,7 @@ public sealed class ExplorationMenuSession
         }
         foreach (var member in Party)
             foreach (int objectId in roles.Roles[member.RoleId].Equipment)
-                if (objectId != 0 && useMenu!.TryGetValue(objectId, out var binding))
+                if (rows.Count < InventoryLiveState.Capacity && objectId != 0 && useMenu!.TryGetValue(objectId, out var binding))
                 {
                     rows.Add(new(objectId, Word(objectId), binding.Consuming, binding.ApplyToAll,
                         binding.Bitmap, true, 0));
@@ -1325,12 +1323,6 @@ public sealed class ExplorationMenuSession
     private BattleMagicMenuBinding MagicBinding(int objectId) =>
         magicMenu!.SingleOrDefault(binding => binding.ObjectId == objectId)
             ?? throw new InvalidDataException($"Magic-menu object {objectId} has no binding.");
-
-    private void ClampUseCursor()
-    {
-        int count = UseRows().Count;
-        if (SelectedEquipItem >= count) SelectedEquipItem = Math.Max(0, count - 1);
-    }
 
     private bool TryAdjustSystemItem(ExplorationSystemItemKind kind, int delta, bool isConfirm)
     {
