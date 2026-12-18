@@ -1228,11 +1228,93 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(success, result.ScriptOutcomes.Single(row => row.Context == (battleEnd ? "battleEnd" : "combat")).Success);
     }
 
+    [Theory]
+    [InlineData("center", 0x3B)]
+    [InlineData("upper", 0x3C)]
+    [InlineData("lower", 0x3D)]
+    public void Portraitless_battle_dialogue_never_backs_up_or_restores_the_world(string box, int opcode)
+    {
+        var dialog = new JsonObject { ["box"] = box, ["color"] = 42, ["rngWord"] = 1 };
+        if (box != "center") dialog["portraitId"] = 0;
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 5, "redraw", new() { ["delayUnits"] = 2, ["updateGestures"] = 0 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }),
+            Command(10, opcode, "setDialog", dialog),
+            Command(11, 5, "redraw", new() { ["delayUnits"] = 2, ["updateGestures"] = 1 }),
+            Command(12, 0, "end", new() { ["mode"] = "keep" }),
+            Command(20, 0x15, "setPartyFacing", new() { ["direction"] = 0, ["gesture"] = 9, ["memberIndex"] = 0 }),
+            Command(21, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts, battleEndScript: 10);
+        using var random = live.Random;
+        live.Trigger.StartAtAddress(20, 28);
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
+        var pause = request.Session.PendingPause!;
+        Assert.Equal("redraw", pause.Kind);
+        Assert.False(pause.Transition!.RestoreRngBackup);
+        Assert.True(request.Session.Acknowledge(pause.Sequence));
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.DoesNotContain(result.Events, e => e.Script?.Visual?.Kind is BattleVisualIntentKind.BackupRng or BattleVisualIntentKind.RestoreRng);
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
+        Assert.False(live.Trigger.Context.PlayingRng);
+        Assert.False(live.Trigger.PendingTransition!.RestoreRngBackup);
+        Assert.Empty(live.World.DrainScreenBufferOperations());
+        Assert.False(live.World.CutsceneCanvas.HasBackup);
+        Assert.Equal(9, live.World.ResolveLeaderFrame(3));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repeated_rng_redraws_commit_each_restore_once_and_reject_stale_canvas_receipts(bool presented)
+    {
+        var scripts = Scripts(
+            Command(1, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0x3C, "setDialog", new() { ["box"] = "upper", ["portraitId"] = 1, ["color"] = 0, ["rngWord"] = 1 }),
+            Command(4, 5, "redraw", new() { ["delayUnits"] = 1, ["updateGestures"] = 1 }),
+            Command(5, 5, "redraw", new() { ["delayUnits"] = 2, ["updateGestures"] = 0 }),
+            Command(6, 0, "end", new() { ["mode"] = "keep" }));
+        var live = WorldCommitFixture.Create(scripts);
+        using var random = live.Random;
+        var canvas = live.World.CutsceneCanvas;
+        canvas.Clear(12);
+        var privateCanvas = canvas.Clone();
+        privateCanvas.Clear(23);
+        privateCanvas.Backup();
+        live.Trigger.StartAtAddress(1, 28);
+        var request = live.Trigger.PendingBattle!;
+        request.Session.SelectAttack(0, 0);
+        Assert.True(request.Session.Advance());
+        Assert.True(request.Session.Acknowledge(request.Session.PendingPause!.Sequence));
+        for (int i = 0; i < 2; i++)
+        {
+            var pause = request.Session.PendingPause!;
+            Assert.True(pause.Transition!.RestoreRngBackup);
+            Assert.True(privateCanvas.Restore());
+            Assert.True(request.Session.Acknowledge(pause.Sequence));
+        }
+        var result = Assert.IsType<BattleResult>(request.Session.Result);
+        Assert.False(live.Trigger.AcknowledgeBattle(Guid.NewGuid(), result, privateCanvas));
+        Assert.Equal((12, 1, false), ((int)canvas.Pixels[0], canvas.Revision, canvas.HasBackup));
+        Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result, presented ? privateCanvas : null));
+        privateCanvas.Clear(99);
+        Assert.False(live.Trigger.AcknowledgeBattle(request.Id, result, privateCanvas));
+        Assert.Equal(presented ? (23, 4) : (12, 3), ((int)canvas.Pixels[0], canvas.Revision));
+        Assert.Equal(new[] { ScreenBufferOperationKind.Backup, ScreenBufferOperationKind.Restore, ScreenBufferOperationKind.Restore },
+            live.World.DrainScreenBufferOperations().Select(op => op.Kind));
+    }
+
     [Fact]
     public void Owned_enemy_end_replays_dialogue_and_audio_globals_via_world_effects()
     {
         var scripts = Scripts(
-            Command(1, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 0, ["color"] = 42, ["rngWord"] = 1 }),
+            Command(1, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 1, ["color"] = 42, ["rngWord"] = 1 }),
             Command(2, 7, "startBattle", new() { ["enemyTeamId"] = 18, ["isBoss"] = true, ["lossTarget"] = null, ["fleeTarget"] = null }),
             Command(3, 0xFFFF, "showDialog", new() { ["messageId"] = 61, ["descriptionLineWord"] = 0 }),
             Command(4, 0, "end", new() { ["mode"] = "keep" }),
@@ -1246,7 +1328,7 @@ public sealed class BattleSetupEntryTests
         var live = WorldCommitFixture.Create(scripts, battleEndScript: 10, language: language);
         using var random = live.Random;
         live.Trigger.StartAtAddress(1, 28);
-        var initial = new TriggerDialogueContext("lower", 0, 42, true, 24);
+        var initial = new TriggerDialogueContext("lower", 1, 42, true, 24);
         Assert.Equal(initial, live.Trigger.Context);
         var request = live.Trigger.PendingBattle!;
         request.Session.SelectAttack(0, 0);
@@ -1258,6 +1340,11 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(initial, live.Trigger.Context);
         Assert.Null(live.Trigger.Music);
         Assert.False(live.Trigger.FadedToRed);
+        var red = Assert.IsType<BattlePause>(request.Session.PendingPause);
+        Assert.Equal(("fadeToRed", 13), (red.Kind, red.ScriptAddress));
+        Assert.Null(request.Session.Result);
+        Assert.DoesNotContain(request.Session.Events, e => e.Script?.ScriptAddress == 14);
+        Assert.True(request.Session.Acknowledge(red.Sequence));
         var result = Assert.IsType<BattleResult>(request.Session.Result);
         Assert.False(Assert.Single(result.ScriptOutcomes).Success);
         Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
@@ -1643,7 +1730,7 @@ public sealed class BattleSetupEntryTests
             "buffers" => new[] { Command(3, 0xA6, "backupScreen", new()), Command(4, 0xA6, "backupScreen", new()),
                 Command(5, 0x8E, "restoreScreen", new()) },
             "fadeRed" => new[] { Command(3, 0x4F, "fadeToRed", new()) },
-            _ => new[] { Command(3, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 0, ["color"] = 42, ["rngWord"] = 1 }),
+            _ => new[] { Command(3, 0x3D, "setDialog", new() { ["box"] = "lower", ["portraitId"] = 1, ["color"] = 42, ["rngWord"] = 1 }),
                 effect == "redraw-rng" ? Command(4, 5, "redraw", new() { ["delayUnits"] = 1, ["updateGestures"] = 0 }) : Command(4, 0x8E, "restoreScreen", new()) }
         };
         var scripts = Scripts(new[] {
@@ -1667,7 +1754,14 @@ public sealed class BattleSetupEntryTests
         var reference = Prepare();
         using var referenceRandom = reference.Random;
         reference.Trigger.StartAtAddress(3, 0);
-        if (reference.Trigger.PendingTransition is { } transition)
+        if (effect == "fadeRed")
+        {
+            var red = Assert.IsType<TriggerTransitionRequest>(reference.Trigger.PendingTransition);
+            Assert.Equal("fadeToRed", red.Kind);
+            Assert.Same(reference.World.LastFadeToRedSpec, red.ScreenTransition);
+            Assert.True(reference.Trigger.AcknowledgeTransition(red.Id));
+        }
+        else if (reference.Trigger.PendingTransition is { } transition)
         {
             Assert.Equal("redraw", transition.Kind);
             Assert.True(transition.RestoreRngBackup);
@@ -1689,10 +1783,19 @@ public sealed class BattleSetupEntryTests
         Assert.True(request.Session.Advance());
         Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
         Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
-        if (request.Session.PendingPause is { } pause)
+        if (effect == "fadeRed")
         {
+            var red = Assert.IsType<BattlePause>(request.Session.PendingPause);
+            Assert.Equal("fadeToRed", red.Transition!.Kind);
+            Assert.Equal(opening, Facts(live.World));
+            Assert.True(request.Session.Acknowledge(red.Sequence));
+        }
+        else if (effect == "redraw-rng")
+        {
+            var pause = Assert.IsType<BattlePause>(request.Session.PendingPause);
             Assert.Equal("redraw", pause.Kind);
             Assert.True(pause.Transition!.RestoreRngBackup);
+            Assert.Equal(0, pause.Transition.Parameter);
             Assert.True(request.Session.Acknowledge(pause.Sequence));
         }
         var result = Assert.IsType<BattleResult>(request.Session.Result);

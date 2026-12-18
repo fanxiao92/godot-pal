@@ -24,17 +24,17 @@ public sealed partial class DynamicEventWorld
     }
 
     // Only the trigger owning the real session result calls this commit; no script executes here.
-    internal void ApplyBattleResult(BattleResult result, TriggerEventCollection scripts, bool notify)
+    internal void ApplyBattleResult(BattleResult result, TriggerEventCollection scripts, bool notify, bool replayRngPixels = true)
     {
         bool previous = applyingBattleResult;
         applyingBattleResult = true;
-        try { ApplyBattleResultValues(result, scripts); }
+        try { ApplyBattleResultValues(result, scripts, replayRngPixels); }
         finally { applyingBattleResult = previous; }
         EventsLog.BattleResultApplied(_logger, result.Outcome, SceneId, result.State.WorldEffects.Count);
         if (notify) PublishWorldChanged();
     }
 
-    private void ApplyBattleResultValues(BattleResult result, TriggerEventCollection scripts)
+    private void ApplyBattleResultValues(BattleResult result, TriggerEventCollection scripts, bool replayRngPixels)
     {
         var state = result.State;
         var snapshot = state.Script;
@@ -58,13 +58,17 @@ public sealed partial class DynamicEventWorld
             }
         }
 
-        // Replay declarative world/presentation side effects in exact execution order.
-        bool rngBackupPending = false;
+        // Always commit the ordered buffer operations. A native handoff already includes
+        // the results of private RNG backups/restores, unlike a Core-only execution.
+        // Redraw is not one-shot. Each invocation already recorded its own dialogue mode,
+        // including any PAL_EndDialog at a nested return, in the ordered script effects.
+        using var redraws = state.ScriptEffects.Where(e => e.Op == "redraw").GetEnumerator();
         foreach (var effect in state.WorldEffects)
-            ReplayWorldEffect(effect, scripts, ref rngBackupPending);
+            ReplayWorldEffect(effect, scripts, redraws, replayRngPixels);
     }
 
-    private void ReplayWorldEffect(BattleWorldEffect effect, TriggerEventCollection scripts, ref bool rngBackupPending)
+    private void ReplayWorldEffect(BattleWorldEffect effect, TriggerEventCollection scripts,
+        IEnumerator<BattleScriptEffect> redraws, bool replayRngPixels)
     {
         if (effect.ScriptAddress < 0 || effect.ScriptAddress >= scripts.InstructionCount)
             throw new InvalidDataException($"Battle world effect references out-of-range script address {effect.ScriptAddress}.");
@@ -221,13 +225,14 @@ public sealed partial class DynamicEventWorld
                 NeedToFadeIn = cmd.Amount < 0;
                 break;
             case "redraw":
-                if (rngBackupPending)
+                if (!redraws.MoveNext() || redraws.Current.ScriptAddress != effect.ScriptAddress)
+                    throw new InvalidDataException($"Missing battle redraw intent at {effect.ScriptAddress}.");
+                if (redraws.Current.Visual?.Kind == BattleVisualIntentKind.RestoreRng)
                 {
-                    CutsceneCanvas.Restore();
+                    if (replayRngPixels) CutsceneCanvas.Restore();
                     RequestScreenRestore();
-                    rngBackupPending = false;
                 }
-                if (NeedToFadeIn) NeedToFadeIn = false;
+                else if (NeedToFadeIn) NeedToFadeIn = false;
                 break;
             case "setPlayingRng":
                 CurrentPlayingRng = cmd.Value;
@@ -239,18 +244,16 @@ public sealed partial class DynamicEventWorld
                 RequestScreenBackup();
                 break;
             case "restoreScreen":
-                rngBackupPending = false;
                 RequestScreenRestore();
                 break;
             case "showFbp":
                 RequestClearScreen();
                 break;
             case "setDialog":
-                if (cmd.RngWord != 0 && cmd.Box != "centerWindow")
+                if (cmd.StartsRngDialog)
                 {
-                    CutsceneCanvas.Backup();
+                    if (replayRngPixels) CutsceneCanvas.Backup();
                     RequestScreenBackup();
-                    rngBackupPending = true;
                 }
                 break;
             // Exploration-only multi-tick/chase opcodes: no-op on replay if emitted from battle.

@@ -286,6 +286,7 @@ public class WorldBattleCommandsTests
     [TestCase("opening-palette", Timeout = 60000)]
     [TestCase("red", Timeout = 60000)]
     [TestCase("red-outer", Timeout = 60000)]
+    [TestCase("red-dialog", Timeout = 60000)]
     public async Task Private_battle_palette_and_red_fade_finish_before_the_owned_world_publication(string effect)
     {
         var commands = JsonNode.Parse("""
@@ -318,7 +319,10 @@ public class WorldBattleCommandsTests
             commands[2] = JsonNode.Parse("""{"label":"L0002","op":"fadeToRed","next":"L0003","source":{"index":2,"opcode":79,"operands":[0,0,0]}}""");
             commands[3] = JsonNode.Parse("""{"label":"L0003","op":"delay","delayUnits":2,"next":"L0004","source":{"index":3,"opcode":133,"operands":[2,0,0]}}""");
         }
-        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5, distinctNightPalette: true);
+        if (effect == "red-dialog")
+            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0007","source":{"index":6,"opcode":65535,"operands":[1,0,0]}}""");
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5,
+            rngDialogue: effect == "red-dialog", distinctNightPalette: true);
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
@@ -349,6 +353,18 @@ public class WorldBattleCommandsTests
                 red = host.Main.ActiveWorldTransition!;
                 AssertThat(red.IsCompleted).IsFalse();
                 AssertThat((red.Spec.StepCount, red.Spec.StepIntervalMs)).IsEqual((32, 75));
+                AssertThat(request.Session.PendingPause?.Kind).IsEqual("fadeToRed");
+                if (effect == "red-dialog")
+                {
+                    await host.Wait(() => request.Session.PendingPause?.Kind == "display");
+                    AssertThat(red.IsCompleted).IsTrue();
+                    int restores = host.Main.WorldDialogueBackgroundRestoreCount;
+                    await host.Wait(() => host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                    await host.Wait(() => host.Main.WorldDialogueBackgroundRestoreCount > restores
+                        && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                }
                 await host.Wait(() => !host.Main.WorldBattleActive);
                 AssertThat(red.IsCompleted).IsTrue();
                 AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(125, 0, 0));
@@ -391,9 +407,11 @@ public class WorldBattleCommandsTests
         finally { Engine.MaxFps = previousMaxFps; }
     }
 
-    [TestCase(false, Timeout = 60000)]
-    [TestCase(true, Timeout = 60000)]
-    public async Task Private_battle_rng_dialogue_restores_its_frame_and_hands_canvas_back_before_outer_redraw(bool fadeBeforeRng)
+    [TestCase(false, false, Timeout = 60000)]
+    [TestCase(true, false, Timeout = 60000)]
+    [TestCase(false, true, Timeout = 60000)]
+    public async Task Private_battle_rng_dialogue_restores_its_frame_and_hands_canvas_back_before_outer_redraw(
+        bool fadeBeforeRng, bool battleRedraw)
     {
         const string commands = """
             [
@@ -404,7 +422,7 @@ public class WorldBattleCommandsTests
               {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0005","op":"setPlayingRng","rngId":1,"next":"L0006","source":{"index":5,"opcode":54,"operands":[1,0,0]}},
               {"label":"L0006","op":"playRng","startFrame":0,"endFrame":1,"speed":16,"next":"L0007","source":{"index":6,"opcode":55,"operands":[0,1,16]}},
-              {"label":"L0007","op":"setDialog","box":"lower","portraitId":0,"color":42,"rngWord":1,"next":"L0008","source":{"index":7,"opcode":61,"operands":[0,42,1]}},
+              {"label":"L0007","op":"setDialog","box":"lower","portraitId":1,"color":42,"rngWord":1,"next":"L0008","source":{"index":7,"opcode":61,"operands":[1,42,1]}},
               {"label":"L0008","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0009","source":{"index":8,"opcode":65535,"operands":[1,0,0]}},
               {"label":"L0009","op":"waitForAnyKey","next":"L000A","source":{"index":9,"opcode":77,"operands":[0,0,0]}},
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
@@ -419,7 +437,16 @@ public class WorldBattleCommandsTests
             input[3] = JsonNode.Parse("""{"label":"L0003","op":"redraw","delayUnits":1,"updateGestures":0,"next":"L0004","source":{"index":3,"opcode":5,"operands":[1,0,0]}}""");
             selectedCommands = input.ToJsonString();
         }
+        if (battleRedraw)
+        {
+            var input = JsonNode.Parse(selectedCommands)!.AsArray();
+            input[9] = JsonNode.Parse("""{"label":"L0009","op":"redraw","delayUnits":100,"updateGestures":1,"next":"L000A","source":{"index":9,"opcode":5,"operands":[0,100,1]}}""");
+            input[10] = JsonNode.Parse("""{"label":"L000A","op":"waitForAnyKey","next":"L000B","source":{"index":10,"opcode":77,"operands":[0,0,0]}}""");
+            input.Add(JsonNode.Parse("""{"label":"L000B","op":"end","mode":"keep","next":null,"source":{"index":11,"opcode":0,"operands":[0,0,0]}}"""));
+            selectedCommands = input.ToJsonString();
+        }
         using var fixture = new SyntheticBattleCommandsFixture(1, selectedCommands, battleEndScript: 5, rngDialogue: true);
+        AssertThat(ResourceLoader.Exists(fixture.RootUri + "/Dialogue/Dialogue/Portrait-001.tres")).IsTrue();
         using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true, outputUri: fixture.RootUri + "/Cutscenes");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
@@ -464,16 +491,19 @@ public class WorldBattleCommandsTests
                 privatePlayer.CanvasRg8Buffer[4], privatePlayer.CanvasRg8Buffer[6] }).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
             await host.Wait(() => host.Main.Display!.Current!.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
             host.Tap(Key.Enter);
-            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
+            await host.Wait(() => request.Session.PendingPause?.Kind is "redraw" or "waitForAnyKey");
+            AssertThat(request.Session.PendingPause!.Kind).IsEqual("waitForAnyKey");
+            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + (battleRedraw ? 1 : 0));
             host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             int returned = host.Updates;
             await host.Wait(() => host.Updates >= returned + 2);
             AssertThat(ReferenceEquals(canvas, host.Main.Dynamic.World.CutsceneCanvas)).IsTrue();
             AssertThat(canvas.HasBackup).IsTrue();
-            AssertThat(canvas.Revision).IsEqual(3); // two native frames, then the synchronous outer redraw restores the handed-back backup
+            // Two native frames and one restore per redraw, never replay the private restore twice.
+            AssertThat(canvas.Revision).IsEqual(battleRedraw ? 4 : 3);
             AssertThat(compositor.BackupCount).IsEqual(backups + 1);
-            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + 1);
+            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + (battleRedraw ? 2 : 1));
             AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsFalse();
             AssertThat(canvas.Pixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
             AssertThat(canvas.BackupPixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
@@ -1213,6 +1243,8 @@ public class WorldBattleCommandsTests
                 language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
                     Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
                 Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
+                Save(Synthetic.SyntheticIndexedFrame.CreateDialogueImage(48, 48, 21, FakeSha),
+                    "Dialogue/Dialogue/Portrait-001.tres");
                 for (int i = 0; i < 3; i++)
                     Save(new PalDialogueIndexedImage { Width = 8, Height = 8, PaletteIndices = new byte[64],
                         Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Dialogue/Prompt-{i:00}.tres");

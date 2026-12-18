@@ -1599,7 +1599,6 @@ public partial class Main
             worldAppliedPaletteId = screenCursor.ActivePaletteId;
             worldAppliedNightPalette = screenCursor.ActiveNightPalette;
         }
-        if (screenCursor.CanvasChanged) dynamicSession!.World.CutsceneCanvas.CopyFrom(screenCursor.Canvas);
         screenCursor.Cutscenes?.Dispose();
         screenCursor.Cutscenes = null;
         FreeWorldBattleView();
@@ -1620,7 +1619,8 @@ public partial class Main
         dynamicSession.World.WorldChanged += CaptureCommittedFadeToRed;
         try
         {
-            if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion))
+            if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion,
+                    screenCursor.CanvasChanged ? screenCursor.Canvas : null))
                 throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
         }
         finally

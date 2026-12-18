@@ -273,6 +273,43 @@ public class WorldMenuAndConfirmTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task Menu_item_wait_and_scroll_advance_the_scene_without_resuming_exploration()
+    {
+        var commands = JsonNode.Parse(BuildMenuAndConfirmCommandsJson())!.AsArray();
+        commands[1] = JsonNode.Parse("""{"label":"L0001","op":"setAutoEntry","eventObjectId":2,"entry":12,"next":"L0002","source":{"index":1,"opcode":36,"operands":[2,12,0]}}""");
+        commands[2] = JsonNode.Parse("""{"label":"L0002","op":"waitUpdate","frames":2,"runTriggers":0,"updateGestures":0,"next":"L0003","source":{"index":2,"opcode":9,"operands":[2,0,0]}}""");
+        commands[3] = JsonNode.Parse("""{"label":"L0003","op":"moveViewport","xOffset":4,"yOffset":0,"frames":2,"next":"L0004","source":{"index":3,"opcode":127,"operands":[4,0,2]}}""");
+        commands[12] = JsonNode.Parse("""{"label":"L0012","op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0,"next":"L0013","source":{"index":12,"opcode":125,"operands":[2,1,0]}}""");
+        commands[13] = JsonNode.Parse("""{"label":"L0013","op":"goto","to":"L0012","limit":0,"next":"L0014","source":{"index":13,"opcode":3,"operands":[12,0,0]}}""");
+        using var fixture = new SyntheticMenuConfirmFixture(0, commands.ToJsonString());
+        string saveRoot = "user://menu-scene-tick-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+                assetRootUri: fixture.RootUri, titleMenu: false, language: "zh-Hans", saveDirectory: saveRoot, battleSeed: 1));
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring, World.EnteringScene: false });
+            var npc = host.Main.Dynamic!.World.Objects.Single(o => o.Id == 2);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Down);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 2);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "moveViewport");
+            AssertThat(npc.X).IsEqual(226);
+            await host.Wait(() => host.Main.WorldRenderPlan!.CameraX == 4);
+            AssertThat(npc.X).IsEqual(227);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.ItemScript);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.WorldRenderPlan!.CameraX).IsEqual(8);
+            AssertThat(npc.X).IsEqual(228);
+        }
+        finally { CleanupNamespace(saveRoot); }
+    }
+
     private static string BuildMenuAndConfirmCommandsJson() => """
         [
           {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
