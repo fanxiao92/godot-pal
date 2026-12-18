@@ -270,6 +270,9 @@ public sealed class PlayerSaveWorldRestorePlanTests
         var trigger = new TriggerScriptSession(events, Language(), bundle.World);
         trigger.Start("campaign", "m10a9", 1);
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        // Direct PLAYERROLES writes do not refresh the world's cached sprite numbers.
+        bundle.RoleLiveState.SetField(1, 2, 35);
+        bundle.RoleLiveState.SetField(2, 2, 0);
 
         var gate = new ExplorationSaveGate(bundle.RoleLiveState, bundle.InventoryLiveState, bundle.CashLiveState, bundle.World);
         gate.NotifyProductionUpdateCommitted();
@@ -296,6 +299,8 @@ public sealed class PlayerSaveWorldRestorePlanTests
         Assert.True(restored.World.Audio.Loop);
         Assert.Equal(21, restored.World.PlayerSpriteNumbers[0]);
         Assert.Equal(21, roles.Roles.Roles[0].SpriteNum);
+        Assert.Equal(35, restored.World.PlayerSpriteNumbers[1]);
+        Assert.Equal(0, restored.World.PlayerSpriteNumbers[2]);
         Assert.True(restored.World.PendingPlayerSpriteReload);
         Assert.Equal(16, restored.World.AllObjects.Single(o => o.Id == 1).Layer);
         Assert.Equal(0, restored.World.AllObjects.Single(o => o.Id == 2).Layer);

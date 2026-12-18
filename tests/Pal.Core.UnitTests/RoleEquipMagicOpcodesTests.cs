@@ -4,6 +4,8 @@ using Pal.Core.Dialogue;
 using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.State;
+using Pal.Core.Save;
+using static Pal.Core.Tests.PlayerSaveWorldRestorePlanTests;
 using Xunit;
 
 namespace Pal.Core.UnitTests;
@@ -181,6 +183,51 @@ public sealed class RoleEquipMagicOpcodesTests
         Assert.Equal(120, r.MaxHp);
         // Killed at L0008
         Assert.Equal(0, r.Hp);
+    }
+
+    [Fact]
+    public void Campaign_load_replays_equipment_for_the_roster_but_only_party_members_receive_wear_poison()
+    {
+        var events = BuildEvents(8, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0018, """{"op":"equipItem","equipPartWord":16,"itemId":7}""", 8);
+            SetCmd(cmds, 2, 0x001A, """{"op":"setPlayerStat","field":23,"value":35,"roleOperand":0}""", 8);
+            SetCmd(cmds, 3, 0x002D, """{"op":"setStatusPlayer","status":7,"rounds":1200}""", 8);
+            SetCmd(cmds, 4, 0x0029, """{"op":"applyPoisonToPlayer","scope":0,"objectId":8}""", 8);
+            SetCmd(cmds, 6, 0x001B, """{"op":"changeHp","scope":0,"amount":5}""", 8);
+        });
+        var records = Enumerable.Range(0, 9).Select(id => new ObjectUnionRecord(id, ObjectUnionKind.Undetermined)).ToArray();
+        records[7] = new(7, ObjectUnionKind.Item, Item: new(0, 0, 0, 1, 0, 0, 2));
+        records[8] = new(8, ObjectUnionKind.Poison, Poison: new(99, 0, 6, 0));
+        var objects = new RuntimeObjectUnionTable(records);
+        var source = CampaignFixture.Save();
+        var equipped = source.Roles.Select(r => r.RoleId is 0 or 5
+            ? new PlayerSaveRole(r.RoleId, 3, 20, 44, 7, 20, r.PrimaryExperience, r.HiddenExperience,
+                [0, 0, 0, 0, 0, 7], [], 0, 20, 19, 18, 17, 16, elementalResistance: [15, 0, 0, 0, 0])
+            : r).ToArray();
+        var save = new PlayerSaveV2(2, 1, 3, source.ContentIdentity, equipped, [0], [new(7, 2, 0)], 500, source.World);
+        var effects = Enumerable.Repeat(new BattleEquipmentEffect(0, 0, 0, 0, new int[9]), 6).ToArray();
+        var content = new PlayerSaveRestoreContent(new Dictionary<int, BattleEquipmentObject> { [7] = new(7, effects) },
+            new HashSet<int>(), new HashSet<int> { 7 }, objects.ExtractPoisonLevels());
+        var campaign = CampaignFixture.Definition();
+        var roles = PlayerSaveRestorePlan.Build(save, content);
+        var world = PlayerSaveWorldRestorePlan.BuildCampaignWorld(save, new PlayerSaveCampaignRestoreContent(
+            campaign, new StaticSceneRules(CampaignFixture.Map(202), campaign.AllObjects.Skip(2).ToArray()),
+            WorldFixture.LeaderIdentity(), new HashSet<int> { 101, 102, 202 }, new HashSet<int> { 12, 34 }), roles).World;
+        TriggerScriptSession.UpdateAllEquipments(events, Language(), objects, roles.Roles, roles.Equipment,
+            roles.Inventory, roles.Poisons, world, new FixedRandom(50));
+
+        foreach (int id in new[] { 0, 5 })
+        {
+            Assert.Equal(50, roles.Equipment.EffectiveElementalResistance(id, 0, roles.Roles.Roles[id].ElementalResistance[0]));
+            Assert.Equal(1200, roles.Roles.Roles[id].Statuses[7]);
+            Assert.Equal(1200, roles.Equipment.StatusOverlay(id)[7]);
+        }
+        Assert.Equal(new PoisonSlot(8, 6), roles.Poisons.Slots(0)[0]);
+        Assert.False(roles.Poisons.IsPoisonedByLevel(0, 0));
+        Assert.Equal(25, roles.Roles.Roles[0].Hp);
+        Assert.Equal(20, roles.Roles.Roles[5].Hp);
+        Assert.Equal(2, roles.Inventory.GetAmount(7));
     }
 
     [Fact]

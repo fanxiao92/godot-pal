@@ -26,18 +26,49 @@ public class WorldSaveMenuShopBoundaryTests
         string saveDisk = ProjectSettings.GlobalizePath(saveNs);
         try
         {
-            using var fixture = SyntheticCampaignFixture.Create().Build();
+            // The same accessory on an active and a reserve role. Only the active wearer
+            // gets the level-99 player script (+5 HP on installation, once per load).
+            using var fixture = SyntheticCampaignFixture.Create()
+                .WithCommandsJson("""
+                    [
+                      {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+                      {"label":"L0001","op":"equipItem","equipPartWord":16,"itemId":160,"next":"L0002","source":{"index":1,"opcode":24,"operands":[16,160,0]}},
+                      {"label":"L0002","op":"setStatusPlayer","status":7,"rounds":1200,"next":"L0003","source":{"index":2,"opcode":45,"operands":[7,1200,0]}},
+                      {"label":"L0003","op":"applyPoisonToPlayer","scope":0,"objectId":161,"next":"L0004","source":{"index":3,"opcode":41,"operands":[0,161,0]}},
+                      {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+                      {"label":"L0005","op":"changeHp","scope":0,"amount":5,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,5,0]}},
+                      {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+                    ]
+                    """)
+                .WithObjects(objects =>
+                {
+                    objects.Add(new() { ObjectId = 160, View = "item", RawWords = [0, 0, 0, 1, 0, 0, 2114] });
+                    objects.Add(new() { ObjectId = 161, View = "poison", RawWords = [99, 0, 5, 0, 0, 0, 0] });
+                })
+                .WithWords("en", words => words[160] = "Charm")
+                .WithRoles(roles =>
+                {
+                    roles[0].WeaponSound = 47;
+                    roles[5].DyingSound = 28;
+                    roles[0].Equipment[5] = roles[5].Equipment[5] = 160;
+                    roles[0].Hp = roles[5].Hp = 60;
+                })
+                .Build();
 
             // Process/instance 1: browse 5 slots, cancel without writing, then walk East and confirm save to Slot 2.
             using (var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "en", saveDirectory: saveNs)))
             {
                 await host.AwaitUpdates(1);
                 AssertThat(host.Main.CurrentRecoverySlot).IsNull();
+                AssertThat(host.Main.RoleLiveState!.GetField(0, 70)).IsEqual(47);
+                AssertThat(host.Main.RoleLiveState.GetField(5, 74)).IsEqual(28);
+                AssertThat(host.Main.RoleLiveState.Roles[0].Hp).IsEqual(65);
+                AssertThat(host.Main.RoleLiveState.Roles[5].Hp).IsEqual(60);
 
                 // Open MainMenu -> System -> Save -> browse Down to slot 2, slot 3 -> Escape cancel all the way
                 host.Tap(Key.Escape);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu open");
-                host.Tap(Key.Down);
+                host.Tap(Key.Up); // wrap past the accessory page to System
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems open");
                 host.Tap(Key.Enter);
@@ -93,7 +124,7 @@ public class WorldSaveMenuShopBoundaryTests
 
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for load");
-                host2.Tap(Key.Down);
+                host2.Tap(Key.Up);
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for load");
                 host2.Tap(Key.Down);
@@ -109,11 +140,18 @@ public class WorldSaveMenuShopBoundaryTests
                 AssertThat((host2.Main.Exploration!.Leader.X, host2.Main.Exploration.Leader.Y)).IsEqual(((short)176, (short)120));
                 AssertThat(host2.Main.WorldLoadFailureTerminal).IsFalse();
 
+                AssertThat(host2.Main.RoleLiveState!.GetField(0, 70)).IsEqual(47);
+                AssertThat(host2.Main.RoleLiveState.GetField(5, 74)).IsEqual(28);
+                AssertThat(host2.Main.RoleLiveState.Roles[0].Hp).IsEqual(70);
+                AssertThat(host2.Main.RoleLiveState.Roles[5].Hp).IsEqual(60);
+                AssertThat(host2.Main.RoleLiveState.Roles[0].Statuses[7]).IsEqual(1200);
+                AssertThat(host2.Main.RoleLiveState.Roles[5].Statuses[7]).IsEqual(1200);
+
                 // Write corrupt JSON into Slot 3 -> attempting Load on Slot 3 must reject cleanly & preserve recoverySlot == 2
                 File.WriteAllText(Path.Combine(saveDisk, "save-slot-3.json"), "{not-valid-json");
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for corrupt load");
-                host2.Tap(Key.Down);
+                host2.Tap(Key.Up);
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for corrupt load");
                 host2.Tap(Key.Down);

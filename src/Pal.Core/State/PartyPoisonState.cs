@@ -116,13 +116,16 @@ public sealed class PartyPoisonState
     /// <summary>global.c PAL_AddPoisonForPlayer (lines 1459-1517): adds poisonId with its returned
     /// player-script entry into the first empty slot if not already present. Returns false if role
     /// is not in party, already poisoned by poisonId, or all 16 slots are full.</summary>
-    public bool TryAddPoison(int roleId, int poisonId, int scriptEntry, int? poisonLevel = null)
+    public bool TryAddPoison(int roleId, int poisonId, int scriptEntry, int? poisonLevel = null) =>
+        TryAddPoison(roleId, poisonId, scriptEntry, poisonLevel, out _);
+
+    internal bool TryAddPoison(int roleId, int poisonId, int scriptEntry, int? poisonLevel, out int insertAt)
     {
+        insertAt = -1;
         Role(roleId);
         if (poisonId is < 1 or > 65535 || !Word(scriptEntry)) return false;
         if (!slots.TryGetValue(roleId, out var row)) return false;
         if (poisonLevel is int lvl && Word(lvl)) levels[poisonId] = lvl;
-        int insertAt = -1;
         for (int i = 0; i < Capacity; i++)
         {
             int id = row[i].PoisonId;

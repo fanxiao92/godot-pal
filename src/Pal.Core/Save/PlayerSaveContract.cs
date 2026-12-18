@@ -11,8 +11,7 @@ namespace Pal.Core.Save;
 /// fail-closed construction-time validation, no clamping and no silent repair. Limits mirror the
 /// fixed SDLPal reference (palcommon.h) and the live owners' single-source constants. This file
 /// freezes data shapes and validation only — it owns no FileAccess, menu, capture or restore
-/// wiring. Intentional modern deviation (#148): restore preserves depleted inventory slots carrying a
-/// non-zero ItemId without implicit PAL_CompressInventory compaction, matching InventoryLiveState ownership.</summary>
+/// wiring. Depleted rows are valid on disk; restore compacts them after validating item references.</summary>
 public static class PlayerSaveContract
 {
     /// <summary>The only supported format version; missing, v1 or any non-2 version rejects
@@ -134,21 +133,41 @@ public sealed class PlayerSaveRole
     /// <summary>Optional role battle-sprite override (PLAYERROLES rgwSpriteNumInBattle / 0x001A field 1).
     /// Null in older v2 saves that omit it; restore falls back to static baseline.</summary>
     public int? BattleSprite { get; }
+    // Missing in earlier v2 records. Zero is an explicit script write, not a fallback.
+    public int? Avatar { get; }
+    public int? NameWord { get; }
+    public int? AttackAll { get; }
+    public int? PoisonResistance { get; }
+    public IReadOnlyList<int>? ElementalResistance { get; }
+    public int? WalkFrames { get; }
+    public int? CooperativeMagic { get; }
+    public int? DeathSound { get; }
+    public int? AttackSound { get; }
+    public int? WeaponSound { get; }
+    public int? CriticalSound { get; }
+    public int? MagicSound { get; }
+    public int? CoverSound { get; }
+    public int? DyingSound { get; }
 
     public PlayerSaveRole(int roleId, int level, int hp, int maxHp, int mp, int maxMp,
         PlayerSaveExperience primaryExperience, IReadOnlyDictionary<string, PlayerSaveExperience> hiddenExperience,
         IReadOnlyList<int> equipment, IReadOnlyList<int> magics, int coveredByRoleId,
         int attack, int magicPower, int defense, int dexterity, int fleeRate, int? spriteNum = null,
-        int? battleSprite = null)
+        int? battleSprite = null, int? avatar = null, int? nameWord = null, int? attackAll = null,
+        int? poisonResistance = null, IReadOnlyList<int>? elementalResistance = null,
+        int? walkFrames = null, int? cooperativeMagic = null, int? deathSound = null,
+        int? attackSound = null, int? weaponSound = null, int? criticalSound = null,
+        int? magicSound = null, int? coverSound = null, int? dyingSound = null)
     {
         if (roleId is < 0 or >= PlayerSaveContract.RoleCount)
             throw new InvalidDataException("$.roles.roleId: expected 0..5 (MAX_PLAYER_ROLES).");
         if (level is < 0 or > PlayerSaveContract.MaxLevel)
             throw new InvalidDataException("$.roles.level: expected 0..99 (palcommon.h MAX_LEVELS).");
-        if (hp is < 0 or > 65535 || maxHp is < 0 or > 65535 || hp > maxHp)
-            throw new InvalidDataException("$.roles.hp: expected WORD vitals with hp <= maxHp.");
-        if (mp is < 0 or > 65535 || maxMp is < 0 or > 65535 || mp > maxMp)
-            throw new InvalidDataException("$.roles.mp: expected WORD vitals with mp <= maxMp.");
+        // Script field writes update independent WORDs, not a bounded healing operation.
+        if (hp is < 0 or > 65535 || maxHp is < 0 or > 65535)
+            throw new InvalidDataException("$.roles.hp: expected WORD vitals (0..65535).");
+        if (mp is < 0 or > 65535 || maxMp is < 0 or > 65535)
+            throw new InvalidDataException("$.roles.mp: expected WORD vitals (0..65535).");
         if (primaryExperience is null)
             throw new InvalidDataException("$.roles.primaryExperience: the primary track is required.");
         if (hiddenExperience is null || hiddenExperience.Count > PlayerSaveContract.MaxHiddenExperienceTracks
@@ -170,6 +189,11 @@ public sealed class PlayerSaveRole
             throw new InvalidDataException("$.roles.spriteNum: expected a WORD (0..65535).");
         if (battleSprite is < 0 or > 65535)
             throw new InvalidDataException("$.roles.battleSprite: expected a WORD (0..65535).");
+        if (avatar is < 0 or > 65535 || nameWord is < 0 or > 65535 || attackAll is < 0 or > 65535
+            || poisonResistance is < 0 or > 65535 || walkFrames is < 0 or > 65535 || cooperativeMagic is < 0 or > 65535)
+            throw new InvalidDataException("$.roles: optional role fields must be WORDs (0..65535).");
+        if (elementalResistance is not null && (elementalResistance.Count != 5 || elementalResistance.Any(word => word is < 0 or > 65535)))
+            throw new InvalidDataException("$.roles.elementalResistance: expected exactly five WORDs (0..65535).");
         RoleId = roleId;
         Level = level;
         Hp = hp;
@@ -189,6 +213,23 @@ public sealed class PlayerSaveRole
         FleeRate = fleeRate;
         SpriteNum = spriteNum;
         BattleSprite = battleSprite;
+        Avatar = avatar;
+        NameWord = nameWord;
+        AttackAll = attackAll;
+        PoisonResistance = poisonResistance;
+        ElementalResistance = elementalResistance is null ? null : Array.AsReadOnly(elementalResistance.ToArray());
+        WalkFrames = walkFrames;
+        CooperativeMagic = cooperativeMagic;
+        DeathSound = SoundWord(deathSound, nameof(deathSound));
+        AttackSound = SoundWord(attackSound, nameof(attackSound));
+        WeaponSound = SoundWord(weaponSound, nameof(weaponSound));
+        CriticalSound = SoundWord(criticalSound, nameof(criticalSound));
+        MagicSound = SoundWord(magicSound, nameof(magicSound));
+        CoverSound = SoundWord(coverSound, nameof(coverSound));
+        DyingSound = SoundWord(dyingSound, nameof(dyingSound));
+
+        static int? SoundWord(int? value, string name) => value is < 0 or > 65535
+            ? throw new InvalidDataException($"$.roles.{name}: expected a WORD (0..65535).") : value;
     }
 }
 

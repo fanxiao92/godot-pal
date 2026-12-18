@@ -54,6 +54,27 @@ public sealed class BattleEquipmentStateTests
     }
 
     [Fact]
+    public void Effective_player_adds_magic_and_flee_and_caps_resistances_after_word_addition()
+    {
+        var state = BattleEquipmentState.Initialize(ModernBattleContent.Parse(EquipmentData().ToJsonString()));
+        state.SetEffectRegisterField(1, 5, 18, 8);
+        state.SetEffectRegisterField(1, 5, 21, 9);
+        state.SetEffectRegisterField(1, 5, 22, 20);
+        state.SetEffectRegisterField(1, 5, 23, 10);
+        state.SetEffectRegisterField(1, 5, 27, 4);
+        var player = new ClassicBattlePlayer(1, 10, 10, 0, 0, 0)
+        {
+            MagicPower = 64, FleeRate = 18, PoisonResistance = 90,
+            ElementalResistance = [96, 30, 100, 101, 65535]
+        };
+
+        var effective = state.EffectivePlayer(player);
+
+        Assert.Equal((72, 27, 100), (effective.MagicPower, effective.FleeRate, effective.PoisonResistance));
+        Assert.Equal(new[] { 100, 30, 100, 100, 3 }, effective.ElementalResistance);
+    }
+
+    [Fact]
     public void Retail_stat18_21_22_equipment_writes_project_into_the_same_effective_panel_rule()
     {
         // Independent hand-computed expectation from the retail tables: role1 base panels

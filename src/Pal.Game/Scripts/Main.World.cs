@@ -137,6 +137,7 @@ public partial class Main
         var manifest = NativeWorldManifest.Load(selected.WorldManifest!);
         InitializeWorldCampaign(selected, manifest.Events);
         manifest.ApplyObjectTablePromotions(worldCampaign?.ObjectTable);
+        manifest.BindRoleSounds(worldCampaign?.BattleContent);
         var baseline = manifest.Manifest.NewGameBaseline;
         var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign, ActiveLoggerFactory);
         var world = newGame.World;
