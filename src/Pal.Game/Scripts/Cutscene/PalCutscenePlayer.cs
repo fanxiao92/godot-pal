@@ -65,7 +65,7 @@ public sealed class PalCutscenePlayer : IDisposable
     private int endingDelayRemainingMs;
     private int endingEffectSpriteId;
     private int endingEffectFrame;
-    private bool endingNeedToFadeIn;
+    private ScreenTransitionSpec? pendingEndingFadeIn;
     private bool disposed;
 
     public NativeCutsceneManifest? Manifest => manifest;
@@ -318,7 +318,7 @@ public sealed class PalCutscenePlayer : IDisposable
         ResetEndingStepState();
         endingEffectSpriteId = 0;
         endingEffectFrame = 0;
-        endingNeedToFadeIn = false;
+        pendingEndingFadeIn = null;
 
         EndingStepsExecuted = 0;
         RngFramesPresented = 0;
@@ -358,9 +358,9 @@ public sealed class PalCutscenePlayer : IDisposable
         return IsRngPlaying;
     }
 
-    private ScreenTransitionSession BeginFadeIn(PaletteRgb[] target)
+    private ScreenTransitionSession BeginFadeIn(PaletteRgb[] target, ScreenTransitionSpec? spec = null)
     {
-        var fade = ScreenTransitionSession.Start(ScreenTransitionSpec.FadeIn(1, 0, false), targetPalette: target);
+        var fade = ScreenTransitionSession.Start(spec ?? ScreenTransitionSpec.FadeIn(1, 0, false), targetPalette: target);
         compositor.Palette.SetPalette(fade.CurrentPalette);
         return fade;
     }
@@ -425,7 +425,7 @@ public sealed class PalCutscenePlayer : IDisposable
         ResetEndingStepState();
         endingEffectSpriteId = 0;
         endingEffectFrame = 0;
-        endingNeedToFadeIn = false;
+        pendingEndingFadeIn = null;
         EndingStepsExecuted = 0;
     }
 
@@ -505,19 +505,20 @@ public sealed class PalCutscenePlayer : IDisposable
                 return true;
 
             case EndingStepKind.SetPalette:
+                pendingEndingFadeIn = null;
                 compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
                 CompleteEndingStep(succeeded: true);
                 return true;
 
             case EndingStepKind.SetPaletteDeferred:
-                endingNeedToFadeIn = step.NeedToFadeIn;
-                if (!endingNeedToFadeIn)
+                pendingEndingFadeIn = step.NeedToFadeIn ? step.Transition : null;
+                if (!step.NeedToFadeIn)
                     compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
                 CompleteEndingStep(succeeded: true);
                 return true;
 
             case EndingStepKind.ClearNeedToFadeIn:
-                endingNeedToFadeIn = false;
+                pendingEndingFadeIn = null;
                 CompleteEndingStep(succeeded: true);
                 return true;
 
@@ -544,10 +545,17 @@ public sealed class PalCutscenePlayer : IDisposable
                         CompleteEndingStep(succeeded: true);
                         return true;
                     }
-                    endingRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, endingNeedToFadeIn);
-                    endingNeedToFadeIn = false;
+                    endingRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, pendingEndingFadeIn is not null);
+                    if (pendingEndingFadeIn is { } reveal && endingRngSession.Advance(0).FadeInRequested)
+                    {
+                        pendingEndingFadeIn = null;
+                        RngFramesPresented++;
+                        PresentCanvas(canvas);
+                        endingTransitionSession = BeginFadeIn(paletteLoader(reveal.PaletteId, reveal.TargetNightPalette), reveal);
+                    }
                 }
 
+                if (!AdvanceFadeIn(ref endingTransitionSession, ref deltaMs)) return false;
                 var result = endingRngSession.Advance(deltaMs);
                 deltaMs = 0;
                 if (result.FramesRendered > 0)
@@ -671,6 +679,12 @@ public sealed class PalCutscenePlayer : IDisposable
                     return true;
                 }
 
+                if (pendingEndingFadeIn is { } reveal)
+                {
+                    pendingEndingFadeIn = null;
+                    endingTransitionSession = BeginFadeIn(paletteLoader(reveal.PaletteId, reveal.TargetNightPalette), reveal);
+                }
+                AdvanceFadeIn(ref endingTransitionSession, ref deltaMs);
                 int totalSteps = Math.Max(1, step.StepCount);
                 int intervalMs = Math.Max(1, step.StepIntervalMs);
                 endingAnimAccumMs += deltaMs;

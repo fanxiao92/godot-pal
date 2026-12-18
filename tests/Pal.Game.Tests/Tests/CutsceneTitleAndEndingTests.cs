@@ -133,6 +133,35 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Ending_rng_holds_the_first_differential_frame_until_palette_eight_is_visible()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, canvas, new Pal.Core.Audio.AudioStateMachine(), (id, _) =>
+                Enumerable.Repeat(new Pal.Core.State.PaletteRgb((byte)(id * 16), 0, 0), 256).ToArray());
+            for (int i = 0; i < 300 && session.CurrentStep?.RngSpec?.RngId != 10; i++)
+                player.AdvanceEnding(50, false);
+            AssertThat(session.CurrentStep!.RngSpec!.RngId).IsEqual(10);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)42);
+            player.AdvanceEnding(300, false);
+            AssertThat(screen.Palette.ActivePalette[42].R).IsEqual((byte)60);
+            AssertThat(canvas.Pixels[2]).IsEqual((byte)0);
+            player.AdvanceEnding(466, false);
+            AssertThat(screen.Palette.ActivePalette[42].R).IsEqual((byte)128);
+            AssertThat(player.RngFramesPresented).IsEqual(1);
+            player.AdvanceEnding(1, false);
+            AssertThat(player.RngFramesPresented).IsEqual(2);
+            AssertThat(canvas.Pixels[2]).IsEqual((byte)44);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {
         using var cutscenes = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
@@ -145,7 +174,7 @@ public class CutsceneTitleAndEndingTests
             var audio = new Pal.Core.Audio.AudioStateMachine();
             var session = new EndingSequenceSession(0);
             Pal.Core.State.PaletteRgb[] PaletteLoader(int id, bool night) =>
-                Enumerable.Range(0, 256).Select(i => new Pal.Core.State.PaletteRgb((byte)i, (byte)i, (byte)i)).ToArray();
+                Enumerable.Range(0, 256).Select(i => new Pal.Core.State.PaletteRgb((byte)(id * 16), (byte)i, (byte)i)).ToArray();
 
             player.StartEnding(session, canvas, audio, PaletteLoader);
 
@@ -168,6 +197,20 @@ public class CutsceneTitleAndEndingTests
             AssertThat(observedWaveRouting)
                 .OverrideFailureMessage("PlayEndingAnimation (wave=2) must route full-screen indexed frame through BgIndexViewport before BgWaveRect.")
                 .IsTrue();
+
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)0);
+            player.AdvanceEnding(300, false);
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)30);
+            AssertThat(compositor.WavePhase).IsEqual(0);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)70);
+            player.AdvanceEnding(349, false);
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)64);
+            AssertThat(compositor.WavePhase).IsEqual(0);
+            player.AdvanceEnding(1, false);
+            AssertThat(compositor.WavePhase).IsEqual(1);
+            player.AdvanceEnding(50, false);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)69);
+            AssertThat(canvas.Pixels[320]).IsEqual((byte)70);
 
             // Non-wavy overlay clears wave routing flag
             player.PresentCanvas(canvas, applyWave: false);
@@ -798,6 +841,7 @@ public class CutsceneTitleAndEndingTests
             byte[] prng6 = SerializePrngV1(Rng6Frame0, Rng6Frame1);
             File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0001.bin"), prng1);
             File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0006.bin"), prng6);
+            File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0010.bin"), prng1);
 
             byte[] fbp2 = new byte[64000]; Array.Fill(fbp2, (byte)22);
             byte[] fbp3 = new byte[64000]; Array.Fill(fbp3, (byte)33);
@@ -880,6 +924,12 @@ public class CutsceneTitleAndEndingTests
                         id = 6, binaryPath = "rng/rng_0006.bin", format = "prng-v1", width = 320, height = 200,
                         frameCount = 2, totalBytecodeBytes = Rng6Frame0.Length + Rng6Frame1.Length, binaryByteLength = prng6.Length,
                         sourceArchive = "rng.mkf", sourceChunkBytes = 64, sourceSha256 = new string('2', 64), binarySha256 = Sha256Hex(prng6)
+                    },
+                    new
+                    {
+                        id = 10, binaryPath = "rng/rng_0010.bin", format = "prng-v1", width = 320, height = 200,
+                        frameCount = 2, totalBytecodeBytes = Rng1Frame0.Length + Rng1Frame1.Length, binaryByteLength = prng1.Length,
+                        sourceArchive = "rng.mkf", sourceChunkBytes = 64, sourceSha256 = new string('1', 64), binarySha256 = Sha256Hex(prng1)
                     }
                 },
                 emptyRngIds = Array.Empty<int>(),

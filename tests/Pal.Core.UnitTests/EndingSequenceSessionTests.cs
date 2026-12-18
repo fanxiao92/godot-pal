@@ -1,10 +1,30 @@
 using Pal.Core.Cutscene;
+using Pal.Core.State;
 using Xunit;
 
 namespace Pal.Core.UnitTests;
 
 public sealed class EndingSequenceSessionTests
 {
+    [Fact]
+    public void Deferred_ending_palettes_request_a_full_fade_on_the_next_visible_frame()
+    {
+        var session = new EndingSequenceSession(0);
+        var targets = new List<(int Palette, EndingStepKind Kind, int? Movie)>();
+        while (session.CurrentStep is { } step)
+        {
+            session.AcknowledgeStep(succeeded: false);
+            if (step.Kind != EndingStepKind.SetPaletteDeferred) continue;
+            var fade = Assert.IsType<ScreenTransitionSpec>(step.Transition);
+            Assert.Equal(ScreenTransitionKind.FadeIn, fade.Kind);
+            Assert.Equal(600, fade.TotalDurationMs);
+            Assert.False(fade.TargetNightPalette);
+            var next = session.CurrentStep!;
+            targets.Add((fade.PaletteId, next.Kind, next.RngSpec?.RngId));
+        }
+        Assert.Equal([(4, EndingStepKind.PlayEndingAnimation, (int?)null), (8, EndingStepKind.PlayRng, 10)], targets);
+    }
+
     [Fact]
     public void Full_fallback_path_runs_complete_win95_ending_without_additional_credits()
     {
