@@ -98,7 +98,17 @@ public sealed record StoryBattleSpellSnapshot(
     bool BackupScreenRequested,
     bool ShouldBakePersistentBackground,
     int? TriggeredSoundId,
-    bool IsCompleted);
+    bool IsCompleted)
+{
+    // The accepted spell is observable throughout preparation. No effect, sound, bake or
+    // checkpoint frame is due until the independent spell clock actually starts.
+    internal static StoryBattleSpellSnapshot Preparing(BattleMagicVisualSpec spec, int partyCount) => new(
+        spec.MagicObjectId, spec.Type, FireEffectId: -1, FireFrameIndex: -1, Anchors: [], LayerOffset: 0,
+        SummonChunkIndex: -1, SummonFrameIndex: -1, SummonPosition: Vector2.Zero, SummonColorShift: false,
+        BackgroundColorShift: 0, PlayerColorShifts: new int[partyCount], AddedWave: 0, ShakeOffsetY: 0,
+        FadeStep: -1, BackupScreenRequested: false, ShouldBakePersistentBackground: false,
+        TriggeredSoundId: null, IsCompleted: false);
+}
 
 /// <summary>
 /// Deterministic explicit-time driver for battle spell / cooperative / enemy / summon animations

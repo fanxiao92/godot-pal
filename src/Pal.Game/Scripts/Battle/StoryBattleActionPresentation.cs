@@ -24,8 +24,9 @@ internal sealed class StoryBattleActionPresentation
     private StoryBattlePoseClock clock;
     private StoryBattleSpellPresentation? spell;
 
-    public int? MagicObjectId => spell?.MagicObjectId;
-    public StoryBattleSpellSnapshot? Spell => spell?.Current;
+    private readonly StoryBattleSpellSnapshot? preparation;
+    public int? MagicObjectId => spell?.MagicObjectId ?? preparation?.MagicObjectId;
+    public StoryBattleSpellSnapshot? Spell => clock.Pose < lead ? preparation : spell?.Current;
     public bool IsCompleted => spell is null && clock.Pose >= lead + tail;
     public IReadOnlyList<StoryBattleActorPose> Poses { get; private set; } = [];
 
@@ -57,6 +58,7 @@ internal sealed class StoryBattleActionPresentation
         }
         clock = StoryBattlePoseClock.Start(now);
         if (lead == 0) spell = startSpell(now);
+        else preparation = StoryBattleSpellSnapshot.Preparing(visual!, origins.Count);
         Sample();
     }
 
