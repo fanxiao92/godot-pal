@@ -148,6 +148,7 @@ public class WorldMenuAndConfirmTests
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
             host.Tap(Key.Down);
             await host.Wait(() => host.Main.Menu!.SelectedEntry == 2); // Items
             host.Tap(Key.Enter);
@@ -281,6 +282,66 @@ public class WorldMenuAndConfirmTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task World_menu_same_frame_duplicate_cancel_and_multi_key_chords_do_not_crash_and_match_sdlpal_priority()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(obj1Trigger: 12, commandsJson: BuildMenuAndConfirmCommandsJson());
+        string saveRoot = "user://m10-menu-same-frame-" + Guid.NewGuid().ToString("N");
+        var selection = GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri,
+            titleMenu: false,
+            language: "zh-Hans",
+            saveDirectory: saveRoot,
+            battleSeed: 1);
+
+        using var host = new MultiSceneWorldHostTests.WorldHost(selection);
+        try
+        {
+            host.AssertHealthy();
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+
+            // 1) Open menu, then inject two Escape presses in the exact same frame before _Process runs.
+            // Previously this threw InvalidOperationException("The menu is closed.") on the second key.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Escape);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+
+            // 2) Open menu, then inject Escape + Enter in the same frame: SDLPAL PAL_ReadMenu gives
+            // kKeyMenu (Cancel) priority over kKeySearch (Confirm), closing the menu cleanly without error.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Enter);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.MenuView).IsNull();
+            host.AssertHealthy();
+
+            // 3) Open menu, then inject Down + Escape in the same frame: SDLPAL PAL_ReadMenu gives
+            // Down priority over Cancel, advancing selection once while keeping the menu open.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            int before = host.Main.Menu!.SelectedEntry;
+            host.Tap(Key.Escape);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == (before + 1) % host.Main.Menu.Entries.Count);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+            host.AssertHealthy();
+
+            // Close cleanly.
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            host.AssertHealthy();
+        }
+        finally
+        {
+            CleanupNamespace(saveRoot);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task World_inventory_grid_accepts_page_home_end_and_keypad_navigation()
     {
         using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
@@ -377,6 +438,7 @@ public class WorldMenuAndConfirmTests
         await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
         var menu = host.Main.Menu!;
         host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEntry == 4);
         host.Tap(Key.Up);
         await host.Wait(() => menu.SelectedEntry == 3);
         host.Tap(Key.Enter);
@@ -418,9 +480,11 @@ public class WorldMenuAndConfirmTests
         await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
         var menu = host.Main.Menu!;
         host.Tap(Key.Down);
+        await host.Wait(() => menu.SelectedEntry == 1);
         host.Tap(Key.Enter);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipItems);
         host.Tap(Key.Right);
+        await host.Wait(() => menu.SelectedEquipItem == 1);
         host.Tap(Key.Enter);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipRoles);
         var view = host.Main.MenuView!;
@@ -441,6 +505,7 @@ public class WorldMenuAndConfirmTests
         await host.Wait(() => true);
         AssertThat(inventory.GetAmount(160)).IsEqual(12);
         host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEquipRole == 0);
         host.Tap(Key.Enter);
         await host.Wait(() => true);
         AssertThat(menu.EquipSelection).IsEqual(161);
@@ -489,12 +554,16 @@ public class WorldMenuAndConfirmTests
         await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
         var menu = host.Main.Menu!;
         host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEntry == 4);
         host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEntry == 3);
         host.Tap(Key.Enter);
         await host.Wait(() => true);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicCasters);
         host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicList);
         host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicTargets);
         host.Tap(Key.Down);
         await host.Wait(() => true);
         AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
@@ -520,7 +589,11 @@ public class WorldMenuAndConfirmTests
         host.Tap(Key.Escape);
         await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
         host.Tap(Key.Down);
-        if (page == ExplorationMenuPage.Items) host.Tap(Key.Down);
+        if (page == ExplorationMenuPage.Items)
+        {
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
+            host.Tap(Key.Down);
+        }
         await host.Wait(() => host.Main.Menu!.Entries[host.Main.Menu.SelectedEntry].Page == page);
         host.Tap(Key.Enter);
         await host.Wait(() => host.Main.Menu!.Mode is ExplorationMenuMode.EquipItems or ExplorationMenuMode.Items);
@@ -546,6 +619,7 @@ public class WorldMenuAndConfirmTests
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
             host.Tap(Key.Down);
             await host.Wait(() => host.Main.Menu!.SelectedEntry == 2);
             host.Tap(Key.Enter);

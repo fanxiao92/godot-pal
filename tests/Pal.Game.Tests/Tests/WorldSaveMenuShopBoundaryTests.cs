@@ -69,6 +69,8 @@ public class WorldSaveMenuShopBoundaryTests
                 host.Tap(Key.Escape);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu open");
                 host.Tap(Key.Up); // wrap past the accessory page to System
+                await host.WaitFor(() => host.Main.Menu is { } menu && menu.Entries[menu.SelectedEntry].Page == ExplorationMenuPage.System,
+                    "System selected");
                 host.Tap(Key.Enter);
                 await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems open");
                 host.Tap(Key.Enter);
@@ -91,12 +93,24 @@ public class WorldSaveMenuShopBoundaryTests
                 for (int slot = 1; slot <= 5; slot++)
                     AssertThat(host.Main.SaveStorage!.SlotExists(slot)).IsFalse();
 
-                // Walk East to (176, 120) so saved coordinates differ from initial (160, 112)
-                host.Press(Key.Right);
-                await host.WaitFor(() => host.Main.Exploration!.Leader.X == 176 && host.Main.Exploration.Leader.Y == 120,
-                    "walk east before saving");
-                host.Release(Key.Right);
-                await host.AwaitUpdates(1);
+                // WaitFor can span multiple world ticks. Release on the first move, then check
+                // that even a late poll sees the exact position we intend to save.
+                uint? firstStepFrame = null;
+                void ReleaseAfterFirstStep()
+                {
+                    if (firstStepFrame.HasValue || host.Main.Exploration!.Leader is { X: 160, Y: 112 }) return;
+                    firstStepFrame = host.Main.Dynamic!.World.FrameNumber;
+                    host.Release(Key.Right);
+                }
+                host.Main.UpdateCompleted += ReleaseAfterFirstStep;
+                try
+                {
+                    host.Press(Key.Right);
+                    await host.WaitFor(() => firstStepFrame is { } frame && host.Main.Dynamic!.World.FrameNumber != frame,
+                        "walk east before saving and settle on the next world tick");
+                }
+                finally { host.Main.UpdateCompleted -= ReleaseAfterFirstStep; }
+                AssertThat((host.Main.Exploration!.Leader.X, host.Main.Exploration.Leader.Y)).IsEqual(((short)176, (short)120));
 
                 // Save to Slot 2
                 host.Tap(Key.Escape);
@@ -141,9 +155,12 @@ public class WorldSaveMenuShopBoundaryTests
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for load");
                 host2.Tap(Key.Up);
+                await host2.WaitFor(() => host2.Main.Menu is { } menu && menu.Entries[menu.SelectedEntry].Page == ExplorationMenuPage.System,
+                    "System selected for load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSystemItem == 1, "Load selected in SystemItems");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
                     && host2.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "SystemMenu Load");
@@ -169,13 +186,17 @@ public class WorldSaveMenuShopBoundaryTests
                 host2.Tap(Key.Escape);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "MainMenu for corrupt load");
                 host2.Tap(Key.Up);
+                await host2.WaitFor(() => host2.Main.Menu is { } menu && menu.Entries[menu.SelectedEntry].Page == ExplorationMenuPage.System,
+                    "System selected for corrupt load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "SystemItems for corrupt load");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSystemItem == 1, "Load selected for corrupt load");
                 host2.Tap(Key.Enter);
                 await host2.WaitFor(() => host2.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
                     && host2.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "SystemMenu Load for corrupt slot");
                 host2.Tap(Key.Down);
+                await host2.WaitFor(() => host2.Main.Menu?.SelectedSaveSlot == 2, "select slot 2 before slot 3");
                 host2.Tap(Key.Down);
                 await host2.WaitFor(() => host2.Main.Menu?.SelectedSaveSlot == 3, "select corrupt slot 3");
                 host2.Tap(Key.Enter);
@@ -355,6 +376,7 @@ public class WorldSaveMenuShopBoundaryTests
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.Shop?.Mode == ExplorationShopMode.BuyConfirm, "buy confirm opened");
         host.Tap(Key.Down);
+        await host.WaitFor(() => host.Main.Shop?.ConfirmIndex == 1, "buy confirm yes selected");
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.WorldCash!.Cash == 200, "item bought");
         AssertThat(host.Main.WorldInventory!.Slots.Where(s => s.ItemId == 101).Sum(s => s.Amount)).IsEqual(1);

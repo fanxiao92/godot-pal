@@ -292,6 +292,7 @@ public class WorldCampaignHostTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Shop!.Mode == ExplorationShopMode.BuyConfirm);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Shop is { Mode: ExplorationShopMode.BuyConfirm, ConfirmIndex: 1 });
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Shop!.Mode == ExplorationShopMode.BuyList && host.Main.Shop.BuyStatusView().Cash == 200u);
             AssertThat(host.Main.Shop!.BuyStatusView().Owned).IsEqual(1);
@@ -304,6 +305,7 @@ public class WorldCampaignHostTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Shop!.Mode == ExplorationShopMode.SellConfirm);
             host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Shop is { Mode: ExplorationShopMode.SellConfirm, ConfirmIndex: 1 });
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Shop!.Mode == ExplorationShopMode.SellList && host.Main.Shop.SellStatusView().Cash == 250u);
 

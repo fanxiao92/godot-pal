@@ -1376,15 +1376,13 @@ public partial class Main
                     // A fresh edge resets the repeat delay even if release + re-press
                     // both arrived between updates. Never carry a hold into a new layer.
                     ulong now = Time.GetTicksMsec();
-                    if (pendingMenuKeys.Count != 0) menu.UpdateNavigationRepeat(null, now);
-                    foreach (ExplorationMenuKey key in pendingMenuKeys)
+                    if (menu.PendingSave is null && menu.PendingLoad is null
+                        && pendingMenuInput.ConsumeNext() is { } key)
                     {
+                        menu.UpdateNavigationRepeat(null, now);
                         var before = menu.Mode;
                         menu.Press(key);
                         if (menu.Mode != before) heldMenuNavigation = null;
-                        if (menu.Mode is ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
-                            or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess
-                            || menu.PendingSave is not null || menu.PendingLoad is not null) break;
                     }
                     menu.UpdateNavigationRepeat(heldMenuNavigation?.Verb, now);
 
@@ -1439,7 +1437,7 @@ public partial class Main
         finally
         {
             menuOpenPressed = false;
-            pendingMenuKeys.Clear();
+            pendingMenuInput.Clear();
         }
     }
 
@@ -1930,7 +1928,7 @@ public partial class Main
         worldConfirmDialogView?.HideDialog();
         pendingWorldAnyKey = false;
         menuOpenPressed = false;
-        pendingMenuKeys.Clear();
+        pendingMenuInput.Clear();
         ResetWorldCampaignSessionState();
         if (sceneChanged)
         {

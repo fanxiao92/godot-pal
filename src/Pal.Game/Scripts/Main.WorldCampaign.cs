@@ -86,7 +86,7 @@ public partial class Main
     private long worldBattleCustomFeedbackDuration;
     private int worldBattleEffectEnemyHeight;
 
-    // 0x0026/0x0027 world shop state (reuses Main.shop / Main.shopView / Main.shopRequestId / Main.pendingShopKeys)
+    // 0x0026/0x0027 world shop state (reuses Main.shop / Main.shopView / Main.shopRequestId / Main.pendingShopInput)
     private bool worldShopIsAuto;
     private int[]? worldShopPartyRoles;
 
@@ -329,7 +329,7 @@ public partial class Main
             return true;
         }
 
-        // Active 0x0026/0x0027 shop: let Main._Input route Direction/Confirm/Cancel into pendingShopKeys.
+        // Active 0x0026/0x0027 shop: let Main._Input route Direction/Confirm/Cancel into pendingShopInput.
         return false;
     }
 
@@ -434,9 +434,8 @@ public partial class Main
         {
             if (shop is { Mode: not ExplorationShopMode.Closed })
             {
-                foreach (ExplorationMenuKey key in pendingShopKeys)
+                if (pendingShopInput.ConsumeNext() is { } key)
                     shop.Press(key);
-                pendingShopKeys.Clear();
 
                 if (shop.Mode == ExplorationShopMode.Closed)
                 {
@@ -479,7 +478,7 @@ public partial class Main
 
             shopRequestId = pending.Id;
             worldShopIsAuto = isAuto;
-            pendingShopKeys.Clear();
+            pendingShopInput.Clear();
 
             if (dynamicFont is not null && worldPalette is not null)
             {
@@ -493,7 +492,7 @@ public partial class Main
         }
         catch (InvalidDataException error)
         {
-            pendingShopKeys.Clear();
+            pendingShopInput.Clear();
             Fail($"World shop failed: {error.Message}");
             return true;
         }
@@ -1759,7 +1758,7 @@ public partial class Main
         shopRequestId = Guid.Empty;
         worldShopIsAuto = false;
         worldShopPartyRoles = null;
-        pendingShopKeys.Clear();
+        pendingShopInput.Clear();
         worldLostReloadRequest = null;
         worldLostReloadPending = false;
         worldLostReloadDue = false;
