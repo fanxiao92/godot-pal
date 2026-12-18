@@ -450,6 +450,69 @@ public class WorldMenuAndConfirmTests
         host.AssertHealthy();
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task World_item_target_draws_live_attributes_and_remaining_copies_after_using_a_late_row()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60, longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Items);
+        host.Main.WorldInventory!.AddItem(151, 10);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(menu.SelectedEquipItem).IsEqual(24);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.ItemTargets);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(22); // level, 60/100, 50/50, five attributes and 10 copies
+        AssertThat(view.PresentedItemBitmap?.ObjectId).IsEqual(151);
+        for (int line = 0; line < 8; line++)
+            AssertThat(view.TextBuffer.GetPixel(200, 16 + line * 18).Index).IsEqual((byte)0xBB);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.ItemTargets && host.Main.WorldInventory.GetAmount(151) == 9);
+        AssertThat(menu.ItemTargetsView().Targets[0].Hp).IsEqual(90);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_magic_target_shows_target_attributes_but_charges_and_refreshes_caster_mp()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), twoMembers: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        var roles = host.Main.Dynamic!.World.RoleLiveState!;
+        roles.SetField(0, 10, 16); // caster MP
+        roles.SetField(1, 9, 60); // target HP
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Up);
+        host.Tap(Key.Up);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicCasters);
+        host.Tap(Key.Enter);
+        host.Tap(Key.Enter);
+        host.Tap(Key.Down);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
+        AssertThat(menu.SelectedMagicTarget).IsEqual(1);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(22); // 1, 60/100, 50/50, 7,20,20,50,99 and 8/16
+        for (int line = 0; line < 8; line++)
+            AssertThat(view.TextBuffer.GetPixel(200, 16 + line * 18).Index).IsEqual((byte)0xBB);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicTargets && roles.Roles[0].Mp == 8);
+        var target = menu.MagicTargetsView();
+        AssertThat(target.Targets[1].Hp).IsEqual(80);
+        AssertThat(target.Targets[1].Mp).IsEqual(50);
+        AssertThat(target.CasterMp).IsEqual(8);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        host.AssertHealthy();
+    }
+
     private static async Task OpenLongInventory(MultiSceneWorldHostTests.WorldHost host, ExplorationMenuPage page)
     {
         await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
@@ -633,7 +696,7 @@ public class WorldMenuAndConfirmTests
             // Item 150: key item, usable (1) + applyToAll (16) = 17, scriptOnUse = 1 (0x0084)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 150, View = "item", RawWords = [0, 0, 1, 0, 0, 0, 17] });
             // Item 151: herb, usable (1) + consuming (8) = 9, scriptOnUse = 3
-            campaign.Objects.Add(new PalCampaignObject { ObjectId = 151, View = "item", RawWords = [0, 50, 3, 0, 0, 0, 9] });
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 151, View = "item", RawWords = [1, 50, 3, 0, 0, 0, 9] });
             // Item 160: iron sword, equipable (2) + role 0 eligible (1<<6 = 64) = 66, scriptOnEquip = 5 (part 3 Hand, +25 Atk)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 160, View = "item", RawWords = [0, 200, 0, 5, 0, 0, 66] });
             // Item 161: wooden sword, equipable (2) + role 0 eligible (64) = 66, scriptOnEquip = 0
