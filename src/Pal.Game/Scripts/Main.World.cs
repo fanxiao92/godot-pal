@@ -59,6 +59,7 @@ public partial class Main
     private uint worldAutoTransitionDeadline;
     private WorldTransitionDriver? worldTriggerTransition;
     private WorldTransitionDriver? worldAutoTransition;
+    private WorldTransitionDriver? worldSceneFadeIn;
     private ScreenTransitionSession? worldFadeToRedSession;
     private uint worldFadeToRedLastTickMs;
     private ScreenTransitionSpec? worldAppliedFadeToRedSpec;
@@ -104,7 +105,7 @@ public partial class Main
     public ScreenTransitionSession? ActiveWorldTransition =>
         worldBattleRequest is not null && worldBattleCursor?.Driver is { } battleDriver ? battleDriver.Session
             : worldBattleRequest is not null && worldBattleCursor?.FadeToRed is { } battleRed ? battleRed
-            : worldAutoTransition?.Session ?? worldMenuTransition?.Session ?? worldTriggerTransition?.Session ?? worldFadeToRedSession;
+            : worldSceneFadeIn?.Session ?? worldAutoTransition?.Session ?? worldMenuTransition?.Session ?? worldTriggerTransition?.Session ?? worldFadeToRedSession;
     /// <summary>Palette ID last applied to the Route C LUT.</summary>
     public int WorldAppliedPaletteId => worldAppliedPaletteId;
     /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
@@ -535,6 +536,22 @@ public partial class Main
             return;
         if (ProcessWorldShopIfActive())
             return;
+
+        // PAL_MakeScene holds the new scene while the palette rises. No script owns this fade.
+        if (worldSceneFadeIn is { } fade)
+        {
+            uint now = unchecked((uint)Time.GetTicksMsec());
+            var step = fade.Session.Advance(Math.Max(0, unchecked((int)(now - fade.LastTickMs))));
+            fade.LastTickMs = now;
+            if (step.PaletteChanged)
+            {
+                worldCompositor!.Palette.SetPalette(fade.Session.CurrentPalette);
+                SyncWorldPaletteColorsFromLut();
+            }
+            if (step.Completed) worldSceneFadeIn = null;
+            StepWorldWaveAndShake(world, false);
+            return;
+        }
 
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
@@ -1183,11 +1200,18 @@ public partial class Main
             && !world.EnteringScene
             && worldTriggerTransition is null
             && worldAutoTransition is null
-            && worldFadeToRedSession is null
+            && dynamicSession.PendingAutoTransition is null
+            && worldMenuScript is null && worldMenuTransition is null
+            && worldFadeToRedSession is not { IsCompleted: false }
+            && ReferenceEquals(world.LastFadeToRedSpec, worldAppliedFadeToRedSpec)
             && world.ConsumeNeedToFadeIn())
         {
             var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-            worldCompositor.Palette.SetPalette(rgb);
+            var spec = ScreenTransitionSpec.FadeIn(1, world.PaletteId, world.NightPalette);
+            var session = ScreenTransitionSession.Start(spec, targetPalette: rgb);
+            worldSceneFadeIn = new(Guid.Empty, session, unchecked((uint)Time.GetTicksMsec()));
+            worldCompositor.SetRedFadeRemap(false);
+            worldCompositor.Palette.SetPalette(session.CurrentPalette);
             SyncWorldPaletteColorsFromLut();
             worldAppliedPaletteId = world.PaletteId;
             worldAppliedNightPalette = world.NightPalette;
@@ -1326,7 +1350,7 @@ public partial class Main
 
     private bool WorldMenuOpenableState() =>
         worldManifest is not null && menu is { Mode: ExplorationMenuMode.Closed }
-        && !WorldLoadFailureTerminal
+        && !WorldLoadFailureTerminal && worldSceneFadeIn is null
         && !WorldBattleActive
         && shop is not { Mode: not ExplorationShopMode.Closed }
         && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
@@ -1875,6 +1899,7 @@ public partial class Main
         worldAppliedPaletteId = manifest.Manifest.DefaultPaletteId;
         worldAppliedNightPalette = save.World.NightPalette;
         worldAppliedPartyCompositionVersion = newSession.World.PartyCompositionVersion;
+        worldSceneFadeIn = null;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
@@ -2054,6 +2079,7 @@ public partial class Main
         worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
+        worldSceneFadeIn = null;
         worldFadeToRedSession = null;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;

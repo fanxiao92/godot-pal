@@ -408,6 +408,7 @@ public partial class Main
         worldCash = cash;
         if (worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             worldCompositor.Palette.SetPalette(paletteRgb);
             worldCompositor.SetWave(0, 0);
             worldCompositor.SetShakeOffsetY(0);
@@ -422,6 +423,7 @@ public partial class Main
         worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
+        worldSceneFadeIn = null;
         worldFadeToRedSession = null;
         worldFadeToRedLastTickMs = 0;
         worldAppliedFadeToRedSpec = null;

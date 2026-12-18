@@ -613,6 +613,33 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Deferred_scene_fade_reveals_the_new_scene_through_intermediate_night_colors()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var screen = host.Main.WorldCompositor!;
+            var world = host.Main.Dynamic!.World;
+            bool sawBlack = false, sawIntermediate = false;
+            void Sample()
+            {
+                if (host.Main.WorldSceneSwitches != 1) return;
+                byte green = screen.Palette.ActivePalette[0].G;
+                sawBlack |= green == 0;
+                sawIntermediate |= sawBlack && green is > 0 and < 15;
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.WorldSceneSwitches == 1 && screen.Palette.ActivePalette[0].G == 15, 600); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(sawIntermediate).IsTrue();
+            AssertThat(world.NeedToFadeIn).IsFalse();
+            AssertThat(host.Main.WorldAppliedNightPalette).IsTrue();
+        }, (0x0050, """{"op":"fadeOut","delay":1}"""),
+           (0x0054, """{"op":"useNightPalette"}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0, """{"op":"end","mode":"keep"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_shake_holds_each_offset_for_a_refresh_instead_of_consuming_render_frames()
     {
         await RunVisualTrigger(async host =>
