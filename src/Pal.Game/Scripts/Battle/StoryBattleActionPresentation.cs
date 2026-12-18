@@ -13,7 +13,7 @@ public readonly record struct StoryBattleActorPose(ClassicBattleSide Side, int S
 /// <summary>One resolved action. Hold the wind-up pose while the spell runs on its own clock.</summary>
 internal sealed class StoryBattleActionPresentation
 {
-    private readonly Func<uint, StoryBattleSpellPresentation> startSpell;
+    private readonly Func<uint, StoryBattleSpellPresentation>? startSpell;
     private readonly BattleCooperativeMagicResult? cooperation;
     private readonly ClassicBattleAction? action;
     private readonly bool summon;
@@ -27,6 +27,7 @@ internal sealed class StoryBattleActionPresentation
     private StoryBattleSpellPresentation? spell;
 
     private readonly StoryBattleSpellSnapshot? preparation;
+    public bool HasSpell => startSpell is not null;
     public int? MagicObjectId => spell?.MagicObjectId ?? preparation?.MagicObjectId;
     public StoryBattleSpellSnapshot? Spell => clock.Pose < lead ? preparation : spell?.Current;
     public int[] PlayersBefore { get; }
@@ -35,7 +36,7 @@ internal sealed class StoryBattleActionPresentation
     public bool IsCompleted => ResultVisible && clock.Pose >= lead + tail;
     public IReadOnlyList<StoryBattleActorPose> Poses { get; private set; } = [];
 
-    public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation> startSpell,
+    public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation>? startSpell,
         IReadOnlyList<Vector2I> origins, int[] playersBefore, int[] enemiesBefore,
         ClassicBattleView? combat = null, BattleMagicVisualSpec? visual = null,
         BattleCooperativeMagicResult? cooperation = null, CheckedBattleVisualEnemySlot? enemy = null)
@@ -56,6 +57,11 @@ internal sealed class StoryBattleActionPresentation
             attackStart = 2 + (enemy.MagicFrames == 0 ? 1 : enemy.MagicFrames * enemy.ActWaitFrames);
             lead = attackStart + (fireDelay == 0 ? (enemy.AttackFrames + 1) * enemy.ActWaitFrames : 0);
         }
+        else if (action?.ItemObjectId is not null)
+        {
+            lead = action.TargetsAlly ? 4 + 13 : 4 + 2 + 8 + 2;
+            tail = 8;
+        }
         else if (this.cooperation is not null)
         {
             lead = 6 + 3 * (this.cooperation.ContributorPartyIndices.Count - 1) + 5 + 3;
@@ -67,8 +73,8 @@ internal sealed class StoryBattleActionPresentation
             tail = 4 + 5;
         }
         clock = StoryBattlePoseClock.Start(now);
-        if (lead == 0) spell = startSpell(now);
-        else preparation = StoryBattleSpellSnapshot.Preparing(visual!, origins.Count);
+        if (lead == 0) spell = startSpell?.Invoke(now);
+        else if (visual is not null) preparation = StoryBattleSpellSnapshot.Preparing(visual, origins.Count);
         Sample();
     }
 
@@ -92,7 +98,7 @@ internal sealed class StoryBattleActionPresentation
             var next = clock.Advance(now);
             if (next == clock) return false;
             clock = next;
-            if (clock.Pose == lead) spell = startSpell(now);
+            if (clock.Pose == lead) spell = startSpell?.Invoke(now);
         }
         Sample();
         return (enemy is null || clock.Pose >= lead + 6) && spell is null && !IsCompleted;
@@ -108,7 +114,27 @@ internal sealed class StoryBattleActionPresentation
         }
         if (action is not { Attacker: ClassicBattleSide.Player } || combat is null) return;
         var poses = new List<StoryBattleActorPose>();
-        if (cooperation is not null) Formation(poses, cooperation, clock.Pose);
+        if (action is { ItemObjectId: not null, TargetsAlly: false })
+        {
+            if (clock.Pose < lead + 4)
+            {
+                var (offset, frame, _) = StoryBattleMagicCastDriver.PreMagicPose(clock.Pose);
+                poses.Add(new(ClassicBattleSide.Player, action.ActorIndex, offset, clock.Pose >= 14 ? 6 : frame));
+            }
+        }
+        else if (action.ItemObjectId is not null)
+        {
+            // Four waiting poses, then a 0..6..0 pulse, followed by UpdateFighters.
+            if (clock.Pose >= 4 && !ResultVisible)
+            {
+                poses.Add(new(ClassicBattleSide.Player, action.ActorIndex, new(-15, -7), 5));
+                int shift = 6 - Math.Abs(clock.Pose - 10);
+                for (int slot = 0; slot < origins.Count; slot++)
+                    if (action.AttackAll || action.TargetIndex == slot)
+                        poses.Add(new(ClassicBattleSide.Player, slot, Vector2.Zero, null, shift));
+            }
+        }
+        else if (cooperation is not null) Formation(poses, cooperation, clock.Pose);
         else
         {
             var (offset, frame, effect) = StoryBattleMagicCastDriver.PreMagicPose(clock.Pose);

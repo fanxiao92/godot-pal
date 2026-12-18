@@ -924,15 +924,16 @@ public partial class Main
                 var action = presented!;
                 var combat = WorldBattleCombat;
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
-                if (action.MagicObjectId is int magicObjectId
-                    && ResolveWorldMagicVisual(lifecycle, magicObjectId) is { } magicVisualSpec)
+                var magicVisualSpec = action.MagicObjectId is int magicObjectId
+                    ? ResolveWorldMagicVisual(lifecycle, magicObjectId) : null;
+                if (magicVisualSpec is not null || action.ItemObjectId is not null)
                 {
                     worldBattleNumbers.BeginAction();
                     worldBattleFeedbackBorn = false;
                     worldBattleEnemyPresentation = null;
                     worldBattlePlayerPresentation = null;
                     worldBattleSpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
-                    worldBattleAction = new(now, tick => CreateWorldSpellPresentation(
+                    worldBattleAction = new(now, magicVisualSpec is null ? null : tick => CreateWorldSpellPresentation(
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
                         playersBefore, enemiesBefore, combat, magicVisualSpec, cooperation,
@@ -1031,8 +1032,8 @@ public partial class Main
                     if (worldBattleBaseScreenWave + (worldBattleAction.Spell?.AddedWave ?? 0) > 0)
                         worldBattleWavePhase = (worldBattleWavePhase + 1) & 0xFF;
                     if (!worldBattleAction.IsCompleted) break;
+                    if (worldBattleAction.HasSpell) WorldBattleSpellCompletions++;
                     worldBattleAction = null;
-                    WorldBattleSpellCompletions++;
                     if (worldBattleSpellWasEnemy) AdvanceWorldBattleEnemies();
                     worldBattleSpellWasEnemy = false;
                 }

@@ -22,8 +22,9 @@ public class BattleActionPresentationTests
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
-              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
-              {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+              {"label":"L0002","op":"addItem","itemId":101,"count":1,"next":"L0003","source":{"index":2,"opcode":31,"operands":[101,1,0]}},
+              {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
             ]
             """)
         .WithEventObject1Trigger(1)
@@ -63,6 +64,33 @@ public class BattleActionPresentationTests
             return frames;
         }
         finally { main.UpdateCompleted -= Sample; }
+    }
+
+    [TestCase(false, Timeout = 30000)]
+    [TestCase(true, Timeout = 30000)]
+    public async Task Item_use_steps_forward_and_tints_only_the_selected_targets(bool all)
+    {
+        using var fixture = Campaign().WithObjects(objects => objects.Single(o => o.ObjectId == 101).RawWords[6] = all ? 25 : 9).Build();
+        var frames = await PlayRound(fixture, battle => battle.SelectItem(0, 101, all ? -1 : 2));
+        var usingItem = frames.Where(f => f.PlayerFrame == 5 && f.PlayerPosition == new Vector2(165, 173)).ToArray();
+        AssertThat(usingItem.Length > 0).IsTrue();
+        int peak = Array.FindIndex(usingItem, f => f.PartyPlayers[2].ColorShift == 6);
+        AssertThat(peak > 0).IsTrue();
+        AssertThat(usingItem[peak].PartyPlayers[0].ColorShift).IsEqual(all ? 6 : 0);
+        AssertThat(usingItem[peak].PartyPlayers[1].ColorShift).IsEqual(all ? 6 : 0);
+        AssertThat(usingItem[^1].PartyPlayers[2].ColorShift).IsEqual(0);
+        AssertThat(frames[^1].PlayerPosition).IsEqual(new Vector2(180, 180));
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Thrown_item_has_a_release_pose_instead_of_a_physical_strike()
+    {
+        using var fixture = Campaign().WithObjects(objects => objects.Single(o => o.ObjectId == 101).RawWords[6] = 4).Build();
+        var frames = await PlayRound(fixture, battle => battle.SelectItem(0, 101, 0, isThrow: true));
+        var steps = frames.Where(f => f.PlayerPosition == new Vector2(170, 176)).Select(f => f.PlayerFrame).Distinct().ToArray();
+        AssertThat(steps).IsEqual(new[] { 0, 5, 6 });
+        AssertThat(frames.Any(f => f.EffectFrame.HasValue || f.ActiveSpell != null)).IsFalse();
+        AssertThat(frames[^1].PlayerPosition).IsEqual(new Vector2(180, 180));
     }
 
     private static SyntheticCampaignBuilder EnemyCast() => Campaign().WithEnemies(enemies =>
