@@ -31,6 +31,9 @@ public sealed class PalCutscenePlayer : IDisposable
     private readonly string? videoDirectory;
     private ImageTexture? canvasTexture;
     private readonly PalRg8FrameBuffer canvasRg8Buffer = new();
+    private readonly PalRg8FrameBuffer foregroundRg8Buffer = new();
+    private ImageTexture? foregroundTexture;
+    private byte[]? foregroundAlpha;
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
     private readonly HashSet<string> aviFallbackSet = new(StringComparer.OrdinalIgnoreCase);
@@ -94,6 +97,8 @@ public sealed class PalCutscenePlayer : IDisposable
         }
     }
     public byte[]? CanvasRg8Buffer => canvasRg8Buffer.Buffer;
+    public byte[]? ForegroundRg8Buffer => compositor.FullScreenOverlayUsesWave && compositor.ForegroundCommandCount > 0
+        ? foregroundRg8Buffer.Buffer : null;
     public Image? CanvasRg8Image => canvasRg8Buffer.Image;
     public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
     public EndingSequenceSession? EndingSession => endingSession;
@@ -255,20 +260,34 @@ public sealed class PalCutscenePlayer : IDisposable
     public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, params CutsceneSpriteOverlay[] overlays) =>
         PresentWithSprites(baseIndices, applyWave: false, overlays);
 
-    /// <summary>Composites one or more 8-bit indexed MGO sprite frames (respecting Alpha != 0)
-    /// onto a 320x200 base indexed buffer and uploads the result through the Route C LUT overlay or wave background.</summary>
+    /// <summary>Wave only the base indices. Draw clipped, alpha-masked overlays after the wave.</summary>
     public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, bool applyWave, params CutsceneSpriteOverlay[] overlays)
     {
         if (baseIndices.Length != IndexedCanvas64K.ByteLength)
             throw new ArgumentException($"Expected {IndexedCanvas64K.ByteLength} base index bytes.", nameof(baseIndices));
 
-        baseIndices.CopyTo(compositeScratch);
-        for (int i = 0; i < overlays.Length; i++)
+        if (applyWave)
         {
-            BlitSpriteToBuffer(compositeScratch, overlays[i].Frame, overlays[i].X, overlays[i].Y);
+            PresentIndices(baseIndices, applyWave: true);
+            if (overlays.Length == 0) return;
+            foregroundAlpha ??= new byte[IndexedCanvas64K.ByteLength];
+            Array.Clear(foregroundAlpha);
         }
+        else baseIndices.CopyTo(compositeScratch);
 
-        PresentIndices(compositeScratch, applyWave);
+        foreach (var overlay in overlays)
+            BlitSpriteToBuffer(compositeScratch, overlay.Frame, overlay.X, overlay.Y, applyWave ? foregroundAlpha : null);
+
+        if (!applyWave)
+        {
+            PresentIndices(compositeScratch);
+            return;
+        }
+        foregroundTexture ??= PalIndexedTextureFactory.CreateRg8FromIndices(
+            IndexedCanvas64K.Width, IndexedCanvas64K.Height, compositeScratch, foregroundAlpha);
+        foregroundRg8Buffer.UpdateTexture(foregroundTexture, IndexedCanvas64K.Width, IndexedCanvas64K.Height,
+            compositeScratch, foregroundAlpha);
+        compositor.SetCutsceneForeground(foregroundTexture);
     }
 
     /// <summary>Loads an FBP image from the cutscene manifest, blits it onto <paramref name="canvas"/>,
@@ -824,7 +843,7 @@ public sealed class PalCutscenePlayer : IDisposable
         endingDelayRemainingMs = 0;
     }
 
-    private static void BlitSpriteToBuffer(byte[] destination, PalCutsceneSpriteFrame frame, int originX, int originY)
+    private static void BlitSpriteToBuffer(byte[] destination, PalCutsceneSpriteFrame frame, int originX, int originY, byte[]? alpha)
     {
         ReadOnlySpan<byte> srcIndices = frame.Indices.Span;
         ReadOnlySpan<byte> srcAlpha = frame.Alpha.Span;
@@ -839,8 +858,9 @@ public sealed class PalCutscenePlayer : IDisposable
                 int dstX = originX + col;
                 if ((uint)dstX >= IndexedCanvas64K.Width) continue;
                 int srcPos = srcRowStart + col;
-                if (srcAlpha[srcPos] != 0)
-                    destination[dstRowStart + dstX] = srcIndices[srcPos];
+                if (srcAlpha[srcPos] == 0) continue;
+                destination[dstRowStart + dstX] = srcIndices[srcPos];
+                if (alpha is not null) alpha[dstRowStart + dstX] = 255;
             }
         }
     }
@@ -862,5 +882,8 @@ public sealed class PalCutscenePlayer : IDisposable
         // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.
         canvasRg8Buffer.Dispose();
         canvasTexture = null;
+        foregroundRg8Buffer.Dispose();
+        foregroundTexture = null;
+        foregroundAlpha = null;
     }
 }

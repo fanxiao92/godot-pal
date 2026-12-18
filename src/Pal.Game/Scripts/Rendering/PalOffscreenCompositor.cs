@@ -351,6 +351,10 @@ public partial class PalOffscreenCompositor : Node2D
         SetFullScreenIndexedOverlayCore(rg8Texture, colorShift, applyWave);
     }
 
+    // Foreground indices enter the composite viewport after the background wave pass.
+    internal void SetCutsceneForeground(Texture2D texture) =>
+        fgLayer.SetCommands([(texture, Vector2.Zero)]);
+
     private void SetFullScreenIndexedOverlayCore(Texture2D? rg8Texture, int colorShift, bool applyWave)
     {
         if (rg8Texture is not null) SetRedFadeRemap(false);
@@ -368,8 +372,11 @@ public partial class PalOffscreenCompositor : Node2D
 
         bool wasWavedOverlay = FullScreenOverlayUsesWave;
         FullScreenOverlayUsesWave = false;
-        if (wasWavedOverlay && rg8Texture is null)
+        if (wasWavedOverlay)
+        {
             bgLayer.Clear();
+            fgLayer.Clear();
+        }
 
         fullScreenOverlayMaterial.SetShaderParameter("color_shift", colorShift);
         fullScreenOverlayRect.Texture = rg8Texture;

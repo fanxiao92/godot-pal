@@ -162,6 +162,35 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Wavy_overlay_keeps_clipped_and_transparent_markers_out_of_the_background()
+    {
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen);
+            var canvas = new IndexedCanvas64K();
+            canvas.Clear(17);
+            var marker = new PalCutsceneSpriteFrame(2, 2, new byte[] { 7, 8, 9, 10 }, new byte[] { 255, 0, 255, 255 });
+            screen.SetWave(2, 3);
+            player.PresentWithSprites(canvas.Pixels, true, new CutsceneSpriteOverlay(marker, -1, 0));
+            AssertThat(player.CanvasRg8Buffer![640]).IsEqual((byte)17);
+            AssertThat(player.ForegroundRg8Buffer![1]).IsEqual((byte)0);
+            AssertThat(player.ForegroundRg8Buffer[640]).IsEqual((byte)10);
+            AssertThat(player.ForegroundRg8Buffer[641]).IsEqual((byte)255);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(1);
+            AssertThat(screen.FullScreenOverlayUsesWave).IsTrue();
+            player.PresentCanvas(canvas, applyWave: true);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+            player.PresentWithSprites(canvas.Pixels, true, new CutsceneSpriteOverlay(marker, 1, 1));
+            AssertThat(player.ForegroundRg8Buffer![641]).IsEqual((byte)0);
+            player.ClearOverlay();
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+            AssertThat(screen.FullScreenOverlayUsesWave).IsFalse();
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {
         using var cutscenes = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
