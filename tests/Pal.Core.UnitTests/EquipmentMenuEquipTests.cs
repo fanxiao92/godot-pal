@@ -138,11 +138,29 @@ public sealed class EquipmentMenuEquipTests
     }
 
     [Fact]
-    public void Equipment_menu_page_filters_stock_and_eligibility_without_half_changes()
+    public void Equipment_grid_browses_the_same_bag_and_rejects_unbound_and_reserved_rows()
+    {
+        var inventory = new InventoryLiveState([new(906, 2, 0), new(902, 1, 1), new(904, 0, 0), new(901, 3, 1)]);
+        var menu = Menu(inventory: inventory);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal([(906, 2), (902, 0), (901, 2)], menu.EquipItemsView().Select(r => (r.ObjectId, r.Amount)));
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
+        menu.Press(ExplorationMenuKey.PageDown);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(901, menu.EquipRolesView().ObjectId);
+    }
+
+    [Fact]
+    public void Equipment_menu_page_checks_eligibility_without_half_changes()
     {
         var menu = Menu();
-        // The equipment entry opens the equipable stock list; only owned stock is listed, in
-        // authored binding order with part labels and amounts (itemmenu.c compresses the rest).
+        // Equipment and items follow the same compressed inventory order.
         menu.Open();
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm);
@@ -196,7 +214,7 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(ExplorationMenuMode.Closed, menu.Mode);
 
         // A displaced object with a binding stays selected in the role screen (same-object case);
-        // one without a binding ends the screen, and its returned copy stays unlisted.
+        // one without a binding ends the screen, and its returned copy remains browsable.
         menu.Open();
         menu.Press(ExplorationMenuKey.Down); // equipment entry
         menu.Press(ExplorationMenuKey.Confirm);
@@ -205,7 +223,7 @@ public sealed class EquipmentMenuEquipTests
         menu.Press(ExplorationMenuKey.Down); // 小侠 wears 906 (uncataloged)
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode); // wLastUnequippedItem 906: no binding
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu)); // 906 returned to the bag but unlisted
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu)); // 906 returned to the bag
         menu.Press(ExplorationMenuKey.Confirm); // 901 again; 小侠 now wears 901
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm); // same-object equip
@@ -213,7 +231,7 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(901, menu.EquipSelection);
         menu.Press(ExplorationMenuKey.Cancel);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu)); // no stock movement
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu)); // no stock movement
 
         // An ineligible role (mask bit clear) never equips: no gear, stock or mode change.
         menu.Press(ExplorationMenuKey.Cancel);
@@ -232,7 +250,7 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(904, menu.EquipSelection);
         menu.Press(ExplorationMenuKey.Cancel);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu));
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu));
 
         // An empty equipable stock lists nothing; Search falls straight back (object 0).
         var empty = Menu(inventory: new InventoryLiveState([]));

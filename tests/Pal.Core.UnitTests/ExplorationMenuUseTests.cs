@@ -132,6 +132,28 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Items_browse_unusable_and_reserved_stock_in_bag_order_but_only_confirm_available_items()
+    {
+        var inventory = new InventoryLiveState([new(302, 7, 0), new(901, 0, 0), new(301, 1, 1), new(300, 2, 0)]);
+        var (menu, _, _) = Menu(inventory, wearsUsable: false);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal([302, 301, 300], menu.ItemsView().Select(row => row.ObjectId));
+        Assert.Equal(("暗器", 7), (menu.ItemsView()[0].Name, menu.ItemsView()[0].Amount));
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Null(menu.PendingItemUse);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(300, menu.ItemTargetsView().ObjectId);
+        Assert.Equal(7, inventory.GetAmount(302));
+    }
+
+    [Fact]
     public void Item_grid_pages_twenty_one_entries_and_clamps_to_the_short_last_row()
     {
         var stock = Enumerable.Range(300, 23).Select(id => new InventorySlot(id, 1, 0)).ToArray();
@@ -332,6 +354,7 @@ public sealed class ExplorationMenuUseTests
             [60101] = "小侠",
             [300] = "丹药",
             [301] = "符咒",
+            [302] = "暗器",
             [901] = "头带",
         };
         if (missingItemWord) words.Remove(901);

@@ -120,8 +120,9 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipItems);
-            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).Contains(160);
-
+            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).ContainsExactly(150, 160);
+            host.Tap(Key.Right); // skip the unwearable key item
+            await host.Wait(() => host.Main.Menu!.SelectedEquipItem == 1);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipRoles);
             host.Tap(Key.Enter);
@@ -151,6 +152,10 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
             AssertThat(host.Main.Menu!.ItemsView().Select(r => r.ObjectId).ToArray()).Contains(150);
 
+            // The remembered inventory cursor now points at the displaced sword.
+            AssertThat(host.Main.Menu.SelectedEquipItem).IsEqual(1);
+            host.Tap(Key.Left);
+            await host.Wait(() => host.Main.Menu.SelectedEquipItem == 0);
             // Confirm key item 150 -> runs 0x0084 script -> applyToAll closes menu cleanly
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
