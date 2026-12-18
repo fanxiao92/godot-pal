@@ -204,9 +204,22 @@ public sealed record ClassicBattleQueueEntry(ClassicBattleSide Side, int ActorIn
 /// slot in order with that slot as the caller (battle.c 1334-1337), between growth and recovery.</summary>
 public sealed record ClassicBattleEndScript(int EnemySlot, int EnemyId, int ScriptAddress);
 
+/// <summary>Eight displayed values at a primary level boundary, before hidden growth and recovery.</summary>
+public sealed record BattleGrowthPanel(int Level, int Hp, int MaxHp, int Mp, int MaxMp,
+    int Attack, int MagicPower, int Defense, int Dexterity, int FleeRate);
+
+/// <summary>Total increase from one hidden experience track, excluding primary level gains.</summary>
+public sealed record BattleHiddenGain(string Track, int Amount);
+
 /// <summary>One role's victory growth facts: the level before/after the settlement and the magic
 /// rows learned now (battle.c 1098-1330). Dead members carry unchanged levels and no magics.</summary>
-public sealed record ClassicBattleRoleGrowth(int RoleId, int LevelBefore, int LevelAfter, IReadOnlyList<int> LearnedMagics);
+public sealed record ClassicBattleRoleGrowth(int RoleId, int LevelBefore, int LevelAfter, IReadOnlyList<int> LearnedMagics)
+{
+    public int NameWord { get; init; }
+    public BattleGrowthPanel? BeforeLevelUp { get; init; }
+    public BattleGrowthPanel? AfterLevelUp { get; init; }
+    public IReadOnlyList<BattleHiddenGain> HiddenGains { get; init; } = [];
+}
 
 /// <summary>The victory settlement facts published when growth settles, before the post-battle
 /// scripts and the automatic recovery run: the granted totals (gpGlobals dwCash/iExpGained at
