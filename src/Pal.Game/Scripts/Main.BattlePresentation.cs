@@ -37,7 +37,7 @@ public partial class Main
         public readonly ScriptUpdateClock WaveUpdates = new(100);
         public bool HasWave = screen.Animation.Wave != 0 || screen.Animation.WaveProgression != 0;
         public bool HasShake = screen.Animation.ShakeTime != 0;
-        public int WaveLevel, WavePhase, ShakeOffset;
+        public int WaveLevel, WavePhase;
         public int WaveSteps, ShakeSteps;
         public int BufferRevision = screen.BufferRevision;
         public bool RestoreOverlay;
@@ -54,7 +54,6 @@ public partial class Main
         public int ActivePaletteId;
         public bool ActiveNightPalette;
         public bool NeedToFadeIn;
-        public int InitialScreenAnimationRevision = screen.AnimationRevision;
         public ScreenTransitionSpec? LastFadeToRedSpec;
         public bool ChoicePending;
         public bool? ChoiceDecision;
@@ -193,6 +192,7 @@ public partial class Main
             case BattleVisualIntentKind.Shake:
                 cursor.ScreenAnimation = ScreenAnimationRules.Shake(cursor.ScreenAnimation, intent.Value, intent.Parameter);
                 cursor.HasShake = true; cursor.ShakeSteps = 0;
+                shakeClock.Reset();
                 break;
             case BattleVisualIntentKind.Wave:
                 cursor.ScreenAnimation = ScreenAnimationRules.Wave(cursor.ScreenAnimation, intent.Value, intent.Parameter);
@@ -270,11 +270,13 @@ public partial class Main
             }
             if (cursor.HasShake)
             {
-                var next = ScreenAnimationRules.StepShake(cursor.ScreenAnimation);
-                cursor.ScreenAnimation = next.State;
-                cursor.ShakeOffset = next.Step.OffsetY;
-                if (next.Step.Active) cursor.ShakeSteps++;
-                compositor.SetShakeOffsetY(cursor.ShakeOffset);
+                int due = shakeClock.TakeSteps(now, cursor.ScreenAnimation.ShakeTime);
+                cursor.ShakeSteps += due;
+                for (int i = 0; i < due; i++)
+                    cursor.ScreenAnimation = ScreenAnimationRules.StepShake(cursor.ScreenAnimation).State;
+                compositor.SetShakeOffsetY(ScreenAnimationRules.ShakeOffset(
+                    cursor.ScreenAnimation.ShakeTime, cursor.ScreenAnimation.ShakeLevel));
+                cursor.HasShake = cursor.ScreenAnimation.ShakeTime != 0;
             }
             if (cursor.HasWave)
             {
@@ -292,9 +294,9 @@ public partial class Main
         }
     }
 
-    private static void ResumePresentedScreenAnimation(DynamicEventWorld world, BattleResult result, BattlePresentationCursor cursor)
+    private void ResumePresentedScreenAnimation(DynamicEventWorld world, BattlePresentationCursor cursor)
     {
-        if (world.ScreenAnimationRevision == cursor.InitialScreenAnimationRevision && !cursor.HasShake && !cursor.HasWave) return;
+        appliedShakeRevision = world.ShakeRevision;
         for (int step = 0; step < cursor.ShakeSteps; step++) world.StepScreenShake();
         for (int step = 0; step < cursor.WaveSteps; step++) world.StepScreenWave();
     }

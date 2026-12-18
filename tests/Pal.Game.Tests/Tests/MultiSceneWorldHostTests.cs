@@ -613,6 +613,22 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Trigger_shake_holds_each_offset_for_a_refresh_instead_of_consuming_render_frames()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var screen = host.Main.WorldCompositor!;
+            ulong before = Time.GetTicksMsec();
+            await host.Wait(() => screen.ShakeOffsetY != 0);
+            AssertThat((screen.ShakeOffsetY, world.ShakeTime)).IsEqual((-6, 3));
+            await host.Wait(() => screen.ShakeOffsetY == 0);
+            AssertThat(world.ShakeTime).IsEqual(0);
+            AssertThat((int)(Time.GetTicksMsec() - before)).IsGreaterEqual(300);
+        }, (0x0035, """{"op":"shakeScreen","times":3,"level":6}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_scroll_and_scene_fade_present_each_auto_step_on_the_same_update()
     {
         await RunVisualTrigger(async host =>

@@ -140,6 +140,7 @@ public sealed partial class DynamicEventWorld
     public int ShakeTime { get; internal set; }
     /// <summary>video.c g_wShakeLevel (transient; never persisted).</summary>
     public int ShakeLevel { get; internal set; }
+    public int ShakeRevision { get; private set; }
     /// <summary>Changes only when a script sets shake/wave words, not as playback advances.</summary>
     public int ScreenAnimationRevision { get; private set; }
     /// <summary>Incremented when 0x0035(times=0) or 0x008E requests an immediate VIDEO_UpdateScreen(NULL).</summary>
@@ -268,6 +269,7 @@ public sealed partial class DynamicEventWorld
         paletteApplyRevision = source.paletteApplyRevision;
         ShakeTime = source.ShakeTime;
         ShakeLevel = source.ShakeLevel;
+        ShakeRevision = source.ShakeRevision;
         ScreenRefreshRevision = source.ScreenRefreshRevision;
         HasScreenBackup = source.HasScreenBackup;
         ScreenBackupRevision = source.ScreenBackupRevision;
@@ -507,6 +509,7 @@ public sealed partial class DynamicEventWorld
     public void SetScreenShake(int times, int level)
     {
         ScreenAnimationRevision++;
+        ShakeRevision++;
         RestoreScreenAnimation(ScreenAnimationRules.Shake(CaptureScreenAnimation(), times, level));
         if (ShakeTime == 0)
             ScreenRefreshRevision++;

@@ -63,6 +63,8 @@ public partial class Main
     private uint worldFadeToRedLastTickMs;
     private ScreenTransitionSpec? worldAppliedFadeToRedSpec;
     private uint worldWaveLastTickMs;
+    private readonly ScreenShakeClock shakeClock = new();
+    private int appliedShakeRevision;
     private bool worldWaveActive;
     private Guid worldConfirmRequestId;
     private bool? pendingWorldConfirmDecision;
@@ -1081,15 +1083,18 @@ public partial class Main
         }
 
         // 0x0035 VIDEO_ShakeScreen: full-screen vertical offset with black letterbox fill
-        if (world.ShakeTime > 0)
-        {
-            var shake = world.StepScreenShake();
-            worldCompositor.SetShakeOffsetY(shake.OffsetY);
-        }
-        else if (worldCompositor.ShakeOffsetY != 0)
-        {
-            worldCompositor.SetShakeOffsetY(0);
-        }
+        SyncShakeRequest(world);
+        int due = shakeClock.TakeSteps(unchecked((uint)Time.GetTicksMsec()), world.ShakeTime);
+        for (int i = 0; i < due; i++) world.StepScreenShake();
+        int offset = ScreenAnimationRules.ShakeOffset(world.ShakeTime, world.ShakeLevel);
+        if (worldCompositor.ShakeOffsetY != offset) worldCompositor.SetShakeOffsetY(offset);
+    }
+
+    private void SyncShakeRequest(DynamicEventWorld world)
+    {
+        if (appliedShakeRevision == world.ShakeRevision && world.ShakeTime != 0) return;
+        appliedShakeRevision = world.ShakeRevision;
+        shakeClock.Reset();
     }
 
     private PaletteRgb[] LoadWorldPaletteRgbOrDefault(int paletteId, bool night)

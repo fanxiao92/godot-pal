@@ -86,6 +86,22 @@ public sealed class ScreenEffectOpcodesTests
     }
 
     [Fact]
+    public void Shake_refresh_preserves_elapsed_time_across_wrap_late_renders_and_replacement()
+    {
+        var clock = new ScreenShakeClock();
+        Assert.Equal(0, clock.TakeSteps(uint.MaxValue - 49, 5));
+        Assert.Equal(0, clock.TakeSteps(49, 5));
+        Assert.Equal(1, clock.TakeSteps(50, 5));
+        Assert.Equal(0, clock.TakeSteps(50, 4));
+        Assert.Equal(2, clock.TakeSteps(349, 4));
+        Assert.Equal(1, clock.TakeSteps(350, 2));
+        clock.Reset();
+        Assert.Equal(0, clock.TakeSteps(449, 3));
+        Assert.Equal(0, clock.TakeSteps(548, 3));
+        Assert.Equal(3, clock.TakeSteps(1500, 3));
+    }
+
+    [Fact]
     public void ShakeScreen_0x0035_defaults_zero_level_to_4_steps_parity_and_refreshes_on_zero_times()
     {
         var events = BuildCollection(

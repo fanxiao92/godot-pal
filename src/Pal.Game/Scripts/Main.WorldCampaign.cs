@@ -1072,6 +1072,7 @@ public partial class Main
         view.AttachAudio(audio);
         worldBattleAudio = audio;
         worldBattleRequest = pending;
+        if (dynamicSession is not null) SyncShakeRequest(dynamicSession.World);
         worldBattleCursor = new(worldBattleScriptUpdates,
             dynamicSession?.World.CaptureBattleScreen() ?? new ScreenScriptFacts(), canvas)
         {
@@ -1515,12 +1516,15 @@ public partial class Main
         ClearWorldBattleState();
 
         dynamicSession!.World.Audio.ExitBattle();
-        void CaptureCommittedFadeToRed()
+        void CaptureCommittedScreen()
         {
+            // Consume presentation time once at result publication, before Continue can arm another effect.
+            dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
+            ResumePresentedScreenAnimation(dynamicSession.World, screenCursor);
             if (screenCursor.FadeToRed is not null)
                 worldAppliedFadeToRedSpec = dynamicSession.World.LastFadeToRedSpec;
         }
-        dynamicSession.World.WorldChanged += CaptureCommittedFadeToRed;
+        dynamicSession.World.WorldChanged += CaptureCommittedScreen;
         try
         {
             if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion,
@@ -1529,11 +1533,10 @@ public partial class Main
         }
         finally
         {
-            dynamicSession.World.WorldChanged -= CaptureCommittedFadeToRed;
+            dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
         }
         if (screenCursor.PaletteApplyRevision >= 0)
             dynamicSession.World.AcknowledgePaletteApply(screenCursor.PaletteApplyRevision);
-        ResumePresentedScreenAnimation(dynamicSession.World, completion, screenCursor);
 
         WorldBattlesCompleted++;
         LastWorldBattleOutcome = completion.Outcome;
