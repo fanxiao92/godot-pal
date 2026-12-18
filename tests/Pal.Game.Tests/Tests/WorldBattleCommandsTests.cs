@@ -243,11 +243,14 @@ public class WorldBattleCommandsTests
         AssertThat(rejected).OverrideFailureMessage("World baseline elemental metadata must reject an out-of-domain WORD.").IsTrue();
     }
 
-    [TestCase(0, Timeout = 60000)]
-    [TestCase(201, Timeout = 60000)]
-    public async Task World_baseline_cooperative_magic_is_the_accepted_current_owner(int cooperativeMagic)
+    [TestCase(0, 1, false, Timeout = 60000)]
+    [TestCase(201, 1, false, Timeout = 60000)]
+    [TestCase(0, 2, false, Timeout = 60000)]
+    [TestCase(201, 2, true, Timeout = 60000)]
+    public async Task World_baseline_cooperative_magic_is_the_accepted_current_owner(int cooperativeMagic, int partySize, bool available)
     {
-        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true,
+        using var fixture = new SyntheticBattleCommandsFixture(1,
+            partySize == 2 ? TwoMemberCatalogRouteCommands : CatalogRouteCommands, catalogRoutes: true,
             authorRole: role => role.CooperativeMagic = cooperativeMagic);
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
@@ -259,8 +262,9 @@ public class WorldBattleCommandsTests
             "World baseline cooperative metadata must reach the current owner before battle capture.").IsEqual(cooperativeMagic);
         AssertThat(request.Setup.State.Roles.Single(role => role.RoleId == 0).CooperativeMagic).IsEqual(cooperativeMagic);
         AssertThat(request.Session.Current.Players[0].CooperativeMagic).IsEqual(cooperativeMagic);
+        AssertThat(request.Session.Current.Players.Count).IsEqual(partySize);
         AssertThat(request.Session.QueryCommands(0).Options.Any(option => option.Command.Kind == BattleCommandKind.CooperativeMagic))
-            .IsEqual(cooperativeMagic != 0);
+            .IsEqual(available);
         host.AssertHealthy();
     }
 
@@ -1042,10 +1046,23 @@ public class WorldBattleCommandsTests
             ]
             """;
 
+    // New Game starts solo. Recruit the partner through the world script before battle capture.
+    private const string TwoMemberCatalogRouteCommands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,0]}},
+              {"label":"L0002","op":"addItem","itemId":101,"count":2,"next":"L0003","source":{"index":2,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
     [TestCase(Timeout = 60000)]
     public async Task Catalog_choices_drive_affordable_magic_dual_item_throw_and_cooperative_real_menu_routes()
     {
-        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true);
+        using var fixture = new SyntheticBattleCommandsFixture(1, TwoMemberCatalogRouteCommands, catalogRoutes: true);
         string saves = "user://catalog-routes-" + Guid.NewGuid().ToString("N");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1));
@@ -1081,16 +1098,32 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && request.Session.Current.SelectingPlayerIndex == 1);
+            AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(2);
+            host.Tap(Key.D);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 1, maxFrames: 600);
             AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(1);
             AssertThat(request.Session.Result is null).IsTrue();
             AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(2);
             AssertThat(host.Main.WorldBattle!.Current.Players[0].Mp).IsEqual(50);
+            var beforeCoop = request.Session.Current.Players;
+            AssertThat(beforeCoop[1].Counts.Defense).IsEqual(2);
             host.Tap(Key.C);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && request.Session.Current.SelectingPlayerIndex == 1);
+            host.Tap(Key.D);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 2, maxFrames: 600);
             AssertThat(host.Main.WorldBattle!.Current.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
+            var cast = request.Session.Events.First(e => e.Kind == "action" && e.Combat.LastCooperativeMagic is not null).Combat;
+            AssertThat(cast.LastCooperativeMagic!.ContributorPartyIndices.SequenceEqual(new[] { 0, 1 })).IsTrue();
+            for (int i = 0; i < 2; i++)
+            {
+                AssertThat(cast.Players[i].Hp).IsEqual(beforeCoop[i].Hp - 15);
+                AssertThat(cast.Players[i].Mp).IsEqual(50);
+            }
+            // The faster cooperative cast skips the second member's queued defend this round.
+            AssertThat(request.Session.Current.Players[1].Counts.Defense).IsEqual(2);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Mp).IsEqual(50);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Hp).IsLessEqual(85);
             host.AssertHealthy();

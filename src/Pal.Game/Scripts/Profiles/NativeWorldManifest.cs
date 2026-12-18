@@ -22,7 +22,7 @@ public sealed class NativeWorldManifest
     public PalWorldManifest Manifest { get; }
     public TriggerEventCollection Events { get; }
     public RuntimeObjectUnionTable ObjectTable { get; private set; }
-    public CampaignWorldDefinition Campaign { get; }
+    public CampaignWorldDefinition Campaign { get; private set; }
     public IReadOnlyDictionary<int, PalWorldSceneRecord> ScenesById { get; }
     public IReadOnlyDictionary<int, PalWorldMapRecord> MapsById { get; }
     public IReadOnlySet<int> ValidMapIds { get; }
@@ -357,6 +357,23 @@ public sealed class NativeWorldManifest
         }
         var baselineRoles = Campaign.InitialRoles.ToDictionary(role => role.RoleId);
         return new PlayerSaveRestoreContent(equipmentObjects, magicObjects, itemObjects, poisonLevels, baselineRoles);
+    }
+
+    // The world resource omits PLAYERROLES 68..74. Bind the campaign's fixed sounds once
+    // so new game, reset and legacy save restore all use the same six-role baseline.
+    internal void BindRoleSounds(TriggerBattleContent? content)
+    {
+        if (content is null) return;
+        var players = content.Players.ToDictionary(player => player.RoleId);
+        var roles = Campaign.InitialRoles.Select(role => players.TryGetValue(role.RoleId, out var player)
+            ? role with
+            {
+                DeathSound = player.DeathSound, AttackSound = player.AttackSound,
+                WeaponSound = player.WeaponSound, CriticalSound = player.CriticalSound,
+                MagicSound = player.MagicSound, CoverSound = player.CoverSound, DyingSound = player.DyingSound
+            }
+            : role).ToArray();
+        Campaign = Campaign with { InitialRoles = Array.AsReadOnly(roles) };
     }
 
     /// <summary>Promotes Undetermined records in <see cref="ObjectTable"/> using non-conflicting

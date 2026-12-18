@@ -26,7 +26,7 @@ public sealed partial class ClassicBattleSession
                 bool ally = IsDefensiveMagic(obj, magic);
                 AddTargets(BattleCommandKind.Magic, objectId, ally, IsMagicApplyToAll(obj, magic, ally));
             }
-        if (cooperativeMagic[partyIndex] != 0)
+        if (CanCooperate(partyIndex))
         {
             int objectId = cooperativeMagic[partyIndex];
             var obj = boundObjectTable?.GetMagic(objectId);
@@ -38,7 +38,7 @@ public sealed partial class ClassicBattleSession
         if (boundInventory is not null)
             foreach (var slot in boundInventory.Slots)
             {
-                if (slot.ItemId == 0 || slot.Amount <= 0) continue;
+                if (slot.ItemId == 0 || !HasAvailableItem(slot.ItemId)) continue;
                 var obj = boundObjectTable?.GetItem(slot.ItemId);
                 if (obj?.IsUsable != false)
                     AddTargets(BattleCommandKind.UseItem, slot.ItemId, ally: true, obj?.IsApplyToAll == true);
@@ -59,6 +59,17 @@ public sealed partial class ClassicBattleSession
                     if (ally || enemyHp[slot] > 0)
                         options.Add(new(new(kind, partyIndex, slot, objectId), ally ? BattleCommandTarget.Ally : BattleCommandTarget.Enemy));
         }
+    }
+
+    private bool HasAvailableItem(int itemId)
+    {
+        if (boundInventory is null) return true;
+        // battle.c resets nAmountInUse on entry. Count only this turn's pending selections,
+        // so canceling a command releases its copy without mutating the inventory snapshot.
+        bool consumesOnUse = boundObjectTable?.GetItem(itemId)?.IsConsuming != false;
+        int reserved = itemSelections.Count(selection => selection is { } item && item.ItemObjectId == itemId
+            && (item.IsThrow || consumesOnUse));
+        return boundInventory.GetAmount(itemId) > reserved;
     }
 
     /// <summary>The manual player command selection boundary.</summary>

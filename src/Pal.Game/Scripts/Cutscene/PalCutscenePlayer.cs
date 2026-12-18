@@ -448,9 +448,8 @@ public sealed class PalCutscenePlayer : IDisposable
 
             case EndingStepKind.PlayCdOrMusic:
             {
-                // No physical CD-Audio drive in Godot runtime: apply RIX fallback via AudioStateMachine.
                 audio.ApplyPlayCdMusic(step.CdTrack, step.MusicId);
-                CompleteEndingStep(succeeded: false);
+                CompleteEndingStep(succeeded: audio.CdTrack == step.CdTrack);
                 return true;
             }
 

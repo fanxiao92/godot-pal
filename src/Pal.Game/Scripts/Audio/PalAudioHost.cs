@@ -58,6 +58,8 @@ public partial class PalAudioHost : Node
     public const float SilenceDb = -80.0f;
     public const float RixGeneratorBufferSeconds = 0.4f;
     private const int RixPushChunkFrames = 512;
+    // CD tracks occupy their own range in the native music catalog (PAL_CDTRACK_BASE).
+    private const int CdTrackBase = 10000;
 
     private readonly AudioStreamPlayer bgmPlayer;
     private readonly AudioStreamPlayer[] sfxPool;
@@ -72,6 +74,8 @@ public partial class PalAudioHost : Node
     private RixStreamPlayer? activeRixPlayer;
     private AudioStreamGeneratorPlayback? activeRixPlayback;
     private int sfxPoolCursor;
+    private int lastSfxId;
+    private AudioStreamPlayer? lastSfxVoice;
     private long totalSfxDispatched;
 
     public AudioStateMachine? StateMachine { get; private set; }
@@ -138,8 +142,7 @@ public partial class PalAudioHost : Node
     {
         ArgumentNullException.ThrowIfNull(stateMachine);
         StateMachine = stateMachine;
-        Manifest = manifest;
-        activeBgmId = -1;
+        BindManifest(manifest);
         activeBgmLoop = false;
         activeStreamUri = null;
         activeRixPlayer = null;
@@ -181,9 +184,27 @@ public partial class PalAudioHost : Node
     /// <summary>Replaces the loaded native audio manifest and re-syncs the active track.</summary>
     public void SetManifest(NativeAudioManifest? manifest)
     {
-        Manifest = manifest;
-        activeBgmId = -1;
+        BindManifest(manifest);
         Sync(0.0);
+    }
+
+    private void BindManifest(NativeAudioManifest? manifest)
+    {
+        Manifest = manifest;
+        lastSfxVoice = null;
+        activeBgmId = -1;
+        StateMachine?.SetAvailableCdTracks(EnumerateCdTracks(manifest));
+    }
+
+    private static IEnumerable<int> EnumerateCdTracks(NativeAudioManifest? manifest)
+    {
+        if (manifest is null)
+            yield break;
+        foreach (int id in manifest.BgmTracksById.Keys)
+        {
+            if (id > CdTrackBase)
+                yield return id - CdTrackBase;
+        }
     }
 
     /// <summary>Advances the bound <see cref="AudioStateMachine"/> by <paramref name="deltaSeconds"/>,
@@ -233,7 +254,7 @@ public partial class PalAudioHost : Node
         return new PalAudioHostSnapshot(
             CurrentBgmId: core.MusicId,
             PendingBgmId: core.PendingMusicId,
-            BgmLoop: core.Loop,
+            BgmLoop: core.CdTrack is > 0 || core.Loop,
             CdTrack: core.CdTrack,
             IsPlaying: core.IsPlaying,
             BgmStreamLoaded: bgmPlayer.Stream is not null,
@@ -273,13 +294,33 @@ public partial class PalAudioHost : Node
         }
     }
 
+    private static void ApplyWavLoop(AudioStreamWav wav, PalAudioTrackRecord record, bool loop)
+    {
+        if (loop)
+        {
+            wav.LoopBegin = record.LoopEnabled ? record.LoopBeginSample : 0;
+            wav.LoopEnd = record.LoopEnabled ? record.LoopEndSample : record.SampleCount;
+        }
+        wav.LoopMode = loop ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled;
+    }
+
     private void ApplyBgmState(AudioStateSnapshot core)
     {
-        bool trackChanged = core.MusicId != activeBgmId || core.Loop != activeBgmLoop;
-        if (trackChanged)
+        int streamId = core.CdTrack is int track ? CdTrackBase + track : core.MusicId;
+        bool loop = core.CdTrack is > 0 || core.Loop;
+        if (streamId == activeBgmId && loop != activeBgmLoop)
         {
-            activeBgmId = core.MusicId;
-            activeBgmLoop = core.Loop;
+            activeBgmLoop = loop;
+            if (activeRixPlayer is not null)
+                activeRixPlayer.Loop = activeBgmLoop;
+            else if (bgmPlayer.Stream is AudioStreamWav current && Manifest is not null)
+                ApplyWavLoop(current, Manifest.BgmTracksById[activeBgmId], activeBgmLoop);
+        }
+
+        if (streamId != activeBgmId)
+        {
+            activeBgmId = streamId;
+            activeBgmLoop = loop;
             activeRixPlayer = null;
             activeRixPlayback = null;
 
@@ -328,17 +369,7 @@ public partial class PalAudioHost : Node
                     AudioStreamWav? wav = Manifest.LoadBgmStream(activeBgmId);
                     if (wav is not null)
                     {
-                        if (activeBgmLoop)
-                        {
-                            wav.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
-                            wav.LoopBegin = record.LoopEnabled ? record.LoopBeginSample : 0;
-                            wav.LoopEnd = record.LoopEnabled ? record.LoopEndSample : record.SampleCount;
-                        }
-                        else
-                        {
-                            wav.LoopMode = AudioStreamWav.LoopModeEnum.Disabled;
-                        }
-
+                        ApplyWavLoop(wav, record, activeBgmLoop);
                         bgmPlayer.Stream = wav;
                         activeStreamUri = record.StreamUri;
                         bgmPlayer.VolumeDb = GainToDb(core.EffectiveGain * BgmVolume);
@@ -424,6 +455,9 @@ public partial class PalAudioHost : Node
         for (int i = 0; i < events.Count; i++)
         {
             AudioSoundEvent evt = events[i];
+            if (evt.SoundId == lastSfxId && lastSfxVoice is { Playing: true })
+                continue;
+
             int slot = SelectSfxSlot();
             AudioStreamWav? wav = Manifest?.LoadSfxStream(evt.SoundId);
             string? uri = Manifest is not null && Manifest.SfxTracksById.TryGetValue(evt.SoundId, out var rec)
@@ -436,7 +470,11 @@ public partial class PalAudioHost : Node
                 player.Stream = wav;
                 player.VolumeDb = EffectiveSfxVolumeDb();
                 if (IsInsideTree())
+                {
                     player.Play();
+                    lastSfxId = evt.SoundId;
+                    lastSfxVoice = player;
+                }
                 PalAssetConsumptionProbe.RecordAudioSfx(evt.SoundId);
             }
 
@@ -477,7 +515,7 @@ public partial class PalAudioHost : Node
         if (StateMachine is { Loop: false, MusicId: > 0 })
         {
             StateMachine.NotifyTrackFinished();
-            activeBgmId = 0;
+            activeBgmId = -1;
             activeStreamUri = null;
         }
     }

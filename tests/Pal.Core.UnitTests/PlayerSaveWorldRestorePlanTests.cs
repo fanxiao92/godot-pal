@@ -61,7 +61,9 @@ public sealed class PlayerSaveWorldRestorePlanTests
         }, candidate.World.PartyTrail);
         Assert.Equal(new TriggerMusicState(3, 1), candidate.Music);
         Assert.Equal(3, candidate.World.Audio.MusicId);
-        Assert.False(candidate.World.Audio.Loop);
+        // res.c restores scene music looping even when the saved script requested a one-shot.
+        Assert.Equal(candidate.Music, candidate.World.Audio.PersistedMusic);
+        Assert.True(candidate.World.Audio.Loop);
         Assert.Equal(19, candidate.World.Audio.BattleMusicId);
         Assert.Equal(Pal.Core.Audio.AudioFadePhase.FadingIn, candidate.World.Audio.FadePhase);
         candidate.World.Audio.Advance(0.5);
@@ -270,6 +272,9 @@ public sealed class PlayerSaveWorldRestorePlanTests
         var trigger = new TriggerScriptSession(events, Language(), bundle.World);
         trigger.Start("campaign", "m10a9", 1);
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        // Direct PLAYERROLES writes do not refresh the world's cached sprite numbers.
+        bundle.RoleLiveState.SetField(1, 2, 35);
+        bundle.RoleLiveState.SetField(2, 2, 0);
 
         var gate = new ExplorationSaveGate(bundle.RoleLiveState, bundle.InventoryLiveState, bundle.CashLiveState, bundle.World);
         gate.NotifyProductionUpdateCommitted();
@@ -296,6 +301,8 @@ public sealed class PlayerSaveWorldRestorePlanTests
         Assert.True(restored.World.Audio.Loop);
         Assert.Equal(21, restored.World.PlayerSpriteNumbers[0]);
         Assert.Equal(21, roles.Roles.Roles[0].SpriteNum);
+        Assert.Equal(35, restored.World.PlayerSpriteNumbers[1]);
+        Assert.Equal(0, restored.World.PlayerSpriteNumbers[2]);
         Assert.True(restored.World.PendingPlayerSpriteReload);
         Assert.Equal(16, restored.World.AllObjects.Single(o => o.Id == 1).Layer);
         Assert.Equal(0, restored.World.AllObjects.Single(o => o.Id == 2).Layer);

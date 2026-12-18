@@ -140,7 +140,9 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(frozen, BattleSetupJson.Serialize(copy));
         Assert.Equal(0x12345678u, random.CurrentState);
         Assert.True(copy.State.Script.AutoBattle);
-        Assert.False(BattleSession.StartHeadless(copy, data).Current.AutoBattle);
+        var started = BattleSession.StartHeadless(copy, data);
+        Assert.True(started.Current.AutoBattle);
+        Assert.Equal(ClassicBattlePhase.Resolving, started.Current.Phase);
         poisons.TryAddPoison(0, 44, 0, poisonLevel: 1);
         var unchanged = trigger.CaptureBattleSetup(data.DataVersion, seed.Configuration);
         Assert.True(unchanged.State.PoisonLevels.Count == 0, "World capture must omit unchanged fixed poison levels.");
@@ -398,6 +400,58 @@ public sealed class BattleSetupEntryTests
         var result = Assert.IsType<BattleResult>(battle.Result);
         Assert.True(result.State.Cash == 123, "Ignored scene changes must preserve later scene branches.");
         Assert.Equal(target == 7 ? 7 : 6, result.State.Script.EffectiveSceneId);
+    }
+
+    [Fact]
+    public void Scripted_battle_entry_keeps_live_vitals_above_the_current_maxima()
+    {
+        var (setup, data, _) = Input();
+        var roles = new RoleLiveState(setup.State.Roles);
+        roles.SetField(0, 9, 151);
+        roles.SetField(0, 10, 51);
+        setup = setup with { State = setup.State with { Roles = roles.Roles.Values.ToArray() } };
+
+        var battle = BattleSession.StartHeadless(setup, data);
+
+        var player = Assert.Single(battle.Current.Players);
+        Assert.Equal((151, 150, 51, 50), (player.Hp, player.MaxHp, player.Mp, player.MaxMp));
+    }
+
+    [Fact]
+    public void Restored_weapon_sound_reaches_combat_and_script_changes_survive_settlement()
+    {
+        var scripts = Scripts(
+            Command(1, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 1, ["field"] = 74, ["value"] = 59 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, battleEndScript: 1);
+        var roles = new RoleLiveState(setup.State.Roles);
+        roles.SetField(0, 70, 47);
+        setup = setup with { State = setup.State with { Roles = roles.Roles.Values.ToArray() } };
+        var battle = BattleSession.FromJsonHeadless(BattleSetupJson.Serialize(setup), data.ExportJson());
+        battle.SelectAttack(0, 0);
+        battle.Advance();
+
+        var settled = new RoleLiveState(Assert.IsType<BattleResult>(battle.Result).State.Roles);
+        Assert.Contains(battle.Events.SelectMany(e => e.Sounds),
+            sound => sound.Kind == BattleSfxKind.PlayerWeapon && sound.SoundId == 47);
+        Assert.Equal(47, settled.GetField(0, 70));
+        Assert.Equal(59, settled.GetField(0, 74));
+    }
+
+    [Fact]
+    public void Collect_enemy_wraps_the_setup_word_without_a_world()
+    {
+        var scripts = Scripts(
+            Command(1, 0x33, "collectEnemyForItems", new() { ["to"] = "L0002" }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1,
+            enemy: new ClassicBattleEnemy(7, 0, 1, 0, 0, 0, 1) { CollectValue = 65535 });
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        battle.Advance();
+
+        Assert.Equal(11, Assert.IsType<BattleResult>(battle.Result).State.Script.CollectValue);
+        Assert.Equal(12, setup.State.Script.CollectValue);
     }
 
     [Fact]
@@ -868,13 +922,14 @@ public sealed class BattleSetupEntryTests
         setup = setup with { State = setup.State with { Script = setup.State.Script with { AutoBattle = globalAuto } } };
         string source = BattleSetupJson.Serialize(setup);
         var session = BattleSession.StartHeadless(setup, data);
-        Assert.False(session.Current.AutoBattle);
+        Assert.Equal(globalAuto, session.Current.AutoBattle);
+        Assert.Equal(globalAuto ? ClassicBattlePhase.Resolving : ClassicBattlePhase.Selecting, session.Current.Phase);
         session.SelectAutoBattle();
         Assert.True(session.Current.AutoBattle);
         Assert.True(session.State.Script.AutoBattle == globalAuto,
             "Combat auto controls must preserve the captured script-global auto flag.");
         session.DisableAutoBattle();
-        Assert.False(session.Current.AutoBattle);
+        Assert.Equal(globalAuto, session.Current.AutoBattle);
         Assert.True(session.State.Script.AutoBattle == globalAuto,
             "Combat auto controls must preserve the captured script-global auto flag.");
         Assert.Equal(source, BattleSetupJson.Serialize(setup));

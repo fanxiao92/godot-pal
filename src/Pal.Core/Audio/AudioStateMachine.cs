@@ -66,6 +66,9 @@ public sealed class AudioStateMachine
     private double fadeElapsed;
     private double fadeStartGain = 1.0;
 
+    // A null catalog keeps the legacy all-or-nothing capability for standalone callers.
+    private HashSet<int>? cdTracks;
+    private int cdFallbackMusicId;
     public bool CdAvailable { get; set; }
     public int MusicId { get; private set; }
     public int? PendingMusicId { get; private set; }
@@ -98,6 +101,8 @@ public sealed class AudioStateMachine
     {
         _logger = source._logger;
         CdAvailable = source.CdAvailable;
+        cdTracks = source.cdTracks; // Replaced as a whole, never mutated.
+        cdFallbackMusicId = source.cdFallbackMusicId;
         MusicId = source.MusicId;
         PendingMusicId = source.PendingMusicId;
         Loop = source.Loop;
@@ -187,12 +192,23 @@ public sealed class AudioStateMachine
             throw new ArgumentOutOfRangeException(nameof(fadeSeconds), "fadeSeconds must be a finite non-negative number.");
 
         int targetId = musicId < 0 ? 0 : musicId;
-        if (targetId > 0)
-            CdTrack = null;
+        CdTrack = null;
 
         if (targetId == MusicId && PendingMusicId is null)
         {
             Loop = loop;
+            return;
+        }
+
+        // A replacement track may change the incoming fade, never the outgoing clock.
+        // Explicit immediate stops (including handoff to CD) still silence the current track.
+        double halfFade = fadeSeconds / 2.0;
+        if (FadePhase == AudioFadePhase.FadingOut && (targetId > 0 || fadeSeconds > 0.0))
+        {
+            PendingMusicId = targetId;
+            PendingLoop = loop;
+            fadeInDuration = halfFade;
+            AudioLog.MusicTransition(_logger, targetId, loop, fadeSeconds, FadePhase);
             return;
         }
 
@@ -211,8 +227,6 @@ public sealed class AudioStateMachine
             AudioLog.MusicTransition(_logger, MusicId, Loop, fadeSeconds, FadePhase);
             return;
         }
-
-        double halfFade = fadeSeconds / 2.0;
 
         // rixplay.cpp:115: no currently playing music skips fade-out and enters fade-in directly.
         if (MusicId <= 0)
@@ -237,16 +251,6 @@ public sealed class AudioStateMachine
             fadeElapsed = 0.0;
             CurrentGain = 0.0;
             AudioLog.MusicTransition(_logger, MusicId, Loop, fadeSeconds, FadePhase);
-            return;
-        }
-
-        // rixplay.cpp:354-361: already fading out keeps fade-out running and updates target + fade-in time.
-        if (FadePhase == AudioFadePhase.FadingOut)
-        {
-            PendingMusicId = targetId;
-            PendingLoop = loop;
-            fadeInDuration = halfFade;
-            AudioLog.MusicTransition(_logger, targetId, loop, fadeSeconds, FadePhase);
             return;
         }
 
@@ -292,28 +296,41 @@ public sealed class AudioStateMachine
         PlayMusic(0, loop: false, fadeSeconds);
     }
 
+    /// <summary>Replaces the host's available CD track numbers, falling back if the active track was removed.</summary>
+    public void SetAvailableCdTracks(IEnumerable<int> tracks)
+    {
+        cdTracks = tracks.Where(track => track is > 0 and <= short.MaxValue).ToHashSet();
+        CdAvailable = cdTracks.Count > 0;
+        if (CdTrack is int active && !cdTracks.Contains(active))
+            PlayMusic(cdFallbackMusicId, loop: cdFallbackMusicId > 0, fadeSeconds: 0.0);
+    }
+
+    private bool TryPlayCdTrack(int track, int fallbackMusicId)
+    {
+        if (!CdAvailable || track <= 0 || (cdTracks is not null && !cdTracks.Contains(track)))
+            return false;
+
+        PlayMusic(0, loop: false, fadeSeconds: 0.0);
+        CdTrack = track;
+        cdFallbackMusicId = fallbackMusicId;
+        return true;
+    }
+
     /// <summary>script.c 0x00A3 playCdMusic: persists fallbackMusicId; uses CD when available, else falls back to RIX.</summary>
     public void ApplyPlayCdMusic(int track, int fallbackMusicId)
     {
         int normalizedFallback = Math.Max(0, fallbackMusicId);
         PersistedMusic = new TriggerMusicState(normalizedFallback, 0);
 
-        if (CdAvailable)
+        int effectiveTrack = unchecked((short)track);
+        if (CdAvailable && effectiveTrack is -1 or -2 && CdTrack is > 0)
         {
-            int effectiveTrack = track == -1 ? -2 : track;
-            if (effectiveTrack == -2 && CdTrack is > 0)
-                return;
-
-            if (effectiveTrack > 0)
-            {
-                PlayMusic(0, loop: false, fadeSeconds: 0.0);
-                CdTrack = effectiveTrack;
-                return;
-            }
+            cdFallbackMusicId = normalizedFallback;
+            return;
         }
 
-        CdTrack = null;
-        PlayMusic(normalizedFallback, loop: true, fadeSeconds: 0.0);
+        if (!TryPlayCdTrack(effectiveTrack, normalizedFallback))
+            PlayMusic(normalizedFallback, loop: true, fadeSeconds: 0.0);
     }
 
     /// <summary>Enqueues a one-shot SFX request (script.c 0x0047 / battle implicit SFX). Uses abs(soundId).</summary>
@@ -344,6 +361,12 @@ public sealed class AudioStateMachine
         if (Loop || MusicId <= 0)
             return;
 
+        if (FadePhase == AudioFadePhase.FadingOut)
+        {
+            CompleteFadeOutSwitch();
+            return;
+        }
+
         MusicId = 0;
         FadePhase = AudioFadePhase.Idle;
         CurrentGain = 0.0;
@@ -359,15 +382,8 @@ public sealed class AudioStateMachine
     /// <summary>main.c:290-294: title splash tries CD track 7, falling back to RIX track 5 with 2.0s fade.</summary>
     public void EnterTitleSplash()
     {
-        if (CdAvailable)
-        {
-            PlayMusic(0, loop: false, fadeSeconds: 0.0);
-            CdTrack = TitleSplashCdTrack;
-            return;
-        }
-
-        CdTrack = null;
-        PlayMusic(TitleSplashMusicId, loop: true, fadeSeconds: 2.0);
+        if (!TryPlayCdTrack(TitleSplashCdTrack, TitleSplashMusicId))
+            PlayMusic(TitleSplashMusicId, loop: true, fadeSeconds: 2.0);
     }
 
     /// <summary>uigame.c:114: opening title menu plays RIX track 4 looping with 1.0s fade.</summary>
@@ -404,8 +420,8 @@ public sealed class AudioStateMachine
         PersistedMusic = music;
         CdTrack = null;
         int musicId = music?.MusicId ?? 0;
-        bool loop = music is null || music.Mode != 1;
-        PlayMusic(musicId, loop, fadeSeconds: 1.0);
+        // A one-shot flag belongs to the script request, not to resumed scene playback.
+        PlayMusic(musicId, loop: musicId > 0, fadeSeconds: 1.0);
     }
 
     /// <summary>play.c:56-76: scene transitions preserve current world BGM seamlessly until onEnter changes it.</summary>
