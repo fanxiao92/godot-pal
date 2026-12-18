@@ -154,6 +154,37 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Held_navigation_repeats_after_200_then_75_ms_without_catchup_or_leaking_into_targets()
+    {
+        var (menu, _, _) = Menu();
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1000);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1200);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1201);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1276);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1277);
+        Assert.Equal(3, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(null, 1300);
+        menu.Press(ExplorationMenuKey.Left);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 1400);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 2500);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 2576);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 3000);
+        Assert.Equal(0, menu.SelectedUseRole);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Confirm, 3100);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Confirm, 3600);
+        Assert.Null(menu.PendingItemUse);
+    }
+
+    [Fact]
     public void Item_grid_pages_twenty_one_entries_and_clamps_to_the_short_last_row()
     {
         var stock = Enumerable.Range(300, 23).Select(id => new InventorySlot(id, 1, 0)).ToArray();

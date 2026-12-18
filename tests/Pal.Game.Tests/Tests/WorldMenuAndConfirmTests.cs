@@ -278,6 +278,69 @@ public class WorldMenuAndConfirmTests
         }
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task World_inventory_grid_accepts_page_home_end_and_keypad_navigation()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Items);
+        var menu = host.Main.Menu!;
+        AssertThat(menu.ItemsView().Count).IsEqual(24);
+        await Move(Key.Kp2, 3);
+        await Move(Key.Kp6, 4);
+        await Move(Key.Kp8, 1);
+        await Move(Key.Kp4, 0);
+        await Move(Key.Pagedown, 21);
+        await Move(Key.End, 23);
+        await Move(Key.Pageup, 2);
+        await Move(Key.Home, 0);
+        await Move(Key.Kp3, 21);
+        await Move(Key.Kp9, 0);
+        await Move(Key.Kp1, 23);
+        await Move(Key.Kp7, 0);
+        host.AssertHealthy();
+
+        async Task Move(Key key, int expected)
+        {
+            host.Tap(key);
+            await host.Wait(() => true);
+            AssertThat(menu.SelectedEquipItem).IsEqual(expected);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_grid_repeats_held_direction_without_OS_echo_and_stops_on_release()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Equipment);
+        var menu = host.Main.Menu!;
+        host.Hold(Key.Right);
+        await host.Wait(() => true);
+        ulong start = Time.GetTicksMsec();
+        await host.Wait(() => Time.GetTicksMsec() - start >= 350, maxFrames: 10000);
+        host.Release(Key.Right);
+        int released = menu.SelectedEquipItem;
+        AssertThat(released).IsGreater(1);
+        start = Time.GetTicksMsec();
+        await host.Wait(() => Time.GetTicksMsec() - start >= 250, maxFrames: 10000);
+        AssertThat(menu.SelectedEquipItem).IsEqual(released);
+        host.AssertHealthy();
+    }
+
+    private static async Task OpenLongInventory(MultiSceneWorldHostTests.WorldHost host, ExplorationMenuPage page)
+    {
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        foreach (int id in Enumerable.Range(201, 22)) host.Main.WorldInventory!.AddItem(id, 7);
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        host.Tap(Key.Down);
+        if (page == ExplorationMenuPage.Items) host.Tap(Key.Down);
+        await host.Wait(() => host.Main.Menu!.Entries[host.Main.Menu.SelectedEntry].Page == page);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.Menu!.Mode is ExplorationMenuMode.EquipItems or ExplorationMenuMode.Items);
+    }
+
     private static string BuildMenuAndConfirmCommandsJson() => """
         [
           {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
@@ -318,7 +381,12 @@ public class WorldMenuAndConfirmTests
         public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         public string DialogueDirUri => RootUri + "/Dialogue/Dialogue";
 
-        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100)
+        private readonly string saveRoot = "user://menu-grid-" + Guid.NewGuid().ToString("N");
+
+        public MultiSceneWorldHostTests.WorldHost CreateHost() => new(GameSceneConfiguration.Create(
+            assetRootUri: RootUri, titleMenu: false, language: "zh-Hans", saveDirectory: saveRoot, battleSeed: 1));
+
+        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100, bool longGrid = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -440,6 +508,14 @@ public class WorldMenuAndConfirmTests
             campaign.Magics.Add(new PalCampaignMagic { MagicId = 1, CostMp = 8 });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 170, View = "magic", RawWords = [1, 0, 10, 8, 0, 0, 1] });
 
+            if (longGrid)
+            {
+                foreach (int id in Enumerable.Range(201, 22))
+                {
+                    campaign.WordsZhHans[id] = $"I{id}";
+                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "item", RawWords = [0, 0, 0, 0, 0, 0, 4] });
+                }
+            }
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 180, View = "poison", RawWords = [2, 0x20, 0, 0, 0, 0, 0] });
             campaign.WordsZhHans[180] = "毒";
             campaign.WordsZhHans[36] = "李逍遥";
@@ -531,6 +607,7 @@ public class WorldMenuAndConfirmTests
 
         public void Dispose()
         {
+            CleanupNamespace(saveRoot);
             string full = ProjectSettings.GlobalizePath(RootUri);
             if (Directory.Exists(full)) Directory.Delete(full, true);
         }

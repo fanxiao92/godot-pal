@@ -1313,8 +1313,20 @@ public partial class Main
                 }
                 else
                 {
+                    // A fresh edge resets the repeat delay even if release + re-press
+                    // both arrived between updates. Never carry a hold into a new layer.
+                    ulong now = Time.GetTicksMsec();
+                    if (pendingMenuKeys.Count != 0) menu.UpdateNavigationRepeat(null, now);
                     foreach (ExplorationMenuKey key in pendingMenuKeys)
+                    {
+                        var before = menu.Mode;
                         menu.Press(key);
+                        if (menu.Mode != before) heldMenuNavigation = null;
+                        if (menu.Mode is ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
+                            or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess
+                            || menu.PendingSave is not null || menu.PendingLoad is not null) break;
+                    }
+                    menu.UpdateNavigationRepeat(heldMenuNavigation?.Verb, now);
 
                     if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
                     {
@@ -1514,6 +1526,7 @@ public partial class Main
 
     private void FreeWorldMenuView()
     {
+        heldMenuNavigation = null;
         worldSlotSavedTimes = null;
         worldSlotLabels = null;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView))

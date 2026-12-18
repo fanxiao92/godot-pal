@@ -255,6 +255,9 @@ public sealed class ExplorationMenuSession
     private readonly bool hasExtendedSystemItems;
     private readonly ExplorationSystemMenuLabels systemLabels;
     private ExplorationSystemAudioSettings systemAudioSettings;
+    private ExplorationMenuKey? repeatKey;
+    private ExplorationMenuMode repeatMode;
+    private ulong nextRepeatMs;
 
     public ExplorationMenuSession(IReadOnlyList<ExplorationMenuEntry> entries, IReadOnlyList<ExplorationMenuMember> party,
         RoleLiveState roles, BattleEquipmentState equipment, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
@@ -541,6 +544,31 @@ public sealed class ExplorationMenuSession
         if (Mode != ExplorationMenuMode.Closed) throw new InvalidOperationException("The menu is already open.");
         inventory?.Compress();
         Mode = ExplorationMenuMode.MainMenu;
+    }
+
+    /// <summary>Poll after dispatching key edges. input.c PAL_UpdateKeyboardState uses strict
+    /// deadlines, one repeat per update and no catch-up after a slow frame. Never repeat actions.</summary>
+    public void UpdateNavigationRepeat(ExplorationMenuKey? held, ulong nowMs)
+    {
+        if (held is null or ExplorationMenuKey.Confirm or ExplorationMenuKey.Cancel
+            || Mode is ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
+                or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess
+            || PendingSave is not null || PendingLoad is not null)
+        {
+            repeatKey = null;
+            return;
+        }
+        if (repeatKey != held || repeatMode != Mode)
+        {
+            repeatKey = held;
+            repeatMode = Mode;
+            nextRepeatMs = nowMs + 200;
+        }
+        else if (nowMs > nextRepeatMs)
+        {
+            nextRepeatMs = nowMs + 75;
+            Press(held.Value);
+        }
     }
 
     public void Press(ExplorationMenuKey key)
