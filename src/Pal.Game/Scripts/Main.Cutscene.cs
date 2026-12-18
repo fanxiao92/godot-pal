@@ -187,7 +187,7 @@ public partial class Main
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
-            worldTitleMenu.StartIntroSequence();
+            worldTitleMenu.StartIntroSequence(worldRandom!.CurrentState);
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
             MainLog.TitleMenuStarted(logger, worldTitleMenu.Phase.ToString(), selected.CutsceneManifest ?? "none");

@@ -254,6 +254,41 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Title_splash_unrolls_one_row_per_tick_and_moves_multiple_independently_phased_markers()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var controller = new PalTitleMenuController(player, screen, new Pal.Core.Audio.AudioStateMachine(), _ => false);
+            controller.StartIntroSequence();
+            controller.PressConfirm();
+            byte Index(int x, int y) => player.CanvasRg8Buffer![(y * 320 + x) * 2];
+            AssertThat(Index(255, 10)).IsEqual((byte)71);
+            AssertThat(Index(255, 11)).IsEqual((byte)44);
+            controller.Advance(85);
+            AssertThat(Index(255, 11)).IsEqual((byte)71);
+            AssertThat(Index(255, 12)).IsEqual((byte)44);
+            controller.Advance(299 * 85);
+            AssertThat(Index(255, 13)).IsEqual((byte)71);
+            // After 300 ticks all nine 4x4 markers are inside the screen, below the title.
+            var markers = new List<(int X, int Y, byte Color)>();
+            for (int y = 99; y < 183; y++)
+            for (int x = 0; x < 304; x++)
+                if (Index(x, y) is 73 or 74) markers.Add((x, y, Index(x, y)));
+            AssertThat(markers.Count).IsGreater(16);
+            controller.Advance(85);
+            foreach (var point in markers.Where(p => p.X > 0))
+                AssertThat(Index(point.X - 1, point.Y)).IsEqual((byte)(point.Color == 73 ? 74 : 73));
+            controller.PressCancel();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(Index(255, 10)).IsEqual((byte)22);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Title_intro_and_main_menu_apply_win95_bgm_and_pat_1_3_palettes()
     {
         using var cutscenes = new SyntheticCutsceneFixture();
@@ -293,7 +328,23 @@ public class CutsceneTitleAndEndingTests
             AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroTitleSplash);
             AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TitleSplashPaletteId);
             AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(1);
+            AssertThat(compositor.Palette.ActivePalette[0].R).IsEqual((byte)0);
+            byte Background(int y) => player.CanvasRg8Buffer![y * 320 * 2];
+            AssertThat(Background(0)).IsEqual((byte)33);
+            AssertThat(Background(1)).IsEqual((byte)44);
+            controller.Advance(84);
+            AssertThat(Background(1)).IsEqual((byte)44);
+            controller.Advance(1);
+            AssertThat(Background(1)).IsEqual((byte)33);
+            controller.Advance(7415);
+            AssertThat(compositor.Palette.ActivePalette[0].R).IsEqual((byte)20);
+            AssertThat(Background(88)).IsEqual((byte)33);
+            AssertThat(Background(89)).IsEqual((byte)44);
+            controller.Advance(7500);
             AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)40); // 1 * 30 + 10
+            controller.Advance(2000);
+            AssertThat(Background(198)).IsEqual((byte)33);
+            AssertThat(Background(199)).IsEqual((byte)44);
             AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleSplashBgmMusicId);
             AssertThat(audio.MusicId).IsEqual(5);
 
@@ -752,6 +803,8 @@ public class CutsceneTitleAndEndingTests
             byte[] fbp3 = new byte[64000]; Array.Fill(fbp3, (byte)33);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0002.bin"), fbp2);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0003.bin"), fbp3);
+            byte[] fbp4 = new byte[64000]; Array.Fill(fbp4, (byte)44);
+            File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0004.bin"), fbp4);
 
             var fbpEntries = new List<object>
             {
@@ -764,6 +817,11 @@ public class CutsceneTitleAndEndingTests
                 {
                     id = 3, indicesPath = "fbp/fbp_0003.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
                     sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
+                },
+                new
+                {
+                    id = 4, indicesPath = "fbp/fbp_0004.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('5', 64), indicesSha256 = Sha256Hex(fbp4)
                 }
             };
 
