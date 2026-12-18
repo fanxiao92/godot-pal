@@ -221,11 +221,16 @@ public sealed class PoisonStatusJumpOpcodesTests
         Assert.Equal(2, world.CollectValue);
         Assert.Equal(703, session.LastTransformedItemId);
         Assert.Equal(1, inv.GetAmount(703));
+        var popup = Assert.IsType<TriggerTransitionRequest>(session.PendingTransition);
+        Assert.Equal(("showCollectedItem", 703), (popup.Kind, popup.Parameter));
+        Assert.True(session.AcknowledgeTransition(popup.Id));
 
         // When CollectValue == 0, 0x0034 jumps to L0009 (markFailed)
         world.CollectValue = 0;
         session.StartAtAddress(7, caller: 0);
         Assert.False(session.ScriptSuccess);
+        Assert.Null(session.PendingTransition);
+        Assert.Equal(1, inv.GetAmount(703));
     }
 
     [Fact]

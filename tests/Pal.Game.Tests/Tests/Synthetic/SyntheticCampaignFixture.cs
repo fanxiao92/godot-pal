@@ -618,6 +618,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
             Profile = "faithful",
             ObjectVariant = "win95",
             SourceSha256 = spec.SourceIdentity,
+            BattleEffectPreMagicIndices = spec.PreMagicIndices,
             LevelUpExp = Enumerable.Range(0, 100).Select(i => i * 100).ToArray(),
             EnemyPosX = Enumerable.Repeat(100, 25).ToArray(),
             EnemyPosY = Enumerable.Repeat(120, 25).ToArray(),
@@ -654,7 +655,8 @@ public sealed class SyntheticCampaignFixture : IDisposable
         Save(rootUri, SyntheticUiSprite.Create(), "UiSprite/Sprites/9.res");
 
         // 7. EffectSprite (DATA.MKF #10)
-        Save(rootUri, SyntheticIndexedFrame.CreateSprite(10, frameCount: 4, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
+        int effectFrames = spec.PreMagicIndices.Length == 0 ? 4 : 25 + 10 * spec.PreMagicIndices.Max();
+        Save(rootUri, SyntheticIndexedFrame.CreateSprite(10, effectFrames, width: 24, height: 24, baseColorIndex: 30), "EffectSprite/Sprites/10.res");
 
         // 8. FireEffects (FIRE.MKF)
         foreach (int fireId in spec.FireEffectIds)
@@ -966,6 +968,7 @@ internal sealed class SyntheticCampaignSpec
     public SortedSet<int> BgmTrackIds { get; } = [1, 2, 3, 4, 5];
     public SortedSet<int> SfxTrackIds { get; } = [0, 1, 28, 29, 45, 47, 78, 212];
     public SortedSet<int> EnemySpriteIds { get; } = [0, 1];
+    public int[] PreMagicIndices { get; set; } = [];
     public SortedSet<int> FighterSpriteIds { get; } = [0, 1, 2, 3, 4, 5];
     public SortedSet<int> FireEffectIds { get; } = [0, 1];
     public SortedSet<int> ItemBitmapIds { get; } = [0, 1];
@@ -1197,6 +1200,12 @@ public sealed class SyntheticCampaignBuilder
     public SyntheticCampaignBuilder WithEnemySprites(params int[] ids)
     {
         foreach (int id in ids) spec.EnemySpriteIds.Add(id);
+        return this;
+    }
+
+    public SyntheticCampaignBuilder WithPreMagicIndices(params int[] indices)
+    {
+        spec.PreMagicIndices = indices;
         return this;
     }
 

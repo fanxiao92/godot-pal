@@ -205,9 +205,11 @@ public sealed partial class PalShopView : Node2D
         for (int i = 0; i < statusLabels.Length; i++)
         {
             int y = 96 + i * 34;
-            activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I(8, y), length: 4));
+            // Both buy and sell put cash first; owned quantity and price retain their five slots.
+            bool isCash = i == 0;
+            activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I(8, y), length: isCash ? 5 : 4));
             textBuffer.DrawText(font, statusLabels[i], 14, y + 4, NormalTextPaletteIndex);
-            EmitYellowDigits(statusValues[i], 5, 50, y + 8, slices);
+            EmitYellowDigits(statusValues[i], isCash ? 6 : 5, 50, y + 8, slices);
         }
 
         // 4. Side-by-side 44..46 confirm boxes with 6px shadow
@@ -238,8 +240,8 @@ public sealed partial class PalShopView : Node2D
     {
         var sheet = uiSpriteSheet
             ?? throw new InvalidOperationException("PalShopView requires bound gpSpriteUI (PalUiSpriteSheet).");
-        int clamped = Math.Clamp(value, 0, 99999);
-        Span<int> digits = stackalloc int[5];
+        int clamped = Math.Clamp(value, 0, maxDigits == 6 ? 999999 : 99999);
+        Span<int> digits = stackalloc int[maxDigits];
         int count = 0;
         do
         {

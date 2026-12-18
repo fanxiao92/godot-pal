@@ -51,8 +51,16 @@ public sealed partial class TriggerScriptSession
     private readonly TriggerEventCollection _events;
     private readonly DialogueLanguagePackage _language;
     private int _address;
-    private int _lastCaller;
-    internal int LastCaller => _lastCaller;
+    private int _standaloneLastCaller;
+    internal int LastCaller
+    {
+        get => _world?.LastEventObject ?? _standaloneLastCaller;
+        private set
+        {
+            if (_world is not null) _world.LastEventObject = value;
+            else _standaloneLastCaller = value;
+        }
+    }
     private BattleScriptState? _battleScriptState;
     internal Func<int, int, ClassicBattleSession, (int NextEntry, bool Success)>? SetupNestedRunner { get; set; }
     internal Func<int, int, int>? SetupPrivateNestedRunner { get; set; }
@@ -66,7 +74,7 @@ public sealed partial class TriggerScriptSession
         BattleScriptState? battleScriptState = null)
     {
         Caller = caller;
-        _lastCaller = lastCaller;
+        LastCaller = lastCaller;
         ScriptSuccess = true;
         _battleScriptState = battleScriptState;
         if (lifecycle is null) return;
@@ -485,7 +493,7 @@ public sealed partial class TriggerScriptSession
         if (caller is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(caller));
         if (sourceAddress < 0 || sourceAddress >= _events.InstructionCount) throw new ArgumentOutOfRangeException(nameof(sourceAddress));
         if (sourceRequestId == Guid.Empty) throw new ArgumentException("A source request ID must be nonempty.", nameof(sourceRequestId));
-        int resolvedCaller = caller == 65535 ? _lastCaller : caller;
+        int resolvedCaller = caller == 65535 ? LastCaller : caller;
         if (sourceAddress == 0)
         {
             CallId = Guid.NewGuid();
@@ -493,7 +501,7 @@ public sealed partial class TriggerScriptSession
             SourceRequestId = sourceRequestId;
             ScriptSuccess = true;
             Caller = resolvedCaller;
-            _lastCaller = Caller;
+            LastCaller = Caller;
             ReturnEntry = _address = 0;
             Context = Context with { DelayMilliseconds = 24 };
             Complete();
@@ -509,7 +517,7 @@ public sealed partial class TriggerScriptSession
         _currentEquipPart = -1;
         _unboundIdleCount = 0;
         Caller = resolvedCaller;
-        _lastCaller = Caller;
+        LastCaller = Caller;
         _startedScriptEntry = sourceAddress;
         ReturnEntry = _address = sourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
@@ -541,7 +549,7 @@ public sealed partial class TriggerScriptSession
         if (caller is < 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(caller));
         var entry = _events.GetEntry(fileId, entryId);
         if (entry.Kind != "trigger") throw new InvalidDataException($"{fileId}.json entry {entryId} @{entry.SourceAddress:X4}: auto context is unsupported.");
-        ValidateCapabilityClosure(entry.SourceAddress, TriggerScriptContext.Event, requirements, caller == 65535 ? _lastCaller : caller);
+        ValidateCapabilityClosure(entry.SourceAddress, TriggerScriptContext.Event, requirements, caller == 65535 ? LastCaller : caller);
         return entry;
     }
 
@@ -556,8 +564,8 @@ public sealed partial class TriggerScriptSession
         ScriptSuccess = true;
         _currentEquipPart = -1;
         _unboundIdleCount = 0;
-        Caller = caller == 65535 ? _lastCaller : caller;
-        _lastCaller = Caller;
+        Caller = caller == 65535 ? LastCaller : caller;
+        LastCaller = Caller;
         _startedScriptEntry = entry.SourceAddress;
         ReturnEntry = _address = entry.SourceAddress;
         Context = Context with { DelayMilliseconds = 24 };
@@ -577,11 +585,17 @@ public sealed partial class TriggerScriptSession
     }
 
     /// <summary>Only this request's settled lifecycle completion can release the event; presentation timing belongs to the host.</summary>
-    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion)
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion) =>
+        AcknowledgeBattle(requestId, completion, null);
+
+    /// <summary>Commit an already presented private canvas with its owned result, before the outer script resumes.</summary>
+    public bool AcknowledgeBattle(Guid requestId, BattleResult? completion, IndexedCanvas64K? presentedCanvas)
     {
         if (Phase != TriggerScriptPhase.WaitingForBattle || PendingBattle is not { } request || request.Id != requestId
             || _mergedBattleRequestId == requestId || !request.Session.OwnsResult(completion)) return false;
-        MergeBattleResult(request, completion!);
+        MergeBattleResult(request, completion!, presentedCanvas);
+        // script.c 0x0007: the next instruction may itself start another battle.
+        if (_world is not null) _world.AutoBattle = false;
         // The reload diagnostic carries the enemy team/context of the battle that actually lost.
         if (completion!.Outcome == ClassicBattlePhase.Lost) _lostBattleContext = (request.EnemyTeamId, request.IsBoss);
         // script.c 0x0007: kBattleResultLost jumps operand[1] when present, kBattleResultFleed
@@ -698,7 +712,7 @@ public sealed partial class TriggerScriptSession
         _hookReturnEntry = hook.ScriptAddress;
         ScriptSuccess = true;
         Context = Context with { DelayMilliseconds = 24 };
-        _lastCaller = Caller = hook.RoleId;
+        LastCaller = Caller = hook.RoleId;
         _address = hook.ScriptAddress;
         Continue();
     }
@@ -722,7 +736,7 @@ public sealed partial class TriggerScriptSession
         // globals as any trigger entry, and its returned entry is not consumed by battle.c.
         ScriptSuccess = true;
         Context = Context with { DelayMilliseconds = 24 };
-        _lastCaller = Caller = script.EnemySlot;
+        LastCaller = Caller = script.EnemySlot;
         _address = script.ScriptAddress;
         Continue();
     }
@@ -1342,12 +1356,12 @@ public sealed partial class TriggerScriptSession
                     int calleeCaller = command.EventObjectId switch
                     {
                         0 => Caller,
-                        0xffff => _lastCaller,
+                        0xffff => LastCaller,
                         _ => command.EventObjectId,
                     };
                     _callFrames.Push(new CallFrame(Next(command), Caller));
                     Caller = calleeCaller;
-                    _lastCaller = Caller;
+                    LastCaller = Caller;
                     ScriptSuccess = true;
                     Context = Context with { DelayMilliseconds = 24 };
                     _address = _events.ResolveControlTarget(command);
@@ -1364,47 +1378,15 @@ public sealed partial class TriggerScriptSession
                     PendingConfirm = new TriggerConfirmRequest(Guid.NewGuid(), command.Position, Next(command), command.TargetAddress!.Value);
                     Phase = TriggerScriptPhase.WaitingForConfirm;
                     return;
-                case "setDialog" when command.Box is "upper" or "lower":
-                {
-                    bool playingRng = Context.PlayingRng;
-                    if (command.RngWord != 0)
-                    {
-                        // text.c:1271-1275: backup RNG still frame before drawing portrait and enter RNG dialog mode.
-                        _world?.CutsceneCanvas.Backup();
-                        _world?.RequestScreenBackup();
-                        playingRng = true;
-                    }
-                    Context = Context with
-                    {
-                        Box = command.Box,
-                        PortraitId = command.PortraitId,
-                        Color = command.Color == 0 ? Context.Color : command.Color,
-                        PlayingRng = playingRng
-                    };
-                    _address = Next(command);
-                    break;
-                }
-                case "setDialog" when command.Box is "centerWindow" or "center":
-                {
-                    bool playingRng = Context.PlayingRng;
-                    if (command.Box == "center" && command.RngWord != 0)
+                case "setDialog":
+                    if (command.StartsRngDialog)
                     {
                         _world?.CutsceneCanvas.Backup();
                         _world?.RequestScreenBackup();
-                        playingRng = true;
                     }
-                    // text.c: the centered boxes carry no portrait; the plain center box is the
-                    // retail game-over presentation (e.g. the Lost branch after fadeToRed).
-                    Context = Context with
-                    {
-                        Box = command.Box,
-                        PortraitId = 0,
-                        Color = command.Color == 0 ? Context.Color : command.Color,
-                        PlayingRng = playingRng
-                    };
+                    SetDialogContext(command);
                     _address = Next(command);
                     break;
-                }
                 case "randomJump" when _battleRandom is not null:
                     // script.c 3301-3312: the production draw is taken when at or above the rate; the
                     // other successor stays untouched, consuming exactly one draw per jump command.
@@ -1468,14 +1450,14 @@ public sealed partial class TriggerScriptSession
                     break;
                 case "restoreScreen":
                     // script.c 0x008E: PAL_ClearDialog(TRUE) + VIDEO_RestoreScreen + VIDEO_UpdateScreen.
-                    Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };
+                    Context = Context with { Box = "upper", PortraitId = 0 };
                     ScreenRestoreCount++;
                     _world?.RequestScreenRestore();
                     _address = Next(command);
                     break;
                 case "showDialog":
                     var content = ReadDisplay(ref _address);
-                    var display = new DialogueDisplaySession(content.Block, Context.Color, 0, Context.DelayMilliseconds);
+                    var display = new DialogueDisplaySession(content.Block, Context.Color, 0, Context.DelayMilliseconds, Context.Box);
                     if (display.Current.Phase == DialogueDisplayPhase.Completed && !display.Current.ClearDisplay)
                     {
                         Context = Context with { Color = display.TextColor, DelayMilliseconds = display.DelayMilliseconds };
@@ -1504,17 +1486,19 @@ public sealed partial class TriggerScriptSession
                         _world.CutsceneCanvas.Restore();
                         _world.RequestScreenRestore();
                     }
-                    else if (_world.NeedToFadeIn)
+                    else if (ActiveBattle is null)
                     {
-                        // script.c 0x0005 -> PAL_MakeScene (scene.c:503-508):
-                        // redraw draws the scene and fades the palette back in when NeedToFadeIn is armed.
-                        _world.NeedToFadeIn = false;
-                        fadeInSpec = ScreenTransitionSpec.FadeIn(1, _world.PaletteId, _world.NightPalette);
+                        if (command.UpdateGestures != 0)
+                            _world.ResetPartyGesturesToStanding();
+                        if (_world.NeedToFadeIn)
+                        {
+                            // script.c 0x0005 -> PAL_MakeScene (scene.c:503-508):
+                            // redraw draws the scene and fades the palette back in when NeedToFadeIn is armed.
+                            _world.NeedToFadeIn = false;
+                            fadeInSpec = ScreenTransitionSpec.FadeIn(1, _world.PaletteId, _world.NightPalette);
+                        }
                     }
-                    PendingTransition = new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "redraw",
-                        (command.Frames == 0 ? 1 : command.Frames) * 60,
-                        ScreenTransition: fadeInSpec,
-                        RestoreRngBackup: restoreRngBackup);
+                    PendingTransition = TriggerTransitionRequest.Redraw(command, restoreRngBackup, fadeInSpec);
                     _address = Next(command);
                     Phase = TriggerScriptPhase.WaitingForTransition;
                     return;
@@ -1543,9 +1527,9 @@ public sealed partial class TriggerScriptSession
                     if (PendingBattle is null && _setupLifecycle is null && onTeleport != 0)
                     {
                         if (_battleScriptState is not null)
-                            ValidateCapabilityClosure(onTeleport, TriggerScriptContext.Event, caller: _lastCaller);
+                            ValidateCapabilityClosure(onTeleport, TriggerScriptContext.Event, caller: LastCaller);
                         _callFrames.Push(new CallFrame(Next(command), Caller));
-                        Caller = _lastCaller;
+                        Caller = LastCaller;
                         ScriptSuccess = true;
                         Context = Context with { DelayMilliseconds = 24 };
                         _address = onTeleport;
@@ -1647,6 +1631,7 @@ public sealed partial class TriggerScriptSession
     {
         if (_callFrames.Count == 0) return false;
         _currentEquipPart = -1;
+        EndDialog();
         var frame = _callFrames.Pop();
         Caller = frame.Caller;
         _address = frame.Continuation;
@@ -1781,9 +1766,21 @@ public sealed partial class TriggerScriptSession
             return;
         }
         Phase = TriggerScriptPhase.Completed;
-        Context = new TriggerDialogueContext("upper", 0, DialogueTextTokenizer.DefaultColor, false, Context.DelayMilliseconds);
+        EndDialog();
         EventsLog.ScriptCompleted(_logger, _startedScriptEntry, Phase, ScriptSuccess, ReturnEntry);
     }
+
+    // Only PAL_EndDialog clears the RNG mode; changing boxes does not end the dialogue.
+    private void SetDialogContext(TriggerCommand command) => Context = Context with
+    {
+        Box = command.Box!,
+        PortraitId = command.PortraitId,
+        Color = command.Color == 0 ? Context.Color : command.Color,
+        PlayingRng = Context.PlayingRng || command.StartsRngDialog
+    };
+
+    private void EndDialog() =>
+        Context = new TriggerDialogueContext("upper", 0, DialogueTextTokenizer.DefaultColor, false, Context.DelayMilliseconds);
 }
 
 public sealed record TriggerDialogueContext(string Box, int PortraitId, int Color, bool PlayingRng, int DelayMilliseconds);
@@ -1813,7 +1810,17 @@ public sealed record TriggerMovementRequest(Guid Id, TriggerPosition Position, i
 /// ScreenTransitionSpec, RngPlaybackSpec, or BattleMagicCastSegmentSpec.</summary>
 public sealed record TriggerTransitionRequest(Guid Id, TriggerPosition Position, string Kind, int Parameter,
     ScreenTransitionSpec? ScreenTransition = null, RngPlaybackSpec? RngPlayback = null, bool RestoreRngBackup = false,
-    BattleMagicCastSegmentSpec? MagicCastSegment = null);
+    BattleMagicCastSegmentSpec? MagicCastSegment = null)
+{
+    internal static TriggerTransitionRequest Redraw(TriggerCommand command, bool restoreRng, ScreenTransitionSpec? fadeIn = null) =>
+        new(Guid.NewGuid(), command.Position, command.Op, restoreRng ? 0 : Math.Max(1, command.Frames) * 60,
+            ScreenTransition: fadeIn, RestoreRngBackup: restoreRng);
+
+    /// <summary>Scene-driven transitions advance on the world clock, not a host delay.</summary>
+    public int SceneFrameCount => ScreenTransition is { RequiresSceneUpdatePerStep: true } spec
+        ? spec.StepCount : Kind == "moveViewport" ? Parameter : 0;
+    public int SceneFramesCompleted { get; internal set; }
+}
 /// <summary>The parked 0x00A0 quitGame ending sequence (WIN95 PAL_EndingScreen, excluding PAL_AdditionalCredits).</summary>
 public sealed record TriggerEndingRequest(Guid Id, TriggerPosition Position, EndingSequenceSession Session);
 internal sealed class PrivateScriptExternalInputException : Exception;

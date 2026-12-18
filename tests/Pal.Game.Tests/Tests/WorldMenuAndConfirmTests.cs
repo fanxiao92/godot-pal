@@ -9,7 +9,9 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Events;
 using Pal.Core.Menu;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
+using Pal.Game.UI;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -42,11 +44,15 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             AssertThat(host.Main.MenuView).IsNull();
 
-            // Open formal exploration menu -> PalMenuView instantiated, visible, and exposes all 5 pages
+            // A six-digit balance must be visible before entering a submenu.
+            host.Main.WorldCash!.Credit(654321);
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
             AssertThat(host.Main.MenuView).IsNotNull();
             AssertThat(host.Main.MenuView!.Visible).IsTrue();
+            AssertThat(host.Main.MenuView.RenderedNumberDigitCount).IsEqual(6);
+            AssertThat(host.Main.MenuView.ActiveBoxPlans.Any(plan => plan.BodyRect.Position == Vector2I.Zero)).IsTrue();
+            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(10, 10)).IsEqual(((byte)0, (byte)255));
             AssertThat(host.Main.Menu!.Entries.Select(e => e.Page).ToArray()).ContainsExactly(
                 ExplorationMenuPage.Status,
                 ExplorationMenuPage.Equipment,
@@ -66,6 +72,14 @@ public class WorldMenuAndConfirmTests
             AssertThat(status.Name).IsEqual("李逍遥");
             AssertThat(status.NextLevelExperience).IsEqual(250);
             AssertThat(host.Main.MenuView!.Visible).IsTrue();
+            // Role zero has no RGM at index zero. Its PLAYERROLES avatar points at 73.
+            host.AssertHealthy();
+            AssertThat(host.Main.RoleLiveState!.Roles[status.RoleId].Avatar).IsEqual(73);
+            AssertThat(host.Main.MenuView.RenderedNumberDigitCount).IsGreater(0);
+            AssertThat(host.Main.MenuView.RenderedPortraitCount).IsEqual(1);
+            AssertThat(status.Poisons.Single().Name).IsEqual("毒");
+            // PAL_PlayerStatus uses the poison object's color plus ten, not the menu text index.
+            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(180, 160).Index).IsEqual((byte)0x2A);
 
             // Close Status -> closes entire menu and frees MenuView
             host.Tap(Key.Escape);
@@ -108,8 +122,9 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Menu!.SelectedEntry == 1);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipItems);
-            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).Contains(160);
-
+            AssertThat(host.Main.Menu!.EquipItemsView().Select(r => r.ObjectId).ToArray()).ContainsExactly(150, 160);
+            host.Tap(Key.Right); // skip the unwearable key item
+            await host.Wait(() => host.Main.Menu!.SelectedEquipItem == 1);
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.EquipRoles);
             host.Tap(Key.Enter);
@@ -139,6 +154,10 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
             AssertThat(host.Main.Menu!.ItemsView().Select(r => r.ObjectId).ToArray()).Contains(150);
 
+            // The remembered inventory cursor now points at the displaced sword.
+            AssertThat(host.Main.Menu.SelectedEquipItem).IsEqual(1);
+            host.Tap(Key.Left);
+            await host.Wait(() => host.Main.Menu.SelectedEquipItem == 0);
             // Confirm key item 150 -> runs 0x0084 script -> applyToAll closes menu cleanly
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed
@@ -199,7 +218,7 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             var world = host.Main.Dynamic!.World;
 
-            // 1) Trigger 0x000A -> visible confirm dialog appears with "否"/"是" and Yes selected
+            // A new request defaults to No. Only an explicit selection should take the Yes branch.
             AssertThat(host.Main.WorldConfirmDialogActive).IsFalse();
             AssertThat(host.Main.WorldConfirmDialogView!.IsShown).IsFalse();
 
@@ -209,13 +228,14 @@ public class WorldMenuAndConfirmTests
             AssertThat(view.IsShown).IsTrue();
             AssertThat(view.NoLabel).IsEqual("否");
             AssertThat(view.YesLabel).IsEqual("是");
-            AssertThat(view.SelectionIsYes).IsTrue();
-            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+            AssertThat(view.SelectionIsYes).IsFalse();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
 
-            // Toggle Right -> No, Left -> Yes, confirm Yes -> hides immediately and takes Yes branch (obj 2 state = 7)
             host.Tap(Key.Right);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Left);
+            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            host.Tap(Key.Right);
             await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Enter);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
@@ -223,11 +243,11 @@ public class WorldMenuAndConfirmTests
                 && world.AllObjects.Single(o => o.Id == 2).State == 7
                 && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
 
-            // 2) Trigger again -> toggle Down to No -> confirm Enter -> hides immediately and takes No branch (obj 2 state = 9)
+            // Reopening must not retain Yes. Enter alone takes the No branch (state = 9).
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
-            host.Tap(Key.Down);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            AssertThat(view.SelectionIsYes).IsFalse();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
             host.Tap(Key.Enter);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
                 && !view.IsShown
@@ -237,12 +257,16 @@ public class WorldMenuAndConfirmTests
             // Reset obj 2 state to 7 via Yes, then verify Escape cancels to No branch (state = 9)
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Enter);
             await host.Wait(() => world.AllObjects.Single(o => o.Id == 2).State == 7
                 && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
 
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown && view.SelectionIsYes);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Right);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Escape);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
                 && !view.IsShown
@@ -254,6 +278,289 @@ public class WorldMenuAndConfirmTests
         {
             CleanupNamespace(saveRoot);
         }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_inventory_grid_accepts_page_home_end_and_keypad_navigation()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Items);
+        var menu = host.Main.Menu!;
+        AssertThat(menu.ItemsView().Count).IsEqual(24);
+        await Move(Key.Kp2, 3);
+        await Move(Key.Kp6, 4);
+        await Move(Key.Kp8, 1);
+        await Move(Key.Kp4, 0);
+        await Move(Key.Pagedown, 21);
+        await Move(Key.End, 23);
+        await Move(Key.Pageup, 2);
+        await Move(Key.Home, 0);
+        await Move(Key.Kp3, 21);
+        await Move(Key.Kp9, 0);
+        await Move(Key.Kp1, 23);
+        await Move(Key.Kp7, 0);
+        host.AssertHealthy();
+
+        async Task Move(Key key, int expected)
+        {
+            host.Tap(key);
+            await host.Wait(() => true);
+            AssertThat(menu.SelectedEquipItem).IsEqual(expected);
+        }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_grid_repeats_held_direction_without_OS_echo_and_stops_on_release()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Equipment);
+        var menu = host.Main.Menu!;
+        host.Hold(Key.Right);
+        await host.Wait(() => true);
+        ulong start = Time.GetTicksMsec();
+        await host.Wait(() => Time.GetTicksMsec() - start >= 350, maxFrames: 10000);
+        host.Release(Key.Right);
+        int released = menu.SelectedEquipItem;
+        AssertThat(released).IsGreater(1);
+        start = Time.GetTicksMsec();
+        await host.Wait(() => Time.GetTicksMsec() - start >= 250, maxFrames: 10000);
+        AssertThat(menu.SelectedEquipItem).IsEqual(released);
+        host.AssertHealthy();
+    }
+
+    [TestCase(ExplorationMenuPage.Items, Timeout = 60000)]
+    [TestCase(ExplorationMenuPage.Equipment, Timeout = 60000)]
+    public async Task World_inventory_window_scrolls_seven_rows_and_previews_disabled_stock(ExplorationMenuPage page)
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, page);
+        var view = host.Main.MenuView!;
+        var text = view.TextBuffer;
+        AssertThat(text.GetPixel(215, 120).Index).IsEqual((byte)0x18); // column 3, row 7
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        AssertThat(text.GetPixel(15, 12).Index).IsEqual(page == ExplorationMenuPage.Items
+            ? PalMenuView.HighlightTextPaletteIndex : (byte)0x1C);
+        host.Tap(Key.Pagedown);
+        await host.Wait(() => true);
+        AssertThat(host.Main.Menu!.SelectedEquipItem).IsEqual(21);
+        AssertThat(text.GetPixel(15, 84).Index).IsEqual((byte)0x1C); // four preceding rows
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(text.GetPixel(215, 84).Index).IsEqual((byte)0x1C);
+        AssertThat(text.GetPixel(215, 120).Alpha).IsEqual((byte)0);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(15);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.PresentedItemBitmap?.ObjectId).IsEqual(222);
+        AssertThat(view.PresentedItemBitmap?.Bitmap).IsEqual(1);
+        AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
+        AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
+        AssertThat(text.GetPixel(75, 150).Alpha).IsEqual((byte)255);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(host.Main.Menu.SelectedEquipItem).IsEqual(23);
+        AssertThat(host.Main.Menu.Mode).IsEqual(page == ExplorationMenuPage.Items
+            ? ExplorationMenuMode.Items : ExplorationMenuMode.EquipItems);
+        AssertThat(host.Main.WorldInventory!.GetAmount(222)).IsEqual(7);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_magic_window_scrolls_five_rows_and_confirms_the_last_spell()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Up);
+        host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEntry == 3);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicList);
+        var view = host.Main.MenuView!;
+        AssertThat(menu.MagicListView().Count).IsEqual(18);
+        AssertThat(view.TextBuffer.GetPixel(209, 126).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(3); // cost 8 / caster 50
+        host.Tap(Key.Kp3);
+        await host.Wait(() => true);
+        AssertThat(menu.SelectedMagic).IsEqual(315);
+        AssertThat(view.TextBuffer.GetPixel(35, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(209, 126).Alpha).IsEqual((byte)0);
+        host.Tap(Key.Right);
+        await host.Wait(() => true);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.TextBuffer.GetPixel(122, 90).Index).IsEqual((byte)0x1C);
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(view.TextBuffer.GetPixel(209, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
+        host.Tap(Key.KpEnter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
+        AssertThat(menu.MagicTargetsView().ObjectId).IsEqual(317);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_equipment_page_tracks_each_roles_permission_stats_and_displaced_stock()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), twoMembers: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        AssertThat(host.Main.Menu!.Party.Select(m => m.RoleId).ToArray()).ContainsExactly(0, 1);
+        var inventory = host.Main.WorldInventory!;
+        inventory.AddItem(160, 11);
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Down);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipItems);
+        host.Tap(Key.Right);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipRoles);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(12); // 90,20,20,50,99 plus 12 copies
+        // The starter sword occupies the hand row of FBP 1; the empty head row stays blank.
+        AssertThat(view.TextBuffer.GetPixel(130, 77).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(130, 11).Alpha).IsEqual((byte)0);
+        AssertThat(view.TextBuffer.GetPixel(15, 108).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x18);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
+        host.Tap(Key.Kp2);
+        await host.Wait(() => true);
+        AssertThat(view.TextBuffer.GetPixel(15, 108).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x1C);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(11); // role 1 attack is 7
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(inventory.GetAmount(160)).IsEqual(12);
+        host.Tap(Key.Up);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.EquipSelection).IsEqual(161);
+        AssertThat(menu.EquipRolesView().Attributes.Attack).IsEqual(115);
+        AssertThat(menu.EquipRolesView().Amount).IsEqual(1);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(12); // attack now 3 digits, amount 1 digit
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_item_target_draws_live_attributes_and_remaining_copies_after_using_a_late_row()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), role0InitialHp: 60, longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, ExplorationMenuPage.Items);
+        host.Main.WorldInventory!.AddItem(151, 10);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(menu.SelectedEquipItem).IsEqual(24);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.ItemTargets);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(22); // level, 60/100, 50/50, five attributes and 10 copies
+        AssertThat(view.PresentedItemBitmap?.ObjectId).IsEqual(151);
+        for (int line = 0; line < 8; line++)
+            AssertThat(view.TextBuffer.GetPixel(200, 16 + line * 18).Index).IsEqual((byte)0xBB);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.ItemTargets && host.Main.WorldInventory.GetAmount(151) == 9);
+        AssertThat(menu.ItemTargetsView().Targets[0].Hp).IsEqual(90);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_magic_target_shows_target_attributes_but_charges_and_refreshes_caster_mp()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), twoMembers: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        var roles = host.Main.Dynamic!.World.RoleLiveState!;
+        roles.SetField(0, 10, 16); // caster MP
+        roles.SetField(1, 9, 60); // target HP
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Up);
+        host.Tap(Key.Up);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicCasters);
+        host.Tap(Key.Enter);
+        host.Tap(Key.Enter);
+        host.Tap(Key.Down);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
+        AssertThat(menu.SelectedMagicTarget).IsEqual(1);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(22); // 1, 60/100, 50/50, 7,20,20,50,99 and 8/16
+        for (int line = 0; line < 8; line++)
+            AssertThat(view.TextBuffer.GetPixel(200, 16 + line * 18).Index).IsEqual((byte)0xBB);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicTargets && roles.Roles[0].Mp == 8);
+        var target = menu.MagicTargetsView();
+        AssertThat(target.Targets[1].Hp).IsEqual(80);
+        AssertThat(target.Targets[1].Mp).IsEqual(50);
+        AssertThat(target.CasterMp).IsEqual(8);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        host.AssertHealthy();
+    }
+
+    private static async Task OpenLongInventory(MultiSceneWorldHostTests.WorldHost host, ExplorationMenuPage page)
+    {
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        foreach (int id in Enumerable.Range(201, 22)) host.Main.WorldInventory!.AddItem(id, 7);
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        host.Tap(Key.Down);
+        if (page == ExplorationMenuPage.Items) host.Tap(Key.Down);
+        await host.Wait(() => host.Main.Menu!.Entries[host.Main.Menu.SelectedEntry].Page == page);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.Menu!.Mode is ExplorationMenuMode.EquipItems or ExplorationMenuMode.Items);
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Menu_item_wait_and_scroll_advance_the_scene_without_resuming_exploration()
+    {
+        var commands = JsonNode.Parse(BuildMenuAndConfirmCommandsJson())!.AsArray();
+        commands[1] = JsonNode.Parse("""{"label":"L0001","op":"setAutoEntry","eventObjectId":2,"entry":12,"next":"L0002","source":{"index":1,"opcode":36,"operands":[2,12,0]}}""");
+        commands[2] = JsonNode.Parse("""{"label":"L0002","op":"waitUpdate","frames":2,"runTriggers":0,"updateGestures":0,"next":"L0003","source":{"index":2,"opcode":9,"operands":[2,0,0]}}""");
+        commands[3] = JsonNode.Parse("""{"label":"L0003","op":"moveViewport","xOffset":4,"yOffset":0,"frames":2,"next":"L0004","source":{"index":3,"opcode":127,"operands":[4,0,2]}}""");
+        commands[12] = JsonNode.Parse("""{"label":"L0012","op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0,"next":"L0013","source":{"index":12,"opcode":125,"operands":[2,1,0]}}""");
+        commands[13] = JsonNode.Parse("""{"label":"L0013","op":"goto","to":"L0012","limit":0,"next":"L0014","source":{"index":13,"opcode":3,"operands":[12,0,0]}}""");
+        using var fixture = new SyntheticMenuConfirmFixture(0, commands.ToJsonString());
+        string saveRoot = "user://menu-scene-tick-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+                assetRootUri: fixture.RootUri, titleMenu: false, language: "zh-Hans", saveDirectory: saveRoot, battleSeed: 1));
+            await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring, World.EnteringScene: false });
+            var npc = host.Main.Dynamic!.World.Objects.Single(o => o.Id == 2);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+            host.Tap(Key.Down);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.Menu!.SelectedEntry == 2);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Items);
+            host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "moveViewport");
+            AssertThat(npc.X).IsEqual(226);
+            await host.Wait(() => host.Main.WorldRenderPlan!.CameraX == 4);
+            AssertThat(npc.X).IsEqual(227);
+            AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.ItemScript);
+            await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.Closed);
+            AssertThat(host.Main.WorldRenderPlan!.CameraX).IsEqual(8);
+            AssertThat(npc.X).IsEqual(228);
+        }
+        finally { CleanupNamespace(saveRoot); }
     }
 
     private static string BuildMenuAndConfirmCommandsJson() => """
@@ -277,7 +584,10 @@ public class WorldMenuAndConfirmTests
           {"label":"L0016","op":"end","mode":"keep","next":"L0017","source":{"index":16,"opcode":0,"operands":[0,0,0]}},
           {"label":"L0017","op":"addItem","itemId":150,"count":1,"next":"L0018","source":{"index":17,"opcode":31,"operands":[150,1,0]}},
           {"label":"L0018","op":"addItem","itemId":160,"count":1,"next":"L0019","source":{"index":18,"opcode":31,"operands":[160,1,0]}},
-          {"label":"L0019","op":"end","mode":"keep","next":null,"source":{"index":19,"opcode":0,"operands":[0,0,0]}}
+          {"label":"L0019","op":"applyPoisonToPlayer","scope":1,"objectId":180,"next":"L0020","source":{"index":19,"opcode":41,"operands":[1,180,0]}},
+          {"label":"L0020","op":"end","mode":"keep","next":"L0021","source":{"index":20,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0021","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0022","source":{"index":21,"opcode":65535,"operands":[1,0,0]}},
+          {"label":"L0022","op":"end","mode":"keep","next":null,"source":{"index":22,"opcode":0,"operands":[0,0,0]}}
         ]
         """;
 
@@ -295,7 +605,13 @@ public class WorldMenuAndConfirmTests
         public string CampaignDataUri => RootUri + "/CampaignData/PalCampaignData.tres";
         public string DialogueDirUri => RootUri + "/Dialogue/Dialogue";
 
-        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100)
+        private readonly string saveRoot = "user://menu-grid-" + Guid.NewGuid().ToString("N");
+
+        public MultiSceneWorldHostTests.WorldHost CreateHost() => new(GameSceneConfiguration.Create(
+            assetRootUri: RootUri, titleMenu: false, language: "zh-Hans", saveDirectory: saveRoot, battleSeed: 1));
+
+        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100,
+            bool longGrid = false, bool twoMembers = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -322,6 +638,14 @@ public class WorldMenuAndConfirmTests
             Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            if (twoMembers)
+            {
+                // New Game starts with the leader. Use the production setParty path on scene entry.
+                parsedCmds[19] = JsonNode.Parse("""
+                    {"label":"L0019","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0020","source":{"index":19,"opcode":117,"operands":[1,2,0]}}
+                    """);
+                commandsJson = parsedCmds.ToJsonString();
+            }
             int instructionCount = parsedCmds.Count;
             string indexText = $$"""
                 {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"files":["world"]}
@@ -357,13 +681,14 @@ public class WorldMenuAndConfirmTests
                 {
                     eq[3] = 161; // starter sword equipped in Hand slot
                     magics[0] = 170; // learned exploration heal magic
+                    if (longGrid) Enumerable.Range(301, 17).Reverse().ToArray().CopyTo(magics, 1);
                 }
                 baseline.Roles.Add(new PalWorldRoleBaseline
                 {
-                    RoleId = r, SpriteNum = r + 1, Level = 1,
+                    RoleId = r, Avatar = r == 0 ? 73 : 0, SpriteNum = r + 1, Level = 1,
                     MaxHp = 100, Hp = r == 0 ? role0InitialHp : 100, MaxMp = 50, Mp = 50,
                     Equipment = eq,
-                    AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
+                    AttackStrength = r == 1 ? 7 : 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
                     WalkFrames = 3, Magic = magics,
                 });
             }
@@ -373,7 +698,7 @@ public class WorldMenuAndConfirmTests
                 FormatVersion = 1, BundleSha256 = FakeSha, ScenesSelection = "1",
                 TotalSceneCount = 1, SelectedSceneIds = [1], DefaultPaletteId = 0, DefaultLighting = "day",
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
-                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 0, 0, 0, 0, 0],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 37, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
                 GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
                 EventArchiveUri = RootUri + "/EventArchive.tres",
@@ -398,7 +723,7 @@ public class WorldMenuAndConfirmTests
             {
                 campaign.Roles.Add(new PalCampaignRole
                 {
-                    RoleId = r, NameWord = r == 0 ? 36 : 0, BattleSprite = r, SpriteNum = r + 1, Level = 1,
+                    RoleId = r, NameWord = r < 2 ? 36 + r : 0, BattleSprite = r, SpriteNum = r + 1, Level = 1,
                     MaxHp = 100, Hp = 100, MaxMp = 50, Mp = 50,
                     Equipment = new int[6], Magics = new int[32], ElementalResistance = new int[5],
                     AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
@@ -408,7 +733,7 @@ public class WorldMenuAndConfirmTests
             // Item 150: key item, usable (1) + applyToAll (16) = 17, scriptOnUse = 1 (0x0084)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 150, View = "item", RawWords = [0, 0, 1, 0, 0, 0, 17] });
             // Item 151: herb, usable (1) + consuming (8) = 9, scriptOnUse = 3
-            campaign.Objects.Add(new PalCampaignObject { ObjectId = 151, View = "item", RawWords = [0, 50, 3, 0, 0, 0, 9] });
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 151, View = "item", RawWords = [1, 50, 3, 0, 0, 0, 9] });
             // Item 160: iron sword, equipable (2) + role 0 eligible (1<<6 = 64) = 66, scriptOnEquip = 5 (part 3 Hand, +25 Atk)
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 160, View = "item", RawWords = [0, 200, 0, 5, 0, 0, 66] });
             // Item 161: wooden sword, equipable (2) + role 0 eligible (64) = 66, scriptOnEquip = 0
@@ -417,7 +742,25 @@ public class WorldMenuAndConfirmTests
             campaign.Magics.Add(new PalCampaignMagic { MagicId = 1, CostMp = 8 });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 170, View = "magic", RawWords = [1, 0, 10, 8, 0, 0, 1] });
 
+            if (longGrid)
+            {
+                foreach (int id in Enumerable.Range(301, 17))
+                {
+                    campaign.WordsZhHans[id] = $"M{id}";
+                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "magic",
+                        RawWords = [1, 0, 10, 8, id == 317 ? 21 : 0, 0, id == 316 ? 2 : 1] });
+                }
+                foreach (int id in Enumerable.Range(201, 22))
+                {
+                    campaign.WordsZhHans[id] = $"I{id}";
+                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "item",
+                        RawWords = id == 222 ? [1, 0, 0, 0, 0, 21, 4] : [0, 0, 0, 0, 0, 0, 4] });
+                }
+            }
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 180, View = "poison", RawWords = [2, 0x20, 0, 0, 0, 0, 0] });
+            campaign.WordsZhHans[180] = "毒";
             campaign.WordsZhHans[36] = "李逍遥";
+            campaign.WordsZhHans[37] = "P2";
             campaign.WordsZhHans[150] = "紫金葫芦";
             campaign.WordsZhHans[151] = "止血草";
             campaign.WordsZhHans[160] = "铁剑";
@@ -428,19 +771,31 @@ public class WorldMenuAndConfirmTests
             // Build synthetic Dialogue directory with Font.tres covering all glyphs used by PalMenuView & PalConfirmDialogView
             string glyphSource = string.Concat(
                 "0123456789:/ *X",
-                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运",
+                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运金钱一二三四五",
                 "头戴身穿披挂手持脚穿佩戴是否持有价格",
-                "李逍遥紫金葫芦止血草铁剑木剑气疗术",
+                "李逍遥紫金葫芦止血草铁剑木剑气疗术毒",
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
             var font = new PalDialogueFont { SourceIdentity = "m10-a5-synthetic-font" };
             var seenRunes = new HashSet<int>();
             foreach (Rune rune in glyphSource.EnumerateRunes())
             {
                 if (!seenRunes.Add(rune.Value)) continue;
-                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+                var bitmap = new byte[15];
+                bitmap[0] = 0x80;
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = bitmap });
             }
             Save(font, "Dialogue/Dialogue/Font.tres");
-            Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Dialogue/Language.zh-Hans.tres");
+            Save(new PalDialogueIndexedImage
+            {
+                Width = 2, Height = 2, PaletteIndices = [1, 2, 3, 4], Alpha = [255, 255, 255, 255],
+            }, "Dialogue/Dialogue/Portrait-073.tres");
+            var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
+            language.Messages.Add(new PalDialogueMessageRange
+            {
+                StartMessageId = 1, EndMessageId = 1,
+                Entries = [new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "TEST" }],
+            });
+            Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
             for (int i = 0; i < 3; i++)
             {
                 Save(new PalDialogueIndexedImage
@@ -500,6 +855,7 @@ public class WorldMenuAndConfirmTests
 
         public void Dispose()
         {
+            CleanupNamespace(saveRoot);
             string full = ProjectSettings.GlobalizePath(RootUri);
             if (Directory.Exists(full)) Directory.Delete(full, true);
         }

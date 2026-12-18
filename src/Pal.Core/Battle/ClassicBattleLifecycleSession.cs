@@ -17,6 +17,7 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
+    private readonly BattleEquipmentState? equipment;
     private ClassicBattleEndScript[] battleEndScripts;
     private bool useCurrentEnemyEndScripts;
     private readonly bool isBossBattle;
@@ -66,10 +67,22 @@ public sealed class ClassicBattleLifecycleSession
         bool isBossBattle = false,
         Func<ClassicBattleSession, int, int, int>? runEnemyScript = null,
         CashLiveState? cashLiveState = null,
-        ILoggerFactory? loggerFactory = null) =>
-        new(roles, players, enemies, growth, random, equipment, runEnemyBattleEndScripts, isBossBattle,
-            readRoleHookScript: null, cashLiveState: cashLiveState,
+        ILoggerFactory? loggerFactory = null)
+    {
+        var session = new ClassicBattleLifecycleSession(roles, players, enemies, growth, random, equipment,
+            runEnemyBattleEndScripts, isBossBattle, readRoleHookScript: null, cashLiveState: cashLiveState,
             enableCombatScripts: true, runEnemyScript: runEnemyScript, loggerFactory: loggerFactory);
+        session.RunOpeningScripts();
+        return session;
+    }
+
+    internal bool RunOpeningScripts()
+    {
+        if (activeCombat?.RunOpeningScripts() != true) return false;
+        SyncPartyFromCombat();
+        SettleCombatCompletion();
+        return true;
+    }
 
     internal ClassicBattleLifecycleSession(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
         IReadOnlyList<ClassicBattleEnemy> enemies, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth, IBattleRandom random,
@@ -98,6 +111,7 @@ public sealed class ClassicBattleLifecycleSession
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
         this.random = random;
         this.cashLiveState = cashLiveState;
+        this.equipment = equipment;
         this.isBossBattle = isBossBattle;
         foreach (var role in this.roles.Values)
         {
@@ -239,7 +253,14 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Enables auto-battle and immediately commits selections for all remaining selectable members.</summary>
+    internal void EnableStoryAutoBattle()
+    {
+        if (activeCombat is null) return;
+        activeCombat.EnableAutoBattle();
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Enables player auto-attack for all remaining selectable members.</summary>
     public void SelectAutoBattle()
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
@@ -247,7 +268,7 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Disables auto-battle so the next round returns to manual selection.</summary>
+    /// <summary>Disables player auto-attack without overriding story auto-battle.</summary>
     public void DisableAutoBattle()
     {
         if (activeCombat is null) return;
@@ -379,7 +400,7 @@ public sealed class ClassicBattleLifecycleSession
             PrimaryExperience = ApplyExperienceChange(previous.PrimaryExperience, next.PrimaryExperience, merged.PrimaryExperience),
             HiddenExperience = hidden
         });
-        activeCombat!.ApplySetupScriptMagics(previous, next);
+        activeCombat!.ApplySetupScriptCastingState(previous, next);
         Current = View(activeCombat!.Current);
     }
 
@@ -412,7 +433,7 @@ public sealed class ClassicBattleLifecycleSession
             }
             if (combat.Phase == ClassicBattlePhase.Lost)
                 attachedAudio?.EnterBattleDefeat();
-            FinishSettlement(combat);
+            FinishSettlement();
         }
         else Current = View(combat);
     }
@@ -434,6 +455,14 @@ public sealed class ClassicBattleLifecycleSession
     /// <summary>PAL_BattleWon (battle.c 1003-1330) growth half: grant the KO-accumulated rewards and
     /// grow every surviving member (primary levels, hidden tracks, magic scan). The recovery half
     /// (battle.c 1332-1349) only runs after the enemy post-victory scripts.</summary>
+    private BattleGrowthPanel GrowthPanel(BattleRoleState role) => new(
+        role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
+        equipment?.EffectiveAttack(role.RoleId, role.Attack) ?? role.Attack,
+        equipment?.EffectiveMagicPower(role.RoleId, role.MagicPower) ?? role.MagicPower,
+        equipment?.EffectiveDefense(role.RoleId, role.Defense) ?? role.Defense,
+        equipment?.EffectiveDexterity(role.RoleId, role.Dexterity) ?? role.Dexterity,
+        equipment?.EffectiveFleeRate(role.RoleId, role.FleeRate) ?? role.FleeRate);
+
     private void SettleGrowth(ClassicBattleView combat)
     {
         experienceGranted = activeCombat!.ExperienceGained;
@@ -459,27 +488,29 @@ public sealed class ClassicBattleLifecycleSession
             // in a loop; each formal level restores HP/MP to the grown maxima (battle.c 1098-1120).
             if (role.Level > MaxLevels) role.Level = MaxLevels;
             int exp = role.PrimaryExperience.Value + experienceGranted;
-            bool leveled = false;
+            BattleGrowthPanel? before = null, after = null;
             while (exp >= table[role.Level])
             {
                 exp -= table[role.Level];
                 if (role.Level < MaxLevels)
                 {
-                    leveled = true;
+                    before ??= GrowthPanel(role);
                     LevelUp(role);
                     role.Hp = role.MaxHp;
                     role.Mp = role.MaxMp;
                 }
             }
             role.PrimaryExperience.Value = exp; // (WORD)dwExp: the remainder is always below the threshold
-            if (leveled)
+            if (before is not null)
             {
+                after = GrowthPanel(role);
                 role.PrimaryExperience.Level = role.Level;
                 lifecycleSfxEvents.Add(new BattleSfxEvent(BattleSfxKind.LevelUp, 0, ActorIndex: player.PartyIndex));
             }
 
             // Hidden tracks (battle.c 1240-1262): (exp*count/total)*2 with the reference's integer
             // division order, one 1..2 stat draw per crossed threshold, fixed stat order.
+            var hiddenGains = new List<BattleHiddenGain>();
             int total = role.HiddenExperience.Values.Sum(track => track.Count);
             if (total > 0)
             {
@@ -488,15 +519,19 @@ public sealed class ClassicBattleLifecycleSession
                     BattleExperienceState track = role.HiddenExperience[name];
                     int hidden = (int)((long)experienceGranted * track.Count / total) * 2 + track.Value;
                     if (track.Level > MaxLevels) track.Level = MaxLevels;
+                    int gain = 0;
                     while (hidden >= table[track.Level])
                     {
                         hidden -= table[track.Level];
-                        GrowHiddenStat(role, name, random.NextInclusive(1, 2));
+                        int increment = random.NextInclusive(1, 2);
+                        GrowHiddenStat(role, name, increment);
+                        gain = WordAdd(gain, increment);
                         if (track.Level < MaxLevels) track.Level++;
                     }
+                    if (gain != 0) hiddenGains.Add(new(name, gain));
                     track.Value = hidden;
                 }
-                if (leveled)
+                if (before is not null)
                 {
                     // battle.c 1319-1323: the grown maxima re-sync the level-up recovery.
                     role.Hp = role.MaxHp;
@@ -514,7 +549,11 @@ public sealed class ClassicBattleLifecycleSession
                 role.Magics[slot] = row.MagicId;
                 learnedMagics.Add(row.MagicId);
             }
-            growthReports.Add(new(role.RoleId, levelBefore, role.Level, learnedMagics));
+            growthReports.Add(new(role.RoleId, levelBefore, role.Level, learnedMagics.AsReadOnly())
+            {
+                NameWord = role.NameWord, BeforeLevelUp = before, AfterLevelUp = after,
+                HiddenGains = hiddenGains.AsReadOnly(),
+            });
         }
         VictorySettlement = new(experienceGranted, cashGranted, growthReports);
     }
@@ -529,19 +568,19 @@ public sealed class ClassicBattleLifecycleSession
             role.Hp += (role.MaxHp - role.Hp) / 2;
             role.Mp += (role.MaxMp - role.Mp) / 2;
         }
-        FinishSettlement(combat);
+        FinishSettlement();
     }
 
-    /// <summary>PAL_BattleEnd cleanup (battle.c 1815-1830 through global.c 2297): timed statuses
-    /// (at most 999) clear while persistent equipment statuses survive. No inventory, poison or
-    /// extra-slot effects exist in this supported baseline. The action owner is released before
-    /// publishing a lifecycle (not raw combat) completion.</summary>
-    private void FinishSettlement(ClassicBattleView combat)
+    /// <summary>PAL_BattleEnd (battle.c 1821-1830): clear timed statuses and low-level poisons
+    /// after any victory scripts, before publishing the lifecycle completion.</summary>
+    private void FinishSettlement()
     {
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
                 if (role.Statuses[i] <= 999) role.Statuses[i] = 0;
-        lastEnemyStrikeRawDamage = activeCombat?.LastEnemyStrikeRawDamage ?? lastEnemyStrikeRawDamage;
+        activeCombat!.CurePartyPoisonsAfterBattle();
+        var combat = activeCombat.Current;
+        lastEnemyStrikeRawDamage = activeCombat.LastEnemyStrikeRawDamage;
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);
@@ -634,7 +673,14 @@ public sealed class ClassicBattleLifecycleSession
         PoisonResistance = role.PoisonResistance,
         ElementalResistance = Array.AsReadOnly(role.ElementalResistance.ToArray()),
         WalkFrames = role.WalkFrames,
-        CooperativeMagic = role.CooperativeMagic
+        CooperativeMagic = role.CooperativeMagic,
+        DeathSound = role.DeathSound,
+        AttackSound = role.AttackSound,
+        WeaponSound = role.WeaponSound,
+        CriticalSound = role.CriticalSound,
+        MagicSound = role.MagicSound,
+        CoverSound = role.CoverSound,
+        DyingSound = role.DyingSound
     };
 
     internal static void Validate(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
@@ -645,13 +691,13 @@ public sealed class ClassicBattleLifecycleSession
         var content = new TriggerBattleContent(roles, players, growth,
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [0] = enemies });
         foreach (var player in content.Players)
-            ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment);
+            ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment, enableCombatScripts);
         ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies),
             equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
     }
 
     private static void ValidateGrowthDomain(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleGrowthData growth,
-        BattleEquipmentState? equipment)
+        BattleEquipmentState? equipment, bool enableCombatScripts)
     {
         // With a declared closure the worn objects are the formal equipment semantics; without one,
         // zero equipment stays the supported domain. Settled statuses may only carry the closure's
@@ -666,8 +712,9 @@ public sealed class ClassicBattleLifecycleSession
             ? role.Statuses.Where((_, status) => status != BattleEquipmentState.PuppetStatusIndex).All(x => x == 0)
             : SettledStatusesAgree(equipment.StatusOverlay(role.RoleId), role.Statuses, role.Hp == 0));
         if (role.RoleId != player.RoleId || role.Hp != player.Hp || role.MaxHp != player.MaxHp
-            || role.Hp is < 0 or > 32767 || role.MaxHp is < 1 or > 65535 || role.Hp > role.MaxHp
-            || !Word(role.Mp) || !Word(role.MaxMp) || role.Mp > role.MaxMp || role.Level is < 0 or > 99
+            || !Word(role.Hp) || role.MaxHp is < 1 or > 65535 || !Word(role.Mp) || !Word(role.MaxMp)
+            || (!enableCombatScripts && (role.Hp > 32767 || role.Hp > role.MaxHp || role.Mp > role.MaxMp))
+            || role.Level is < 0 or > 99
             || !Word(role.Attack) || !Word(role.MagicPower) || !Word(role.Defense) || !Word(role.Dexterity) || !Word(role.FleeRate)
             || role.CoveredByRoleId is < 0 or > 5 || !equipmentAgrees || !statusesAgree
             || role.Magics is not { Count: 32 } || role.Magics.Any(x => !Word(x)))

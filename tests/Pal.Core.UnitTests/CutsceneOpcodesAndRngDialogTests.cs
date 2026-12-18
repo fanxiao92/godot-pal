@@ -170,6 +170,7 @@ public sealed class CutsceneOpcodesAndRngDialogTests
         Assert.Equal(TriggerScriptPhase.WaitingForTransition, session.Phase);
         Assert.Equal("redraw", session.PendingTransition!.Kind);
         Assert.True(session.PendingTransition.RestoreRngBackup);
+        Assert.Equal(0, session.PendingTransition.Parameter);
         Assert.Equal(new byte[] { 11, 22, 33, 44 }, world.CutsceneCanvas.Pixels[..4].ToArray());
 
         // Acknowledge redraw -> parks at 0x0037 playRng (ready for differential overlay on restored still frame)
@@ -188,17 +189,21 @@ public sealed class CutsceneOpcodesAndRngDialogTests
     }
 
     [Theory]
-    [InlineData("center", 59)]
-    [InlineData("lower", 61)]
-    public void SetDialog_center_and_lower_with_RngWord_nonzero_enter_RNG_mode_and_backup(string box, int opcode)
+    [InlineData("center", 59, 0, 1, false)]
+    [InlineData("upper", 60, 0, 1, false)]
+    [InlineData("lower", 61, 0, 1, false)]
+    [InlineData("lower", 61, 3, 0, false)]
+    [InlineData("lower", 61, 3, 1, true)]
+    public void Rng_backup_and_restore_require_both_flag_and_portrait(string box, int opcode, int portrait, int rng, bool backup)
     {
         string cmdJson = box == "center"
-            ? $$$"""{"label":"L0001","op":"setDialog","box":"center","color":0,"rngWord":1,"next":"L0002","source":{"index":1,"opcode":{{{opcode}}},"operands":[0,0,1]}}"""
-            : $$$"""{"label":"L0001","op":"setDialog","box":"lower","portraitId":3,"color":0,"rngWord":1,"next":"L0002","source":{"index":1,"opcode":{{{opcode}}},"operands":[3,0,1]}}""";
+            ? """{"label":"L0001","op":"setDialog","box":"center","color":0,"rngWord":1,"next":"L0002","source":{"index":1,"opcode":59,"operands":[0,0,1]}}"""
+            : $$$"""{"label":"L0001","op":"setDialog","box":"{{{box}}}","portraitId":{{{portrait}}},"color":0,"rngWord":{{{rng}}},"next":"L0002","source":{"index":1,"opcode":{{{opcode}}},"operands":[{{{portrait}}},0,{{{rng}}}]}}""";
 
         var events = BuildCollection(
             cmdJson,
-            """{"label":"L0002","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0003","source":{"index":2,"opcode":65535,"operands":[61,0,0]}}""");
+            """{"label":"L0002","op":"showDialog","messageId":61,"descriptionLineWord":0,"next":"L0003","source":{"index":2,"opcode":65535,"operands":[61,0,0]}}""",
+            """{"label":"L0003","op":"redraw","delayUnits":2,"updateGestures":1,"next":"L0004","source":{"index":3,"opcode":5,"operands":[0,2,1]}}""");
 
         var world = CreateWorld();
         world.CutsceneCanvas.ApplyRngFrame([0x06, 5, 6, 0x00]);
@@ -207,7 +212,15 @@ public sealed class CutsceneOpcodesAndRngDialogTests
         session.Start("shared", "cutsceneEntry", 5);
 
         Assert.Equal(TriggerScriptPhase.WaitingForDisplay, session.Phase);
-        Assert.True(session.Context.PlayingRng);
-        Assert.True(world.CutsceneCanvas.HasBackup);
+        Assert.Equal(backup, session.Context.PlayingRng);
+        Assert.Equal(backup, world.CutsceneCanvas.HasBackup);
+        var display = session.PendingDisplay!;
+        while (display.Display.Current.Phase != DialogueDisplayPhase.Completed)
+            display.Display.Update(1000, true, true);
+        Assert.True(session.AcknowledgeDisplay(display.Id));
+        Assert.Equal(backup, session.PendingTransition!.RestoreRngBackup);
+        Assert.Equal(backup ? 0 : 120, session.PendingTransition.Parameter);
+        Assert.Equal(backup ? (1, 1, 0) : (0, 0, 2),
+            (world.ScreenBackupRevision, world.ScreenRestoreRevision, world.Leader.StepPhase));
     }
 }

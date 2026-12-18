@@ -1,4 +1,5 @@
 using Pal.Core.Battle;
+using Pal.Core.Cutscene;
 using Pal.Core.State;
 using Pal.Core.Dialogue;
 
@@ -59,7 +60,7 @@ public sealed partial class TriggerScriptSession
         var deps = BattleWorldDependencyAnalyzer.Analyze(
             _events, _battleContent, configuration, ObjectTable, EnemyTemplates, world?.ObjectScripts,
             roleSnapshots, party, inventorySlots, poisonRows, StoreZeroItems,
-            world?.EffectiveSceneId ?? 0, Caller, _lastCaller,
+            world?.EffectiveSceneId ?? 0, Caller, LastCaller,
             world is null ? null : world.GetSceneOnTeleport);
 
         var script = new BattleScriptSnapshot(
@@ -67,7 +68,7 @@ public sealed partial class TriggerScriptSession
             world?.CollectValue ?? 0,
             world?.AutoBattle ?? false,
             Caller,
-            _lastCaller)
+            LastCaller)
         {
             Battlefield = world?.Battlefield ?? configuration.Battlefield,
             ScriptSuccess = ScriptSuccess
@@ -123,7 +124,7 @@ public sealed partial class TriggerScriptSession
         }));
     }
 
-    private void MergeBattleResult(TriggerBattleRequest request, BattleResult result)
+    private void MergeBattleResult(TriggerBattleRequest request, BattleResult result, IndexedCanvas64K? presentedCanvas)
     {
         // Validate all candidate owners and the world effects before publishing any live value.
         var state = result.State;
@@ -149,7 +150,8 @@ public sealed partial class TriggerScriptSession
         // observer runs, so a callback cannot commit this same request again.
         _mergedBattleRequestId = request.Id;
 
-        _world?.ApplyBattleResult(result, _events, notify: false);
+        if (presentedCanvas is not null) _world?.CutsceneCanvas.CopyFrom(presentedCanvas);
+        _world?.ApplyBattleResult(result, _events, notify: false, replayRngPixels: presentedCanvas is null);
         if (_roleLiveState is not null) _roleLiveState.MergeSettledRoles(candidateRoles.Roles.Values.ToArray());
         else _battleRoles = candidateRoles.Roles;
         EquipmentState?.RestoreFrom(candidateEquipment);
@@ -159,7 +161,7 @@ public sealed partial class TriggerScriptSession
         if (MagicTable is { } magics)
             foreach (var row in state.MagicDamage) magics.GetOrCreate(row.MagicNumber).BaseDamage = row.BaseDamage;
         random.RestoreState(result.RandomState);
-        _lastCaller = state.Script.LastCaller;
+        LastCaller = state.Script.LastCaller;
         ScriptSuccess = state.Script.ScriptSuccess;
         ReplayTriggerGlobalsFromWorldEffects(state.WorldEffects);
         _world?.PublishWorldChanged();
@@ -173,23 +175,8 @@ public sealed partial class TriggerScriptSession
             var cmd = _events.CommandAt(effect.ScriptAddress);
             switch (effect.Op)
             {
-                case "setDialog" when cmd.Box is "upper" or "lower":
-                    Context = Context with
-                    {
-                        Box = cmd.Box,
-                        PortraitId = cmd.PortraitId,
-                        Color = cmd.Color == 0 ? Context.Color : cmd.Color,
-                        PlayingRng = Context.PlayingRng || cmd.RngWord != 0
-                    };
-                    break;
-                case "setDialog" when cmd.Box is "centerWindow" or "center":
-                    Context = Context with
-                    {
-                        Box = cmd.Box,
-                        PortraitId = 0,
-                        Color = cmd.Color == 0 ? Context.Color : cmd.Color,
-                        PlayingRng = Context.PlayingRng || (cmd.Box == "center" && cmd.RngWord != 0)
-                    };
+                case "setDialog":
+                    SetDialogContext(cmd);
                     break;
                 case "restoreScreen":
                     Context = Context with { Box = "upper", PortraitId = 0, DelayMilliseconds = 24 };

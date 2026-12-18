@@ -183,19 +183,11 @@ public partial class Main
                     catch (InvalidDataException) { return false; }
                 },
                 paletteLoader: LoadWorldPaletteRgbOrDefault,
-                getSlotSavedTimes: slot =>
-                {
-                    try
-                    {
-                        var bytes = saveStorage.ReadSlot(slot);
-                        return bytes is null || worldManifest is null ? 0 : PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity).SavedTimes;
-                    }
-                    catch (InvalidDataException) { return 0; }
-                });
+                getSlotSavedTimes: ReadSlotSavedTimes);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
-            worldTitleMenu.StartIntroSequence();
+            worldTitleMenu.StartIntroSequence(worldRandom!.CurrentState);
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
             MainLog.TitleMenuStarted(logger, worldTitleMenu.Phase.ToString(), selected.CutsceneManifest ?? "none");
@@ -416,6 +408,7 @@ public partial class Main
         worldCash = cash;
         if (worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             worldCompositor.Palette.SetPalette(paletteRgb);
             worldCompositor.SetWave(0, 0);
             worldCompositor.SetShakeOffsetY(0);
@@ -430,6 +423,7 @@ public partial class Main
         worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
+        worldSceneFadeIn = null;
         worldFadeToRedSession = null;
         worldFadeToRedLastTickMs = 0;
         worldAppliedFadeToRedSpec = null;
@@ -455,7 +449,7 @@ public partial class Main
         pendingDismissWorldLoadFailure = false;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
-        WorldConfirmSelectionIsYes = true;
+        WorldConfirmSelectionIsYes = false;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
         pendingTitleKeys.Clear();
@@ -488,11 +482,10 @@ public partial class Main
             worldRngLastTickMs = now;
             pendingWorldRngSkip = false;
             ClearHeldExplorationDirections();
-            bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn);
-            if (world.NeedToFadeIn && world.ConsumeNeedToFadeIn() && worldCompositor is not null)
+            bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn,
+                world.NeedToFadeIn ? LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette) : null);
+            if (worldCutscenePlayer.IsRngFadingIn && world.ConsumeNeedToFadeIn())
             {
-                var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-                worldCompositor.Palette.SetPalette(rgb);
                 SyncWorldPaletteColorsFromLut();
                 worldAppliedPaletteId = world.PaletteId;
                 worldAppliedNightPalette = world.NightPalette;
@@ -510,6 +503,7 @@ public partial class Main
         {
             pendingWorldRngSkip = false;
             worldCutscenePlayer.StopRngPlayback();
+            SyncWorldPaletteColorsFromLut();
             worldRngTransitionId = Guid.Empty;
             _ = acknowledge(transition.Id);
             onAcknowledged?.Invoke();
@@ -518,7 +512,9 @@ public partial class Main
 
         int deltaMs = Math.Max(0, unchecked((int)(now - worldRngLastTickMs)));
         worldRngLastTickMs = now;
+        bool fading = worldCutscenePlayer.IsRngFadingIn;
         var step = worldCutscenePlayer.AdvanceRngPlayback(deltaMs);
+        if (fading) SyncWorldPaletteColorsFromLut();
         if (step.Completed)
         {
             worldRngTransitionId = Guid.Empty;

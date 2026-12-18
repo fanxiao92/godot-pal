@@ -79,7 +79,7 @@ public static class PlayerSaveWorldRestorePlan
 
         ApplyWorldOverlays(world, save);
 
-        var restoredRules = content.SceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
+        var restoredRules = world.ProjectRules(content.SceneRules);
         var exploration = new ExplorationSession(restoredRules, leader);
 
         SaveLog.SaveWorldRestoreBuilt(logger, "single-scene", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);
@@ -133,7 +133,7 @@ public static class PlayerSaveWorldRestorePlan
 
         ApplyWorldOverlays(world, save);
 
-        var restoredRules = content.ActiveSceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
+        var restoredRules = world.ProjectRules(content.ActiveSceneRules);
         var exploration = new ExplorationSession(restoredRules, leader);
 
         SaveLog.SaveWorldRestoreBuilt(logger, "campaign", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);
@@ -202,11 +202,7 @@ public static class PlayerSaveWorldRestorePlan
                     throw new InvalidDataException($"$.world.sceneScripts.mapId: map {row.MapId} for scene {row.SceneId} is not in the prepared map closure.");
         }
         if (content.ValidFollowerSprites is not null)
-        {
-            foreach (int follower in save.World.Followers)
-                if (!content.ValidFollowerSprites.Contains(follower))
-                    throw new InvalidDataException($"$.world.followers: follower sprite {follower} is not in the prepared follower closure.");
-        }
+            ValidateFollowerSprites(save.World, content.ValidFollowerSprites);
         var prepared = content.SceneRules.Objects.Select(o => (int)o.Id).ToHashSet();
         foreach (var row in save.World.Objects)
             if (!prepared.Contains(row.ObjectId))
@@ -238,8 +234,13 @@ public static class PlayerSaveWorldRestorePlan
             if (!allPreparedObjectIds.Contains(row.ObjectId))
                 throw new InvalidDataException($"$.world.objects.objectId: event object {row.ObjectId} is not in the prepared campaign object closure.");
 
-        foreach (int follower in save.World.Followers)
-            if (!content.ValidFollowerSprites.Contains(follower))
+        ValidateFollowerSprites(save.World, content.ValidFollowerSprites);
+    }
+
+    private static void ValidateFollowerSprites(PlayerSaveWorld world, IReadOnlySet<int> validSprites)
+    {
+        foreach (int follower in world.Followers)
+            if (follower != 0 && !validSprites.Contains(follower))
                 throw new InvalidDataException($"$.world.followers: follower sprite {follower} is not in the prepared follower closure.");
     }
 }

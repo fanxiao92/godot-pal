@@ -7,6 +7,7 @@ using System.Text;
 using Godot;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.State;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 
@@ -48,6 +49,7 @@ public sealed partial class PalMenuView : Node2D
     private ImageTexture? statusFbp0Texture;
     private ImageTexture? equipFbp1Texture;
     private IReadOnlyDictionary<int, PalDialogueIndexedImage>? portraits;
+    private RuntimeObjectUnionTable? objectTable;
     private IReadOnlyDictionary<int, PalSprite>? itemBitmaps;
     private (int ObjectId, int Bitmap, PalFrame Frame)? presentedItemBitmap;
     private string[] systemItemLines = [];
@@ -124,9 +126,11 @@ public sealed partial class PalMenuView : Node2D
         PalUiSpriteSheet? uiSheet,
         PalFbpImage? statusFbp0 = null,
         PalFbpImage? equipFbp1 = null,
-        IReadOnlyDictionary<int, PalDialogueIndexedImage>? portraits = null)
+        IReadOnlyDictionary<int, PalDialogueIndexedImage>? portraits = null,
+        RuntimeObjectUnionTable? objectTable = null)
     {
         uiSpriteSheet = uiSheet;
+        this.objectTable = objectTable;
         if (!ReferenceEquals(this.statusFbp0, statusFbp0))
         {
             this.statusFbp0 = statusFbp0;
@@ -173,7 +177,8 @@ public sealed partial class PalMenuView : Node2D
         IReadOnlyList<string>? descriptionLines = null,
         uint nowMs = 0,
         int? statusPortraitId = null,
-        IReadOnlyList<int>? saveSlotTimes = null)
+        IReadOnlyList<int>? saveSlotTimes = null,
+        uint cash = 0, string cashLabel = "CASH", IReadOnlyList<string>? saveSlotLabels = null)
     {
         ArgumentNullException.ThrowIfNull(menu);
         ArgumentNullException.ThrowIfNull(font);
@@ -210,6 +215,8 @@ public sealed partial class PalMenuView : Node2D
         var entryLabels = Enumerable.Range(0, menu.Entries.Count).Select(menu.EntryLabel).ToArray();
         var textsToValidate = new List<string>(entryLabels);
         textsToValidate.AddRange(renderedDescriptionLines);
+        if (menu.Mode is ExplorationMenuMode.MainMenu or ExplorationMenuMode.Status)
+            textsToValidate.Add(cashLabel);
 
         switch (menu.Mode)
         {
@@ -217,6 +224,10 @@ public sealed partial class PalMenuView : Node2D
             {
                 ValidateTexts(font, textsToValidate);
                 EmitNineSlice(0, new Rect2I(6, 42, 72, entryLabels.Length * 18 + 12));
+                // uigame.c PAL_ShowCash: single-line box at the top left.
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(RequireUiSpriteSheet(), Vector2I.Zero, 5));
+                textBuffer.DrawText(font, cashLabel, 10, 10, 0, withShadow: false);
+                EmitDigits((int)Math.Min(cash, 999999u), 6, 49, 14, PalUiSpriteSheet.YellowDigitsStart, slices);
                 for (int i = 0; i < entryLabels.Length; i++)
                 {
                     bool selected = i == menu.SelectedEntry;
@@ -237,10 +248,11 @@ public sealed partial class PalMenuView : Node2D
                     view.AttackLabel, view.MagicPowerLabel, view.DefenseLabel, view.DexterityLabel, view.FleeRateLabel,
                 ];
                 string[] gearNames = view.Equipment.Select(e => e.Name).ToArray();
-                string[] poisonNames = view.Poisons.Select(p => p.Name).ToArray();
+                var poisonRows = view.Poisons.Select(p => (p.Name, Info: objectTable?.GetPoison(p.PoisonId)))
+                    .Where(p => p.Info is not { PoisonLevel: > 3 }).ToArray();
                 textsToValidate.AddRange(statLabels);
                 textsToValidate.AddRange(gearNames);
-                textsToValidate.AddRange(poisonNames);
+                textsToValidate.AddRange(poisonRows.Select(p => p.Name));
                 ValidateTexts(font, textsToValidate);
 
                 if (statusFbp0Texture is not null)
@@ -273,7 +285,8 @@ public sealed partial class PalMenuView : Node2D
                 EmitFraction(view.Mp, view.MaxMp, 48, 54, PalUiSpriteSheet.CyanDigitsStart, slices);
 
                 textBuffer.DrawText(font, view.ExperienceLabel, 12, 72, NormalTextPaletteIndex);
-                EmitFraction(view.Experience, view.NextLevelExperience, 48, 74, PalUiSpriteSheet.YellowDigitsStart, slices);
+                EmitFraction(view.Experience, view.NextLevelExperience, 48, 74, PalUiSpriteSheet.YellowDigitsStart, slices,
+                    digits: 5, maxDigitBase: PalUiSpriteSheet.CyanDigitsStart);
 
                 (string Label, int Value)[] attrs =
                 [
@@ -290,6 +303,9 @@ public sealed partial class PalMenuView : Node2D
                     EmitDigits(attrs[i].Value, 4, 58, y + 2, PalUiSpriteSheet.YellowDigitsStart, slices);
                 }
 
+                textBuffer.DrawText(font, cashLabel, 98, 176, NormalTextPaletteIndex);
+                EmitDigits((int)Math.Min(cash, 999999u), 6, 136, 178, PalUiSpriteSheet.YellowDigitsStart, slices);
+
                 // Equipped gear names + BALL bitmaps
                 for (int i = 0; i < view.Equipment.Count; i++)
                 {
@@ -301,29 +317,19 @@ public sealed partial class PalMenuView : Node2D
                         RenderedBallBitmapCount++;
                     }
                 }
-                for (int i = 0; i < poisonNames.Length; i++)
-                    textBuffer.DrawText(font, poisonNames[i], 180, 160 + i * 16, NormalTextPaletteIndex);
+                for (int i = 0; i < poisonRows.Length; i++)
+                {
+                    var (name, info) = poisonRows[i];
+                    byte color = info is null ? NormalTextPaletteIndex : unchecked((byte)(info.Color + 10));
+                    textBuffer.DrawText(font, name, 180, 160 + i * 16, color);
+                }
                 break;
             }
 
             case ExplorationMenuMode.EquipItems:
             {
-                var rows = menu.EquipItemsView();
-                int selected = Math.Clamp(menu.SelectedEquipItem, 0, Math.Max(0, rows.Count - 1));
-                string[] lines = rows.Select(r => $"{r.PartLabel} {r.Name} X{r.Amount}").ToArray();
-                textsToValidate.AddRange(lines);
-                ValidateTexts(font, textsToValidate);
-
-                EmitNineSlice(1, new Rect2I(6, 6, 224, 150));
-                for (int i = 0; i < lines.Length && i < 8; i++)
-                {
-                    bool isSel = i == selected;
-                    int y = 14 + i * 16;
-                    if (isSel)
-                        EmitCursor(PalUiSpriteSheet.CursorActive, 12, y + 4, slices);
-                    textBuffer.DrawText(font, lines[i], 24, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
-                }
-                EmitDescriptionBox(font);
+                EmitInventoryGrid(menu.EquipItemsView(), menu.SelectedEquipItem,
+                    static row => (row.ObjectId, row.Name, row.Amount, row.Enabled, false, 0), font, textsToValidate, slices);
                 break;
             }
 
@@ -331,12 +337,9 @@ public sealed partial class PalMenuView : Node2D
             {
                 var selection = menu.EquipRolesView();
                 int selected = Math.Clamp(menu.SelectedEquipRole, 0, Math.Max(0, selection.Roles.Count - 1));
-                bool anyEligible = selection.Roles.Any(r => r.Eligible);
-                string header = $"{selection.PartLabel} {selection.Name}";
-                string[] roleNames = selection.Roles.Select(r => r.Name).ToArray();
-                string[] gearNames = selection.Roles.Count > 0 ? selection.Roles[selected].Gear.ToArray() : [];
-                textsToValidate.Add(header);
-                textsToValidate.AddRange(roleNames);
+                var gearNames = selection.Roles[selected].GearBySlot;
+                textsToValidate.Add(selection.Name);
+                textsToValidate.AddRange(selection.Roles.Select(r => r.Name));
                 textsToValidate.AddRange(gearNames);
                 ValidateTexts(font, textsToValidate);
 
@@ -348,100 +351,61 @@ public sealed partial class PalMenuView : Node2D
                     PalAssetConsumptionProbe.RecordFullscreenFbp(1);
                 }
 
-                // 0..8 role-select box and gear/stat box
-                EmitNineSlice(0, new Rect2I(8, 30, 112, Math.Max(48, roleNames.Length * 18 + 12)));
-                EmitNineSlice(0, new Rect2I(132, 30, 176, 130));
-                textBuffer.DrawText(font, header, 16, 8, HighlightTextPaletteIndex);
-
+                // The default FBP 1 already carries the stat and equipment labels (palcfg.c).
+                textBuffer.DrawText(font, selection.Name, 5, 70, 0x2C);
+                EmitDigits(selection.Amount, 2, 51, 57, PalUiSpriteSheet.CyanDigitsStart, slices);
                 if (TryResolveBallTexture(selection.ObjectId, out var equipBall))
                 {
-                    EmitItemPreviewBox(250, 4, slices);
-                    slices.Add((equipBall, new Vector2(256, 8)));
+                    slices.Add((equipBall, new Vector2(16, 16)));
                     RenderedBallBitmapCount++;
                 }
-
-                for (int i = 0; i < roleNames.Length; i++)
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(RequireUiSpriteSheet(), new Vector2I(2, 95),
+                    selection.Roles.Count - 1, 3));
+                for (int i = 0; i < selection.Roles.Count; i++)
                 {
-                    bool isSel = i == selected;
-                    int y = 38 + i * 18;
-                    if (isSel)
-                        EmitCursor(anyEligible ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 14, y + 4, slices);
-                    textBuffer.DrawText(font, roleNames[i], 26, y, isSel && anyEligible ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+                    var role = selection.Roles[i];
+                    int y = 108 + i * 18;
+                    if (i == selected)
+                        EmitCursor(role.Eligible ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 4, y + 4, slices);
+                    textBuffer.DrawText(font, role.Name, 15, y, MenuRowColor(role.Eligible, i == selected));
                 }
-                for (int i = 0; i < gearNames.Length; i++)
-                    textBuffer.DrawText(font, gearNames[i], 144, 38 + i * 18, NormalTextPaletteIndex);
-
-                // Cyan stat digits (gpSpriteUI 29..38) on EquipRoles page
-                EmitDigits(selection.ObjectId, 3, 144, 140, PalUiSpriteSheet.CyanDigitsStart, slices);
+                for (int i = 0; i < gearNames.Count; i++)
+                    textBuffer.DrawText(font, gearNames[i], 130, 11 + i * 22, NormalTextPaletteIndex);
+                var stats = selection.Attributes;
+                EmitDigits(stats.Attack, 5, 260, 14, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.MagicPower, 5, 260, 36, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.Defense, 5, 260, 58, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.Dexterity, 5, 260, 80, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.FleeRate, 5, 260, 102, PalUiSpriteSheet.CyanDigitsStart, slices);
                 break;
             }
 
             case ExplorationMenuMode.Items:
             case ExplorationMenuMode.ItemScript:
             {
-                var rows = menu.ItemsView();
-                int selected = Math.Clamp(menu.SelectedEquipItem, 0, Math.Max(0, rows.Count - 1));
-                string[] lines = rows.Select(r => (r.Equipped ? "* " : "") + r.Name + (r.Equipped ? "" : $" X{r.Amount}")).ToArray();
-                textsToValidate.AddRange(lines);
-                ValidateTexts(font, textsToValidate);
-
-                if (rows.Count > 0)
-                    presentedItemBitmap = ResolveItemBitmap(rows[selected].ObjectId, rows[selected].Bitmap);
-
-                EmitNineSlice(1, new Rect2I(6, 6, 224, 146));
-                for (int i = 0; i < lines.Length && i < 8; i++)
-                {
-                    bool isSel = i == selected;
-                    int y = 14 + i * 16;
-                    if (isSel)
-                        EmitCursor(PalUiSpriteSheet.CursorActive, 12, y + 4, slices);
-                    textBuffer.DrawText(font, lines[i], 24, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
-                }
-
-                EmitItemPreviewBox(236, 12, slices);
-                if (presentedItemBitmap is { } itemBitmap)
-                {
-                    slices.Add((GetOrCreateBallTexture(itemBitmap.ObjectId, itemBitmap.Frame), new Vector2(244, 18)));
-                    RenderedBallBitmapCount++;
-                }
-                EmitDescriptionBox(font);
+                EmitInventoryGrid(menu.ItemsView(), menu.SelectedEquipItem,
+                    static row => (row.ObjectId, row.Name, row.Amount, row.Enabled, row.Equipped, row.Bitmap),
+                    font, textsToValidate, slices);
                 break;
             }
 
             case ExplorationMenuMode.ItemTargets:
             {
                 var selection = menu.ItemTargetsView();
-                int selected = Math.Clamp(menu.SelectedUseRole, 0, Math.Max(0, selection.Targets.Count - 1));
-                string[] targetNames = selection.Targets.Select(t => t.Name).ToArray();
-                var chosen = selection.Targets[selected];
-                string[] statLines = [$"{selection.HpLabel}:{chosen.Hp}/{chosen.MaxHp}", $"{selection.MpLabel}:{chosen.Mp}/{chosen.MaxMp}"];
+                var chosen = selection.Targets[menu.SelectedUseRole];
                 textsToValidate.Add(selection.Name);
-                textsToValidate.AddRange(targetNames);
-                textsToValidate.AddRange(statLines);
-                ValidateTexts(font, textsToValidate);
-
+                EmitTargetPanel(font, textsToValidate, selection.Targets.Select(t => t.Name).ToArray(), menu.SelectedUseRole,
+                    selection.Attributes, (selection.HpLabel, chosen.Hp, chosen.MaxHp),
+                    (selection.MpLabel, chosen.Mp, chosen.MaxMp), slices);
+                EmitItemPreviewBox(120, 80, slices);
                 presentedItemBitmap = ResolveItemBitmap(selection.ObjectId, selection.Bitmap);
-                EmitNineSlice(0, new Rect2I(8, 28, 120, Math.Max(48, targetNames.Length * 18 + 12)));
-                EmitNineSlice(0, new Rect2I(136, 28, 172, 60));
-                textBuffer.DrawText(font, selection.Name, 16, 8, HighlightTextPaletteIndex);
-
-                for (int i = 0; i < targetNames.Length; i++)
-                {
-                    bool isSel = i == selected;
-                    int y = 36 + i * 18;
-                    if (isSel)
-                        EmitCursor(PalUiSpriteSheet.CursorActive, 14, y + 4, slices);
-                    textBuffer.DrawText(font, targetNames[i], 26, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
-                }
-                for (int i = 0; i < statLines.Length; i++)
-                    textBuffer.DrawText(font, statLines[i], 146, 36 + i * 18, NormalTextPaletteIndex);
-
-                EmitItemPreviewBox(146, 96, slices);
                 if (presentedItemBitmap is { } targetBitmap)
                 {
-                    slices.Add((GetOrCreateBallTexture(targetBitmap.ObjectId, targetBitmap.Frame), new Vector2(154, 102)));
+                    slices.Add((GetOrCreateBallTexture(targetBitmap.ObjectId, targetBitmap.Frame), new Vector2(127, 88)));
                     RenderedBallBitmapCount++;
                 }
+                textBuffer.DrawText(font, selection.Name, 116, 143, 0xBE);
+                EmitDigits(selection.Amount, 2, 170, 133, PalUiSpriteSheet.CyanDigitsStart, slices);
                 break;
             }
 
@@ -474,48 +438,46 @@ public sealed partial class PalMenuView : Node2D
                 int selected = 0;
                 for (int i = 0; i < rows.Count; i++)
                     if (rows[i].ObjectId == menu.SelectedMagic) { selected = i; break; }
-                string[] lines = rows.Select(r => $"{r.Name} {r.CostMp}").ToArray();
-                textsToValidate.AddRange(lines);
+                const int columns = ExplorationMenuSession.GridColumns, lines = ExplorationMenuSession.MagicRowsPerPage;
+                // magicmenu.c centers the current row with up to two preceding lines.
+                int first = Math.Max(0, selected / columns - lines / 2) * columns;
+                int end = Math.Min(rows.Count, first + columns * lines);
+                for (int i = first; i < end; i++) textsToValidate.Add(rows[i].Name);
                 ValidateTexts(font, textsToValidate);
-
-                EmitNineSlice(1, new Rect2I(6, 6, 308, 146));
-                for (int i = 0; i < lines.Length && i < 8; i++)
+                var sheet = RequireUiSpriteSheet();
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I(10, 42), lines - 1, 16, 1, 0));
+                for (int i = first; i < end; i++)
                 {
-                    bool isSel = i == selected;
-                    int y = 14 + i * 16;
-                    if (isSel)
-                        EmitCursor(rows[i].Enabled ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 12, y + 4, slices);
-                    textBuffer.DrawText(font, lines[i], 24, y, isSel && rows[i].Enabled ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+                    int x = 35 + (i - first) % columns * 87;
+                    int y = 54 + (i - first) / columns * 18;
+                    var row = rows[i];
+                    textBuffer.DrawText(font, row.Name, x, y, MenuRowColor(row.Enabled, i == selected));
+                    if (i == selected)
+                        EmitCursor(row.Enabled ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, x + 25, y + 10, slices);
                 }
-                EmitDescriptionBox(font);
+                if (rows.Count > 0)
+                {
+                    activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(sheet, Vector2I.Zero, 5));
+                    EmitFraction(rows[selected].CostMp, menu.CasterMp, 15, 14, PalUiSpriteSheet.YellowDigitsStart, slices,
+                        digits: 5, maxDigitBase: PalUiSpriteSheet.CyanDigitsStart);
+                }
+                for (int i = 0; i < renderedDescriptionLines.Length && i < 3; i++)
+                    textBuffer.DrawText(font, renderedDescriptionLines[i], 102, i * 16, NormalTextPaletteIndex);
                 break;
             }
 
             case ExplorationMenuMode.MagicTargets:
             {
                 var selection = menu.MagicTargetsView();
-                int selected = Math.Clamp(menu.SelectedMagicTarget, 0, Math.Max(0, selection.Targets.Count - 1));
-                string[] targetNames = selection.Targets.Select(t => t.Name).ToArray();
-                var chosen = selection.Targets[selected];
-                string[] statLines = [$"{selection.HpLabel}:{chosen.Hp}/{chosen.MaxHp}", $"{selection.MpLabel}:{chosen.Mp}/{chosen.MaxMp}"];
+                var chosen = selection.Targets[menu.SelectedMagicTarget];
                 textsToValidate.Add(selection.Name);
-                textsToValidate.AddRange(targetNames);
-                textsToValidate.AddRange(statLines);
-                ValidateTexts(font, textsToValidate);
-
-                EmitNineSlice(0, new Rect2I(8, 28, 120, Math.Max(48, targetNames.Length * 18 + 12)));
-                EmitNineSlice(0, new Rect2I(136, 28, 172, 60));
-                textBuffer.DrawText(font, selection.Name, 16, 8, HighlightTextPaletteIndex);
-                for (int i = 0; i < targetNames.Length; i++)
-                {
-                    bool isSel = i == selected;
-                    int y = 36 + i * 18;
-                    if (isSel)
-                        EmitCursor(PalUiSpriteSheet.CursorActive, 14, y + 4, slices);
-                    textBuffer.DrawText(font, targetNames[i], 26, y, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
-                }
-                for (int i = 0; i < statLines.Length; i++)
-                    textBuffer.DrawText(font, statLines[i], 146, 36 + i * 18, NormalTextPaletteIndex);
+                EmitTargetPanel(font, textsToValidate, selection.Targets.Select(t => t.Name).ToArray(), menu.SelectedMagicTarget,
+                    selection.Attributes, (selection.HpLabel, chosen.Hp, chosen.MaxHp),
+                    (selection.MpLabel, chosen.Mp, chosen.MaxMp), slices);
+                textBuffer.DrawText(font, selection.Name, 116, 88, 0xBE);
+                textBuffer.DrawText(font, selection.MpLabel, 125, 110, 0xBB);
+                EmitFraction(selection.CostMp, selection.CasterMp, 120, 132, PalUiSpriteSheet.YellowDigitsStart, slices,
+                    digits: 5, maxDigitBase: PalUiSpriteSheet.CyanDigitsStart);
                 break;
             }
 
@@ -542,12 +504,13 @@ public sealed partial class PalMenuView : Node2D
 
             case ExplorationMenuMode.SystemMenu:
             {
-                string[] slotLines = Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
-                    .Select(s => s.ToString(CultureInfo.InvariantCulture)).ToArray();
-                textsToValidate.AddRange(slotLines);
+                systemItemLines = Enumerable.Range(0, PlayerSaveContract.SaveSlotCount)
+                    .Select(i => saveSlotLabels is not null && i < saveSlotLabels.Count
+                        ? saveSlotLabels[i] : $"Slot {(PlayerSaveContract.FirstSlot + i).ToString(CultureInfo.InvariantCulture)}").ToArray();
+                textsToValidate.AddRange(systemItemLines);
                 ValidateTexts(font, textsToValidate);
 
-                for (int i = 0; i < slotLines.Length; i++)
+                for (int i = 0; i < systemItemLines.Length; i++)
                 {
                     int slotNum = PlayerSaveContract.FirstSlot + i;
                     bool isSel = slotNum == menu.SelectedSaveSlot;
@@ -555,9 +518,9 @@ public sealed partial class PalMenuView : Node2D
                     EmitSingleLine(new Rect2I(100, y, 160, 26));
                     if (isSel)
                         EmitCursor(PalUiSpriteSheet.CursorActive, 108, y + 8, slices);
-                    textBuffer.DrawText(font, slotLines[i], 122, y + 4, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
-                    int savedTimes = saveSlotTimes is not null && i < saveSlotTimes.Count ? saveSlotTimes[i] : slotNum;
-                    EmitDigits(savedTimes, 3, 218, y + 8, PalUiSpriteSheet.YellowDigitsStart, slices);
+                    textBuffer.DrawText(font, systemItemLines[i], 122, y + 4, isSel ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+                    int savedTimes = saveSlotTimes is not null && i < saveSlotTimes.Count ? saveSlotTimes[i] : 0;
+                    EmitDigits(savedTimes, 5, 212, y + 8, PalUiSpriteSheet.YellowDigitsStart, slices);
                 }
                 break;
             }
@@ -605,28 +568,90 @@ public sealed partial class PalMenuView : Node2D
         HasItemPreviewBox70 = true;
     }
 
-    private void EmitDescriptionBox(PalDialogueFont font)
+    // ui.h: inactive and selected-inactive never use the blinking selection index.
+    private static byte MenuRowColor(bool enabled, bool selected) => enabled
+        ? (selected ? HighlightTextPaletteIndex : NormalTextPaletteIndex)
+        : (selected ? (byte)0x1C : (byte)0x18);
+
+    private void EmitInventoryGrid<T>(IReadOnlyList<T> rows, int cursor,
+        Func<T, (int Id, string Name, int Amount, bool Enabled, bool Equipped, int Bitmap)> project,
+        PalDialogueFont font, List<string> texts, List<(Texture2D, Vector2)> slices)
     {
-        if (renderedDescriptionLines.Length == 0)
-            return;
-        EmitSingleLine(new Rect2I(6, 158, 308, 36));
-        for (int i = 0; i < renderedDescriptionLines.Length && i < 2; i++)
-            textBuffer.DrawText(font, renderedDescriptionLines[i], 16, 162 + i * 16, NormalTextPaletteIndex);
+        const int columns = ExplorationMenuSession.GridColumns, lines = ExplorationMenuSession.ItemRowsPerPage;
+        int selected = Math.Clamp(cursor, 0, Math.Max(0, rows.Count - 1));
+        // itemmenu.c keeps up to four complete rows above the selection, even near the end.
+        int first = Math.Max(0, selected / columns - (lines + 1) / 2) * columns;
+        int end = Math.Min(rows.Count, first + lines * columns);
+        for (int i = first; i < end; i++) texts.Add(project(rows[i]).Name);
+        ValidateTexts(font, texts);
+        activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(RequireUiSpriteSheet(), new Vector2I(2, 0), lines - 1, 17, 1, 0));
+        for (int i = first; i < end; i++)
+        {
+            var row = project(rows[i]);
+            int x = 15 + (i - first) % columns * 100;
+            int y = 12 + (i - first) / columns * 18;
+            byte color = row.Equipped ? (byte)0xC8 : MenuRowColor(row.Enabled, i == selected);
+            textBuffer.DrawText(font, row.Name, x, y, color);
+            if (!row.Equipped) EmitDigits(row.Amount, 2, x + 81, y + 5, PalUiSpriteSheet.CyanDigitsStart, slices);
+            if (i != selected) continue;
+            EmitCursor(row.Enabled ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, x + 25, y + 10, slices);
+            int bitmap = objectTable?.GetItem(row.Id)?.Bitmap ?? row.Bitmap;
+            presentedItemBitmap = ResolveItemBitmap(row.Id, bitmap);
+            EmitItemPreviewBox(0, 140, slices);
+            if (presentedItemBitmap is { } preview)
+            {
+                slices.Add((GetOrCreateBallTexture(row.Id, preview.Frame), new Vector2(8, 147)));
+                RenderedBallBitmapCount++;
+            }
+        }
+        for (int i = 0; i < renderedDescriptionLines.Length && i < 3; i++)
+            textBuffer.DrawText(font, renderedDescriptionLines[i], 75, 150 + i * 16, NormalTextPaletteIndex);
     }
 
-    private void EmitFraction(int current, int max, int x, int y, int digitBase, List<(Texture2D, Vector2)> slices)
+    private void EmitTargetPanel(PalDialogueFont font, List<string> texts, string[] names, int selected,
+        ExplorationMenuAttributes stats, (string Label, int Value, int Max) hp, (string Label, int Value, int Max) mp,
+        List<(Texture2D, Vector2)> slices)
     {
-        EmitDigits(current, 4, x, y, digitBase, slices);
+        string[] labels = [stats.LevelLabel, hp.Label, mp.Label, stats.AttackLabel, stats.MagicPowerLabel,
+            stats.DefenseLabel, stats.DexterityLabel, stats.FleeRateLabel];
+        texts.AddRange(names);
+        texts.AddRange(labels);
+        ValidateTexts(font, texts);
+        activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(RequireUiSpriteSheet(), new Vector2I(110, 2), 8, 11));
+        for (int i = 0; i < names.Length; i++)
+        {
+            int y = 16 + 20 * i;
+            if (i == selected) EmitCursor(PalUiSpriteSheet.CursorActive, 114, y + 4, slices);
+            textBuffer.DrawText(font, names[i], 125, y, MenuRowColor(true, i == selected));
+        }
+        for (int i = 0; i < labels.Length; i++)
+            textBuffer.DrawText(font, labels[i], 200, 16 + i * 18, 0xBB);
+        const int yellow = PalUiSpriteSheet.YellowDigitsStart, cyan = PalUiSpriteSheet.CyanDigitsStart;
+        EmitDigits(stats.Level, 5, 234, 20, yellow, slices);
+        EmitFraction(hp.Value, hp.Max, 234, 38, yellow, slices, digits: 5, maxDigitBase: cyan);
+        EmitFraction(mp.Value, mp.Max, 234, 56, yellow, slices, digits: 5, maxDigitBase: cyan);
+        EmitDigits(stats.Attack, 5, 234, 74, yellow, slices);
+        EmitDigits(stats.MagicPower, 5, 234, 92, yellow, slices);
+        EmitDigits(stats.Defense, 5, 234, 110, yellow, slices);
+        EmitDigits(stats.Dexterity, 5, 234, 128, yellow, slices);
+        EmitDigits(stats.FleeRate, 5, 234, 146, yellow, slices);
+    }
+
+    private void EmitFraction(int current, int max, int x, int y, int digitBase, List<(Texture2D, Vector2)> slices,
+        int digits = 4, int? maxDigitBase = null)
+    {
+        EmitDigits(current, digits, x, y, digitBase, slices);
         var slash = RequireUiSpriteSheet().GetSlice(SpriteSlash);
-        slices.Add((slash.Texture, new Vector2(x + 26, y)));
-        EmitDigits(max, 4, x + 34, y, digitBase, slices);
+        int slashX = x + digits * 6 + 2;
+        slices.Add((slash.Texture, new Vector2(slashX, y)));
+        EmitDigits(max, digits, slashX + 8, y, maxDigitBase ?? digitBase, slices);
     }
 
     private void EmitDigits(int value, int maxDigits, int originX, int originY, int digitBase, List<(Texture2D, Vector2)> slices)
     {
         var sheet = RequireUiSpriteSheet();
-        int clamped = Math.Clamp(value, 0, 9999);
-        Span<int> digits = stackalloc int[4];
+        int clamped = Math.Clamp(value, 0, maxDigits switch { 6 => 999999, 5 => 99999, _ => 9999 });
+        Span<int> digits = stackalloc int[maxDigits];
         int count = 0;
         do
         {

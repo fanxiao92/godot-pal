@@ -23,6 +23,21 @@ namespace Pal.Game.Tests;
 [TestCategory("MultiScene")]
 public class WorldBattleCommandsTests
 {
+    // The solo auto-attack fixture earns 80 EXP and crosses one hidden threshold.
+    private static async Task ConfirmAutoBattleRewards(MultiSceneWorldHostTests.WorldHost host)
+    {
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+        var view = host.Main.WorldBattleView!;
+        AssertThat(view.SettlementPage is StoryBattleSettlementPage.Rewards { Experience: 80, Cash: 150 }).IsTrue();
+        var gain = host.Main.WorldBattle!.Settlement!.Growth.Single().HiddenGains.Single();
+        int entered = host.Updates;
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Updates > entered);
+        AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.Settlement);
+        AssertThat(view.SettlementPage is StoryBattleSettlementPage.HiddenGain page && page.Amount == gain.Amount).IsTrue();
+        host.Tap(Key.Enter);
+    }
+
     [TestCase(Timeout = 60000)]
     public async Task Presentation_waits_and_real_rng_skip_preserve_identical_owned_result()
     {
@@ -54,15 +69,14 @@ public class WorldBattleCommandsTests
             string fixedData = request.Data.ExportJson();
             AssertThat(accepted).IsEqual(BattleSetupJson.Serialize(request.Setup));
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
             int pause = request.Session.PendingPause!.Sequence;
             int parked = host.Updates;
             await host.Wait(() => host.Updates > parked + heldUpdates);
             AssertThat(request.Session.PendingPause?.Sequence ?? -1).IsEqual(pause);
             AssertThat(request.Session.Result is null).IsTrue();
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => request.Session.PendingPause?.Kind == "playRng"
                 && host.Main.ActiveBattleCutscenePlayer is { IsRngPlaying: true, RngFramesPresented: 1 });
             var player = host.Main.ActiveBattleCutscenePlayer!;
@@ -70,7 +84,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey" && !player.IsRngPlaying);
             AssertThat(player.RngFramesPresented).OverrideFailureMessage(
                 "The skip case must take the actual input-driven RNG skip branch.").IsEqual(skip ? 1 : 2);
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             var result = request.Session.Result!;
             AssertThat(request.Session.OwnsResult(result)).IsTrue();
@@ -243,11 +257,14 @@ public class WorldBattleCommandsTests
         AssertThat(rejected).OverrideFailureMessage("World baseline elemental metadata must reject an out-of-domain WORD.").IsTrue();
     }
 
-    [TestCase(0, Timeout = 60000)]
-    [TestCase(201, Timeout = 60000)]
-    public async Task World_baseline_cooperative_magic_is_the_accepted_current_owner(int cooperativeMagic)
+    [TestCase(0, 1, false, Timeout = 60000)]
+    [TestCase(201, 1, false, Timeout = 60000)]
+    [TestCase(0, 2, false, Timeout = 60000)]
+    [TestCase(201, 2, true, Timeout = 60000)]
+    public async Task World_baseline_cooperative_magic_is_the_accepted_current_owner(int cooperativeMagic, int partySize, bool available)
     {
-        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true,
+        using var fixture = new SyntheticBattleCommandsFixture(1,
+            partySize == 2 ? TwoMemberCatalogRouteCommands : CatalogRouteCommands, catalogRoutes: true,
             authorRole: role => role.CooperativeMagic = cooperativeMagic);
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
@@ -259,15 +276,62 @@ public class WorldBattleCommandsTests
             "World baseline cooperative metadata must reach the current owner before battle capture.").IsEqual(cooperativeMagic);
         AssertThat(request.Setup.State.Roles.Single(role => role.RoleId == 0).CooperativeMagic).IsEqual(cooperativeMagic);
         AssertThat(request.Session.Current.Players[0].CooperativeMagic).IsEqual(cooperativeMagic);
+        AssertThat(request.Session.Current.Players.Count).IsEqual(partySize);
         AssertThat(request.Session.QueryCommands(0).Options.Any(option => option.Command.Kind == BattleCommandKind.CooperativeMagic))
-            .IsEqual(cooperativeMagic != 0);
+            .IsEqual(available);
+        host.AssertHealthy();
+    }
+
+    [TestCase("default", Timeout = 60000)]
+    [TestCase("yes", Timeout = 60000)]
+    [TestCase("cancel", Timeout = 60000)]
+    public async Task Battle_choice_starts_on_no_and_only_explicit_yes_takes_the_fallthrough(string input)
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"confirmNoJump","to":"L0005","next":"L0004","source":{"index":3,"opcode":10,"operands":[5,0,0]}},
+              {"label":"L0004","op":"waitForAnyKey","next":"L0005","source":{"index":4,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, turnStartScript: 3);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
+            && host.Main.WorldBattle?.PendingPause?.Kind == "choice");
+        int parked = host.Updates;
+        await host.Wait(() => host.Updates > parked + 1);
+        var dialog = host.Main.WorldConfirmDialogView!;
+        AssertThat(dialog.IsShown).IsTrue();
+        AssertThat(dialog.SelectionIsYes).IsFalse();
+        if (input != "default")
+        {
+            host.Tap(Key.Right);
+            int moved = host.Updates;
+            await host.Wait(() => host.Updates > moved);
+            AssertThat(dialog.SelectionIsYes).IsTrue();
+        }
+        host.Tap(input == "cancel" ? Key.Escape : Key.Enter);
+        await host.Wait(() => host.Main.WorldBattle?.PendingPause?.Kind != "choice");
+        AssertThat(dialog.IsShown).IsFalse();
+        AssertThat(host.Main.WorldBattle?.PendingPause?.Kind == "waitForAnyKey").IsEqual(input == "yes");
+        if (input == "yes") host.Tap(Key.Space);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
         host.AssertHealthy();
     }
 
     [TestCase("palette", Timeout = 60000)]
     [TestCase("opening-palette", Timeout = 60000)]
+    [TestCase("opening-day-flag", Timeout = 60000)]
+    [TestCase("opening-set-palette", Timeout = 60000)]
     [TestCase("red", Timeout = 60000)]
     [TestCase("red-outer", Timeout = 60000)]
+    [TestCase("red-dialog", Timeout = 60000)]
     public async Task Private_battle_palette_and_red_fade_finish_before_the_owned_world_publication(string effect)
     {
         var commands = JsonNode.Parse("""
@@ -282,12 +346,20 @@ public class WorldBattleCommandsTests
               {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
             ]
             """)!.AsArray();
-        if (effect == "opening-palette")
+        bool startsAtNight = effect.StartsWith("opening-", StringComparison.Ordinal);
+        bool visibleNight = startsAtNight && effect != "opening-set-palette";
+        if (startsAtNight)
         {
             commands[1] = JsonNode.Parse("""{"label":"L0001","op":"useNightPalette","next":"L0002","source":{"index":1,"opcode":84,"operands":[0,0,0]}}""");
             commands[2] = JsonNode.Parse("""{"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}}""");
-            commands[5] = JsonNode.Parse("""{"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}}""");
-            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
+            commands[5] = JsonNode.Parse(effect switch
+            {
+                "opening-day-flag" => """{"label":"L0005","op":"useDayPalette","next":"L0006","source":{"index":5,"opcode":83,"operands":[0,0,0]}}""",
+                "opening-set-palette" => """{"label":"L0005","op":"setPalette","paletteId":0,"next":"L0006","source":{"index":5,"opcode":139,"operands":[0,0,0]}}""",
+                _ => """{"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}}"""
+            });
+            if (effect == "opening-palette")
+                commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
         }
         bool redEffect = effect.StartsWith("red", StringComparison.Ordinal);
         if (redEffect)
@@ -300,7 +372,10 @@ public class WorldBattleCommandsTests
             commands[2] = JsonNode.Parse("""{"label":"L0002","op":"fadeToRed","next":"L0003","source":{"index":2,"opcode":79,"operands":[0,0,0]}}""");
             commands[3] = JsonNode.Parse("""{"label":"L0003","op":"delay","delayUnits":2,"next":"L0004","source":{"index":3,"opcode":133,"operands":[2,0,0]}}""");
         }
-        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5, distinctNightPalette: true);
+        if (effect == "red-dialog")
+            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0007","source":{"index":6,"opcode":65535,"operands":[1,0,0]}}""");
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5,
+            rngDialogue: effect == "red-dialog", distinctNightPalette: true);
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
@@ -312,15 +387,14 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
             var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
             var compositor = host.Main.WorldBattleView!.Compositor!;
-            if (effect == "opening-palette")
+            if (startsAtNight)
             {
                 AssertThat(host.Main.Dynamic.World.NightPalette).IsTrue();
                 AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
                     .OverrideFailureMessage("The accepted opening palette must be presented by the battle compositor.").IsTrue();
             }
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             ScreenTransitionSession? red = null;
             if (redEffect)
             {
@@ -332,6 +406,18 @@ public class WorldBattleCommandsTests
                 red = host.Main.ActiveWorldTransition!;
                 AssertThat(red.IsCompleted).IsFalse();
                 AssertThat((red.Spec.StepCount, red.Spec.StepIntervalMs)).IsEqual((32, 75));
+                AssertThat(request.Session.PendingPause?.Kind).IsEqual("fadeToRed");
+                if (effect == "red-dialog")
+                {
+                    await host.Wait(() => request.Session.PendingPause?.Kind == "display");
+                    AssertThat(red.IsCompleted).IsTrue();
+                    int restores = host.Main.WorldDialogueBackgroundRestoreCount;
+                    await host.Wait(() => host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                    await host.Wait(() => host.Main.WorldDialogueBackgroundRestoreCount > restores
+                        && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                }
                 await host.Wait(() => !host.Main.WorldBattleActive);
                 AssertThat(red.IsCompleted).IsTrue();
                 AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(125, 0, 0));
@@ -341,15 +427,18 @@ public class WorldBattleCommandsTests
             {
                 await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
                     && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
-                AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
-                    .OverrideFailureMessage("The private palette intent must be presented before the owned ACK.").IsTrue();
-                AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(effect == "opening-palette");
-                host.Tap(Key.H);
+                var expected = visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80);
+                AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(expected);
+                AssertThat(host.Main.WorldAppliedNightPalette).IsEqual(visibleNight);
+                AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(startsAtNight);
+                host.Tap(Key.Space);
                 await host.Wait(() => !host.Main.WorldBattleActive);
             }
             int returned = host.Updates;
             await host.Wait(() => host.Updates >= returned + 4);
-            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0) : new PaletteRgb(7, 8, 9));
+            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0)
+                : visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80));
+            if (!redEffect) AssertThat(host.Main.Dynamic!.World.NightPalette).IsEqual(effect != "opening-day-flag");
             if (effect == "red-outer")
             {
                 var outerRed = host.Main.ActiveWorldTransition!;
@@ -374,9 +463,11 @@ public class WorldBattleCommandsTests
         finally { Engine.MaxFps = previousMaxFps; }
     }
 
-    [TestCase(false, Timeout = 60000)]
-    [TestCase(true, Timeout = 60000)]
-    public async Task Private_battle_rng_dialogue_restores_its_frame_and_hands_canvas_back_before_outer_redraw(bool fadeBeforeRng)
+    [TestCase(false, false, Timeout = 60000)]
+    [TestCase(true, false, Timeout = 60000)]
+    [TestCase(false, true, Timeout = 60000)]
+    public async Task Private_battle_rng_dialogue_restores_its_frame_and_hands_canvas_back_before_outer_redraw(
+        bool fadeBeforeRng, bool battleRedraw)
     {
         const string commands = """
             [
@@ -387,7 +478,7 @@ public class WorldBattleCommandsTests
               {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0005","op":"setPlayingRng","rngId":1,"next":"L0006","source":{"index":5,"opcode":54,"operands":[1,0,0]}},
               {"label":"L0006","op":"playRng","startFrame":0,"endFrame":1,"speed":16,"next":"L0007","source":{"index":6,"opcode":55,"operands":[0,1,16]}},
-              {"label":"L0007","op":"setDialog","box":"lower","portraitId":0,"color":42,"rngWord":1,"next":"L0008","source":{"index":7,"opcode":61,"operands":[0,42,1]}},
+              {"label":"L0007","op":"setDialog","box":"lower","portraitId":1,"color":42,"rngWord":1,"next":"L0008","source":{"index":7,"opcode":61,"operands":[1,42,1]}},
               {"label":"L0008","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0009","source":{"index":8,"opcode":65535,"operands":[1,0,0]}},
               {"label":"L0009","op":"waitForAnyKey","next":"L000A","source":{"index":9,"opcode":77,"operands":[0,0,0]}},
               {"label":"L000A","op":"end","mode":"keep","next":null,"source":{"index":10,"opcode":0,"operands":[0,0,0]}}
@@ -402,7 +493,16 @@ public class WorldBattleCommandsTests
             input[3] = JsonNode.Parse("""{"label":"L0003","op":"redraw","delayUnits":1,"updateGestures":0,"next":"L0004","source":{"index":3,"opcode":5,"operands":[1,0,0]}}""");
             selectedCommands = input.ToJsonString();
         }
+        if (battleRedraw)
+        {
+            var input = JsonNode.Parse(selectedCommands)!.AsArray();
+            input[9] = JsonNode.Parse("""{"label":"L0009","op":"redraw","delayUnits":100,"updateGestures":1,"next":"L000A","source":{"index":9,"opcode":5,"operands":[0,100,1]}}""");
+            input[10] = JsonNode.Parse("""{"label":"L000A","op":"waitForAnyKey","next":"L000B","source":{"index":10,"opcode":77,"operands":[0,0,0]}}""");
+            input.Add(JsonNode.Parse("""{"label":"L000B","op":"end","mode":"keep","next":null,"source":{"index":11,"opcode":0,"operands":[0,0,0]}}"""));
+            selectedCommands = input.ToJsonString();
+        }
         using var fixture = new SyntheticBattleCommandsFixture(1, selectedCommands, battleEndScript: 5, rngDialogue: true);
+        AssertThat(ResourceLoader.Exists(fixture.RootUri + "/Dialogue/Dialogue/Portrait-001.tres")).IsTrue();
         using var cutscenes = new CutsceneTitleAndEndingTests.SyntheticCutsceneFixture(includeBattlefield0Fbp: true, outputUri: fixture.RootUri + "/Cutscenes");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
@@ -419,8 +519,7 @@ public class WorldBattleCommandsTests
             int backups = compositor.BackupCount, screenRestores = compositor.RestoreCount;
             AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsEqual(fadeBeforeRng);
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "display"
                 && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
             AssertThat(canvas.Revision == 0 && !canvas.HasBackup && host.Main.WorldCutscenePlayer!.RngFramesPresented == 0)
@@ -448,16 +547,19 @@ public class WorldBattleCommandsTests
                 privatePlayer.CanvasRg8Buffer[4], privatePlayer.CanvasRg8Buffer[6] }).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
             await host.Wait(() => host.Main.Display!.Current!.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
             host.Tap(Key.Enter);
-            await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
-            host.Tap(Key.H);
+            await host.Wait(() => request.Session.PendingPause?.Kind is "redraw" or "waitForAnyKey");
+            AssertThat(request.Session.PendingPause!.Kind).IsEqual("waitForAnyKey");
+            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + (battleRedraw ? 1 : 0));
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             int returned = host.Updates;
             await host.Wait(() => host.Updates >= returned + 2);
             AssertThat(ReferenceEquals(canvas, host.Main.Dynamic.World.CutsceneCanvas)).IsTrue();
             AssertThat(canvas.HasBackup).IsTrue();
-            AssertThat(canvas.Revision).IsEqual(3); // two native frames, then the synchronous outer redraw restores the handed-back backup
+            // Two native frames and one restore per redraw, never replay the private restore twice.
+            AssertThat(canvas.Revision).IsEqual(battleRedraw ? 4 : 3);
             AssertThat(compositor.BackupCount).IsEqual(backups + 1);
-            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + 1);
+            AssertThat(compositor.RestoreCount).IsEqual(screenRestores + (battleRedraw ? 2 : 1));
             AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsFalse();
             AssertThat(canvas.Pixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
             AssertThat(canvas.BackupPixels[..4].ToArray()).ContainsExactly((byte)42, (byte)43, (byte)44, (byte)45);
@@ -516,8 +618,7 @@ public class WorldBattleCommandsTests
             var compositor = host.Main.WorldBattleView!.Compositor!;
             int backups = compositor.BackupCount, restores = compositor.RestoreCount;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
                 && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
             AssertThat(compositor.BackupCount == backups + 1 && compositor.RestoreCount == restores + 1
@@ -527,7 +628,7 @@ public class WorldBattleCommandsTests
             AssertThat(host.Main.Dynamic.World.ScreenBackupRevision).IsEqual(0);
             AssertThat(host.Main.Dynamic.World.ScreenRestoreRevision).IsEqual(0);
             AssertThat(host.Main.Dynamic.World.ScreenWave).IsEqual(0);
-            host.Tap(Key.H);
+            host.Tap(Key.Space);
             await host.Wait(() => !host.Main.WorldBattleActive);
             int returnedUpdate = host.Updates;
             await host.Wait(() => host.Updates >= returnedUpdate + 2);
@@ -599,8 +700,7 @@ public class WorldBattleCommandsTests
             var session = host.Main.WorldBattle!;
             var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
                 && session.PendingPause?.Kind == "waitForAnyKey");
             int waiting = session.PendingPause!.Sequence;
@@ -612,7 +712,12 @@ public class WorldBattleCommandsTests
             before = host.Updates;
             await host.Wait(() => host.Updates >= before + 4);
             AssertThat(session.PendingPause?.Sequence != waiting).OverrideFailureMessage(
-                "A real key must receipt the private any-key pause at UpdateCompleted.").IsTrue();
+                "Only search/menu keys may receipt a 0x004D pause.").IsFalse();
+            AssertThat(sawFade).IsFalse();
+            host.Tap(anyKey == Key.H ? Key.Escape : Key.Enter);
+            before = host.Updates;
+            await host.Wait(() => host.Updates >= before + 4);
+            AssertThat(session.PendingPause?.Sequence != waiting).IsTrue();
             AssertThat(sawFade).OverrideFailureMessage("The private transition must expose the existing real screen driver.").IsTrue();
             AssertThat(sawPrivateFade).IsTrue();
             await host.Wait(() => !host.Main.WorldBattleActive);
@@ -753,8 +858,7 @@ public class WorldBattleCommandsTests
             AssertThat(offline.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             int automaticUpdates = host.Updates;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => !host.Main.WorldBattleActive);
             AssertThat(host.Updates - automaticUpdates).IsLessEqual(240);
             AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(offline.Result.Outcome);
@@ -911,7 +1015,7 @@ public class WorldBattleCommandsTests
             obj1Trigger: 1,
             commandsJson: commandsJson,
             partyRoleIds: [0, 1],
-            enemyTeamIds: [1, 1, 1]);
+            enemyTeamIds: [1, 1, 1], catalogRoutes: true);
         string saveRoot = "user://m12-8b-battle-hud-" + Guid.NewGuid().ToString("N");
         var selection = GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri,
@@ -945,8 +1049,42 @@ public class WorldBattleCommandsTests
             AssertThat(attackHud.CommandMenuBounds.Intersects(attackHud.StatusBoxes[1].BoxBounds)).IsFalse();
             AssertThat(attackHud.StatusBoxes[0].BoxBounds.Intersects(attackHud.StatusBoxes[1].BoxBounds)).IsFalse();
 
+            var hud = host.Main.WorldBattleView!.HudLayer!;
+            AssertThat(hud.ActiveTargetArrows.Count).IsEqual(1);
+            var initial = hud.ActiveTargetArrows.Single();
+            AssertThat(initial.Position).IsEqual(new Vector2(192, 102));
+            AssertThat(initial.FrameIndex is 68 or 69).IsTrue();
+            await host.Wait(() => hud.ActiveTargetArrows.Single().FrameIndex != initial.FrameIndex);
+            AssertThat(hud.ActiveTargetArrows.Single().FrameIndex).IsEqual(137 - initial.FrameIndex);
+
+            async Task Direction(Key key, BattleHudCommand command)
+            {
+                host.Tap(key);
+                await host.Wait(() => true);
+                AssertThat(host.Main.WorldBattleView!.HudLayout!.Quadrants.Single(q => q.IsHighlighted).Command).IsEqual(command);
+            }
+            await Direction(Key.Right, BattleHudCommand.CooperativeMagic);
+            host.Tap(Key.Enter);
+            await host.Wait(() => true);
+            AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.TargetMenu);
+            AssertThat(host.Main.WorldBattleView!.HudLayout!.Quadrants.Single(q => q.IsHighlighted).Command)
+                .IsEqual(BattleHudCommand.CooperativeMagic);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            await Direction(Key.Down, BattleHudCommand.Misc);
+            host.Tap(Key.Enter);
+            await host.Wait(() => true);
+            AssertThat(host.Main.WorldBattleView!.CommandMenuLabel).IsEqual("Use");
+            host.Tap(Key.Enter);
+            await host.Wait(() => true);
+            AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.ItemMenu);
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            await Direction(Key.Up, BattleHudCommand.Attack);
+            await Direction(Key.Left, BattleHudCommand.Magic);
+
             // MagicMenu: Magic quadrant highlighted + SubmenuBanner disjoint from command menu and status boxes
-            host.Tap(Key.M);
+            host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
             var magicHud = host.Main.WorldBattleView!.HudLayout!;
             AssertThat(magicHud.Quadrants.Single(q => q.Command == BattleHudCommand.Magic).IsHighlighted).IsTrue();
@@ -958,12 +1096,14 @@ public class WorldBattleCommandsTests
             // TargetMenu from Magic: Magic quadrant stays highlighted + target banner disjoint
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+            AssertThat(hud.ActiveTargetArrows.Count).IsEqual(2);
+            AssertThat(hud.ActiveTargetArrows.Any(a => a.FrameIndex is 66 or 67)).IsTrue();
             var targetHud = host.Main.WorldBattleView!.HudLayout!;
             AssertThat(targetHud.Quadrants.Single(q => q.Command == BattleHudCommand.Magic).IsHighlighted).IsTrue();
             AssertThat(targetHud.SubmenuBanner is not null).IsTrue();
             AssertThat(targetHud.SubmenuBanner!.Bounds.Intersects(targetHud.StatusBoxes[0].BoxBounds)).IsFalse();
 
-            // Escape -> back to MagicMenu -> Escape -> back to AttackMenu -> open ItemMenu -> Item quadrant highlighted
+            // The item shortcut belongs to the bottom Misc quadrant, not cooperative magic.
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
             host.Tap(Key.Escape);
@@ -971,9 +1111,17 @@ public class WorldBattleCommandsTests
             host.Tap(Key.I);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.ItemMenu);
             var itemHud = host.Main.WorldBattleView!.HudLayout!;
-            AssertThat(itemHud.Quadrants.Single(q => q.Command == BattleHudCommand.Item).IsHighlighted).IsTrue();
+            AssertThat(itemHud.Quadrants.Single(q => q.Command == BattleHudCommand.Misc).IsHighlighted).IsTrue();
             AssertThat(itemHud.SubmenuBanner is not null).IsTrue();
             AssertThat(itemHud.SubmenuBanner!.Bounds.Intersects(itemHud.CommandMenuBounds)).IsFalse();
+            host.Tap(Key.Escape);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+            host.Tap(Key.D);
+            await host.Wait(() => host.Main.WorldBattle!.Current.SelectingPlayerIndex == 1);
+            AssertThat(hud.ActiveTargetArrows.Single().Position).IsEqual(new Vector2(248, 78));
+            host.Tap(Key.D);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Resolving);
+            AssertThat(hud.ActiveTargetArrows.Count).IsEqual(0);
         }
         finally
         {
@@ -993,10 +1141,23 @@ public class WorldBattleCommandsTests
             ]
             """;
 
+    // New Game starts solo. Recruit the partner through the world script before battle capture.
+    private const string TwoMemberCatalogRouteCommands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,0]}},
+              {"label":"L0002","op":"addItem","itemId":101,"count":2,"next":"L0003","source":{"index":2,"opcode":31,"operands":[101,2,0]}},
+              {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"changeHp","scope":0,"amount":30,"next":"L0006","source":{"index":5,"opcode":27,"operands":[0,30,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+
     [TestCase(Timeout = 60000)]
     public async Task Catalog_choices_drive_affordable_magic_dual_item_throw_and_cooperative_real_menu_routes()
     {
-        using var fixture = new SyntheticBattleCommandsFixture(1, CatalogRouteCommands, catalogRoutes: true);
+        using var fixture = new SyntheticBattleCommandsFixture(1, TwoMemberCatalogRouteCommands, catalogRoutes: true);
         string saves = "user://catalog-routes-" + Guid.NewGuid().ToString("N");
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, saveDirectory: saves, battleSeed: 1));
@@ -1032,16 +1193,32 @@ public class WorldBattleCommandsTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && request.Session.Current.SelectingPlayerIndex == 1);
+            AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(2);
+            host.Tap(Key.D);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 1, maxFrames: 600);
             AssertThat(request.Session.State.Inventory!.Single(s => s.ItemId == 101).Amount).IsEqual(1);
             AssertThat(request.Session.Result is null).IsTrue();
             AssertThat(trigger.InventoryLiveState!.GetAmount(101)).IsEqual(2);
             AssertThat(host.Main.WorldBattle!.Current.Players[0].Mp).IsEqual(50);
+            var beforeCoop = request.Session.Current.Players;
+            AssertThat(beforeCoop[1].Counts.Defense).IsEqual(2);
             host.Tap(Key.C);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             host.Tap(Key.Enter);
+            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && request.Session.Current.SelectingPlayerIndex == 1);
+            host.Tap(Key.D);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round == 2, maxFrames: 600);
             AssertThat(host.Main.WorldBattle!.Current.LastCooperativeMagic!.MagicObjectId).IsEqual(201);
+            var cast = request.Session.Events.First(e => e.Kind == "action" && e.Combat.LastCooperativeMagic is not null).Combat;
+            AssertThat(cast.LastCooperativeMagic!.ContributorPartyIndices.SequenceEqual(new[] { 0, 1 })).IsTrue();
+            for (int i = 0; i < 2; i++)
+            {
+                AssertThat(cast.Players[i].Hp).IsEqual(beforeCoop[i].Hp - 15);
+                AssertThat(cast.Players[i].Mp).IsEqual(50);
+            }
+            // The faster cooperative cast skips the second member's queued defend this round.
+            AssertThat(request.Session.Current.Players[1].Counts.Defense).IsEqual(2);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Mp).IsEqual(50);
             AssertThat(host.Main.WorldBattle.Current.Players[0].Hp).IsLessEqual(85);
             host.AssertHealthy();
@@ -1109,19 +1286,18 @@ public class WorldBattleCommandsTests
             bool rngDialogue = false,
             bool distinctNightPalette = false,
             Action<PalWorldRoleBaseline>? authorRole = null,
-            Action<Resource, string>? onSaved = null, bool startOnEnter = false)
+            Action<Resource, string>? onSaved = null, bool startOnEnter = false, int turnStartScript = 0)
         {
             this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
             if (rngDialogue)
             {
-                var font = new PalDialogueFont { SourceIdentity = FakeSha };
-                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
-                Save(font, "Dialogue/Dialogue/Font.tres");
                 var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
                 language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
                     Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
                 Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
+                Save(Synthetic.SyntheticIndexedFrame.CreateDialogueImage(48, 48, 21, FakeSha),
+                    "Dialogue/Dialogue/Portrait-001.tres");
                 for (int i = 0; i < 3; i++)
                     Save(new PalDialogueIndexedImage { Width = 8, Height = 8, PaletteIndices = new byte[64],
                         Alpha = Enumerable.Repeat((byte)255, 64).ToArray() }, $"Dialogue/Dialogue/Prompt-{i:00}.tres");
@@ -1244,8 +1420,8 @@ public class WorldBattleCommandsTests
                 ElementalResistance = new int[5],
             });
             campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = enemyTeamIds ?? [1] });
-            if (battleEndScript != 0)
-                campaign.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, 0, battleEndScript, 0, 0, 0] });
+            if (battleEndScript != 0 || turnStartScript != 0)
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, turnStartScript, battleEndScript, 0, 0, 0] });
             campaign.Magics.Add(new PalCampaignMagic
             {
                 MagicId = 10, BaseDamage = 60, Elemental = 0, CostMp = 15,
@@ -1261,11 +1437,13 @@ public class WorldBattleCommandsTests
                 campaign.Magics.Add(new PalCampaignMagic { MagicId = 11, BaseDamage = 60, CostMp = 51, Type = 0 });
                 campaign.Objects.Add(new PalCampaignObject { ObjectId = 202, View = "magic", RawWords = [11, 0, 0, 0, 0, 0, 10] });
             }
+            campaign.WordsZhHans[23] = "Use";
             campaign.WordsZhHans[36] = "李逍遥";
             campaign.WordsZhHans[37] = "赵灵儿";
             campaign.WordsZhHans[38] = "林月如";
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
+            Save(Synthetic.SyntheticFont.Create(campaign.WordsZhHans.Values, FakeSha), "Dialogue/Dialogue/Font.tres");
             Save(campaign, "CampaignData/PalCampaignData.tres");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }

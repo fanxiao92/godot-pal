@@ -188,6 +188,34 @@ public sealed class BattleEnemyAiResistanceAndCommandsTests
         Assert.Equal(buffMagicObjId, session.Current.LastAction?.MagicObjectId);
     }
 
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(2, 5)]
+    public void Enemy_party_spell_reuses_one_random_living_role_for_both_scripts(int livingSlot, int expectedRole)
+    {
+        var enemy = new ClassicBattleEnemy(1, 1, 500, 10, 10, 90, 1) { MagicId = 55, MagicRate = 1 };
+        // Target draw hits dead slot 1, then a living slot; only then roll 0 for magic and 1 for each defense.
+        var session = ClassicBattleSession.CreateWithCombatScripts(new(
+            [new(4, 200, 200, 10, 20, 5), new(1, 200, 200, 10, 20, 5), new(5, 200, 200, 10, 20, 5)],
+            [enemy]), new ScriptedRandom(1, livingSlot, 0, 1, 1));
+        session.BindMagicContext(BuildObjectTable(new ObjectUnionRecord(55, ObjectUnionKind.Magic,
+            Magic: new MagicObjectInfo(12, 802, 801, 0, 0x1A))),
+            new BattleMagicTable([new(12, 10, type: (int)BattleMagicType.AttackAll)]));
+        var calls = new List<(int Address, int Role)>();
+        session.BindCommandContext(runTriggerScript: (address, role) =>
+        {
+            calls.Add((address, role));
+            return (address, true);
+        });
+        session.InflictDamageToPlayer(1, 200);
+        session.SelectDefend(0);
+        session.SelectDefend(2);
+        Assert.True(session.ResolveNextAction());
+        Assert.Equal([(801, expectedRole), (802, expectedRole)], calls);
+        Assert.Equal([4, 5], session.Current.LastActionTargets.Select(hit => hit.TargetId));
+        Assert.All(session.Current.LastActionTargets, hit => Assert.True(hit.Damage > 0));
+    }
+
     [Fact]
     public void Player_real_elemental_and_poison_resistance_reduce_enemy_magic_damage_by_exact_formula()
     {

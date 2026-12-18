@@ -201,7 +201,8 @@ public sealed class EndingSequenceSession
             Transition: ScreenTransitionSpec.FadeOut(delay: 1, paletteId: 5, nightPalette: false)));
 
         queue.Enqueue(new EndingStep(EndingStepKind.ClearScreen));
-        queue.Enqueue(new EndingStep(EndingStepKind.SetPaletteDeferred, PaletteId: 4, NightPalette: false, NeedToFadeIn: true));
+        queue.Enqueue(new EndingStep(EndingStepKind.SetPaletteDeferred, PaletteId: 4, NightPalette: false, NeedToFadeIn: true,
+            Transition: ScreenTransitionSpec.FadeIn(delay: 1, paletteId: 4, nightPalette: false)));
         queue.Enqueue(new EndingStep(EndingStepKind.PlayEndingAnimation,
             UpperFbpId: 69, LowerFbpId: 70, BeastMgoSpriteId: 571, GirlMgoSpriteId: 572,
             WaveLevel: 2, StepCount: 400, StepIntervalMs: 50));
@@ -219,7 +220,8 @@ public sealed class EndingSequenceSession
             Transition: ScreenTransitionSpec.FadeOut(delay: 2, paletteId: 0, nightPalette: false)));
 
         queue.Enqueue(new EndingStep(EndingStepKind.ClearScreen));
-        queue.Enqueue(new EndingStep(EndingStepKind.SetPaletteDeferred, PaletteId: 8, NightPalette: false, NeedToFadeIn: true));
+        queue.Enqueue(new EndingStep(EndingStepKind.SetPaletteDeferred, PaletteId: 8, NightPalette: false, NeedToFadeIn: true,
+            Transition: ScreenTransitionSpec.FadeIn(delay: 1, paletteId: 8, nightPalette: false)));
         queue.Enqueue(new EndingStep(EndingStepKind.PlayRng,
             RngSpec: new RngPlaybackSpec(10, StartFrame: 0, EndFrame: -1, SpeedFps: 6, IsSkippable: false)));
 

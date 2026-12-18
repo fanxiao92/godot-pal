@@ -295,6 +295,16 @@ public sealed class TriggerBattleContent
                 : x with { Hp = settled.Hp, MaxHp = settled.MaxHp, Mp = settled.Mp, MaxMp = settled.MaxMp,
                     Magics = settled.Magics, PoisonResistance = settled.PoisonResistance,
                     ElementalResistance = settled.ElementalResistance };
+            player = player with
+            {
+                DeathSound = settled.DeathSound ?? x.DeathSound,
+                AttackSound = settled.AttackSound ?? x.AttackSound,
+                WeaponSound = settled.WeaponSound ?? x.WeaponSound,
+                CriticalSound = settled.CriticalSound ?? x.CriticalSound,
+                MagicSound = settled.MagicSound ?? x.MagicSound,
+                CoverSound = settled.CoverSound ?? x.CoverSound,
+                DyingSound = settled.DyingSound ?? x.DyingSound
+            };
             // Only explicit current-equipment bindings may replace frozen gear. Keep the player
             // content's status gate; live role statuses and the current overlay are validated and
             // projected separately by the existing lifecycle/combat constructors.

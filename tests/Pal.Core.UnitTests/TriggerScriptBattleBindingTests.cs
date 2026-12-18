@@ -869,10 +869,17 @@ public sealed class TriggerScriptBattleBindingTests
         Assert.True(script.AcknowledgeBattle(request.Id, request.Session.Result));
         // The failure branch re-enters through the centered dialogue context before the effects.
         Assert.Equal(TriggerScriptPhase.WaitingForDisplay, script.Phase);
-        Assert.Equal("centerWindow", script.PendingDisplay!.Context.Box);
+        var popup = script.PendingDisplay!;
+        Assert.Equal("centerWindow", popup.Context.Box);
+        Assert.Equal("lost", popup.Display.Current.VisibleText);
+        popup.Display.Update(1399, false, false);
+        Assert.Equal("lost", popup.Display.Current.VisibleText);
+        Assert.Equal(0, popup.Display.Current.PaletteRotation);
+        Assert.False(script.AcknowledgeDisplay(popup.Id));
         Assert.Null(script.Music);
         Assert.False(script.FadedToRed);
-        FinishDisplay(script);
+        popup.Display.Update(1, false, false);
+        Assert.True(script.AcknowledgeDisplay(popup.Id));
         // setMusic and fadeToRed are pure formal transitions; 0x004E parks the call forever.
         Assert.Equal(new TriggerMusicState(0, 0), script.Music);
         Assert.True(script.FadedToRed);

@@ -89,7 +89,7 @@ public sealed record ExplorationSystemMenuLabels(
 
 /// <summary>Menu verbs as the fixed reference maps them (input.c: direction keys navigate,
 /// Search=confirm, Menu=cancel). The host translates its physical keys into these verbs.</summary>
-public enum ExplorationMenuKey { Up, Down, Left, Right, Confirm, Cancel }
+public enum ExplorationMenuKey { Up, Down, Left, Right, Confirm, Cancel, PageUp, PageDown, Home, End }
 
 /// <summary>Deliverable menu pages; #213 binds the read-only status page, #214 the equipment
 /// page and #215 the items page on the same session. Later operative pages arrive with their
@@ -109,17 +109,25 @@ public sealed record ExplorationMenuMember(int RoleId, int NameWord, bool PanelD
 /// <summary>One nonempty equipment slot with its resolved object-name word text.</summary>
 public sealed record ExplorationMenuEquipment(int ObjectId, string Name);
 
-/// <summary>One equip-list row (itemmenu.c PAL_ItemSelectMenu over equipable stock): the object,
-/// its body-part slot, the owned amount and the resolved item/part words.</summary>
-public sealed record ExplorationMenuEquipRow(int ObjectId, int Part, int Amount, string Name, string PartLabel);
+/// <summary>Inventory row in equipment mode. An unbound item has no part (-1) or label.</summary>
+public sealed record ExplorationMenuEquipRow(int ObjectId, int Part, int Amount, string Name, string PartLabel,
+    bool Enabled = true);
 
 /// <summary>One role row of the equip selection page (uigame.c PAL_EquipItemMenu): the role name,
 /// the item's eligibility bit for that role and the role's currently equipped object names.</summary>
-public sealed record ExplorationMenuEquipRole(string Name, bool Eligible, IReadOnlyList<string> Gear);
+public sealed record ExplorationMenuEquipRole(string Name, bool Eligible, IReadOnlyList<string> Gear)
+{
+    /// <summary>FBP 1 has fixed body-part rows. Preserve holes without changing the compact Gear list.</summary>
+    public IReadOnlyList<string> GearBySlot { get; init; } = Gear;
+}
 
 /// <summary>The equip role-selection page for one item: object, part slot, words and the party rows.</summary>
 public sealed record ExplorationMenuEquipSelection(int ObjectId, int Part, string Name, string PartLabel,
-    IReadOnlyList<ExplorationMenuEquipRole> Roles);
+    IReadOnlyList<ExplorationMenuEquipRole> Roles, int Amount, ExplorationMenuAttributes Attributes);
+
+/// <summary>Current effective values, not a preview of a hypothetical equipment change.</summary>
+public sealed record ExplorationMenuAttributes(int Level, int Attack, int MagicPower, int Defense, int Dexterity, int FleeRate,
+    string LevelLabel, string AttackLabel, string MagicPowerLabel, string DefenseLabel, string DexterityLabel, string FleeRateLabel);
 
 /// <summary>One items-page row (itemmenu.c PAL_ItemSelectMenu over usable stock): the object, its
 /// name word text, the consuming/apply-to-all words, the item's BALL bitmap word
@@ -128,7 +136,7 @@ public sealed record ExplorationMenuEquipSelection(int ObjectId, int Part, strin
 /// available amount (nAmount − nAmountInUse); equipped appendix rows (amount 0 / in-use −1 in the
 /// reference) carry zero and never count equipment copies as usable stock.</summary>
 public sealed record ExplorationMenuUseRow(int ObjectId, string Name, bool Consuming, bool ApplyToAll,
-    int Bitmap, bool Equipped, int Amount);
+    int Bitmap, bool Equipped, int Amount, bool Enabled = true);
 
 /// <summary>One party row of the item target page (uigame.c PAL_ItemUseMenu): the shared live
 /// vitals the reference draws while the player picks whom to use the item on.</summary>
@@ -139,7 +147,8 @@ public sealed record ExplorationMenuItemTarget(int RoleId, string Name, int Hp, 
 /// rows while picking), the party rows and the resolved HP/MP label words the reference's
 /// stat box draws.</summary>
 public sealed record ExplorationMenuItemTargetView(int ObjectId, string Name, int Bitmap,
-    IReadOnlyList<ExplorationMenuItemTarget> Targets, string HpLabel, string MpLabel);
+    IReadOnlyList<ExplorationMenuItemTarget> Targets, string HpLabel, string MpLabel,
+    int Amount, ExplorationMenuAttributes Attributes);
 
 /// <summary>play.c PAL_GameUseItem's one committed script run: the object plus the caller word
 /// PAL_RunTriggerScript receives — the selected member's role id, or the apply-to-all 0xFFFF
@@ -165,7 +174,8 @@ public sealed record ExplorationMenuMagicTarget(int RoleId, string Name, int Hp,
 /// <summary>The magic target-selection page for one single-target magic: the object, the party
 /// rows and the resolved HP/MP label words the reference's stat box draws.</summary>
 public sealed record ExplorationMenuMagicTargetView(int ObjectId, string Name,
-    IReadOnlyList<ExplorationMenuMagicTarget> Targets, string HpLabel, string MpLabel);
+    IReadOnlyList<ExplorationMenuMagicTarget> Targets, string HpLabel, string MpLabel,
+    int CostMp, int CasterMp, ExplorationMenuAttributes Attributes);
 
 /// <summary>uigame.c PAL_InGameMagicMenu's committed cast: the object plus the caller word each
 /// PAL_RunTriggerScript receives — the selected target's role id for single-target magics, or
@@ -241,14 +251,17 @@ public sealed class ExplorationMenuSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IReadOnlyDictionary<int, string> words;
     private readonly PartyPoisonState? poisons;
-    private readonly IReadOnlyList<BattleEquipMenuBinding>? equipMenu;
+    private readonly IReadOnlyDictionary<int, BattleEquipMenuBinding>? equipMenu;
     private readonly IReadOnlyDictionary<int, BattleEquipmentObject>? equipmentObjects;
-    private InventoryLiveState? inventory;
-    private readonly IReadOnlyList<BattleUseMenuBinding>? useMenu;
+    private readonly InventoryLiveState? inventory;
+    private readonly IReadOnlyDictionary<int, BattleUseMenuBinding>? useMenu;
     private readonly IReadOnlyList<BattleMagicMenuBinding>? magicMenu;
     private readonly bool hasExtendedSystemItems;
     private readonly ExplorationSystemMenuLabels systemLabels;
     private ExplorationSystemAudioSettings systemAudioSettings;
+    private ExplorationMenuKey? repeatKey;
+    private ExplorationMenuMode repeatMode;
+    private ulong nextRepeatMs;
 
     public ExplorationMenuSession(IReadOnlyList<ExplorationMenuEntry> entries, IReadOnlyList<ExplorationMenuMember> party,
         RoleLiveState roles, BattleEquipmentState equipment, IReadOnlyDictionary<int, ClassicBattleGrowthData> growth,
@@ -268,6 +281,7 @@ public sealed class ExplorationMenuSession
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(party);
         this.roles = roles;
+        this.inventory = inventory;
         this.equipment = equipment;
         this.growth = growth;
         this.words = words;
@@ -340,9 +354,8 @@ public sealed class ExplorationMenuSession
                 Word(binding.ObjectId);
                 Word(PartWordBase + binding.Part);
             }
-            this.equipMenu = Array.AsReadOnly(equipMenu.ToArray());
+            this.equipMenu = equipMenu.ToDictionary(binding => binding.ObjectId);
             this.equipmentObjects = equipmentObjects;
-            this.inventory = inventory;
         }
         if (entries.Any(entry => entry.Page == ExplorationMenuPage.Items))
         {
@@ -360,8 +373,7 @@ public sealed class ExplorationMenuSession
                     throw new InvalidDataException("Use-menu bindings require unique object WORD ids 1..65535.");
                 Word(binding.ObjectId);
             }
-            this.useMenu = Array.AsReadOnly(useMenu.ToArray());
-            this.inventory = inventory;
+            this.useMenu = useMenu.ToDictionary(binding => binding.ObjectId);
         }
         if (entries.Any(entry => entry.Page == ExplorationMenuPage.Magic))
         {
@@ -406,6 +418,7 @@ public sealed class ExplorationMenuSession
     /// <summary>The remembered magic caster cursor (uigame.c PAL_InGameMagicMenu's static w);
     /// it survives closes and reopens. A single-member party never uses the select (w stays 0).</summary>
     public int SelectedMagicCaster { get; private set; }
+    public int CasterMp => roles.Roles[Party[SelectedMagicCaster].RoleId].Mp;
     /// <summary>The remembered magic cursor (uigame.c's wMagic): the last selected magic object
     /// WORD, reset to 0 on every entry into the magic menu and kept across casts within it.</summary>
     public int SelectedMagic { get; private set; }
@@ -533,7 +546,33 @@ public sealed class ExplorationMenuSession
     public void Open()
     {
         if (Mode != ExplorationMenuMode.Closed) throw new InvalidOperationException("The menu is already open.");
+        inventory?.Compress();
         Mode = ExplorationMenuMode.MainMenu;
+    }
+
+    /// <summary>Poll after dispatching key edges. input.c PAL_UpdateKeyboardState uses strict
+    /// deadlines, one repeat per update and no catch-up after a slow frame. Never repeat actions.</summary>
+    public void UpdateNavigationRepeat(ExplorationMenuKey? held, ulong nowMs)
+    {
+        if (held is null or ExplorationMenuKey.Confirm or ExplorationMenuKey.Cancel
+            || Mode is ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
+                or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess
+            || PendingSave is not null || PendingLoad is not null)
+        {
+            repeatKey = null;
+            return;
+        }
+        if (repeatKey != held || repeatMode != Mode)
+        {
+            repeatKey = held;
+            repeatMode = Mode;
+            nextRepeatMs = nowMs + 200;
+        }
+        else if (nowMs > nextRepeatMs)
+        {
+            nextRepeatMs = nowMs + 75;
+            Press(held.Value);
+        }
     }
 
     public void Press(ExplorationMenuKey key)
@@ -568,15 +607,13 @@ public sealed class ExplorationMenuSession
                         {
                             // play.c PAL_GameEquipItem opens the equipable item select at the
                             // remembered inventory cursor (gpGlobals->iCurInvMenuItem).
-                            Mode = ExplorationMenuMode.EquipItems;
-                            ClampEquipCursor();
+                            EnterInventoryList(ExplorationMenuMode.EquipItems);
                         }
                         else if (Entries[SelectedEntry].Page == ExplorationMenuPage.Items)
                         {
                             // play.c PAL_GameUseItem opens PAL_ItemSelectMenu(kItemFlagUsable) at
                             // the same remembered inventory cursor (gpGlobals->iCurInvMenuItem).
-                            Mode = ExplorationMenuMode.Items;
-                            ClampUseCursor();
+                            EnterInventoryList(ExplorationMenuMode.Items);
                         }
                         else if (Entries[SelectedEntry].Page == ExplorationMenuPage.Magic)
                         {
@@ -624,18 +661,10 @@ public sealed class ExplorationMenuSession
                 break;
             case ExplorationMenuMode.EquipItems:
             {
-                // itemmenu.c PAL_ItemSelectMenu over the equipable stock: Up/Down wrap, Search
-                // confirms an item and kKeyMenu cancels back to the in-game menu. Only owned
-                // stock (amount > 0) is listed — the reference compresses depleted slots away.
-                var stock = Stock();
+                var stock = EquipItemsView();
+                SelectedEquipItem = MoveGrid(SelectedEquipItem, stock.Count, key, ItemRowsPerPage);
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (stock.Count > 0) SelectedEquipItem = (SelectedEquipItem + stock.Count - 1) % stock.Count;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (stock.Count > 0) SelectedEquipItem = (SelectedEquipItem + 1) % stock.Count;
-                        break;
                     case ExplorationMenuKey.Confirm:
                         if (stock.Count == 0)
                         {
@@ -645,6 +674,7 @@ public sealed class ExplorationMenuSession
                         }
                         else
                         {
+                            if (!stock[SelectedEquipItem].Enabled) break;
                             EquipSelection = stock[SelectedEquipItem].ObjectId;
                             SelectedEquipRole = 0; // uigame.c iCurrentPlayer = 0 on entry
                             Mode = ExplorationMenuMode.EquipRoles;
@@ -678,38 +708,29 @@ public sealed class ExplorationMenuSession
                         if (!binding.Eligible(roleId)) break;
                         int next = equipment.EquipItem(roleId, binding.Part, binding.ObjectId,
                             equipmentObjects!, inventory!, roles, poisons!);
-                        if (next != 0 && equipMenu!.Any(candidate => candidate.ObjectId == next))
+                        if (next != 0 && equipMenu!.ContainsKey(next))
                             EquipSelection = next; // the displaced object stays selected for another role
                         else
                         {
                             // wLastUnequippedItem 0 (or an object without a menu binding) ends
                             // the role screen: PAL_EquipItemMenu returns to the item select.
-                            Mode = ExplorationMenuMode.EquipItems;
-                            ClampEquipCursor();
+                            EnterInventoryList(ExplorationMenuMode.EquipItems);
                         }
                         break;
                     }
                     case ExplorationMenuKey.Cancel:
-                        Mode = ExplorationMenuMode.EquipItems;
+                        EnterInventoryList(ExplorationMenuMode.EquipItems);
                         break;
                 }
                 break;
             }
             case ExplorationMenuMode.Items:
             {
-                // itemmenu.c PAL_ItemSelectMenu over the usable context: only owned available
-                // stock (plus the equipped usable appendix) is listed; PAL_ItemSelectMenuUpdate
-                // clamps the remembered inventory cursor at both list ends (no wrap) and the
-                // cursor survives closes.
+                // Inactive rows can be inspected but never issue a use request.
                 var rows = UseRows();
+                SelectedEquipItem = MoveGrid(SelectedEquipItem, rows.Count, key, ItemRowsPerPage);
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (SelectedEquipItem > 0) SelectedEquipItem--;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (SelectedEquipItem < rows.Count - 1) SelectedEquipItem++;
-                        break;
                     case ExplorationMenuKey.Confirm:
                         if (rows.Count == 0)
                         {
@@ -721,6 +742,7 @@ public sealed class ExplorationMenuSession
                         else
                         {
                             var row = rows[SelectedEquipItem];
+                            if (!row.Enabled) break;
                             ItemSelection = row.ObjectId;
                             if (row.ApplyToAll)
                             {
@@ -753,8 +775,7 @@ public sealed class ExplorationMenuSession
                 // no deduction, straight back to the item list.
                 if (Available(ItemSelection) <= 0)
                 {
-                    Mode = ExplorationMenuMode.Items;
-                    ClampUseCursor();
+                    EnterInventoryList(ExplorationMenuMode.Items);
                     break;
                 }
                 // Left/Up and Right/Down wrap over the party (sSelectedPlayer wraps at both
@@ -773,8 +794,7 @@ public sealed class ExplorationMenuSession
                         Mode = ExplorationMenuMode.ItemScript;
                         break;
                     case ExplorationMenuKey.Cancel:
-                        Mode = ExplorationMenuMode.Items;
-                        ClampUseCursor();
+                        EnterInventoryList(ExplorationMenuMode.Items);
                         break;
                 }
                 break;
@@ -809,11 +829,8 @@ public sealed class ExplorationMenuSession
             }
             case ExplorationMenuMode.MagicList:
             {
-                // magicmenu.c PAL_MagicSelectionMenuUpdate: moves clamp at both list ends
-                // without wrap (the vertical grid-line width is the host word package's layout,
-                // 32/dwWordLength, which this pure projection does not own — each direction key
-                // steps one row with the reference's clamp); kKeySearch confirms enabled rows
-                // only and kKeyMenu returns 0.
+                // magicmenu.c PAL_MagicSelectionMenuUpdate: clamp the flat index, including
+                // when the destination column is missing from a short last row.
                 var rows = MagicRows();
                 if (rows.Count == 0)
                 {
@@ -827,15 +844,10 @@ public sealed class ExplorationMenuSession
                 for (int row = 0; row < rows.Count; row++)
                     if (rows[row].ObjectId == SelectedMagic) { index = row; break; }
                 if (index < 0) index = 0; // a missing/unset default lands on the first row
-                SelectedMagic = rows[index].ObjectId; // the cursor property always names its row
+                index = MoveGrid(index, rows.Count, key, MagicRowsPerPage);
+                SelectedMagic = rows[index].ObjectId;
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (index > 0) SelectedMagic = rows[index - 1].ObjectId;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (index < rows.Count - 1) SelectedMagic = rows[index + 1].ObjectId;
-                        break;
                     case ExplorationMenuKey.Confirm:
                     {
                         var row = rows[index];
@@ -980,11 +992,7 @@ public sealed class ExplorationMenuSession
         var table = growth[member.RoleId].LevelUpExperience;
         if (role.Level < 0 || role.Level >= table.Count)
             throw new InvalidDataException($"Role {member.RoleId} level {role.Level} is at or beyond its level-up table.");
-        int baseAttack = member.PanelDeclared ? role.Attack : member.AuthoredAttack;
-        int baseMagicPower = member.PanelDeclared ? role.MagicPower : member.AuthoredMagicPower;
-        int baseDefense = member.PanelDeclared ? role.Defense : member.AuthoredDefense;
-        int baseDexterity = member.PanelDeclared ? role.Dexterity : member.AuthoredDexterity;
-        int baseFleeRate = member.PanelDeclared ? role.FleeRate : member.AuthoredFleeRate;
+        var stats = Attributes(member);
         var gear = new List<ExplorationMenuEquipment>();
         foreach (int objectId in role.Equipment)
             if (objectId != 0) gear.Add(new(objectId, Word(objectId)));
@@ -995,25 +1003,40 @@ public sealed class ExplorationMenuSession
         return new(StatusMemberIndex, member.RoleId, Word(member.NameWord), role.Hp == 0,
             role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
             role.PrimaryExperience.Value, table[role.Level],
-            equipment.EffectiveAttack(member.RoleId, baseAttack),
-            equipment.EffectiveMagicPower(member.RoleId, baseMagicPower),
-            equipment.EffectiveDefense(member.RoleId, baseDefense),
-            equipment.EffectiveDexterity(member.RoleId, baseDexterity),
-            equipment.EffectiveFleeRate(member.RoleId, baseFleeRate),
+            stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate,
             role.Statuses, gear.AsReadOnly(), poisonRows.AsReadOnly(),
-            Word(LevelWord), Word(HpWord), Word(MpWord), Word(ExperienceWord),
-            Word(AttackPowerWord), Word(MagicPowerWord), Word(DefenseWord),
-            Word(DexterityWord), Word(FleeRateWord));
+            stats.LevelLabel, Word(HpWord), Word(MpWord), Word(ExperienceWord),
+            stats.AttackLabel, stats.MagicPowerLabel, stats.DefenseLabel, stats.DexterityLabel, stats.FleeRateLabel);
     }
 
-    /// <summary>The equipable stock list in binding order (itemmenu.c lists owned copies only).
-    /// Depleted slots stay unlisted, matching the reference's menu-open compression view.</summary>
+    private ExplorationMenuAttributes Attributes(ExplorationMenuMember member)
+    {
+        int id = member.RoleId;
+        var role = roles.Roles[id];
+        return new(role.Level,
+            equipment.EffectiveAttack(id, member.PanelDeclared ? role.Attack : member.AuthoredAttack),
+            equipment.EffectiveMagicPower(id, member.PanelDeclared ? role.MagicPower : member.AuthoredMagicPower),
+            equipment.EffectiveDefense(id, member.PanelDeclared ? role.Defense : member.AuthoredDefense),
+            equipment.EffectiveDexterity(id, member.PanelDeclared ? role.Dexterity : member.AuthoredDexterity),
+            equipment.EffectiveFleeRate(id, member.PanelDeclared ? role.FleeRate : member.AuthoredFleeRate),
+            Word(LevelWord), Word(AttackPowerWord), Word(MagicPowerWord), Word(DefenseWord), Word(DexterityWord), Word(FleeRateWord));
+    }
+
+    /// <summary>All stocked slots in bag order; owning an item need not make it equipable.</summary>
     public IReadOnlyList<ExplorationMenuEquipRow> EquipItemsView()
     {
         if (Mode != ExplorationMenuMode.EquipItems)
             throw new InvalidOperationException("The equipment item list is not open.");
-        return Stock().Select(binding => new ExplorationMenuEquipRow(binding.ObjectId, binding.Part,
-            inventory!.GetAmount(binding.ObjectId), Word(binding.ObjectId), PartLabel(binding.Part))).ToArray();
+        var rows = new List<ExplorationMenuEquipRow>();
+        foreach (var slot in inventory!.Slots)
+        {
+            if (slot.Amount == 0) continue;
+            equipMenu!.TryGetValue(slot.ItemId, out var binding);
+            int available = Available(slot);
+            rows.Add(new(slot.ItemId, binding?.Part ?? -1, available, Word(slot.ItemId),
+                binding is null ? string.Empty : PartLabel(binding.Part), binding is not null && available > 0));
+        }
+        return rows;
     }
 
     /// <summary>The role-selection page for the current item: eligibility bits and each member's
@@ -1024,12 +1047,16 @@ public sealed class ExplorationMenuSession
             throw new InvalidOperationException("The equipment role selection is not open.");
         var binding = EquipBinding(EquipSelection);
         return new(binding.ObjectId, binding.Part, Word(binding.ObjectId), PartLabel(binding.Part),
-            Party.Select(member => new ExplorationMenuEquipRole(Word(member.NameWord),
-                binding.Eligible(member.RoleId),
-                roles.Roles[member.RoleId].Equipment.Where(objectId => objectId != 0).Select(Word).ToArray())).ToArray());
+            Party.Select(member =>
+            {
+                var slots = roles.Roles[member.RoleId].Equipment.Select(id => id == 0 ? string.Empty : Word(id)).ToArray();
+                return new ExplorationMenuEquipRole(Word(member.NameWord), binding.Eligible(member.RoleId),
+                    slots.Where(name => name.Length != 0).ToArray()) { GearBySlot = slots };
+            }).ToArray(),
+            inventory!.GetAmount(binding.ObjectId), Attributes(Party[SelectedEquipRole]));
     }
 
-    /// <summary>The usable list in authored binding order: available stock rows first, then the
+    /// <summary>All stocked rows in inventory order, then the
     /// equipped usable appendix (itemmenu.c PAL_ItemSelectMenuInit appends those outside battle
     /// with amount 0 / in-use −1). Depleted or absent stock stays unlisted.</summary>
     public IReadOnlyList<ExplorationMenuUseRow> ItemsView()
@@ -1052,7 +1079,7 @@ public sealed class ExplorationMenuSession
                 var role = roles.Roles[member.RoleId];
                 return new ExplorationMenuItemTarget(member.RoleId, Word(member.NameWord),
                     role.Hp, role.MaxHp, role.Mp, role.MaxMp);
-            }).ToArray(), Word(HpWord), Word(MpWord));
+            }).ToArray(), Word(HpWord), Word(MpWord), inventory!.GetAmount(ItemSelection), Attributes(Party[SelectedUseRole]));
     }
 
     /// <summary>Host receipt for the committed script run: consuming items remove one copy only
@@ -1117,7 +1144,8 @@ public sealed class ExplorationMenuSession
                 var role = roles.Roles[member.RoleId];
                 return new ExplorationMenuMagicTarget(member.RoleId, Word(member.NameWord),
                     role.Hp, role.MaxHp, role.Mp, role.MaxMp);
-            }).ToArray(), Word(HpWord), Word(MpWord));
+            }).ToArray(), Word(HpWord), Word(MpWord), MagicBinding(SelectedMagic).CostMp, CasterMp,
+            Attributes(Party[SelectedMagicTarget]));
     }
 
     /// <summary>Host receipt for the committed on-use run (uigame.c 810-818): a failed on-use
@@ -1195,39 +1223,38 @@ public sealed class ExplorationMenuSession
         PendingLoad = null;
     }
 
-    /// <summary>The bound equip-menu rows whose stock is owned, in authored binding order.</summary>
-    private IReadOnlyList<BattleEquipMenuBinding> Stock() =>
-        equipMenu!.Where(binding => inventory!.GetAmount(binding.ObjectId) > 0).ToArray();
-
     private BattleEquipMenuBinding EquipBinding(int objectId) =>
-        equipMenu!.SingleOrDefault(binding => binding.ObjectId == objectId)
+        equipMenu!.GetValueOrDefault(objectId)
             ?? throw new InvalidDataException($"Equip-menu object {objectId} has no binding.");
 
     private string PartLabel(int part) => Word(PartWordBase + part);
 
-    private void ClampEquipCursor()
+    private void EnterInventoryList(ExplorationMenuMode mode)
     {
-        int count = Stock().Count;
+        // PAL_ItemSelectMenuInit runs on each entry, including after using or exchanging the last copy.
+        Mode = mode;
+        inventory!.Compress();
+        int count = mode == ExplorationMenuMode.Items ? UseRows().Count : inventory.Slots.Count(slot => slot.Amount > 0);
         if (SelectedEquipItem >= count) SelectedEquipItem = Math.Max(0, count - 1);
     }
 
-    /// <summary>The use-menu rows: available stock in binding order, then the equipped usable
-    /// appendix in party order (one row per equipped slot occurrence, itemmenu.c 344-378).</summary>
+    /// <summary>Keep unavailable items visible. Only usable equipped copies appear in the
+    /// appendix, one per equipped slot in party order (itemmenu.c 344-378).</summary>
     private IReadOnlyList<ExplorationMenuUseRow> UseRows()
     {
         var rows = new List<ExplorationMenuUseRow>();
-        foreach (var binding in useMenu!)
+        foreach (var slot in inventory!.Slots)
         {
-            int available = Available(binding.ObjectId);
-            if (available > 0)
-                rows.Add(new(binding.ObjectId, Word(binding.ObjectId), binding.Consuming, binding.ApplyToAll,
-                    binding.Bitmap, false, available));
+            if (slot.Amount == 0) continue;
+            useMenu!.TryGetValue(slot.ItemId, out var binding);
+            int available = Available(slot);
+            rows.Add(new(slot.ItemId, Word(slot.ItemId), binding?.Consuming ?? false, binding?.ApplyToAll ?? false,
+                binding?.Bitmap ?? 0, false, available, binding is not null && available > 0));
         }
         foreach (var member in Party)
             foreach (int objectId in roles.Roles[member.RoleId].Equipment)
-                if (objectId != 0 && useMenu.Any(binding => binding.ObjectId == objectId))
+                if (rows.Count < InventoryLiveState.Capacity && objectId != 0 && useMenu!.TryGetValue(objectId, out var binding))
                 {
-                    var binding = UseBinding(objectId);
                     rows.Add(new(objectId, Word(objectId), binding.Consuming, binding.ApplyToAll,
                         binding.Bitmap, true, 0));
                 }
@@ -1240,12 +1267,14 @@ public sealed class ExplorationMenuSession
     {
         foreach (var slot in inventory!.Slots)
             if (slot.ItemId == itemId)
-                return (short)slot.Amount - (short)slot.AmountInUse;
+                return Available(slot);
         return 0;
     }
 
+    private static int Available(InventorySlot slot) => Math.Max(0, slot.Amount - (short)slot.AmountInUse);
+
     private BattleUseMenuBinding UseBinding(int objectId) =>
-        useMenu!.SingleOrDefault(binding => binding.ObjectId == objectId)
+        useMenu!.GetValueOrDefault(objectId)
             ?? throw new InvalidDataException($"Use-menu object {objectId} has no binding.");
 
     /// <summary>The caster's learned magics (magicmenu.c reads rgwMagic[i][role]) resolved to
@@ -1276,15 +1305,24 @@ public sealed class ExplorationMenuSession
             SelectedMagic = rows[0].ObjectId;
     }
 
+    public const int GridColumns = 3, ItemRowsPerPage = 7, MagicRowsPerPage = 5;
+
+    private static int MoveGrid(int index, int count, ExplorationMenuKey key, int pageRows) => Math.Clamp(key switch
+    {
+        ExplorationMenuKey.Up => index - GridColumns,
+        ExplorationMenuKey.Down => index + GridColumns,
+        ExplorationMenuKey.Left => index - 1,
+        ExplorationMenuKey.Right => index + 1,
+        ExplorationMenuKey.PageUp => index - GridColumns * pageRows,
+        ExplorationMenuKey.PageDown => index + GridColumns * pageRows,
+        ExplorationMenuKey.Home => 0,
+        ExplorationMenuKey.End => count - 1,
+        _ => index,
+    }, 0, Math.Max(0, count - 1));
+
     private BattleMagicMenuBinding MagicBinding(int objectId) =>
         magicMenu!.SingleOrDefault(binding => binding.ObjectId == objectId)
             ?? throw new InvalidDataException($"Magic-menu object {objectId} has no binding.");
-
-    private void ClampUseCursor()
-    {
-        int count = UseRows().Count;
-        if (SelectedEquipItem >= count) SelectedEquipItem = Math.Max(0, count - 1);
-    }
 
     private bool TryAdjustSystemItem(ExplorationSystemItemKind kind, int delta, bool isConfirm)
     {

@@ -419,6 +419,7 @@ public class FullscreenAndKeyConsistencyTests
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
             AssertThat(host.Main.WorldBattleSelectedTargetSlot).IsEqual(0);
+            AssertThat(host.Main.WorldBattleView!.HudLayer!.TextBuffer.DrawnGlyphCount).IsEqual("目标:1/2".Length);
 
             foreach (Key navKey in new[] { Key.Right, Key.Left, Key.D, Key.A, Key.Down, Key.Up, Key.S, Key.W })
             {
@@ -614,8 +615,8 @@ public class FullscreenAndKeyConsistencyTests
             // Synthetic dialogue directory (for ItemScript showMessage 1)
             string glyphSource = string.Concat(
                 "0123456789:/ *X",
-                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运",
-                "头戴身穿披挂手持脚穿佩戴是否持有价格使用止血草李逍遥御剑术天剑测试对话",
+                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运金钱一二三四五",
+                "头戴身穿披挂手持脚穿佩戴是否持有价格使用止血草李逍遥御剑术天剑测试对话目标",
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
             var font = new PalDialogueFont { SourceIdentity = "m10-a12-synthetic-font" };
             var seenRunes = new HashSet<int>();

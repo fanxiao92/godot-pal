@@ -12,6 +12,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.State;
 using Pal.Game.Map;
 using Pal.Game.Resources;
 using static GdUnit4.Assertions;
@@ -158,12 +159,10 @@ public class MultiSceneWorldHostTests
             // Search Object 1 (standing directly in front of leader at (144, 120), south-west of (160, 112))
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.PendingWorldConfirm is not null);
-            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
 
-            // Toggle confirm selection No -> Yes using direction keys, then confirm Yes with Enter
+            // Explicitly choose Yes to follow the chained scene change.
             host.Tap(Key.Right);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes);
-            host.Tap(Key.Left);
             await host.Wait(() => host.Main.WorldConfirmSelectionIsYes);
             host.Tap(Key.Enter);
 
@@ -203,15 +202,13 @@ public class MultiSceneWorldHostTests
         // Script program:
         // L0000: end keep
         // L0001: moveObject obj=1, dx=32, dy=0 (mutates Scene 1 obj 1 to X=176)
-        // L0002: changeScene 3 (switches to Scene 3 on map 2!)
-        // L0003: end keep
-        // L0004: changeScene 1 (switches back to Scene 1 on map 1!)
-        // L0005: end keep
+        // L0002..4: set just the second follower and switch to Scene 3 on map 2.
+        // L0005..7: clear followers and return to Scene 1 on map 1.
         using var fixture = new SyntheticNativeWorldFixture(
             scene1OnEnter: 0, scene1OnTeleport: 0,
             scene2OnEnter: 0, scene2OnTeleport: 0,
             scene3OnEnter: 0, scene3OnTeleport: 0,
-            obj1Trigger: 1, obj4Trigger: 4,
+            obj1Trigger: 1, obj4Trigger: 5,
             commandsJson: BuildSaveLoadCommandsJson());
 
         string saveRoot = "user://m8-world-saveload-" + Guid.NewGuid().ToString("N");
@@ -246,6 +243,7 @@ public class MultiSceneWorldHostTests
                 && host.Main.ActiveScene!.MapId == 1
                 && !host.Main.Dynamic.World.EnteringScene);
 
+            AssertThat(host.Main.Dynamic!.World.Followers.Count).IsEqual(0);
             var scene1ScopeBeforeLoad = host.Main.ActiveScene!;
             var scene1MapBeforeLoad = scene1ScopeBeforeLoad.MapScene;
 
@@ -258,6 +256,8 @@ public class MultiSceneWorldHostTests
             AssertThat(scene1ScopeBeforeLoad.IsDisposed).IsTrue();
             AssertThat(GodotObject.IsInstanceValid(scene1MapBeforeLoad)).IsFalse();
             AssertThat(host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 1).X).IsEqual(176);
+            AssertThat(host.Main.Dynamic.World.Followers.ToArray()).ContainsExactly(0, 21);
+            AssertThat(DrawnParty(host)).Contains(21);
             AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
 
             // Write a v1 save ("formatVersion": 1) into Slot 2 and try to load it -> fail-closed closable terminal!
@@ -296,7 +296,7 @@ public class MultiSceneWorldHostTests
     {
         // Script program:
         // L0000: end keep
-        // L0001: waitForAnyKey (0x004D) -> must stay parked until a key is pressed
+        // L0001: waitForAnyKey (0x004D) -> only search/menu keys release the pause
         // L0002: delay delayUnits=1 (0x0085 -> 80ms)
         // L0003: setState obj=2, state=0 (0x0049)
         // L0004: end keep
@@ -347,7 +347,13 @@ public class MultiSceneWorldHostTests
             AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
             AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
 
-            // Press a key -> acknowledges waitForAnyKey, then completes 0x0085 delay (80ms) and sets Obj 2 state=0
+            host.Tap(Key.Up);
+            host.Tap(Key.H);
+            int afterIgnoredKeys = host.Updates;
+            await host.Wait(() => host.Updates >= afterIgnoredKeys + 4);
+            AssertThat(host.Main.Dynamic!.Trigger?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+
+            // Confirm, then complete the 0x0085 delay (80ms) and set Obj 2 state=0.
             host.Tap(Key.Space);
             await host.Wait(() => host.Main.Dynamic!.Trigger is null
                 && host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).State == 0);
@@ -428,6 +434,7 @@ public class MultiSceneWorldHostTests
             AssertThat(liveWorld.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(16);
             AssertThat(liveWorld.PartyOffsetX).IsEqual(128);
             AssertThat(liveWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(liveWorld.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsFalse();
             AssertThat(host.Main.WorldRenderPlan!.Commands
                 .Where(c => c.Source == SceneDrawSource.Leader)
                 .Select(c => c.ResourceId)
@@ -448,6 +455,7 @@ public class MultiSceneWorldHostTests
                 && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
 
             AssertThat(host.Main.Dynamic!.World.PlayerSpriteNumbers[0]).IsEqual(1);
+            AssertThat(host.Main.Dynamic.World.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsTrue();
             AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(0);
             AssertThat(host.Main.WorldRenderPlan!.CameraX).IsEqual(0);
             AssertThat(host.Main.WorldRenderPlan.CameraY).IsEqual(0);
@@ -468,6 +476,7 @@ public class MultiSceneWorldHostTests
             AssertThat(DynamicEventSession.ObjectView(restoredWorld.Objects.Single(o => o.Id == 2)).Layer).IsEqual((short)16);
             AssertThat(restoredWorld.PartyOffsetX).IsEqual(128);
             AssertThat(restoredWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(restoredWorld.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsFalse();
             AssertThat(host.Main.WorldRenderPlan!.Commands
                 .Where(c => c.Source == SceneDrawSource.Leader)
                 .Select(c => c.ResourceId)
@@ -480,6 +489,365 @@ public class MultiSceneWorldHostTests
         {
             CleanupNamespace(saveRoot);
         }
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_map_reload_draws_new_terrain_before_script_returns()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            AssertThat(host.Main.ActiveScene!.MapId).IsEqual(2);
+            AssertThat(host.Main.WorldMapReloads).IsEqual(1);
+            AssertThat(host.Main.WorldRenderPlan!.Commands.Where(c => c.Source == SceneDrawSource.Background)
+                .Select(c => c.ResourceId).Distinct().Single()).IsEqual(2);
+        }, (0x0099, """{"op":"changeSceneMap","sceneId":65535,"mapNum":2}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_deferred_sprite_preserves_last_reload_until_party_reloads()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(world.PlayerSpriteNumbers[0]).IsEqual(1);
+            AssertThat(DrawnParty(host).Single()).IsEqual(21);
+
+            // The first host update of 0x004D clears input left over from starting the trigger.
+            int parkedAt = host.Updates;
+            await host.Wait(() => host.Updates > parkedAt);
+            AssertThat(DrawnParty(host).Single()).IsEqual(21);
+            int version = world.PartyCompositionVersion;
+            host.Tap(Key.Space);
+            await host.Wait(() => world.PartyCompositionVersion != version);
+            AssertThat(DrawnParty(host).Single()).IsEqual(1);
+        }, (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":21,"reload":1}"""),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":1,"reload":0}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0x0075, """{"op":"setParty","roleId0":1,"roleId1":0,"roleId2":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_sprite_changes_draw_the_reloaded_party_on_first_redraw_and_fade_in()
+    {
+        const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "redraw");
+            AssertThat(DrawnParty(host).Single()).IsEqual(22);
+
+            await host.Wait(() => world.PartyRoles.Count == 2);
+            AssertThat(DrawnParty(host)).Contains(22, 23);
+            await host.Wait(() => world.Followers.Count == 1);
+            AssertThat(DrawnParty(host)).Contains(22, 23, 20);
+
+            await host.Wait(() => host.Main.ActiveWorldTransition is not null);
+            AssertThat(host.Main.Dynamic!.Trigger!.PendingTransition!.Kind).IsEqual("fadeIn");
+            AssertThat(world.Followers.Count).IsEqual(0);
+            var actors = DrawnParty(host);
+            AssertThat(actors.Length).IsEqual(2);
+            AssertThat(actors).Contains(22, 23);
+        }, (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":22,"reload":1}"""),
+           (0x0005, redraw),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":1,"spriteNum":23,"reload":0}"""),
+           (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
+           (0x0005, redraw),
+           (0x0098, """{"op":"setFollower","spriteNum0":20,"spriteNum1":0}"""),
+           (0x0005, redraw),
+           (0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":0}"""),
+           (0x0051, """{"op":"fadeIn","delay":1}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_palette_flags_do_not_repaint_before_an_explicit_fade()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var palette = host.Main.WorldCompositor!.Palette;
+            int writes = palette.LutUpdateCount;
+            await host.Wait(() => world.NightPalette);
+            AssertThat(host.Main.WorldAppliedNightPalette).IsFalse();
+            AssertThat(palette.LutUpdateCount).IsEqual(writes);
+            AssertThat((int)palette.ActivePalette[0].G).IsEqual(40);
+
+            // The fade uses the night flag; the following day flag must leave that LUT intact.
+            await host.Wait(() => !world.NightPalette);
+            AssertThat(host.Main.WorldAppliedNightPalette).IsTrue();
+            AssertThat((int)palette.ActivePalette[0].G).IsEqual(15);
+        }, (0x0054, """{"op":"useNightPalette"}"""),
+           (0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":0}"""),
+           (0x0051, """{"op":"fadeIn","delay":1}"""),
+           (0x0053, """{"op":"useDayPalette"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Ride_moves_the_mount_and_camera_but_keeps_the_party_seated_through_a_layer_change()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingMovement is not null);
+            var frames = new List<(int Camera, bool Walking, int Leader, int Partner, int RelativeX)>();
+            void Sample()
+            {
+                var plan = host.Main.WorldRenderPlan!;
+                if (plan.CameraX <= frames.Count * 8) return;
+                var partner = plan.Commands.Single(c => c.Source == SceneDrawSource.Leader && c.ResourceId == 2);
+                frames.Add((plan.CameraX, world.IsPartyWalking, plan.LeaderFrameIndex, partner.FrameIndex,
+                    world.PartyMemberPoses[0].X - world.Leader.X));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((8, false, 9, 7, 16), (16, false, 9, 7, 16),
+                (24, false, 9, 7, 16), (32, false, 9, 7, 16));
+            AssertThat(world.Objects[0].X).IsEqual(176);
+            AssertThat((int)world.Leader.Layer).IsEqual(16);
+        }, (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
+           (0x0046, """{"op":"setPartyPos","x":5,"y":7,"h":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":1,"gesture":4,"memberIndex":1}"""),
+           (0x0044, """{"op":"rideEventObject","x":6,"y":8,"h":0}"""),
+           (0x006E, """{"op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":2}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Deferred_scene_fade_reveals_the_new_scene_through_intermediate_night_colors()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var screen = host.Main.WorldCompositor!;
+            var world = host.Main.Dynamic!.World;
+            bool sawBlack = false, sawIntermediate = false;
+            void Sample()
+            {
+                if (host.Main.WorldSceneSwitches != 1) return;
+                byte green = screen.Palette.ActivePalette[0].G;
+                sawBlack |= green == 0;
+                sawIntermediate |= sawBlack && green is > 0 and < 15;
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.WorldSceneSwitches == 1 && screen.Palette.ActivePalette[0].G == 15, 600); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(sawIntermediate).IsTrue();
+            AssertThat(world.NeedToFadeIn).IsFalse();
+            AssertThat(host.Main.WorldAppliedNightPalette).IsTrue();
+        }, (0x0050, """{"op":"fadeOut","delay":1}"""),
+           (0x0054, """{"op":"useNightPalette"}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0, """{"op":"end","mode":"keep"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_shake_holds_each_offset_for_a_refresh_instead_of_consuming_render_frames()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var screen = host.Main.WorldCompositor!;
+            ulong before = Time.GetTicksMsec();
+            await host.Wait(() => screen.ShakeOffsetY != 0);
+            AssertThat((screen.ShakeOffsetY, world.ShakeTime)).IsEqual((-6, 3));
+            await host.Wait(() => screen.ShakeOffsetY == 0);
+            AssertThat(world.ShakeTime).IsEqual(0);
+            AssertThat((int)(Time.GetTicksMsec() - before)).IsGreaterEqual(300);
+        }, (0x0035, """{"op":"shakeScreen","times":3,"level":6}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_scroll_and_scene_fade_present_each_auto_step_on_the_same_update()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var npc = world.Objects.Single(o => o.Id == 2);
+            int Left() => host.Main.WorldRenderPlan!.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2).Left;
+            int initial = Left();
+            var frames = new List<(int Camera, int Npc, int PaletteStep)>();
+            void Sample()
+            {
+                if (npc.X > 224 + frames.Count)
+                    frames.Add((host.Main.WorldRenderPlan!.CameraX, Left() - initial, host.Main.ActiveWorldTransition?.CurrentStep ?? 0));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((4, -3, 0), (8, -6, 0), (12, -9, 0),
+                (12, -8, 1), (12, -7, 2), (12, -6, 3), (12, -5, 4));
+            AssertThat(npc.X).IsEqual(231);
+            AssertThat((int)host.Main.WorldCompositor!.Palette.ActivePalette[0].G).IsEqual(30);
+        }, (0x0024, """{"op":"setAutoEntry","eventObjectId":2,"entry":5}"""),
+           (0x007F, """{"op":"moveViewport","xOffset":4,"yOffset":0,"frames":3}"""),
+           (0x0093, """{"op":"sceneFade","step":16}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}"""),
+           (0x0003, """{"op":"goto","to":"L0005","limit":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_fade_to_red_finishes_once_before_the_next_instruction()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var canvas = world.CutsceneCanvas;
+            canvas.Clear(0x4F);
+            canvas.Backup();
+            var screen = host.Main.WorldCompositor!;
+            var textWhite = screen.Palette.ActivePalette[0x4F];
+            await host.Wait(() => host.Main.ActiveWorldTransition is { CurrentStep: > 0 });
+            AssertThat((int)canvas.Pixels[0]).IsEqual(0x4E);
+            AssertThat((int)canvas.Pixels[^1]).IsEqual(0x4E);
+            AssertThat((int)canvas.BackupPixels[0]).IsEqual(0x4F);
+            var red = host.Main.ActiveWorldTransition!;
+            AssertThat(red.IsCompleted).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            AssertThat(world.NightPalette).IsFalse();
+            await host.Wait(() => red.CurrentStep >= 16);
+            AssertThat(world.NightPalette).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            await host.Wait(() => world.NightPalette);
+            AssertThat(red.CurrentStep).IsEqual(32);
+            AssertThat(screen.Palette.ActivePalette[0x4F]).IsEqual(textWhite);
+            AssertThat((int)screen.Palette.ActivePalette[0x4E].G).IsEqual(0);
+            AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+        }, (0x004F, """{"op":"fadeToRed"}"""),
+           (0x0054, """{"op":"useNightPalette"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_fade_to_scene_replaces_an_older_backup_once_before_fading()
+    {
+        const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
+        await RunVisualTrigger(async host =>
+        {
+            var compositor = host.Main.WorldCompositor!;
+            int initial = compositor.BackupCount;
+            await host.Wait(() => compositor.BackupCount > initial);
+            AssertThat(DrawnParty(host).Single()).IsEqual(1);
+            await host.Wait(() => DrawnParty(host).Single() == 22);
+            AssertThat(compositor.BackupCount).IsEqual(initial + 1);
+
+            await host.Wait(() => host.Main.ActiveWorldTransition is not null);
+            AssertThat(host.Main.Dynamic!.Trigger!.PendingTransition!.Kind).IsEqual("fadeToScene");
+            AssertThat(compositor.BackupCount).IsEqual(initial + 2);
+            await host.Wait(() => compositor.FadeStep > 0);
+            AssertThat(compositor.BackupCount).IsEqual(initial + 2);
+        }, (0x00A6, """{"op":"backupScreen"}"""),
+           (0x0005, redraw),
+           (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":22,"reload":1}"""),
+           (0x0005, redraw),
+           (0x009B, """{"op":"fadeToScene"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_enabled_wait_reveals_the_new_scene_before_the_player_advances()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey");
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(3);
+            AssertThat(host.Main.Dynamic!.World.NeedToFadeIn).IsFalse();
+            AssertThat(host.Main.ActiveWorldTransition is { Spec.Kind: ScreenTransitionKind.FadeIn }).IsTrue();
+            await host.Wait(() => host.Main.ActiveWorldTransition is null, 600);
+            AssertThat((int)host.Main.WorldCompositor!.Palette.ActivePalette[0].G).IsEqual(40);
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+        }, (0x0050, """{"op":"fadeOut","delay":1}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":1,"updateGestures":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_enabled_wait_enters_the_new_scene_then_runs_touch_and_auto_before_resuming()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(3);
+            AssertThat(world.EnteringScene).IsFalse();
+            AssertThat(world.CurrentScene!.OnEnter).IsEqual(10);
+            var npc = world.Objects.Single();
+            AssertThat((npc.Id, npc.TriggerEntry, npc.AutoEntry, npc.X)).IsEqual((4, 14, 15, 145));
+            AssertThat(host.Main.WorldRenderPlan!.LeaderFrameIndex).IsEqual(7);
+            AssertThat(host.Main.ActiveWorldTriggerScript!.Caller).IsEqual(1);
+        }, (0x006D, """{"op":"setSceneScripts","sceneId":3,"onEnter":7,"onTeleport":0}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":1,"updateGestures":1}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0040, """{"op":"setTriggerMode","eventObjectId":4,"mode":6}"""),
+           (0x0025, """{"op":"setTriggerEntry","eventObjectId":4,"entry":11}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":7,"memberIndex":0}"""),
+           (0x0024, """{"op":"setAutoEntry","eventObjectId":4,"entry":14}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":4,"xOffset":1,"yOffset":0}"""),
+           (0, """{"op":"end","mode":"keep"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_change_scene_checks_the_new_object_window_before_the_host_switches()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.Dynamic!.Trigger?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(1);
+            AssertThat(world.EffectiveSceneId).IsEqual(3);
+            // Both objects are directly in front of the leader. Only scene 3's object can match.
+            AssertThat(world.AllObjects.Single(o => o.Id == 1).TriggerMode).IsEqual(1);
+            AssertThat(world.AllObjects.Single(o => o.Id == 4).TriggerMode).IsEqual(6);
+            AssertThat(world.AllObjects.Single(o => o.Id == 2).State).IsEqual(2);
+            AssertThat(world.AllObjects.Single(o => o.Id == 3).State).IsEqual(0);
+        }, (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0081, """{"op":"notFacingObjectJump","eventObjectId":1,"zoneUnits":1,"to":"L0004"}"""),
+           (0x0049, """{"op":"setState","eventObjectId":2,"state":0}"""),
+           (0x0081, """{"op":"notFacingObjectJump","eventObjectId":4,"zoneUnits":1,"to":"L0006"}"""),
+           (0x0049, """{"op":"setState","eventObjectId":3,"state":0}"""));
+    }
+
+    private static int[] DrawnParty(WorldHost host) => host.Main.WorldRenderPlan!.Commands
+        .Where(c => c.Source == SceneDrawSource.Leader).Select(c => c.ResourceId).ToArray();
+
+    private static async Task RunVisualTrigger(Func<WorldHost, Task> verify, params (int Opcode, string Body)[] script)
+    {
+        var commands = new JsonArray();
+        void Add(int opcode, string body, bool last = false)
+        {
+            int index = commands.Count;
+            var node = JsonNode.Parse(body)!.AsObject();
+            node["label"] = $"L{index:D4}";
+            node["next"] = last ? null : $"L{index + 1:D4}";
+            node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""");
+            commands.Add(node);
+        }
+        Add(0, """{"op":"end","mode":"keep"}""");
+        foreach (var (opcode, body) in script) Add(opcode, body);
+        Add(0x004D, """{"op":"waitForAnyKey"}""");
+        Add(0, """{"op":"end","mode":"keep"}""", last: true);
+
+        using var fixture = new SyntheticNativeWorldFixture(
+            scene1OnEnter: 0, scene1OnTeleport: 0, scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0, obj1Trigger: 1, obj4Trigger: 0,
+            commandsJson: commands.ToJsonString());
+        string saveRoot = "user://world-visual-trigger-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using var host = new WorldHost(GameSceneConfiguration.Create(assetRootUri: fixture.AssetRootUri,
+                titleMenu: false, language: "en", saveDirectory: saveRoot, battleSeed: 1));
+            await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+            host.Tap(Key.Enter);
+            await verify(host);
+            host.AssertHealthy();
+        }
+        finally { CleanupNamespace(saveRoot); }
     }
 
     private static async Task SaveSlotViaMenu(WorldHost host, int slot)
@@ -610,13 +978,15 @@ public class MultiSceneWorldHostTests
             node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
             cmds.Add(node);
         }
-        const int total = 6;
+        const int total = 8;
         Add(0, 0x0000, """{"op":"end","mode":"keep"}""", total);
         Add(1, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":32,"yOffset":0}""", total);
-        Add(2, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
-        Add(3, 0x0000, """{"op":"end","mode":"keep"}""", total);
-        Add(4, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
-        Add(5, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(2, 0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":21}""", total);
+        Add(3, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
+        Add(4, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(5, 0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":0}""", total);
+        Add(6, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
+        Add(7, 0x0000, """{"op":"end","mode":"keep"}""", total);
         return cmds.ToJsonString();
     }
 
@@ -729,8 +1099,8 @@ public class MultiSceneWorldHostTests
             var map1 = SaveMap(1);
             var map2 = SaveMap(2);
 
-            // 3. Sprites: party roles 1..6, scene NPCs 10..12, followers 20..21
-            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21];
+            // 3. Party 1..6, NPCs 10..12, followers 20..21; overrides 22..23 are not initially resident.
+            int[] allSpriteIds = [1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21, 22, 23];
             var sprites = new Dictionary<int, PalSprite>();
             var spriteUris = new Godot.Collections.Dictionary<int, string>();
             foreach (int sid in allSpriteIds)

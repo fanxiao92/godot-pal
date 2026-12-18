@@ -80,14 +80,11 @@ public sealed class PlayerSaveRestorePlanTests
         // The overlay projects onto the cleared words; the live record itself stays cleared.
         Assert.Equal(overlay, candidate.Equipment.ApplyStatuses(2, two.Statuses));
 
-        // D6: occupied prefix in saved order; the depleted row stays occupied with its id (the
-        // #221 modern deviation from PAL_CompressInventory — no implicit compaction on load);
-        // trailing rows are empty and the full 256-slot capacity holds.
+        // PAL_CompressInventory preserves stocked rows in order, including reservations.
         Assert.Equal(PlayerSaveContract.InventoryCapacity, candidate.Inventory.Slots.Count);
         Assert.Equal(new InventorySlot(7, 3, 2), candidate.Inventory.Slots[0]);
-        Assert.Equal(new InventorySlot(12, 0, 0), candidate.Inventory.Slots[1]);
-        Assert.Equal(new InventorySlot(65, 99, 0), candidate.Inventory.Slots[2]);
-        Assert.Equal(new InventorySlot(0, 0, 0), candidate.Inventory.Slots[3]);
+        Assert.Equal(new InventorySlot(65, 99, 0), candidate.Inventory.Slots[1]);
+        Assert.All(candidate.Inventory.Slots.Skip(2), slot => Assert.Equal(new InventorySlot(0, 0, 0), slot));
         Assert.Equal(0, candidate.Inventory.GetAmount(12));
         Assert.Equal(99, candidate.Inventory.GetAmount(65));
 
@@ -241,7 +238,8 @@ public sealed class PlayerSaveRestorePlanTests
             [0] = new(0, 1, 150, 150, 100, 100, new(0, 1, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 2, 33, 20, 32, 28, 32)
             { Avatar = 1, BattleSprite = 0, SpriteNum = 2, NameWord = 36, CooperativeMagic = 386 },
             [1] = new(1, 5, 240, 240, 240, 240, new(0, 5, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 0, 20, 64, 28, 55, 18)
-            { Avatar = 11, BattleSprite = 1, SpriteNum = 3, NameWord = 37, CooperativeMagic = 381 },
+            { Avatar = 11, BattleSprite = 1, SpriteNum = 3, NameWord = 37, CooperativeMagic = 381,
+                ElementalResistance = [5, 12, 23, 41, 52], PoisonResistance = 67, AttackAll = 1, WalkFrames = 4 },
             [2] = new(2, 3, 220, 220, 80, 80, new(0, 3, 0), new Dictionary<string, BattleExperienceSnapshot>(), new int[6], new int[32], new int[9], 0, 38, 22, 35, 36, 28)
             { Avatar = 21, BattleSprite = 2, SpriteNum = 7, NameWord = 38, CooperativeMagic = 339 },
         };
@@ -256,7 +254,11 @@ public sealed class PlayerSaveRestorePlanTests
             fixture.Save.Inventory, fixture.Save.Cash, fixture.Save.World);
         var content = fixture.Content with { BaselineRoles = baselines };
 
-        var candidate = PlayerSaveRestorePlan.Build(save, content);
+        var legacy = PlayerSaveJson.Decode(PlayerSaveJson.EncodeToUtf8(save), save.ContentIdentity);
+        var candidate = PlayerSaveRestorePlan.Build(legacy, content);
+        var role = candidate.Roles.Roles[1];
+        Assert.Equal(new[] { 5, 12, 23, 41, 52 }, role.ElementalResistance);
+        Assert.Equal((67, 1, 4), (role.PoisonResistance, role.AttackAll, role.WalkFrames));
 
         // Omitted battleSprite/spriteNum fall back to BaselineRoles (preventing role 1 from becoming sprite 0),
         // while explicit saved battleSprite/spriteNum take precedence over baseline.
@@ -356,7 +358,7 @@ public sealed class PlayerSaveRestorePlanTests
                 new PlayerSaveInventorySlot[]
                 {
                     new(7, 3, 2),
-                    new(12, 0, 0), // depleted but still occupied: restored as-is
+                    new(12, 0, 5), // depleted: clear the entire row on load
                     new(65, 99, 0),
                 },
                 3210987654u,

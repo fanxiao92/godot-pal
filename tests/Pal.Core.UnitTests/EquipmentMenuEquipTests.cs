@@ -118,17 +118,106 @@ public sealed class EquipmentMenuEquipTests
     }
 
     [Fact]
-    public void Equipment_menu_page_filters_stock_and_eligibility_without_half_changes()
+    public void Opening_menu_reclaims_depleted_slots_in_a_full_bag_without_losing_reservations()
+    {
+        var inventory = new InventoryLiveState(Enumerable.Range(1, 256)
+            .Select(id => new InventorySlot(id, 2, 1)).ToArray());
+        var menu = Menu(inventory: inventory);
+        inventory.RemoveItem(1, 2);
+        inventory.RemoveItem(255, 2);
+        Assert.Equal(0, inventory.AddItem(257, 1));
+
+        menu.Open();
+
+        Assert.Equal(new InventorySlot(2, 2, 1), inventory.Slots[0]);
+        Assert.Equal(new InventorySlot(256, 2, 1), inventory.Slots[253]);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[254]);
+        Assert.Equal(1, inventory.AddItem(257, 1));
+        Assert.Equal(new InventorySlot(257, 1, 0), inventory.Slots[254]);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[255]);
+    }
+
+    [Fact]
+    public void Equipment_grid_browses_the_same_bag_and_rejects_unbound_and_reserved_rows()
+    {
+        var inventory = new InventoryLiveState([new(906, 2, 0), new(902, 1, 1), new(904, 0, 0), new(901, 3, 1)]);
+        var menu = Menu(inventory: inventory);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal([(906, 2), (902, 0), (901, 2)], menu.EquipItemsView().Select(r => (r.ObjectId, r.Amount)));
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
+        menu.Press(ExplorationMenuKey.PageDown);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(901, menu.EquipRolesView().ObjectId);
+    }
+
+    [Fact]
+    public void Cancelling_after_swapping_the_last_row_clamps_the_cursor_to_the_repacked_bag()
+    {
+        var inventory = new InventoryLiveState([new(901, 2, 0), new(902, 1, 0)]);
+        var menu = Menu(inventory: inventory);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm); // wear 901 and keep one copy in stock
+        menu.Press(ExplorationMenuKey.End);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm); // replace it with the last 902
+        Assert.Equal(901, menu.EquipRolesView().ObjectId);
+        menu.Press(ExplorationMenuKey.Cancel);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        Assert.Equal(901, Assert.Single(menu.EquipItemsView()).ObjectId);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[1]);
+    }
+
+    [Fact]
+    public void Equipment_selection_follows_the_highlighted_role_and_the_displaced_item_after_a_swap()
     {
         var menu = Menu();
-        // The equipment entry opens the equipable stock list; only owned stock is listed, in
-        // authored binding order with part labels and amounts (itemmenu.c compresses the rest).
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        var view = menu.EquipRolesView();
+        var stats = view.Attributes;
+        Assert.Equal(2, view.Amount);
+        Assert.Equal((40, 6, 20, 100, 3), (stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
+        menu.Press(ExplorationMenuKey.Right);
+        Assert.Equal(19, menu.EquipRolesView().Attributes.Defense); // 18 + old helm
+        menu.Press(ExplorationMenuKey.Left);
+        menu.Press(ExplorationMenuKey.Confirm); // put on 901, then replace it with 902
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(43, menu.EquipRolesView().Attributes.Attack);
+        menu.Press(ExplorationMenuKey.Confirm);
+        view = menu.EquipRolesView();
+        Assert.Equal((901, 2, 50, 20), (view.ObjectId, view.Amount, view.Attributes.Attack, view.Attributes.Defense));
+    }
+
+    [Fact]
+    public void Equipment_menu_page_checks_eligibility_without_half_changes()
+    {
+        var menu = Menu();
+        // Equipment and items follow the same compressed inventory order.
         menu.Open();
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
         Assert.Equal([(901, 0, 2, "头带", "头"), (902, 0, 1, "短剑", "头"), (904, 3, 1, "铁手套", "手")],
             menu.EquipItemsView().Select(row => (row.ObjectId, row.Part, row.Amount, row.Name, row.PartLabel)).ToArray());
+        menu.Press(ExplorationMenuKey.Up);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Down);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Right);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Home);
         // Role eligibility bits and current gear names per member (uigame.c player box).
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipRoles, menu.Mode);
@@ -152,7 +241,7 @@ public sealed class EquipmentMenuEquipTests
         menu.Open(); // the remembered main-menu cursor stays on the equipment entry
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        menu.Press(ExplorationMenuKey.Down); // 902: role0-only head item
+        menu.Press(ExplorationMenuKey.Right); // 902: role0-only head item
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipRoles, menu.Mode);
         menu.Press(ExplorationMenuKey.Confirm); // 大侠 eligible
@@ -169,7 +258,7 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(ExplorationMenuMode.Closed, menu.Mode);
 
         // A displaced object with a binding stays selected in the role screen (same-object case);
-        // one without a binding ends the screen, and its returned copy stays unlisted.
+        // one without a binding ends the screen, and its returned copy remains browsable.
         menu.Open();
         menu.Press(ExplorationMenuKey.Down); // equipment entry
         menu.Press(ExplorationMenuKey.Confirm);
@@ -178,7 +267,7 @@ public sealed class EquipmentMenuEquipTests
         menu.Press(ExplorationMenuKey.Down); // 小侠 wears 906 (uncataloged)
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode); // wLastUnequippedItem 906: no binding
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu)); // 906 returned to the bag but unlisted
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu)); // 906 returned to the bag
         menu.Press(ExplorationMenuKey.Confirm); // 901 again; 小侠 now wears 901
         menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm); // same-object equip
@@ -186,14 +275,14 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(901, menu.EquipSelection);
         menu.Press(ExplorationMenuKey.Cancel);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu)); // no stock movement
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu)); // no stock movement
 
         // An ineligible role (mask bit clear) never equips: no gear, stock or mode change.
         menu.Press(ExplorationMenuKey.Cancel);
         menu.Press(ExplorationMenuKey.Cancel); // closed
         menu.Open();
         menu.Press(ExplorationMenuKey.Confirm); // remembered equipment entry
-        menu.Press(ExplorationMenuKey.Down); // 904: zero mask
+        menu.Press(ExplorationMenuKey.Right); // 904: zero mask
         menu.Press(ExplorationMenuKey.Confirm);
         menu.Press(ExplorationMenuKey.Down); // 小侠
         menu.Press(ExplorationMenuKey.Confirm);
@@ -205,7 +294,7 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(904, menu.EquipSelection);
         menu.Press(ExplorationMenuKey.Cancel);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        Assert.Equal([(901, 1), (904, 1)], Stock(menu));
+        Assert.Equal([(901, 1), (904, 1), (906, 1)], Stock(menu));
 
         // An empty equipable stock lists nothing; Search falls straight back (object 0).
         var empty = Menu(inventory: new InventoryLiveState([]));

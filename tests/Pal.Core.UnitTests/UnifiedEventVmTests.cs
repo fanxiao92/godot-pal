@@ -427,8 +427,10 @@ public sealed class UnifiedEventVmTests
         Assert.Equal(0, hitSession.World.Objects.Single(o => o.Id == 8).CurrentFrame);
     }
 
-    [Fact]
-    public void EnteringScene_short_circuits_Touch_Auto_and_Search_in_UpdateExploringTick()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EnteringScene_without_onEnter_checks_Touch_then_Auto_on_the_first_tick(bool inTouchRange)
     {
         var sprite = TestSprite();
         var events = BuildCollection(4, cmds =>
@@ -437,15 +439,25 @@ public sealed class UnifiedEventVmTests
             SetCmd(cmds, 2, 0x0000, """{"op":"end","mode":"keep"}""", 4);
         });
         var rules = MakeRules(
-            new SceneObject(5, 310, 320, 1, 0, 0, 42, 3, 0, 0, sprite) { TriggerMode = 4, TriggerEntry = 1 },
+            new SceneObject(5, inTouchRange ? (ushort)310 : (ushort)288, 320, 1, 0, 0, 42, 3, 0, 0, sprite)
+                { TriggerMode = 4, TriggerEntry = 1 },
             new SceneObject(6, 352, 320, 1, 0, 0, 42, 3, 0, 0, sprite) { AutoEntry = 1 });
         var session = new DynamicEventSession(rules, TestLeader(320, 320), events, Language(), 1, 0, 0);
         session.World.EnteringScene = true;
         session.PressSearch();
 
-        Assert.False(session.Update(100));
-        Assert.Null(session.PendingTrigger);
-        Assert.Equal(0, session.World.Objects.Single(o => o.Id == 6).Direction); // Auto did not run
-        Assert.Equal(1, session.World.Objects.Single(o => o.Id == 6).AutoEntry);
+        session.Update(100);
+        Assert.False(session.World.EnteringScene);
+        var walker = session.World.Objects.Single(o => o.Id == 6);
+        if (inTouchRange)
+        {
+            Assert.Equal(5, Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger).Caller);
+            Assert.Equal((0, 1), (walker.Direction, walker.AutoEntry)); // Parked at Touch, before Auto.
+        }
+        else
+        {
+            Assert.Null(session.PendingTrigger);
+            Assert.Equal((3, 2), (walker.Direction, walker.AutoEntry));
+        }
     }
 }

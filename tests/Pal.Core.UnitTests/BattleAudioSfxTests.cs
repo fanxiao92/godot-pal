@@ -136,13 +136,65 @@ public sealed class BattleAudioSfxTests
 
         // Non-lethal hit dropping below dying threshold (hp < min(100, MaxHp/5)) emits PlayerDying.
         var dyingRng = new FixedBattleRandom(0);
-        var nearDying = MakePlayer(roleId: 0, hp: 30, maxHp: 200, defense: 120, dex: 1);
-        var weakEnemy = MakeEnemy(id: 12, hp: 100, attack: 10, dex: 80);
-        var dyingSession = new ClassicBattleSession(new([nearDying], [weakEnemy]), dyingRng);
+        var nearDying = MakePlayer(roleId: 0, hp: 40, maxHp: 200, defense: 120, dex: 1);
+        var weakEnemy = MakeEnemy(id: 12, hp: 100, attack: 10, dex: 80) with { DualMove = 1 };
+        var dyingSession = ClassicBattleSession.CreateWithCombatScripts(new([nearDying], [weakEnemy]), dyingRng);
         dyingSession.SelectAttack(0, 0);
         Assert.True(dyingSession.ResolveNextAction());
+        Assert.Equal(39, dyingSession.Current.PlayerHp);
         var dyingSfx = dyingSession.DrainSfxEvents();
-        Assert.Contains(dyingSfx, e => e.Kind == BattleSfxKind.PlayerDying && e.SoundId == 106);
+        Assert.Equal(106, Assert.Single(dyingSfx, e => e.Kind == BattleSfxKind.PlayerDying).SoundId);
+        Assert.True(dyingSession.ResolveNextAction());
+        Assert.Equal(38, dyingSession.Current.PlayerHp);
+        Assert.DoesNotContain(dyingSession.DrainSfxEvents(), e => e.Kind == BattleSfxKind.PlayerDying);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Only_story_auto_battle_suppresses_dying_and_friend_death_hooks(bool story, bool lethal)
+    {
+        var target = MakePlayer(hp: lethal ? 1 : 20, defense: 120, dex: 1, coveredBy: 1) with { DyingScript = 11 };
+        var coverer = MakePlayer(roleId: 1, dex: 1) with { FriendDeathScript = 12 };
+        var session = new ClassicBattleSession(new([target, coverer], [MakeEnemy(attack: 10, dex: 80)]), new FixedBattleRandom());
+        if (story) session.EnableAutoBattle();
+        else session.SelectAutoBattle();
+
+        Assert.True(session.ResolveNextAction());
+        Assert.Equal(lethal ? 0 : 19, session.Current.PlayerHp);
+        ClassicBattleRoleHook? expected = story ? null : lethal
+            ? new(ClassicBattleHookKind.FriendDeath, 1, 1, 12)
+            : new(ClassicBattleHookKind.Dying, 0, 0, 11);
+        Assert.Equal(expected, session.Current.PendingRoleHook);
+        var sounds = session.DrainSfxEvents();
+        Assert.Equal(!story && !lethal, sounds.Any(e => e.Kind == BattleSfxKind.PlayerDying));
+        Assert.Equal(lethal, sounds.Any(e => e.Kind == BattleSfxKind.PlayerDeath));
+    }
+
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData(BattleStatus.Sleep, false, false)]
+    [InlineData(BattleStatus.Confused, false, false)]
+    [InlineData(null, true, false)]
+    public void Enemy_spell_crossing_the_dying_line_respects_status_and_story_auto_battle(
+        BattleStatus? status, bool story, bool expectVoice)
+    {
+        var target = MakePlayer(hp: 20, defense: 120, dex: 1);
+        var enemy = MakeEnemy(hp: 100, dex: 80) with { MagicId = 60, MagicRate = 10 };
+        var battle = new ClassicBattleSession(new([target], [enemy]), new FixedBattleRandom(0, 1));
+        battle.BindMagicContext(null, new BattleMagicTable([new(60, 2)]));
+        if (story) battle.EnableAutoBattle();
+        else battle.SelectAutoBattle();
+        if (status is { } effect) Assert.True(battle.TrySetPlayerStatus(0, (int)effect, 2));
+
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(60, battle.Current.LastAction?.MagicObjectId);
+        Assert.Equal(18, battle.Current.PlayerHp);
+        var voices = battle.DrainSfxEvents().Where(e => e.Kind == BattleSfxKind.PlayerDying);
+        if (expectVoice) Assert.Equal(new BattleSfxEvent(BattleSfxKind.PlayerDying, 106, 0, 0), Assert.Single(voices));
+        else Assert.Empty(voices);
     }
 
     [Fact]

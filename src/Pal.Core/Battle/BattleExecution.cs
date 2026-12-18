@@ -89,8 +89,17 @@ internal sealed class BattleExecution
         lifecycle.UseSetupObjectScriptEntries();
         roles.ScriptRoleChanged += lifecycle.ApplySetupScriptRoleChange;
         lifecycle.EnableRoundBoundaryCheckpoints();
+        if (state.Script.AutoBattle) lifecycle.EnableStoryAutoBattle();
         roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
         Record("started");
+    }
+
+    internal void RunOpeningScripts()
+    {
+        if (!lifecycle.RunOpeningScripts()) return;
+        roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
+        Record("openingCompleted");
+        CompleteBattleIfReady();
     }
 
     private ClassicBattlePlayer ProjectPlayer(int roleId)
@@ -194,6 +203,12 @@ internal sealed class BattleExecution
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
             Record("roundContinued");
         }
+        CompleteBattleIfReady();
+        return true;
+    }
+
+    private void CompleteBattleIfReady()
+    {
         while (lifecycle.PendingBattleEndScript is { } endScript)
         {
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
@@ -222,7 +237,6 @@ internal sealed class BattleExecution
                 frozenEvents, captureEventStates ? ComputeEventHash() : "")
                 { ScriptOutcomes = Array.AsReadOnly(scriptOutcomes.ToArray()) };
         }
-        return true;
     }
 
     private TriggerScriptSession CreateScript(ClassicBattleSession? combat, bool withLifecycle = false, int? inheritedColor = null)

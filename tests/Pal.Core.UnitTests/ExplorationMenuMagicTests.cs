@@ -90,25 +90,22 @@ public sealed class ExplorationMenuMagicTests
         Assert.Equal(310, menu.SelectedMagic);
         menu.Press(ExplorationMenuKey.Right);
         Assert.Equal(311, menu.SelectedMagic);
-        menu.Press(ExplorationMenuKey.Down);
-        Assert.Equal(312, menu.SelectedMagic);
-        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Down); // the short last line has only column zero
         Assert.Equal(313, menu.SelectedMagic);
         menu.Press(ExplorationMenuKey.Down);
         Assert.Equal(313, menu.SelectedMagic); // past the last row stays put
         menu.Press(ExplorationMenuKey.Left);
         Assert.Equal(312, menu.SelectedMagic);
+        // Disabled rows never confirm (battle-only flags / cost above live MP).
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.MagicList, menu.Mode);
         menu.Press(ExplorationMenuKey.Up);
-        Assert.Equal(311, menu.SelectedMagic);
-        // Disabled rows never confirm (cost above live MP / battle-only flags).
+        Assert.Equal(310, menu.SelectedMagic);
         menu.Press(ExplorationMenuKey.Down); // 313: cost 99 over MP 20
-        menu.Press(ExplorationMenuKey.Down);
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.MagicList, menu.Mode);
         Assert.Null(menu.PendingMagicUse);
         // A single-target magic opens the member select at member 0 (fresh wPlayer local).
-        menu.Press(ExplorationMenuKey.Up);
-        menu.Press(ExplorationMenuKey.Up);
         menu.Press(ExplorationMenuKey.Up); // back to 310
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.MagicTargets, menu.Mode);
@@ -158,6 +155,30 @@ public sealed class ExplorationMenuMagicTests
         Assert.Throws<InvalidOperationException>(() => Menu().menu.MagicCastersView());
         Assert.Throws<InvalidOperationException>(() => Menu().menu.MagicListView());
         Assert.Throws<InvalidOperationException>(() => Menu().menu.MagicTargetsView());
+    }
+
+    [Fact]
+    public void Magic_grid_pages_fifteen_entries_and_confirms_the_last_learned_spell()
+    {
+        var ids = Enumerable.Range(310, 20).Reverse().ToArray();
+        var roles = new RoleLiveState([Role(0, 100, magics: ids)]);
+        var (menu, _) = Menu(roles, singleMember: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.PageDown);
+        Assert.Equal(326, menu.SelectedMagic);
+        menu.Press(ExplorationMenuKey.PageUp);
+        Assert.Equal(311, menu.SelectedMagic);
+        menu.Press(ExplorationMenuKey.End);
+        Assert.Equal(329, menu.SelectedMagic);
+        menu.Press(ExplorationMenuKey.Home);
+        Assert.Equal(310, menu.SelectedMagic);
+        menu.Press(ExplorationMenuKey.PageDown);
+        menu.Press(ExplorationMenuKey.PageDown);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(329, menu.MagicTargetsView().ObjectId);
     }
 
     [Fact]
@@ -236,6 +257,11 @@ public sealed class ExplorationMenuMagicTests
         menu.CompleteMagicSuccess(four.Id, true);
         Assert.Equal(ExplorationMenuMode.MagicTargets, menu.Mode); // 6 >= 5
         Assert.Equal(6, roles.Roles[0].Mp);
+        var view = menu.MagicTargetsView();
+        Assert.Equal((5, 6, 30), (view.CostMp, view.CasterMp, view.Targets[1].Mp));
+        var stats = view.Attributes;
+        Assert.Equal((2, 35, 5, 18, 99, 2),
+            (stats.Level, stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
         menu.Press(ExplorationMenuKey.Confirm); // member 1 again
         var five = menu.PendingMagicUse!;
         menu.CompleteMagicUse(five.Id, true);
@@ -385,6 +411,11 @@ public sealed class ExplorationMenuMagicTests
             [ExplorationMenuSession.LevelWord] = "等级",
             [ExplorationMenuSession.HpWord] = "生命",
             [ExplorationMenuSession.MpWord] = "法力",
+            [ExplorationMenuSession.AttackPowerWord] = "武术",
+            [ExplorationMenuSession.MagicPowerWord] = "灵力",
+            [ExplorationMenuSession.DefenseWord] = "防御",
+            [ExplorationMenuSession.DexterityWord] = "身法",
+            [ExplorationMenuSession.FleeRateWord] = "吉运",
             [60100] = "大侠",
             [60101] = "小侠",
             [310] = "回春术",
@@ -400,6 +431,11 @@ public sealed class ExplorationMenuMagicTests
             new(312, 3, false, false),
             new(313, 99, false, true),
         ];
+        foreach (int id in owner.Roles[0].Magics.Where(id => id is >= 314 and <= 329))
+        {
+            words[id] = $"M{id}";
+            boundMagics.Add(new(id, 1, false, true));
+        }
         if (missingMagicWord) boundMagics.Add(new BattleMagicMenuBinding(314, 1, false, true));
         IReadOnlyList<BattleMagicMenuBinding>? magicMenu = noMagicMenu ? null
             : duplicateBinding ? [new BattleMagicMenuBinding(310, 5, false, true), new BattleMagicMenuBinding(310, 1, true, true)]

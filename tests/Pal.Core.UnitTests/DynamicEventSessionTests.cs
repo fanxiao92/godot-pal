@@ -140,25 +140,77 @@ public class DynamicEventSessionTests
     }
 
     [Fact]
-    public void Scene_wait_updateGestures_cycles_the_party_walk_gesture_once_per_tick()
+    public void Scene_wait_updateGestures_resets_party_gestures_to_standing_and_clears_explicit_frames()
     {
-        var cycling = new DynamicFixture();
-        cycling.Commands[4] = Command(4, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":1}""");
-        cycling.Commands[5] = Command(5, """{"op":"face","direction":2,"frame":0}""");
-        var session = NewSession(cycling);
+        // script.c 0x0009 (lines 3362-3365): operand2 != 0 calls PAL_UpdatePartyGestures(FALSE),
+        // which clears explicit 0x0015 frames and toggles s_iThisStepFrame (& 2 ^ 2).
+        var resetting = new DynamicFixture();
+        resetting.Commands[4] = Command(4, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""");
+        resetting.Commands[5] = Command(5, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":1}""");
+        resetting.Commands[6] = Command(6, """{"op":"face","direction":2,"frame":0}""");
+        var session = NewSession(resetting);
         StartAndCompleteDialogue(session);
-        int afterSearch = session.Current.Leader.StepPhase;
-        Assert.True(session.Update(300)); // the gesture word advances with the waited frame
-        Assert.Equal((afterSearch + 1) % 4, session.Current.Leader.StepPhase);
+        Assert.Equal(9, session.World.ResolveLeaderFrame(3));
+        int beforeWait = session.Current.Leader.StepPhase;
+        Assert.True(session.Update(300));
+        Assert.Empty(session.World.ExplicitPartyFrames);
+        Assert.Equal(0, session.World.ResolveLeaderFrame(3));
+        Assert.Equal((beforeWait & 2) ^ 2, session.Current.Leader.StepPhase);
 
-        var still = new DynamicFixture();
-        still.Commands[4] = Command(4, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":0}""");
-        still.Commands[5] = Command(5, """{"op":"face","direction":2,"frame":0}""");
-        var frozen = NewSession(still);
+        var keeping = new DynamicFixture();
+        keeping.Commands[4] = Command(4, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""");
+        keeping.Commands[5] = Command(5, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":0}""");
+        keeping.Commands[6] = Command(6, """{"op":"face","direction":2,"frame":0}""");
+        var frozen = NewSession(keeping);
         StartAndCompleteDialogue(frozen);
         int baseline = frozen.Current.Leader.StepPhase;
-        Assert.True(frozen.Update(300)); // no gesture word: the party pose does not cycle
+        Assert.Equal(9, frozen.World.ResolveLeaderFrame(3));
+        Assert.True(frozen.Update(300)); // operand2 == 0: explicit 0x0015 pose and step phase stay intact
+        Assert.Equal(9, frozen.World.ResolveLeaderFrame(3));
         Assert.Equal(baseline, frozen.Current.Leader.StepPhase);
+    }
+
+    [Fact]
+    public void SetPartyFacing_0x0015_sets_explicit_frames_and_redraw_updateGestures_clears_them()
+    {
+        // Reproduces scene 2 secret-passage opening (Script 3676..3677):
+        // 0x0015(direction=0, gesture=9, memberIndex=0) + 0x0005 redraw(updateGestures=0) keeps frame 9;
+        // a later 0x0015 for member 1 sets slot 1 to dir*3+gesture;
+        // 0x0005 redraw(updateGestures=1) calls PAL_UpdatePartyGestures(FALSE) and clears explicit frames.
+        var fixture = new DynamicFixture();
+        fixture.Commands[4] = Command(4, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}""");
+        fixture.Commands[5] = Command(5, """{"op":"redraw","delayUnits":0,"updateGestures":0}""");
+        fixture.Commands[6] = Command(6, """{"op":"setPartyFacing","direction":1,"gesture":4,"memberIndex":1}""");
+        fixture.Commands[7] = Command(7, """{"op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":0}""");
+        fixture.Commands[8] = Command(8, """{"op":"redraw","delayUnits":0,"updateGestures":0}""");
+        fixture.Commands[9] = Command(9, """{"op":"redraw","delayUnits":0,"updateGestures":1}""");
+        fixture.Commands[10] = Command(10, """{"op":"setPartyFacing","direction":2,"gesture":5,"memberIndex":0}""");
+        fixture.Commands[11] = Command(11, """{"op":"moveParty","xOffset":0,"yOffset":8,"layerUnits":0}""");
+        fixture.Commands[12] = Command(12, """{"op":"end","mode":"keep"}""");
+        var session = NewSession(fixture);
+        StartAndCompleteDialogue(session);
+
+        // Parked at first redraw(updateGestures=0): leader must render frame 9 (crouching), not frame 0 (lying down).
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, session.Trigger!.Phase);
+        Assert.Equal(9, session.World.ResolveLeaderFrame(3));
+        Assert.Equal(9, session.World.ResolvePartyMemberFrame(0, fallbackFrame: 0));
+
+        // Acknowledge first redraw -> runs member 1 setPartyFacing + zero-offset moveParty + redraw(updateGestures=0).
+        session.Trigger.AcknowledgeTransition(session.Trigger.PendingTransition!.Id);
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, session.Trigger.Phase);
+        Assert.Equal(9, session.World.ResolveLeaderFrame(3));
+        Assert.Equal(7, session.World.ResolvePartyMemberFrame(1, fallbackFrame: 3)); // 1*3+4=7
+
+        // Acknowledge second redraw -> runs redraw(updateGestures=1), clearing explicit frames for all slots.
+        session.Trigger.AcknowledgeTransition(session.Trigger.PendingTransition!.Id);
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, session.Trigger.Phase);
+        Assert.Empty(session.World.ExplicitPartyFrames);
+        Assert.Equal(3, session.World.ResolveLeaderFrame(3)); // direction=1 standing frame
+        Assert.Equal(6, session.World.ResolvePartyMemberFrame(1, fallbackFrame: 6));
+
+        // Acknowledge third redraw -> runs setPartyFacing(2, 5, 0) + non-zero moveParty(0, 8, 0), which clears explicit frames.
+        session.Trigger.AcknowledgeTransition(session.Trigger.PendingTransition!.Id);
+        Assert.Empty(session.World.ExplicitPartyFrames);
     }
 
     [Fact]
@@ -177,6 +229,7 @@ public class DynamicEventSessionTests
         Assert.Equal((368, 168), (session.World.Leader.X, session.World.Leader.Y));
         Assert.Equal((368, 168), (session.Current.Leader.X, session.Current.Leader.Y));
         Assert.Equal(3, session.Current.Leader.Direction);
+        Assert.Equal(9, session.World.ResolveLeaderFrame(3)); // after returning to exploration idle ticks, PAL_UpdatePartyGestures(FALSE) resets to standing frame 3*3+0
         // Cross-scene rewrites are saved data; scene 2 enter/teleport words and object 777 slot 4.
         Assert.Equal((7, 0), (session.World.SceneScripts[2].Item1, session.World.SceneScripts[2].Item2));
         Assert.Equal(13, session.World.ObjectScripts[(777, 4)]);
@@ -218,6 +271,141 @@ public class DynamicEventSessionTests
         Assert.True(session.Update(700)); // snap arrival acknowledges the movement internally
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.False(trigger.AcknowledgeMovement(movement.Id, true)); // stale after completion
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Returning_from_call_or_teleport_ends_child_dialog_before_parent_text(bool teleport)
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[1] = Command(1, teleport
+            ? """{"op":"teleportParty","to":"L0009"}"""
+            : """{"op":"call","to":"L0010","eventObjectId":6}""");
+        fixture.Commands[10] = Command(10, """{"op":"setDialog","box":"lower","portraitId":12,"color":9,"rngWord":1}""");
+        fixture.Commands[11] = Command(11, """{"op":"end","mode":"keep"}""");
+        var session = new DynamicEventSession(fixture.Rules(), DynamicFixture.Leader(), fixture.Load(), Language(), 1, 0, 10);
+        session.PressSearch();
+        session.Update(100);
+        var parent = session.StartTrigger(session.PendingTrigger!.Id);
+        Assert.True(parent.ScriptSuccess);
+        Assert.Equal(5, parent.Caller);
+        Assert.Equal(new TriggerDialogueContext("upper", 0, 0x4F, false, 24), parent.PendingDisplay!.Context);
+    }
+
+    [Fact]
+    public void Blocking_auto_call_resumes_the_parked_wait_before_running_its_continuation()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[4] = Command(4, """{"op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":0}""");
+        fixture.Commands[5] = Command(5, """{"op":"setState","eventObjectId":6,"state":2}""");
+        fixture.Commands[10] = Command(10, """{"op":"showDialog","messageId":61,"descriptionLineWord":0}""");
+        fixture.Commands[11] = Command(11, """{"op":"end","mode":"keep"}""");
+        fixture.Commands[15] = Command(15, """{"op":"call","to":"L0010","eventObjectId":0}""");
+        var session = NewSession(fixture);
+        var walker = session.World.Objects.Single(o => o.Id == 6);
+        var outer = StartAndCompleteDialogue(session);
+        session.Update(300);
+        var child = session.Trigger!;
+        Assert.Equal(6, child.Caller);
+        Assert.Equal(TriggerScriptPhase.WaitingForSceneWait, outer.Phase);
+        Assert.Equal(1, walker.State);
+        var display = child.PendingDisplay!;
+        display.Display.Update(24, false, true);
+        display.Display.Update(100, true, false);
+        Assert.True(child.AcknowledgeDisplay(display.Id));
+        session.Update(400);
+        Assert.Same(outer, session.Trigger);
+        Assert.Equal(TriggerScriptPhase.Completed, outer.Phase);
+        Assert.Equal((2, 16, 0), (walker.State, walker.AutoEntry, walker.TriggerEntry));
+        session.Update(500);
+        Assert.Null(session.Trigger);
+        Assert.Equal(1, session.World.Objects.Single(o => o.Id == 5).TriggerEntry);
+    }
+
+    [Fact]
+    public void Implicit_caller_survives_a_new_trigger_session_but_not_a_new_world()
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[16] = Command(16, """{"op":"end","mode":"keep"}""");
+        var world = NewSession(fixture).World;
+        var events = fixture.Load();
+        new TriggerScriptSession(events, Language(), world).StartAtAddress(9, 6);
+        var next = new TriggerScriptSession(events, Language(), world);
+        next.StartAtAddress(15, 0xFFFF);
+        Assert.Equal(6, next.Caller);
+        Assert.Equal(1, world.Objects.Single(o => o.Id == 6).Direction);
+        var other = new TriggerScriptSession(events, Language(), NewSession(fixture).World);
+        other.StartAtAddress(9, 0xFFFF);
+        Assert.Equal(0, other.Caller);
+    }
+
+    [Theory]
+    [InlineData(0, 3, 1, 2, 0)]
+    [InlineData(3, 2, 1, 2, 3)]
+    [InlineData(0, 0, 0, 0, 0)]
+    public void Auto_steps_use_decoration_frames_only_without_directional_frames(
+        int directional, int automatic, int first, int second, int third)
+    {
+        var fixture = new DynamicFixture { DirectionalFrames = (ushort)directional, AutoFrames = (ushort)automatic };
+        for (int i = 15; i <= 17; i++)
+            fixture.Commands[i] = Command(i, """{"op":"walkStep","direction":1}""");
+        var session = NewSession(fixture);
+        var walker = session.World.Objects.Single(o => o.Id == 6);
+        StartAndCompleteDialogue(session);
+        session.Update(300);
+        Assert.Equal(first, walker.CurrentFrame);
+        session.Update(400);
+        Assert.Equal(second, walker.CurrentFrame);
+        session.Update(500);
+        Assert.Equal(third, walker.CurrentFrame);
+    }
+
+    [Fact]
+    public void Entering_without_a_script_clears_stale_search_but_advances_the_first_world_frame()
+    {
+        var session = NewSession(new DynamicFixture());
+        session.World.EnteringScene = true;
+        session.PressSearch();
+        session.Update(100);
+        Assert.False(session.World.EnteringScene);
+        Assert.Null(session.PendingTrigger);
+        Assert.Equal(1u, session.World.FrameNumber);
+        session.PressSearch();
+        Assert.True(session.Update(200));
+        Assert.Equal(5, session.PendingTrigger!.Caller);
+    }
+
+    [Theory]
+    [InlineData("end")]
+    [InlineData("goto")]
+    public void Auto_counted_loop_restarts_after_reaching_its_limit(string op)
+    {
+        var fixture = new DynamicFixture();
+        fixture.Commands[4] = Command(4, """{"op":"waitUpdate","frames":6,"runTriggers":0,"updateGestures":0}""");
+        fixture.Commands[15] = Command(15, op == "end"
+            ? """{"op":"end","mode":"redirect","to":"L0015","limit":2}"""
+            : """{"op":"goto","to":"L0015","limit":2}""");
+        fixture.Commands[16] = Command(16, """{"op":"end","mode":"redirect","to":"L0015","limit":0}""");
+        var session = NewSession(fixture);
+        var walker = session.World.Objects.Single(o => o.Id == 6);
+        StartAndCompleteDialogue(session);
+        uint now = 300;
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            if (op == "end") // goto executes the jump in the same tick.
+            {
+                Assert.True(session.Update(now));
+                now += 100;
+                Assert.Equal((15, 1), (walker.AutoEntry, walker.AutoIdleCount));
+            }
+            Assert.True(session.Update(now));
+            now += 100;
+            Assert.Equal((16, 0), (walker.AutoEntry, walker.AutoIdleCount));
+            Assert.True(session.Update(now));
+            now += 100;
+            Assert.Equal((15, 0), (walker.AutoEntry, walker.AutoIdleCount));
+        }
     }
 
     [Fact]
@@ -341,11 +529,12 @@ public class DynamicEventSessionTests
         int opcode = command["op"]!.GetValue<string>() switch
         {
             "end" => command["mode"]!.GetValue<string>() == "keep" ? 0 : 2,
-            "goto" => 3, "setDialog" => 60, "waitUpdate" => 9,
+            "goto" => 3, "call" => 4, "redraw" => 5, "showDialog" => 65535, "waitUpdate" => 9,
+            "teleportParty" => 0x38, "setDialog" => command["box"]!.GetValue<string>() == "lower" ? 0x3D : 0x3C,
             "walkStep" => 11 + (int)command["direction"]!,
             "face" => 15, "walkTo" => 16, "setPartyFacing" => 21, "setPartyPos" => 70,
             "setTriggerMode" => 64, "setState" => 73, "hide" => 82, "setSceneScripts" => 109,
-            "setObjectScript" => 144, "markFailed" => 65,
+            "moveParty" => 110, "setObjectScript" => 144, "markFailed" => 65,
             _ => throw new InvalidOperationException("test command opcode unmapped"),
         };
         command["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""");
@@ -390,11 +579,15 @@ public class DynamicEventSessionTests
 
         private static readonly SceneSprite ObjectSprite = new(42, Enumerable.Range(0, 12).Select(i => new SceneFrame(i, 16, 24)));
 
+        public ushort DirectionalFrames { get; init; } = 3;
+        public ushort AutoFrames { get; init; }
+
         public StaticSceneRules Rules(bool touchingObject = false) => new(
             new SceneMap(1, new uint[16384], [new SceneFrame(0, 32, 15)]),
         [
             new SceneObject(5, 304, 328, 2, 0, 0, 42, 3, 0, 0, ObjectSprite) { TriggerMode = touchingObject ? (ushort)6 : (ushort)1, TriggerEntry = 1 },
-            new SceneObject(6, 352, 320, 0, 0, 0, 42, 3, 0, 0, ObjectSprite) { TriggerMode = 0, AutoEntry = 15 },
+            new SceneObject(6, 352, 320, 0, 0, 0, 42, DirectionalFrames, 0, 0, ObjectSprite)
+                { TriggerMode = 0, AutoEntry = 15, SpriteFramesAuto = AutoFrames },
         ]);
 
         internal static StaticLeader Leader() => new(320, 320, 0, 0, 0, 3,
