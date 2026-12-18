@@ -43,6 +43,7 @@ public sealed class PalCutscenePlayer : IDisposable
     private bool endingAviActive;
 
     private RngPlaybackSession? activeRngSession;
+    private ScreenTransitionSession? rngFade;
     private IndexedCanvas64K? activeRngCanvas;
     private int activeRngMovieId = -1;
 
@@ -73,7 +74,8 @@ public sealed class PalCutscenePlayer : IDisposable
     public string? ActiveVideoName => activeVideoName;
     public VideoStreamPlayer? VideoPlayer => videoPlayer;
     public int ActiveRngMovieId => activeRngMovieId;
-    public bool IsRngPlaying => activeRngSession is { IsCompleted: false };
+    public bool IsRngPlaying => rngFade is not null || activeRngSession is { IsCompleted: false };
+    public bool IsRngFadingIn => rngFade is not null;
     public bool IsEndingActive => endingSession is { IsCompleted: false };
     public bool IsEndingCompleted => endingSession is { IsCompleted: true };
     public bool WaitingForEndingKey => endingSession?.CurrentStep?.Kind == EndingStepKind.WaitForAnyKey;
@@ -305,6 +307,7 @@ public sealed class PalCutscenePlayer : IDisposable
         aviFallbackSet.Clear();
         manifest?.ClearTransientCache();
         activeRngSession = null;
+        rngFade = null;
         activeRngCanvas = null;
         activeRngMovieId = -1;
 
@@ -325,12 +328,14 @@ public sealed class PalCutscenePlayer : IDisposable
 
     /// <summary>Starts 0x0037 playRng playback onto the shared 64 KB canvas.
     /// Returns true if an active playback session is running, or false if the movie is absent/empty.</summary>
-    public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn)
+    public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn,
+        PaletteRgb[]? fadeTarget = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(canvas);
 
         activeRngSession = null;
+        rngFade = null;
         activeRngCanvas = canvas;
         activeRngMovieId = spec.RngId;
 
@@ -348,7 +353,28 @@ public sealed class PalCutscenePlayer : IDisposable
         if (initial.FramesRendered > 0)
             RngFramesPresented += initial.FramesRendered;
         PresentCanvas(canvas);
-        return !initial.Completed;
+        if (initial.FadeInRequested)
+            rngFade = BeginFadeIn(fadeTarget ?? compositor.Palette.CopyActivePalette());
+        return IsRngPlaying;
+    }
+
+    private ScreenTransitionSession BeginFadeIn(PaletteRgb[] target)
+    {
+        var fade = ScreenTransitionSession.Start(ScreenTransitionSpec.FadeIn(1, 0, false), targetPalette: target);
+        compositor.Palette.SetPalette(fade.CurrentPalette);
+        return fade;
+    }
+
+    // Only time left after PAL_FadeIn belongs to the frame clock.
+    private bool AdvanceFadeIn(ref ScreenTransitionSession? fade, ref int deltaMs)
+    {
+        if (fade is null) return true;
+        int elapsed = Math.Min(deltaMs, fade.Spec.TotalDurationMs - fade.ElapsedMs);
+        deltaMs -= elapsed;
+        if (fade.Advance(elapsed).PaletteChanged) compositor.Palette.SetPalette(fade.CurrentPalette);
+        if (!fade.IsCompleted) return false;
+        fade = null;
+        return true;
     }
 
     /// <summary>Advances active 0x0037 playRng playback by explicit milliseconds.</summary>
@@ -357,7 +383,10 @@ public sealed class PalCutscenePlayer : IDisposable
         if (activeRngSession is null || activeRngCanvas is null)
             return new RngPlaybackStepResult(0, -1, false, true);
 
-        var step = activeRngSession.Advance(Math.Max(0, deltaMs));
+        deltaMs = Math.Max(0, deltaMs);
+        if (!AdvanceFadeIn(ref rngFade, ref deltaMs))
+            return new RngPlaybackStepResult(0, activeRngSession.LastRenderedFrame, false, false);
+        var step = activeRngSession.Advance(deltaMs);
         if (step.FramesRendered > 0)
         {
             RngFramesPresented += step.FramesRendered;
@@ -373,6 +402,12 @@ public sealed class PalCutscenePlayer : IDisposable
     /// <summary>Stops active 0x0037 playRng playback immediately (e.g. player skip via confirm/cancel).</summary>
     public void StopRngPlayback()
     {
+        if (rngFade is not null)
+        {
+            rngFade.CompleteImmediately();
+            compositor.Palette.SetPalette(rngFade.CurrentPalette);
+            rngFade = null;
+        }
         activeRngSession = null;
     }
 

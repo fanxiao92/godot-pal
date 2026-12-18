@@ -482,11 +482,10 @@ public partial class Main
             worldRngLastTickMs = now;
             pendingWorldRngSkip = false;
             ClearHeldExplorationDirections();
-            bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn);
-            if (world.NeedToFadeIn && world.ConsumeNeedToFadeIn() && worldCompositor is not null)
+            bool running = worldCutscenePlayer.StartRngPlayback(rngSpec, world.CutsceneCanvas, world.NeedToFadeIn,
+                world.NeedToFadeIn ? LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette) : null);
+            if (worldCutscenePlayer.IsRngFadingIn && world.ConsumeNeedToFadeIn())
             {
-                var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-                worldCompositor.Palette.SetPalette(rgb);
                 SyncWorldPaletteColorsFromLut();
                 worldAppliedPaletteId = world.PaletteId;
                 worldAppliedNightPalette = world.NightPalette;
@@ -504,6 +503,7 @@ public partial class Main
         {
             pendingWorldRngSkip = false;
             worldCutscenePlayer.StopRngPlayback();
+            SyncWorldPaletteColorsFromLut();
             worldRngTransitionId = Guid.Empty;
             _ = acknowledge(transition.Id);
             onAcknowledged?.Invoke();
@@ -512,7 +512,9 @@ public partial class Main
 
         int deltaMs = Math.Max(0, unchecked((int)(now - worldRngLastTickMs)));
         worldRngLastTickMs = now;
+        bool fading = worldCutscenePlayer.IsRngFadingIn;
         var step = worldCutscenePlayer.AdvanceRngPlayback(deltaMs);
+        if (fading) SyncWorldPaletteColorsFromLut();
         if (step.Completed)
         {
             worldRngTransitionId = Guid.Empty;

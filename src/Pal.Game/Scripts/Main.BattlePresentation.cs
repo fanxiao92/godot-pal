@@ -145,12 +145,12 @@ public partial class Main
             cursor.CanvasChanged = true;
             ClearHeldExplorationDirections();
             bool needFade = cursor.NeedToFadeIn;
-            bool running = player.StartRngPlayback(spec, cursor.Canvas, needFade);
-            if (needFade)
+            bool running = player.StartRngPlayback(spec, cursor.Canvas, needFade,
+                needFade ? BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette) : null);
+            if (player.IsRngFadingIn)
             {
                 cursor.NeedToFadeIn = false;
-                worldBattleView!.Compositor!.Palette.SetPalette(
-                    BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
+                cursor.PaletteChanged = true;
                 worldAppliedPaletteId = cursor.ActivePaletteId;
                 worldAppliedNightPalette = cursor.ActiveNightPalette;
                 SyncWorldPaletteColorsFromLut();
@@ -160,12 +160,16 @@ public partial class Main
         if (cursor.RngSkip)
         {
             player.StopRngPlayback();
+            SyncWorldPaletteColorsFromLut();
             cursor.RngSkip = false;
             return true;
         }
         int elapsed = Math.Max(0, unchecked((int)(now - cursor.RngLastTick)));
         cursor.RngLastTick = now;
-        return player.AdvanceRngPlayback(elapsed).Completed;
+        bool fading = player.IsRngFadingIn;
+        var step = player.AdvanceRngPlayback(elapsed);
+        if (fading) SyncWorldPaletteColorsFromLut();
+        return step.Completed;
     }
 
     private bool RestorePrivateBattleBackground()

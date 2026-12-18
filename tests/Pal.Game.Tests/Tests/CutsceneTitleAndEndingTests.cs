@@ -471,6 +471,64 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public void Single_frame_rng_owns_the_full_fade_and_skip_restores_the_target_palette()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var target = Enumerable.Repeat(new Pal.Core.State.PaletteRgb(128, 64, 32), 256).ToArray();
+            var spec = new RngPlaybackSpec(1, 1, 1, 16, false);
+            AssertThat(player.StartRngPlayback(spec, canvas, true, target)).IsTrue();
+            AssertThat(player.AdvanceRngPlayback(300).Completed).IsFalse();
+            AssertThat(screen.Palette.ActivePalette[44].R).IsEqual((byte)60);
+            AssertThat(player.AdvanceRngPlayback(299).Completed).IsFalse();
+            AssertThat(player.AdvanceRngPlayback(1).Completed).IsTrue();
+            AssertThat(screen.Palette.ActivePalette[44]).IsEqual(target[44]);
+            AssertThat(player.RngFramesPresented).IsEqual(1);
+            AssertThat(player.StartRngPlayback(spec, canvas, true, target)).IsTrue();
+            player.StopRngPlayback();
+            AssertThat(player.IsRngPlaying).IsFalse();
+            AssertThat(screen.Palette.ActivePalette[44]).IsEqual(target[44]);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Deferred_rng_reveals_the_first_frame_before_decoding_the_second()
+    {
+        using var world = new SyntheticCutsceneWorldFixture(0, 1, BuildCommandsJson(
+            (0, """{"op":"end","mode":"keep"}"""),
+            (0x0050, """{"op":"fadeOut","delay":1}"""),
+            (0x0036, """{"op":"setPlayingRng","rngId":1}"""),
+            (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
+            (0, """{"op":"end","mode":"keep"}""")));
+        using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
+        using var host = new CutsceneWorldHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false));
+        await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+        var player = host.Main.WorldCutscenePlayer!;
+        var palette = host.Main.WorldCompositor!.Palette;
+        bool sawIntermediate = false;
+        void Sample()
+        {
+            if (player.RngFramesPresented == 1 && palette.ActivePalette[42].R is > 0 and < 126)
+                sawIntermediate = true;
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            host.Tap(Key.Enter);
+            await host.Wait(() => player.RngFramesPresented == 2);
+        }
+        finally { host.Main.UpdateCompleted -= Sample; }
+        AssertThat(sawIntermediate).IsTrue();
+        AssertThat(palette.ActivePalette[42].R).IsEqual((byte)126);
+        AssertThat(host.Main.Dynamic!.World.NeedToFadeIn).IsFalse();
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task Rng_playback_dialog_backup_0x0005_restore_and_0x0076_clear_route_through_Route_C_compositor()
     {
