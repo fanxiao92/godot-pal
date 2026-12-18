@@ -44,7 +44,7 @@ public partial class Main : Node2D
     private DynamicEventSession? dynamicSession;
     internal PalDialogueFont? dynamicFont;
     internal PalDialogueIndexedImage[]? dynamicPrompts;
-    internal IReadOnlyDictionary<int, PalDialogueIndexedImage>? dynamicPortraits;
+    private Dictionary<int, PalDialogueIndexedImage>? dynamicPortraits;
     private Color[]? dynamicPalette;
     private bool dynamicDrawn;
     private uint dynamicTransitionDeadline;

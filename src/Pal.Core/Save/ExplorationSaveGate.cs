@@ -161,8 +161,11 @@ public sealed class ExplorationSaveGate
                 role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate, spriteNum,
                 role.BattleSprite, role.Avatar, role.NameWord, role.AttackAll, role.PoisonResistance,
                 role.ElementalResistance, role.WalkFrames, role.CooperativeMagic,
-                role.DeathSound, role.AttackSound, role.WeaponSound, role.CriticalSound,
-                role.MagicSound, role.CoverSound, role.DyingSound);
+                new PlayerSaveRoleSounds
+                {
+                    Death = role.DeathSound, Attack = role.AttackSound, Weapon = role.WeaponSound,
+                    Critical = role.CriticalSound, Magic = role.MagicSound, Cover = role.CoverSound, Dying = role.DyingSound
+                });
         }).ToArray();
         var inventoryRows = inventory.Slots
             .Where(slot => slot.ItemId != 0)

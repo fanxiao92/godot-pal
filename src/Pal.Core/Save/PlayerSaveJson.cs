@@ -453,8 +453,13 @@ public static class PlayerSaveJson
             Optional("spriteNum"), Optional("battleSprite"), Optional("avatar"), Optional("nameWord"),
             Optional("attackAll"), Optional("poisonResistance"),
             element.TryGetProperty("elementalResistance", out _) ? WordArrayField(element, "elementalResistance", path, 5, 5) : null,
-            Optional("walkFrames"), Optional("cooperativeMagic"), Optional("deathSound"), Optional("attackSound"),
-            Optional("weaponSound"), Optional("criticalSound"), Optional("magicSound"), Optional("coverSound"), Optional("dyingSound"));
+            Optional("walkFrames"), Optional("cooperativeMagic"),
+            new PlayerSaveRoleSounds
+            {
+                Death = Optional("deathSound"), Attack = Optional("attackSound"), Weapon = Optional("weaponSound"),
+                Critical = Optional("criticalSound"), Magic = Optional("magicSound"),
+                Cover = Optional("coverSound"), Dying = Optional("dyingSound")
+            });
     }
 
     private static PlayerSaveWorld World(JsonElement element)

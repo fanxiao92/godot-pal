@@ -70,7 +70,11 @@ internal sealed class BattleScriptState
     internal IReadOnlyList<int> PartyRoles { get; private set; }
     internal int LeaderRoleId { get; private set; }
     internal int EffectiveSceneId => state.EffectiveSceneId;
-    internal int CollectValue { get => state.CollectValue; set => state = state with { CollectValue = unchecked((ushort)value) }; }
+    internal int CollectValue
+    {
+        get => state.CollectValue;
+        set => state = state with { CollectValue = ScriptWorldUpdateRules.CollectValueWord(value) };
+    }
     internal bool AutoBattle { get => state.AutoBattle; set => state = state with { AutoBattle = value }; }
     internal IReadOnlyList<BattleScriptEffect> Effects => Array.AsReadOnly(effects.ToArray());
     internal IReadOnlyList<BattleWorldEffect> WorldEffects => Array.AsReadOnly(worldEffects.ToArray());

@@ -907,11 +907,26 @@ public class CutsceneTitleAndEndingTests
         public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false, string? outputUri = null)
         {
             string id = Guid.NewGuid().ToString("N");
-            inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
+            // PrepareCutscenes requires input outside the Godot project (tests/Pal.Game.Tests).
+            inputDir = Path.Combine(GameProjectMount.RepositoryRoot, "tests", "pal-cutscene-test-in-" + id);
             OutputUri = outputUri ?? ("res://Assets/RuntimeTests/cutscene-test-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
             if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+            try
+            {
+                PrepareResult = PrepareFixture(includeEndingWaveFbp, includeBattlefield0Fbp);
+            }
+            catch (Exception failure)
+            {
+                // A failed constructor never reaches the caller's using statement.
+                try { Dispose(); }
+                catch (AggregateException cleanup) { throw new AggregateException(failure, cleanup); }
+                throw;
+            }
+        }
 
+        private PrepareCutscenesResult PrepareFixture(bool includeEndingWaveFbp, bool includeBattlefield0Fbp)
+        {
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
             Directory.CreateDirectory(Path.Combine(inputDir, "fbp"));
             Directory.CreateDirectory(Path.Combine(inputDir, "sprites"));
@@ -1034,7 +1049,7 @@ public class CutsceneTitleAndEndingTests
                 emptyMgoIds = Array.Empty<int>()
             }));
 
-            PrepareResult = PrepareCutscenes.Prepare(inputDir, outputDir);
+            return PrepareCutscenes.Prepare(inputDir, outputDir);
         }
 
         private static byte[] SerializePrngV1(params byte[][] frames)

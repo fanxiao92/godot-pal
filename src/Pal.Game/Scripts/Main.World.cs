@@ -329,12 +329,8 @@ public partial class Main
                 ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
         }
         var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        // As with fighter sprites, a mounted pack's listing can omit loose native resources.
-        IEnumerable<string> files = ResourceLoader.ListDirectory(dir);
-        string looseDirectory = ProjectSettings.GlobalizePath(dir);
-        if (Directory.Exists(looseDirectory))
-            files = files.Concat(Directory.EnumerateFiles(looseDirectory, "Portrait-*.tres").Select(file => Path.GetFileName(file)));
-        foreach (string entry in files.Distinct(StringComparer.Ordinal))
+        // Keep the mounted dialogue directory authoritative; never merge a host directory listing.
+        foreach (string entry in ResourceLoader.ListDirectory(dir))
         {
             if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".tres", StringComparison.Ordinal)) continue;
             string numText = entry["Portrait-".Length..^".tres".Length];
@@ -407,14 +403,12 @@ public partial class Main
         if (dynamicBoundDisplay == request.Id) return;
         dynamicBoundDisplay = request.Id;
         var display = Display!;
-        PalDialogueIndexedImage? portrait = null;
-        if (request.Context.PortraitId != 0)
+        int portraitId = request.Context.PortraitId;
+        var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
+        if (portraitId != 0 && portrait is null)
         {
-            if (dynamicPortraits is null || !dynamicPortraits.TryGetValue(request.Context.PortraitId, out portrait) || portrait is null)
-            {
-                Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {request.Context.PortraitId}.");
-                return;
-            }
+            Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {portraitId}.");
+            return;
         }
         try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
@@ -1467,22 +1461,26 @@ public partial class Main
             MoveChild(worldConfirmDialogView, GetChildCount() - 1);
     }
 
+    private PalDialogueIndexedImage? ResolveWorldPortrait(int id)
+    {
+        if (dynamicPortraits is null) return null;
+        if (dynamicPortraits.TryGetValue(id, out var portrait)) return portrait;
+        // Only an explicitly configured noncanonical root can have an unlisted synthetic resource.
+        if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
+            return null;
+        string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
+        if (!ResourceLoader.Exists(uri)) return null;
+        var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        if (image is not null) dynamicPortraits[id] = image;
+        return image;
+    }
+
     private IReadOnlyDictionary<int, PalDialogueIndexedImage>? ResolveMenuPortraits()
     {
-        if (configuration is null || dynamicSession is null || roleLiveState is null) return dynamicPortraits;
-        // A mounted resource can be loadable by its canonical URI without appearing in DirAccess.
-        Dictionary<int, PalDialogueIndexedImage>? supplemented = null;
-        foreach (int id in dynamicSession.World.PartyRoles.Select(role => roleLiveState.Roles[role].Avatar).Distinct())
-        {
-            if (dynamicPortraits?.ContainsKey(id) == true) continue;
-            string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
-            if (!ResourceLoader.Exists(uri)) continue;
-            var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-            if (image is null) continue;
-            supplemented ??= dynamicPortraits is null ? new() : new(dynamicPortraits);
-            supplemented[id] = image;
-        }
-        return supplemented ?? dynamicPortraits;
+        if (dynamicSession is not null && roleLiveState is not null)
+            foreach (int role in dynamicSession.World.PartyRoles)
+                ResolveWorldPortrait(roleLiveState.Roles[role].Avatar);
+        return dynamicPortraits;
     }
 
     private int ReadSlotSavedTimes(int slot)

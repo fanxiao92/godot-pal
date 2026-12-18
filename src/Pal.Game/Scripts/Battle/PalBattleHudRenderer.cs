@@ -174,9 +174,6 @@ public partial class PalBattleHudLayer : Node2D
         StoryBattleSettlementPage? settlementPage = null,
         PalUiBoxDrawPlan? feedbackBox = null)
     {
-        if (font is null && (settlementPage is not null || layout?.SettlementBanner is not null))
-            throw new InvalidDataException("Battle settlement text requires a dialogue font.");
-
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
         activeBoxPlans.Clear();
@@ -222,9 +219,9 @@ public partial class PalBattleHudLayer : Node2D
             int width = nameWidth + verbWidth + TextWidth(font, learned.MagicName) + 16;
             var box = SettlementLineBox(uiSheet, 105, width);
             int x = (320 - width) / 2, y = box.GetCenter().Y - 8;
-            TryDrawBannerText(font, learned.RoleName, x, y, NormalTextPaletteIndex);
-            TryDrawBannerText(font, learned.Verb, x + nameWidth + 8, y, NormalTextPaletteIndex);
-            TryDrawBannerText(font, learned.MagicName, x + nameWidth + verbWidth + 16, y, 0x1B);
+            DrawBannerText(font, learned.RoleName, x, y, NormalTextPaletteIndex);
+            DrawBannerText(font, learned.Verb, x + nameWidth + 8, y, NormalTextPaletteIndex);
+            DrawBannerText(font, learned.MagicName, x + nameWidth + verbWidth + 16, y, 0x1B);
         }
         else if (layout is not null && uiSheet is not null)
         {
@@ -247,8 +244,7 @@ public partial class PalBattleHudLayer : Node2D
                 else
                 {
                     activeBoxPlans.Add(feedbackBox);
-                    if (font is not null)
-                        textBuffer.DrawText(font, feedback.Text, feedback.TextBounds.X, feedback.TextBounds.Y, HighlightTextPaletteIndex);
+                    DrawBannerText(font, feedback.Text, feedback.TextBounds.X, feedback.TextBounds.Y, HighlightTextPaletteIndex);
                 }
             }
 
@@ -406,12 +402,16 @@ public partial class PalBattleHudLayer : Node2D
         return plan.BodyRect;
     }
 
+    private static PalDialogueFont RequireBannerFont(PalDialogueFont? font) =>
+        font ?? throw new InvalidDataException("Battle banner text requires a dialogue font.");
+
     private static int TextWidth(PalDialogueFont? font, string text)
     {
-        if (font is null) return 0;
+        if (string.IsNullOrEmpty(text)) return 0;
+        var boundFont = RequireBannerFont(font);
         int width = 0;
         foreach (var rune in text.EnumerateRunes())
-            width += font.GetGlyph(rune.Value).Width;
+            width += boundFont.GetGlyph(rune.Value).Width;
         return width;
     }
 
@@ -422,10 +422,10 @@ public partial class PalBattleHudLayer : Node2D
         int slots = Math.Max(5, amount.ToString(System.Globalization.CultureInfo.InvariantCulture).Length);
         var box = SettlementLineBox(sheet, y, TextWidth(font, label) + 12 + slots * 6 + currencyWidth);
         int top = y + (box.Size.Y - 16) / 2;
-        TryDrawBannerText(font, label, box.Position.X + 12, top, NormalTextPaletteIndex);
+        DrawBannerText(font, label, box.Position.X + 12, top, NormalTextPaletteIndex);
         int right = box.End.X - 12 - currencyWidth;
         RenderedNumberDigitCount += EmitRightAlignedNumber(amount, slots, right - slots * 6, top + 4, StoryNumberColor.Yellow, numbers, slices);
-        TryDrawBannerText(font, currency, right, top, NormalTextPaletteIndex);
+        DrawBannerText(font, currency, right, top, NormalTextPaletteIndex);
     }
 
     private void EmitLevelTable(StoryBattleSettlementPage.LevelUp level, PalUiSpriteSheet sheet, PalDialogueFont? font,
@@ -433,7 +433,7 @@ public partial class PalBattleHudLayer : Node2D
     {
         int titleWidth = TextWidth(font, level.Title);
         var title = SettlementLineBox(sheet, 0, titleWidth);
-        TryDrawBannerText(font, level.Title, (320 - titleWidth) / 2, (title.Size.Y - 16) / 2, NormalTextPaletteIndex);
+        DrawBannerText(font, level.Title, (320 - titleWidth) / 2, (title.Size.Y - 16) / 2, NormalTextPaletteIndex);
 
         // Style 1 (9..17) has its own border dimensions. Leave room for two full WORD fractions.
         int labelWidth = 0;
@@ -454,7 +454,7 @@ public partial class PalBattleHudLayer : Node2D
         {
             var row = level.Rows[i];
             int y = top + 18 * i;
-            TryDrawBannerText(font, row.Label, plan.BodyRect.Position.X + 12, y, 0xBB);
+            DrawBannerText(font, row.Label, plan.BodyRect.Position.X + 12, y, 0xBB);
             EmitValue(row.Before, row.MaxBefore, left, y);
             slices.Add((arrow.Texture, new Vector2(left + 70, y + 2)));
             LevelUpArrowCount++;
@@ -489,7 +489,7 @@ public partial class PalBattleHudLayer : Node2D
             style: 0,
             shadowOffset: PalUiBoxDrawer.DefaultShadowOffset);
         activeBoxPlans.Add(plan);
-        TryDrawBannerText(font, banner.Text, plan.BodyRect.Position.X + 8, plan.BodyRect.Position.Y + 6, colorIndex);
+        DrawBannerText(font, banner.Text, plan.BodyRect.Position.X + 8, plan.BodyRect.Position.Y + 6, colorIndex);
     }
 
     private void EmitSingleLineBanner(
@@ -509,14 +509,13 @@ public partial class PalBattleHudLayer : Node2D
             midTiles,
             PalUiBoxDrawer.DefaultShadowOffset);
         activeBoxPlans.Add(plan);
-        TryDrawBannerText(font, banner.Text, plan.BodyRect.Position.X + 8, plan.BodyRect.Position.Y + 8, colorIndex);
+        DrawBannerText(font, banner.Text, plan.BodyRect.Position.X + 8, plan.BodyRect.Position.Y + 8, colorIndex);
     }
 
-    private void TryDrawBannerText(PalDialogueFont? font, string text, int x, int y, byte colorIndex)
+    private void DrawBannerText(PalDialogueFont? font, string text, int x, int y, byte colorIndex)
     {
-        if (font is null || string.IsNullOrEmpty(text))
-            return;
-        textBuffer.DrawText(font, text, x, y, colorIndex);
+        if (!string.IsNullOrEmpty(text))
+            textBuffer.DrawText(RequireBannerFont(font), text, x, y, colorIndex);
     }
 
     private static void ParseFraction(string text, out int left, out int right)

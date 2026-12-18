@@ -106,6 +106,18 @@ public sealed class PlayerSaveExperience
     public override int GetHashCode() => HashCode.Combine(Value, Level, Count);
 }
 
+/// <summary>PLAYERROLES 68..74. Bind each slot by name, including null for a missing v2 field.</summary>
+internal readonly record struct PlayerSaveRoleSounds
+{
+    public required int? Death { get; init; }
+    public required int? Attack { get; init; }
+    public required int? Weapon { get; init; }
+    public required int? Critical { get; init; }
+    public required int? Magic { get; init; }
+    public required int? Cover { get; init; }
+    public required int? Dying { get; init; }
+}
+
 /// <summary>One role's saved record (RoleLiveState/BattleRoleSnapshot view). Statuses are
 /// deliberately absent: the restore clears the nine words and replays the persistent equipment
 /// overlay. Effective equipment panels are never stored — they are recomputed projections.</summary>
@@ -148,6 +160,21 @@ public sealed class PlayerSaveRole
     public int? MagicSound { get; }
     public int? CoverSound { get; }
     public int? DyingSound { get; }
+
+    // Capture and decode share this named binding. Keep the public constructor and its WORD validation.
+    internal PlayerSaveRole(int roleId, int level, int hp, int maxHp, int mp, int maxMp,
+        PlayerSaveExperience primaryExperience, IReadOnlyDictionary<string, PlayerSaveExperience> hiddenExperience,
+        IReadOnlyList<int> equipment, IReadOnlyList<int> magics, int coveredByRoleId,
+        int attack, int magicPower, int defense, int dexterity, int fleeRate, int? spriteNum,
+        int? battleSprite, int? avatar, int? nameWord, int? attackAll, int? poisonResistance,
+        IReadOnlyList<int>? elementalResistance, int? walkFrames, int? cooperativeMagic, PlayerSaveRoleSounds sounds)
+        : this(roleId, level, hp, maxHp, mp, maxMp, primaryExperience, hiddenExperience, equipment, magics,
+            coveredByRoleId, attack, magicPower, defense, dexterity, fleeRate, spriteNum, battleSprite,
+            avatar, nameWord, attackAll, poisonResistance, elementalResistance, walkFrames, cooperativeMagic,
+            deathSound: sounds.Death, attackSound: sounds.Attack, weaponSound: sounds.Weapon,
+            criticalSound: sounds.Critical, magicSound: sounds.Magic, coverSound: sounds.Cover, dyingSound: sounds.Dying)
+    {
+    }
 
     public PlayerSaveRole(int roleId, int level, int hp, int maxHp, int mp, int maxMp,
         PlayerSaveExperience primaryExperience, IReadOnlyDictionary<string, PlayerSaveExperience> hiddenExperience,

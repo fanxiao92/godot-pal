@@ -431,7 +431,7 @@ public class RouteCUiFoundationTests
         var externalPalette = new PalLutPaletteController();
         var sharedLut = new PalUiLutContext(externalPalette);
         var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
-        var font = Synthetic.SyntheticFont.Create();
+        var font = CreateWideSyntheticFont("AB 升级");
         var hud = new PalBattleHudLayer(sharedLut);
         try
         {
@@ -507,6 +507,31 @@ public class RouteCUiFoundationTests
             AssertThrown(() => hud.Present(layout, sheet, null, [], [], fault == "no-font" ? null : font,
                 settlementPage: page)).IsInstanceOf<InvalidDataException>();
             if (fault != "legacy") AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual(0);
+        }
+        finally { hud.Free(); }
+    }
+
+    [TestCase]
+    public void Battle_hud_rejects_missing_or_duplicate_glyphs_in_settlement_and_feedback()
+    {
+        using var palette = new PalLutPaletteController();
+        using var lut = new PalUiLutContext(palette);
+        var sheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont(); // A and B only
+        var hud = new PalBattleHudLayer(lut);
+        try
+        {
+            var learned = new StoryBattleSettlementPage.LearnedMagic("A", "B", "AZ");
+            AssertThrown(() => hud.Present(null, sheet, null, [], [], font, settlementPage: learned))
+                .IsInstanceOf<InvalidDataException>();
+            var feedback = BattleHudLayout.Compute(new BattleHudInput(
+                BattleHudMode.Feedback, [], null, BattleHudCommand.Attack, false, null, "AZ", null));
+            AssertThrown(() => hud.Present(feedback, sheet, null, [], [], font))
+                .IsInstanceOf<InvalidDataException>();
+            font.Glyphs.Add(font.Glyphs[0]);
+            AssertThrown(() => hud.Present(null, sheet, null, [], [], font,
+                settlementPage: new StoryBattleSettlementPage.LearnedMagic("A", "B", "A")))
+                .IsInstanceOf<InvalidDataException>();
         }
         finally { hud.Free(); }
     }

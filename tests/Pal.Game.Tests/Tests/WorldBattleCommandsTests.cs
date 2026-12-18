@@ -1290,7 +1290,6 @@ public class WorldBattleCommandsTests
         {
             this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
-            Save(Synthetic.SyntheticFont.Create(["御剑术"], FakeSha), "Dialogue/Dialogue/Font.tres");
             if (rngDialogue)
             {
                 var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
@@ -1444,6 +1443,7 @@ public class WorldBattleCommandsTests
             campaign.WordsZhHans[38] = "林月如";
             campaign.WordsZhHans[101] = "止血草";
             campaign.WordsZhHans[201] = "御剑术";
+            Save(Synthetic.SyntheticFont.Create(campaign.WordsZhHans.Values, FakeSha), "Dialogue/Dialogue/Font.tres");
             Save(campaign, "CampaignData/PalCampaignData.tres");
             Pal.Game.Tests.Synthetic.SyntheticCampaignFixture.EnsureMissingDomains(RootUri);
         }

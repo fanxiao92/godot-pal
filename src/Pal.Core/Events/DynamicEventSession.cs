@@ -117,7 +117,7 @@ public sealed partial class DynamicEventWorld
     }
     private ushort collectValue;
     /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
-    public int CollectValue { get => collectValue; set => collectValue = unchecked((ushort)value); }
+    public int CollectValue { get => collectValue; set => collectValue = ScriptWorldUpdateRules.CollectValueWord(value); }
     /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
     public bool AutoBattle { get; set; }
     /// <summary>global.h wScreenWave (default 0).</summary>

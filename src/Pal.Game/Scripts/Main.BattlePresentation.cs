@@ -533,8 +533,8 @@ public partial class Main
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
                     int portraitId = dialogue.Context.PortraitId;
-                    Resources.PalDialogueIndexedImage? portrait = null;
-                    if (portraitId != 0 && (dynamicPortraits is null || !dynamicPortraits.TryGetValue(portraitId, out portrait)))
+                    var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
+                    if (portraitId != 0 && portrait is null)
                         throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: missing bound dialogue portrait {portraitId}.");
                     Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
                     Display.SetProcess(true);
