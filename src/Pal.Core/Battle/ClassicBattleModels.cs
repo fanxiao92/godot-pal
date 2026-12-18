@@ -245,7 +245,7 @@ public sealed record ClassicBattleView(ClassicBattlePhase Phase, int Round, int 
     public bool IsPartyHidden => HidingTime > 0;
     /// <summary>g_Battle.iBlow signed horizontal/vertical wind offset applied to enemy sprites (0x006B).</summary>
     public int BlowOffset { get; init; }
-    /// <summary>gpGlobals->fAutoBattle enabled via 0x008A.</summary>
+    /// <summary>HUD automation indicator (story auto-battle or player auto-attack), not the script flag.</summary>
     public bool AutoBattle { get; init; }
     /// <summary>g_Battle.fEnemyMoving read by 0x0068 enemyTurnJump.</summary>
     public bool IsEnemyMoving { get; init; }
