@@ -31,6 +31,9 @@ public sealed class PalCutscenePlayer : IDisposable
     private readonly string? videoDirectory;
     private ImageTexture? canvasTexture;
     private readonly PalRg8FrameBuffer canvasRg8Buffer = new();
+    private readonly PalRg8FrameBuffer foregroundRg8Buffer = new();
+    private ImageTexture? foregroundTexture;
+    private byte[]? foregroundAlpha;
     private readonly byte[] compositeScratch = new byte[IndexedCanvas64K.ByteLength];
     private readonly List<string> aviFallbackNames = new();
     private readonly HashSet<string> aviFallbackSet = new(StringComparer.OrdinalIgnoreCase);
@@ -43,6 +46,7 @@ public sealed class PalCutscenePlayer : IDisposable
     private bool endingAviActive;
 
     private RngPlaybackSession? activeRngSession;
+    private ScreenTransitionSession? rngFade;
     private IndexedCanvas64K? activeRngCanvas;
     private int activeRngMovieId = -1;
 
@@ -60,11 +64,11 @@ public sealed class PalCutscenePlayer : IDisposable
     private int endingScrollLine;
     private int endingScrollAccumMs;
     private int endingAnimStep;
-    private int endingAnimAccumMs;
+    private long endingAnimElapsedMs;
     private int endingDelayRemainingMs;
     private int endingEffectSpriteId;
     private int endingEffectFrame;
-    private bool endingNeedToFadeIn;
+    private ScreenTransitionSpec? pendingEndingFadeIn;
     private bool disposed;
 
     public NativeCutsceneManifest? Manifest => manifest;
@@ -73,7 +77,8 @@ public sealed class PalCutscenePlayer : IDisposable
     public string? ActiveVideoName => activeVideoName;
     public VideoStreamPlayer? VideoPlayer => videoPlayer;
     public int ActiveRngMovieId => activeRngMovieId;
-    public bool IsRngPlaying => activeRngSession is { IsCompleted: false };
+    public bool IsRngPlaying => rngFade is not null || activeRngSession is { IsCompleted: false };
+    public bool IsRngFadingIn => rngFade is not null;
     public bool IsEndingActive => endingSession is { IsCompleted: false };
     public bool IsEndingCompleted => endingSession is { IsCompleted: true };
     public bool WaitingForEndingKey => endingSession?.CurrentStep?.Kind == EndingStepKind.WaitForAnyKey;
@@ -92,6 +97,8 @@ public sealed class PalCutscenePlayer : IDisposable
         }
     }
     public byte[]? CanvasRg8Buffer => canvasRg8Buffer.Buffer;
+    public byte[]? ForegroundRg8Buffer => compositor.FullScreenOverlayUsesWave && compositor.ForegroundCommandCount > 0
+        ? foregroundRg8Buffer.Buffer : null;
     public Image? CanvasRg8Image => canvasRg8Buffer.Image;
     public IReadOnlyList<string> AviFallbackNames => aviFallbackNames;
     public EndingSequenceSession? EndingSession => endingSession;
@@ -253,20 +260,34 @@ public sealed class PalCutscenePlayer : IDisposable
     public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, params CutsceneSpriteOverlay[] overlays) =>
         PresentWithSprites(baseIndices, applyWave: false, overlays);
 
-    /// <summary>Composites one or more 8-bit indexed MGO sprite frames (respecting Alpha != 0)
-    /// onto a 320x200 base indexed buffer and uploads the result through the Route C LUT overlay or wave background.</summary>
+    /// <summary>Wave only the base indices. Draw clipped, alpha-masked overlays after the wave.</summary>
     public void PresentWithSprites(ReadOnlySpan<byte> baseIndices, bool applyWave, params CutsceneSpriteOverlay[] overlays)
     {
         if (baseIndices.Length != IndexedCanvas64K.ByteLength)
             throw new ArgumentException($"Expected {IndexedCanvas64K.ByteLength} base index bytes.", nameof(baseIndices));
 
-        baseIndices.CopyTo(compositeScratch);
-        for (int i = 0; i < overlays.Length; i++)
+        if (applyWave)
         {
-            BlitSpriteToBuffer(compositeScratch, overlays[i].Frame, overlays[i].X, overlays[i].Y);
+            PresentIndices(baseIndices, applyWave: true);
+            if (overlays.Length == 0) return;
+            foregroundAlpha ??= new byte[IndexedCanvas64K.ByteLength];
+            Array.Clear(foregroundAlpha);
         }
+        else baseIndices.CopyTo(compositeScratch);
 
-        PresentIndices(compositeScratch, applyWave);
+        foreach (var overlay in overlays)
+            BlitSpriteToBuffer(compositeScratch, overlay.Frame, overlay.X, overlay.Y, applyWave ? foregroundAlpha : null);
+
+        if (!applyWave)
+        {
+            PresentIndices(compositeScratch);
+            return;
+        }
+        foregroundTexture ??= PalIndexedTextureFactory.CreateRg8FromIndices(
+            IndexedCanvas64K.Width, IndexedCanvas64K.Height, compositeScratch, foregroundAlpha);
+        foregroundRg8Buffer.UpdateTexture(foregroundTexture, IndexedCanvas64K.Width, IndexedCanvas64K.Height,
+            compositeScratch, foregroundAlpha);
+        compositor.SetCutsceneForeground(foregroundTexture);
     }
 
     /// <summary>Loads an FBP image from the cutscene manifest, blits it onto <paramref name="canvas"/>,
@@ -305,6 +326,7 @@ public sealed class PalCutscenePlayer : IDisposable
         aviFallbackSet.Clear();
         manifest?.ClearTransientCache();
         activeRngSession = null;
+        rngFade = null;
         activeRngCanvas = null;
         activeRngMovieId = -1;
 
@@ -315,7 +337,7 @@ public sealed class PalCutscenePlayer : IDisposable
         ResetEndingStepState();
         endingEffectSpriteId = 0;
         endingEffectFrame = 0;
-        endingNeedToFadeIn = false;
+        pendingEndingFadeIn = null;
 
         EndingStepsExecuted = 0;
         RngFramesPresented = 0;
@@ -325,12 +347,14 @@ public sealed class PalCutscenePlayer : IDisposable
 
     /// <summary>Starts 0x0037 playRng playback onto the shared 64 KB canvas.
     /// Returns true if an active playback session is running, or false if the movie is absent/empty.</summary>
-    public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn)
+    public bool StartRngPlayback(RngPlaybackSpec spec, IndexedCanvas64K canvas, bool needToFadeIn,
+        PaletteRgb[]? fadeTarget = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(canvas);
 
         activeRngSession = null;
+        rngFade = null;
         activeRngCanvas = canvas;
         activeRngMovieId = spec.RngId;
 
@@ -348,7 +372,28 @@ public sealed class PalCutscenePlayer : IDisposable
         if (initial.FramesRendered > 0)
             RngFramesPresented += initial.FramesRendered;
         PresentCanvas(canvas);
-        return !initial.Completed;
+        if (initial.FadeInRequested)
+            rngFade = BeginFadeIn(fadeTarget ?? compositor.Palette.CopyActivePalette());
+        return IsRngPlaying;
+    }
+
+    private ScreenTransitionSession BeginFadeIn(PaletteRgb[] target, ScreenTransitionSpec? spec = null)
+    {
+        var fade = ScreenTransitionSession.Start(spec ?? ScreenTransitionSpec.FadeIn(1, 0, false), targetPalette: target);
+        compositor.Palette.SetPalette(fade.CurrentPalette);
+        return fade;
+    }
+
+    // Only time left after PAL_FadeIn belongs to the frame clock.
+    private bool AdvanceFadeIn(ref ScreenTransitionSession? fade, ref int deltaMs)
+    {
+        if (fade is null) return true;
+        int elapsed = Math.Min(deltaMs, fade.Spec.TotalDurationMs - fade.ElapsedMs);
+        deltaMs -= elapsed;
+        if (fade.Advance(elapsed).PaletteChanged) compositor.Palette.SetPalette(fade.CurrentPalette);
+        if (!fade.IsCompleted) return false;
+        fade = null;
+        return true;
     }
 
     /// <summary>Advances active 0x0037 playRng playback by explicit milliseconds.</summary>
@@ -357,7 +402,10 @@ public sealed class PalCutscenePlayer : IDisposable
         if (activeRngSession is null || activeRngCanvas is null)
             return new RngPlaybackStepResult(0, -1, false, true);
 
-        var step = activeRngSession.Advance(Math.Max(0, deltaMs));
+        deltaMs = Math.Max(0, deltaMs);
+        if (!AdvanceFadeIn(ref rngFade, ref deltaMs))
+            return new RngPlaybackStepResult(0, activeRngSession.LastRenderedFrame, false, false);
+        var step = activeRngSession.Advance(deltaMs);
         if (step.FramesRendered > 0)
         {
             RngFramesPresented += step.FramesRendered;
@@ -373,6 +421,12 @@ public sealed class PalCutscenePlayer : IDisposable
     /// <summary>Stops active 0x0037 playRng playback immediately (e.g. player skip via confirm/cancel).</summary>
     public void StopRngPlayback()
     {
+        if (rngFade is not null)
+        {
+            rngFade.CompleteImmediately();
+            compositor.Palette.SetPalette(rngFade.CurrentPalette);
+            rngFade = null;
+        }
         activeRngSession = null;
     }
 
@@ -390,7 +444,7 @@ public sealed class PalCutscenePlayer : IDisposable
         ResetEndingStepState();
         endingEffectSpriteId = 0;
         endingEffectFrame = 0;
-        endingNeedToFadeIn = false;
+        pendingEndingFadeIn = null;
         EndingStepsExecuted = 0;
     }
 
@@ -448,9 +502,8 @@ public sealed class PalCutscenePlayer : IDisposable
 
             case EndingStepKind.PlayCdOrMusic:
             {
-                // No physical CD-Audio drive in Godot runtime: apply RIX fallback via AudioStateMachine.
                 audio.ApplyPlayCdMusic(step.CdTrack, step.MusicId);
-                CompleteEndingStep(succeeded: false);
+                CompleteEndingStep(succeeded: audio.CdTrack == step.CdTrack);
                 return true;
             }
 
@@ -471,19 +524,20 @@ public sealed class PalCutscenePlayer : IDisposable
                 return true;
 
             case EndingStepKind.SetPalette:
+                pendingEndingFadeIn = null;
                 compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
                 CompleteEndingStep(succeeded: true);
                 return true;
 
             case EndingStepKind.SetPaletteDeferred:
-                endingNeedToFadeIn = step.NeedToFadeIn;
-                if (!endingNeedToFadeIn)
+                pendingEndingFadeIn = step.NeedToFadeIn ? step.Transition : null;
+                if (!step.NeedToFadeIn)
                     compositor.Palette.SetPalette(paletteLoader(step.PaletteId, step.NightPalette));
                 CompleteEndingStep(succeeded: true);
                 return true;
 
             case EndingStepKind.ClearNeedToFadeIn:
-                endingNeedToFadeIn = false;
+                pendingEndingFadeIn = null;
                 CompleteEndingStep(succeeded: true);
                 return true;
 
@@ -510,10 +564,17 @@ public sealed class PalCutscenePlayer : IDisposable
                         CompleteEndingStep(succeeded: true);
                         return true;
                     }
-                    endingRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, endingNeedToFadeIn);
-                    endingNeedToFadeIn = false;
+                    endingRngSession = new RngPlaybackSession(spec, movie.GetFrameBytecodes(), canvas, pendingEndingFadeIn is not null);
+                    if (pendingEndingFadeIn is { } reveal && endingRngSession.Advance(0).FadeInRequested)
+                    {
+                        pendingEndingFadeIn = null;
+                        RngFramesPresented++;
+                        PresentCanvas(canvas);
+                        endingTransitionSession = BeginFadeIn(paletteLoader(reveal.PaletteId, reveal.TargetNightPalette), reveal);
+                    }
                 }
 
+                if (!AdvanceFadeIn(ref endingTransitionSession, ref deltaMs)) return false;
                 var result = endingRngSession.Advance(deltaMs);
                 deltaMs = 0;
                 if (result.FramesRendered > 0)
@@ -637,49 +698,31 @@ public sealed class PalCutscenePlayer : IDisposable
                     return true;
                 }
 
+                if (pendingEndingFadeIn is { } reveal)
+                {
+                    pendingEndingFadeIn = null;
+                    endingTransitionSession = BeginFadeIn(paletteLoader(reveal.PaletteId, reveal.TargetNightPalette), reveal);
+                }
+                AdvanceFadeIn(ref endingTransitionSession, ref deltaMs);
                 int totalSteps = Math.Max(1, step.StepCount);
                 int intervalMs = Math.Max(1, step.StepIntervalMs);
-                endingAnimAccumMs += deltaMs;
+                endingAnimElapsedMs += deltaMs;
                 deltaMs = 0;
-
-                while (endingAnimStep < totalSteps && endingAnimAccumMs >= intervalMs)
+                long elapsedSteps = endingAnimElapsedMs / intervalMs;
+                int frame = (int)Math.Min(elapsedSteps, totalSteps - 1);
+                if (frame != endingAnimStep)
                 {
-                    endingAnimAccumMs -= intervalMs;
-                    endingAnimStep++;
+                    endingAnimStep = frame;
+                    canvas.ScrollFbpStep(lower.Indices, upper.Indices, frame / 2, scrollDown: true);
+                    compositor.SetWave(step.WaveLevel, frame & 31);
+                    PresentEndingLayers(step, canvas, frame);
                 }
+                if (elapsedSteps < totalSteps) return false;
 
-                // Composite upper/lower FBP halves + optional beast/girl MGO sprites + wave
-                int splitRow = Math.Clamp(endingAnimStep / 2, 0, IndexedCanvas64K.Height);
-                canvas.BlitFbp(lower.Indices);
-                if (splitRow > 0)
-                {
-                    canvas.Backup();
-                    canvas.ScrollFbpStep(upper.Indices, splitRow, scrollDown: true);
-                }
-                compositor.SetWave(step.WaveLevel, endingAnimStep & 31);
-
-                var beast = manifest?.LoadMgoSprite(step.BeastMgoSpriteId);
-                var girl = manifest?.LoadMgoSprite(step.GirlMgoSpriteId);
-                var overlays = new List<CutsceneSpriteOverlay>(2);
-                if (beast is not null && beast.FrameCount > 0)
-                    overlays.Add(new CutsceneSpriteOverlay(beast.GetFrame(endingAnimStep % beast.FrameCount), 60, 40));
-                if (girl is not null && girl.FrameCount > 0)
-                    overlays.Add(new CutsceneSpriteOverlay(girl.GetFrame(endingAnimStep % girl.FrameCount), 180, 90));
-
-                bool applyWave = step.WaveLevel > 0;
-                if (overlays.Count > 0)
-                    PresentWithSprites(canvas.Pixels, applyWave, overlays.ToArray());
-                else
-                    PresentCanvas(canvas, applyWave);
-
-                if (endingAnimStep >= totalSteps)
-                {
-                    compositor.SetWave(0, 0);
-                    PresentCanvas(canvas, applyWave: false);
-                    CompleteEndingStep(succeeded: true);
-                    return true;
-                }
-                return false;
+                // Keep the last composition on screen through ColorFade. There is no frame 400.
+                compositor.SetWave(0, 0);
+                CompleteEndingStep(succeeded: true);
+                return true;
             }
 
             case EndingStepKind.FadeOut:
@@ -740,6 +783,24 @@ public sealed class PalCutscenePlayer : IDisposable
         }
     }
 
+    private void PresentEndingLayers(EndingStep step, IndexedCanvas64K canvas, int frame)
+    {
+        var overlays = new List<CutsceneSpriteOverlay>(3);
+        // The first two frames are adjacent strips of one scrolling foreground, not a cycle.
+        if (manifest?.LoadMgoSprite(step.BeastMgoSpriteId) is { FrameCount: > 0 } strips)
+        {
+            overlays.Add(new(strips.GetFrame(0), 0, frame - 2 * IndexedCanvas64K.Height));
+            if (strips.FrameCount > 1)
+                overlays.Add(new(strips.GetFrame(1), 0, frame - IndexedCanvas64K.Height));
+        }
+        if (manifest?.LoadMgoSprite(step.GirlMgoSpriteId) is { FrameCount: > 0 } rising)
+        {
+            int y = Math.Max(80, 180 - (frame + 1) / 2);
+            overlays.Add(new(rising.GetFrame(frame % Math.Min(4, rising.FrameCount)), 220, y));
+        }
+        PresentWithSprites(canvas.Pixels, step.WaveLevel > 0, overlays.ToArray());
+    }
+
     private void PresentEndingWithEffectSprite(IndexedCanvas64K canvas)
     {
         if (endingEffectSpriteId > 0 && manifest?.LoadMgoSprite(endingEffectSpriteId) is { FrameCount: > 0 } sprite)
@@ -771,12 +832,12 @@ public sealed class PalCutscenePlayer : IDisposable
         endingFbpAccumMs = 0;
         endingScrollLine = 0;
         endingScrollAccumMs = 0;
-        endingAnimStep = 0;
-        endingAnimAccumMs = 0;
+        endingAnimStep = -1;
+        endingAnimElapsedMs = 0;
         endingDelayRemainingMs = 0;
     }
 
-    private static void BlitSpriteToBuffer(byte[] destination, PalCutsceneSpriteFrame frame, int originX, int originY)
+    private static void BlitSpriteToBuffer(byte[] destination, PalCutsceneSpriteFrame frame, int originX, int originY, byte[]? alpha)
     {
         ReadOnlySpan<byte> srcIndices = frame.Indices.Span;
         ReadOnlySpan<byte> srcAlpha = frame.Alpha.Span;
@@ -791,8 +852,9 @@ public sealed class PalCutscenePlayer : IDisposable
                 int dstX = originX + col;
                 if ((uint)dstX >= IndexedCanvas64K.Width) continue;
                 int srcPos = srcRowStart + col;
-                if (srcAlpha[srcPos] != 0)
-                    destination[dstRowStart + dstX] = srcIndices[srcPos];
+                if (srcAlpha[srcPos] == 0) continue;
+                destination[dstRowStart + dstX] = srcIndices[srcPos];
+                if (alpha is not null) alpha[dstRowStart + dstX] = 255;
             }
         }
     }
@@ -814,5 +876,8 @@ public sealed class PalCutscenePlayer : IDisposable
         // Drop C# reference so Godot's RefCounted lifecycle releases the texture safely without racing GC finalizers.
         canvasRg8Buffer.Dispose();
         canvasTexture = null;
+        foregroundRg8Buffer.Dispose();
+        foregroundTexture = null;
+        foregroundAlpha = null;
     }
 }

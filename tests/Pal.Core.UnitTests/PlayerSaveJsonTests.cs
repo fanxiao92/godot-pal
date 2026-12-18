@@ -349,6 +349,28 @@ public sealed class PlayerSaveJsonTests
     }
 
     [Fact]
+    public void Sparse_role_sounds_keep_their_flat_v2_names_zero_and_word_limits()
+    {
+        var document = JsonNode.Parse(Fixture.LiteralJson)!;
+        var role = document["roles"]![0]!.AsObject();
+        role["dyingSound"] = 65535;
+        role["weaponSound"] = 0;
+        role["attackSound"] = 17;
+
+        var save = PlayerSaveJson.Decode(Bytes(document.ToJsonString()), Fixture.Identity);
+        Assert.Null(save.Roles[0].DeathSound);
+        Assert.Equal(17, save.Roles[0].AttackSound);
+        Assert.Equal(0, save.Roles[0].WeaponSound);
+        Assert.Equal(65535, save.Roles[0].DyingSound);
+        var encoded = JsonNode.Parse(PlayerSaveJson.EncodeToUtf8(save))!;
+        Assert.True(JsonNode.DeepEquals(role, encoded["roles"]![0]));
+
+        role["weaponSound"] = 65536;
+        Assert.Contains("weaponSound", Assert.Throws<InvalidDataException>(
+            () => PlayerSaveJson.Decode(Bytes(document.ToJsonString()), Fixture.Identity)).Message);
+    }
+
+    [Fact]
     public void Round_trips_m10_optional_fields_and_keeps_legacy_v2_json_backward_compatible()
     {
         // 1. Legacy M7/M8/M9 V2 JSON omitting spriteNum, layer, partyOffsetX, partyOffsetY decodes cleanly.

@@ -3,6 +3,23 @@ namespace Pal.Core.State;
 /// <summary>Script-set shake/wave words. Playback stepping is explicit and has no clock.</summary>
 public readonly record struct ScreenAnimationState(int ShakeTime, int ShakeLevel, int Wave, int WaveProgression, int WavePhase);
 
+/// <summary>Presentation only. Hold the first offset immediately; consume whole refreshes,
+/// retaining the fractional interval across late renders and unsigned tick wrap.</summary>
+public sealed class ScreenShakeClock
+{
+    private uint? lastRefresh;
+
+    public void Reset() => lastRefresh = null;
+
+    public int TakeSteps(uint now, int remaining)
+    {
+        lastRefresh ??= now;
+        int count = Math.Min(remaining, Math.Max(0, unchecked((int)(now - lastRefresh.Value))) / 100);
+        lastRefresh = unchecked(lastRefresh.Value + (uint)count * 100);
+        return count;
+    }
+}
+
 public static class ScreenAnimationRules
 {
     public static ScreenAnimationState Shake(ScreenAnimationState state, int times, int level) =>
@@ -11,10 +28,13 @@ public static class ScreenAnimationRules
     public static ScreenAnimationState Wave(ScreenAnimationState state, int level, int progression) =>
         state with { Wave = level & 65535, WaveProgression = (short)progression };
 
+    public static int ShakeOffset(int remaining, int level) =>
+        remaining <= 0 ? 0 : (remaining & 1) != 0 ? -level : level;
+
     public static (ScreenAnimationState State, ScreenShakeStep Step) StepShake(ScreenAnimationState state)
     {
         if (state.ShakeTime <= 0) return (state, new(0, 0, false));
-        int offset = (state.ShakeTime & 1) != 0 ? -state.ShakeLevel : state.ShakeLevel;
+        int offset = ShakeOffset(state.ShakeTime, state.ShakeLevel);
         var next = state with { ShakeTime = state.ShakeTime - 1 };
         return (next, new(offset, next.ShakeTime, true));
     }

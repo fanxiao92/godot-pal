@@ -835,7 +835,6 @@ public sealed class NativeCampaignData
         var palPalette = new PalPalette { PaletteId = 0, SelectedLighting = "day", Rgb = ToRgbBytes(palette) };
         var effectSprite = LoadEffectSprite();
         bool fighterDirConfigured = !string.IsNullOrEmpty(FighterSpritesDirectory);
-        bool enemyDirConfigured = !string.IsNullOrEmpty(EnemySpritesDirectory);
         var projectedMagicVisuals = new Dictionary<int, BattleMagicVisualSpec>();
         var preloadedMagicIds = new HashSet<int>();
 
@@ -857,36 +856,7 @@ public sealed class NativeCampaignData
                 : (rolesById.TryGetValue(roleId, out var role) ? role.BattleSprite : roleId);
             int effectiveBattleSprite = BattleEffectIndexResolver.ResolveEffectiveBattleSprite(roleId, baseBattleSprite, equipment);
 
-            var loadedFighter = fighterDirConfigured
-                ? LoadSpriteCached(FighterSpritesDirectory, effectiveBattleSprite, fighterSpriteCache)
-                : null;
-            PalSprite fighterSprite = BattleSpriteLoadPolicy.ResolveFighterSprite(
-                fighterDirConfigured,
-                effectiveBattleSprite,
-                loadedFighter is not null,
-                loadedFighter?.Frames?.Count ?? 0) switch
-            {
-                BattleSpriteLoadResolution.UseLoaded => loadedFighter!,
-                BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(effectiveBattleSprite),
-                _ => throw new InvalidDataException(
-                    $"Missing required fighter battle sprite {effectiveBattleSprite} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
-            };
-
-            BattleEffectSlice atkSlice = BattleEffectIndexResolver.ResolveAttackSlice(effectiveBattleSprite, Data.BattleEffectAttackIndices);
-            BattleEffectSlice preSlice = BattleEffectIndexResolver.ResolvePreMagicSlice(effectiveBattleSprite, Data.BattleEffectPreMagicIndices);
-
-            IReadOnlyList<PalFrame> atkFrames = ResolveEffectFrames(effectSprite, atkSlice);
-            IReadOnlyList<PalFrame> preFrames = ResolveEffectFrames(effectSprite, preSlice);
-
-            visualPlayers[i] = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer(
-                roleId,
-                PlayerLayout[partyRoleIds.Count - 1][i],
-                fighterSprite,
-                atkSlice.TableIndex,
-                effectSprite,
-                atkFrames,
-                preSlice.TableIndex,
-                preFrames);
+            visualPlayers[i] = BindBattlePlayer(roleId, PlayerLayout[partyRoleIds.Count - 1][i], effectiveBattleSprite, effectSprite);
 
             if (liveRoles is not null && liveRoles.Roles.TryGetValue(roleId, out var lr))
             {
@@ -907,46 +877,7 @@ public sealed class NativeCampaignData
         for (int slot = 0; slot < enemies.Count; slot++)
         {
             var e = enemies[slot];
-            var pos = Data.GetEnemyPosition(slot, maxEnemyIndex);
-            if (pos == Vector2I.Zero)
-                pos = new Vector2I(72 + slot * 40, 120);
-            if (e.IsEmpty)
-            {
-                visualSlots[slot] = new CheckedBattleVisualEnemySlot(0, pos, null, 0, 0, 0, 0, 0) { IsEmpty = true };
-                continue;
-            }
-            var template = enemiesById.TryGetValue(e.Id, out var tmpl) ? tmpl : null;
-            int idleFrames = Math.Max(1, template?.IdleFrames ?? 1);
-            int idleSpeed = Math.Max(1, template?.IdleAnimSpeed ?? 1);
-            int magicFrames = Math.Max(0, template?.MagicFrames ?? 0);
-            int attackFrames = Math.Max(1, template?.AttackFrames ?? 1);
-            int actWait = Math.Max(0, template?.ActWaitFrames ?? 0);
-            int yOffset = template is null ? 0 : ToSignedWord(template.YPosOffset);
-
-            var loadedEnemy = enemyDirConfigured
-                ? LoadSpriteCached(EnemySpritesDirectory, e.Id, enemySpriteCache)
-                : null;
-            PalSprite enemySprite = BattleSpriteLoadPolicy.ResolveEnemySprite(
-                enemyDirConfigured,
-                e.Id,
-                loadedEnemy is not null,
-                loadedEnemy?.Frames?.Count ?? 0) switch
-            {
-                BattleSpriteLoadResolution.UseLoaded => loadedEnemy!,
-                BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(e.Id),
-                _ => throw new InvalidDataException(
-                    $"Missing required enemy battle sprite {e.Id} in directory '{EnemySpritesDirectory ?? "<unconfigured>"}'."),
-            };
-
-            visualSlots[slot] = new CheckedBattleVisualEnemySlot(
-                e.Id,
-                new Vector2I(pos.X, pos.Y + yOffset),
-                enemySprite,
-                idleFrames,
-                idleSpeed,
-                magicFrames,
-                attackFrames,
-                actWait);
+            visualSlots[slot] = BindBattleEnemy(slot, maxEnemyIndex, e.IsEmpty ? null : e.Id);
 
             if (e.MagicId > 0) RegisterMagicVisual(e.MagicId);
         }
@@ -1014,6 +945,46 @@ public sealed class NativeCampaignData
             fireEffectSprites: fireSpriteCache,
             summonSprites: summons.Count > 0 ? summons : null,
             magicVisuals: projectedMagicVisuals);
+    }
+
+    internal CheckedBattleVisualProfile.CheckedBattleVisualPlayer BindBattlePlayer(
+        int roleId, Vector2I position, int spriteId, PalSprite? effectSprite)
+    {
+        var loaded = LoadSpriteCached(FighterSpritesDirectory, spriteId, fighterSpriteCache);
+        PalSprite fighter = BattleSpriteLoadPolicy.ResolveFighterSprite(!string.IsNullOrEmpty(FighterSpritesDirectory),
+            spriteId, loaded is not null, loaded?.Frames?.Count ?? 0) switch
+        {
+            BattleSpriteLoadResolution.UseLoaded => loaded!,
+            BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(spriteId),
+            _ => throw new InvalidDataException(
+                $"Missing required fighter battle sprite {spriteId} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
+        };
+        var attack = BattleEffectIndexResolver.ResolveAttackSlice(spriteId, Data.BattleEffectAttackIndices);
+        var preMagic = BattleEffectIndexResolver.ResolvePreMagicSlice(spriteId, Data.BattleEffectPreMagicIndices);
+        return new(roleId, position, fighter, attack.TableIndex, effectSprite, ResolveEffectFrames(effectSprite, attack),
+            preMagic.TableIndex, ResolveEffectFrames(effectSprite, preMagic));
+    }
+
+    internal CheckedBattleVisualEnemySlot BindBattleEnemy(int slot, int maxEnemyIndex, int? enemyId)
+    {
+        var pos = Data.GetEnemyPosition(slot, maxEnemyIndex);
+        if (pos == Vector2I.Zero) pos = new Vector2I(72 + slot * 40, 120);
+        if (enemyId is not int id)
+            return new(0, pos, null, 0, 0, 0, 0, 0) { IsEmpty = true };
+
+        enemiesById.TryGetValue(id, out var template);
+        var loaded = LoadSpriteCached(EnemySpritesDirectory, id, enemySpriteCache);
+        PalSprite sprite = BattleSpriteLoadPolicy.ResolveEnemySprite(!string.IsNullOrEmpty(EnemySpritesDirectory),
+            id, loaded is not null, loaded?.Frames?.Count ?? 0) switch
+        {
+            BattleSpriteLoadResolution.UseLoaded => loaded!,
+            BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(id),
+            _ => throw new InvalidDataException($"Missing required enemy battle sprite {id} in directory '{EnemySpritesDirectory ?? "<unconfigured>"}'."),
+        };
+        return new(id, new Vector2I(pos.X, pos.Y + ToSignedWord(template?.YPosOffset ?? 0)), sprite,
+            Math.Max(1, template?.IdleFrames ?? 1), Math.Max(1, template?.IdleAnimSpeed ?? 1),
+            Math.Max(0, template?.MagicFrames ?? 0), Math.Max(1, template?.AttackFrames ?? 1),
+            Math.Max(0, template?.ActWaitFrames ?? 0));
     }
 
     public PalSprite? LoadBattleFireSprite(int effectId) => LoadSpriteCached(FireSpritesDirectory, effectId, fireSpriteCache);

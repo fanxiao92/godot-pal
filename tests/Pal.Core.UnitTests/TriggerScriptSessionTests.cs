@@ -96,6 +96,27 @@ public class TriggerScriptSessionTests
     }
 
     [Fact]
+    public void RestoreScreen_0x008E_keeps_the_text_speed_selected_by_the_previous_message()
+    {
+        var fixture = TwoDisplays();
+        // A setDialog separates the display from 0x008E so this is not an inline SLF marker.
+        fixture.Commands[4] = JsonNode.Parse("""
+            {"label":"L0004","op":"restoreScreen","next":"L0005",
+             "source":{"index":4,"opcode":142,"operands":[0,0,0]}}
+            """);
+        var language = new DialogueLanguagePackage("en", [
+            new DialogueMessageBlock(61, 61, [DialogueMessagePart.FromText("A$12")])]);
+        var script = new TriggerScriptSession(fixture.Load(), language);
+        script.Start("shared", "npc", 60);
+        var request = script.PendingDisplay!;
+        request.Display.Update(24, false, false);
+        request.Display.Update(100, true, false);
+        Assert.True(script.AcknowledgeDisplay(request.Id));
+        Assert.Equal(1, script.ScreenRestoreCount);
+        Assert.Equal(136, script.Context.DelayMilliseconds);
+    }
+
+    [Fact]
     public void RestoreScreen_0x008E_clears_dialog_portrait_and_advances_sequentially()
     {
         var fixture = new EventFixture();

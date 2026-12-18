@@ -71,6 +71,28 @@ public sealed class MenuFrameInputLatchTests
         Assert.Equal(ExplorationMenuKey.Left, latch.ConsumeNext());
     }
 
+    [Theory]
+    [InlineData(ExplorationMenuKey.PageUp, ExplorationMenuKey.PageDown)]
+    [InlineData(ExplorationMenuKey.PageDown, ExplorationMenuKey.Home)]
+    [InlineData(ExplorationMenuKey.Home, ExplorationMenuKey.End)]
+    [InlineData(ExplorationMenuKey.End, ExplorationMenuKey.Cancel)]
+    public void Grid_navigation_takes_one_step_and_discards_lower_priority_keys(
+        ExplorationMenuKey navigation, ExplorationMenuKey other)
+    {
+        var latch = default(MenuFrameInputLatch);
+        latch.Record(other);
+        latch.Record(navigation);
+        latch.Record(ExplorationMenuKey.Confirm);
+
+        Assert.Equal(navigation, latch.ConsumeNext());
+        Assert.Null(latch.ConsumeNext());
+
+        latch.Record(navigation);
+        latch.Record(ExplorationMenuKey.Left);
+        Assert.Equal(ExplorationMenuKey.Left, latch.ConsumeNext());
+        Assert.False(latch.HasAny);
+    }
+
     [Fact]
     public void Clear_discards_recorded_keys()
     {

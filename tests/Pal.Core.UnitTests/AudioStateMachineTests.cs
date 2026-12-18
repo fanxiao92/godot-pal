@@ -39,6 +39,26 @@ public sealed class AudioStateMachineTests
     }
 
     [Fact]
+    public void Non_looping_track_finishing_during_fade_out_starts_pending_track_with_its_fade_in()
+    {
+        var audio = new AudioStateMachine();
+        audio.ApplySetMusic(12, 1);
+        audio.ApplySetMusic(25, 3);
+        audio.Advance(0.5);
+
+        audio.NotifyTrackFinished();
+
+        Assert.Equal(25, audio.MusicId);
+        Assert.Null(audio.PendingMusicId);
+        Assert.True(audio.Loop);
+        Assert.Equal(AudioFadePhase.FadingIn, audio.FadePhase);
+        audio.Advance(0.75);
+        Assert.Equal(0.5, audio.EffectiveGain, precision: 6);
+        audio.Advance(0.75);
+        Assert.Equal(1.0, audio.EffectiveGain, precision: 6);
+    }
+
+    [Fact]
     public void SetMusic_mode3_fades_out_then_in_serially_over_3s_except_track9()
     {
         var audio = new AudioStateMachine();
@@ -91,6 +111,28 @@ public sealed class AudioStateMachineTests
     }
 
     [Fact]
+    public void Zero_second_switch_during_fade_out_replaces_target_without_cutting_the_current_track()
+    {
+        var audio = new AudioStateMachine();
+        audio.ApplySetMusic(10, 0);
+        audio.ApplySetMusic(25, 3);
+        audio.Advance(0.75);
+
+        audio.ApplySetMusic(12, 1);
+
+        Assert.Equal(10, audio.MusicId);
+        Assert.Equal(12, audio.PendingMusicId);
+        Assert.Equal(AudioFadePhase.FadingOut, audio.FadePhase);
+        Assert.Equal(0.5, audio.EffectiveGain, precision: 6);
+        audio.Advance(0.75);
+        Assert.Equal(12, audio.MusicId);
+        Assert.Null(audio.PendingMusicId);
+        Assert.False(audio.Loop);
+        Assert.Equal(AudioFadePhase.Idle, audio.FadePhase);
+        Assert.Equal(1.0, audio.EffectiveGain, precision: 6);
+    }
+
+    [Fact]
     public void StopMusic_fades_out_in_half_of_fade_seconds_and_clears_persisted_music()
     {
         var audio = new AudioStateMachine();
@@ -119,6 +161,23 @@ public sealed class AudioStateMachineTests
         audio.Advance(1.5);
         Assert.Equal(0, audio.MusicId);
         Assert.Equal(AudioFadePhase.Idle, audio.FadePhase);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0xFFFF)]
+    public void PlayCdMusic_keep_current_word_preserves_active_track_or_uses_fallback(int word)
+    {
+        var audio = new AudioStateMachine(cdAvailable: true);
+        audio.ApplyPlayCdMusic(word, fallbackMusicId: 22);
+        Assert.Null(audio.CdTrack);
+        Assert.Equal(22, audio.MusicId);
+
+        audio.ApplyPlayCdMusic(4, fallbackMusicId: 22);
+        audio.ApplyPlayCdMusic(word, fallbackMusicId: 19);
+        Assert.Equal(4, audio.CdTrack);
+        Assert.Equal(0, audio.MusicId);
+        Assert.Equal(19, audio.PersistedMusic?.MusicId);
     }
 
     [Fact]
@@ -180,6 +239,20 @@ public sealed class AudioStateMachineTests
         audio.SetSoundEnabled(false);
         audio.PlaySound(50, AudioSoundSource.Script);
         Assert.Empty(audio.PendingSounds);
+    }
+
+    [Fact]
+    public void RestoreFromSave_loops_scene_music_without_rewriting_the_saved_one_shot_mode()
+    {
+        var audio = new AudioStateMachine();
+        audio.RestoreFromSave(new PlayerSaveMusic(15, 1), battleMusicId: 33);
+        audio.Advance(0.5);
+        audio.NotifyTrackFinished();
+
+        Assert.Equal(15, audio.MusicId);
+        Assert.True(audio.Loop);
+        Assert.Equal(1, audio.PersistedMusic?.Mode);
+        Assert.Equal(33, audio.BattleMusicId);
     }
 
     [Fact]

@@ -174,8 +174,11 @@ public sealed class CombatScriptOpcodesTests
     // Group 2: 0x0021, 0x0039, 0x005B, 0x0060, 0x0064, 0x0033, 0x006A
     // -------------------------------------------------------------------------
 
-    [Fact]
-    public void Group2_damage_drain_halve_kill_hpAboveJump_collect_and_steal()
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(65531, 65535)]
+    [InlineData(65532, 0)]
+    public void Group2_damage_drain_halve_kill_hpAboveJump_collect_and_steal(int collected, int expected)
     {
         // L0001: inflictDamageToEnemy scope=0 damage=20 (slot 0: 100 -> 80)
         // L0002: inflictDamageToEnemy scope=1 damage=10 (slot 0: 80 -> 70, slot 1: 100 -> 90)
@@ -201,6 +204,7 @@ public sealed class CombatScriptOpcodesTests
 
         var roles = new RoleLiveState([MakeRole(0, hp: 100, maxHp: 200)]);
         var world = MakeWorld(roles, [0]);
+        world.CollectValue = collected;
         var cash = new CashLiveState(100);
         var inv = new InventoryLiveState([]);
         var battle = ClassicBattleSession.CreateWithCombatScripts(
@@ -218,7 +222,7 @@ public sealed class CombatScriptOpcodesTests
         Assert.Equal(130, battle.Current.Players[0].Hp);
         Assert.Equal(130, roles.Roles[0].Hp);
         Assert.Null(session.Music);
-        Assert.Equal(4, world.CollectValue);
+        Assert.Equal(expected, world.CollectValue);
         Assert.Equal(1, inv.GetAmount(55));
         Assert.Equal(1, battle.Current.Enemies[0].StealItemCount);
         Assert.True(battle.Current.LastStealResult?.Succeeded);
@@ -316,6 +320,43 @@ public sealed class CombatScriptOpcodesTests
     // Group 4: 0x0042, 0x0066, 0x0057, 0x0088, 0x0067
     // -------------------------------------------------------------------------
 
+    [Theory]
+    [InlineData("script")]
+    [InlineData("attack")]
+    [InlineData("attackAll")]
+    public void Defeated_slots_are_not_targets_for_group_magic_poison_or_script_damage(string hit)
+    {
+        var battle = ClassicBattleSession.CreateWithCombatScripts(
+            new([MakePlayer(1, attack: 200, dex: 200) with { AttackAll = hit == "attackAll" }],
+                [MakeEnemy(10, hp: 1), MakeEnemy(11, hp: 3000)]), new FixedRandom(5));
+        if (hit == "script") battle.KillEnemy(0);
+        else
+        {
+            battle.SelectAttack(0, 0);
+            Assert.True(battle.ResolveNextAction());
+        }
+        var defeated = battle.Current.Enemies[0];
+        Assert.Equal(0, defeated.Hp);
+        Assert.Equal(0, defeated.ObjectId);
+        Assert.False(defeated.IsEmpty);
+        Assert.Equal(10, defeated.Id);
+        Assert.Equal(200, battle.Current.Enemies[1].ObjectId);
+
+        var objects = new RuntimeObjectUnionTable([
+            new(0, ObjectUnionKind.Undetermined), new(1, ObjectUnionKind.Magic, Magic: new(1, 0, 0, 0, 16))]);
+        var spell = battle.SimulateMagic(-1, 1, 100, objects);
+        Assert.Equal(new[] { 1 }, spell.DamageBySlot.Keys);
+        battle.ApplyPoisonToEnemy(1, 0, 5);
+        Assert.Empty(battle.Current.Enemies[0].PoisonIds);
+        Assert.Equal(new[] { 5 }, battle.Current.Enemies[1].PoisonIds);
+        int hp = battle.Current.Enemies[1].Hp;
+        battle.InflictDamageToEnemy(1, 0, 7);
+        Assert.Equal(hp - 7, battle.Current.Enemies[1].Hp);
+        Assert.Equal(0, battle.Current.Enemies[0].Hp);
+        Assert.Equal(50, battle.ExperienceGained);
+        Assert.Equal(30, battle.CashGained);
+    }
+
     [Fact]
     public void Group4_dynamic_magic_base_damage_simulateMagic_throwWeapon_and_enemyUseMagic()
     {
@@ -366,6 +407,50 @@ public sealed class CombatScriptOpcodesTests
     // -------------------------------------------------------------------------
     // Group 5: 0x005C, 0x0069, 0x006B, 0x0091, 0x009C, 0x009E, 0x009F
     // -------------------------------------------------------------------------
+
+    [Fact]
+    public void Enemy_transform_replaces_stats_but_preserves_live_hp_status_poison_queue_and_script_cursors()
+    {
+        var calls = new List<int>();
+        var battle = ClassicBattleSession.CreateWithCombatScripts(
+            new([MakePlayer(1, hp: 200, defense: 200)],
+                [MakeEnemy(hp: 500) with { TurnStartScript = 10, ReadyScript = 20 }]),
+            new FixedRandom(5), runEnemyScript: (entry, _) => { calls.Add(entry); return entry + 1; });
+        battle.SelectDefend(0);
+        Assert.True(battle.ResolveNextAction());
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(new[] { 10, 20, 11 }, calls);
+        battle.InflictDamageToEnemy(0, 0, 33);
+        Assert.True(battle.TrySetEnemyStatus(0, (int)BattleStatus.Silence, 3));
+        Assert.True(battle.AddEnemyPoison(0, 8, 31));
+        Assert.True(battle.AddEnemyPoison(0, 9, 41));
+
+        var events = BuildEvents(3, cmds =>
+        {
+            SetCmd(cmds, 1, 0x009F, """{"op":"enemyTransform","objectId":55}""", 3);
+            SetCmd(cmds, 2, 0, """{"op":"end","mode":"keep"}""", 3);
+        });
+        var runner = new TriggerScriptSession(events, Language(), random: new FixedRandom())
+        {
+            EnemyTemplates = new BattleEnemyTemplateTable([MakeEnemy(55, hp: 200, stealItem: 12, stealCount: 2) with
+            {
+                MagicId = 7, MagicRate = 6, TurnStartScript = 60, ReadyScript = 70, Poisons = [99]
+            }])
+        };
+        runner.RunBattleScript(1, 0, battle);
+        var enemy = Assert.Single(battle.Current.Enemies);
+        Assert.Equal((55, 55, 467), (enemy.Id, enemy.ObjectId, enemy.Hp));
+        Assert.True(battle.IsEnemyHpAbovePercent(0, 100));
+        Assert.Equal((7, 6, 12, 2), (enemy.MagicId, enemy.MagicRate, enemy.StealItem, enemy.StealItemCount));
+        Assert.Equal(3, battle.GetEnemyStatus(0, BattleStatus.Silence));
+        Assert.Equal(new[] { 8, 9 }, enemy.PoisonIds);
+
+        battle.SelectDefend(0);
+        Assert.True(battle.ResolveNextAction());
+        Assert.True(battle.ResolveNextAction());
+        Assert.Equal(new[] { 10, 20, 11, 21, 31, 41, 12 }, calls);
+        Assert.Equal(2, battle.GetEnemyStatus(0, BattleStatus.Silence));
+    }
 
     [Fact]
     public void Group5_hiding_blowAway_notFirstOfKind_divide_summon_transform_and_enemyEscape()
@@ -440,7 +525,7 @@ public sealed class CombatScriptOpcodesTests
     }
 
     [Fact]
-    public void Enemy_ready_and_turn_start_scripts_run_and_skip_while_party_hidden()
+    public void Enemy_ready_and_turn_start_scripts_resume_at_the_opening_return_entry()
     {
         // ReadyScript at L0001: blowAwayEnemies 12, then end advance (returns L0003)
         // TurnStartScript at L0004: blowAwayEnemies 33, then end keep
@@ -454,18 +539,25 @@ public sealed class CombatScriptOpcodesTests
         });
 
         var runner = new TriggerScriptSession(events, Language(), random: new FixedRandom());
+        var entries = new List<int>();
         ClassicBattleSession? battle = null;
         battle = ClassicBattleSession.CreateWithCombatScripts(
             new([MakePlayer(0, hp: 200, maxHp: 200, attack: 10, dex: 50)],
-                [MakeEnemy(10, hp: 500) with { ReadyScript = 1, TurnStartScript = 4 }]),
+                [MakeEnemy(10, hp: 500) with { ReadyScript = 1, TurnStartScript = 3 }]),
             new FixedRandom(intVal: 0),
-            runEnemyScript: (addr, slot) => runner.RunBattleScript(addr, slot, battle!));
+            runEnemyScript: (addr, slot) =>
+            {
+                entries.Add(addr);
+                return addr == 3 ? 4 : runner.RunBattleScript(addr, slot, battle!);
+            });
+        Assert.Equal(new[] { 3 }, entries);
 
         // Round 1: player defends, enemy runs ReadyScript (BlowOffset -> 12), then round end runs TurnStartScript (BlowOffset -> 33).
         battle.SelectDefend(0);
         Assert.True(battle.ResolveNextAction()); // player defend
         Assert.Equal(0, battle.Current.BlowOffset);
         Assert.True(battle.ResolveNextAction()); // enemy ready script + attack + round end turn-start script
+        Assert.Equal(new[] { 3, 1, 4 }, entries);
         Assert.Equal(33, battle.Current.BlowOffset);
     }
 
@@ -505,9 +597,10 @@ public sealed class CombatScriptOpcodesTests
             cashLiveState: cash);
 
         // Round 1: player defends; enemy ReadyScript (BlowOffset=15) + TurnStartScript (BlowOffset=27) execute via lifecycle.
+        Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
         lifecycle.SelectDefend(0);
         Assert.True(lifecycle.ResolveNextAction()); // player defend
-        Assert.Equal(0, lifecycle.Current.Combat.BlowOffset);
+        Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
         Assert.True(lifecycle.ResolveNextAction()); // enemy ready script + attack + round-end turn-start script
         Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
         Assert.Equal(ClassicBattlePhase.Selecting, lifecycle.Current.Combat.Phase);

@@ -52,6 +52,23 @@ public sealed class BattleCooperativeAndEnemyMagicTests
     }
 
     [Fact]
+    public void Losing_a_partner_after_selection_falls_back_to_attack_without_canceling_their_action()
+    {
+        var session = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 80, 20, 60) { CooperativeMagic = 50 }, new(1, 100, 100, 60, 20, 50)],
+            [new(1, 2, 500, 20, 10, 10, 1)]), new ScriptedRandom(1, 1, 1)); // non-critical fallback
+        session.SelectCooperativeMagic(0, 0);
+        session.SelectDefend(1);
+        Assert.True(session.TrySetPlayerStatus(1, (int)BattleStatus.Silence, 2));
+        Assert.True(session.ResolveNextAction());
+        Assert.Null(session.Current.LastCooperativeMagic);
+        Assert.Null(session.Current.LastAction?.MagicObjectId);
+        Assert.InRange(session.Current.EnemyHp, 1, 499);
+        Assert.True(session.ResolveNextAction());
+        Assert.True(session.Current.Players[1].IsDefending);
+    }
+
+    [Fact]
     public void Cooperative_magic_deducts_hp_with_floor_1_and_deals_party_combined_magic_damage()
     {
         var p0 = new ClassicBattlePlayer(0, Hp: 100, MaxHp: 100, Attack: 80, Defense: 20, Dexterity: 60)
@@ -59,7 +76,7 @@ public sealed class BattleCooperativeAndEnemyMagicTests
             MagicPower = 40,
             CooperativeMagic = 50
         };
-        var p1 = new ClassicBattlePlayer(1, Hp: 15, MaxHp: 100, Attack: 60, Defense: 20, Dexterity: 50)
+        var p1 = new ClassicBattlePlayer(1, Hp: 20, MaxHp: 100, Attack: 60, Defense: 20, Dexterity: 50)
         {
             MagicPower = 20,
             CooperativeMagic = 50
@@ -73,12 +90,14 @@ public sealed class BattleCooperativeAndEnemyMagicTests
                 effect: 12, type: (int)BattleMagicType.AttackAll)
         ]);
 
-        var session = new ClassicBattleSession(new ClassicBattleDefinition([p0, p1], [e0, e1]), new ScriptedRandom());
+        var dying = new ClassicBattlePlayer(2, 15, 100, 300, 20, 40);
+        var session = new ClassicBattleSession(new ClassicBattleDefinition([p0, p1, dying], [e0, e1]), new ScriptedRandom());
         session.BindMagicContext(objectTable, magicTable);
 
         // Execute cooperative magic via SelectCooperativeMagic -> ResolveNextAction
         session.SelectCooperativeMagic(0, targetSlot: -1);
         session.SelectDefend(1);
+        session.SelectAttack(2, 0);
         Assert.Equal(ClassicBattlePhase.Resolving, session.Current.Phase);
 
         // Step until p0's cooperative magic executes
@@ -97,8 +116,9 @@ public sealed class BattleCooperativeAndEnemyMagicTests
         var result = session.Current.LastCooperativeMagic!;
         Assert.Equal(50, result.MagicObjectId);
         Assert.Equal([0, 1], result.ContributorPartyIndices);
+        Assert.Equal(15, session.Current.Players[2].Hp);
 
-        // HP cost = 25 per contributor; p0: 100-25=75, p1: max(1, 15-25)=1 (floor 1 per fight.c:3964-3967)
+        // HP cost = 25 per contributor; p0: 100-25=75, p1: max(1, 20-25)=1 (floor 1 per fight.c:3964-3967)
         Assert.Equal(75, session.Current.Players[0].Hp);
         Assert.Equal(1, session.Current.Players[1].Hp);
 
@@ -112,6 +132,33 @@ public sealed class BattleCooperativeAndEnemyMagicTests
         var sfx = session.DrainSfxEvents();
         Assert.Contains(sfx, e => e.Kind == BattleSfxKind.CooperativeMagic && e.SoundId == BattleSfxIds.CooperativeMagic);
         Assert.Contains(sfx, e => e.Kind == BattleSfxKind.MagicEffect && e.SoundId == 88);
+    }
+
+    [Fact]
+    public void Cooperative_cast_skips_remaining_allies_but_not_enemies_or_next_round()
+    {
+        var session = new ClassicBattleSession(new ClassicBattleDefinition(
+            [new(0, 100, 100, 40, 50, 60) { CooperativeMagic = 50 }, new(1, 100, 100, 40, 50, 50),
+             new(2, 19, 100, 40, 50, 40)], [new(1, 2, 500, 10, 10, 10, 1)]), new ScriptedRandom());
+        session.SelectCooperativeMagic(0, 0);
+        session.SelectDefend(1);
+        session.SelectAttack(2, 0);
+        Assert.True(session.ResolveNextAction());
+        Assert.NotNull(session.Current.LastCooperativeMagic);
+        int afterCast = session.Current.EnemyHp;
+        Assert.Throws<InvalidOperationException>(() => session.ExecuteCooperativeMagic(0, 0));
+        Assert.Equal(afterCast, session.Current.EnemyHp);
+        for (int i = 0; i < 3 && session.Current.Phase == ClassicBattlePhase.Resolving; i++)
+            Assert.True(session.ResolveNextAction());
+        Assert.Equal(ClassicBattlePhase.Selecting, session.Current.Phase);
+        Assert.Equal(ClassicBattleSide.Enemy, session.Current.LastAction?.Attacker);
+        Assert.Equal(0, session.Current.Players[1].Counts.Defense);
+        Assert.Equal(afterCast, session.Current.EnemyHp);
+        session.SelectAttack(0, 0);
+        session.SelectDefend(1);
+        session.SelectAttack(2, 0);
+        Assert.True(session.ResolveNextAction());
+        Assert.True(session.Current.Players[1].IsDefending);
     }
 
     [Fact]
@@ -153,8 +200,8 @@ public sealed class BattleCooperativeAndEnemyMagicTests
                 effect: 22, type: (int)BattleMagicType.AttackAll)
         ]);
 
-        // Random draws: 0 (magicRate roll < 10), 1 (p0 autoDefend != 0 -> false), 1 (p1 autoDefend != 0 -> false)
-        var session = new ClassicBattleSession(new ClassicBattleDefinition([p0, p1], [e0]), new ScriptedRandom(0, 1, 1));
+        // Draw target 0, magic roll 0, then 1 for each member's auto-defense (neither defends).
+        var session = new ClassicBattleSession(new ClassicBattleDefinition([p0, p1], [e0]), new ScriptedRandom(0, 0, 1, 1));
         session.BindMagicContext(objectTable, magicTable);
         session.SelectDefend(0);
         session.SelectDefend(1);

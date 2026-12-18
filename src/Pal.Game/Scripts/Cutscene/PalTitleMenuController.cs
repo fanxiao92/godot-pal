@@ -79,8 +79,14 @@ public sealed class PalTitleMenuController
     private readonly Func<int, bool, PaletteRgb[]>? paletteLoader;
     private readonly List<string> aviFallbacks = new();
 
+    private const int SplashFrameMs = 85;
+    private const int SplashFadeMs = 15000;
     private int splashElapsedMs;
-    private int craneFrameIndex;
+    private int splashFrame;
+    private readonly (int X, int Y, int Phase)[] splashFlights = new (int, int, int)[9];
+    private byte[]? splashUpper;
+    private PaletteRgb[]? splashPalette;
+    private readonly PaletteRgb[] splashColors = new PaletteRgb[256];
     private bool logoRngStarted;
     private TitleVideoStage activeVideoStage = TitleVideoStage.None;
     private bool[] slotOccupied = new bool[SlotCount];
@@ -117,15 +123,21 @@ public sealed class PalTitleMenuController
     }
 
     /// <summary>Starts the full WIN95 intro sequence: 1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2.</summary>
-    public void StartIntroSequence()
+    public void StartIntroSequence() => StartIntroSequence(0);
+
+    public void StartIntroSequence(uint randomState)
     {
+        // Sample once from an isolated stream. Redrawing or skipping cannot consume gameplay rolls.
+        var random = new System.Random(unchecked((int)randomState));
+        for (int i = 0; i < splashFlights.Length; i++)
+            splashFlights[i] = (random.Next(300, 601), random.Next(81), random.Next(9));
         NewGameRequested = false;
         LoadSlotRequested = null;
         LastLoadError = null;
         SelectedOption = TitleMenuOption.NewGame;
         SelectedLoadSlot = 1;
         splashElapsedMs = 0;
-        craneFrameIndex = 0;
+        splashFrame = 0;
         logoRngStarted = false;
         activeVideoStage = TitleVideoStage.None;
 
@@ -168,6 +180,8 @@ public sealed class PalTitleMenuController
         player.StopVideoPlayback();
         RefreshSlotOccupancy();
         Phase = TitleMenuPhase.MainMenu;
+        splashUpper = null;
+        splashPalette = null;
         ApplyPalette(MainMenuPaletteId);
         audio.PlayMusic(0, loop: false, fadeSeconds: 0.0);
         audio.EnterTitleMenu();
@@ -217,13 +231,13 @@ public sealed class PalTitleMenuController
 
         if (Phase == TitleMenuPhase.IntroTitleSplash)
         {
-            splashElapsedMs += Math.Max(0, deltaMs);
-            int nextCrane = splashElapsedMs / 150;
-            if (nextCrane != craneFrameIndex)
-            {
-                craneFrameIndex = nextCrane;
-                RenderTitleSplash();
-            }
+            int previous = splashElapsedMs;
+            splashElapsedMs = (int)Math.Min(int.MaxValue, (long)previous + Math.Max(0, deltaMs));
+            if (previous < SplashFadeMs && splashElapsedMs != previous) ApplySplashBrightness();
+            int nextFrame = splashElapsedMs / SplashFrameMs;
+            if (nextFrame == splashFrame) return;
+            splashFrame = nextFrame;
+            RenderTitleSplash();
         }
     }
 
@@ -370,7 +384,8 @@ public sealed class PalTitleMenuController
     {
         logoRngStarted = false;
         splashElapsedMs = 0;
-        craneFrameIndex = 0;
+        splashFrame = 0;
+        player.StopRngPlayback();
         activeVideoStage = TitleVideoStage.None;
 
         // Step 2: 2.avi -> real VideoStreamPlayer playback if available, else fallback to FBP 3/4 + white crane 0x49 + title text 0x47
@@ -383,7 +398,15 @@ public sealed class PalTitleMenuController
         aviFallbacks.Add("2.avi");
 
         Phase = TitleMenuPhase.IntroTitleSplash;
-        ApplyPalette(TitleSplashPaletteId);
+        ActivePaletteId = TitleSplashPaletteId;
+        splashPalette = paletteLoader?.Invoke(ActivePaletteId, false);
+        ApplySplashBrightness();
+        var upper = player.Manifest?.LoadFbpImage(TitleSplashFbpPrimaryId);
+        var lower = player.Manifest?.LoadFbpImage(TitleSplashFbpSecondaryId);
+        splashUpper = upper?.Indices;
+        if ((lower ?? upper) is { } first) canvas.BlitFbp(first.Indices);
+        else canvas.Clear();
+        canvas.Backup();
         audio.EnterTitleSplash();
         RenderTitleSplash();
     }
@@ -395,22 +418,41 @@ public sealed class PalTitleMenuController
             compositor.Palette.SetPalette(paletteLoader(paletteId, false));
     }
 
+    private void ApplySplashBrightness()
+    {
+        if (splashPalette is null) return;
+        int elapsed = Math.Min(splashElapsedMs, SplashFadeMs);
+        byte Scale(byte channel) => (byte)(channel * elapsed / SplashFadeMs);
+        for (int i = 0; i < splashColors.Length; i++)
+        {
+            var color = splashPalette[i];
+            splashColors[i] = new(Scale(color.R), Scale(color.G), Scale(color.B));
+        }
+        compositor.Palette.SetPalette(splashColors);
+    }
+
     private void RenderTitleSplash()
     {
-        canvas.Clear(0);
-        var fbp = player.Manifest?.LoadFbpImage(TitleSplashFbpPrimaryId)
-            ?? player.Manifest?.LoadFbpImage(TitleSplashFbpSecondaryId);
-        if (fbp is not null)
-            canvas.BlitFbp(fbp.Indices);
+        // The first draw has already scrolled one row; the last lower row stays visible.
+        int rows = Math.Min(splashFrame + 1, IndexedCanvas64K.Height - 1);
+        if (splashUpper is not null) canvas.ScrollFbpStep(splashUpper, rows, scrollDown: true);
 
-        var overlays = new List<CutsceneSpriteOverlay>(2);
-        var crane = player.Manifest?.LoadMgoSprite(WhiteCraneMgoId);
-        if (crane is not null && crane.FrameCount > 0)
-            overlays.Add(new CutsceneSpriteOverlay(crane.GetFrame(craneFrameIndex % crane.FrameCount), 120, 96));
+        var overlays = new List<CutsceneSpriteOverlay>(splashFlights.Length + 1);
+        if (player.Manifest?.LoadMgoSprite(WhiteCraneMgoId) is { FrameCount: > 0 } crane)
+        {
+            int drift = Math.Min(99, (rows + 1) / 2);
+            foreach (var flight in splashFlights)
+            {
+                int phase = (flight.Phase + (splashFrame + 1) / 2) % 8;
+                overlays.Add(new(crane.GetFrame(phase % crane.FrameCount), flight.X - splashFrame, flight.Y + drift));
+            }
+        }
 
-        var titleText = player.Manifest?.LoadMgoSprite(TitleTextMgoId);
-        if (titleText is not null && titleText.FrameCount > 0)
-            overlays.Add(new CutsceneSpriteOverlay(titleText.GetFrame(0), 60, 24));
+        if (player.Manifest?.LoadMgoSprite(TitleTextMgoId) is { FrameCount: > 0 } titleText)
+        {
+            var title = titleText.GetFrame(0);
+            overlays.Add(new(title with { Height = Math.Min(title.Height, splashFrame + 1) }, 255, 10));
+        }
 
         if (overlays.Count > 0)
             player.PresentWithSprites(canvas.Pixels, overlays.ToArray());

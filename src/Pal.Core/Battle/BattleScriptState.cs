@@ -70,7 +70,11 @@ internal sealed class BattleScriptState
     internal IReadOnlyList<int> PartyRoles { get; private set; }
     internal int LeaderRoleId { get; private set; }
     internal int EffectiveSceneId => state.EffectiveSceneId;
-    internal int CollectValue { get => state.CollectValue; set => state = state with { CollectValue = value }; }
+    internal int CollectValue
+    {
+        get => state.CollectValue;
+        set => state = state with { CollectValue = ScriptWorldUpdateRules.CollectValueWord(value) };
+    }
     internal bool AutoBattle { get => state.AutoBattle; set => state = state with { AutoBattle = value }; }
     internal IReadOnlyList<BattleScriptEffect> Effects => Array.AsReadOnly(effects.ToArray());
     internal IReadOnlyList<BattleWorldEffect> WorldEffects => Array.AsReadOnly(worldEffects.ToArray());
@@ -171,6 +175,7 @@ internal sealed class BattleScriptState
             case "fadeToRed":
                 context.SetFadedToRed();
                 RecordWorldEffect(command, context.Caller);
+                outcome = new(next, Transition: new(Guid.NewGuid(), command.Position, command.Op, 0));
                 break;
             case "setPlayingRng":
                 currentPlayingRng = command.Value;
@@ -187,8 +192,7 @@ internal sealed class BattleScriptState
             }
             case "redraw":
                 RecordWorldEffect(command, context.Caller);
-                outcome = new(next, Transition: new(Guid.NewGuid(), command.Position, command.Op,
-                    (command.Frames == 0 ? 1 : command.Frames) * 60, RestoreRngBackup: context.PlayingRng));
+                outcome = new(next, Transition: TriggerTransitionRequest.Redraw(command, context.PlayingRng));
                 break;
             case "fadeOut":
             case "fadeIn":

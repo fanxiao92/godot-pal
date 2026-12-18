@@ -1035,6 +1035,27 @@ public sealed partial class GameplayDriver
         }
     }
 
+    private async Task SelectGridObjectAsync(ExplorationMenuSession menu, (int ObjectId, bool Enabled)[] rows,
+        int objectId, ulong stepDeadline)
+    {
+        int target = Array.FindIndex(rows, row => row.ObjectId == objectId && row.Enabled);
+        if (target < 0)
+            throw new InvalidOperationException($"Object {objectId} is missing or disabled in {menu.Mode}.");
+        while (true)
+        {
+            int current = menu.Mode == ExplorationMenuMode.MagicList
+                ? Array.FindIndex(rows, row => row.ObjectId == menu.SelectedMagic)
+                : menu.SelectedEquipItem;
+            if (current == target) return;
+            if (current < 0 || Time.GetTicksMsec() > stepDeadline)
+                throw new TimeoutException($"Cannot select {objectId} in {menu.Mode} (target {target}, current {current}).");
+            int delta = target - current;
+            await tapKey(Math.Abs(delta) >= ExplorationMenuSession.GridColumns
+                ? (delta > 0 ? Key.Down : Key.Up)
+                : (delta > 0 ? Key.Right : Key.Left));
+        }
+    }
+
     private async Task UseItemViaMenuAsync(int objectId, int targetPartyIndex, ulong stepDeadline)
     {
         await OpenMenuPageAsync(ExplorationMenuPage.Items, stepDeadline);
@@ -1045,20 +1066,7 @@ public sealed partial class GameplayDriver
             await awaitFrame();
         }
 
-        var rows = menu.ItemsView();
-        int targetRow = -1;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (rows[i].ObjectId == objectId) { targetRow = i; break; }
-        }
-        if (targetRow < 0)
-            throw new InvalidOperationException($"Item objectId={objectId} not found in ExplorationMenu ItemsView.");
-
-        while (menu.SelectedEquipItem != targetRow)
-        {
-            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting item {objectId} (row {targetRow}, current {menu.SelectedEquipItem}).");
-            await tapKey(menu.SelectedEquipItem < targetRow ? Key.Down : Key.Up);
-        }
+        await SelectGridObjectAsync(menu, menu.ItemsView().Select(r => (r.ObjectId, r.Enabled)).ToArray(), objectId, stepDeadline);
 
         await tapKey(Key.Enter);
         for (int f = 0; f < 6 && menu.Mode == ExplorationMenuMode.Items; f++)
@@ -1115,27 +1123,7 @@ public sealed partial class GameplayDriver
             }
         }
 
-        var rows = menu.MagicListView();
-        int targetRow = -1;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (rows[i].ObjectId == objectId) { targetRow = i; break; }
-        }
-        if (targetRow < 0)
-            throw new InvalidOperationException($"Magic objectId={objectId} not found in ExplorationMenu MagicListView.");
-        if (!rows[targetRow].Enabled)
-            throw new InvalidOperationException($"Magic objectId={objectId} is disabled in ExplorationMenu MagicListView.");
-
-        while (menu.SelectedMagic != objectId)
-        {
-            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting magic {objectId}.");
-            int curRow = -1;
-            for (int i = 0; i < rows.Count; i++)
-            {
-                if (rows[i].ObjectId == menu.SelectedMagic) { curRow = i; break; }
-            }
-            await tapKey(curRow >= 0 && curRow < targetRow ? Key.Down : Key.Up);
-        }
+        await SelectGridObjectAsync(menu, menu.MagicListView().Select(r => (r.ObjectId, r.Enabled)).ToArray(), objectId, stepDeadline);
 
         await tapKey(Key.Enter);
         for (int f = 0; f < 6 && menu.Mode == ExplorationMenuMode.MagicList; f++)
@@ -1176,20 +1164,7 @@ public sealed partial class GameplayDriver
             await awaitFrame();
         }
 
-        var rows = menu.EquipItemsView();
-        int targetRow = -1;
-        for (int i = 0; i < rows.Count; i++)
-        {
-            if (rows[i].ObjectId == objectId) { targetRow = i; break; }
-        }
-        if (targetRow < 0)
-            throw new InvalidOperationException($"Equip item objectId={objectId} not found in ExplorationMenu EquipItemsView.");
-
-        while (menu.SelectedEquipItem != targetRow)
-        {
-            if (Time.GetTicksMsec() > stepDeadline) throw new TimeoutException($"Timed out selecting equip item {objectId} (row {targetRow}, current {menu.SelectedEquipItem}).");
-            await tapKey(menu.SelectedEquipItem < targetRow ? Key.Down : Key.Up);
-        }
+        await SelectGridObjectAsync(menu, menu.EquipItemsView().Select(r => (r.ObjectId, r.Enabled)).ToArray(), objectId, stepDeadline);
 
         await tapKey(Key.Enter);
         while (menu.Mode == ExplorationMenuMode.EquipItems)

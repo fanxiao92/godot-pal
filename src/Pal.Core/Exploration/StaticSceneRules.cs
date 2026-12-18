@@ -5,6 +5,7 @@ public sealed class StaticSceneRules
 {
     private const int AnchorX = 160, AnchorY = 112;
     private readonly SceneMap map;
+    private (int X, int Y) PartyOffset { get; init; } = (AnchorX, AnchorY);
     internal SceneMap Map => map;
     public int MapId => map.MapId;
     public IReadOnlyList<SceneObject> Objects { get; }
@@ -49,7 +50,18 @@ public sealed class StaticSceneRules
     }
 
     /// <summary>Replaces the object set (host world wiring); ids are the caller's contract.</summary>
-    public StaticSceneRules WithObjects(IEnumerable<SceneObject> objects) => new(map, objects);
+    public StaticSceneRules WithObjects(IEnumerable<SceneObject> objects) =>
+        new(map, objects) { PartyOffset = PartyOffset };
+
+    private StaticSceneRules(StaticSceneRules source, int x, int y)
+    {
+        map = source.map;
+        Objects = source.Objects;
+        PartyOffset = (x, y);
+    }
+
+    internal StaticSceneRules WithPartyOffset(int x, int y) =>
+        PartyOffset == (x, y) ? this : new(this, x, y);
 
     // Returns the complete draw order, including background and repeated cover tiles.
     // Missing required frames or more than 2048 sprite/cover entries fail, never substitute/truncate.
@@ -191,7 +203,7 @@ public sealed class StaticSceneRules
     {
         int px = unchecked((short)worldX), py = unchecked((short)worldY);
         int x = px / 32, y = py / 16, h = 0;
-        int blockX = AnchorX / 32, blockY = AnchorY / 16;
+        int blockX = Pack(PartyOffset.X) / 32, blockY = Pack(PartyOffset.Y) / 16;
         // scene.c intentionally compares y with 2048 - blockY - 1 (not the map row count).
         if (checkRange && (x < blockX || x >= 2048 / 32 - blockX - 1 || y < blockY || y >= 2048 - blockY - 1))
             return true;

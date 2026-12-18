@@ -51,10 +51,14 @@ public static class DialogueTextTokenizer
                 case ')':
                 case '(': continue;
                 case '~':
-                    // text.c 1542-1557: in-dialog '~' ends the current line early ("don't go
-                    // further"); the following timing digits only delay non-dialog printing.
-                    while (index < text.Length && char.IsAsciiDigit(text[index])) index++;
-                    return new DialogueTextLine(Array.AsReadOnly(tokens.ToArray()), color, delay, GetPromptFrame(text));
+                    // TEXT_DisplayText: unlike '$', multiply before integer division, then end the line.
+                    int units = 0;
+                    for (int digit = 0; digit < 2 && index < text.Length && char.IsAsciiDigit(text[index]); digit++)
+                        units = units * 10 + text[index++] - '0';
+                    return new DialogueTextLine(Array.AsReadOnly(tokens.ToArray()), color, delay, GetPromptFrame(text))
+                    {
+                        AutoAdvanceMilliseconds = units * 80 / 7
+                    };
                 case '$':
                     if (index + 1 >= text.Length || !char.IsAsciiDigit(text[index]) || !char.IsAsciiDigit(text[index + 1]))
                         throw new InvalidDataException("The '$' delay control requires exactly two decimal digits.");
@@ -73,5 +77,8 @@ public static class DialogueTextTokenizer
 }
 
 public sealed record DialogueTextToken(string Text, int Color, int DelayMilliseconds);
-public sealed record DialogueTextLine(IReadOnlyList<DialogueTextToken> Tokens, int EndColor, int EndDelayMilliseconds, int PromptFrame);
+public sealed record DialogueTextLine(IReadOnlyList<DialogueTextToken> Tokens, int EndColor, int EndDelayMilliseconds, int PromptFrame)
+{
+    public int? AutoAdvanceMilliseconds { get; init; }
+}
 public sealed record DialogueVisibleRun(string Text, int Color);

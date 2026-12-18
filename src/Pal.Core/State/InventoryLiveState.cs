@@ -4,7 +4,7 @@ namespace Pal.Core.State;
 public sealed record InventorySlot(int ItemId, int Amount, int AmountInUse);
 
 /// <summary>Host-owned inventory, explicitly seeded once. Occupied but depleted slots remain
-/// occupied until a future explicit menu compaction; consumers own equipment and script flow.</summary>
+/// occupied until load or menu entry; consumers own equipment and script flow.</summary>
 public sealed class InventoryLiveState
 {
     public const int Capacity = 256;
@@ -27,6 +27,15 @@ public sealed class InventoryLiveState
         }
         for (int i = initialItems.Count; i < Capacity; i++) slots[i] = new(0, 0, 0);
         Slots = System.Array.AsReadOnly(slots);
+    }
+
+    /// <summary>PAL_CompressInventory: move whole stocked rows, then clear the unused tail.</summary>
+    public void Compress()
+    {
+        int next = 0;
+        foreach (var slot in slots)
+            if (slot.Amount > 0) slots[next++] = slot;
+        Array.Fill(slots, new InventorySlot(0, 0, 0), next, Capacity - next);
     }
 
     public int GetAmount(int itemId)

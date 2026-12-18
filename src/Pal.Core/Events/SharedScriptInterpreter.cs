@@ -683,16 +683,16 @@ internal static class SharedScriptInterpreter
                     int poisonRes = ctx.EquipmentState is not null
                         ? ctx.EquipmentState.EffectivePoisonResistance(roleId, role.PoisonResistance)
                         : role.PoisonResistance;
-                    if (ctx.Random.NextInclusive(1, 100) > poisonRes)
+                    if (ctx.Random.NextInclusive(1, 100) <= poisonRes) continue;
+                    // PAL_AddPoisonForPlayer installs the ID before invoking its script. An off-party
+                    // wearer, duplicate or full row must not run the initial effect (e.g. healing).
+                    int playerScript = ctx.ObjectTable?.GetScriptSlot(poisonId, 0,
+                        world?.ObjectScripts ?? ctx.BattleScriptState?.ObjectScripts) ?? 0;
+                    if (ctx.PartyPoisons.TryAddPoison(roleId, poisonId, playerScript, poisonLevel, out int slot)
+                        && playerScript != 0 && ctx.RunPoisonPlayerScript is not null)
                     {
-                        if (!ctx.PartyPoisons.IsPoisonedByKind(roleId, poisonId))
-                        {
-                            int playerScript = ctx.ObjectTable is not null
-                                ? ctx.ObjectTable.GetScriptSlot(poisonId, 0, world?.ObjectScripts ?? ctx.BattleScriptState?.ObjectScripts) : 0;
-                            int returnedEntry = playerScript != 0 && ctx.RunPoisonPlayerScript is not null
-                                ? ctx.RunPoisonPlayerScript(playerScript, roleId) : playerScript;
-                            ctx.PartyPoisons.TryAddPoison(roleId, poisonId, returnedEntry, poisonLevel);
-                        }
+                        int returnedEntry = ctx.RunPoisonPlayerScript(playerScript, roleId);
+                        ctx.PartyPoisons.TryUpdateScriptEntry(roleId, slot, returnedEntry);
                     }
                 }
                 outcome = new(Next(command));
@@ -792,7 +792,8 @@ internal static class SharedScriptInterpreter
                     int itemId = idx < ctx.StoreZeroItems.Count ? ctx.StoreZeroItems[idx] : ctx.StoreZeroItems[^1];
                     ctx.InventoryLiveState.AddItem(itemId, 1);
                     ctx.RecordTransformedItem?.Invoke(itemId);
-                    outcome = new(Next(command));
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, "showCollectedItem", itemId));
                 }
                 else
                 {
@@ -859,7 +860,9 @@ internal static class SharedScriptInterpreter
             case "fadeToRed":
                 world?.RecordFadeToRed();
                 ctx.SetFadedToRed();
-                outcome = new(Next(command));
+                outcome = new(Next(command), Transition: world?.LastFadeToRedSpec is { } red
+                    ? new TriggerTransitionRequest(Guid.NewGuid(), command.Position, command.Op, 0, red)
+                    : null);
                 return true;
             case "markFailed":
                 ctx.MarkFailed();
@@ -1212,9 +1215,17 @@ internal static class SharedScriptInterpreter
                 return true;
             case "moveViewport" when world is not null:
             {
-                int? transitionParam = world.MoveViewport(command.OffsetX, command.OffsetY, command.Frames);
-                outcome = transitionParam is int param
-                    ? new(Next(command), Transition: new TriggerTransitionRequest(Guid.NewGuid(), command.Position, "moveViewport", param))
+                if (command.Frames != 0xFFFF && (command.OffsetX != 0 || command.OffsetY != 0))
+                {
+                    // script.c 0x007F is a do/while with a signed frame limit.
+                    int count = Math.Max(1, (int)(short)command.Frames);
+                    outcome = new(Next(command), Transition: new TriggerTransitionRequest(
+                        Guid.NewGuid(), command.Position, command.Op, count));
+                    return true;
+                }
+                int? redraw = world.MoveViewport(command.OffsetX, command.OffsetY, command.Frames);
+                outcome = redraw is int param
+                    ? new(Next(command), Transition: new TriggerTransitionRequest(Guid.NewGuid(), command.Position, command.Op, param))
                     : new(Next(command));
                 return true;
             }

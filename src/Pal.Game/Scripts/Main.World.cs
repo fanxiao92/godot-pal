@@ -13,6 +13,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
+using Pal.Game.Cutscene;
 using Pal.Game.Dialogue;
 using Pal.Game.Logging;
 using Pal.Game.Map;
@@ -50,16 +51,22 @@ public partial class Main
     private bool worldAppliedNightPalette;
     private int worldAppliedPartyCompositionVersion;
     private int worldSaveCount;
+    private int[]? worldSlotSavedTimes;
+    private string[]? worldSlotLabels;
     private bool worldRendererSubscribed;
     private bool worldDrawn;
     private uint worldTransitionDeadline;
     private uint worldAutoTransitionDeadline;
     private WorldTransitionDriver? worldTriggerTransition;
     private WorldTransitionDriver? worldAutoTransition;
+    private WorldTransitionDriver? worldSceneFadeIn;
+    private (TriggerSceneWaitRequest Request, int FramesRemaining)? worldSceneEntryWait;
     private ScreenTransitionSession? worldFadeToRedSession;
     private uint worldFadeToRedLastTickMs;
     private ScreenTransitionSpec? worldAppliedFadeToRedSpec;
     private uint worldWaveLastTickMs;
+    private readonly ScreenShakeClock shakeClock = new();
+    private int appliedShakeRevision;
     private bool worldWaveActive;
     private Guid worldConfirmRequestId;
     private bool? pendingWorldConfirmDecision;
@@ -75,8 +82,8 @@ public partial class Main
     private IReadOnlyList<BattleEquipMenuBinding>? worldEquipMenu;
     private IReadOnlyDictionary<int, BattleEquipmentObject>? worldEquipmentObjects;
 
-    /// <summary>Active world trigger script, giving priority to menu item/magic scripts while running.</summary>
-    public TriggerScriptSession? ActiveWorldTriggerScript => worldMenuScript ?? dynamicSession?.Trigger;
+    /// <summary>A nested auto call temporarily owns presentation even during a menu script.</summary>
+    public TriggerScriptSession? ActiveWorldTriggerScript => dynamicSession?.Trigger ?? worldMenuScript;
 
     private sealed class WorldTransitionDriver(Guid transitionId, ScreenTransitionSession session, uint startedAtMs)
     {
@@ -99,7 +106,7 @@ public partial class Main
     public ScreenTransitionSession? ActiveWorldTransition =>
         worldBattleRequest is not null && worldBattleCursor?.Driver is { } battleDriver ? battleDriver.Session
             : worldBattleRequest is not null && worldBattleCursor?.FadeToRed is { } battleRed ? battleRed
-            : worldTriggerTransition?.Session ?? worldAutoTransition?.Session ?? worldFadeToRedSession;
+            : worldSceneFadeIn?.Session ?? worldAutoTransition?.Session ?? worldMenuTransition?.Session ?? worldTriggerTransition?.Session ?? worldFadeToRedSession;
     /// <summary>Palette ID last applied to the Route C LUT.</summary>
     public int WorldAppliedPaletteId => worldAppliedPaletteId;
     /// <summary>Night-palette flag last applied to the Route C LUT.</summary>
@@ -121,12 +128,12 @@ public partial class Main
     /// <summary>Currently parked 0x000A confirm dialog request, if any.</summary>
     public TriggerConfirmRequest? PendingWorldConfirm => ActiveWorldTriggerScript?.PendingConfirm;
     /// <summary>True while a 0x000A confirm dialog is actively parked and awaiting Yes/No input.</summary>
-    public bool WorldConfirmDialogActive =>
-        ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
+    public bool WorldConfirmDialogActive => worldBattleCursor?.ChoicePending == true
+        || ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
     /// <summary>Visible 98-style confirm box node for 0x000A prompts in canonical world mode.</summary>
     public PalConfirmDialogView? WorldConfirmDialogView => worldConfirmDialogView;
     /// <summary>Current cursor selection of the 0x000A confirm dialog (true = Yes, false = No).</summary>
-    public bool WorldConfirmSelectionIsYes { get; private set; } = true;
+    public bool WorldConfirmSelectionIsYes { get; private set; }
     /// <summary>True when a PlayerSave load (e.g. v1 save) entered the closable failure terminal.</summary>
     public bool WorldLoadFailureTerminal { get; private set; }
     /// <summary>Located failure reason while <see cref="WorldLoadFailureTerminal"/> is active.</summary>
@@ -137,6 +144,7 @@ public partial class Main
         var manifest = NativeWorldManifest.Load(selected.WorldManifest!);
         InitializeWorldCampaign(selected, manifest.Events);
         manifest.ApplyObjectTablePromotions(worldCampaign?.ObjectTable);
+        manifest.BindRoleSounds(worldCampaign?.BattleContent);
         var baseline = manifest.Manifest.NewGameBaseline;
         var newGame = DynamicEventWorld.CreateNewGame(manifest.Campaign, ActiveLoggerFactory);
         var world = newGame.World;
@@ -321,25 +329,14 @@ public partial class Main
                 ?? throw new InvalidDataException($"Missing world dialogue prompt resource: {dir}/Prompt-{i:00}.tres");
         }
         var portraits = new Dictionary<int, PalDialogueIndexedImage>();
-        var d = DirAccess.Open(dir);
-        if (d is not null)
+        // Keep the mounted dialogue directory authoritative; never merge a host directory listing.
+        foreach (string entry in ResourceLoader.ListDirectory(dir))
         {
-            d.ListDirBegin();
-            string entry = d.GetNext();
-            while (entry.Length > 0)
-            {
-                if (!d.CurrentIsDir() && entry.StartsWith("Portrait-", StringComparison.Ordinal) && entry.EndsWith(".tres", StringComparison.Ordinal))
-                {
-                    string numText = entry["Portrait-".Length..^".tres".Length];
-                    if (int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid))
-                    {
-                        var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
-                        if (img is not null) portraits[pid] = img;
-                    }
-                }
-                entry = d.GetNext();
-            }
-            d.ListDirEnd();
+            if (!entry.StartsWith("Portrait-", StringComparison.Ordinal) || !entry.EndsWith(".tres", StringComparison.Ordinal)) continue;
+            string numText = entry["Portrait-".Length..^".tres".Length];
+            if (!int.TryParse(numText, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid)) continue;
+            var img = ResourceLoader.Load<PalDialogueIndexedImage>($"{dir}/{entry}", cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            if (img is not null) portraits[pid] = img;
         }
         dynamicFont = font;
         dynamicPrompts = prompts;
@@ -396,7 +393,7 @@ public partial class Main
 
     private void BindDynamicDisplay()
     {
-        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        var activeTriggerSession = ActiveWorldTriggerScript;
         if (activeTriggerSession?.PendingDisplay is not { } request)
         {
             dynamicBoundDisplay = Guid.Empty;
@@ -406,14 +403,12 @@ public partial class Main
         if (dynamicBoundDisplay == request.Id) return;
         dynamicBoundDisplay = request.Id;
         var display = Display!;
-        PalDialogueIndexedImage? portrait = null;
-        if (request.Context.PortraitId != 0)
+        int portraitId = request.Context.PortraitId;
+        var portrait = portraitId == 0 ? null : ResolveWorldPortrait(portraitId);
+        if (portraitId != 0 && portrait is null)
         {
-            if (dynamicPortraits is null || !dynamicPortraits.TryGetValue(request.Context.PortraitId, out portrait) || portrait is null)
-            {
-                Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {request.Context.PortraitId}.");
-                return;
-            }
+            Fail($"{request.MessageReferences[0].Position}: missing bound dialogue portrait {portraitId}.");
+            return;
         }
         try { display.Start(request, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!); }
         catch (InvalidDataException error) { Fail($"{request.MessageReferences[0].Position}: {error.Message}"); return; }
@@ -424,7 +419,7 @@ public partial class Main
 
     private void DynamicDisplayUpdated()
     {
-        var activeTriggerSession = worldMenuScript ?? dynamicSession?.Trigger;
+        var activeTriggerSession = ActiveWorldTriggerScript;
         if (activeTriggerSession?.PendingDisplay is not { } request
             || request.Display.Current.Phase != DialogueDisplayPhase.Completed) return;
         if (activeTriggerSession.AcknowledgeDisplay(request.Id)) BindDynamicDisplay();
@@ -453,12 +448,12 @@ public partial class Main
         // 1b. 0x0007 world battle owns battle input while active
         if (HandleWorldCampaignInput(key)) return true;
 
-        // 2. 0x004D waitForAnyKey owns any non-echo key press while parked
+        // 2. 0x004D captures input, but PAL_WaitForKey only accepts search/menu.
         if (IsWaitingForWorldAnyKey())
         {
             if (key.Pressed)
             {
-                if (!key.Echo) pendingWorldAnyKey = true;
+                if (!key.Echo && (IsConfirmKey(key) || IsCancelKey(key))) pendingWorldAnyKey = true;
                 GetViewport().SetInputAsHandled();
                 return true;
             }
@@ -466,42 +461,33 @@ public partial class Main
         }
 
         // 3. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
-        if (ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm })
+        return ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm }
+            && HandleConfirmDialogInput(key, ref pendingWorldConfirmDecision);
+    }
+
+    private bool HandleConfirmDialogInput(InputEventKey key, ref bool? decision)
+    {
+        for (int i = 0; i < DirectionKeys.Length; i++)
         {
-            for (int i = 0; i < DirectionKeys.Length; i++)
+            if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
+            if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
+            else
             {
-                if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (key.Pressed)
+                if (!key.Echo)
                 {
-                    if (!key.Echo)
-                    {
-                        WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
-                        SyncWorldConfirmView();
-                    }
-                    GetViewport().SetInputAsHandled();
+                    WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
+                    SyncWorldConfirmView();
                 }
-                else
-                {
-                    dynamicSession?.Release((ExplorationKey)i);
-                }
-                return true;
-            }
-            if (key.Pressed && !key.Echo && IsConfirmKey(key))
-            {
-                pendingWorldConfirmDecision = WorldConfirmSelectionIsYes;
                 GetViewport().SetInputAsHandled();
-                return true;
-            }
-            if (key.Pressed && !key.Echo && IsCancelKey(key))
-            {
-                pendingWorldConfirmDecision = false;
-                GetViewport().SetInputAsHandled();
-                return true;
             }
             return true;
         }
-
-        return false;
+        if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
+        {
+            decision = IsConfirmKey(key) && WorldConfirmSelectionIsYes;
+            GetViewport().SetInputAsHandled();
+        }
+        return true;
     }
 
     private void ProcessWorldScene()
@@ -537,6 +523,22 @@ public partial class Main
         if (ProcessWorldShopIfActive())
             return;
 
+        // PAL_MakeScene holds the new scene while the palette rises. No script owns this fade.
+        if (worldSceneFadeIn is { } fade)
+        {
+            uint now = unchecked((uint)Time.GetTicksMsec());
+            var step = fade.Session.Advance(Math.Max(0, unchecked((int)(now - fade.LastTickMs))));
+            fade.LastTickMs = now;
+            if (step.PaletteChanged)
+            {
+                worldCompositor!.Palette.SetPalette(fade.Session.CurrentPalette);
+                SyncWorldPaletteColorsFromLut();
+            }
+            if (step.Completed) worldSceneFadeIn = null;
+            StepWorldWaveAndShake(world, false);
+            return;
+        }
+
         // 2. Two-phase atomic scene switch (0x0059) or hot map reload (0x0099) before ticking
         if (TryCommitPendingWorldTransitions())
             return;
@@ -550,6 +552,8 @@ public partial class Main
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
+            if (world.PendingMapReload is not null && world.PendingSceneChange is null)
+                TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
             restoredThisTick |= DrainWorldScreenBufferOperations(world);
             CompleteWorldTransition();
@@ -604,10 +608,12 @@ public partial class Main
     {
         var dynamic = dynamicSession!;
         var world = dynamic.World;
-        if (dynamic.Trigger is not null) return false;
-
         if (world.PendingSceneChange is { } pending)
         {
+            // A trigger-enabled 0x0009 calls PAL_GameUpdate(TRUE) in the destination scene.
+            // Other script pauses still defer 0x0059 until return; 0x0099 reloads in place.
+            if (dynamic.Trigger is { PendingSceneWait: not { RunTriggers: true } }) return false;
+            SyncWorldPlayerSprites(world);
             var switchWatch = Stopwatch.StartNew();
             int targetSceneId = pending.TargetSceneId;
             int targetMapId = world.Scenes.TryGetValue(targetSceneId, out var row) ? row.MapId : pending.TargetMapId;
@@ -643,7 +649,10 @@ public partial class Main
             if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
                 throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
+            // A nested onEnter/touch script can park before the outer 0x0009 draws its first frame.
+            worldSceneEntryWait = dynamic.Trigger?.PendingSceneWait is { } wait ? (wait, wait.FramesRemaining) : null;
             worldDrawn = false;
+            worldCompositor?.SetRedFadeRemap(false);
             WorldSceneSwitches++;
             RenderWorldScene();
             switchWatch.Stop();
@@ -654,8 +663,8 @@ public partial class Main
 
         if (world.PendingMapReload is { } reload)
         {
-            // Phase 1: load & validate reloaded map fail-closed
-            bool routeC = worldCompositor is not null;
+            // The new scope must also contain sprites requested in the same script slice.
+            SyncWorldPlayerSprites(world);
             var candidate = ActiveSceneScope.Load(worldManifest!, reload.SceneId, reload.NewMapId);
             candidate.MapScene.Visible = false;
             try
@@ -692,7 +701,7 @@ public partial class Main
             if (worldConfirmRequestId != confirm.Id)
             {
                 worldConfirmRequestId = confirm.Id;
-                WorldConfirmSelectionIsYes = true;
+                WorldConfirmSelectionIsYes = false;
                 pendingWorldConfirmDecision = null;
                 ClearHeldExplorationDirections();
             }
@@ -761,6 +770,7 @@ public partial class Main
         {
             worldDrawn = false;
             _ = dynamic.StartTrigger(request.Id);
+            if (dynamic.World.PendingMapReload is not null) TryCommitPendingWorldTransitions();
             if (Display is not null) BindDynamicDisplay();
             SyncWorldConfirmState();
         }
@@ -803,7 +813,7 @@ public partial class Main
     }
 
     private static int ResolveRoleSpriteId(NativeWorldManifest manifest, DynamicEventWorld world, int roleId, int fallback = 0) =>
-        world.PlayerSpriteNumbers.TryGetValue(roleId, out int custom) && custom > 0
+        world.GetDisplaySpriteNumber(roleId) is > 0 and var custom
             ? custom
             : manifest.RoleDefaultSpriteIds.TryGetValue(roleId, out int def) ? def : fallback;
 
@@ -822,6 +832,32 @@ public partial class Main
             ref worldAutoTransition,
             id => dynamicSession!.AcknowledgeAutoTransition(id));
 
+    // script.c 0x0034 uses word 42, the item name and its BALL bitmap. Bind only once
+    // per pause; either a dialogue advance or the center window's 1.4 s limit releases it.
+    private bool StepCollectedItem(int itemId, uint now, ref uint deadline)
+    {
+        if (Display is null || worldCampaign is null)
+            throw new InvalidOperationException("Alchemy requires campaign and dialogue resources.");
+        if (deadline == 0)
+        {
+            var words = worldCampaign.Words;
+            string prefix = words.GetValueOrDefault(42, SelectedLanguage == "en" ? "Obtained " : "获得");
+            string name = words.GetValueOrDefault(itemId, $"Item{itemId}");
+            var sprite = worldCampaign.LoadItemBitmapsForObjects([itemId])?.GetValueOrDefault(itemId);
+            var icon = sprite?.Frames.FirstOrDefault(frame => frame.Index == 0);
+            Display.StartCollectedItem($"{prefix}@{name}@", icon, dynamicFont!, dynamicPrompts!, dynamicPalette!);
+            Display.SetProcess(true);
+            deadline = unchecked(now + 1400u);
+            if (deadline == 0) deadline = 1;
+            return false;
+        }
+        if (Display.Current?.Phase != DialogueDisplayPhase.Completed && unchecked((int)(now - deadline)) < 0)
+            return false;
+        Display.Clear();
+        deadline = 0;
+        return true;
+    }
+
     private void CompleteWorldTransitionCore(
         TriggerTransitionRequest? transition,
         ref uint deadline,
@@ -833,6 +869,16 @@ public partial class Main
         {
             deadline = 0;
             driver = null;
+            return;
+        }
+        if (transition.Kind == "moveViewport")
+        {
+            driver = null;
+            deadline = 0;
+            if (transition.SceneFrameCount > 0) return; // DynamicEventSession owns scrolling and its final hold.
+            RenderWorldScene(); // 0/0 recenter redraws without a delay.
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
             return;
         }
         if (transition.Kind == "waitForAnyKey")
@@ -855,9 +901,33 @@ public partial class Main
 
         uint now = unchecked((uint)Time.GetTicksMsec());
 
+        if (transition.Kind == "showCollectedItem")
+        {
+            if (!StepCollectedItem(transition.Parameter, now, ref deadline)) return;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
         // 0x0037 playRng: deterministic RNG differential frame playback routed through Route C LUT overlay
         if (transition.RngPlayback is { } rngSpec && StepWorldRngTransition(transition, rngSpec, acknowledge, onAcknowledged))
             return;
+
+        // The resident palette sync already drives this exact red fade, including the handoff
+        // from a private battle. Never start a second clock or acknowledge an earlier fade.
+        if (transition.ScreenTransition is { Kind: ScreenTransitionKind.FadeToRed } red && worldCompositor is not null)
+        {
+            deadline = 0;
+            driver = null;
+            if (!ReferenceEquals(worldAppliedFadeToRedSpec, red) || worldFadeToRedSession is not { IsCompleted: true })
+                return;
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
+        // Scene-driven fades still run on the world clock without a compositor.
+        if (transition.SceneFrameCount > 0 && worldCompositor is null) return;
 
         // Unified M9-1 / M9-4 ScreenTransitionSession -> Route C 256x1 LUT & 16-level 6-phase interlaced fade pipeline
         if (transition.ScreenTransition is { } spec && worldCompositor is not null)
@@ -867,15 +937,15 @@ public partial class Main
             {
                 if (spec.RequiresBackupBeforeStart)
                 {
-                    if (spec.Kind == ScreenTransitionKind.FadeScene || !worldCompositor.HasBackup)
-                        worldCompositor.BackupScreen();
+                    worldCompositor.BackupScreen();
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
-                else if (transition.Kind == "redraw")
+                else if (transition.Kind == "redraw" || spec.Kind == ScreenTransitionKind.FadeIn)
                 {
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
 
+                worldCompositor.SetRedFadeRemap(false);
                 var sourceRgb = worldCompositor.Palette.CopyActivePalette();
                 var targetRgb = LoadWorldPaletteRgbOrDefault(spec.PaletteId, spec.TargetNightPalette);
                 var session = ScreenTransitionSession.Start(spec, sourceRgb, targetRgb);
@@ -891,10 +961,14 @@ public partial class Main
                     worldCompositor.Palette.SetPalette(session.CurrentPalette);
                     SyncWorldPaletteColorsFromLut();
                 }
-                return;
+                if (transition.SceneFramesCompleted == 0) return;
             }
 
-            int deltaMs = Math.Max(0, unchecked((int)(now - driver.LastTickMs)));
+            // Follow the actual PAL_GameUpdate frames, including late ticks and nested calls.
+            // A second wall clock can finish the fade before the last auto instruction runs.
+            int deltaMs = spec.RequiresSceneUpdatePerStep
+                ? (transition.SceneFramesCompleted - driver.Session.CurrentStep) * spec.StepIntervalMs
+                : Math.Max(0, unchecked((int)(now - driver.LastTickMs)));
             driver.LastTickMs = now;
             var step = driver.Session.Advance(deltaMs);
 
@@ -909,12 +983,15 @@ public partial class Main
                 worldCompositor.SetFadeStep(Math.Clamp(driver.Session.CurrentStep, 0, 71));
             }
 
-            if (step.SceneUpdatesDue > 0)
-            {
-                RenderWorldScene(clearRestoreOverlay: true);
-            }
-
             if (!step.Completed) return;
+            if (spec.RequiresSceneUpdatePerStep)
+            {
+                // The normal changed-world draw presents the actors and LUT together. Core
+                // holds the final frame until the next scene tick and resumes the script.
+                worldAppliedPaletteId = spec.PaletteId;
+                worldAppliedNightPalette = spec.TargetNightPalette;
+                return;
+            }
 
             if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene)
                 worldCompositor.SetFadeStep(-1);
@@ -928,22 +1005,31 @@ public partial class Main
             return;
         }
 
-        // Non-screen transitions (delay / redraw / moveViewport)
+        // 0x0005 only delays after PAL_MakeScene. The RNG path just restores its pixels.
         driver = null;
+        if (transition.RestoreRngBackup)
+        {
+            deadline = 0;
+            if (dynamicSession is not null)
+                worldCutscenePlayer?.PresentCanvas(dynamicSession.World.CutsceneCanvas);
+            _ = acknowledge(transition.Id);
+            onAcknowledged?.Invoke();
+            return;
+        }
+
+        // Non-screen transitions (delay / redraw)
         if (deadline == 0)
         {
             int delay = transition.Kind switch
             {
+                "fadeToRed" => transition.ScreenTransition!.TotalDurationMs,
                 "delay" => Math.Max(1, transition.Parameter),
                 "redraw" => Math.Max(60, transition.Parameter),
                 _ => 60,
             };
             deadline = unchecked(now + (uint)delay);
             if (deadline == 0) deadline = 1;
-            if (transition.RestoreRngBackup && worldCutscenePlayer is not null && dynamicSession is not null)
-                worldCutscenePlayer.PresentCanvas(dynamicSession.World.CutsceneCanvas);
-            else
-                RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
+            RenderWorldScene(clearRestoreOverlay: transition.Kind == "redraw");
             return;
         }
         if (unchecked((int)(now - deadline)) < 0) return;
@@ -1004,15 +1090,18 @@ public partial class Main
         }
 
         // 0x0035 VIDEO_ShakeScreen: full-screen vertical offset with black letterbox fill
-        if (world.ShakeTime > 0)
-        {
-            var shake = world.StepScreenShake();
-            worldCompositor.SetShakeOffsetY(shake.OffsetY);
-        }
-        else if (worldCompositor.ShakeOffsetY != 0)
-        {
-            worldCompositor.SetShakeOffsetY(0);
-        }
+        SyncShakeRequest(world);
+        int due = shakeClock.TakeSteps(unchecked((uint)Time.GetTicksMsec()), world.ShakeTime);
+        for (int i = 0; i < due; i++) world.StepScreenShake();
+        int offset = ScreenAnimationRules.ShakeOffset(world.ShakeTime, world.ShakeLevel);
+        if (worldCompositor.ShakeOffsetY != offset) worldCompositor.SetShakeOffsetY(offset);
+    }
+
+    private void SyncShakeRequest(DynamicEventWorld world)
+    {
+        if (appliedShakeRevision == world.ShakeRevision && world.ShakeTime != 0) return;
+        appliedShakeRevision = world.ShakeRevision;
+        shakeClock.Reset();
     }
 
     private PaletteRgb[] LoadWorldPaletteRgbOrDefault(int paletteId, bool night)
@@ -1032,10 +1121,8 @@ public partial class Main
         dynamicPalette = worldPalette;
     }
 
-    private bool SyncWorldResidentSpritesAndPalette()
+    private bool SyncWorldPlayerSprites(DynamicEventWorld world)
     {
-        var world = dynamicSession!.World;
-        bool visualChanged = false;
         if (world.PendingPlayerSpriteReload)
         {
             foreach (int roleId in world.PartyRoles)
@@ -1055,9 +1142,15 @@ public partial class Main
                     worldActiveScene!.RegisterResidentSprite(palSprite);
                 }
             }
-            world.AcknowledgePlayerSpriteReload();
-            visualChanged = true;
+            return world.AcknowledgePlayerSpriteReload();
         }
+        return false;
+    }
+
+    private bool SyncWorldResidentSpritesAndPalette()
+    {
+        var world = dynamicSession!.World;
+        bool visualChanged = SyncWorldPlayerSprites(world);
 
         // 0x0075 setParty: refresh exploration menu member list whenever party composition changes
         if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion)
@@ -1072,9 +1165,11 @@ public partial class Main
             visualChanged = true;
         }
 
+        // 0x0053/0x0054 select a future palette; only an explicit apply or fade changes the LUT.
         // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
         if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             var rgb = LoadWorldPaletteRgbOrDefault(paletteReq.PaletteId, paletteReq.NightPalette);
             worldCompositor.Palette.SetPalette(rgb);
             SyncWorldPaletteColorsFromLut();
@@ -1083,36 +1178,29 @@ public partial class Main
             world.AcknowledgePaletteApply(paletteReq.Revision);
         }
 
-        // scene.c PAL_MakeScene (503-508): if fNeedToFadeIn is still armed after returning to clean exploration
-        // (e.g. 0x0050 fadeOut -> 0x0059 enterScene onto a scene with wScriptOnEnter == 0), restore target palette.
+        // scene.c PAL_MakeScene (503-508) also runs inside 0x0009. Its last frame may already
+        // have resumed the script onto a blocking opcode, without returning to exploration.
+        bool entryFrameDrawn = worldSceneEntryWait is { } entry && entry.Request.FramesRemaining < entry.FramesRemaining;
+        if (entryFrameDrawn) worldSceneEntryWait = null;
+        bool exploring = dynamicSession is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null };
         if (worldCompositor is not null
             && world.NeedToFadeIn
-            && dynamicSession!.Phase == DynamicEventPhase.Exploring
-            && dynamicSession.Trigger is null
-            && dynamicSession.PendingTrigger is null
+            && (exploring || entryFrameDrawn)
             && !world.EnteringScene
             && worldTriggerTransition is null
             && worldAutoTransition is null
-            && worldFadeToRedSession is null
+            && dynamicSession.PendingAutoTransition is null
+            && worldMenuScript is null && worldMenuTransition is null
+            && worldFadeToRedSession is not { IsCompleted: false }
+            && ReferenceEquals(world.LastFadeToRedSpec, worldAppliedFadeToRedSpec)
             && world.ConsumeNeedToFadeIn())
         {
             var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-            worldCompositor.Palette.SetPalette(rgb);
-            SyncWorldPaletteColorsFromLut();
-            worldAppliedPaletteId = world.PaletteId;
-            worldAppliedNightPalette = world.NightPalette;
-        }
-
-        // 0x0053 / 0x0054 useDayPalette / useNightPalette: gated by !NeedToFadeIn (CanApplyPaletteImmediately)
-        if (worldCompositor is not null
-            && world.CanApplyPaletteImmediately
-            && worldTriggerTransition is null
-            && worldAutoTransition is null
-            && worldFadeToRedSession is null
-            && world.NightPalette != worldAppliedNightPalette)
-        {
-            var rgb = LoadWorldPaletteRgbOrDefault(world.PaletteId, world.NightPalette);
-            worldCompositor.Palette.SetPalette(rgb);
+            var spec = ScreenTransitionSpec.FadeIn(1, world.PaletteId, world.NightPalette);
+            var session = ScreenTransitionSession.Start(spec, targetPalette: rgb);
+            worldSceneFadeIn = new(Guid.Empty, session, unchecked((uint)Time.GetTicksMsec()));
+            worldCompositor.SetRedFadeRemap(false);
+            worldCompositor.Palette.SetPalette(session.CurrentPalette);
             SyncWorldPaletteColorsFromLut();
             worldAppliedPaletteId = world.PaletteId;
             worldAppliedNightPalette = world.NightPalette;
@@ -1125,6 +1213,9 @@ public partial class Main
             if (!ReferenceEquals(fadeToRedSpec, worldAppliedFadeToRedSpec))
             {
                 worldAppliedFadeToRedSpec = fadeToRedSpec;
+                if (worldCutscenePlayer is { IsOverlayVisible: true } && !worldCompositor.IsShowingBackup)
+                    worldCutscenePlayer.PresentCanvas(world.CutsceneCanvas);
+                else worldCompositor.SetRedFadeRemap(true);
                 var currentRgb = worldCompositor.Palette.CopyActivePalette();
                 worldFadeToRedSession = ScreenTransitionSession.Start(fadeToRedSpec, currentRgb, currentRgb);
                 worldFadeToRedLastTickMs = now;
@@ -1148,6 +1239,8 @@ public partial class Main
     private void RenderWorldScene(bool clearRestoreOverlay = true)
     {
         if (worldManifest is null || worldActiveScene is null || dynamicSession is null || mapScene is null) return;
+        // Redraw and fade can submit a plan before the normal end-of-update sync.
+        SyncWorldPlayerSprites(dynamicSession.World);
         var plan = BuildWorldRenderPlan(worldManifest, worldActiveScene, dynamicSession);
         WorldRenderPlan = plan;
         if (worldCompositor is not null)
@@ -1186,7 +1279,7 @@ public partial class Main
                 ? leader.StepPhase
                 : ((leader.StepPhase & 1) != 0 ? (leader.StepPhase + 1) / 2 : 0))
             : 0;
-        int leaderFrame = effectiveLeader.Direction * leaderWalkFrames + leaderStep;
+        int leaderFrame = world.ResolvePartyMemberFrame(0, effectiveLeader.Direction * leaderWalkFrames + leaderStep);
         if (!leaderSprite.Frames.ContainsKey(leaderFrame))
             leaderFrame = leaderSprite.Frames.Keys.Min();
 
@@ -1201,7 +1294,7 @@ public partial class Main
                     if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
                     int walkFrames = manifest.RoleWalkFrames.TryGetValue(pose.RoleOrSpriteId, out int wf) && wf > 0 ? wf : 3;
                     int step = walkFrames == 4 ? pose.StepFrame4 : pose.StepFrame3;
-                    int frameIdx = pose.Direction * walkFrames + step;
+                    int frameIdx = world.ResolvePartyMemberFrame(pose.PartyIndex, pose.Direction * walkFrames + step);
                     if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                     extraActors.Add(new PartyRenderActor(sid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
                 }
@@ -1209,7 +1302,7 @@ public partial class Main
                 {
                     int followerSid = pose.RoleOrSpriteId;
                     if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
-                    int frameIdx = pose.Direction * 3 + pose.StepFrame3;
+                    int frameIdx = world.ResolvePartyMemberFrame(pose.PartyIndex, pose.Direction * 3 + pose.StepFrame3);
                     if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                     extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)pose.X, (short)pose.Y, pose.Direction, leader.Layer, frameIdx));
                 }
@@ -1225,7 +1318,7 @@ public partial class Main
                 if (sid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(sid, out var sprite)) continue;
                 var trail = world.PartyTrail.Count > 1 ? world.PartyTrail[1] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
                 int walkFrames = manifest.RoleWalkFrames.TryGetValue(roleId, out int wf) && wf > 0 ? wf : 3;
-                int frameIdx = trail.Direction * walkFrames;
+                int frameIdx = world.ResolvePartyMemberFrame(i, trail.Direction * walkFrames);
                 if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                 extraActors.Add(new PartyRenderActor(sid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
             }
@@ -1235,7 +1328,7 @@ public partial class Main
                 if (followerSid <= 0 || !manifest.ResidentSceneSprites.TryGetValue(followerSid, out var sprite)) continue;
                 int slotIdx = Math.Min(3 + fi, world.PartyTrail.Count - 1);
                 var trail = slotIdx >= 0 ? world.PartyTrail[slotIdx] : new PartyTrailSlot(leader.X, leader.Y, leader.Direction);
-                int frameIdx = trail.Direction * 3;
+                int frameIdx = world.ResolvePartyMemberFrame(world.PartyRoles.Count + fi, trail.Direction * 3);
                 if (!sprite.Frames.ContainsKey(frameIdx)) frameIdx = sprite.Frames.Keys.Min();
                 extraActors.Add(new PartyRenderActor(followerSid, sprite, (short)trail.X, (short)trail.Y, trail.Direction, leader.Layer, frameIdx));
             }
@@ -1246,10 +1339,10 @@ public partial class Main
 
     private bool WorldMenuOpenableState() =>
         worldManifest is not null && menu is { Mode: ExplorationMenuMode.Closed }
-        && !WorldLoadFailureTerminal
+        && !WorldLoadFailureTerminal && worldSceneFadeIn is null
         && !WorldBattleActive
         && shop is not { Mode: not ExplorationShopMode.Closed }
-        && dynamicSession is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null }
+        && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
     private void ApplyWorldMenuInput()
@@ -1280,11 +1373,18 @@ public partial class Main
                 }
                 else
                 {
+                    // A fresh edge resets the repeat delay even if release + re-press
+                    // both arrived between updates. Never carry a hold into a new layer.
+                    ulong now = Time.GetTicksMsec();
                     if (menu.PendingSave is null && menu.PendingLoad is null
                         && pendingMenuInput.ConsumeNext() is { } key)
                     {
+                        menu.UpdateNavigationRepeat(null, now);
+                        var before = menu.Mode;
                         menu.Press(key);
+                        if (menu.Mode != before) heldMenuNavigation = null;
                     }
+                    menu.UpdateNavigationRepeat(heldMenuNavigation?.Verb, now);
 
                     if (menu.SystemSettingsRevision != lastAppliedMenuSettingsRevision)
                     {
@@ -1350,7 +1450,8 @@ public partial class Main
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
             equipFbp1: worldCutsceneManifest?.LoadFbpImage(1),
-            portraits: dynamicPortraits);
+            portraits: ResolveMenuPortraits(),
+            objectTable: worldManifest?.ObjectTable);
         AddChild(menuView);
         if (Display is not null && GodotObject.IsInstanceValid(Display))
             MoveChild(Display, GetChildCount() - 1);
@@ -1358,57 +1459,104 @@ public partial class Main
             MoveChild(worldConfirmDialogView, GetChildCount() - 1);
     }
 
+    private PalDialogueIndexedImage? ResolveWorldPortrait(int id)
+    {
+        if (dynamicPortraits is null) return null;
+        if (dynamicPortraits.TryGetValue(id, out var portrait)) return portrait;
+        // Only an explicitly configured noncanonical root can have an unlisted synthetic resource.
+        if (configuration is null || configuration.AssetRootUri == GameSceneConfiguration.DefaultAssetRootUri)
+            return null;
+        string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
+        if (!ResourceLoader.Exists(uri)) return null;
+        var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        if (image is not null) dynamicPortraits[id] = image;
+        return image;
+    }
+
+    private IReadOnlyDictionary<int, PalDialogueIndexedImage>? ResolveMenuPortraits()
+    {
+        if (dynamicSession is not null && roleLiveState is not null)
+            foreach (int role in dynamicSession.World.PartyRoles)
+                ResolveWorldPortrait(roleLiveState.Roles[role].Avatar);
+        return dynamicPortraits;
+    }
+
+    private int ReadSlotSavedTimes(int slot)
+    {
+        try
+        {
+            var bytes = storySaveStorage?.ReadSlot(slot);
+            return bytes is null || worldManifest is null ? 0 : PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity).SavedTimes;
+        }
+        catch (InvalidDataException) { return 0; }
+    }
+
+    private string ResolveSlotLabel(int index)
+    {
+        const int firstSlotWord = 43; // ui.h LOADMENU_LABEL_SLOT_FIRST
+        if (worldCampaign is not null && worldCampaign.Words.TryGetValue(firstSlotWord + index, out var label)
+            && !string.IsNullOrWhiteSpace(label)) return label;
+        return SelectedLanguage == "en" ? $"Slot {index + PlayerSaveContract.FirstSlot}" : PalTitleMenuOverlay.DefaultSlotLabels[index];
+    }
+
     private void PresentWorldMenu()
     {
         if (menuView is null || !GodotObject.IsInstanceValid(menuView)
             || menu is null || dynamicFont is null || worldPalette is null)
             return;
+        // Resolve one selected object for both the BALL preview and read-only description.
+        // A disabled row is still inspectable; do not load the entire bag on every frame.
+        int previewId = 0;
+        if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
+        {
+            var rows = menu.ItemsView();
+            if (rows.Count > 0) previewId = rows[Math.Min(menu.SelectedEquipItem, rows.Count - 1)].ObjectId;
+        }
+        else if (menu.Mode == ExplorationMenuMode.EquipItems)
+        {
+            var rows = menu.EquipItemsView();
+            if (rows.Count > 0) previewId = rows[Math.Min(menu.SelectedEquipItem, rows.Count - 1)].ObjectId;
+        }
         IReadOnlyDictionary<int, PalSprite>? bitmaps = null;
         if (worldCampaign is { ItemBitmapsDirectory: not null })
         {
-            if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
-                bitmaps = worldCampaign.LoadItemBitmapsForObjects(menu.ItemsView().Select(r => r.ObjectId));
+            if (previewId > 0)
+                bitmaps = worldCampaign.LoadItemBitmapsForObjects([previewId]);
             else if (menu.Mode == ExplorationMenuMode.ItemTargets && menu.ItemSelection > 0)
                 bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.ItemSelection]);
             else if (menu.Mode == ExplorationMenuMode.Status)
                 bitmaps = worldCampaign.LoadItemBitmapsForObjects(menu.StatusView().Equipment.Select(e => e.ObjectId));
             else if (menu.Mode == ExplorationMenuMode.EquipRoles)
-                bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.EquipRolesView().ObjectId]);
+                bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.EquipSelection]);
         }
 
-        IReadOnlyList<string>? descLines = ResolveWorldMenuScriptDesc();
+        IReadOnlyList<string>? descLines = ResolveWorldMenuScriptDesc(previewId);
         int? statusPortraitId = menu.Mode == ExplorationMenuMode.Status && dynamicSession is not null
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
-        menuView.Present(menu, dynamicFont, worldPalette, bitmaps, descLines, nowMs, statusPortraitId);
+        // Refresh on entry only: presenting the blinking cursor must not decode saves every frame.
+        if (menu.Mode == ExplorationMenuMode.SystemMenu)
+        {
+            worldSlotSavedTimes ??= Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
+                .Select(ReadSlotSavedTimes).ToArray();
+            worldSlotLabels ??= Enumerable.Range(0, PlayerSaveContract.SaveSlotCount).Select(ResolveSlotLabel).ToArray();
+        }
+        else worldSlotSavedTimes = null;
+        menuView.Present(menu, dynamicFont, worldPalette, bitmaps, descLines, nowMs, statusPortraitId,
+            saveSlotTimes: worldSlotSavedTimes, cash: worldCash?.Cash ?? 0,
+            cashLabel: worldCampaign?.Words[ExplorationShopSession.CashWord] ?? "CASH", saveSlotLabels: worldSlotLabels);
         menuView.Visible = true;
     }
 
-    private IReadOnlyList<string>? ResolveWorldMenuScriptDesc()
+    private IReadOnlyList<string>? ResolveWorldMenuScriptDesc(int previewId)
     {
         if (menu is null || worldManifest is null || worldDialogueLanguage is null || dynamicSession is null)
             return null;
         int scriptDescAddress = 0;
         var overrides = dynamicSession.World.ObjectScripts;
-        if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
-        {
-            var rows = menu.ItemsView();
-            if (rows.Count > 0)
-            {
-                int id = rows[Math.Clamp(menu.SelectedEquipItem, 0, rows.Count - 1)].ObjectId;
-                scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(id, 3, overrides);
-            }
-        }
-        else if (menu.Mode == ExplorationMenuMode.EquipItems)
-        {
-            var rows = menu.EquipItemsView();
-            if (rows.Count > 0)
-            {
-                int id = rows[Math.Clamp(menu.SelectedEquipItem, 0, rows.Count - 1)].ObjectId;
-                scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(id, 3, overrides);
-            }
-        }
+        if (previewId > 0)
+            scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(previewId, 3, overrides);
         else if (menu.Mode is ExplorationMenuMode.MagicList or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess)
         {
             if (menu.SelectedMagic > 0)
@@ -1432,11 +1580,14 @@ public partial class Main
         if (statusMemberIndex < 0 || statusMemberIndex >= party.Count)
             return null;
         int roleId = party[statusMemberIndex];
-        return roleId >= 0 && roleId < roleLiveState.Roles.Count ? roleId : null;
+        return roleLiveState.Roles.TryGetValue(roleId, out var role) ? role.Avatar : null;
     }
 
     private void FreeWorldMenuView()
     {
+        heldMenuNavigation = null;
+        worldSlotSavedTimes = null;
+        worldSlotLabels = null;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView))
         {
             menuView.GetParent()?.RemoveChild(menuView);
@@ -1575,24 +1726,19 @@ public partial class Main
 
     private void StepWorldMenuScript(TriggerScriptSession script)
     {
+        uint now = unchecked((uint)Time.GetTicksMsec());
+        bool changed = worldMenuScriptUpdates.TakeDue(now) && dynamicSession!.AdvanceMenuScriptTick(script, now);
         if (Display is not null) BindDynamicDisplay();
+        var active = dynamicSession!.Trigger ?? script;
         CompleteWorldTransitionCore(
-            script.PendingTransition,
+            active.PendingTransition,
             ref worldMenuTransitionDeadline,
             ref worldMenuTransition,
-            id => script.AcknowledgeTransition(id),
+            active.AcknowledgeTransition,
             SyncWorldConfirmState);
+        CompleteWorldAutoTransition();
         SyncWorldConfirmState();
-        if (script.Phase is TriggerScriptPhase.WaitingForSceneWait or TriggerScriptPhase.WaitingForMovement)
-        {
-            uint now = unchecked((uint)Time.GetTicksMsec());
-            if (worldMenuScriptUpdates.TakeDue(now))
-            {
-                dynamicSession!.World.AdvanceTriggerTick(script);
-                if (Display is not null) BindDynamicDisplay();
-                SyncWorldConfirmState();
-            }
-        }
+        if (changed) RenderWorldScene();
     }
 
     private void ClearWorldMenuScript()
@@ -1626,7 +1772,9 @@ public partial class Main
             MainLog.WorldSaveFailed(logger, pending.Slot, write.Reason ?? "unknown");
             return;
         }
-        worldSaveCount++;
+        worldSaveCount = outcome.Save!.SavedTimes;
+        if (worldSlotSavedTimes is not null)
+            worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
         MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
@@ -1676,6 +1824,7 @@ public partial class Main
         // Ensure follower & overridden party role sprites (0x0065) are loaded before building candidate scope
         foreach (int followerSid in save.World.Followers)
         {
+            if (followerSid == 0) continue; // Empty first slot of 0x0098(0, second).
             if (!manifest.ValidFollowerSprites.Contains(followerSid))
                 throw new InvalidDataException($"$.world.followers: follower sprite {followerSid} is not in the prepared follower closure.");
             _ = manifest.EnsureResidentSprite(followerSid, out _);
@@ -1739,6 +1888,7 @@ public partial class Main
         worldCash = roles.Cash;
         if (worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             worldCompositor.Palette.SetPalette(restoredPaletteRgb);
             worldCompositor.SetWave(0, 0);
             worldCompositor.SetShakeOffsetY(0);
@@ -1753,6 +1903,8 @@ public partial class Main
         worldAppliedPaletteId = manifest.Manifest.DefaultPaletteId;
         worldAppliedNightPalette = save.World.NightPalette;
         worldAppliedPartyCompositionVersion = newSession.World.PartyCompositionVersion;
+        worldSceneFadeIn = null;
+        worldSceneEntryWait = null;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
@@ -1932,6 +2084,8 @@ public partial class Main
         worldAutoTransitionDeadline = 0;
         worldTriggerTransition = null;
         worldAutoTransition = null;
+        worldSceneFadeIn = null;
+        worldSceneEntryWait = null;
         worldFadeToRedSession = null;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;

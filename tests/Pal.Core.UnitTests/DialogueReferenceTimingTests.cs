@@ -145,5 +145,40 @@ public class DialogueReferenceTimingTests
         Assert.Equal(DialogueDisplayPhase.Completed, display.Current.Phase);
     }
 
+    [Fact]
+    public void Tilde_holds_after_last_glyph_then_starts_a_fresh_page_and_finishes_without_a_key()
+    {
+        var display = new DialogueDisplaySession(new DialogueMessageBlock(1, 1, [
+            DialogueMessagePart.FromText("A~12ignored"), DialogueMessagePart.Clear,
+            DialogueMessagePart.FromText("B~07")]), 7, 0);
+        display.Update(24, false, false);
+        display.Update(136, false, false);
+        Assert.Equal("A", display.Current.VisibleText);
+        Assert.NotEqual(DialogueDisplayPhase.WaitingForAdvance, display.Current.Phase);
+        display.Update(1, false, false);
+        display.Update(0, false, false);
+        Assert.Equal("B", display.Current.VisibleText);
+        Assert.Equal(0, Assert.Single(display.Current.VisibleLines).LineIndex);
+        display.Update(24 + 79, false, false);
+        Assert.Equal("B", display.Current.VisibleText);
+        display.Update(1, false, false);
+        Assert.Equal(DialogueDisplayPhase.Completed, display.Current.Phase);
+    }
+
+    [Fact]
+    public void Center_keeps_colon_as_body_text_and_waits_without_palette_blink()
+    {
+        var display = new DialogueDisplaySession(new DialogueMessageBlock(1, 1, [
+            DialogueMessagePart.FromText("A：")]), 7, 0, box: "center");
+        Assert.Empty(display.Current.TitleText);
+        display.Update(48, false, false);
+        display.Update(100, false, false);
+        Assert.Equal("A：", display.Current.VisibleText);
+        Assert.Equal(DialogueDisplayPhase.WaitingForAdvance, display.Current.Phase);
+        Assert.Equal(0, display.Current.PaletteRotation);
+        display.Update(100, true, false);
+        Assert.Equal(DialogueDisplayPhase.Completed, display.Current.Phase);
+    }
+
     private static DialogueDisplaySession Create(string text) => new(new DialogueMessageBlock(1, 1, [DialogueMessagePart.FromText(text)]), 7, 0);
 }

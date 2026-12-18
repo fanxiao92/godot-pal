@@ -28,7 +28,7 @@ namespace Pal.Game.Tests;
 /// - WIN95 intro sequence (1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2)
 ///   and Title Main Menu ("新的故事" New Game + "旧的回忆" 5-slot Load Save)
 /// - Zero-breaking direct world automation entry compatibility
-/// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003B-0x003D(RngWord!=0) / 0x0005 dialog RNG coordination
+/// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003C/0x003D RNG portraits / 0x0005 restoration
 /// - 0x00A0 ending completion: automation host emits EndingCompleted and stops without GetTree().Quit();
 ///   title-menu host emits EndingCompleted and returns to Title Main Menu.</summary>
 [TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
@@ -106,6 +106,140 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 15000)]
+    public void Ending_audio_keeps_selected_cd_track_across_the_first_transition()
+    {
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest: null, videoDirectory: "res://Assets/NonexistentVideos");
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            audio.SetAvailableCdTracks([12]);
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, new IndexedCanvas64K(), audio, (_, _) => new Pal.Core.State.PaletteRgb[256]);
+            player.AdvanceEnding(deltaMs: 0, anyKeyPressed: false);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeOut);
+
+            player.AdvanceEnding(deltaMs: 10000, anyKeyPressed: false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeIn);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(audio.MusicId).IsEqual(0);
+        }
+        finally
+        {
+            compositor.Free();
+        }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Ending_rng_holds_the_first_differential_frame_until_palette_eight_is_visible()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, canvas, new Pal.Core.Audio.AudioStateMachine(), (id, _) =>
+                Enumerable.Repeat(new Pal.Core.State.PaletteRgb((byte)(id * 16), 0, 0), 256).ToArray());
+            for (int i = 0; i < 300 && session.CurrentStep?.RngSpec?.RngId != 10; i++)
+                player.AdvanceEnding(50, false);
+            AssertThat(session.CurrentStep!.RngSpec!.RngId).IsEqual(10);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)42);
+            player.AdvanceEnding(300, false);
+            AssertThat(screen.Palette.ActivePalette[42].R).IsEqual((byte)60);
+            AssertThat(canvas.Pixels[2]).IsEqual((byte)0);
+            player.AdvanceEnding(466, false);
+            AssertThat(screen.Palette.ActivePalette[42].R).IsEqual((byte)128);
+            AssertThat(player.RngFramesPresented).IsEqual(1);
+            player.AdvanceEnding(1, false);
+            AssertThat(player.RngFramesPresented).IsEqual(2);
+            AssertThat(canvas.Pixels[2]).IsEqual((byte)44);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Wavy_overlay_keeps_clipped_and_transparent_markers_out_of_the_background()
+    {
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen);
+            var canvas = new IndexedCanvas64K();
+            canvas.Clear(17);
+            var marker = new PalCutsceneSpriteFrame(2, 2, new byte[] { 7, 8, 9, 10 }, new byte[] { 255, 0, 255, 255 });
+            screen.SetWave(2, 3);
+            player.PresentWithSprites(canvas.Pixels, true, new CutsceneSpriteOverlay(marker, -1, 0));
+            AssertThat(player.CanvasRg8Buffer![640]).IsEqual((byte)17);
+            AssertThat(player.ForegroundRg8Buffer![1]).IsEqual((byte)0);
+            AssertThat(player.ForegroundRg8Buffer[640]).IsEqual((byte)10);
+            AssertThat(player.ForegroundRg8Buffer[641]).IsEqual((byte)255);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(1);
+            AssertThat(screen.FullScreenOverlayUsesWave).IsTrue();
+            player.PresentCanvas(canvas, applyWave: true);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+            player.PresentWithSprites(canvas.Pixels, true, new CutsceneSpriteOverlay(marker, 1, 1));
+            AssertThat(player.ForegroundRg8Buffer![641]).IsEqual((byte)0);
+            player.ClearOverlay();
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+            AssertThat(screen.FullScreenOverlayUsesWave).IsFalse();
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
+    public void Ending_layers_advance_at_50ms_and_hold_the_last_composition_for_color_fade()
+    {
+        using var fixture = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, canvas, new Pal.Core.Audio.AudioStateMachine(), (_, _) => new Pal.Core.State.PaletteRgb[256]);
+            for (int i = 0; i < 100 && session.CurrentStep?.Kind != EndingStepKind.PlayEndingAnimation; i++)
+                player.AdvanceEnding(50, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.PlayEndingAnimation);
+            byte Foreground(int x, int y)
+            {
+                int offset = (y * 320 + x) * 2;
+                var rg = player.ForegroundRg8Buffer!;
+                return rg[offset + 1] == 0 ? (byte)0 : rg[offset];
+            }
+            AssertThat(Foreground(220, 180)).IsEqual((byte)91);
+            AssertThat(Foreground(0, 0)).IsEqual((byte)0);
+            player.AdvanceEnding(650, false); // 600ms reveal, then frame 1
+            AssertThat(Foreground(220, 179)).IsEqual((byte)92);
+            AssertThat(Foreground(0, 0)).IsEqual((byte)82);
+            AssertThat(Foreground(0, 1)).IsEqual((byte)0);
+            player.AdvanceEnding(200 * 50, false); // Frame 201: both strips meet; rising marker is clamped.
+            AssertThat(Foreground(0, 0)).IsEqual((byte)81);
+            AssertThat(Foreground(0, 1)).IsEqual((byte)82);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)92);
+            AssertThat(player.CanvasRg8Buffer![0]).IsEqual((byte)69);
+            AssertThat(canvas.Pixels[320 * 100]).IsEqual((byte)70);
+            AssertThat(canvas.HasBackup).IsFalse();
+            player.AdvanceEnding(198 * 50 + 49, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.PlayEndingAnimation);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            AssertThat(Foreground(0, 199)).IsEqual((byte)82);
+            player.AdvanceEnding(1, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.ColorFade);
+            AssertThat(screen.WaveLevel).IsEqual(0);
+            AssertThat(canvas.Pixels[^1]).IsEqual((byte)70);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            player.AdvanceEnding(9599, false);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            player.AdvanceEnding(1, false);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+        }
+        finally { screen.Free(); }
+    }
+
     [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {
@@ -119,7 +253,7 @@ public class CutsceneTitleAndEndingTests
             var audio = new Pal.Core.Audio.AudioStateMachine();
             var session = new EndingSequenceSession(0);
             Pal.Core.State.PaletteRgb[] PaletteLoader(int id, bool night) =>
-                Enumerable.Range(0, 256).Select(i => new Pal.Core.State.PaletteRgb((byte)i, (byte)i, (byte)i)).ToArray();
+                Enumerable.Range(0, 256).Select(i => new Pal.Core.State.PaletteRgb((byte)(id * 16), (byte)i, (byte)i)).ToArray();
 
             player.StartEnding(session, canvas, audio, PaletteLoader);
 
@@ -142,6 +276,20 @@ public class CutsceneTitleAndEndingTests
             AssertThat(observedWaveRouting)
                 .OverrideFailureMessage("PlayEndingAnimation (wave=2) must route full-screen indexed frame through BgIndexViewport before BgWaveRect.")
                 .IsTrue();
+
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)0);
+            player.AdvanceEnding(300, false);
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)30);
+            AssertThat(compositor.WavePhase).IsEqual(0);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)70);
+            player.AdvanceEnding(349, false);
+            AssertThat(compositor.Palette.ActivePalette[70].R).IsEqual((byte)64);
+            AssertThat(compositor.WavePhase).IsEqual(0);
+            player.AdvanceEnding(1, false);
+            AssertThat(compositor.WavePhase).IsEqual(1);
+            player.AdvanceEnding(50, false);
+            AssertThat(canvas.Pixels[0]).IsEqual((byte)69);
+            AssertThat(canvas.Pixels[320]).IsEqual((byte)70);
 
             // Non-wavy overlay clears wave routing flag
             player.PresentCanvas(canvas, applyWave: false);
@@ -228,6 +376,41 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Title_splash_unrolls_one_row_per_tick_and_moves_multiple_independently_phased_markers()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var controller = new PalTitleMenuController(player, screen, new Pal.Core.Audio.AudioStateMachine(), _ => false);
+            controller.StartIntroSequence();
+            controller.PressConfirm();
+            byte Index(int x, int y) => player.CanvasRg8Buffer![(y * 320 + x) * 2];
+            AssertThat(Index(255, 10)).IsEqual((byte)71);
+            AssertThat(Index(255, 11)).IsEqual((byte)44);
+            controller.Advance(85);
+            AssertThat(Index(255, 11)).IsEqual((byte)71);
+            AssertThat(Index(255, 12)).IsEqual((byte)44);
+            controller.Advance(299 * 85);
+            AssertThat(Index(255, 13)).IsEqual((byte)71);
+            // After 300 ticks all nine 4x4 markers are inside the screen, below the title.
+            var markers = new List<(int X, int Y, byte Color)>();
+            for (int y = 99; y < 183; y++)
+            for (int x = 0; x < 304; x++)
+                if (Index(x, y) is 73 or 74) markers.Add((x, y, Index(x, y)));
+            AssertThat(markers.Count).IsGreater(16);
+            controller.Advance(85);
+            foreach (var point in markers.Where(p => p.X > 0))
+                AssertThat(Index(point.X - 1, point.Y)).IsEqual((byte)(point.Color == 73 ? 74 : 73));
+            controller.PressCancel();
+            AssertThat(controller.Phase).IsEqual(TitleMenuPhase.MainMenu);
+            AssertThat(Index(255, 10)).IsEqual((byte)22);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Title_intro_and_main_menu_apply_win95_bgm_and_pat_1_3_palettes()
     {
         using var cutscenes = new SyntheticCutsceneFixture();
@@ -267,7 +450,23 @@ public class CutsceneTitleAndEndingTests
             AssertThat(controller.Phase).IsEqual(TitleMenuPhase.IntroTitleSplash);
             AssertThat(controller.ActivePaletteId).IsEqual(PalTitleMenuController.TitleSplashPaletteId);
             AssertThat(controller.GetSnapshot().ActivePaletteId).IsEqual(1);
+            AssertThat(compositor.Palette.ActivePalette[0].R).IsEqual((byte)0);
+            byte Background(int y) => player.CanvasRg8Buffer![y * 320 * 2];
+            AssertThat(Background(0)).IsEqual((byte)33);
+            AssertThat(Background(1)).IsEqual((byte)44);
+            controller.Advance(84);
+            AssertThat(Background(1)).IsEqual((byte)44);
+            controller.Advance(1);
+            AssertThat(Background(1)).IsEqual((byte)33);
+            controller.Advance(7415);
+            AssertThat(compositor.Palette.ActivePalette[0].R).IsEqual((byte)20);
+            AssertThat(Background(88)).IsEqual((byte)33);
+            AssertThat(Background(89)).IsEqual((byte)44);
+            controller.Advance(7500);
             AssertThat(compositor.Palette.CopyActivePalette()[0].R).IsEqual((byte)40); // 1 * 30 + 10
+            controller.Advance(2000);
+            AssertThat(Background(198)).IsEqual((byte)33);
+            AssertThat(Background(199)).IsEqual((byte)44);
             AssertThat(audio.MusicId).IsEqual(PalTitleMenuController.TitleSplashBgmMusicId);
             AssertThat(audio.MusicId).IsEqual(5);
 
@@ -445,14 +644,72 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 20000)]
+    public void Single_frame_rng_owns_the_full_fade_and_skip_restores_the_target_palette()
+    {
+        using var fixture = new SyntheticCutsceneFixture();
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var target = Enumerable.Repeat(new Pal.Core.State.PaletteRgb(128, 64, 32), 256).ToArray();
+            var spec = new RngPlaybackSpec(1, 1, 1, 16, false);
+            AssertThat(player.StartRngPlayback(spec, canvas, true, target)).IsTrue();
+            AssertThat(player.AdvanceRngPlayback(300).Completed).IsFalse();
+            AssertThat(screen.Palette.ActivePalette[44].R).IsEqual((byte)60);
+            AssertThat(player.AdvanceRngPlayback(299).Completed).IsFalse();
+            AssertThat(player.AdvanceRngPlayback(1).Completed).IsTrue();
+            AssertThat(screen.Palette.ActivePalette[44]).IsEqual(target[44]);
+            AssertThat(player.RngFramesPresented).IsEqual(1);
+            AssertThat(player.StartRngPlayback(spec, canvas, true, target)).IsTrue();
+            player.StopRngPlayback();
+            AssertThat(player.IsRngPlaying).IsFalse();
+            AssertThat(screen.Palette.ActivePalette[44]).IsEqual(target[44]);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Deferred_rng_reveals_the_first_frame_before_decoding_the_second()
+    {
+        using var world = new SyntheticCutsceneWorldFixture(0, 1, BuildCommandsJson(
+            (0, """{"op":"end","mode":"keep"}"""),
+            (0x0050, """{"op":"fadeOut","delay":1}"""),
+            (0x0036, """{"op":"setPlayingRng","rngId":1}"""),
+            (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
+            (0, """{"op":"end","mode":"keep"}""")));
+        using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
+        using var host = new CutsceneWorldHost(GameSceneConfiguration.Create(assetRootUri: world.AssetRootUri, titleMenu: false));
+        await host.Wait(() => !host.Main.Dynamic!.World.EnteringScene);
+        var player = host.Main.WorldCutscenePlayer!;
+        var palette = host.Main.WorldCompositor!.Palette;
+        bool sawIntermediate = false;
+        void Sample()
+        {
+            if (player.RngFramesPresented == 1 && palette.ActivePalette[42].R is > 0 and < 126)
+                sawIntermediate = true;
+        }
+        host.Main.UpdateCompleted += Sample;
+        try
+        {
+            host.Tap(Key.Enter);
+            await host.Wait(() => player.RngFramesPresented == 2);
+        }
+        finally { host.Main.UpdateCompleted -= Sample; }
+        AssertThat(sawIntermediate).IsTrue();
+        AssertThat(palette.ActivePalette[42].R).IsEqual((byte)126);
+        AssertThat(host.Main.Dynamic!.World.NeedToFadeIn).IsFalse();
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task Rng_playback_dialog_backup_0x0005_restore_and_0x0076_clear_route_through_Route_C_compositor()
     {
         // Object 1 trigger (L0001):
         //   L0001: 0x0036 setPlayingRng(1)
         //   L0002: 0x0037 playRng(start=0, end=0, speed=16)  -> paints frame 0 & frame 1 onto 64KB CutsceneCanvas
-        //   L0003: 0x003B setDialog(box="center", rngWord=1) -> backs up CutsceneCanvas & enters PlayingRng=true
-        //   L0004: 0x0005 redraw(frames=1)                   -> restores CutsceneCanvas backup (RestoreRngBackup=true)
+        //   L0003: RNG portrait backs up the still frame.
+        //   L0004: restoring it must ignore the normal redraw delay.
         //   L0005: 0x0076 showFbp(fbpId=0xFFFF)              -> WIN95 clears CutsceneCanvas to 0 (ScreenClearRevision++)
         //   L0006: end keep
         using var world = new SyntheticCutsceneWorldFixture(
@@ -462,8 +719,8 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}"""),
                 (0x0036, """{"op":"setPlayingRng","rngId":1}"""),
                 (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
-                (0x003B, """{"op":"setDialog","box":"center","color":0,"rngWord":1}"""),
-                (0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":0}"""),
+                (0x003C, """{"op":"setDialog","box":"upper","portraitId":1,"color":0,"rngWord":1}"""),
+                (0x0005, """{"op":"redraw","delayUnits":100,"updateGestures":1}"""),
                 (0x0076, """{"op":"showFbp","fbpId":65535,"fade":0}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
@@ -476,8 +733,11 @@ public class CutsceneTitleAndEndingTests
 
         // Trigger Object 1 to run the full RNG -> dialog backup -> 0x0005 restore -> 0x0076 clear chain
         host.Tap(Key.Enter);
-        await host.Wait(() => host.Main.Dynamic!.World.ScreenClearRevision >= 1
-            && host.Main.Dynamic.Trigger is null);
+        await host.Wait(() => host.Main.Dynamic!.World.ScreenRestoreRevision == 1);
+        int restoredAt = host.Updates;
+        await host.Wait(() => host.Updates > restoredAt);
+        AssertThat(host.Main.Dynamic!.World.ScreenClearRevision).IsEqual(1);
+        await host.Wait(() => host.Main.Dynamic.Trigger is null);
 
         host.AssertHealthy();
         AssertThat(host.Main.Dynamic!.World.CurrentPlayingRng).IsEqual(1);
@@ -647,11 +907,26 @@ public class CutsceneTitleAndEndingTests
         public SyntheticCutsceneFixture(bool includeEndingWaveFbp = false, bool includeBattlefield0Fbp = false, string? outputUri = null)
         {
             string id = Guid.NewGuid().ToString("N");
-            inputDir = Path.Combine(Path.GetTempPath(), "pal-cutscene-test-in-" + id);
+            // PrepareCutscenes requires input outside the Godot project (tests/Pal.Game.Tests).
+            inputDir = Path.Combine(GameProjectMount.RepositoryRoot, "tests", "pal-cutscene-test-in-" + id);
             OutputUri = outputUri ?? ("res://Assets/RuntimeTests/cutscene-test-out-" + id);
             outputDir = ProjectSettings.GlobalizePath(OutputUri);
             if (outputUri is not null && Directory.Exists(outputDir)) Directory.Delete(outputDir, true);
+            try
+            {
+                PrepareResult = PrepareFixture(includeEndingWaveFbp, includeBattlefield0Fbp);
+            }
+            catch (Exception failure)
+            {
+                // A failed constructor never reaches the caller's using statement.
+                try { Dispose(); }
+                catch (AggregateException cleanup) { throw new AggregateException(failure, cleanup); }
+                throw;
+            }
+        }
 
+        private PrepareCutscenesResult PrepareFixture(bool includeEndingWaveFbp, bool includeBattlefield0Fbp)
+        {
             Directory.CreateDirectory(Path.Combine(inputDir, "rng"));
             Directory.CreateDirectory(Path.Combine(inputDir, "fbp"));
             Directory.CreateDirectory(Path.Combine(inputDir, "sprites"));
@@ -660,11 +935,14 @@ public class CutsceneTitleAndEndingTests
             byte[] prng6 = SerializePrngV1(Rng6Frame0, Rng6Frame1);
             File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0001.bin"), prng1);
             File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0006.bin"), prng6);
+            File.WriteAllBytes(Path.Combine(inputDir, "rng", "rng_0010.bin"), prng1);
 
             byte[] fbp2 = new byte[64000]; Array.Fill(fbp2, (byte)22);
             byte[] fbp3 = new byte[64000]; Array.Fill(fbp3, (byte)33);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0002.bin"), fbp2);
             File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0003.bin"), fbp3);
+            byte[] fbp4 = new byte[64000]; Array.Fill(fbp4, (byte)44);
+            File.WriteAllBytes(Path.Combine(inputDir, "fbp", "fbp_0004.bin"), fbp4);
 
             var fbpEntries = new List<object>
             {
@@ -677,6 +955,11 @@ public class CutsceneTitleAndEndingTests
                 {
                     id = 3, indicesPath = "fbp/fbp_0003.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
                     sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('4', 64), indicesSha256 = Sha256Hex(fbp3)
+                },
+                new
+                {
+                    id = 4, indicesPath = "fbp/fbp_0004.bin", format = "indexed-8bit-raw", width = 320, height = 200, byteLength = 64000,
+                    sourceArchive = "fbp.mkf", sourceChunkBytes = 1000, sourceSha256 = new string('5', 64), indicesSha256 = Sha256Hex(fbp4)
                 }
             };
 
@@ -709,8 +992,24 @@ public class CutsceneTitleAndEndingTests
                 });
             }
 
-            byte[] mgo71 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0071.json"), 71, 4, 4, 71, frameCount: 1);
-            byte[] mgo73 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0073.json"), 73, 4, 4, 73, frameCount: 2);
+            var sprites = new List<object>();
+            void AddMarker(int id, int height, byte color, int frameCount)
+            {
+                string spritePath = $"sprites/mgo_{id:D4}.json";
+                var bytes = WriteMgoSprite(Path.Combine(inputDir, spritePath), id, 4, height, color, frameCount);
+                sprites.Add(new
+                {
+                    id, spritePath, frameCount, sourceArchive = "mgo.mkf", sourceChunkBytes = 64,
+                    sourceSha256 = new string('5', 64), spriteSha256 = Sha256Hex(bytes)
+                });
+            }
+            AddMarker(71, 4, 71, 1);
+            AddMarker(73, 4, 73, 2);
+            if (includeEndingWaveFbp)
+            {
+                AddMarker(571, 200, 81, 2);
+                AddMarker(572, 4, 91, 4);
+            }
 
             File.WriteAllText(Path.Combine(inputDir, "cutscene-manifest.json"), JsonSerializer.Serialize(new
             {
@@ -735,28 +1034,22 @@ public class CutsceneTitleAndEndingTests
                         id = 6, binaryPath = "rng/rng_0006.bin", format = "prng-v1", width = 320, height = 200,
                         frameCount = 2, totalBytecodeBytes = Rng6Frame0.Length + Rng6Frame1.Length, binaryByteLength = prng6.Length,
                         sourceArchive = "rng.mkf", sourceChunkBytes = 64, sourceSha256 = new string('2', 64), binarySha256 = Sha256Hex(prng6)
+                    },
+                    new
+                    {
+                        id = 10, binaryPath = "rng/rng_0010.bin", format = "prng-v1", width = 320, height = 200,
+                        frameCount = 2, totalBytecodeBytes = Rng1Frame0.Length + Rng1Frame1.Length, binaryByteLength = prng1.Length,
+                        sourceArchive = "rng.mkf", sourceChunkBytes = 64, sourceSha256 = new string('1', 64), binarySha256 = Sha256Hex(prng1)
                     }
                 },
                 emptyRngIds = Array.Empty<int>(),
                 fbpImages = fbpEntries.ToArray(),
                 emptyFbpIds = Array.Empty<int>(),
-                mgoSprites = new object[]
-                {
-                    new
-                    {
-                        id = 71, spritePath = "sprites/mgo_0071.json", frameCount = 1,
-                        sourceArchive = "mgo.mkf", sourceChunkBytes = 64, sourceSha256 = new string('5', 64), spriteSha256 = Sha256Hex(mgo71)
-                    },
-                    new
-                    {
-                        id = 73, spritePath = "sprites/mgo_0073.json", frameCount = 2,
-                        sourceArchive = "mgo.mkf", sourceChunkBytes = 64, sourceSha256 = new string('6', 64), spriteSha256 = Sha256Hex(mgo73)
-                    }
-                },
+                mgoSprites = sprites,
                 emptyMgoIds = Array.Empty<int>()
             }));
 
-            PrepareResult = PrepareCutscenes.Prepare(inputDir, outputDir);
+            return PrepareCutscenes.Prepare(inputDir, outputDir);
         }
 
         private static byte[] SerializePrngV1(params byte[][] frames)
@@ -1015,7 +1308,7 @@ public class CutsceneTitleAndEndingTests
 
             const string menuGlyphs =
                 "0123456789:/ *X-()%" +
-                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消" +
+                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消金钱" +
                 "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
                 "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -1027,6 +1320,8 @@ public class CutsceneTitleAndEndingTests
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
             SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.tres", font);
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Portrait-001.tres",
+                Synthetic.SyntheticIndexedFrame.CreateDialogueImage(48, 48, 21, sha));
             SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.tres", new PalDialogueLanguage { FormatVersion = 1, Language = "zh-Hans", SourceIdentity = sha });
             for (int i = 0; i < 3; i++)
             {

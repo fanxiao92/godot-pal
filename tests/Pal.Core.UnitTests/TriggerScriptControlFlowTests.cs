@@ -43,7 +43,8 @@ public class TriggerScriptControlFlowTests
         var outer = Assert.IsType<TriggerDialogueRequest>(script.PendingDisplay);
         Assert.Equal(60, script.Caller);
         Assert.Equal(61, Assert.Single(outer.MessageReferences).StartMessageId);
-        Assert.Equal(59, outer.Context.PortraitId);
+        // PAL_EndDialog resets the callee's portrait and formatting before the caller resumes.
+        Assert.Equal(new TriggerDialogueContext("upper", 0, 0x4F, false, 24), outer.Context);
         Assert.False(script.ScriptSuccess);
         Assert.Equal(1, script.ReturnEntry);
         Assert.Equal(new TriggerPosition("shared", "L0002", 2), Assert.Single(outer.MessageReferences).Position);

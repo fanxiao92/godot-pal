@@ -62,8 +62,10 @@ public class DynamicEventSessionCampaignTests
         return (campaign, rules, battleContent);
     }
 
-    [Fact]
-    public void FullRosterBattleContent_ProjectsDynamicPartyFromWorldAndResumesAfterWin()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FullRosterBattleContent_ProjectsDynamicPartyFromWorldAndResumesAfterWin(bool storyAuto)
     {
         var (campaign, rules, battleContent) = BuildSixRoleCampaign();
         var newGame = DynamicEventWorld.CreateNewGame(campaign);
@@ -112,6 +114,7 @@ public class DynamicEventSessionCampaignTests
         session.Update(200);
         Assert.NotNull(session.PendingTrigger);
 
+        world.AutoBattle = storyAuto;
         var trigger = session.StartTrigger(session.PendingTrigger!.Id);
         Assert.Equal(TriggerScriptPhase.WaitingForBattle, trigger.Phase);
         Assert.Equal([0, 3], world.PartyRoles.ToArray());
@@ -121,18 +124,26 @@ public class DynamicEventSessionCampaignTests
         Assert.Equal(0, req.Session.Current.Players[0].RoleId);
         Assert.Equal(3, req.Session.Current.Players[1].RoleId);
 
-        // Both players attack slot 0 -> enemy dies -> Won
-        req.Session.SelectAttack(0, 0);
-        req.Session.SelectAttack(1, 0);
-        while (req.Session.Current.Phase == ClassicBattlePhase.Resolving)
-            req.Session.Advance();
+        Assert.Equal(storyAuto, req.Session.Current.AutoBattle);
+        if (!storyAuto)
+        {
+            Assert.Equal(ClassicBattlePhase.Selecting, req.Session.Current.Phase);
+            req.Session.SelectAttack(0, 0);
+            req.Session.SelectAttack(1, 0);
+        }
+        Assert.Equal(ClassicBattlePhase.Resolving, req.Session.Current.Phase);
+        Assert.All(req.Session.Current.Players, player => Assert.Equal(0, player.SelectedEnemySlot));
+        Assert.True(req.Session.Advance());
 
         Assert.NotNull(req.Session.Result);
         Assert.Equal(ClassicBattlePhase.Won, req.Session.Result!.Outcome);
         Assert.Equal(0u, newGame.CashLiveState.Cash);
         Assert.Equal(120u, req.Session.Result.State.Cash);
 
+        Assert.False(trigger.AcknowledgeBattle(Guid.NewGuid(), req.Session.Result));
+        Assert.Equal(storyAuto, world.AutoBattle);
         Assert.True(trigger.AcknowledgeBattle(req.Id, req.Session.Result));
+        Assert.False(world.AutoBattle);
         Assert.Equal(120u, newGame.CashLiveState.Cash);
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(0, world.AllObjects.Single(o => o.Id == 2).State);
@@ -171,6 +182,13 @@ public class DynamicEventSessionCampaignTests
         session.Update(200);
         var trigger = session.StartTrigger(session.PendingTrigger!.Id);
 
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, trigger.Phase);
+        var popup = Assert.IsType<TriggerTransitionRequest>(trigger.PendingTransition);
+        Assert.Equal(("showCollectedItem", 202), (popup.Kind, popup.Parameter));
+        Assert.Equal(1, newGame.InventoryLiveState.GetAmount(202));
+        Assert.False(trigger.AcknowledgeTransition(Guid.NewGuid()));
+        Assert.True(trigger.AcknowledgeTransition(popup.Id));
+        Assert.False(trigger.AcknowledgeTransition(popup.Id));
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(3, world.CollectValue);
         Assert.Equal(202, trigger.LastTransformedItemId);

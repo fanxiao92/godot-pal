@@ -29,7 +29,12 @@ public static class PlayerSaveJson
         "roleId", "level", "hp", "maxHp", "mp", "maxMp", "primaryExperience", "hiddenExperience",
         "equipment", "magics", "coveredByRoleId", "attack", "magicPower", "defense", "dexterity", "fleeRate",
     };
-    private static readonly string[] RoleOptionalFields = { "spriteNum", "battleSprite" };
+    private static readonly string[] RoleOptionalFields =
+    {
+        "spriteNum", "battleSprite", "avatar", "nameWord", "attackAll", "poisonResistance",
+        "elementalResistance", "walkFrames", "cooperativeMagic", "deathSound", "attackSound",
+        "weaponSound", "criticalSound", "magicSound", "coverSound", "dyingSound"
+    };
     private static readonly string[] ExperienceFields = { "value", "level", "count" };
     private static readonly string[] InventorySlotFields = { "itemId", "amount", "amountInUse" };
     private static readonly string[] LeaderFields = { "x", "y", "direction", "layer", "stepPhase" };
@@ -96,6 +101,25 @@ public static class PlayerSaveJson
                     writer.WriteNumber("spriteNum", spriteNum);
                 if (role.BattleSprite is { } battleSprite)
                     writer.WriteNumber("battleSprite", battleSprite);
+                if (role.Avatar is { } avatar) writer.WriteNumber("avatar", avatar);
+                if (role.NameWord is { } nameWord) writer.WriteNumber("nameWord", nameWord);
+                if (role.AttackAll is { } attackAll) writer.WriteNumber("attackAll", attackAll);
+                if (role.PoisonResistance is { } poisonResistance) writer.WriteNumber("poisonResistance", poisonResistance);
+                if (role.ElementalResistance is { } elementalResistance)
+                {
+                    writer.WriteStartArray("elementalResistance");
+                    foreach (int word in elementalResistance) writer.WriteNumberValue(word);
+                    writer.WriteEndArray();
+                }
+                if (role.WalkFrames is { } walkFrames) writer.WriteNumber("walkFrames", walkFrames);
+                if (role.CooperativeMagic is { } cooperativeMagic) writer.WriteNumber("cooperativeMagic", cooperativeMagic);
+                if (role.DeathSound is { } deathSound) writer.WriteNumber("deathSound", deathSound);
+                if (role.AttackSound is { } attackSound) writer.WriteNumber("attackSound", attackSound);
+                if (role.WeaponSound is { } weaponSound) writer.WriteNumber("weaponSound", weaponSound);
+                if (role.CriticalSound is { } criticalSound) writer.WriteNumber("criticalSound", criticalSound);
+                if (role.MagicSound is { } magicSound) writer.WriteNumber("magicSound", magicSound);
+                if (role.CoverSound is { } coverSound) writer.WriteNumber("coverSound", coverSound);
+                if (role.DyingSound is { } dyingSound) writer.WriteNumber("dyingSound", dyingSound);
                 writer.WriteEndObject();
             }
             writer.WriteEndArray();
@@ -408,12 +432,7 @@ public static class PlayerSaveJson
                     $"{path}.hiddenExperience: expected at most {PlayerSaveContract.MaxHiddenExperienceTracks} named tracks.");
             hidden.Add(property.Name, Experience(property.Value, $"{path}.hiddenExperience.{property.Name}"));
         }
-        int? spriteNum = element.TryGetProperty("spriteNum", out JsonElement spriteNumElement)
-            ? Integer(spriteNumElement, path + ".spriteNum")
-            : null;
-        int? battleSprite = element.TryGetProperty("battleSprite", out JsonElement battleSpriteElement)
-            ? Integer(battleSpriteElement, path + ".battleSprite")
-            : null;
+        int? Optional(string name) => element.TryGetProperty(name, out var value) ? Integer(value, path + "." + name) : null;
         return new PlayerSaveRole(
             Integer(element.GetProperty("roleId"), path + ".roleId"),
             Integer(element.GetProperty("level"), path + ".level"),
@@ -431,8 +450,16 @@ public static class PlayerSaveJson
             Integer(element.GetProperty("defense"), path + ".defense"),
             Integer(element.GetProperty("dexterity"), path + ".dexterity"),
             Integer(element.GetProperty("fleeRate"), path + ".fleeRate"),
-            spriteNum,
-            battleSprite);
+            Optional("spriteNum"), Optional("battleSprite"), Optional("avatar"), Optional("nameWord"),
+            Optional("attackAll"), Optional("poisonResistance"),
+            element.TryGetProperty("elementalResistance", out _) ? WordArrayField(element, "elementalResistance", path, 5, 5) : null,
+            Optional("walkFrames"), Optional("cooperativeMagic"),
+            new PlayerSaveRoleSounds
+            {
+                Death = Optional("deathSound"), Attack = Optional("attackSound"), Weapon = Optional("weaponSound"),
+                Critical = Optional("criticalSound"), Magic = Optional("magicSound"),
+                Cover = Optional("coverSound"), Dying = Optional("dyingSound")
+            });
     }
 
     private static PlayerSaveWorld World(JsonElement element)

@@ -601,6 +601,7 @@ public sealed class RetailVerbsTests
     [InlineData(100, 150, 20, 50, 0, 100, 20, false)]
     [InlineData(100, 150, 20, 50, -20, 80, 0, true)]
     [InlineData(150, 150, 50, 50, 10, 150, 50, false)]
+    [InlineData(151, 150, 51, 50, 0, 150, 50, true)]
     [InlineData(0, 150, 20, 50, 10, 0, 20, false)]
     [InlineData(1, 150, 20, 50, -1, 0, 19, true)]
     [InlineData(32767, 65535, 32767, 65535, 1, 0, 0, true)]
