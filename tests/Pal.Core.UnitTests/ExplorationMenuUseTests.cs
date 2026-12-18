@@ -132,6 +132,110 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Full_bag_preserves_the_last_stock_row_instead_of_overflowing_with_equipped_copies()
+    {
+        var inventory = new InventoryLiveState(Enumerable.Range(300, InventoryLiveState.Capacity)
+            .Select(id => new InventorySlot(id, 1, 0)).ToArray());
+        var (menu, _, _) = Menu(inventory, longList: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.End);
+        Assert.Equal(255, menu.SelectedEquipItem);
+        Assert.Equal(256, menu.ItemsView().Count);
+        Assert.Equal(555, menu.ItemsView()[menu.SelectedEquipItem].ObjectId);
+
+        // Using up the first stack must reclaim its slot without closing the main menu.
+        menu.Press(ExplorationMenuKey.Home);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        menu.Press(ExplorationMenuKey.Cancel);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        Assert.Equal(301, inventory.Slots[0].ItemId);
+        Assert.True(menu.ItemsView()[255].Equipped);
+        Assert.Equal(1, inventory.AddItem(556, 1));
+        Assert.Equal(556, menu.ItemsView()[255].ObjectId);
+    }
+
+    [Fact]
+    public void Items_browse_unusable_and_reserved_stock_in_bag_order_but_only_confirm_available_items()
+    {
+        var inventory = new InventoryLiveState([new(302, 7, 0), new(901, 0, 0), new(301, 1, 1), new(300, 2, 0)]);
+        var (menu, _, _) = Menu(inventory, wearsUsable: false);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal([302, 301, 300], menu.ItemsView().Select(row => row.ObjectId));
+        Assert.Equal(("暗器", 7), (menu.ItemsView()[0].Name, menu.ItemsView()[0].Amount));
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Null(menu.PendingItemUse);
+        Assert.Equal(ExplorationMenuMode.Items, menu.Mode);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(300, menu.ItemTargetsView().ObjectId);
+        Assert.Equal(7, inventory.GetAmount(302));
+    }
+
+    [Fact]
+    public void Held_navigation_repeats_after_200_then_75_ms_without_catchup_or_leaking_into_targets()
+    {
+        var (menu, _, _) = Menu();
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1000);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1200);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1201);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1276);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Right, 1277);
+        Assert.Equal(3, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(null, 1300);
+        menu.Press(ExplorationMenuKey.Left);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 1400);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 2500);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 2576);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Left, 3000);
+        Assert.Equal(0, menu.SelectedUseRole);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Confirm, 3100);
+        menu.UpdateNavigationRepeat(ExplorationMenuKey.Confirm, 3600);
+        Assert.Null(menu.PendingItemUse);
+    }
+
+    [Fact]
+    public void Item_grid_pages_twenty_one_entries_and_clamps_to_the_short_last_row()
+    {
+        var stock = Enumerable.Range(300, 23).Select(id => new InventorySlot(id, 1, 0)).ToArray();
+        var (menu, _, _) = Menu(new InventoryLiveState(stock), wearsUsable: false, longList: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Down);
+        Assert.Equal(3, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Left);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.PageDown);
+        Assert.Equal(22, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.PageUp);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Home);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.End);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(322, menu.ItemTargetsView().ObjectId);
+    }
+
+    [Fact]
     public void Item_bitmap_word_binds_the_ball_chunk_identity_through_both_item_pages()
     {
         // #218: the authored binding carries rgObject item.wBitmap — the BALL chunk the item
@@ -156,6 +260,29 @@ public sealed class ExplorationMenuUseTests
             => new TriggerBattleContent(content.InitialRoles.Values.ToArray(), content.Players,
                 content.GrowthByRole, content.EnemyTeams,
                 useMenu: [new BattleUseMenuBinding(300, true, false, 65536)])).Message);
+    }
+
+    [Fact]
+    public void Item_target_refreshes_permanent_stat_changes_and_stock_after_each_use()
+    {
+        var (menu, _, roles) = Menu(livePanel: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Confirm);
+        var before = menu.ItemTargetsView();
+        Assert.Equal((2, 2, 0), (before.Amount, before.Attributes.Level, before.Attributes.Attack));
+        menu.Press(ExplorationMenuKey.Confirm);
+        roles.AddField(0, 17, 12);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        var after = menu.ItemTargetsView();
+        Assert.Equal((1, 12), (after.Amount, after.Attributes.Attack));
+        menu.Press(ExplorationMenuKey.Right);
+        var stats = menu.ItemTargetsView().Attributes;
+        Assert.Equal((35, 5, 18, 99, 2), (stats.Attack, stats.MagicPower, stats.Defense, stats.Dexterity, stats.FleeRate));
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.CompleteItemUse(menu.PendingItemUse!.Id, true);
+        Assert.Equal(0, menu.ItemTargetsView().Amount);
     }
 
     [Fact]
@@ -285,7 +412,8 @@ public sealed class ExplorationMenuUseTests
 
     private static (ExplorationMenuSession menu, InventoryLiveState inventory, RoleLiveState roles) Menu(
         InventoryLiveState? inventory = null, bool noUseMenu = false, bool noInventory = false,
-        bool duplicateBinding = false, bool missingItemWord = false, int role1Hp = 95, bool wearsUsable = true)
+        bool duplicateBinding = false, bool missingItemWord = false, int role1Hp = 95, bool wearsUsable = true,
+        bool longList = false, bool livePanel = false)
     {
         int[] role1Equipment = wearsUsable ? [901, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0];
         var roles = new RoleLiveState([Role(0, 100, [0, 0, 0, 0, 0, 0]), Role(1, role1Hp, role1Equipment)]);
@@ -307,6 +435,7 @@ public sealed class ExplorationMenuUseTests
             [60101] = "小侠",
             [300] = "丹药",
             [301] = "符咒",
+            [302] = "暗器",
             [901] = "头带",
         };
         if (missingItemWord) words.Remove(901);
@@ -317,6 +446,11 @@ public sealed class ExplorationMenuUseTests
             : duplicateBinding ? [new BattleUseMenuBinding(300, true, false, 37), new BattleUseMenuBinding(300, false, true, 41)]
             : [new BattleUseMenuBinding(300, true, false, 37), new BattleUseMenuBinding(301, true, true, 41),
                new BattleUseMenuBinding(901, false, false, 252)];
+        if (longList)
+        {
+            foreach (int id in Enumerable.Range(302, 255)) words[id] = $"I{id}";
+            useMenu = [.. useMenu!, .. Enumerable.Range(302, 21).Select(id => new BattleUseMenuBinding(id, true, false, 0))];
+        }
         int[][] grid = [[0, 0, 0, 0, 0, 0], role1Equipment, [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
         var equipmentObjects = new Dictionary<int, BattleEquipmentObject>
         {
@@ -328,7 +462,7 @@ public sealed class ExplorationMenuUseTests
         var session = new ExplorationMenuSession(
             [new(ExplorationMenuPage.Status, ExplorationMenuSession.StatusEntryWord),
              new(ExplorationMenuPage.Items, ExplorationMenuSession.ItemsEntryWord)],
-            [new ExplorationMenuMember(0, 60100, false, 40, 6, 20, 100, 3),
+            [new ExplorationMenuMember(0, 60100, livePanel, 40, 6, 20, 100, 3),
              new ExplorationMenuMember(1, 60101, false, 35, 5, 18, 99, 2)],
             roles, equipment,
             new Dictionary<int, ClassicBattleGrowthData>

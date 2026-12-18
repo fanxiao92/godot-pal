@@ -55,6 +55,7 @@ public partial class Main : Node2D
     private PalMenuView? menuView;
     private bool menuOpenPressed;
     private readonly List<ExplorationMenuKey> pendingMenuKeys = new();
+    private (Key Physical, ExplorationMenuKey Verb)? heldMenuNavigation;
     internal ExplorationShopSession? shop;
     internal PalShopView? shopView;
     internal Guid shopRequestId;
@@ -178,12 +179,42 @@ public partial class Main : Node2D
         _ => ExplorationMenuKey.Right,
     };
 
+    private static ExplorationMenuKey? ExtraMenuKey(Key key) => key switch
+    {
+        Key.Kp8 => ExplorationMenuKey.Up,
+        Key.Kp2 => ExplorationMenuKey.Down,
+        Key.Kp4 => ExplorationMenuKey.Left,
+        Key.Kp6 => ExplorationMenuKey.Right,
+        Key.Pageup or Key.Kp9 => ExplorationMenuKey.PageUp,
+        Key.Pagedown or Key.Kp3 => ExplorationMenuKey.PageDown,
+        Key.Home or Key.Kp7 => ExplorationMenuKey.Home,
+        Key.End or Key.Kp1 => ExplorationMenuKey.End,
+        _ => null,
+    };
+
     private static Color[] Palette(PalSceneData scene) => Enumerable.Range(0, 256).Select(i =>
         new Color(scene.Palette.Rgb[i * 3] / 255f, scene.Palette.Rgb[i * 3 + 1] / 255f, scene.Palette.Rgb[i * 3 + 2] / 255f)).ToArray();
+
+    private void QueueMenuNavigation(InputEventKey key, ExplorationMenuKey verb)
+    {
+        if (key.Pressed && !key.Echo)
+        {
+            pendingMenuKeys.Add(verb);
+            heldMenuNavigation = (key.Keycode, verb);
+        }
+        GetViewport().SetInputAsHandled();
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what is (int)NotificationApplicationFocusOut or (int)NotificationWMWindowFocusOut)
+            heldMenuNavigation = null;
+    }
 
     public override void _Input(InputEvent @event)
     {
         if (Failure is not null || exited || @event is not InputEventKey key) return;
+        if (!key.Pressed && heldMenuNavigation?.Physical == key.Keycode) heldMenuNavigation = null;
         // Global F11 borderless fullscreen toggle (M10-A12): works across all modes and never
         // repurposes Key.Alt (preserved as original kKeyMenu).
         if (key.Keycode == Key.F11)
@@ -208,6 +239,13 @@ public partial class Main : Node2D
         {
             if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
+            if (menu is { Mode: not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
+                or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess) }
+                && ExtraMenuKey(key.Keycode) is { } navigation)
+            {
+                QueueMenuNavigation(key, navigation);
+                return;
+            }
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
@@ -219,12 +257,8 @@ public partial class Main : Node2D
                 }
                 if (menu is { Mode: not ExplorationMenuMode.Closed })
                 {
-                    if (key.Pressed)
-                    {
-                        if (!key.Echo) pendingMenuKeys.Add(DirectionMenuKey(i / 2));
-                        GetViewport().SetInputAsHandled();
-                    }
-                    else dynamicSession?.Release((ExplorationKey)i);
+                    QueueMenuNavigation(key, DirectionMenuKey(i / 2));
+                    if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
                     return;
                 }
                 if (shop is { Mode: not ExplorationShopMode.Closed })

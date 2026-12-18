@@ -624,6 +624,7 @@ public class RouteCUiFoundationTests
             if (menu.Mode == ExplorationMenuMode.Closed) menu.Open();
             while (menu.SelectedEntry != 1) menu.Press(ExplorationMenuKey.Down);
             menu.Press(ExplorationMenuKey.Confirm); // EquipItems
+            menu.Press(ExplorationMenuKey.Right); // skip item 150
             menu.Press(ExplorationMenuKey.Confirm); // EquipRoles
             AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.EquipRoles);
             view.Present(menu, font, palette, itemBitmaps, nowMs: 250);

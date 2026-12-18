@@ -378,6 +378,10 @@ public sealed class ClassicBattleLifecycleSessionTests
         Assert.Equal(ClassicBattlePhase.Won, session.Completion!.Outcome);
         BattleRoleSnapshot settled = session.Current.Role;
         Assert.Equal(3, settled.Level);
+        var report = Assert.Single(session.VictorySettlement!.Growth);
+        Assert.Equal(new BattleGrowthPanel(2, 100, 150, 20, 50, 0, 0, 0, 0, 0), report.BeforeLevelUp);
+        Assert.Equal(new BattleGrowthPanel(3, 167, 167, 63, 63, 5, 4, 3, 2, 2), report.AfterLevelUp);
+        Assert.Equal(new[] { 10 }, report.LearnedMagics);
         Assert.Equal(169, settled.MaxHp); // 150 +10+7, hidden health +2
         Assert.Equal(169, settled.Hp);
         Assert.Equal(63, settled.MaxMp); // 50 +8+5
@@ -623,6 +627,19 @@ public sealed class ClassicBattleLifecycleSessionTests
         Assert.Equal(expected.MaxMp, settled.MaxMp);
         Assert.Equal(expected.Mp, settled.Mp);
         Assert.Equal(expected.PrimaryExperience, settled.PrimaryExperience);
+        var report = Assert.Single(session.VictorySettlement!.Growth);
+        if (kind == "multi")
+        {
+            Assert.Equal(201, report.AfterLevelUp!.MaxHp);
+            Assert.Equal(new[] { new BattleHiddenGain("health", 6), new BattleHiddenGain("attack", 4) }, report.HiddenGains);
+        }
+        else if (kind == "hidden-max")
+        {
+            Assert.Null(report.BeforeLevelUp);
+            Assert.Null(report.AfterLevelUp);
+            Assert.Equal(new BattleHiddenGain("health", 2), Assert.Single(report.HiddenGains));
+        }
+        else Assert.Empty(report.HiddenGains);
         random.AssertExhausted();
     }
 

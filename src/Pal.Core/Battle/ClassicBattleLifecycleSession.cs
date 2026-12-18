@@ -17,6 +17,7 @@ public sealed class ClassicBattleLifecycleSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IBattleRandom random;
     private readonly CashLiveState? cashLiveState;
+    private readonly BattleEquipmentState? equipment;
     private ClassicBattleEndScript[] battleEndScripts;
     private bool useCurrentEnemyEndScripts;
     private readonly bool isBossBattle;
@@ -110,6 +111,7 @@ public sealed class ClassicBattleLifecycleSession
             Array.AsReadOnly(x.Value.LevelUpExperience.ToArray()), Array.AsReadOnly(x.Value.LevelUpMagics.ToArray())));
         this.random = random;
         this.cashLiveState = cashLiveState;
+        this.equipment = equipment;
         this.isBossBattle = isBossBattle;
         foreach (var role in this.roles.Values)
         {
@@ -453,6 +455,14 @@ public sealed class ClassicBattleLifecycleSession
     /// <summary>PAL_BattleWon (battle.c 1003-1330) growth half: grant the KO-accumulated rewards and
     /// grow every surviving member (primary levels, hidden tracks, magic scan). The recovery half
     /// (battle.c 1332-1349) only runs after the enemy post-victory scripts.</summary>
+    private BattleGrowthPanel GrowthPanel(BattleRoleState role) => new(
+        role.Level, role.Hp, role.MaxHp, role.Mp, role.MaxMp,
+        equipment?.EffectiveAttack(role.RoleId, role.Attack) ?? role.Attack,
+        equipment?.EffectiveMagicPower(role.RoleId, role.MagicPower) ?? role.MagicPower,
+        equipment?.EffectiveDefense(role.RoleId, role.Defense) ?? role.Defense,
+        equipment?.EffectiveDexterity(role.RoleId, role.Dexterity) ?? role.Dexterity,
+        equipment?.EffectiveFleeRate(role.RoleId, role.FleeRate) ?? role.FleeRate);
+
     private void SettleGrowth(ClassicBattleView combat)
     {
         experienceGranted = activeCombat!.ExperienceGained;
@@ -478,27 +488,29 @@ public sealed class ClassicBattleLifecycleSession
             // in a loop; each formal level restores HP/MP to the grown maxima (battle.c 1098-1120).
             if (role.Level > MaxLevels) role.Level = MaxLevels;
             int exp = role.PrimaryExperience.Value + experienceGranted;
-            bool leveled = false;
+            BattleGrowthPanel? before = null, after = null;
             while (exp >= table[role.Level])
             {
                 exp -= table[role.Level];
                 if (role.Level < MaxLevels)
                 {
-                    leveled = true;
+                    before ??= GrowthPanel(role);
                     LevelUp(role);
                     role.Hp = role.MaxHp;
                     role.Mp = role.MaxMp;
                 }
             }
             role.PrimaryExperience.Value = exp; // (WORD)dwExp: the remainder is always below the threshold
-            if (leveled)
+            if (before is not null)
             {
+                after = GrowthPanel(role);
                 role.PrimaryExperience.Level = role.Level;
                 lifecycleSfxEvents.Add(new BattleSfxEvent(BattleSfxKind.LevelUp, 0, ActorIndex: player.PartyIndex));
             }
 
             // Hidden tracks (battle.c 1240-1262): (exp*count/total)*2 with the reference's integer
             // division order, one 1..2 stat draw per crossed threshold, fixed stat order.
+            var hiddenGains = new List<BattleHiddenGain>();
             int total = role.HiddenExperience.Values.Sum(track => track.Count);
             if (total > 0)
             {
@@ -507,15 +519,19 @@ public sealed class ClassicBattleLifecycleSession
                     BattleExperienceState track = role.HiddenExperience[name];
                     int hidden = (int)((long)experienceGranted * track.Count / total) * 2 + track.Value;
                     if (track.Level > MaxLevels) track.Level = MaxLevels;
+                    int gain = 0;
                     while (hidden >= table[track.Level])
                     {
                         hidden -= table[track.Level];
-                        GrowHiddenStat(role, name, random.NextInclusive(1, 2));
+                        int increment = random.NextInclusive(1, 2);
+                        GrowHiddenStat(role, name, increment);
+                        gain = WordAdd(gain, increment);
                         if (track.Level < MaxLevels) track.Level++;
                     }
+                    if (gain != 0) hiddenGains.Add(new(name, gain));
                     track.Value = hidden;
                 }
-                if (leveled)
+                if (before is not null)
                 {
                     // battle.c 1319-1323: the grown maxima re-sync the level-up recovery.
                     role.Hp = role.MaxHp;
@@ -533,7 +549,11 @@ public sealed class ClassicBattleLifecycleSession
                 role.Magics[slot] = row.MagicId;
                 learnedMagics.Add(row.MagicId);
             }
-            growthReports.Add(new(role.RoleId, levelBefore, role.Level, learnedMagics));
+            growthReports.Add(new(role.RoleId, levelBefore, role.Level, learnedMagics.AsReadOnly())
+            {
+                NameWord = role.NameWord, BeforeLevelUp = before, AfterLevelUp = after,
+                HiddenGains = hiddenGains.AsReadOnly(),
+            });
         }
         VictorySettlement = new(experienceGranted, cashGranted, growthReports);
     }

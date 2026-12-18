@@ -68,6 +68,7 @@ public sealed partial class ClassicBattleSession
     private readonly int[] boostAttack, boostMagicPower, boostDefense, boostDexterity, boostFlee;
     // script.c 0x0031 temporary battle sprite override (kBodyPartExtra.rgwSpriteNumInBattle).
     private readonly int[] battleSpriteOverride;
+    private readonly BattleEquipmentState? battleEquipment;
     private readonly ClassicBattlePlayer[] basePlayers;
     // M8-9 combat script globals (battle.h / script.c).
     private int hidingTime;
@@ -132,6 +133,7 @@ public sealed partial class ClassicBattleSession
         _logger = (loggerFactory ?? NullLoggerFactory.Instance).CreateLogger<ClassicBattleSession>();
         Validate(definition, equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
         this.random = random;
+        battleEquipment = equipment;
         this.isBossBattle = isBossBattle;
         this.readRoleHookScript = readRoleHookScript;
         combatScriptsEnabled = enableCombatScripts;
@@ -835,6 +837,29 @@ public sealed partial class ClassicBattleSession
     private int PartyIndexOfRole(int? roleId) => roleId is { } role
         ? Array.FindIndex(players, p => p.RoleId == role) : -1;
 
+    private int? FighterSprite(int index, int roleId)
+    {
+        if (battleSpriteOverride[index] != 0) return battleSpriteOverride[index];
+        if (boundRoleLiveState is not null && boundRoleLiveState.Roles.TryGetValue(roleId, out var role))
+            return BattleEffectIndexResolver.ResolveEffectiveBattleSprite(roleId, role.BattleSprite, battleEquipment);
+        return battleEquipment?.OverridesBattleSprite(roleId) == true ? battleEquipment.BattleSprite(roleId, 0) : null;
+    }
+
+    private byte? PortraitPoisonColor(IReadOnlyList<int> ids)
+    {
+        int highest = 0;
+        byte color = 0xFF;
+        foreach (int id in ids)
+        {
+            // uibattle.c: later equal-level slots win; equipment and persistent poisons do not tint.
+            if (boundObjectTable?.GetPoison(id) is not { PoisonLevel: <= 3 } poison || poison.PoisonLevel < highest)
+                continue;
+            highest = poison.PoisonLevel;
+            color = unchecked((byte)poison.Color);
+        }
+        return color == 0xFF ? null : color;
+    }
+
     private void Publish()
     {
         Current = Current with
@@ -850,10 +875,11 @@ public sealed partial class ClassicBattleSession
                     Dexterity = EffectivePanel(p.Dexterity, boostDexterity[i]), BoostAttack = boostAttack[i], BoostMagicPower = boostMagicPower[i],
                     BoostDefense = boostDefense[i], BoostDexterity = boostDexterity[i], BoostFlee = boostFlee[i],
                     CanAttackAll = canAttackAll[i], SelectedAttackAll = selected == AllTargets, IsDefending = defending[i],
-                    BattleSpriteOverride = battleSpriteOverride[i], CooperativeMagic = cooperativeMagic[i],
+                    BattleSpriteOverride = battleSpriteOverride[i], EffectiveBattleSprite = FighterSprite(i, p.RoleId),
+                    CooperativeMagic = cooperativeMagic[i],
                     Statuses = playerStatuses[i].Any(s => s != 0)
                         ? (IReadOnlyList<int>)Array.AsReadOnly(playerStatuses[i].ToArray()) : Array.Empty<int>(),
-                    PoisonIds = activePoisons };
+                    PoisonIds = activePoisons, PoisonColor = PortraitPoisonColor(activePoisons) };
             }).ToArray()),
             Enemies = Array.AsReadOnly(Enumerable.Range(0, enemyCount).Select(i => new ClassicBattleEnemyView(i, enemies[i].Id, enemyHp[i])
             {

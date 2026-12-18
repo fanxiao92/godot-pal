@@ -294,6 +294,32 @@ public class WorldBattleVisualClosureTests
         AssertThat(visualEquipped.Players[1].PreMagicEffectIndex).IsEqual(3);
         AssertThat(visualEquipped.Players[1].ResolvedPreMagicEffectFrames.Select(f => f.Index).ToArray())
             .IsEqual(new[] { 45, 46, 47, 48, 49, 50, 51, 52, 53, 54 });
+
+        var equipment = BattleEquipmentState.CreateEmpty();
+        var battle = ClassicBattleSession.CreateWithCombatScripts(new(
+            [new(0, 100, 100, 20, 10, 10), new(1, 100, 100, 20, 10, 10)],
+            [new(1, 1, 50, 5, 5, 5, 0)]), new FixedBattleRandom(0), equipment);
+        var view = new PalStoryBattleView();
+        try
+        {
+            view.Initialize(palette, null, campaign.Words, [100, 100], visualBase, 1, campaign: campaign);
+            int[] Fighters()
+            {
+                view.Present(battle.Current, StoryBattlePresentation.Resolving, [new StoryEnemyIdleState(1, 1)]);
+                return view.DrawSnapshot.SortedSprites.Where(s => s.Kind == StoryBattleSpriteKind.Player)
+                    .OrderBy(s => s.SlotOrIndex).Select(s => s.SpriteId ?? -1).ToArray();
+            }
+            AssertThat(Fighters()).IsEqual(new[] { 0, 2 });
+            battle.SetBattleSpriteOverrideByRole(1, 1);
+            AssertThat(Fighters()).IsEqual(new[] { 0, 1 });
+            equipment.SetEffectRegisterField(1, 2, 1, 4);
+            battle.SetBattleSpriteOverrideByRole(1, 0);
+            AssertThat(Fighters()).IsEqual(new[] { 0, 4 });
+            equipment.SetEffectRegisterField(1, 2, 1, 0);
+            battle.SelectDefend(0);
+            AssertThat(Fighters()).IsEqual(new[] { 0, 2 });
+        }
+        finally { view.ReleaseTextures(); view.Free(); }
     }
 
     [TestCase(Timeout = 60000)]
@@ -356,6 +382,144 @@ public class WorldBattleVisualClosureTests
         {
             CleanupNamespace(saveRoot);
         }
+    }
+
+    [TestCase]
+    public async Task Victory_pages_render_rewards_growth_and_learned_words_in_order()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, enemyHealth: 10, victoryGrowth: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, language: "zh-Hans", battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement, maxFrames: 800);
+        var view = host.Main.WorldBattleView!;
+        var hud = view.HudLayer!;
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(2);
+        AssertThat(hud.ActiveBoxPlans.Select(p => p.BodyRect.Position.Y).ToArray()).IsEqual(new[] { 60, 105 });
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(8); // 120 EXP + 12345 cash
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("RewardCoins$".Length);
+        AssertThat(view.SettlementPage).IsEqual(new StoryBattleSettlementPage.Rewards("Reward", 120, "Coins", 12345, "$"));
+
+        async Task Advance()
+        {
+            var previous = view.SettlementPage;
+            host.Tap(Key.Enter);
+            await host.Wait(() => !host.Main.WorldBattleActive || view.SettlementPage != previous);
+        }
+        await Advance();
+        AssertThat(hud.LevelUpArrowCount).IsEqual(8);
+        AssertThat(view.SettlementLine).IsEqual("P1等级Up");
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(2);
+        AssertThat(hud.ActiveBoxPlans[1].ForegroundCommands[0].FrameIndex).IsEqual(9);
+        AssertThat(hud.ActiveBoxPlans[1].TotalRect.End.Y).IsLessEqual(200);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(45); // two levels, four fractions and ten stats
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1等级Up等级HP真气武术灵力防御身法吉运".Length);
+        var level = (StoryBattleSettlementPage.LevelUp)view.SettlementPage!;
+        AssertThat(level.Rows.Select(r => r.Label).ToArray()).IsEqual(new[] { "等级", "HP", "真气", "武术", "灵力", "防御", "身法", "吉运" });
+        AssertThat(level.Rows.Select(r => r.Before).ToArray()).IsEqual(new[] { 1, 100, 50, 100, 60, 50, 80, 99 });
+        var growth = host.Main.WorldBattle!.Settlement!.Growth.Single();
+        var after = growth.AfterLevelUp!;
+        AssertThat(level.Rows.Select(r => r.After).ToArray()).IsEqual(new[]
+            { 2, after.Hp, after.Mp, after.Attack, after.MagicPower, after.Defense, after.Dexterity, 101 });
+        AssertThat(level.Rows[1].MaxBefore!.Value).IsEqual(150);
+        AssertThat(level.Rows[1].MaxAfter!.Value).IsEqual(after.MaxHp);
+        AssertThat(level.Rows[2].MaxBefore!.Value).IsEqual(50);
+        AssertThat(level.Rows[2].MaxAfter!.Value).IsEqual(after.MaxMp);
+
+        await Advance();
+        AssertThat(view.SettlementLine).IsEqual("P1HPUp");
+        AssertThat(view.SettlementPage).IsEqual(new StoryBattleSettlementPage.HiddenGain("P1HPUp", growth.HiddenGains.Single().Amount));
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
+        AssertThat(hud.ActiveBoxPlans.Single().BodyRect.Position.Y).IsEqual(60);
+        AssertThat(hud.LevelUpArrowCount).IsEqual(0);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(1);
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1HPUp".Length);
+
+        await Advance();
+        AssertThat(view.SettlementLine).IsEqual("P1LearnSpellB");
+        AssertThat(hud.ActiveBoxPlans.Single().BodyRect.Position.Y).IsEqual(105);
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1LearnSpellB".Length);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(0);
+        var line = hud.ActiveBoxPlans.Single().BodyRect;
+        AssertThat(Enumerable.Range(line.Position.X, line.Size.X).Any(x =>
+            hud.TextBuffer.GetPixel(x, line.GetCenter().Y).Index == 0x1B)).IsTrue();
+
+        await Advance();
+        AssertThat(host.Main.WorldBattleActive).IsFalse();
+        AssertThat(host.Main.WorldBattlesCompleted).IsEqual(1);
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+    }
+
+    [TestCase]
+    public async Task Trance_spell_reloads_the_casters_battle_sprite_on_script_success()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"changeBattleSprite","battleSprite":4,"next":"L0004","source":{"index":3,"opcode":49,"operands":[4,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, fighterSpriteIds: [0, 4], fireEffectSpriteIds: [3],
+            includeEffectSprite60Frames: true, tranceScript: 3);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        var view = host.Main.WorldBattleView!;
+        StoryBattleSpriteDrawEntry Fighter() => view.DrawSnapshot.SortedSprites.Single(e => e.Kind == StoryBattleSpriteKind.Player);
+        AssertThat(Fighter().SpriteId).IsEqual(0);
+        host.Tap(Key.M);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.MagicMenu);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu && host.Main.WorldBattle!.Current.Round >= 1, maxFrames: 800);
+        AssertThat(host.Main.WorldBattle!.Current.Players[0].BattleSpriteOverride).IsEqual(4);
+        AssertThat(Fighter().SpriteId).IsEqual(4);
+    }
+
+    [TestCase]
+    public async Task Opening_summon_and_transformation_use_live_enemy_sprites_offsets_and_clocks_before_selection()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"enemySummon","objectId":302,"count":1,"failTarget":null,"next":"L0004","source":{"index":3,"opcode":158,"operands":[302,1,0]}},
+              {"label":"L0004","op":"enemyTransform","objectId":302,"next":"L0005","source":{"index":4,"opcode":159,"operands":[302,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, enemySpriteIds: [1, 2], enemyTurnStart: 3);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        var view = host.Main.WorldBattleView!;
+        AssertThat(host.Main.WorldBattle!.Current.Enemies.Select(e => e.Id).ToArray()).IsEqual(new[] { 2, 2, 1 });
+        var enemies = view.DrawSnapshot.SortedSprites.Where(e => e.Kind == StoryBattleSpriteKind.Enemy)
+            .OrderBy(e => e.SlotOrIndex).ToArray();
+        AssertThat(enemies.Length).IsEqual(3);
+        AssertThat(enemies.Select(e => e.SpriteId ?? -1).ToArray()).IsEqual(new[] { 2, 2, 1 });
+        AssertThat(enemies.Select(e => (int)e.Position.Y).ToArray()).IsEqual(new[] { 113, 113, 120 });
+        AssertThat(view.Compositor!.BattleSpriteCount).IsEqual(4);
+        AssertThat(view.DrawSnapshot.EnemyIdleCounters[1]).IsGreater(0);
     }
 
     [TestCase]
@@ -709,7 +873,10 @@ public class WorldBattleVisualClosureTests
             bool includeMissingEnemy2Team3 = false,
             bool includeDialogueResources = false,
             int battlefieldScreenWave = 0,
-            bool includeSummonSpell203 = false)
+            bool includeSummonSpell203 = false,
+            int enemyTurnStart = 0,
+            int tranceScript = 0,
+            bool victoryGrowth = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -818,7 +985,7 @@ public class WorldBattleVisualClosureTests
             campaign.Enemies.Add(new PalCampaignEnemy
             {
                 EnemyId = 1, IdleFrames = 1, IdleAnimSpeed = 1, AttackFrames = 1,
-                Health = enemyHealth, Exp = 50, Cash = 100, Level = 1,
+                Health = enemyHealth, Exp = victoryGrowth ? 120 : 50, Cash = victoryGrowth ? 12345 : 100, Level = 1,
                 AttackStrength = 15, Defense = 5, Dexterity = 5, FleeRate = 1,
                 MagicId = enemyMagicId, MagicRate = enemyMagicRate, MagicStrength = 25,
                 ElementalResistance = new int[5],
@@ -835,11 +1002,11 @@ public class WorldBattleVisualClosureTests
                 campaign.Objects.Add(new PalCampaignObject { ObjectId = 300, View = "enemy", RawWords = [0, 0, 0, 0, 0, 0, 0] });
                 campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 2, Enemies = [300] });
             }
-            if (includeMissingEnemy2Team3)
+            if (includeMissingEnemy2Team3 || enemyTurnStart != 0)
             {
                 campaign.Enemies.Add(new PalCampaignEnemy
                 {
-                    EnemyId = 2, IdleFrames = 1, IdleAnimSpeed = 1, AttackFrames = 1,
+                    EnemyId = 2, IdleFrames = 2, IdleAnimSpeed = 5, AttackFrames = 1, YPosOffset = 65529,
                     Health = 50, Exp = 10, Cash = 10, Level = 1,
                     AttackStrength = 5, Defense = 5, Dexterity = 5, FleeRate = 1,
                     ElementalResistance = new int[5],
@@ -847,7 +1014,13 @@ public class WorldBattleVisualClosureTests
                 campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 3, Enemies = [2] });
             }
 
-            if (enemyBattleEndScript > 0)
+            if (enemyTurnStart != 0)
+            {
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 301, View = "enemy", RawWords = [1, 0, enemyTurnStart, 0, 0, 0, 0] });
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 302, View = "enemy", RawWords = [2, 0, 0, 0, 0, 0, 0] });
+                campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = [301, 0, 1] });
+            }
+            else if (enemyBattleEndScript > 0)
             {
                 // Enemy object 301 -> EnemyId=1, ScriptOnBattleEnd = enemyBattleEndScript
                 campaign.Objects.Add(new PalCampaignObject { ObjectId = 301, View = "enemy", RawWords = [1, 0, 0, enemyBattleEndScript, 0, 0, 0] });
@@ -862,7 +1035,7 @@ public class WorldBattleVisualClosureTests
             campaign.Magics.Add(new PalCampaignMagic
             {
                 MagicId = 10, BaseDamage = 40, Elemental = 0, CostMp = 10,
-                Type = (int)BattleMagicType.Normal, Sound = 55, Effect = 3, Speed = 0, Wave = 4,
+                Type = (int)(tranceScript == 0 ? BattleMagicType.Normal : BattleMagicType.Trance), Sound = 55, Effect = 3, Speed = 0, Wave = 4,
             });
             if (includeSummonSpell203)
             {
@@ -888,13 +1061,24 @@ public class WorldBattleVisualClosureTests
             });
 
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 101, View = "item", RawWords = [0, 50, 4, 0, 0, 0, 9] });
-            campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "magic", RawWords = [10, 0, 0, 0, 0, 0, 10] });
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 201, View = "magic", RawWords = [10, 0, tranceScript, 0, 0, 0, tranceScript == 0 ? 10 : 2] });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 202, View = "magic", RawWords = [11, 0, 0, 0, 0, 0, 10] });
             campaign.WordsZhHans[36] = "P1";
             campaign.WordsZhHans[37] = "P2";
             campaign.WordsZhHans[101] = "Herb";
             campaign.WordsZhHans[201] = "SpellA";
             campaign.WordsZhHans[202] = "SpellB";
+            if (victoryGrowth)
+            {
+                campaign.Roles[0].LevelUpMagicLevels = [2];
+                campaign.Roles[0].LevelUpMagicIds = [202];
+                campaign.WordsDat[30] = "Reward";
+                campaign.WordsDat[9] = "Coins";
+                campaign.WordsDat[10] = "$";
+                campaign.WordsDat[32] = "Up";
+                campaign.WordsDat[33] = "Learn";
+                campaign.WordsDat[49] = "HP";
+            }
             Save(campaign, "CampaignData/PalCampaignData.tres");
 
             if (battlefieldFbps is { Count: > 0 })
