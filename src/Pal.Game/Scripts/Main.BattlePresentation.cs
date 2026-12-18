@@ -521,7 +521,10 @@ public partial class Main
                         dialogue.Context.DelayMilliseconds);
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
-                    var portrait = dialogue.Context.PortraitId == 0 ? null : dynamicPortraits![dialogue.Context.PortraitId];
+                    int portraitId = dialogue.Context.PortraitId;
+                    Resources.PalDialogueIndexedImage? portrait = null;
+                    if (portraitId != 0 && (dynamicPortraits is null || !dynamicPortraits.TryGetValue(portraitId, out portrait)))
+                        throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: missing bound dialogue portrait {portraitId}.");
                     Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
                     Display.SetProcess(true);
                 }
@@ -577,7 +580,8 @@ public partial class Main
                 {
                     if (!StepBattleRng(request, cursor, rngPlayback, now)) return true;
                 }
-                else
+                // ConsumeBattleEvents already restored the RNG canvas. No map redraw delay applies.
+                else if (!transition.RestoreRngBackup)
                 {
                     if (cursor.Deadline == 0)
                     {

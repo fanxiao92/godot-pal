@@ -12,6 +12,50 @@ public class PartyTrailPushAndSetPartyTests
     private const uint BlockedCell = 0x2000u;
 
     [Fact]
+    public void Second_follower_without_a_predecessor_keeps_an_empty_first_follower_slot()
+    {
+        var (session, _) = CreateSession([EndKeep(0), SetFollowersCmd(1, 0, 21), EndKeep(2)], onEnter: 0);
+        session.CreateScriptSession().StartAtAddress(1, 1);
+        Assert.Equal([0, 21], session.World.Followers);
+        var poses = session.World.PartyMemberPoses;
+        Assert.True(poses[0].IsFollower);
+        Assert.Equal((1, 0), (poses[0].PartyIndex, poses[0].RoleOrSpriteId));
+        Assert.Equal((2, 21), (poses[1].PartyIndex, poses[1].RoleOrSpriteId));
+    }
+
+    [Fact]
+    public void Setting_only_the_second_follower_keeps_the_first_slot_and_both_zero_clear_them()
+    {
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetFollowersCmd(1, 20, 0), EndKeep(2), SetFollowersCmd(3, 0, 21), EndKeep(4),
+             SetFollowersCmd(5, 0, 0), EndKeep(6)], onEnter: 0);
+        session.CreateScriptSession().StartAtAddress(1, 1);
+        var first = Assert.Single(session.World.PartyMemberPoses);
+        session.CreateScriptSession().StartAtAddress(3, 1);
+        Assert.Equal([20, 21], session.World.Followers);
+        Assert.Equal(first, session.World.PartyMemberPoses[0]);
+        Assert.Equal(21, session.World.PartyMemberPoses[1].RoleOrSpriteId);
+        session.CreateScriptSession().StartAtAddress(5, 1);
+        Assert.Empty(session.World.Followers);
+        Assert.Empty(session.World.PartyMemberPoses);
+    }
+
+    [Theory]
+    [InlineData(0, 400, 248)]
+    [InlineData(2, 416, 240)]
+    public void Teleport_places_followers_directly_behind_the_last_active_role(int secondRole, int firstX, int firstY)
+    {
+        var (session, _) = CreateSession(
+            [EndKeep(0), SetPartyCmd(1, 1, secondRole, 0), SetFollowersCmd(2, 20, 21),
+             SetPartyPosCmd(3, 12, 16, 0), EndKeep(4)], onEnter: 0);
+        session.CreateScriptSession().StartAtAddress(1, 1);
+        var followers = session.World.PartyMemberPoses.Where(p => p.IsFollower).ToArray();
+        Assert.Equal((firstX, firstY), (followers[0].X, followers[0].Y));
+        Assert.Equal((firstX + 16, firstY - 8), (followers[1].X, followers[1].Y));
+        Assert.Equal(new PartyTrailSlot(448, 224, 0), session.World.PartyTrail[4]);
+    }
+
+    [Fact]
     public void Manual_walking_updates_party_trail_formation_and_follower_around_turns()
     {
         var (session, _) = CreateSession(
@@ -239,6 +283,22 @@ public class PartyTrailPushAndSetPartyTests
 
         Assert.True(session2.Update(100));
         Assert.Equal((384, 256), (session2.World.Leader.X, session2.World.Leader.Y));
+    }
+
+    [Fact]
+    public void Touch_return_finishes_the_same_vanish_pass_without_recounting_earlier_objects()
+    {
+        var before = new SceneObject(1, 320, 256, 1, 3, 0, 0, 0, 0, 0);
+        var touch = new SceneObject(2, 384, 256, 1, 0, 0, 0, 0, 0, 0) { TriggerMode = 4, TriggerEntry = 1 };
+        var after = before with { Id = 3, VanishTime = -2 };
+        var (session, _) = CreateSession([EndKeep(0), EndKeep(1)], onEnter: 0, objects: [before, touch, after]);
+        var objects = session.World.Objects;
+        Assert.True(session.Update(0));
+        Assert.Equal((2, -2), (objects[0].VanishTime, objects[2].VanishTime));
+        Assert.False(session.Update(100)); // host has not presented the trigger yet
+        session.StartTrigger(session.PendingTrigger!.Id);
+        Assert.True(session.Update(200));
+        Assert.Equal((2, -1), (objects[0].VanishTime, objects[2].VanishTime));
     }
 
     [Fact]

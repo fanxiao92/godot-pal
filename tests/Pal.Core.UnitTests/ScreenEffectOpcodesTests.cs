@@ -302,20 +302,29 @@ public sealed class ScreenEffectOpcodesTests
     }
 
     [Fact]
-    public void FadeToRed_0x004F_records_explicit_time_spec_on_world()
+    public void FadeToRed_0x004F_blocks_reload_until_the_red_transition_is_acknowledged()
     {
         var events = BuildCollection(
             (1, 0x008B, """{"op":"setPalette","paletteId":4}"""),
-            (2, 0x004F, """{"op":"fadeToRed"}"""));
+            (2, 0x004F, """{"op":"fadeToRed"}"""),
+            (3, 0x004E, """{"op":"requestReload"}"""));
         var (world, session) = StartTrigger(events);
 
-        Assert.Equal(TriggerScriptPhase.Completed, session.Phase);
+        Assert.Equal(TriggerScriptPhase.WaitingForTransition, session.Phase);
+        Assert.Null(session.PendingLostReload);
+        var transition = Assert.IsType<TriggerTransitionRequest>(session.PendingTransition);
+        Assert.Same(world.LastFadeToRedSpec, transition.ScreenTransition);
         Assert.True(session.FadedToRed);
         Assert.NotNull(world.LastFadeToRedSpec);
         Assert.Equal(ScreenTransitionKind.FadeToRed, world.LastFadeToRedSpec!.Kind);
         Assert.Equal(4, world.LastFadeToRedSpec.PaletteId);
         Assert.Equal(32, world.LastFadeToRedSpec.StepCount);
         Assert.Equal(75, world.LastFadeToRedSpec.StepIntervalMs);
+        Assert.False(session.AcknowledgeTransition(Guid.Empty));
+        Assert.Null(session.PendingLostReload);
+        Assert.True(session.AcknowledgeTransition(transition.Id));
+        Assert.Equal(TriggerScriptPhase.WaitingForLostReload, session.Phase);
+        Assert.NotNull(session.PendingLostReload);
     }
 
     [Fact]

@@ -16,7 +16,7 @@ public sealed record BattleVisualIntent(BattleVisualIntentKind Kind, int Value =
         "waveScreen" => new(BattleVisualIntentKind.Wave, command.Value, command.Amount),
         "backupScreen" => new(BattleVisualIntentKind.Backup),
         "restoreScreen" => new(BattleVisualIntentKind.Restore),
-        "setDialog" when command.RngWord != 0 && command.Box != "centerWindow" => new(BattleVisualIntentKind.BackupRng),
+        "setDialog" when command.StartsRngDialog => new(BattleVisualIntentKind.BackupRng),
         "redraw" when playingRng => new(BattleVisualIntentKind.RestoreRng),
         "fadeToRed" => new(BattleVisualIntentKind.FadeToRed),
         "setPalette" => new(BattleVisualIntentKind.Palette, command.Value & 65535),
