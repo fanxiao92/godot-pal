@@ -191,6 +191,56 @@ public class CutsceneTitleAndEndingTests
     }
 
     [TestCase(Timeout = 20000)]
+    public void Ending_layers_advance_at_50ms_and_hold_the_last_composition_for_color_fade()
+    {
+        using var fixture = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
+        var screen = new Pal.Game.Rendering.PalOffscreenCompositor();
+        try
+        {
+            using var player = new PalCutscenePlayer(screen, NativeCutsceneManifest.Load(fixture.ManifestUri));
+            var canvas = new IndexedCanvas64K();
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, canvas, new Pal.Core.Audio.AudioStateMachine(), (_, _) => new Pal.Core.State.PaletteRgb[256]);
+            for (int i = 0; i < 100 && session.CurrentStep?.Kind != EndingStepKind.PlayEndingAnimation; i++)
+                player.AdvanceEnding(50, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.PlayEndingAnimation);
+            byte Foreground(int x, int y)
+            {
+                int offset = (y * 320 + x) * 2;
+                var rg = player.ForegroundRg8Buffer!;
+                return rg[offset + 1] == 0 ? (byte)0 : rg[offset];
+            }
+            AssertThat(Foreground(220, 180)).IsEqual((byte)91);
+            AssertThat(Foreground(0, 0)).IsEqual((byte)0);
+            player.AdvanceEnding(650, false); // 600ms reveal, then frame 1
+            AssertThat(Foreground(220, 179)).IsEqual((byte)92);
+            AssertThat(Foreground(0, 0)).IsEqual((byte)82);
+            AssertThat(Foreground(0, 1)).IsEqual((byte)0);
+            player.AdvanceEnding(200 * 50, false); // Frame 201: both strips meet; rising marker is clamped.
+            AssertThat(Foreground(0, 0)).IsEqual((byte)81);
+            AssertThat(Foreground(0, 1)).IsEqual((byte)82);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)92);
+            AssertThat(player.CanvasRg8Buffer![0]).IsEqual((byte)69);
+            AssertThat(canvas.Pixels[320 * 100]).IsEqual((byte)70);
+            AssertThat(canvas.HasBackup).IsFalse();
+            player.AdvanceEnding(198 * 50 + 49, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.PlayEndingAnimation);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            AssertThat(Foreground(0, 199)).IsEqual((byte)82);
+            player.AdvanceEnding(1, false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.ColorFade);
+            AssertThat(screen.WaveLevel).IsEqual(0);
+            AssertThat(canvas.Pixels[^1]).IsEqual((byte)70);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            player.AdvanceEnding(9599, false);
+            AssertThat(Foreground(220, 80)).IsEqual((byte)94);
+            player.AdvanceEnding(1, false);
+            AssertThat(screen.ForegroundCommandCount).IsEqual(0);
+        }
+        finally { screen.Free(); }
+    }
+
+    [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {
         using var cutscenes = new SyntheticCutsceneFixture(includeEndingWaveFbp: true);
@@ -927,8 +977,24 @@ public class CutsceneTitleAndEndingTests
                 });
             }
 
-            byte[] mgo71 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0071.json"), 71, 4, 4, 71, frameCount: 1);
-            byte[] mgo73 = WriteMgoSprite(Path.Combine(inputDir, "sprites", "mgo_0073.json"), 73, 4, 4, 73, frameCount: 2);
+            var sprites = new List<object>();
+            void AddMarker(int id, int height, byte color, int frameCount)
+            {
+                string spritePath = $"sprites/mgo_{id:D4}.json";
+                var bytes = WriteMgoSprite(Path.Combine(inputDir, spritePath), id, 4, height, color, frameCount);
+                sprites.Add(new
+                {
+                    id, spritePath, frameCount, sourceArchive = "mgo.mkf", sourceChunkBytes = 64,
+                    sourceSha256 = new string('5', 64), spriteSha256 = Sha256Hex(bytes)
+                });
+            }
+            AddMarker(71, 4, 71, 1);
+            AddMarker(73, 4, 73, 2);
+            if (includeEndingWaveFbp)
+            {
+                AddMarker(571, 200, 81, 2);
+                AddMarker(572, 4, 91, 4);
+            }
 
             File.WriteAllText(Path.Combine(inputDir, "cutscene-manifest.json"), JsonSerializer.Serialize(new
             {
@@ -964,19 +1030,7 @@ public class CutsceneTitleAndEndingTests
                 emptyRngIds = Array.Empty<int>(),
                 fbpImages = fbpEntries.ToArray(),
                 emptyFbpIds = Array.Empty<int>(),
-                mgoSprites = new object[]
-                {
-                    new
-                    {
-                        id = 71, spritePath = "sprites/mgo_0071.json", frameCount = 1,
-                        sourceArchive = "mgo.mkf", sourceChunkBytes = 64, sourceSha256 = new string('5', 64), spriteSha256 = Sha256Hex(mgo71)
-                    },
-                    new
-                    {
-                        id = 73, spritePath = "sprites/mgo_0073.json", frameCount = 2,
-                        sourceArchive = "mgo.mkf", sourceChunkBytes = 64, sourceSha256 = new string('6', 64), spriteSha256 = Sha256Hex(mgo73)
-                    }
-                },
+                mgoSprites = sprites,
                 emptyMgoIds = Array.Empty<int>()
             }));
 

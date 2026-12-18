@@ -64,7 +64,7 @@ public sealed class PalCutscenePlayer : IDisposable
     private int endingScrollLine;
     private int endingScrollAccumMs;
     private int endingAnimStep;
-    private int endingAnimAccumMs;
+    private long endingAnimElapsedMs;
     private int endingDelayRemainingMs;
     private int endingEffectSpriteId;
     private int endingEffectFrame;
@@ -706,47 +706,23 @@ public sealed class PalCutscenePlayer : IDisposable
                 AdvanceFadeIn(ref endingTransitionSession, ref deltaMs);
                 int totalSteps = Math.Max(1, step.StepCount);
                 int intervalMs = Math.Max(1, step.StepIntervalMs);
-                endingAnimAccumMs += deltaMs;
+                endingAnimElapsedMs += deltaMs;
                 deltaMs = 0;
-
-                while (endingAnimStep < totalSteps && endingAnimAccumMs >= intervalMs)
+                long elapsedSteps = endingAnimElapsedMs / intervalMs;
+                int frame = (int)Math.Min(elapsedSteps, totalSteps - 1);
+                if (frame != endingAnimStep)
                 {
-                    endingAnimAccumMs -= intervalMs;
-                    endingAnimStep++;
+                    endingAnimStep = frame;
+                    canvas.ScrollFbpStep(lower.Indices, upper.Indices, frame / 2, scrollDown: true);
+                    compositor.SetWave(step.WaveLevel, frame & 31);
+                    PresentEndingLayers(step, canvas, frame);
                 }
+                if (elapsedSteps < totalSteps) return false;
 
-                // Composite upper/lower FBP halves + optional beast/girl MGO sprites + wave
-                int splitRow = Math.Clamp(endingAnimStep / 2, 0, IndexedCanvas64K.Height);
-                canvas.BlitFbp(lower.Indices);
-                if (splitRow > 0)
-                {
-                    canvas.Backup();
-                    canvas.ScrollFbpStep(upper.Indices, splitRow, scrollDown: true);
-                }
-                compositor.SetWave(step.WaveLevel, endingAnimStep & 31);
-
-                var beast = manifest?.LoadMgoSprite(step.BeastMgoSpriteId);
-                var girl = manifest?.LoadMgoSprite(step.GirlMgoSpriteId);
-                var overlays = new List<CutsceneSpriteOverlay>(2);
-                if (beast is not null && beast.FrameCount > 0)
-                    overlays.Add(new CutsceneSpriteOverlay(beast.GetFrame(endingAnimStep % beast.FrameCount), 60, 40));
-                if (girl is not null && girl.FrameCount > 0)
-                    overlays.Add(new CutsceneSpriteOverlay(girl.GetFrame(endingAnimStep % girl.FrameCount), 180, 90));
-
-                bool applyWave = step.WaveLevel > 0;
-                if (overlays.Count > 0)
-                    PresentWithSprites(canvas.Pixels, applyWave, overlays.ToArray());
-                else
-                    PresentCanvas(canvas, applyWave);
-
-                if (endingAnimStep >= totalSteps)
-                {
-                    compositor.SetWave(0, 0);
-                    PresentCanvas(canvas, applyWave: false);
-                    CompleteEndingStep(succeeded: true);
-                    return true;
-                }
-                return false;
+                // Keep the last composition on screen through ColorFade. There is no frame 400.
+                compositor.SetWave(0, 0);
+                CompleteEndingStep(succeeded: true);
+                return true;
             }
 
             case EndingStepKind.FadeOut:
@@ -807,6 +783,24 @@ public sealed class PalCutscenePlayer : IDisposable
         }
     }
 
+    private void PresentEndingLayers(EndingStep step, IndexedCanvas64K canvas, int frame)
+    {
+        var overlays = new List<CutsceneSpriteOverlay>(3);
+        // The first two frames are adjacent strips of one scrolling foreground, not a cycle.
+        if (manifest?.LoadMgoSprite(step.BeastMgoSpriteId) is { FrameCount: > 0 } strips)
+        {
+            overlays.Add(new(strips.GetFrame(0), 0, frame - 2 * IndexedCanvas64K.Height));
+            if (strips.FrameCount > 1)
+                overlays.Add(new(strips.GetFrame(1), 0, frame - IndexedCanvas64K.Height));
+        }
+        if (manifest?.LoadMgoSprite(step.GirlMgoSpriteId) is { FrameCount: > 0 } rising)
+        {
+            int y = Math.Max(80, 180 - (frame + 1) / 2);
+            overlays.Add(new(rising.GetFrame(frame % Math.Min(4, rising.FrameCount)), 220, y));
+        }
+        PresentWithSprites(canvas.Pixels, step.WaveLevel > 0, overlays.ToArray());
+    }
+
     private void PresentEndingWithEffectSprite(IndexedCanvas64K canvas)
     {
         if (endingEffectSpriteId > 0 && manifest?.LoadMgoSprite(endingEffectSpriteId) is { FrameCount: > 0 } sprite)
@@ -838,8 +832,8 @@ public sealed class PalCutscenePlayer : IDisposable
         endingFbpAccumMs = 0;
         endingScrollLine = 0;
         endingScrollAccumMs = 0;
-        endingAnimStep = 0;
-        endingAnimAccumMs = 0;
+        endingAnimStep = -1;
+        endingAnimElapsedMs = 0;
         endingDelayRemainingMs = 0;
     }
 

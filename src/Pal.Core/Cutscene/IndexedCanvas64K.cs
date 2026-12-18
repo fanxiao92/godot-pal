@@ -129,8 +129,14 @@ public sealed class IndexedCanvas64K
     /// <summary>
     /// Executes one line step of PAL_ScrollFBP (ending.c:213-254) combining backup and targetFbp.
     /// </summary>
-    public void ScrollFbpStep(ReadOnlySpan<byte> targetFbp, int lineOffset, bool scrollDown)
+    public void ScrollFbpStep(ReadOnlySpan<byte> targetFbp, int lineOffset, bool scrollDown) =>
+        ScrollFbpStep(backup, targetFbp, lineOffset, scrollDown);
+
+    /// <summary>Join two independent images without replacing the script's screen backup.</summary>
+    public void ScrollFbpStep(ReadOnlySpan<byte> sourceFbp, ReadOnlySpan<byte> targetFbp, int lineOffset, bool scrollDown)
     {
+        if (sourceFbp.Length != ByteLength)
+            throw new ArgumentException($"Source FBP bitmap must be exactly {ByteLength} bytes.", nameof(sourceFbp));
         if (targetFbp.Length != ByteLength)
             throw new ArgumentException($"Target FBP bitmap must be exactly {ByteLength} bytes.", nameof(targetFbp));
 
@@ -139,14 +145,14 @@ public sealed class IndexedCanvas64K
         if (scrollDown)
         {
             if (remainRows > 0)
-                backup.AsSpan(0, remainRows * Width).CopyTo(pixels.AsSpan(clamped * Width, remainRows * Width));
+                sourceFbp[..(remainRows * Width)].CopyTo(pixels.AsSpan(clamped * Width, remainRows * Width));
             if (clamped > 0)
                 targetFbp.Slice((Height - clamped) * Width, clamped * Width).CopyTo(pixels.AsSpan(0, clamped * Width));
         }
         else
         {
             if (remainRows > 0)
-                backup.AsSpan(clamped * Width, remainRows * Width).CopyTo(pixels.AsSpan(0, remainRows * Width));
+                sourceFbp[(clamped * Width)..].CopyTo(pixels.AsSpan(0, remainRows * Width));
             if (clamped > 0)
                 targetFbp.Slice(0, clamped * Width).CopyTo(pixels.AsSpan((Height - clamped) * Width, clamped * Width));
         }
