@@ -337,12 +337,9 @@ public sealed partial class PalMenuView : Node2D
             {
                 var selection = menu.EquipRolesView();
                 int selected = Math.Clamp(menu.SelectedEquipRole, 0, Math.Max(0, selection.Roles.Count - 1));
-                bool anyEligible = selection.Roles.Any(r => r.Eligible);
-                string header = $"{selection.PartLabel} {selection.Name}";
-                string[] roleNames = selection.Roles.Select(r => r.Name).ToArray();
-                string[] gearNames = selection.Roles.Count > 0 ? selection.Roles[selected].Gear.ToArray() : [];
-                textsToValidate.Add(header);
-                textsToValidate.AddRange(roleNames);
+                var gearNames = selection.Roles[selected].GearBySlot;
+                textsToValidate.Add(selection.Name);
+                textsToValidate.AddRange(selection.Roles.Select(r => r.Name));
                 textsToValidate.AddRange(gearNames);
                 ValidateTexts(font, textsToValidate);
 
@@ -354,31 +351,32 @@ public sealed partial class PalMenuView : Node2D
                     PalAssetConsumptionProbe.RecordFullscreenFbp(1);
                 }
 
-                // 0..8 role-select box and gear/stat box
-                EmitNineSlice(0, new Rect2I(8, 30, 112, Math.Max(48, roleNames.Length * 18 + 12)));
-                EmitNineSlice(0, new Rect2I(132, 30, 176, 130));
-                textBuffer.DrawText(font, header, 16, 8, HighlightTextPaletteIndex);
-
+                // The default FBP 1 already carries the stat and equipment labels (palcfg.c).
+                textBuffer.DrawText(font, selection.Name, 5, 70, 0x2C);
+                EmitDigits(selection.Amount, 2, 51, 57, PalUiSpriteSheet.CyanDigitsStart, slices);
                 if (TryResolveBallTexture(selection.ObjectId, out var equipBall))
                 {
-                    EmitItemPreviewBox(250, 4, slices);
-                    slices.Add((equipBall, new Vector2(256, 8)));
+                    slices.Add((equipBall, new Vector2(16, 16)));
                     RenderedBallBitmapCount++;
                 }
-
-                for (int i = 0; i < roleNames.Length; i++)
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildNineSlicePlan(RequireUiSpriteSheet(), new Vector2I(2, 95),
+                    selection.Roles.Count - 1, 3));
+                for (int i = 0; i < selection.Roles.Count; i++)
                 {
-                    bool isSel = i == selected;
-                    int y = 38 + i * 18;
-                    if (isSel)
-                        EmitCursor(anyEligible ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 14, y + 4, slices);
-                    textBuffer.DrawText(font, roleNames[i], 26, y, isSel && anyEligible ? HighlightTextPaletteIndex : NormalTextPaletteIndex);
+                    var role = selection.Roles[i];
+                    int y = 108 + i * 18;
+                    if (i == selected)
+                        EmitCursor(role.Eligible ? PalUiSpriteSheet.CursorActive : PalUiSpriteSheet.CursorInactive, 4, y + 4, slices);
+                    textBuffer.DrawText(font, role.Name, 15, y, MenuRowColor(role.Eligible, i == selected));
                 }
-                for (int i = 0; i < gearNames.Length; i++)
-                    textBuffer.DrawText(font, gearNames[i], 144, 38 + i * 18, NormalTextPaletteIndex);
-
-                // Cyan stat digits (gpSpriteUI 29..38) on EquipRoles page
-                EmitDigits(selection.ObjectId, 3, 144, 140, PalUiSpriteSheet.CyanDigitsStart, slices);
+                for (int i = 0; i < gearNames.Count; i++)
+                    textBuffer.DrawText(font, gearNames[i], 130, 11 + i * 22, NormalTextPaletteIndex);
+                var stats = selection.Attributes;
+                EmitDigits(stats.Attack, 5, 260, 14, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.MagicPower, 5, 260, 36, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.Defense, 5, 260, 58, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.Dexterity, 5, 260, 80, PalUiSpriteSheet.CyanDigitsStart, slices);
+                EmitDigits(stats.FleeRate, 5, 260, 102, PalUiSpriteSheet.CyanDigitsStart, slices);
                 break;
             }
 

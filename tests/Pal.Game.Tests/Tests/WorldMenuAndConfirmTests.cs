@@ -405,6 +405,51 @@ public class WorldMenuAndConfirmTests
         host.AssertHealthy();
     }
 
+    [TestCase(Timeout = 60000)]
+    public async Task World_equipment_page_tracks_each_roles_permission_stats_and_displaced_stock()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), twoMembers: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        AssertThat(host.Main.Menu!.Party.Select(m => m.RoleId).ToArray()).ContainsExactly(0, 1);
+        var inventory = host.Main.WorldInventory!;
+        inventory.AddItem(160, 11);
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Down);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipItems);
+        host.Tap(Key.Right);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.EquipRoles);
+        var view = host.Main.MenuView!;
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(12); // 90,20,20,50,99 plus 12 copies
+        // The starter sword occupies the hand row of FBP 1; the empty head row stays blank.
+        AssertThat(view.TextBuffer.GetPixel(130, 77).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(130, 11).Alpha).IsEqual((byte)0);
+        AssertThat(view.TextBuffer.GetPixel(15, 108).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x18);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
+        host.Tap(Key.Kp2);
+        await host.Wait(() => true);
+        AssertThat(view.TextBuffer.GetPixel(15, 108).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(15, 126).Index).IsEqual((byte)0x1C);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(11); // role 1 attack is 7
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(inventory.GetAmount(160)).IsEqual(12);
+        host.Tap(Key.Up);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(menu.EquipSelection).IsEqual(161);
+        AssertThat(menu.EquipRolesView().Attributes.Attack).IsEqual(115);
+        AssertThat(menu.EquipRolesView().Amount).IsEqual(1);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(12); // attack now 3 digits, amount 1 digit
+        host.AssertHealthy();
+    }
+
     private static async Task OpenLongInventory(MultiSceneWorldHostTests.WorldHost host, ExplorationMenuPage page)
     {
         await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
@@ -465,7 +510,8 @@ public class WorldMenuAndConfirmTests
         public MultiSceneWorldHostTests.WorldHost CreateHost() => new(GameSceneConfiguration.Create(
             assetRootUri: RootUri, titleMenu: false, language: "zh-Hans", saveDirectory: saveRoot, battleSeed: 1));
 
-        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100, bool longGrid = false)
+        public SyntheticMenuConfirmFixture(int obj1Trigger, string commandsJson, int role0InitialHp = 100,
+            bool longGrid = false, bool twoMembers = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -492,6 +538,14 @@ public class WorldMenuAndConfirmTests
             Save(new PalGlobalEventObjects { FormatVersion = 1, SourceIdentity = FakeSha, Objects = globalObjs }, "GlobalEventObjects.tres");
 
             var parsedCmds = JsonNode.Parse(commandsJson)!.AsArray();
+            if (twoMembers)
+            {
+                // New Game starts with the leader. Use the production setParty path on scene entry.
+                parsedCmds[19] = JsonNode.Parse("""
+                    {"label":"L0019","op":"setParty","roleId0":1,"roleId1":2,"roleId2":0,"next":"L0020","source":{"index":19,"opcode":117,"operands":[1,2,0]}}
+                    """);
+                commandsJson = parsedCmds.ToJsonString();
+            }
             int instructionCount = parsedCmds.Count;
             string indexText = $$"""
                 {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":{{instructionCount}},"byteLength":{{instructionCount * 8}},"sha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},"files":["world"]}
@@ -534,7 +588,7 @@ public class WorldMenuAndConfirmTests
                     RoleId = r, Avatar = r == 0 ? 73 : 0, SpriteNum = r + 1, Level = 1,
                     MaxHp = 100, Hp = r == 0 ? role0InitialHp : 100, MaxMp = 50, Mp = 50,
                     Equipment = eq,
-                    AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
+                    AttackStrength = r == 1 ? 7 : 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
                     WalkFrames = 3, Magic = magics,
                 });
             }
@@ -544,7 +598,7 @@ public class WorldMenuAndConfirmTests
                 FormatVersion = 1, BundleSha256 = FakeSha, ScenesSelection = "1",
                 TotalSceneCount = 1, SelectedSceneIds = [1], DefaultPaletteId = 0, DefaultLighting = "day",
                 SpriteUris = spriteUris, PartyRoleSpriteIds = [1, 2, 3, 4, 5, 6],
-                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 0, 0, 0, 0, 0],
+                PartyRoleWalkFrames = [3, 3, 3, 3, 3, 3], PartyRoleNameWords = [36, 37, 0, 0, 0, 0],
                 FollowerSpriteIds = [],
                 GlobalEventObjectsUri = RootUri + "/GlobalEventObjects.tres",
                 EventArchiveUri = RootUri + "/EventArchive.tres",
@@ -569,7 +623,7 @@ public class WorldMenuAndConfirmTests
             {
                 campaign.Roles.Add(new PalCampaignRole
                 {
-                    RoleId = r, NameWord = r == 0 ? 36 : 0, BattleSprite = r, SpriteNum = r + 1, Level = 1,
+                    RoleId = r, NameWord = r < 2 ? 36 + r : 0, BattleSprite = r, SpriteNum = r + 1, Level = 1,
                     MaxHp = 100, Hp = 100, MaxMp = 50, Mp = 50,
                     Equipment = new int[6], Magics = new int[32], ElementalResistance = new int[5],
                     AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
@@ -606,6 +660,7 @@ public class WorldMenuAndConfirmTests
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 180, View = "poison", RawWords = [2, 0x20, 0, 0, 0, 0, 0] });
             campaign.WordsZhHans[180] = "毒";
             campaign.WordsZhHans[36] = "李逍遥";
+            campaign.WordsZhHans[37] = "P2";
             campaign.WordsZhHans[150] = "紫金葫芦";
             campaign.WordsZhHans[151] = "止血草";
             campaign.WordsZhHans[160] = "铁剑";

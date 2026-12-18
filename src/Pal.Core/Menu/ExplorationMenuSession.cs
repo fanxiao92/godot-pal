@@ -115,7 +115,11 @@ public sealed record ExplorationMenuEquipRow(int ObjectId, int Part, int Amount,
 
 /// <summary>One role row of the equip selection page (uigame.c PAL_EquipItemMenu): the role name,
 /// the item's eligibility bit for that role and the role's currently equipped object names.</summary>
-public sealed record ExplorationMenuEquipRole(string Name, bool Eligible, IReadOnlyList<string> Gear);
+public sealed record ExplorationMenuEquipRole(string Name, bool Eligible, IReadOnlyList<string> Gear)
+{
+    /// <summary>FBP 1 has fixed body-part rows. Preserve holes without changing the compact Gear list.</summary>
+    public IReadOnlyList<string> GearBySlot { get; init; } = Gear;
+}
 
 /// <summary>The equip role-selection page for one item: object, part slot, words and the party rows.</summary>
 public sealed record ExplorationMenuEquipSelection(int ObjectId, int Part, string Name, string PartLabel,
@@ -1048,9 +1052,12 @@ public sealed class ExplorationMenuSession
             throw new InvalidOperationException("The equipment role selection is not open.");
         var binding = EquipBinding(EquipSelection);
         return new(binding.ObjectId, binding.Part, Word(binding.ObjectId), PartLabel(binding.Part),
-            Party.Select(member => new ExplorationMenuEquipRole(Word(member.NameWord),
-                binding.Eligible(member.RoleId),
-                roles.Roles[member.RoleId].Equipment.Where(objectId => objectId != 0).Select(Word).ToArray())).ToArray(),
+            Party.Select(member =>
+            {
+                var slots = roles.Roles[member.RoleId].Equipment.Select(id => id == 0 ? string.Empty : Word(id)).ToArray();
+                return new ExplorationMenuEquipRole(Word(member.NameWord), binding.Eligible(member.RoleId),
+                    slots.Where(name => name.Length != 0).ToArray()) { GearBySlot = slots };
+            }).ToArray(),
             inventory!.GetAmount(binding.ObjectId), Attributes(Party[SelectedEquipRole]));
     }
 
