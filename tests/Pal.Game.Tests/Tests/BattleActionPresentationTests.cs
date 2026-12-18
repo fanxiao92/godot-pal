@@ -65,6 +65,29 @@ public class BattleActionPresentationTests
         finally { main.UpdateCompleted -= Sample; }
     }
 
+    private static SyntheticCampaignBuilder EnemyCast() => Campaign().WithEnemies(enemies =>
+    {
+        enemies[0].MagicId = 300;
+        enemies[0].MagicRate = 10;
+        enemies[0].MagicFrames = 2;
+        enemies[0].ActWaitFrames = 2;
+    });
+
+    [TestCase(Timeout = 30000)]
+    public async Task Enemy_steps_forward_and_uses_its_magic_then_attack_frames_at_fire_delay()
+    {
+        using var fixture = EnemyCast().WithMagics(magics => magics[0].FireDelay = 2).Build();
+        var frames = await PlayRound(fixture, _ => { });
+        int fire = frames.FindIndex(f => f.ActiveSpell?.FireEffectId == 3);
+        AssertThat(fire >= 0).IsTrue();
+        AssertThat(frames.Take(fire).Any(f => f.EnemyPosition == new Vector2(112, 126))).IsTrue();
+        AssertThat(frames.Take(fire).Where(f => f.EnemyPosition == new Vector2(116, 128))
+            .Select(f => f.EnemyFrame).Distinct().ToArray()).IsEqual(new[] { 0, 1, 2 });
+        AssertThat(frames[fire].EnemyFrame).IsEqual(2);
+        AssertThat(frames.First(f => f.ActiveSpell?.FireFrameIndex == 2).EnemyFrame).IsEqual(3);
+        AssertThat(frames[^1].EnemyPosition).IsEqual(new Vector2(100, 120));
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task Ordinary_cast_walks_forward_plays_ten_preparation_frames_then_releases_fire()
     {

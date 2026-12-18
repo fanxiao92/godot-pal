@@ -137,6 +137,8 @@ public sealed class StoryBattleSpellPresentation
 
     public bool IsCompleted => stage == Stage.Completed;
     public int MagicObjectId => spec.MagicObjectId;
+    // Unlike the sprite index this does not wrap when the effect loops.
+    internal int EffectStep => stepIndex;
     public int CurrentFrameDurationMs => clock.FrameDurationMs;
     public StoryBattleSpellSnapshot Current { get; private set; }
 

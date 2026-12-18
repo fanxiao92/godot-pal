@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Pal.Core.Battle;
+using Pal.Game.Profiles;
 
 namespace Pal.Game.Battle;
 
@@ -16,6 +17,8 @@ internal sealed class StoryBattleActionPresentation
     private readonly BattleCooperativeMagicResult? cooperation;
     private readonly ClassicBattleAction? action;
     private readonly bool summon;
+    private readonly CheckedBattleVisualEnemySlot? enemy;
+    private readonly int fireDelay, attackStart;
     private readonly IReadOnlyList<Vector2I> origins;
     private readonly int lead, tail;
     private StoryBattlePoseClock clock;
@@ -28,14 +31,21 @@ internal sealed class StoryBattleActionPresentation
 
     public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation> startSpell,
         IReadOnlyList<Vector2I> origins, ClassicBattleAction? action = null, BattleMagicVisualSpec? visual = null,
-        BattleCooperativeMagicResult? cooperation = null)
+        BattleCooperativeMagicResult? cooperation = null, CheckedBattleVisualEnemySlot? enemy = null)
     {
         this.startSpell = startSpell;
         this.origins = origins;
         this.action = action;
         summon = visual?.Type == BattleMagicType.Summon;
         this.cooperation = summon ? null : cooperation;
-        if (this.cooperation is not null)
+        this.enemy = enemy;
+        if (enemy is not null)
+        {
+            fireDelay = visual!.FireDelay;
+            attackStart = 2 + (enemy.MagicFrames == 0 ? 1 : enemy.MagicFrames * enemy.ActWaitFrames);
+            lead = attackStart + (fireDelay == 0 ? (enemy.AttackFrames + 1) * enemy.ActWaitFrames : 0);
+        }
+        else if (this.cooperation is not null)
         {
             lead = 6 + 3 * (this.cooperation.ContributorPartyIndices.Count - 1) + 5 + 3;
             tail = 4 + 5 + 6;
@@ -55,8 +65,13 @@ internal sealed class StoryBattleActionPresentation
     {
         if (spell is not null)
         {
+            int previous = spell.EffectStep;
             spell.Advance(now);
-            if (!spell.IsCompleted) return false;
+            if (!spell.IsCompleted)
+            {
+                if (enemy is not null && previous != spell.EffectStep) Sample();
+                return false;
+            }
             spell = null;
             clock = new StoryBattlePoseClock(now, lead);
         }
@@ -68,13 +83,30 @@ internal sealed class StoryBattleActionPresentation
             if (clock.Pose == lead) spell = startSpell(now);
         }
         Sample();
-        return spell is null && !IsCompleted;
+        return enemy is null && spell is null && !IsCompleted;
     }
 
     private void Sample()
     {
         if (IsCompleted) return;
-        if (cooperation is not null) Poses = Formation(cooperation, clock.Pose);
+        if (enemy is not null)
+        {
+            int pose = clock.Pose;
+            int? frame = null;
+            // Timed poses with zero wait are skipped, but their last frame is held during fire.
+            if (pose >= attackStart)
+            {
+                int attack = fireDelay == 0
+                    ? pose == lead ? enemy.AttackFrames : (pose - attackStart) / enemy.ActWaitFrames
+                    : Math.Clamp((spell?.EffectStep ?? 0) - fireDelay + 1, 0, enemy.AttackFrames);
+                if (attack > 0 || enemy.MagicFrames > 0 || fireDelay == 0)
+                    frame = enemy.IdleFrames + enemy.MagicFrames - 1 + attack;
+            }
+            else if (pose >= 2 && enemy.MagicFrames > 0)
+                frame = enemy.IdleFrames + (pose - 2) / enemy.ActWaitFrames;
+            Poses = [new(ClassicBattleSide.Enemy, action!.ActorIndex, pose == 0 ? new(12, 6) : new(16, 8), frame)];
+        }
+        else if (cooperation is not null) Poses = Formation(cooperation, clock.Pose);
         else if (action is { Attacker: ClassicBattleSide.Player })
         {
             var (offset, frame, effect) = StoryBattleMagicCastDriver.PreMagicPose(clock.Pose);

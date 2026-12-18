@@ -936,8 +936,8 @@ public partial class Main
                     worldBattleAction = new(now, tick => CreateWorldSpellPresentation(
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
-                        action, magicVisualSpec, cooperation);
-                    if (worldBattleAction.Spell is null) AdvanceWorldBattleEnemies();
+                        action, magicVisualSpec, cooperation, worldBattleSpellWasEnemy ? worldBattleTeam!.EnemySlots[action.ActorIndex] : null);
+                    if (!worldBattleSpellWasEnemy) AdvanceWorldBattleEnemies();
                     WorldBattleMode = StoryBattlePresentation.Feedback;
                     worldBattlePoseClock = StoryBattlePoseClock.Start(now);
                     break;
