@@ -106,6 +106,32 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 15000)]
+    public void Ending_audio_keeps_selected_cd_track_across_the_first_transition()
+    {
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest: null, videoDirectory: "res://Assets/NonexistentVideos");
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            audio.SetAvailableCdTracks([12]);
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, new IndexedCanvas64K(), audio, (_, _) => new Pal.Core.State.PaletteRgb[256]);
+            player.AdvanceEnding(deltaMs: 0, anyKeyPressed: false);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeOut);
+
+            player.AdvanceEnding(deltaMs: 10000, anyKeyPressed: false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeIn);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(audio.MusicId).IsEqual(0);
+        }
+        finally
+        {
+            compositor.Free();
+        }
+    }
+
     [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {

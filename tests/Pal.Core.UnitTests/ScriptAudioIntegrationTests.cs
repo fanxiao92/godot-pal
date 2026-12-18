@@ -117,8 +117,19 @@ public sealed class ScriptAudioIntegrationTests
 
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
         Assert.Equal(35, bundle.World.Audio.BattleMusicId);
-        Assert.Equal(22, bundle.World.Audio.MusicId);
+        // The CD fallback replaces the pending song, not the outgoing half of the 3s fade.
         Assert.Equal(22, bundle.World.Audio.PersistedMusic?.MusicId);
+        Assert.Equal(22, bundle.World.Audio.PendingMusicId);
+        Assert.True(bundle.World.Audio.PendingLoop);
+        bundle.World.Audio.Advance(0.75);
+        Assert.Equal(10, bundle.World.Audio.MusicId);
+        Assert.Equal(AudioFadePhase.FadingOut, bundle.World.Audio.FadePhase);
+        Assert.Equal(0.5, bundle.World.Audio.CurrentGain, precision: 6);
+
+        bundle.World.Audio.Advance(0.75);
+        Assert.Equal(22, bundle.World.Audio.MusicId);
+        Assert.Null(bundle.World.Audio.PendingMusicId);
+        Assert.Equal(AudioFadePhase.Idle, bundle.World.Audio.FadePhase);
         Assert.True(bundle.World.Audio.Loop);
 
         var sounds = bundle.World.Audio.DrainSounds();
