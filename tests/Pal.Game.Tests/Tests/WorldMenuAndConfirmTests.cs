@@ -9,7 +9,9 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Events;
 using Pal.Core.Menu;
+using Pal.Game.Rendering;
 using Pal.Game.Resources;
+using Pal.Game.UI;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -328,6 +330,81 @@ public class WorldMenuAndConfirmTests
         host.AssertHealthy();
     }
 
+    [TestCase(ExplorationMenuPage.Items, Timeout = 60000)]
+    [TestCase(ExplorationMenuPage.Equipment, Timeout = 60000)]
+    public async Task World_inventory_window_scrolls_seven_rows_and_previews_disabled_stock(ExplorationMenuPage page)
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await OpenLongInventory(host, page);
+        var view = host.Main.MenuView!;
+        var text = view.TextBuffer;
+        AssertThat(text.GetPixel(215, 120).Index).IsEqual((byte)0x18); // column 3, row 7
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(21);
+        AssertThat(text.GetPixel(15, 12).Index).IsEqual(page == ExplorationMenuPage.Items
+            ? PalMenuView.HighlightTextPaletteIndex : (byte)0x1C);
+        host.Tap(Key.Pagedown);
+        await host.Wait(() => true);
+        AssertThat(host.Main.Menu!.SelectedEquipItem).IsEqual(21);
+        AssertThat(text.GetPixel(15, 84).Index).IsEqual((byte)0x1C); // four preceding rows
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(text.GetPixel(215, 84).Index).IsEqual((byte)0x1C);
+        AssertThat(text.GetPixel(215, 120).Alpha).IsEqual((byte)0);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(15);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.PresentedItemBitmap?.ObjectId).IsEqual(222);
+        AssertThat(view.PresentedItemBitmap?.Bitmap).IsEqual(1);
+        AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
+        AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
+        AssertThat(text.GetPixel(75, 150).Alpha).IsEqual((byte)255);
+        host.Tap(Key.Enter);
+        await host.Wait(() => true);
+        AssertThat(host.Main.Menu.SelectedEquipItem).IsEqual(23);
+        AssertThat(host.Main.Menu.Mode).IsEqual(page == ExplorationMenuPage.Items
+            ? ExplorationMenuMode.Items : ExplorationMenuMode.EquipItems);
+        AssertThat(host.Main.WorldInventory!.GetAmount(222)).IsEqual(7);
+        host.AssertHealthy();
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task World_magic_window_scrolls_five_rows_and_confirms_the_last_spell()
+    {
+        using var fixture = new SyntheticMenuConfirmFixture(0, BuildMenuAndConfirmCommandsJson(), longGrid: true);
+        using var host = fixture.CreateHost();
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Escape);
+        await host.Wait(() => host.Main.Menu!.Mode == ExplorationMenuMode.MainMenu);
+        var menu = host.Main.Menu!;
+        host.Tap(Key.Up);
+        host.Tap(Key.Up);
+        await host.Wait(() => menu.SelectedEntry == 3);
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.MagicList);
+        var view = host.Main.MenuView!;
+        AssertThat(menu.MagicListView().Count).IsEqual(18);
+        AssertThat(view.TextBuffer.GetPixel(209, 126).Index).IsEqual(PalMenuView.NormalTextPaletteIndex);
+        AssertThat(view.RenderedNumberDigitCount).IsEqual(3); // cost 8 / caster 50
+        host.Tap(Key.Kp3);
+        await host.Wait(() => true);
+        AssertThat(menu.SelectedMagic).IsEqual(315);
+        AssertThat(view.TextBuffer.GetPixel(35, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.TextBuffer.GetPixel(209, 126).Alpha).IsEqual((byte)0);
+        host.Tap(Key.Right);
+        await host.Wait(() => true);
+        AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorInactive);
+        AssertThat(view.TextBuffer.GetPixel(122, 90).Index).IsEqual((byte)0x1C);
+        host.Tap(Key.End);
+        await host.Wait(() => true);
+        AssertThat(view.TextBuffer.GetPixel(209, 90).Index).IsEqual(PalMenuView.HighlightTextPaletteIndex);
+        AssertThat(view.RenderedDescriptionLines).ContainsExactly("TEST");
+        host.Tap(Key.KpEnter);
+        await host.Wait(() => true);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
+        AssertThat(menu.MagicTargetsView().ObjectId).IsEqual(317);
+        host.AssertHealthy();
+    }
+
     private static async Task OpenLongInventory(MultiSceneWorldHostTests.WorldHost host, ExplorationMenuPage page)
     {
         await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
@@ -363,7 +440,9 @@ public class WorldMenuAndConfirmTests
           {"label":"L0017","op":"addItem","itemId":150,"count":1,"next":"L0018","source":{"index":17,"opcode":31,"operands":[150,1,0]}},
           {"label":"L0018","op":"addItem","itemId":160,"count":1,"next":"L0019","source":{"index":18,"opcode":31,"operands":[160,1,0]}},
           {"label":"L0019","op":"applyPoisonToPlayer","scope":1,"objectId":180,"next":"L0020","source":{"index":19,"opcode":41,"operands":[1,180,0]}},
-          {"label":"L0020","op":"end","mode":"keep","next":null,"source":{"index":20,"opcode":0,"operands":[0,0,0]}}
+          {"label":"L0020","op":"end","mode":"keep","next":"L0021","source":{"index":20,"opcode":0,"operands":[0,0,0]}},
+          {"label":"L0021","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0022","source":{"index":21,"opcode":65535,"operands":[1,0,0]}},
+          {"label":"L0022","op":"end","mode":"keep","next":null,"source":{"index":22,"opcode":0,"operands":[0,0,0]}}
         ]
         """;
 
@@ -448,6 +527,7 @@ public class WorldMenuAndConfirmTests
                 {
                     eq[3] = 161; // starter sword equipped in Hand slot
                     magics[0] = 170; // learned exploration heal magic
+                    if (longGrid) Enumerable.Range(301, 17).Reverse().ToArray().CopyTo(magics, 1);
                 }
                 baseline.Roles.Add(new PalWorldRoleBaseline
                 {
@@ -510,10 +590,17 @@ public class WorldMenuAndConfirmTests
 
             if (longGrid)
             {
+                foreach (int id in Enumerable.Range(301, 17))
+                {
+                    campaign.WordsZhHans[id] = $"M{id}";
+                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "magic",
+                        RawWords = [1, 0, 10, 8, id == 317 ? 21 : 0, 0, id == 316 ? 2 : 1] });
+                }
                 foreach (int id in Enumerable.Range(201, 22))
                 {
                     campaign.WordsZhHans[id] = $"I{id}";
-                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "item", RawWords = [0, 0, 0, 0, 0, 0, 4] });
+                    campaign.Objects.Add(new PalCampaignObject { ObjectId = id, View = "item",
+                        RawWords = id == 222 ? [1, 0, 0, 0, 0, 21, 4] : [0, 0, 0, 0, 0, 0, 4] });
                 }
             }
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 180, View = "poison", RawWords = [2, 0x20, 0, 0, 0, 0, 0] });
@@ -547,7 +634,13 @@ public class WorldMenuAndConfirmTests
             {
                 Width = 2, Height = 2, PaletteIndices = [1, 2, 3, 4], Alpha = [255, 255, 255, 255],
             }, "Dialogue/Dialogue/Portrait-073.tres");
-            Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Dialogue/Language.zh-Hans.tres");
+            var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
+            language.Messages.Add(new PalDialogueMessageRange
+            {
+                StartMessageId = 1, EndMessageId = 1,
+                Entries = [new PalDialogueMessageEntry { Kind = PalDialogueMessageEntry.EntryKind.Text, Text = "TEST" }],
+            });
+            Save(language, "Dialogue/Dialogue/Language.zh-Hans.tres");
             for (int i = 0; i < 3; i++)
             {
                 Save(new PalDialogueIndexedImage

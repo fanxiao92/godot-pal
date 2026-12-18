@@ -1442,20 +1442,33 @@ public partial class Main
         if (menuView is null || !GodotObject.IsInstanceValid(menuView)
             || menu is null || dynamicFont is null || worldPalette is null)
             return;
+        // Resolve one selected object for both the BALL preview and read-only description.
+        // A disabled row is still inspectable; do not load the entire bag on every frame.
+        int previewId = 0;
+        if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
+        {
+            var rows = menu.ItemsView();
+            if (rows.Count > 0) previewId = rows[Math.Min(menu.SelectedEquipItem, rows.Count - 1)].ObjectId;
+        }
+        else if (menu.Mode == ExplorationMenuMode.EquipItems)
+        {
+            var rows = menu.EquipItemsView();
+            if (rows.Count > 0) previewId = rows[Math.Min(menu.SelectedEquipItem, rows.Count - 1)].ObjectId;
+        }
         IReadOnlyDictionary<int, PalSprite>? bitmaps = null;
         if (worldCampaign is { ItemBitmapsDirectory: not null })
         {
-            if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
-                bitmaps = worldCampaign.LoadItemBitmapsForObjects(menu.ItemsView().Select(r => r.ObjectId));
+            if (previewId > 0)
+                bitmaps = worldCampaign.LoadItemBitmapsForObjects([previewId]);
             else if (menu.Mode == ExplorationMenuMode.ItemTargets && menu.ItemSelection > 0)
                 bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.ItemSelection]);
             else if (menu.Mode == ExplorationMenuMode.Status)
                 bitmaps = worldCampaign.LoadItemBitmapsForObjects(menu.StatusView().Equipment.Select(e => e.ObjectId));
             else if (menu.Mode == ExplorationMenuMode.EquipRoles)
-                bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.EquipRolesView().ObjectId]);
+                bitmaps = worldCampaign.LoadItemBitmapsForObjects([menu.EquipSelection]);
         }
 
-        IReadOnlyList<string>? descLines = ResolveWorldMenuScriptDesc();
+        IReadOnlyList<string>? descLines = ResolveWorldMenuScriptDesc(previewId);
         int? statusPortraitId = menu.Mode == ExplorationMenuMode.Status && dynamicSession is not null
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
@@ -1474,30 +1487,14 @@ public partial class Main
         menuView.Visible = true;
     }
 
-    private IReadOnlyList<string>? ResolveWorldMenuScriptDesc()
+    private IReadOnlyList<string>? ResolveWorldMenuScriptDesc(int previewId)
     {
         if (menu is null || worldManifest is null || worldDialogueLanguage is null || dynamicSession is null)
             return null;
         int scriptDescAddress = 0;
         var overrides = dynamicSession.World.ObjectScripts;
-        if (menu.Mode is ExplorationMenuMode.Items or ExplorationMenuMode.ItemScript)
-        {
-            var rows = menu.ItemsView();
-            if (rows.Count > 0)
-            {
-                int id = rows[Math.Clamp(menu.SelectedEquipItem, 0, rows.Count - 1)].ObjectId;
-                scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(id, 3, overrides);
-            }
-        }
-        else if (menu.Mode == ExplorationMenuMode.EquipItems)
-        {
-            var rows = menu.EquipItemsView();
-            if (rows.Count > 0)
-            {
-                int id = rows[Math.Clamp(menu.SelectedEquipItem, 0, rows.Count - 1)].ObjectId;
-                scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(id, 3, overrides);
-            }
-        }
+        if (previewId > 0)
+            scriptDescAddress = worldManifest.ObjectTable.GetScriptSlot(previewId, 3, overrides);
         else if (menu.Mode is ExplorationMenuMode.MagicList or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess)
         {
             if (menu.SelectedMagic > 0)
