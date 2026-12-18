@@ -11,6 +11,7 @@ uniform sampler2D backup_tex : filter_nearest, repeat_disable;
 // 0..71 = VIDEO_FadeScreen substep (pass * 6 + phase, pass in 0..11, phase in 0..5)
 uniform int fade_step = -1;
 uniform int shake_offset_y = 0;
+uniform bool remap_old_white = false;
 
 void fragment() {
 	ivec2 tex_size = textureSize(TEXTURE, 0);
@@ -51,6 +52,8 @@ void fragment() {
 			}
 		}
 
+		// This pass sees only the composed scene. New text samples the unmodified UI LUT.
+		if (remap_old_white && final_idx == 0x4F) { final_idx = 0x4E; }
 		vec3 rgb = texelFetch(palette_lut, ivec2(final_idx, 0), 0).rgb;
 		COLOR = vec4(rgb, 1.0);
 	}

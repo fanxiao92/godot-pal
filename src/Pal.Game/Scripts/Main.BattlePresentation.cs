@@ -230,6 +230,9 @@ public partial class Main
                 ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.FadeToRed:
+                cursor.Canvas.RemapWhiteForRedFade();
+                cursor.CanvasChanged = true;
+                compositor.SetRedFadeRemap(true);
                 var palette = compositor.Palette.CopyActivePalette();
                 var redSpec = intent.ScreenTransition ?? ScreenTransitionSpec.FadeToRed(cursor.ActivePaletteId, cursor.ActiveNightPalette);
                 cursor.LastFadeToRedSpec = redSpec;
@@ -243,6 +246,7 @@ public partial class Main
     private void ApplyBattlePalette(BattlePresentationCursor cursor, Pal.Game.Rendering.PalOffscreenCompositor compositor)
     {
         if (cursor.NeedToFadeIn) return;
+        compositor.SetRedFadeRemap(false);
         compositor.Palette.SetPalette(BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
         cursor.PaletteChanged = true;
         worldAppliedPaletteId = cursor.ActivePaletteId;
@@ -432,6 +436,7 @@ public partial class Main
             var target = BattlePalette(spec.PaletteId, spec.TargetNightPalette);
             if (spec.RequiresBackupBeforeStart && (spec.Kind == ScreenTransitionKind.FadeScene || !compositor.HasBackup))
                 compositor.BackupScreen();
+            compositor.SetRedFadeRemap(false);
             var model = ScreenTransitionSession.Start(spec, compositor.Palette.CopyActivePalette(), target);
             cursor.Driver = new WorldTransitionDriver(cursor.Transition!.Id, model, now);
             if (spec.Kind is ScreenTransitionKind.FadeScene or ScreenTransitionKind.FadeToScene) compositor.SetFadeStep(0);

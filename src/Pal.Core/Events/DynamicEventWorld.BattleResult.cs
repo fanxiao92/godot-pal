@@ -198,7 +198,7 @@ public sealed partial class DynamicEventWorld
                 SetScreenWave(cmd.Value, cmd.Amount);
                 break;
             case "fadeToRed":
-                RecordFadeToRed();
+                RecordFadeToRed(remapCanvas: replayRngPixels);
                 break;
             case "useDayPalette":
                 SetNightPalette(false);

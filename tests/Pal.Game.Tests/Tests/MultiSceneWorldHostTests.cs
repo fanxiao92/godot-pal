@@ -664,7 +664,15 @@ public class MultiSceneWorldHostTests
         await RunVisualTrigger(async host =>
         {
             var world = host.Main.Dynamic!.World;
+            var canvas = world.CutsceneCanvas;
+            canvas.Clear(0x4F);
+            canvas.Backup();
+            var screen = host.Main.WorldCompositor!;
+            var textWhite = screen.Palette.ActivePalette[0x4F];
             await host.Wait(() => host.Main.ActiveWorldTransition is { CurrentStep: > 0 });
+            AssertThat((int)canvas.Pixels[0]).IsEqual(0x4E);
+            AssertThat((int)canvas.Pixels[^1]).IsEqual(0x4E);
+            AssertThat((int)canvas.BackupPixels[0]).IsEqual(0x4F);
             var red = host.Main.ActiveWorldTransition!;
             AssertThat(red.IsCompleted).IsFalse();
             AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
@@ -674,6 +682,8 @@ public class MultiSceneWorldHostTests
             AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
             await host.Wait(() => world.NightPalette);
             AssertThat(red.CurrentStep).IsEqual(32);
+            AssertThat(screen.Palette.ActivePalette[0x4F]).IsEqual(textWhite);
+            AssertThat((int)screen.Palette.ActivePalette[0x4E].G).IsEqual(0);
             AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
             AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
         }, (0x004F, """{"op":"fadeToRed"}"""),

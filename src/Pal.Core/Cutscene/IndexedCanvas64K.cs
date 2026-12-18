@@ -63,6 +63,13 @@ public sealed class IndexedCanvas64K
         Revision++;
     }
 
+    /// <summary>PAL_FadeToRed reserves 0x4F for subsequent text. Leave gpScreenBak intact.</summary>
+    public void RemapWhiteForRedFade()
+    {
+        pixels.AsSpan().Replace((byte)0x4F, (byte)0x4E);
+        Revision++;
+    }
+
     /// <summary>Backs up the current canvas into the backup buffer (VIDEO_BackupScreen).</summary>
     public void Backup()
     {

@@ -609,8 +609,9 @@ public sealed partial class DynamicEventWorld
     }
 
     /// <summary>Records 0x004F FadeToRed explicit-time spec on the world.</summary>
-    internal void RecordFadeToRed()
+    internal void RecordFadeToRed(bool remapCanvas = true)
     {
+        if (remapCanvas) CutsceneCanvas.RemapWhiteForRedFade();
         LastFadeToRedSpec = ScreenTransitionSpec.FadeToRed(PaletteId, NightPalette);
     }
 

@@ -647,6 +647,7 @@ public partial class Main
                 throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
             worldDrawn = false;
+            worldCompositor?.SetRedFadeRemap(false);
             WorldSceneSwitches++;
             RenderWorldScene();
             switchWatch.Stop();
@@ -939,6 +940,7 @@ public partial class Main
                     RenderWorldScene(clearRestoreOverlay: true);
                 }
 
+                worldCompositor.SetRedFadeRemap(false);
                 var sourceRgb = worldCompositor.Palette.CopyActivePalette();
                 var targetRgb = LoadWorldPaletteRgbOrDefault(spec.PaletteId, spec.TargetNightPalette);
                 var session = ScreenTransitionSession.Start(spec, sourceRgb, targetRgb);
@@ -1162,6 +1164,7 @@ public partial class Main
         // 0x008B setPalette: immediate day-half palette apply when !NeedToFadeIn (non-persistent)
         if (world.PendingPaletteApply is { } paletteReq && worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             var rgb = LoadWorldPaletteRgbOrDefault(paletteReq.PaletteId, paletteReq.NightPalette);
             worldCompositor.Palette.SetPalette(rgb);
             SyncWorldPaletteColorsFromLut();
@@ -1197,6 +1200,9 @@ public partial class Main
             if (!ReferenceEquals(fadeToRedSpec, worldAppliedFadeToRedSpec))
             {
                 worldAppliedFadeToRedSpec = fadeToRedSpec;
+                if (worldCutscenePlayer is { IsOverlayVisible: true } && !worldCompositor.IsShowingBackup)
+                    worldCutscenePlayer.PresentCanvas(world.CutsceneCanvas);
+                else worldCompositor.SetRedFadeRemap(true);
                 var currentRgb = worldCompositor.Palette.CopyActivePalette();
                 worldFadeToRedSession = ScreenTransitionSession.Start(fadeToRedSpec, currentRgb, currentRgb);
                 worldFadeToRedLastTickMs = now;
@@ -1854,6 +1860,7 @@ public partial class Main
         worldCash = roles.Cash;
         if (worldCompositor is not null)
         {
+            worldCompositor.SetRedFadeRemap(false);
             worldCompositor.Palette.SetPalette(restoredPaletteRgb);
             worldCompositor.SetWave(0, 0);
             worldCompositor.SetShakeOffsetY(0);
