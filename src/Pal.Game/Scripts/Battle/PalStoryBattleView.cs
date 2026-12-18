@@ -12,7 +12,7 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
-public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary }
+public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary, MiscMenu }
 
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect, ConfusedHitEffect }
 
@@ -92,7 +92,7 @@ public partial class PalStoryBattleView : Node2D
     private PalUiSpriteSheet? uiSpriteSheet;
     private PalUiLutContext? hudLutContext;
     private PalBattleHudLayer? hudLayer;
-    private int targetArrowTick;
+    private uint hudTickMs;
     public bool HasNativeUiSprites => uiSpriteSheet is not null
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpritePlayerInfoBox)
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpriteBattleIconAttack);
@@ -265,8 +265,10 @@ public partial class PalStoryBattleView : Node2D
         string? commandMenuLabel = null,
         int highlightedAllySlot = 0,
         BattleHudCommand? activeCommand = null,
-        StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null)
+        StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
+        uint hudTickMs = 0)
     {
+        this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
         idleCounters = enemyIdle.Select(idle => (int)idle.Counter).ToArray();
@@ -419,7 +421,7 @@ public partial class PalStoryBattleView : Node2D
             FeedbackWord = FeedbackWord,
             PartyPlayers = partyPlayers,
             PartyEnemies = partyEnemies,
-            SelectingPlayer = party ? combat.SelectingPlayerIndex : null,
+            SelectingPlayer = combat.SelectingPlayerIndex,
             EnemyVisible = IsEnemyVisible(0),
             PartyVisible = !combat.IsPartyHidden,
             BlowOffset = combat.BlowOffset,
@@ -470,7 +472,8 @@ public partial class PalStoryBattleView : Node2D
 
             bool isSelecting = combat.SelectingPlayerIndex == i
                 && mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
-                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu;
+                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
+                    or StoryBattlePresentation.MiscMenu;
             bool isSilenced = member.Statuses.Count > (int)BattleStatus.Silence && member.Statuses[(int)BattleStatus.Silence] > 0;
             bool isPoisoned = member.PoisonIds.Count > 0;
             int boostSum = i < shown.PartyBoosts.Count ? shown.PartyBoosts[i] : 0;
@@ -514,6 +517,7 @@ public partial class PalStoryBattleView : Node2D
         {
             StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
             StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
+            StoryBattlePresentation.MiscMenu => BattleHudCommand.Misc,
             StoryBattlePresentation.AllyTargetMenu => BattleHudCommand.Magic,
             _ => BattleHudCommand.Attack,
         };
@@ -521,7 +525,7 @@ public partial class PalStoryBattleView : Node2D
         string? submenuText = mode switch
         {
             StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
-                => CommandMenuLabel,
+                or StoryBattlePresentation.MiscMenu => CommandMenuLabel,
             StoryBattlePresentation.TargetMenu => !string.IsNullOrWhiteSpace(CommandMenuLabel)
                 ? CommandMenuLabel
                 : combat.Enemies.Count > 1
@@ -735,15 +739,21 @@ public partial class PalStoryBattleView : Node2D
                 shown.NumberDigits,
                 arrows,
                 battleFont,
-                unchecked((uint)(targetArrowTick * 100)));
-            targetArrowTick++;
+                hudTickMs);
         }
     }
 
     private List<BattleTargetArrowDraw> BuildOverheadTargetArrows(StoryBattleDrawSnapshot shown)
     {
         var arrows = new List<BattleTargetArrowDraw>(2);
-        int arrowFrame = PalUiSpriteSheet.BattleTargetArrowStart + (targetArrowTick & 3);
+        int blink = (int)(hudTickMs / 100 & 1);
+        if (shown.PartyVisible && !shown.AutoBattle && shown.SelectingPlayer is int actor
+            && HudLayout!.StatusBoxes[actor].IsSelecting)
+        {
+            Vector2 origin = shown.PartyPlayers.Count == 0 ? shown.PlayerPosition : shown.PartyPlayers[actor].Position;
+            arrows.Add(new BattleTargetArrowDraw(68 + blink, origin - new Vector2(8, 74)));
+        }
+        int arrowFrame = PalUiSpriteSheet.BattleTargetArrowStart + 1 - blink;
         if (mode == StoryBattlePresentation.TargetMenu)
         {
             Vector2 targetPos;

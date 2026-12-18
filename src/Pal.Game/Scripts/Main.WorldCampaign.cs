@@ -63,6 +63,10 @@ public partial class Main
     private int worldBattleTargetSlot;
     private int worldBattleAllySlot;
     private int worldBattleCycle;
+    private BattleHudCommand worldBattleDirection;
+    private static readonly (int Word, string Label)[] MiscCommands =
+        [(23, "USE"), (24, "THROW"), (58, "DEF"), (56, "AUTO"), (59, "FLEE")];
+    private int worldBattleMiscIndex;
     private bool worldBattleConfirm;
     private bool worldBattleCancel;
     private bool worldBattleFlee;
@@ -216,7 +220,7 @@ public partial class Main
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
                 if (key.Pressed && !key.Echo
-                    && WorldBattleMode is StoryBattlePresentation.TargetMenu
+                    && WorldBattleMode is StoryBattlePresentation.TargetMenu or StoryBattlePresentation.MiscMenu
                         or StoryBattlePresentation.AllyTargetMenu
                         or StoryBattlePresentation.MagicMenu
                         or StoryBattlePresentation.ItemMenu)
@@ -232,6 +236,22 @@ public partial class Main
                 else if (key.Pressed && !key.Echo && key.Keycode == Key.A && WorldBattleMode == StoryBattlePresentation.AttackMenu)
                 {
                     worldBattleAutoToggle = true;
+                    GetViewport().SetInputAsHandled();
+                }
+                else if (key.Pressed && !key.Echo && WorldBattleMode == StoryBattlePresentation.AttackMenu
+                    && WorldBattleCombat.SelectingPlayerIndex is int actor)
+                {
+                    var direction = key.Keycode switch
+                    {
+                        Key.Left => BattleHudCommand.Magic,
+                        Key.Right => BattleHudCommand.CooperativeMagic,
+                        Key.Down or Key.S => BattleHudCommand.Misc,
+                        _ => BattleHudCommand.Attack,
+                    };
+                    if (direction is BattleHudCommand.Attack or BattleHudCommand.Misc ||
+                        worldBattleRequest.Session.QueryCommands(actor).Options.Any(o => o.Command.Kind ==
+                            (direction == BattleHudCommand.Magic ? BattleCommandKind.Magic : BattleCommandKind.CooperativeMagic)))
+                        worldBattleDirection = direction;
                     GetViewport().SetInputAsHandled();
                 }
                 else if (!key.Pressed)
@@ -291,7 +311,7 @@ public partial class Main
             }
             if (key.Pressed && !key.Echo && IsCancelKey(key))
             {
-                if (WorldBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
+                if (WorldBattleMode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu or StoryBattlePresentation.MiscMenu
                     or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu)
                 {
                     worldBattleCancel = true;
@@ -588,6 +608,28 @@ public partial class Main
 
         switch (WorldBattleMode)
         {
+            case StoryBattlePresentation.MiscMenu:
+                worldBattleMiscIndex = (worldBattleMiscIndex + worldBattleCycle + MiscCommands.Length) % MiscCommands.Length;
+                worldBattleCycle = 0;
+                if (cancel)
+                {
+                    WorldBattleMode = StoryBattlePresentation.AttackMenu;
+                    break;
+                }
+                if (!confirm) break;
+                switch (MiscCommands[worldBattleMiscIndex].Word)
+                {
+                    case 23 or 24:
+                        worldBattleItemKind = worldBattleMiscIndex == 0 ? BattleCommandKind.UseItem : BattleCommandKind.ThrowItem;
+                        worldBattleOpenItem = true;
+                        break;
+                    case 58: worldBattleDefend = true; break;
+                    case 56: worldBattleAutoToggle = true; break;
+                    case 59: worldBattleFlee = true; break;
+                }
+                confirm = false;
+                WorldBattleMode = StoryBattlePresentation.AttackMenu;
+                goto case StoryBattlePresentation.AttackMenu;
             case StoryBattlePresentation.AttackMenu:
                 if (lifecycle.Result is not null || lifecycle.Settlement is not null || lifecycle.PendingPause is { Kind: "battleEnd" })
                 {
@@ -603,6 +645,21 @@ public partial class Main
                 {
                     break;
                 }
+                if (confirm)
+                {
+                    if (worldBattleDirection == BattleHudCommand.Misc)
+                    {
+                        worldBattleDirection = BattleHudCommand.Attack;
+                        worldBattleMiscIndex = worldBattleCycle = 0;
+                        WorldBattleMode = StoryBattlePresentation.MiscMenu;
+                        break;
+                    }
+                    worldBattleOpenMagic |= worldBattleDirection == BattleHudCommand.Magic;
+                    worldBattleCooperative |= worldBattleDirection == BattleHudCommand.CooperativeMagic;
+                }
+                if (confirm || cancel || worldBattleFlee || worldBattleDefend || worldBattleAutoToggle
+                    || worldBattleOpenMagic || worldBattleOpenItem || worldBattleCooperative)
+                    worldBattleDirection = BattleHudCommand.Attack;
                 if (worldBattleFlee)
                 {
                     worldBattleFlee = false;
@@ -1095,6 +1152,7 @@ public partial class Main
         worldBattleSettlementPresented = false;
         worldBattleSettlementLines = null;
         worldBattleTargetSlot = worldBattleCycle = 0;
+        worldBattleDirection = BattleHudCommand.Attack;
         worldBattleFleeOrigin = null; worldBattleFleeEscaped = false;
         worldBattleEnemyPresentation = null; worldBattleEnemyFriendlyFirePresentation = null;
         worldBattlePlayerPresentation = null;
@@ -1111,7 +1169,7 @@ public partial class Main
         if (worldCompositor is not null) worldCompositor.Visible = true;
         AddChild(view);
         view.Present(pending.Session.Current, WorldBattleMode.Value, worldBattleEnemyIdle, highlightedEnemySlot: worldBattleTargetSlot,
-            baseScreenWave: worldBattleBaseScreenWave, wavePhase: worldBattleWavePhase);
+            baseScreenWave: worldBattleBaseScreenWave, wavePhase: worldBattleWavePhase, hudTickMs: now);
     }
 
     private void PresentWorldBattleFrame(StoryBattlePresentation activeMode)
@@ -1194,11 +1252,14 @@ public partial class Main
         int? resolvedFeedbackWord = fleeSnap is null ? worldBattleNumbers.LabelAt(worldBattleNow) : feedbackWord;
         BattleHudCommand activeHudCmd = activeMode switch
         {
+            StoryBattlePresentation.AttackMenu => worldBattleDirection,
+            StoryBattlePresentation.MiscMenu => BattleHudCommand.Misc,
             StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
             StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
             StoryBattlePresentation.TargetMenu or StoryBattlePresentation.AllyTargetMenu => worldBattlePendingCommand switch
             {
-                WorldBattlePendingTargetCommand.Magic or WorldBattlePendingTargetCommand.CooperativeMagic => BattleHudCommand.Magic,
+                WorldBattlePendingTargetCommand.Magic => BattleHudCommand.Magic,
+                WorldBattlePendingTargetCommand.CooperativeMagic => BattleHudCommand.CooperativeMagic,
                 WorldBattlePendingTargetCommand.UseItem or WorldBattlePendingTargetCommand.ThrowItem => BattleHudCommand.Item,
                 _ => BattleHudCommand.Attack,
             },
@@ -1221,7 +1282,7 @@ public partial class Main
             commandMenuLabel: BuildWorldBattleCommandMenuLabel(activeMode),
             highlightedAllySlot: worldBattleAllySlot,
             activeCommand: activeHudCmd,
-            enemyFriendlyFirePresentation: enemyFriendlyFireSnap);
+            enemyFriendlyFirePresentation: enemyFriendlyFireSnap, hudTickMs: worldBattleNow);
     }
 
     private BattleMagicVisualSpec? ResolveWorldMagicVisual(BattleSession lifecycle, int magicObjectId)
@@ -1354,6 +1415,11 @@ public partial class Main
 
     private string? BuildWorldBattleCommandMenuLabel(StoryBattlePresentation activeMode)
     {
+        if (activeMode == StoryBattlePresentation.MiscMenu)
+        {
+            var command = MiscCommands[worldBattleMiscIndex];
+            return worldCampaign!.Words.TryGetValue(command.Word, out string? label) ? label : command.Label;
+        }
         if (activeMode == StoryBattlePresentation.MagicMenu && worldBattleMagicChoices.Count > 0)
         {
             int magicId = worldBattleMagicChoices[Math.Clamp(worldBattleMagicIndex, 0, worldBattleMagicChoices.Count - 1)];

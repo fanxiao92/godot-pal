@@ -191,7 +191,9 @@ public partial class PalBattleHudLayer : Node2D
                 var arrow = targetArrows[i];
                 var slice = uiSheet.GetSlice(arrow.FrameIndex);
                 activeTargetArrows.Add(arrow);
-                defaultSlices.Add((slice.Texture, arrow.Position - new Vector2(slice.Width / 2f, slice.Height)));
+                // uibattle.c anchors the current player indicator at a fixed top-left, target tips at bottom-center.
+                defaultSlices.Add((slice.Texture, arrow.FrameIndex is 68 or 69
+                    ? arrow.Position : arrow.Position - new Vector2(slice.Width / 2f, slice.Height)));
             }
         }
 
@@ -259,8 +261,9 @@ public partial class PalBattleHudLayer : Node2D
             {
                 BattleHudCommand.Attack => (SpriteBattleIconAttack, new Vector2(27, 140)),
                 BattleHudCommand.Magic => (SpriteBattleIconMagic, new Vector2(0, 155)),
-                BattleHudCommand.Item => (SpriteBattleIconCoopMagic, new Vector2(54, 155)),
-                _ => (SpriteBattleIconMiscMenu, new Vector2(27, 170)),
+                BattleHudCommand.CooperativeMagic => (SpriteBattleIconCoopMagic, new Vector2(54, 155)),
+                BattleHudCommand.Misc => (SpriteBattleIconMiscMenu, new Vector2(27, 170)),
+                _ => throw new InvalidDataException($"Unexpected battle quadrant: {quad.Command}"),
             };
             var slice = uiSheet.GetSlice(spriteId);
             if (quad.IsEnabled && quad.IsHighlighted)

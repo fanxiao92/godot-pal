@@ -107,6 +107,21 @@ public sealed class BattleHudLayoutTests
         }
     }
 
+    [Fact]
+    public void Diamond_reserves_right_for_cooperative_magic_and_highlights_bottom_for_items()
+    {
+        var players = new[] { MakePlayer(0, 0, "A", 100, 100, 20, 20, isSelecting: true) };
+        var layout = BattleHudLayout.Compute(new BattleHudInput(
+            BattleHudMode.ItemMenu, players, 0, BattleHudCommand.Item, false, "Herb", null, null));
+
+        Assert.Equal(BattleHudCommand.Attack, layout.Quadrants.MinBy(q => q.Bounds.Y)!.Command);
+        Assert.Equal(BattleHudCommand.Magic, layout.Quadrants.MinBy(q => q.Bounds.X)!.Command);
+        Assert.Equal(BattleHudCommand.CooperativeMagic, layout.Quadrants.MaxBy(q => q.Bounds.X)!.Command);
+        var bottom = layout.Quadrants.MaxBy(q => q.Bounds.Y)!;
+        Assert.Equal(BattleHudCommand.Misc, bottom.Command);
+        Assert.Equal(bottom, Assert.Single(layout.Quadrants, q => q.IsHighlighted));
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(2)] // L4-F02 Team 19 regression case (2 party members)
