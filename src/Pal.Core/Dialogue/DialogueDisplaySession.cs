@@ -4,13 +4,15 @@ public enum DialogueDisplayPhase
 {
     Typing,
     WaitingForAdvance,
-    Completed
+    Completed,
+    TimedPause
 }
 
 /// <summary>Deterministic progression of one resolved dialogue block, isolated from Godot and I/O.</summary>
 public sealed class DialogueDisplaySession
 {
     private readonly DialogueMessageBlock _block;
+    private readonly string _box;
     private int _partIndex;
     private int _visibleLength;
     private int _lineIndex;
@@ -19,6 +21,7 @@ public sealed class DialogueDisplaySession
     private int _currentDelayMilliseconds = DialogueTextTokenizer.DefaultDelayMilliseconds;
     private uint _elapsed;
     private uint _waitElapsed;
+    private int? _autoAdvanceMilliseconds;
     private bool _pendingAdvance;
     private bool _skip;
     private bool _pendingSkip;
@@ -37,7 +40,7 @@ public sealed class DialogueDisplaySession
     public int DelayMilliseconds => _currentDelayMilliseconds;
 
     public DialogueDisplaySession(DialogueMessageBlock block, int inheritedColor, int commandColor,
-        int initialDelayMilliseconds = DialogueTextTokenizer.DefaultDelayMilliseconds)
+        int initialDelayMilliseconds = DialogueTextTokenizer.DefaultDelayMilliseconds, string box = "upper")
     {
         ArgumentNullException.ThrowIfNull(block);
         if (inheritedColor is < 0 or > 255 || commandColor is < 0 or > 255)
@@ -45,21 +48,25 @@ public sealed class DialogueDisplaySession
         if (initialDelayMilliseconds < 0) throw new ArgumentOutOfRangeException(nameof(initialDelayMilliseconds));
         _currentDelayMilliseconds = initialDelayMilliseconds;
         _block = block;
+        _box = box;
         _currentTextColor = commandColor == 0 ? inheritedColor : commandColor;
-        bool clearDisplay = SetNextLine();
-        _current = _partIndex >= _block.Parts.Count
-            ? Snapshot(DialogueDisplayPhase.Completed, clearDisplay: true)
-            : Snapshot(DialogueDisplayPhase.Typing, clearDisplay);
+        _current = StartPage(clearDisplay: false);
     }
 
     /// <summary>Advance is a fresh mapped wait press; acceleration is a fresh Search/Menu press, never held state.</summary>
     public void Update(uint elapsedMilliseconds, bool advancePressed, bool acceleratePressed)
     {
         if (_current.Phase == DialogueDisplayPhase.Completed) return;
+        if (_current.Phase == DialogueDisplayPhase.TimedPause)
+        {
+            if (_box == "centerWindow") _pendingAdvance |= advancePressed;
+            StepTimedPause(elapsedMilliseconds);
+            return;
+        }
         if (_current.Phase == DialogueDisplayPhase.WaitingForAdvance)
         {
             ulong waiting = (ulong)_waitElapsed + elapsedMilliseconds;
-            _paletteRotation = (_paletteRotation + (int)(waiting / 100)) % 6;
+            if (_box != "center") _paletteRotation = (_paletteRotation + (int)(waiting / 100)) % 6;
             _waitElapsed = (uint)(waiting % 100);
             _pendingAdvance |= advancePressed;
             if (waiting >= 100 && _pendingAdvance) AdvancePastWait();
@@ -103,7 +110,7 @@ public sealed class DialogueDisplaySession
             _visibleLength = _tokens.Count;
             _visible.Clear();
             _visible.AddRange(_tokens);
-            _elapsed = 0;
+            _elapsed = elapsedMilliseconds;
         }
         else
         {
@@ -142,8 +149,15 @@ public sealed class DialogueDisplaySession
             _partIndex++;
             _lineIndex++;
             _visibleLength = 0;
+            uint remainder = _elapsed;
             _elapsed = 0;
-            if (_partIndex == _block.Parts.Count)
+            if (_autoAdvanceMilliseconds.HasValue)
+            {
+                _clearAfterWait = _partIndex < _block.Parts.Count;
+                _current = Snapshot(DialogueDisplayPhase.TimedPause);
+                StepTimedPause(remainder);
+            }
+            else if (_partIndex == _block.Parts.Count)
                 _current = BeginWait();
             else
             {
@@ -172,6 +186,21 @@ public sealed class DialogueDisplaySession
         else _current = Snapshot(DialogueDisplayPhase.Typing);
     }
 
+    private DialogueDisplaySnapshot StartPage(bool clearDisplay)
+    {
+        clearDisplay |= SetNextLine();
+        if (_partIndex >= _block.Parts.Count) return Snapshot(DialogueDisplayPhase.Completed, clearDisplay: true);
+        if (_box != "centerWindow") return Snapshot(DialogueDisplayPhase.Typing, clearDisplay);
+
+        // PAL_ShowDialogText draws this single-line window in one pass, without altering typing speed.
+        _visible.AddRange(_tokens);
+        _completedLines.Add(new DialogueVisibleLine(0, VisibleRuns()));
+        _partIndex++;
+        _clearAfterWait = _partIndex < _block.Parts.Count;
+        _autoAdvanceMilliseconds = 1400;
+        return Snapshot(DialogueDisplayPhase.TimedPause);
+    }
+
     private bool SetNextLine()
     {
         bool clearDisplay = false;
@@ -181,6 +210,7 @@ public sealed class DialogueDisplaySession
         {
             // No body means no key wait, but script.c still restores the background.
             if (_block.Parts[_partIndex].IsClear) { clearDisplay = true; _partIndex++; continue; }
+            if (_box is "center" or "centerWindow") break;
             if (_block.Parts[_partIndex].Text is not { Length: > 0 } text || text[^1] is not (':' or '\uFF1A' or '\u2236')) break;
             var title = new System.Text.StringBuilder();
             // PAL_UnescapeText returns the original string unless a backslash is present.
@@ -199,12 +229,24 @@ public sealed class DialogueDisplaySession
         {
             DialogueTextLine line = DialogueTextTokenizer.TokenizeLine(_block.Parts[_partIndex].Text!, _currentTextColor, _currentDelayMilliseconds);
             _tokens = line.Tokens;
+            _autoAdvanceMilliseconds = line.AutoAdvanceMilliseconds;
             _currentTextColor = line.EndColor;
             _currentDelayMilliseconds = line.EndDelayMilliseconds;
             _promptFrame = line.PromptFrame;
         }
         else _promptFrame = 0;
         return clearDisplay;
+    }
+
+    private void StepTimedPause(uint elapsedMilliseconds)
+    {
+        ulong waiting = (ulong)_waitElapsed + elapsedMilliseconds;
+        if (waiting >= (uint)_autoAdvanceMilliseconds!.Value || (_pendingAdvance && waiting / 100 > _waitElapsed / 100))
+        {
+            _titleText = "";
+            AdvancePastWait();
+        }
+        else _waitElapsed = (uint)waiting;
     }
 
     private DialogueDisplaySnapshot BeginWait()
@@ -238,10 +280,7 @@ public sealed class DialogueDisplaySession
         _visibleLength = 0;
         _lineIndex = 0;
         _elapsed = 0;
-        SetNextLine();
-        _current = _partIndex >= _block.Parts.Count
-            ? Snapshot(DialogueDisplayPhase.Completed, clearDisplay: true)
-            : Snapshot(DialogueDisplayPhase.Typing, clearDisplay: true);
+        _current = StartPage(clearDisplay: true);
     }
 
     private DialogueDisplaySnapshot Snapshot(DialogueDisplayPhase phase, bool clearDisplay = false)

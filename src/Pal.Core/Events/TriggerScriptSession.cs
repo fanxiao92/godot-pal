@@ -1485,7 +1485,7 @@ public sealed partial class TriggerScriptSession
                     break;
                 case "showDialog":
                     var content = ReadDisplay(ref _address);
-                    var display = new DialogueDisplaySession(content.Block, Context.Color, 0, Context.DelayMilliseconds);
+                    var display = new DialogueDisplaySession(content.Block, Context.Color, 0, Context.DelayMilliseconds, Context.Box);
                     if (display.Current.Phase == DialogueDisplayPhase.Completed && !display.Current.ClearDisplay)
                     {
                         Context = Context with { Color = display.TextColor, DelayMilliseconds = display.DelayMilliseconds };

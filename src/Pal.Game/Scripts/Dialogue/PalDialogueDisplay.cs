@@ -152,7 +152,7 @@ public partial class PalDialogueDisplay : Control
     public void Start(TriggerDialogueRequest request, PalDialogueFont font, PalDialogueIndexedImage? portrait,
         PalDialogueIndexedImage[] prompts, Color[] currentScenePalette)
     {
-        ValidateContent(request.Content, request.Context.Color, font, portrait, prompts, currentScenePalette);
+        ValidateContent(request.Content, request.Context.Color, font, portrait, prompts, currentScenePalette, request.Context.Box);
         _box = request.Context.Box;
         Attach(request.Display, font, portrait, prompts, currentScenePalette, request.Context.PortraitId);
     }
@@ -162,9 +162,8 @@ public partial class PalDialogueDisplay : Control
         PalDialogueIndexedImage[] prompts, Color[] palette)
     {
         var block = new DialogueMessageBlock(0, 0, [DialogueMessagePart.FromText(text)]);
-        ValidateContent(block, DialogueTextTokenizer.DefaultColor, font, null, prompts, palette);
-        var session = new DialogueDisplaySession(block, DialogueTextTokenizer.DefaultColor, 0, initialDelayMilliseconds: 0);
-        session.Update(0, advancePressed: false, acceleratePressed: false);
+        ValidateContent(block, DialogueTextTokenizer.DefaultColor, font, null, prompts, palette, "centerWindow");
+        var session = new DialogueDisplaySession(block, DialogueTextTokenizer.DefaultColor, 0, box: "centerWindow");
         var sheet = _uiSheet ?? throw new InvalidOperationException("Alchemy requires a bound UI sprite sheet.");
         var box = sheet.GetSlice(PalUiSpriteSheet.ItemPreviewBox);
         var origin = new Vector2((PalOffscreenCompositor.LogicalWidth - box.Width) / 2,
@@ -177,7 +176,7 @@ public partial class PalDialogueDisplay : Control
     }
 
     internal static void ValidateContent(DialogueMessageBlock block, int color, PalDialogueFont font,
-        PalDialogueIndexedImage? portrait, PalDialogueIndexedImage[] prompts, Color[] currentScenePalette)
+        PalDialogueIndexedImage? portrait, PalDialogueIndexedImage[] prompts, Color[] currentScenePalette, string box = "upper")
     {
         ArgumentNullException.ThrowIfNull(font);
         ArgumentNullException.ThrowIfNull(prompts);
@@ -187,7 +186,7 @@ public partial class PalDialogueDisplay : Control
         foreach (PalDialogueIndexedImage prompt in prompts) ValidateImage(prompt);
         // Reuse the Core display rules for preflight instead of interpreting title punctuation
         // as body controls. No input/time is applied to the actual playback session here.
-        var preview = new DialogueDisplaySession(block, color, 0);
+        var preview = new DialogueDisplaySession(block, color, 0, box: box);
         var checkedGlyphs = new HashSet<int>();
         while (preview.Current.Phase != DialogueDisplayPhase.Completed)
         {
@@ -238,7 +237,7 @@ public partial class PalDialogueDisplay : Control
         if (_session is null || _session.Current.Phase == DialogueDisplayPhase.Completed
             || @event is not InputEventKey { Pressed: true, Echo: false } key) return;
         bool searchOrMenu = IsSearchOrMenuKey(key);
-        if (_session.Current.Phase == DialogueDisplayPhase.WaitingForAdvance)
+        if (_session.Current.Phase == DialogueDisplayPhase.WaitingForAdvance || _box == "centerWindow")
             _advancePressed |= IsMappedKey(key);
         else
             _acceleratePressed |= searchOrMenu;
@@ -321,14 +320,14 @@ public partial class PalDialogueDisplay : Control
         bool isLower = _box is "lower";
         bool hasPortrait = !isCenter && _portraitId > 0 && _portrait is not null;
 
-        // 1. Portrait placement (text.c: upper = left (48, 55), lower = right (272, 155))
+        // 1. PAL_StartDialog: lower portraits are centered at (270, 144).
         if (hasPortrait)
         {
             int px = isLower
-                ? Math.Clamp(272 - _portrait!.Width / 2, 0, PalOffscreenCompositor.LogicalWidth - _portrait.Width)
+                ? 270 - _portrait!.Width / 2
                 : Math.Max(0, 48 - _portrait!.Width / 2);
             int py = isLower
-                ? Math.Clamp(155 - _portrait.Height / 2, 0, PalOffscreenCompositor.LogicalHeight - _portrait.Height)
+                ? 144 - _portrait.Height / 2
                 : Math.Max(0, 55 - _portrait.Height / 2);
             LastPortraitPosition = new Vector2I(px, py);
             portraitLayer.SetCommands([(GetOrCreateRg8Texture(_portrait), new Vector2(px, py))]);
@@ -340,39 +339,33 @@ public partial class PalDialogueDisplay : Control
         }
 
         // 2. Centered single-line box 44..46 for centerWindow (text.c kDialogCenterWindow)
-        int maxLineWidth = MeasureMaxLineWidth(snapshot);
         int textX;
         int firstLineY;
-        if (isCenter)
+        if (isCenterWindow)
         {
-            if (isCenterWindow && _uiSheet is not null)
+            // PAL_ShowDialogText measures in half-width cells and pads odd lengths by 4px.
+            int cells = MeasureMaxLineWidth(snapshot) / 8;
+            int boxX = 160 - cells * 4;
+            int boxY = collectedItemLayers is not null ? 30 : 40;
+            if (_uiSheet is not null)
             {
-                int midTileWidth = Math.Max(1, _uiSheet.GetSlice(PalUiSpriteSheet.SingleLineMid).Width);
-                int midTiles = Math.Max(2, (maxLineWidth + midTileWidth - 1) / midTileWidth);
-                var tempPlan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, Vector2I.Zero, midTiles, PalUiBoxDrawer.DefaultShadowOffset);
-                int boxX = Math.Max(0, (PalOffscreenCompositor.LogicalWidth - tempPlan.BodyRect.Size.X) / 2);
-                // PAL_StartDialogWithOffset(..., 0, -10) and iDialogShadow = 5 for alchemy only.
-                int boxY = collectedItemLayers is not null ? 40 - 10 : 80;
                 int shadow = collectedItemLayers is not null ? 5 : PalUiBoxDrawer.DefaultShadowOffset;
-                var plan = PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, new Vector2I(boxX, boxY), midTiles, shadow);
-                activeBoxPlans.Add(plan);
+                activeBoxPlans.Add(PalUiBoxDrawer.BuildSingleLinePlan(_uiSheet, new Vector2I(boxX, boxY), (cells + 1) / 2, shadow));
                 boxLayer.SetPlans(activeBoxPlans);
-                textX = boxX + Math.Max(8, (plan.BodyRect.Size.X - maxLineWidth) / 2);
-                firstLineY = boxY + (collectedItemLayers is not null ? 10 : 9);
             }
-            else
-            {
-                textX = maxLineWidth > 0
-                    ? Math.Max(12, (PalOffscreenCompositor.LogicalWidth - maxLineWidth) / 2)
-                    : 44;
-                firstLineY = 84;
-            }
+            textX = boxX + 8 + (cells & 1) * 4;
+            firstLineY = boxY + 10;
+        }
+        else if (isCenter)
+        {
+            textX = 80;
+            firstLineY = 40;
         }
         else if (isLower)
         {
             // text.c PAL_StartDialog kDialogLower: lower text band; avoid overlapping right-aligned portrait
-            textX = hasPortrait ? 12 : 44;
-            firstLineY = 122;
+            textX = hasPortrait ? 20 : 44;
+            firstLineY = 126;
         }
         else
         {
@@ -386,8 +379,8 @@ public partial class PalDialogueDisplay : Control
         // 3. Speaker title
         if (snapshot.TitleText.Length > 0)
         {
-            int titleX = isLower ? 12 : (hasPortrait ? 80 : 12);
-            int titleY = isLower ? 104 : 8;
+            int titleX = hasPortrait ? (isLower ? 4 : 80) : 12;
+            int titleY = isLower ? 108 : 8;
             textBuffer.DrawText(_font, snapshot.TitleText, titleX, titleY, TitleColorIndex);
         }
 
@@ -405,7 +398,7 @@ public partial class PalDialogueDisplay : Control
         textBuffer.Commit();
 
         // 5. Waiting-for-advance prompt animation frame (RG8 indexed texture)
-        if (collectedItemLayers is null && snapshot.Phase == DialogueDisplayPhase.WaitingForAdvance)
+        if (!isCenter && snapshot.Phase == DialogueDisplayPhase.WaitingForAdvance)
         {
             var promptImg = _prompts[snapshot.PromptFrame];
             promptLayer.SetCommands([(GetOrCreateRg8Texture(promptImg), new Vector2(promptX, promptY))]);

@@ -13,6 +13,7 @@ using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
 using Pal.Game.Battle;
+using Pal.Game.Cutscene;
 using Pal.Game.Dialogue;
 using Pal.Game.Logging;
 using Pal.Game.Map;
@@ -50,6 +51,8 @@ public partial class Main
     private bool worldAppliedNightPalette;
     private int worldAppliedPartyCompositionVersion;
     private int worldSaveCount;
+    private int[]? worldSlotSavedTimes;
+    private string[]? worldSlotLabels;
     private bool worldRendererSubscribed;
     private bool worldDrawn;
     private uint worldTransitionDeadline;
@@ -126,7 +129,7 @@ public partial class Main
     /// <summary>Visible 98-style confirm box node for 0x000A prompts in canonical world mode.</summary>
     public PalConfirmDialogView? WorldConfirmDialogView => worldConfirmDialogView;
     /// <summary>Current cursor selection of the 0x000A confirm dialog (true = Yes, false = No).</summary>
-    public bool WorldConfirmSelectionIsYes { get; private set; } = true;
+    public bool WorldConfirmSelectionIsYes { get; private set; }
     /// <summary>True when a PlayerSave load (e.g. v1 save) entered the closable failure terminal.</summary>
     public bool WorldLoadFailureTerminal { get; private set; }
     /// <summary>Located failure reason while <see cref="WorldLoadFailureTerminal"/> is active.</summary>
@@ -696,7 +699,7 @@ public partial class Main
             if (worldConfirmRequestId != confirm.Id)
             {
                 worldConfirmRequestId = confirm.Id;
-                WorldConfirmSelectionIsYes = true;
+                WorldConfirmSelectionIsYes = false;
                 pendingWorldConfirmDecision = null;
                 ClearHeldExplorationDirections();
             }
@@ -1377,12 +1380,49 @@ public partial class Main
             worldUiSpriteSheet,
             statusFbp0: worldCutsceneManifest?.LoadFbpImage(0),
             equipFbp1: worldCutsceneManifest?.LoadFbpImage(1),
-            portraits: dynamicPortraits);
+            portraits: ResolveMenuPortraits(),
+            objectTable: worldManifest?.ObjectTable);
         AddChild(menuView);
         if (Display is not null && GodotObject.IsInstanceValid(Display))
             MoveChild(Display, GetChildCount() - 1);
         if (worldConfirmDialogView is not null && GodotObject.IsInstanceValid(worldConfirmDialogView))
             MoveChild(worldConfirmDialogView, GetChildCount() - 1);
+    }
+
+    private IReadOnlyDictionary<int, PalDialogueIndexedImage>? ResolveMenuPortraits()
+    {
+        if (configuration is null || dynamicSession is null || roleLiveState is null) return dynamicPortraits;
+        // A mounted resource can be loadable by its canonical URI without appearing in DirAccess.
+        Dictionary<int, PalDialogueIndexedImage>? supplemented = null;
+        foreach (int id in dynamicSession.World.PartyRoles.Select(role => roleLiveState.Roles[role].Avatar).Distinct())
+        {
+            if (dynamicPortraits?.ContainsKey(id) == true) continue;
+            string uri = $"{configuration.WorldDialogueDirectory}/Portrait-{id:D3}.tres";
+            if (!ResourceLoader.Exists(uri)) continue;
+            var image = ResourceLoader.Load<PalDialogueIndexedImage>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            if (image is null) continue;
+            supplemented ??= dynamicPortraits is null ? new() : new(dynamicPortraits);
+            supplemented[id] = image;
+        }
+        return supplemented ?? dynamicPortraits;
+    }
+
+    private int ReadSlotSavedTimes(int slot)
+    {
+        try
+        {
+            var bytes = storySaveStorage?.ReadSlot(slot);
+            return bytes is null || worldManifest is null ? 0 : PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity).SavedTimes;
+        }
+        catch (InvalidDataException) { return 0; }
+    }
+
+    private string ResolveSlotLabel(int index)
+    {
+        const int firstSlotWord = 43; // ui.h LOADMENU_LABEL_SLOT_FIRST
+        if (worldCampaign is not null && worldCampaign.Words.TryGetValue(firstSlotWord + index, out var label)
+            && !string.IsNullOrWhiteSpace(label)) return label;
+        return SelectedLanguage == "en" ? $"Slot {index + PlayerSaveContract.FirstSlot}" : PalTitleMenuOverlay.DefaultSlotLabels[index];
     }
 
     private void PresentWorldMenu()
@@ -1408,7 +1448,17 @@ public partial class Main
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
-        menuView.Present(menu, dynamicFont, worldPalette, bitmaps, descLines, nowMs, statusPortraitId);
+        // Refresh on entry only: presenting the blinking cursor must not decode saves every frame.
+        if (menu.Mode == ExplorationMenuMode.SystemMenu)
+        {
+            worldSlotSavedTimes ??= Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
+                .Select(ReadSlotSavedTimes).ToArray();
+            worldSlotLabels ??= Enumerable.Range(0, PlayerSaveContract.SaveSlotCount).Select(ResolveSlotLabel).ToArray();
+        }
+        else worldSlotSavedTimes = null;
+        menuView.Present(menu, dynamicFont, worldPalette, bitmaps, descLines, nowMs, statusPortraitId,
+            saveSlotTimes: worldSlotSavedTimes, cash: worldCash?.Cash ?? 0,
+            cashLabel: worldCampaign?.Words[ExplorationShopSession.CashWord] ?? "CASH", saveSlotLabels: worldSlotLabels);
         menuView.Visible = true;
     }
 
@@ -1459,11 +1509,13 @@ public partial class Main
         if (statusMemberIndex < 0 || statusMemberIndex >= party.Count)
             return null;
         int roleId = party[statusMemberIndex];
-        return roleId >= 0 && roleId < roleLiveState.Roles.Count ? roleId : null;
+        return roleLiveState.Roles.TryGetValue(roleId, out var role) ? role.Avatar : null;
     }
 
     private void FreeWorldMenuView()
     {
+        worldSlotSavedTimes = null;
+        worldSlotLabels = null;
         if (menuView is not null && GodotObject.IsInstanceValid(menuView))
         {
             menuView.GetParent()?.RemoveChild(menuView);
