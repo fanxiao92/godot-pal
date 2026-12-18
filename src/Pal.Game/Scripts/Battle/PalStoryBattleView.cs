@@ -51,6 +51,7 @@ public partial class PalStoryBattleView : Node2D
     private BattleHudCommand? activeHudCommand;
     private CheckedBattleVisualProfile visual = null!;
     private NativeCampaignData? campaign;
+    private CheckedBattleVisualProfile.CheckedBattleVisualPlayer[] fighters = [];
     private CheckedBattleVisualTeam team = null!;
     internal CheckedBattleVisualTeam ActiveTeam => team;
     internal StoryEnemyIdleState[] EnemyIdle { get; private set; } = [];
@@ -196,22 +197,8 @@ public partial class PalStoryBattleView : Node2D
         PersistentBackgroundBakeCount = 0;
         indexedBackground = PalIndexedTextureFactory.CreateRg8FromIndices(team.Background.Width, team.Background.Height, battleBackgroundIndices, battleBackgroundAlpha);
 
-        for (int member = 0; member < visual.Players.Count; member++)
-        {
-            foreach (var frame in visual.Players[member].PlayerSprite.Frames)
-                indexedPlayerFrames[(member, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            for (int i = 0; i < visual.Players[member].AttackEffectFrames.Count; i++)
-            {
-                var frame = visual.Players[member].AttackEffectFrames[i];
-                indexedAttackEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            }
-            var preFrames = visual.Players[member].ResolvedPreMagicEffectFrames;
-            for (int i = 0; i < preFrames.Count; i++)
-            {
-                var frame = preFrames[i];
-                indexedPreMagicEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            }
-        }
+        fighters = visual.Players.ToArray();
+        for (int member = 0; member < fighters.Length; member++) BindPlayerFrames(member);
 
         for (int slot = 0; slot < team.EnemySlots.Count; slot++)
             BindEnemyFrames(slot, team.EnemySlots[slot]);
@@ -255,6 +242,36 @@ public partial class PalStoryBattleView : Node2D
         else
         {
             hudLayer.BindExternalPalette(compositor.Palette);
+        }
+    }
+
+    private void BindPlayerFrames(int member)
+    {
+        static ImageTexture Upload(PalFrame frame) => PalIndexedTextureFactory.CreateRg8FromIndices(
+            frame.Width, frame.Height, frame.Indices, frame.Alpha);
+        var fighter = fighters[member];
+        foreach (var frame in fighter.PlayerSprite.Frames) indexedPlayerFrames[(member, frame.Index)] = Upload(frame);
+        for (int i = 0; i < fighter.AttackEffectFrames.Count; i++)
+            indexedAttackEffects[(member, i)] = Upload(fighter.AttackEffectFrames[i]);
+        for (int i = 0; i < fighter.ResolvedPreMagicEffectFrames.Count; i++)
+            indexedPreMagicEffects[(member, i)] = Upload(fighter.ResolvedPreMagicEffectFrames[i]);
+    }
+
+    private void SyncPlayers(ClassicBattleView state)
+    {
+        for (int i = 0; i < state.Players.Count; i++)
+        {
+            var initial = visual.Players[i];
+            var current = fighters[i];
+            int sprite = state.Players[i].EffectiveBattleSprite ?? initial.PlayerSprite.SpriteId;
+            if (sprite == current.PlayerSprite.SpriteId) continue;
+            fighters[i] = sprite == initial.PlayerSprite.SpriteId ? initial
+                : campaign?.BindBattlePlayer(initial.RoleId, initial.PlayerPosition, sprite, visual.EffectSprite)
+                    ?? throw new InvalidDataException($"Missing battle sprite binding for fighter {sprite}.");
+            foreach (var frame in current.PlayerSprite.Frames) indexedPlayerFrames.Remove((i, frame.Index));
+            for (int j = 0; j < current.AttackEffectFrames.Count; j++) indexedAttackEffects.Remove((i, j));
+            for (int j = 0; j < current.ResolvedPreMagicEffectFrames.Count; j++) indexedPreMagicEffects.Remove((i, j));
+            BindPlayerFrames(i);
         }
     }
 
@@ -325,6 +342,7 @@ public partial class PalStoryBattleView : Node2D
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
+        SyncPlayers(combat);
         SyncEnemies(combat);
         if (enemyIdle.Count < combat.Enemies.Count) enemyIdle = EnemyIdle;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
@@ -672,14 +690,14 @@ public partial class PalStoryBattleView : Node2D
                     var memberDraw = partyPlayers[member];
                     entries.Add(new StoryBattleSpriteDrawEntry(
                         StoryBattleSpriteKind.Player, member, memberDraw.Frame, memberDraw.Position,
-                        0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift));
+                        0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift) { SpriteId = fighters[member].PlayerSprite.SpriteId });
                 }
             }
             else if (HasPlayerSpriteFrames(0))
             {
                 entries.Add(new StoryBattleSpriteDrawEntry(
                     StoryBattleSpriteKind.Player, 0, pf, player,
-                    0, (int)MathF.Round(player.Y), playerShift));
+                    0, (int)MathF.Round(player.Y), playerShift) { SpriteId = fighters[0].PlayerSprite.SpriteId });
             }
         }
 
@@ -854,7 +872,7 @@ public partial class PalStoryBattleView : Node2D
     }
 
     private bool HasPlayerSpriteFrames(int member) =>
-        member >= 0 && member < visual.Players.Count && visual.Players[member].PlayerSprite.Frames.Count > 0;
+        member >= 0 && member < fighters.Length && fighters[member].PlayerSprite.Frames.Count > 0;
 
     private bool HasEnemySpriteFrames(int slot) =>
         slot >= 0 && slot < team.EnemySlots.Count && team.EnemySlots[slot].EnemySprite is { Frames.Count: > 0 };
@@ -1021,6 +1039,7 @@ public partial class PalStoryBattleView : Node2D
         indexedBackground = null;
         backgroundRg8Buffer.Dispose();
         indexedPlayerFrames.Clear();
+        fighters = [];
         indexedEnemyFrames.Clear();
         EnemyIdle = [];
         campaign = null;

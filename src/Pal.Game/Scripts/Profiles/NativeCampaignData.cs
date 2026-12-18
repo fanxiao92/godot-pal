@@ -856,36 +856,7 @@ public sealed class NativeCampaignData
                 : (rolesById.TryGetValue(roleId, out var role) ? role.BattleSprite : roleId);
             int effectiveBattleSprite = BattleEffectIndexResolver.ResolveEffectiveBattleSprite(roleId, baseBattleSprite, equipment);
 
-            var loadedFighter = fighterDirConfigured
-                ? LoadSpriteCached(FighterSpritesDirectory, effectiveBattleSprite, fighterSpriteCache)
-                : null;
-            PalSprite fighterSprite = BattleSpriteLoadPolicy.ResolveFighterSprite(
-                fighterDirConfigured,
-                effectiveBattleSprite,
-                loadedFighter is not null,
-                loadedFighter?.Frames?.Count ?? 0) switch
-            {
-                BattleSpriteLoadResolution.UseLoaded => loadedFighter!,
-                BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(effectiveBattleSprite),
-                _ => throw new InvalidDataException(
-                    $"Missing required fighter battle sprite {effectiveBattleSprite} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
-            };
-
-            BattleEffectSlice atkSlice = BattleEffectIndexResolver.ResolveAttackSlice(effectiveBattleSprite, Data.BattleEffectAttackIndices);
-            BattleEffectSlice preSlice = BattleEffectIndexResolver.ResolvePreMagicSlice(effectiveBattleSprite, Data.BattleEffectPreMagicIndices);
-
-            IReadOnlyList<PalFrame> atkFrames = ResolveEffectFrames(effectSprite, atkSlice);
-            IReadOnlyList<PalFrame> preFrames = ResolveEffectFrames(effectSprite, preSlice);
-
-            visualPlayers[i] = new CheckedBattleVisualProfile.CheckedBattleVisualPlayer(
-                roleId,
-                PlayerLayout[partyRoleIds.Count - 1][i],
-                fighterSprite,
-                atkSlice.TableIndex,
-                effectSprite,
-                atkFrames,
-                preSlice.TableIndex,
-                preFrames);
+            visualPlayers[i] = BindBattlePlayer(roleId, PlayerLayout[partyRoleIds.Count - 1][i], effectiveBattleSprite, effectSprite);
 
             if (liveRoles is not null && liveRoles.Roles.TryGetValue(roleId, out var lr))
             {
@@ -974,6 +945,24 @@ public sealed class NativeCampaignData
             fireEffectSprites: fireSpriteCache,
             summonSprites: summons.Count > 0 ? summons : null,
             magicVisuals: projectedMagicVisuals);
+    }
+
+    internal CheckedBattleVisualProfile.CheckedBattleVisualPlayer BindBattlePlayer(
+        int roleId, Vector2I position, int spriteId, PalSprite? effectSprite)
+    {
+        var loaded = LoadSpriteCached(FighterSpritesDirectory, spriteId, fighterSpriteCache);
+        PalSprite fighter = BattleSpriteLoadPolicy.ResolveFighterSprite(!string.IsNullOrEmpty(FighterSpritesDirectory),
+            spriteId, loaded is not null, loaded?.Frames?.Count ?? 0) switch
+        {
+            BattleSpriteLoadResolution.UseLoaded => loaded!,
+            BattleSpriteLoadResolution.SkipEmpty => CreateEmptySprite(spriteId),
+            _ => throw new InvalidDataException(
+                $"Missing required fighter battle sprite {spriteId} (role {roleId}) in directory '{FighterSpritesDirectory ?? "<unconfigured>"}'."),
+        };
+        var attack = BattleEffectIndexResolver.ResolveAttackSlice(spriteId, Data.BattleEffectAttackIndices);
+        var preMagic = BattleEffectIndexResolver.ResolvePreMagicSlice(spriteId, Data.BattleEffectPreMagicIndices);
+        return new(roleId, position, fighter, attack.TableIndex, effectSprite, ResolveEffectFrames(effectSprite, attack),
+            preMagic.TableIndex, ResolveEffectFrames(effectSprite, preMagic));
     }
 
     internal CheckedBattleVisualEnemySlot BindBattleEnemy(int slot, int maxEnemyIndex, int? enemyId)
