@@ -31,7 +31,7 @@ public class BattleActionPresentationTests
         .WithFireEffects(3)
         .WithObjects(objects => objects.Add(new PalCampaignObject
         {
-            ObjectId = 300, View = "magic", RawWords = [30, 0, 0, 0, 0, 0, 0],
+            ObjectId = 300, View = "magic", RawWords = [30, 0, 0, 0, 0, 0, 10],
         }))
         .WithMagics(magics => magics.Add(new PalCampaignMagic
         {
@@ -63,6 +63,28 @@ public class BattleActionPresentationTests
             return frames;
         }
         finally { main.UpdateCompleted -= Sample; }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Ordinary_cast_walks_forward_plays_ten_preparation_frames_then_releases_fire()
+    {
+        using var fixture = Campaign().WithPreMagicIndices(0, 1, 0).WithRoles(roles => roles[1].Magics[0] = 300).Build();
+        var frames = await PlayRound(fixture, battle =>
+        {
+            battle.SelectDefend(0);
+            battle.SelectMagic(1, 300, 0);
+        });
+        int fire = frames.FindIndex(f => f.ActiveSpell?.FireEffectId == 3);
+        AssertThat(fire >= 0).IsTrue();
+        var preparation = frames.Take(fire).SelectMany(f => f.SortedSprites)
+            .Where(s => s.Kind == StoryBattleSpriteKind.PreMagic).ToArray();
+        AssertThat(preparation.Select(s => s.Frame).Distinct().ToArray()).IsEqual(new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 });
+        AssertThat(preparation.All(s => s.SlotOrIndex == 1 && s.Position == new Vector2(224, 166))).IsTrue();
+        AssertThat(frames.Take(fire).Any(f => f.PartyPlayers[1].Position == new Vector2(230, 168))).IsTrue();
+        AssertThat(frames.Take(fire).Any(f => f.PartyPlayers[1].Frame == 5)).IsTrue();
+        AssertThat(frames[fire].PartyPlayers[1].Frame).IsEqual(6);
+        AssertThat(frames.Skip(fire).SelectMany(f => f.SortedSprites).Any(s => s.Kind == StoryBattleSpriteKind.PreMagic)).IsFalse();
+        AssertThat(frames[^1].PartyPlayers[1].Position).IsEqual(new Vector2(234, 170));
     }
 
     [TestCase(Timeout = 30000)]

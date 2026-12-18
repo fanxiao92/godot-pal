@@ -6,13 +6,16 @@ using Pal.Core.Battle;
 namespace Pal.Game.Battle;
 
 /// <summary>One temporary pose relative to the live fighter binding, not a combat mutation.</summary>
-public readonly record struct StoryBattleActorPose(ClassicBattleSide Side, int Slot, Vector2 Offset, int? Frame, int Shift = 0);
+public readonly record struct StoryBattleActorPose(ClassicBattleSide Side, int Slot, Vector2 Offset, int? Frame, int Shift = 0,
+    int? PreMagicEffectFrame = null);
 
 /// <summary>One resolved action. Hold the wind-up pose while the spell runs on its own clock.</summary>
 internal sealed class StoryBattleActionPresentation
 {
     private readonly Func<uint, StoryBattleSpellPresentation> startSpell;
     private readonly BattleCooperativeMagicResult? cooperation;
+    private readonly ClassicBattleAction? action;
+    private readonly bool summon;
     private readonly IReadOnlyList<Vector2I> origins;
     private readonly int lead, tail;
     private StoryBattlePoseClock clock;
@@ -24,15 +27,23 @@ internal sealed class StoryBattleActionPresentation
     public IReadOnlyList<StoryBattleActorPose> Poses { get; private set; } = [];
 
     public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation> startSpell,
-        IReadOnlyList<Vector2I> origins, BattleCooperativeMagicResult? cooperation = null)
+        IReadOnlyList<Vector2I> origins, ClassicBattleAction? action = null, BattleMagicVisualSpec? visual = null,
+        BattleCooperativeMagicResult? cooperation = null)
     {
         this.startSpell = startSpell;
         this.origins = origins;
-        this.cooperation = cooperation;
-        if (cooperation is not null)
+        this.action = action;
+        summon = visual?.Type == BattleMagicType.Summon;
+        this.cooperation = summon ? null : cooperation;
+        if (this.cooperation is not null)
         {
-            lead = 6 + 3 * (cooperation.ContributorPartyIndices.Count - 1) + 5 + 3;
+            lead = 6 + 3 * (this.cooperation.ContributorPartyIndices.Count - 1) + 5 + 3;
             tail = 4 + 5 + 6;
+        }
+        else if (action is { Attacker: ClassicBattleSide.Player })
+        {
+            lead = summon ? 7 : BattleMagicCastSegmentSpec.CanonicalPreMagicFrames;
+            tail = 4 + 5;
         }
         clock = StoryBattlePoseClock.Start(now);
         if (lead == 0) spell = startSpell(now);
@@ -62,7 +73,14 @@ internal sealed class StoryBattleActionPresentation
 
     private void Sample()
     {
-        if (!IsCompleted && cooperation is not null) Poses = Formation(cooperation, clock.Pose);
+        if (IsCompleted) return;
+        if (cooperation is not null) Poses = Formation(cooperation, clock.Pose);
+        else if (action is { Attacker: ClassicBattleSide.Player })
+        {
+            var (offset, frame, effect) = StoryBattleMagicCastDriver.PreMagicPose(clock.Pose);
+            Poses = [new(ClassicBattleSide.Player, action.ActorIndex, offset,
+                clock.Pose >= lead ? 6 : frame, PreMagicEffectFrame: summon ? null : effect)];
+        }
     }
 
     private IReadOnlyList<StoryBattleActorPose> Formation(BattleCooperativeMagicResult result, int pose)

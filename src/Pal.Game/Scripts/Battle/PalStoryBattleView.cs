@@ -516,7 +516,8 @@ public partial class PalStoryBattleView : Node2D
             : (spellPresentation?.FadeStep ?? -1);
         int? activeSfx = spellPresentation?.TriggeredSoundId ?? castSegmentPresentation?.TriggeredSoundId;
 
-        var sortedSprites = BuildSortedSprites(party, partyPlayers, partyEnemies, pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, struckEnemies);
+        var sortedSprites = BuildSortedSprites(party, partyPlayers, partyEnemies, pf, ef, player, enemy, playerShift, enemyShift,
+            fx, fxPosition, struckEnemies, actionPoses?.FirstOrDefault(p => p.PreMagicEffectFrame.HasValue));
 
         DrawSnapshot = new(pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, php, ehp, result, idleCounters[0])
         {
@@ -680,7 +681,7 @@ public partial class PalStoryBattleView : Node2D
         int enemyShift,
         int? fx,
         Vector2 fxPosition,
-        IReadOnlyList<StoryStruckEnemy>? struckEnemies)
+        IReadOnlyList<StoryStruckEnemy>? struckEnemies, StoryBattleActorPose? preparation)
     {
         var entries = new List<StoryBattleSpriteDrawEntry>();
 
@@ -768,7 +769,8 @@ public partial class PalStoryBattleView : Node2D
             if (entries[i].ColorShift != 0) ordered.Add(entries[i]);
 
         // 4. Pre-magic startup effect (fight.c:2436, blitted over scene at caster position)
-        if (castSegmentPresentation is { PreMagicEffectFrame: int preFx, CasterPartyIndex: int casterIdx })
+        if ((castSegmentPresentation?.PreMagicEffectFrame ?? preparation?.PreMagicEffectFrame) is int preFx
+            && (castSegmentPresentation?.CasterPartyIndex ?? preparation?.Slot) is int casterIdx)
         {
             Vector2 casterPos = party && casterIdx < partyPlayers.Length
                 ? partyPlayers[casterIdx].Position

@@ -165,6 +165,11 @@ public sealed class StoryBattleMagicCastDriver
         clock = StoryBattlePoseClock.Start(nowMs, spec.FadeStepMs);
     }
 
+    // Shared by scripted casts and ordinary action feedback. Each step truncates Y independently.
+    internal static (Vector2 Offset, int? Frame, int? Effect) PreMagicPose(int step) =>
+        (step switch { 0 => new(-4, -2), 1 => new(-7, -3), 2 => new(-9, -4), _ => new(-10, -4) },
+            step >= 6 ? 5 : null, step is >= 6 and < 16 ? step - 6 : null);
+
     private StoryBattleCastSegmentSnapshot BuildSnapshot()
     {
         var shifts = new int[partyCount];
@@ -179,15 +184,7 @@ public sealed class StoryBattleMagicCastDriver
                 //   4..5: hold 2 frames
                 //   6..15: frame 5 + lpEffectSprite[0..9] + WIN95 sound on frame 6
                 //   16: post-delay frame
-                int stepsMoved = Math.Min(stepIndex + 1, 4);
-                int dx = 0, dy = 0;
-                for (int i = 0; i < stepsMoved; i++)
-                {
-                    dx -= 4 - i;
-                    dy -= (4 - i) / 2;
-                }
-                int? casterFrame = stepIndex >= 6 ? 5 : null;
-                int? preFxFrame = stepIndex is >= 6 and < 16 ? stepIndex - 6 : null;
+                var (offset, casterFrame, preFxFrame) = PreMagicPose(stepIndex);
                 if (stepIndex == 6 && !preMagicSoundTriggered && spec.PreMagicSoundId != 0)
                 {
                     preMagicSoundTriggered = true;
@@ -198,7 +195,7 @@ public sealed class StoryBattleMagicCastDriver
                     Phase: phase,
                     CasterPartyIndex: spec.PartyIndex,
                     CasterFrameOverride: casterFrame,
-                    CasterPositionOffset: new Vector2(dx, dy),
+                    CasterPositionOffset: offset,
                     PreMagicEffectFrame: preFxFrame,
                     PartyColorShifts: shifts,
                     BackupScreenRequested: false,
