@@ -1285,6 +1285,11 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(initial, live.Trigger.Context);
         Assert.Null(live.Trigger.Music);
         Assert.False(live.Trigger.FadedToRed);
+        var red = Assert.IsType<BattlePause>(request.Session.PendingPause);
+        Assert.Equal(("fadeToRed", 13), (red.Kind, red.ScriptAddress));
+        Assert.Null(request.Session.Result);
+        Assert.DoesNotContain(request.Session.Events, e => e.Script?.ScriptAddress == 14);
+        Assert.True(request.Session.Acknowledge(red.Sequence));
         var result = Assert.IsType<BattleResult>(request.Session.Result);
         Assert.False(Assert.Single(result.ScriptOutcomes).Success);
         Assert.True(live.Trigger.AcknowledgeBattle(request.Id, result));
@@ -1723,8 +1728,16 @@ public sealed class BattleSetupEntryTests
         Assert.True(request.Session.Advance());
         Assert.Equal("battleEnd", request.Session.PendingPause!.Kind);
         Assert.True(request.Session.Acknowledge(request.Session.PendingPause.Sequence));
-        if (request.Session.PendingPause is { } pause)
+        if (effect == "fadeRed")
         {
+            var red = Assert.IsType<BattlePause>(request.Session.PendingPause);
+            Assert.Equal("fadeToRed", red.Transition!.Kind);
+            Assert.Equal(opening, Facts(live.World));
+            Assert.True(request.Session.Acknowledge(red.Sequence));
+        }
+        else if (effect == "redraw-rng")
+        {
+            var pause = Assert.IsType<BattlePause>(request.Session.PendingPause);
             Assert.Equal("redraw", pause.Kind);
             Assert.True(pause.Transition!.RestoreRngBackup);
             Assert.Equal(0, pause.Transition.Parameter);

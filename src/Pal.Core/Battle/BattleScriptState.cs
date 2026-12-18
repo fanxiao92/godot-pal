@@ -171,6 +171,7 @@ internal sealed class BattleScriptState
             case "fadeToRed":
                 context.SetFadedToRed();
                 RecordWorldEffect(command, context.Caller);
+                outcome = new(next, Transition: new(Guid.NewGuid(), command.Position, command.Op, 0));
                 break;
             case "setPlayingRng":
                 currentPlayingRng = command.Value;
