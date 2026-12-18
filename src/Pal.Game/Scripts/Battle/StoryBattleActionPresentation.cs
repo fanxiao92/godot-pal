@@ -36,8 +36,8 @@ internal sealed class StoryBattleActionPresentation
     public BattleStealResult? Loot => ResultVisible && clock.Pose == resultPose
         && theft is { Result: { Succeeded: true } result } && (result.StolenItemId > 0 || result.StolenCash > 0)
         ? result : null;
-    public bool ResultVisible => spell is null && clock.Pose >= resultPose;
-    public bool IsCompleted => ResultVisible && clock.Pose >= resultPose + tail;
+    public bool ResultVisible => spell is null ? clock.Pose >= resultPose : spell.SummonImpactPose.HasValue;
+    public bool IsCompleted => spell is null && clock.Pose >= resultPose + tail;
     public IReadOnlyList<StoryBattleActorPose> Poses { get; private set; } = [];
 
     public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation>? startSpell,
@@ -80,7 +80,8 @@ internal sealed class StoryBattleActionPresentation
         else if (action is { Attacker: ClassicBattleSide.Player })
         {
             lead = summon ? 7 : BattleMagicCastSegmentSpec.CanonicalPreMagicFrames;
-            tail = 4 + 5;
+            // Summons keep their own impact clock until the outgoing scene has faded.
+            tail = summon ? 0 : 4 + 5;
         }
         this.theft = theft;
         resultPose = lead + (theft is not null ? 10 : 0);
@@ -98,9 +99,21 @@ internal sealed class StoryBattleActionPresentation
         if (spell is not null)
         {
             int previous = spell.EffectStep;
+            int? previousImpact = spell.SummonImpactPose;
             spell.Advance(now);
             if (!spell.IsCompleted)
             {
+                if (spell.SummonImpactPose is int impact)
+                {
+                    if (previousImpact == impact) return false;
+                    if (impact >= StoryBattleSpellPresentation.SummonBackupPose)
+                    {
+                        Poses = [];
+                        return false;
+                    }
+                    Sample();
+                    return true;
+                }
                 if (enemy is not null && previous != spell.EffectStep) Sample();
                 return false;
             }
@@ -177,7 +190,7 @@ internal sealed class StoryBattleActionPresentation
                     poses.Add(new(ClassicBattleSide.Player, i, Vector2.Zero, null, DisplayedHp: PlayersBefore[i]));
 
         // Keep only the struck slots bound through the three recoil poses and the return.
-        int hit = clock.Pose - resultPose;
+        int hit = spell?.SummonImpactPose ?? clock.Pose - resultPose;
         if (hit < 4)
         {
             int x = !ResultVisible ? 0 : hit switch { 0 => -8, 1 => -4, 2 => -6, _ => 0 };

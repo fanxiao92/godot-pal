@@ -74,6 +74,47 @@ public class BattleActionPresentationTests
         finally { main.UpdateCompleted -= Sample; }
     }
 
+    [TestCase(false, Timeout = 30000)]
+    [TestCase(true, Timeout = 30000)]
+    public async Task Summon_holds_through_follow_up_and_impact_then_fades_back_to_the_party(bool followUp)
+    {
+        using var fixture = Campaign().WithFighterSprites(10).WithRoles(roles => roles[0].Magics[0] = 301)
+            .WithObjects(objects => objects.Add(new PalCampaignObject
+            {
+                ObjectId = 301, View = "magic", RawWords = [31, 0, 0, 0, 0, 0, 26],
+            }))
+            .WithMagics(magics => magics.Add(new PalCampaignMagic
+            {
+                MagicId = 31, Type = (int)BattleMagicType.Summon, Effect = followUp ? 30 : 0,
+                EffectTimes = 3, BaseDamage = 25, SummonEffect = 0,
+            }))
+            .WithEnemies(enemies => { enemies[0].MagicId = 0xFFFF; enemies[0].MagicRate = 10; }).Build();
+        var outputs = new List<(int Backups, int Fade, int Completions)>();
+        var frames = await PlayRound(fixture, battle => battle.SelectMagic(0, 301), main =>
+        {
+            var compositor = main.WorldBattleView!.Compositor!;
+            outputs.Add((compositor.BackupCount, compositor.FadeStep, main.WorldBattleSpellCompletions));
+        });
+        int summon = frames.FindIndex(f => f.ActiveSpell is { SummonChunkIndex: 10, SummonColorShift: false });
+        AssertThat(summon >= 0).IsTrue();
+        int backup = frames.FindIndex(summon, f => f.ActiveSpell is { BackupScreenRequested: true });
+        AssertThat(backup > summon).IsTrue();
+        var visible = frames.GetRange(summon, backup - summon + 1);
+        AssertThat(visible.All(f => f.BackgroundColorShift == 3 && f.SortedSprites.Any(s => s.Kind == StoryBattleSpriteKind.Summon)
+            && !f.SortedSprites.Any(s => s.Kind == StoryBattleSpriteKind.Player))).IsTrue();
+        AssertThat(visible.Any(f => f.ActiveSpell?.FireEffectId == 3)).IsEqual(followUp);
+        AssertThat(visible.Any(f => f.EnemyColorShift == 6 && f.NumberDigits.Count > 0)).IsTrue();
+        AssertThat(outputs[backup].Backups).IsEqual(outputs[summon].Backups + 1);
+        var exit = frames.Skip(backup + 1).Where(f => f.FadeStep >= 0).ToArray();
+        AssertThat(exit.Select(f => f.FadeStep).Distinct().ToArray()).IsEqual(Enumerable.Range(0, 72).ToArray());
+        AssertThat(exit.All(f => f.BackgroundColorShift == 0 && f.PlayerPosition == new Vector2(180, 180)
+            && f.SortedSprites.Count(s => s.Kind == StoryBattleSpriteKind.Player) == 3 && f.ActiveSpell?.SummonChunkIndex == -1)).IsTrue();
+        AssertThat(outputs.Skip(backup).All(o => o.Backups == outputs[backup].Backups && o.Completions == 0)).IsTrue();
+        AssertThat(outputs.Select(o => o.Fade).SequenceEqual(frames.Take(outputs.Count).Select(f => f.FadeStep))).IsTrue();
+        AssertThat(frames[^1].FadeStep).IsEqual(-1);
+        AssertThat(frames[^1].ActiveSpell).IsNull();
+    }
+
     [TestCase(Timeout = 30000)]
     public async Task Confused_member_dashes_to_the_resolved_ally_and_returns_without_enemy_strike_effects()
     {
