@@ -432,6 +432,7 @@ public class MultiSceneWorldHostTests
             AssertThat(liveWorld.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(16);
             AssertThat(liveWorld.PartyOffsetX).IsEqual(128);
             AssertThat(liveWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(liveWorld.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsFalse();
             AssertThat(host.Main.WorldRenderPlan!.Commands
                 .Where(c => c.Source == SceneDrawSource.Leader)
                 .Select(c => c.ResourceId)
@@ -452,6 +453,7 @@ public class MultiSceneWorldHostTests
                 && !host.Main.Dynamic.World.PendingPlayerSpriteReload);
 
             AssertThat(host.Main.Dynamic!.World.PlayerSpriteNumbers[0]).IsEqual(1);
+            AssertThat(host.Main.Dynamic.World.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsTrue();
             AssertThat(host.Main.Dynamic.World.AllObjects.Single(o => o.Id == 2).Layer).IsEqual(0);
             AssertThat(host.Main.WorldRenderPlan!.CameraX).IsEqual(0);
             AssertThat(host.Main.WorldRenderPlan.CameraY).IsEqual(0);
@@ -472,6 +474,7 @@ public class MultiSceneWorldHostTests
             AssertThat(DynamicEventSession.ObjectView(restoredWorld.Objects.Single(o => o.Id == 2)).Layer).IsEqual((short)16);
             AssertThat(restoredWorld.PartyOffsetX).IsEqual(128);
             AssertThat(restoredWorld.PartyOffsetY).IsEqual(96);
+            AssertThat(restoredWorld.ActiveRules!.IsBlocked(128, 96, checkObjects: false)).IsFalse();
             AssertThat(host.Main.WorldRenderPlan!.Commands
                 .Where(c => c.Source == SceneDrawSource.Leader)
                 .Select(c => c.ResourceId)

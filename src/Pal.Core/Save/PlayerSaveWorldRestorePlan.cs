@@ -79,7 +79,7 @@ public static class PlayerSaveWorldRestorePlan
 
         ApplyWorldOverlays(world, save);
 
-        var restoredRules = content.SceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
+        var restoredRules = world.ProjectRules(content.SceneRules);
         var exploration = new ExplorationSession(restoredRules, leader);
 
         SaveLog.SaveWorldRestoreBuilt(logger, "single-scene", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);
@@ -133,7 +133,7 @@ public static class PlayerSaveWorldRestorePlan
 
         ApplyWorldOverlays(world, save);
 
-        var restoredRules = content.ActiveSceneRules.WithObjects(world.Objects.Select(DynamicEventSession.ObjectView));
+        var restoredRules = world.ProjectRules(content.ActiveSceneRules);
         var exploration = new ExplorationSession(restoredRules, leader);
 
         SaveLog.SaveWorldRestoreBuilt(logger, "campaign", saved.SceneId, saved.Objects.Count, saved.SceneScripts.Count);

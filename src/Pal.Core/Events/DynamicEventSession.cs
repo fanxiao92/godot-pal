@@ -186,7 +186,14 @@ public sealed partial class DynamicEventWorld
     /// <summary>Two-phase current-scene hot map reload armed by 0x0099(0xFFFF, mapNum); committed via CommitMapReload.</summary>
     public PendingMapReloadRequest? PendingMapReload { get; internal set; }
     /// <summary>Active scene rules for obstacle queries (0x0084 / 0x004C).</summary>
-    public StaticSceneRules? ActiveRules { get; internal set; }
+    public StaticSceneRules? ActiveRules
+    {
+        get => field?.WithPartyOffset(PartyOffsetX, PartyOffsetY);
+        internal set;
+    }
+
+    internal StaticSceneRules ProjectRules(StaticSceneRules rules) =>
+        rules.WithObjects(Objects.Select(DynamicEventSession.ObjectView)).WithPartyOffset(PartyOffsetX, PartyOffsetY);
     internal bool CollisionObjectsFollowWorld { get; set; }
     /// <summary>Observable stub requests emitted by 0x0047 playSound.</summary>
     public IReadOnlyList<TriggerSoundRequest> SoundRequests => soundRequests.AsReadOnly();
@@ -1599,7 +1606,7 @@ public sealed class DynamicEventSession
         this.battlefieldMagicEffectsResolver = battlefieldMagicEffectsResolver;
         this.world = world;
         this.world.ActiveRules = rules;
-        exploration = new(rules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        exploration = new(world.ProjectRules(rules), world.Leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
@@ -1674,7 +1681,7 @@ public sealed class DynamicEventSession
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
         resumeVanishIndex = null;
         searchPressed = false;
-        exploration.ReplaceRules(newSceneRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
         ValidateActiveSceneAutos();
         return true;
     }
@@ -1684,7 +1691,7 @@ public sealed class DynamicEventSession
     {
         ArgumentNullException.ThrowIfNull(newMapRules);
         if (!world.CommitMapReload(newMapRules)) return false;
-        exploration.ReplaceRules(newMapRules.WithObjects(world.Objects.Select(ObjectView)), world.Leader);
+        exploration.ReplaceRules(world.ProjectRules(newMapRules), world.Leader);
         return true;
     }
 
@@ -2346,7 +2353,7 @@ public sealed class DynamicEventSession
 
     private int Next(int address) => events.CommandAt(address).NextAddress ?? 0;
 
-    private StaticSceneRules BuildRules() => exploration.Rules.WithObjects(world.Objects.Select(ObjectView));
+    private StaticSceneRules BuildRules() => world.ProjectRules(world.ActiveRules ?? exploration.Rules);
 
     // #226 / #291: public so restore plan and multi-scene host reuse the exact projection
     // the live dynamic session applies — the restored/rendered view and live view never drift.

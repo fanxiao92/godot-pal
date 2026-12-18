@@ -397,6 +397,23 @@ public sealed class MovementChaseSpatialOpcodesTests
     }
 
     [Fact]
+    public void MoveViewport_changes_collision_margins_on_each_scroll_step_but_not_unbounded_probes()
+    {
+        var session = StartSceneTransition(0x007F, """{"op":"moveViewport","xOffset":32,"yOffset":16,"frames":2}""");
+        var world = session.World;
+        Assert.True(world.ActiveRules!.IsBlocked(128, 96));
+        Assert.False(world.ActiveRules.IsBlocked(128, 96, checkRange: false));
+        Assert.True(session.Update(100));
+        Assert.False(world.ActiveRules.IsBlocked(128, 96));
+        Assert.True(world.ActiveRules.IsBlocked(96, 96));
+        Assert.True(world.ActiveRules.IsBlocked(128, 80));
+        Assert.True(world.ActiveRules.IsBlocked(59 * 32, 96));
+        Assert.True(session.Update(200));
+        Assert.False(world.ActiveRules.IsBlocked(96, 80));
+        Assert.False(world.ActiveRules.IsBlocked(59 * 32, 96));
+    }
+
+    [Fact]
     public void MoveViewport_scrolls_one_frame_at_a_time_with_autos_and_keeps_the_leader_fixed()
     {
         var session = StartSceneTransition(0x007F, """{"op":"moveViewport","xOffset":4,"yOffset":-2,"frames":3}""");
