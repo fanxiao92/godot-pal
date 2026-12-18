@@ -52,6 +52,7 @@ public static class PlayerSaveRestorePlan
 
         var inventory = new InventoryLiveState(save.Inventory
             .Select(slot => new InventorySlot(slot.ItemId, slot.Amount, slot.AmountInUse)).ToArray());
+        inventory.Compress();
         var cash = new CashLiveState(save.Cash);
 
         SaveLog.SaveRoleRestoreBuilt(logger, save.SaveSlot, ordered.Length, save.PartyRoleIds.Count, save.Inventory.Count);
@@ -91,14 +92,22 @@ public static class PlayerSaveRestorePlan
             role.Equipment, role.Magics, new int[PlayerSaveContract.RoleStatusCount], role.CoveredByRoleId,
             role.Attack, role.MagicPower, role.Defense, role.Dexterity, role.FleeRate)
         {
-            Avatar = baseline?.Avatar ?? 0,
+            Avatar = role.Avatar ?? baseline?.Avatar ?? 0,
             BattleSprite = role.BattleSprite ?? baseline?.BattleSprite ?? 0,
             SpriteNum = role.SpriteNum ?? baseline?.SpriteNum ?? 0,
-            NameWord = baseline?.NameWord ?? 0,
-            AttackAll = baseline?.AttackAll ?? 0,
-            PoisonResistance = baseline?.PoisonResistance ?? 0,
-            WalkFrames = baseline?.WalkFrames ?? 0,
-            CooperativeMagic = baseline?.CooperativeMagic ?? 0,
+            NameWord = role.NameWord ?? baseline?.NameWord ?? 0,
+            AttackAll = role.AttackAll ?? baseline?.AttackAll ?? 0,
+            PoisonResistance = role.PoisonResistance ?? baseline?.PoisonResistance ?? 0,
+            ElementalResistance = role.ElementalResistance ?? baseline?.ElementalResistance ?? new int[5],
+            WalkFrames = role.WalkFrames ?? baseline?.WalkFrames ?? 0,
+            CooperativeMagic = role.CooperativeMagic ?? baseline?.CooperativeMagic ?? 0,
+            DeathSound = role.DeathSound ?? baseline?.DeathSound,
+            AttackSound = role.AttackSound ?? baseline?.AttackSound,
+            WeaponSound = role.WeaponSound ?? baseline?.WeaponSound,
+            CriticalSound = role.CriticalSound ?? baseline?.CriticalSound,
+            MagicSound = role.MagicSound ?? baseline?.MagicSound,
+            CoverSound = role.CoverSound ?? baseline?.CoverSound,
+            DyingSound = role.DyingSound ?? baseline?.DyingSound,
         };
     }
 }

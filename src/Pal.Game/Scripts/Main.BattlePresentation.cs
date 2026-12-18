@@ -518,7 +518,7 @@ public partial class Main
                 if (cursor.Display is null)
                 {
                     var display = new DialogueDisplaySession(dialogue.Content, dialogue.Context.Color, 0,
-                        dialogue.Context.DelayMilliseconds);
+                        dialogue.Context.DelayMilliseconds, dialogue.Context.Box);
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
                     int portraitId = dialogue.Context.PortraitId;

@@ -32,6 +32,14 @@ public sealed record BattleRoleSnapshot(
     public int WalkFrames { get; init; }
     /// <summary>PLAYERROLES field 65 (rgwCooperativeMagic).</summary>
     public int CooperativeMagic { get; init; }
+    // PLAYERROLES 68..74. Older battle inputs carry sounds only on the fixed player.
+    public int? DeathSound { get; init; }
+    public int? AttackSound { get; init; }
+    public int? WeaponSound { get; init; }
+    public int? CriticalSound { get; init; }
+    public int? MagicSound { get; init; }
+    public int? CoverSound { get; init; }
+    public int? DyingSound { get; init; }
 }
 
 public sealed class BattleExperienceState
@@ -73,6 +81,13 @@ public sealed class BattleRoleState
     public int[] ElementalResistance { get; }
     public int WalkFrames { get; set; }
     public int CooperativeMagic { get; set; }
+    public int? DeathSound { get; }
+    public int? AttackSound { get; }
+    public int? WeaponSound { get; }
+    public int? CriticalSound { get; }
+    public int? MagicSound { get; }
+    public int? CoverSound { get; }
+    public int? DyingSound { get; }
 
     internal BattleRoleState(BattleRoleSnapshot source)
     {
@@ -83,6 +98,8 @@ public sealed class BattleRoleState
         (Avatar, BattleSprite, SpriteNum, NameWord, AttackAll, PoisonResistance, WalkFrames, CooperativeMagic) =
             (source.Avatar, source.BattleSprite, source.SpriteNum, source.NameWord, source.AttackAll, source.PoisonResistance, source.WalkFrames, source.CooperativeMagic);
         ElementalResistance = source.ElementalResistance is { Count: 5 } elem ? elem.ToArray() : new int[5];
+        (DeathSound, AttackSound, WeaponSound, CriticalSound, MagicSound, CoverSound, DyingSound) =
+            (source.DeathSound, source.AttackSound, source.WeaponSound, source.CriticalSound, source.MagicSound, source.CoverSound, source.DyingSound);
         PrimaryExperience = new(source.PrimaryExperience);
         HiddenExperience = source.HiddenExperience.ToDictionary(pair => pair.Key, pair => new BattleExperienceState(pair.Value), StringComparer.Ordinal);
         Equipment = source.Equipment.ToArray();

@@ -20,6 +20,80 @@ namespace Pal.Core.Tests;
 public sealed class ExplorationSaveGateTests
 {
     [Fact]
+    public void Script_vitals_above_current_maxima_round_trip_as_words()
+    {
+        var fixture = new SaveFixture();
+        fixture.Roles.SetField(0, 9, 65535);
+        fixture.Roles.SetField(0, 10, 31);
+
+        var role = RoundTrip(fixture).Roles.Roles[0];
+
+        Assert.Equal((65535, 90, 31, 30), (role.Hp, role.MaxHp, role.Mp, role.MaxMp));
+    }
+
+    [Fact]
+    public void All_seven_role_sound_words_survive_script_writes_and_save_restore()
+    {
+        var fixture = new SaveFixture();
+        for (int field = 68; field <= 74; field++) fixture.Roles.SetField(2, field, 100 + field);
+        fixture.Roles.AddField(2, 69, -170);
+        fixture.Roles.SetField(2, 73, 0);
+
+        var roles = RoundTrip(fixture).Roles;
+
+        Assert.Equal(new[] { 168, 65535, 170, 171, 172, 0, 174 },
+            Enumerable.Range(68, 7).Select(field => roles.GetField(2, field)));
+        Assert.Equal(0, roles.GetField(1, 68));
+    }
+
+    [Fact]
+    public void Script_role_words_survive_capture_and_restore_even_when_cleared_to_zero()
+    {
+        var fixture = new SaveFixture();
+        var baseline = fixture.Roles.Roles[4] with { Avatar = 88, AttackAll = 1, ElementalResistance = [1, 2, 3, 4, 5] };
+        fixture.Roles.SetField(4, 0, 0);
+        fixture.Roles.SetField(4, 3, 501);
+        fixture.Roles.SetField(4, 4, 0);
+        fixture.Roles.SetField(4, 22, 123);
+        fixture.Roles.SetField(4, 23, 11);
+        fixture.Roles.SetField(4, 24, 22);
+        fixture.Roles.SetField(4, 25, 0);
+        fixture.Roles.SetField(4, 26, 44);
+        fixture.Roles.SetField(4, 27, 65535);
+        fixture.Roles.SetField(4, 64, 4);
+        fixture.Roles.SetField(4, 65, 71);
+        fixture.Roles.SetField(1, 0, 17);
+        fixture.Roles.SetField(1, 4, 1);
+
+        var restored = RoundTrip(fixture, baseline).Roles.Roles;
+
+        var role = restored[4];
+        Assert.Equal((0, 501, 0, 123, 4, 71), (role.Avatar, role.NameWord, role.AttackAll,
+            role.PoisonResistance, role.WalkFrames, role.CooperativeMagic));
+        Assert.Equal(new[] { 11, 22, 0, 44, 65535 }, role.ElementalResistance);
+        Assert.Equal((17, 1), (restored[1].Avatar, restored[1].AttackAll));
+    }
+
+    private static PlayerSaveRestoreCandidate RoundTrip(SaveFixture fixture, BattleRoleSnapshot? baseline = null)
+    {
+        var gate = new ExplorationSaveGate(fixture.Roles, fixture.Inventory, fixture.Cash, fixture.World);
+        gate.NotifyProductionUpdateCommitted();
+        fixture.Menu.Open();
+        fixture.Menu.Press(ExplorationMenuKey.Down);
+        fixture.Menu.Press(ExplorationMenuKey.Confirm);
+        fixture.Menu.Press(ExplorationMenuKey.Confirm);
+        var activity = new ExplorationSaveActivity(null, fixture.CompletedTrigger, null, fixture.Menu);
+        var save = gate.TryCapture(gate.CreateRequest(), activity, 3, 7, "synthetic").Save!;
+        var decoded = PlayerSaveJson.Decode(PlayerSaveJson.EncodeToUtf8(save), "synthetic");
+        var effects = Enumerable.Repeat(new BattleEquipmentEffect(0, 0, 0, 0, new int[9]), 6).ToArray();
+        var content = new PlayerSaveRestoreContent(
+            new[] { 1, 2, 9 }.ToDictionary(id => id, id => new BattleEquipmentObject(id, effects)),
+            new HashSet<int> { 65, 66, 71, 72 }, new HashSet<int> { 7, 65535 }, new Dictionary<int, int>(),
+            baseline is null ? null : new Dictionary<int, BattleRoleSnapshot> { [baseline.RoleId] = baseline });
+        return PlayerSaveRestorePlan.Build(decoded, content);
+    }
+
+    [Fact]
     public void Stable_boundary_captures_the_committed_snapshot_once_without_advancing_any_owner()
     {
         var fixture = new SaveFixture();

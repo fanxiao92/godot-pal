@@ -174,8 +174,11 @@ public sealed class CombatScriptOpcodesTests
     // Group 2: 0x0021, 0x0039, 0x005B, 0x0060, 0x0064, 0x0033, 0x006A
     // -------------------------------------------------------------------------
 
-    [Fact]
-    public void Group2_damage_drain_halve_kill_hpAboveJump_collect_and_steal()
+    [Theory]
+    [InlineData(0, 4)]
+    [InlineData(65531, 65535)]
+    [InlineData(65532, 0)]
+    public void Group2_damage_drain_halve_kill_hpAboveJump_collect_and_steal(int collected, int expected)
     {
         // L0001: inflictDamageToEnemy scope=0 damage=20 (slot 0: 100 -> 80)
         // L0002: inflictDamageToEnemy scope=1 damage=10 (slot 0: 80 -> 70, slot 1: 100 -> 90)
@@ -201,6 +204,7 @@ public sealed class CombatScriptOpcodesTests
 
         var roles = new RoleLiveState([MakeRole(0, hp: 100, maxHp: 200)]);
         var world = MakeWorld(roles, [0]);
+        world.CollectValue = collected;
         var cash = new CashLiveState(100);
         var inv = new InventoryLiveState([]);
         var battle = ClassicBattleSession.CreateWithCombatScripts(
@@ -218,7 +222,7 @@ public sealed class CombatScriptOpcodesTests
         Assert.Equal(130, battle.Current.Players[0].Hp);
         Assert.Equal(130, roles.Roles[0].Hp);
         Assert.Null(session.Music);
-        Assert.Equal(4, world.CollectValue);
+        Assert.Equal(expected, world.CollectValue);
         Assert.Equal(1, inv.GetAmount(55));
         Assert.Equal(1, battle.Current.Enemies[0].StealItemCount);
         Assert.True(battle.Current.LastStealResult?.Succeeded);

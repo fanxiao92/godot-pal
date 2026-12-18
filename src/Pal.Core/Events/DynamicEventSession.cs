@@ -115,8 +115,9 @@ public sealed partial class DynamicEventWorld
         get => Audio.BattleMusicId;
         internal set => Audio.ApplySetBattleMusic(value);
     }
+    private ushort collectValue;
     /// <summary>gpGlobals->wCollectValue: accumulated by 0x0033 and consumed by 0x0034 transformCollectedEnemies.</summary>
-    public int CollectValue { get; set; }
+    public int CollectValue { get => collectValue; set => collectValue = unchecked((ushort)value); }
     /// <summary>gpGlobals->fAutoBattle: enabled by 0x008A enableAutoBattle for the next/active battle.</summary>
     public bool AutoBattle { get; set; }
     /// <summary>global.h wScreenWave (default 0).</summary>
@@ -1357,7 +1358,7 @@ public sealed partial class DynamicEventWorld
         if (RoleLiveState is not null)
             throw new InvalidOperationException("Shared world vitals are already seeded by their RoleLiveState owner.");
         if (roleId is < 0 or > 5 || maxHp is < 0 or > 65535 || maxMp is < 0 or > 65535
-            || hp is < 0 or > 65535 || mp is < 0 or > 65535 || hp > maxHp || mp > maxMp)
+            || hp is < 0 or > 65535 || mp is < 0 or > 65535)
             throw new InvalidDataException($"party vitals for role {roleId} are outside the WORD domain.");
         partyVitals[roleId] = new DynamicRoleVitals(hp, maxHp, mp, maxMp);
     }

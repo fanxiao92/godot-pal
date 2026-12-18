@@ -197,8 +197,8 @@ public sealed class PlayerSaveContractTests
         Assert.Throws<InvalidDataException>(() => Save(roles: Roles(roleCount: 7)));
         Assert.Throws<InvalidDataException>(() => Save(roles: Roles(duplicateRoleId: true)));
         Assert.Throws<InvalidDataException>(() => Save(role: Role(level: 100)));
-        Assert.Throws<InvalidDataException>(() => Save(role: Role(hp: 91)));
-        Assert.Throws<InvalidDataException>(() => Save(role: Role(mp: 31)));
+        Assert.Throws<InvalidDataException>(() => Save(role: Role(hp: 65536)));
+        Assert.Throws<InvalidDataException>(() => Save(role: Role(mp: 65536)));
         Assert.Throws<InvalidDataException>(() => Save(role: Role(hp: -1)));
         Assert.Throws<InvalidDataException>(() => Save(role: Role(maxHp: 65536)));
         Assert.Throws<InvalidDataException>(() => Save(role: Role(equipment: new[] { 1, 0, 0, 0, 0 })));

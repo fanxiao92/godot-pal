@@ -42,11 +42,15 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             AssertThat(host.Main.MenuView).IsNull();
 
-            // Open formal exploration menu -> PalMenuView instantiated, visible, and exposes all 5 pages
+            // A six-digit balance must be visible before entering a submenu.
+            host.Main.WorldCash!.Credit(654321);
             host.Tap(Key.Escape);
             await host.Wait(() => host.Main.Menu is { Mode: ExplorationMenuMode.MainMenu });
             AssertThat(host.Main.MenuView).IsNotNull();
             AssertThat(host.Main.MenuView!.Visible).IsTrue();
+            AssertThat(host.Main.MenuView.RenderedNumberDigitCount).IsEqual(6);
+            AssertThat(host.Main.MenuView.ActiveBoxPlans.Any(plan => plan.BodyRect.Position == Vector2I.Zero)).IsTrue();
+            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(10, 10)).IsEqual(((byte)0, (byte)255));
             AssertThat(host.Main.Menu!.Entries.Select(e => e.Page).ToArray()).ContainsExactly(
                 ExplorationMenuPage.Status,
                 ExplorationMenuPage.Equipment,
@@ -66,6 +70,14 @@ public class WorldMenuAndConfirmTests
             AssertThat(status.Name).IsEqual("李逍遥");
             AssertThat(status.NextLevelExperience).IsEqual(250);
             AssertThat(host.Main.MenuView!.Visible).IsTrue();
+            // Role zero has no RGM at index zero. Its PLAYERROLES avatar points at 73.
+            host.AssertHealthy();
+            AssertThat(host.Main.RoleLiveState!.Roles[status.RoleId].Avatar).IsEqual(73);
+            AssertThat(host.Main.MenuView.RenderedNumberDigitCount).IsGreater(0);
+            AssertThat(host.Main.MenuView.RenderedPortraitCount).IsEqual(1);
+            AssertThat(status.Poisons.Single().Name).IsEqual("毒");
+            // PAL_PlayerStatus uses the poison object's color plus ten, not the menu text index.
+            AssertThat(host.Main.MenuView.TextBuffer.GetPixel(180, 160).Index).IsEqual((byte)0x2A);
 
             // Close Status -> closes entire menu and frees MenuView
             host.Tap(Key.Escape);
@@ -199,7 +211,7 @@ public class WorldMenuAndConfirmTests
             await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
             var world = host.Main.Dynamic!.World;
 
-            // 1) Trigger 0x000A -> visible confirm dialog appears with "否"/"是" and Yes selected
+            // A new request defaults to No. Only an explicit selection should take the Yes branch.
             AssertThat(host.Main.WorldConfirmDialogActive).IsFalse();
             AssertThat(host.Main.WorldConfirmDialogView!.IsShown).IsFalse();
 
@@ -209,13 +221,14 @@ public class WorldMenuAndConfirmTests
             AssertThat(view.IsShown).IsTrue();
             AssertThat(view.NoLabel).IsEqual("否");
             AssertThat(view.YesLabel).IsEqual("是");
-            AssertThat(view.SelectionIsYes).IsTrue();
-            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsTrue();
+            AssertThat(view.SelectionIsYes).IsFalse();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
 
-            // Toggle Right -> No, Left -> Yes, confirm Yes -> hides immediately and takes Yes branch (obj 2 state = 7)
             host.Tap(Key.Right);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Left);
+            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            host.Tap(Key.Right);
             await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Enter);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
@@ -223,11 +236,11 @@ public class WorldMenuAndConfirmTests
                 && world.AllObjects.Single(o => o.Id == 2).State == 7
                 && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
 
-            // 2) Trigger again -> toggle Down to No -> confirm Enter -> hides immediately and takes No branch (obj 2 state = 9)
+            // Reopening must not retain Yes. Enter alone takes the No branch (state = 9).
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
-            host.Tap(Key.Down);
-            await host.Wait(() => !host.Main.WorldConfirmSelectionIsYes && !view.SelectionIsYes);
+            AssertThat(view.SelectionIsYes).IsFalse();
+            AssertThat(host.Main.WorldConfirmSelectionIsYes).IsFalse();
             host.Tap(Key.Enter);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
                 && !view.IsShown
@@ -237,12 +250,16 @@ public class WorldMenuAndConfirmTests
             // Reset obj 2 state to 7 via Yes, then verify Escape cancels to No branch (state = 9)
             host.Tap(Key.Enter);
             await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Down);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Enter);
             await host.Wait(() => world.AllObjects.Single(o => o.Id == 2).State == 7
                 && host.Main.Dynamic.Phase == DynamicEventPhase.Exploring);
 
             host.Tap(Key.Enter);
-            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown && view.SelectionIsYes);
+            await host.Wait(() => host.Main.WorldConfirmDialogActive && view.IsShown);
+            host.Tap(Key.Right);
+            await host.Wait(() => host.Main.WorldConfirmSelectionIsYes && view.SelectionIsYes);
             host.Tap(Key.Escape);
             await host.Wait(() => !host.Main.WorldConfirmDialogActive
                 && !view.IsShown
@@ -314,7 +331,8 @@ public class WorldMenuAndConfirmTests
           {"label":"L0016","op":"end","mode":"keep","next":"L0017","source":{"index":16,"opcode":0,"operands":[0,0,0]}},
           {"label":"L0017","op":"addItem","itemId":150,"count":1,"next":"L0018","source":{"index":17,"opcode":31,"operands":[150,1,0]}},
           {"label":"L0018","op":"addItem","itemId":160,"count":1,"next":"L0019","source":{"index":18,"opcode":31,"operands":[160,1,0]}},
-          {"label":"L0019","op":"end","mode":"keep","next":null,"source":{"index":19,"opcode":0,"operands":[0,0,0]}}
+          {"label":"L0019","op":"applyPoisonToPlayer","scope":1,"objectId":180,"next":"L0020","source":{"index":19,"opcode":41,"operands":[1,180,0]}},
+          {"label":"L0020","op":"end","mode":"keep","next":null,"source":{"index":20,"opcode":0,"operands":[0,0,0]}}
         ]
         """;
 
@@ -397,7 +415,7 @@ public class WorldMenuAndConfirmTests
                 }
                 baseline.Roles.Add(new PalWorldRoleBaseline
                 {
-                    RoleId = r, SpriteNum = r + 1, Level = 1,
+                    RoleId = r, Avatar = r == 0 ? 73 : 0, SpriteNum = r + 1, Level = 1,
                     MaxHp = 100, Hp = r == 0 ? role0InitialHp : 100, MaxMp = 50, Mp = 50,
                     Equipment = eq,
                     AttackStrength = 90, MagicStrength = 20, Defense = 20, Dexterity = 50, FleeRate = 99,
@@ -454,6 +472,8 @@ public class WorldMenuAndConfirmTests
             campaign.Magics.Add(new PalCampaignMagic { MagicId = 1, CostMp = 8 });
             campaign.Objects.Add(new PalCampaignObject { ObjectId = 170, View = "magic", RawWords = [1, 0, 10, 8, 0, 0, 1] });
 
+            campaign.Objects.Add(new PalCampaignObject { ObjectId = 180, View = "poison", RawWords = [2, 0x20, 0, 0, 0, 0, 0] });
+            campaign.WordsZhHans[180] = "毒";
             campaign.WordsZhHans[36] = "李逍遥";
             campaign.WordsZhHans[150] = "紫金葫芦";
             campaign.WordsZhHans[151] = "止血草";
@@ -465,18 +485,24 @@ public class WorldMenuAndConfirmTests
             // Build synthetic Dialogue directory with Font.tres covering all glyphs used by PalMenuView & PalConfirmDialogView
             string glyphSource = string.Concat(
                 "0123456789:/ *X",
-                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运",
+                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运金钱一二三四五",
                 "头戴身穿披挂手持脚穿佩戴是否持有价格",
-                "李逍遥紫金葫芦止血草铁剑木剑气疗术",
+                "李逍遥紫金葫芦止血草铁剑木剑气疗术毒",
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
             var font = new PalDialogueFont { SourceIdentity = "m10-a5-synthetic-font" };
             var seenRunes = new HashSet<int>();
             foreach (Rune rune in glyphSource.EnumerateRunes())
             {
                 if (!seenRunes.Add(rune.Value)) continue;
-                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
+                var bitmap = new byte[15];
+                bitmap[0] = 0x80;
+                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = bitmap });
             }
             Save(font, "Dialogue/Dialogue/Font.tres");
+            Save(new PalDialogueIndexedImage
+            {
+                Width = 2, Height = 2, PaletteIndices = [1, 2, 3, 4], Alpha = [255, 255, 255, 255],
+            }, "Dialogue/Dialogue/Portrait-073.tres");
             Save(new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha }, "Dialogue/Dialogue/Language.zh-Hans.tres");
             for (int i = 0; i < 3; i++)
             {

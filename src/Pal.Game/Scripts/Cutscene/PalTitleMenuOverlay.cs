@@ -32,7 +32,7 @@ public partial class PalTitleMenuOverlay : Node2D
     private const int LoadSlotDigitRightX = 304;
     private const int LoadSlotDigitOffsetY = 12;
 
-    private static readonly string[] DefaultSlotLabels = ["进度一", "进度二", "进度三", "进度四", "进度五"];
+    internal static IReadOnlyList<string> DefaultSlotLabels { get; } = Array.AsReadOnly(new[] { "进度一", "进度二", "进度三", "进度四", "进度五" });
 
     private readonly PalUiLutContext lutContext;
     private readonly PalUiBoxLayer boxLayer;
@@ -44,7 +44,7 @@ public partial class PalTitleMenuOverlay : Node2D
     private PalUiSpriteSheet? boundUiSheet;
     private string newGameText = "新的故事";
     private string loadGameText = "旧的回忆";
-    private string[] slotBaseTexts = (string[])DefaultSlotLabels.Clone();
+    private string[] slotBaseTexts = [.. DefaultSlotLabels];
 
     public bool IsMainMenuVisible { get; private set; }
     public bool IsLoadSlotMenuVisible { get; private set; }

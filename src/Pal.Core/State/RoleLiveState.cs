@@ -19,8 +19,7 @@ public sealed class RoleLiveState
         foreach (var role in initialRoles)
         {
             if (role is null || role.RoleId is < 0 or > 5 || roles.ContainsKey(role.RoleId)
-                || !Word(role.Hp) || !Word(role.MaxHp) || !Word(role.Mp) || !Word(role.MaxMp)
-                || role.Hp > role.MaxHp || role.Mp > role.MaxMp)
+                || !Word(role.Hp) || !Word(role.MaxHp) || !Word(role.Mp) || !Word(role.MaxMp))
                 throw new InvalidDataException("Live roles require unique RoleId 0..5 and valid HP/MP WORD values.");
             roles.Add(role.RoleId, BattleRoleSnapshotHelper.Freeze(role));
         }
@@ -84,6 +83,13 @@ public sealed class RoleLiveState
             >= 32 and <= 63 => field - 32 < r.Magics.Count ? r.Magics[field - 32] : 0,
             64 => r.WalkFrames,
             65 => r.CooperativeMagic,
+            68 => r.DeathSound ?? 0,
+            69 => r.AttackSound ?? 0,
+            70 => r.WeaponSound ?? 0,
+            71 => r.CriticalSound ?? 0,
+            72 => r.MagicSound ?? 0,
+            73 => r.CoverSound ?? 0,
+            74 => r.DyingSound ?? 0,
             _ => 0,
         };
     }
@@ -261,6 +267,13 @@ public sealed class RoleLiveState
         >= 32 and <= 63 => ReplaceAt(r.Magics, field - 32, word, arr => r with { Magics = arr }),
         64 => r with { WalkFrames = word },
         65 => r with { CooperativeMagic = word },
+        68 => r with { DeathSound = word },
+        69 => r with { AttackSound = word },
+        70 => r with { WeaponSound = word },
+        71 => r with { CriticalSound = word },
+        72 => r with { MagicSound = word },
+        73 => r with { CoverSound = word },
+        74 => r with { DyingSound = word },
         _ => r,
     };
 

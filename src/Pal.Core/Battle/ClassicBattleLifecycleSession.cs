@@ -251,7 +251,14 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Enables auto-battle and immediately commits selections for all remaining selectable members.</summary>
+    internal void EnableStoryAutoBattle()
+    {
+        if (activeCombat is null) return;
+        activeCombat.EnableAutoBattle();
+        Current = View(activeCombat.Current);
+    }
+
+    /// <summary>Enables player auto-attack for all remaining selectable members.</summary>
     public void SelectAutoBattle()
     {
         if (activeCombat is null) throw new InvalidOperationException("This battle lifecycle has finished.");
@@ -259,7 +266,7 @@ public sealed class ClassicBattleLifecycleSession
         Current = View(activeCombat.Current);
     }
 
-    /// <summary>Disables auto-battle so the next round returns to manual selection.</summary>
+    /// <summary>Disables player auto-attack without overriding story auto-battle.</summary>
     public void DisableAutoBattle()
     {
         if (activeCombat is null) return;
@@ -646,7 +653,14 @@ public sealed class ClassicBattleLifecycleSession
         PoisonResistance = role.PoisonResistance,
         ElementalResistance = Array.AsReadOnly(role.ElementalResistance.ToArray()),
         WalkFrames = role.WalkFrames,
-        CooperativeMagic = role.CooperativeMagic
+        CooperativeMagic = role.CooperativeMagic,
+        DeathSound = role.DeathSound,
+        AttackSound = role.AttackSound,
+        WeaponSound = role.WeaponSound,
+        CriticalSound = role.CriticalSound,
+        MagicSound = role.MagicSound,
+        CoverSound = role.CoverSound,
+        DyingSound = role.DyingSound
     };
 
     internal static void Validate(IReadOnlyList<BattleRoleSnapshot> roles, IReadOnlyList<ClassicBattlePlayer> players,
@@ -657,13 +671,13 @@ public sealed class ClassicBattleLifecycleSession
         var content = new TriggerBattleContent(roles, players, growth,
             new Dictionary<int, IReadOnlyList<ClassicBattleEnemy>> { [0] = enemies });
         foreach (var player in content.Players)
-            ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment);
+            ValidateGrowthDomain(content.InitialRoles[player.RoleId], player, content.GrowthByRole[player.RoleId], equipment, enableCombatScripts);
         ClassicBattleSession.Validate(new(content.Players.Select(x => x with { Hp = Math.Max(1, x.Hp) }).ToArray(), enemies),
             equipment, enableCombatScripts, boundEquipmentBattleSpriteIds);
     }
 
     private static void ValidateGrowthDomain(BattleRoleSnapshot role, ClassicBattlePlayer player, ClassicBattleGrowthData growth,
-        BattleEquipmentState? equipment)
+        BattleEquipmentState? equipment, bool enableCombatScripts)
     {
         // With a declared closure the worn objects are the formal equipment semantics; without one,
         // zero equipment stays the supported domain. Settled statuses may only carry the closure's
@@ -678,8 +692,9 @@ public sealed class ClassicBattleLifecycleSession
             ? role.Statuses.Where((_, status) => status != BattleEquipmentState.PuppetStatusIndex).All(x => x == 0)
             : SettledStatusesAgree(equipment.StatusOverlay(role.RoleId), role.Statuses, role.Hp == 0));
         if (role.RoleId != player.RoleId || role.Hp != player.Hp || role.MaxHp != player.MaxHp
-            || role.Hp is < 0 or > 32767 || role.MaxHp is < 1 or > 65535 || role.Hp > role.MaxHp
-            || !Word(role.Mp) || !Word(role.MaxMp) || role.Mp > role.MaxMp || role.Level is < 0 or > 99
+            || !Word(role.Hp) || role.MaxHp is < 1 or > 65535 || !Word(role.Mp) || !Word(role.MaxMp)
+            || (!enableCombatScripts && (role.Hp > 32767 || role.Hp > role.MaxHp || role.Mp > role.MaxMp))
+            || role.Level is < 0 or > 99
             || !Word(role.Attack) || !Word(role.MagicPower) || !Word(role.Defense) || !Word(role.Dexterity) || !Word(role.FleeRate)
             || role.CoveredByRoleId is < 0 or > 5 || !equipmentAgrees || !statusesAgree
             || role.Magics is not { Count: 32 } || role.Magics.Any(x => !Word(x)))

@@ -683,16 +683,16 @@ internal static class SharedScriptInterpreter
                     int poisonRes = ctx.EquipmentState is not null
                         ? ctx.EquipmentState.EffectivePoisonResistance(roleId, role.PoisonResistance)
                         : role.PoisonResistance;
-                    if (ctx.Random.NextInclusive(1, 100) > poisonRes)
+                    if (ctx.Random.NextInclusive(1, 100) <= poisonRes) continue;
+                    // PAL_AddPoisonForPlayer installs the ID before invoking its script. An off-party
+                    // wearer, duplicate or full row must not run the initial effect (e.g. healing).
+                    int playerScript = ctx.ObjectTable?.GetScriptSlot(poisonId, 0,
+                        world?.ObjectScripts ?? ctx.BattleScriptState?.ObjectScripts) ?? 0;
+                    if (ctx.PartyPoisons.TryAddPoison(roleId, poisonId, playerScript, poisonLevel, out int slot)
+                        && playerScript != 0 && ctx.RunPoisonPlayerScript is not null)
                     {
-                        if (!ctx.PartyPoisons.IsPoisonedByKind(roleId, poisonId))
-                        {
-                            int playerScript = ctx.ObjectTable is not null
-                                ? ctx.ObjectTable.GetScriptSlot(poisonId, 0, world?.ObjectScripts ?? ctx.BattleScriptState?.ObjectScripts) : 0;
-                            int returnedEntry = playerScript != 0 && ctx.RunPoisonPlayerScript is not null
-                                ? ctx.RunPoisonPlayerScript(playerScript, roleId) : playerScript;
-                            ctx.PartyPoisons.TryAddPoison(roleId, poisonId, returnedEntry, poisonLevel);
-                        }
+                        int returnedEntry = ctx.RunPoisonPlayerScript(playerScript, roleId);
+                        ctx.PartyPoisons.TryUpdateScriptEntry(roleId, slot, returnedEntry);
                     }
                 }
                 outcome = new(Next(command));

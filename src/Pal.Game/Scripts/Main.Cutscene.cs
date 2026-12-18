@@ -183,15 +183,7 @@ public partial class Main
                     catch (InvalidDataException) { return false; }
                 },
                 paletteLoader: LoadWorldPaletteRgbOrDefault,
-                getSlotSavedTimes: slot =>
-                {
-                    try
-                    {
-                        var bytes = saveStorage.ReadSlot(slot);
-                        return bytes is null || worldManifest is null ? 0 : PlayerSaveJson.Decode(bytes, worldManifest.SaveContentIdentity).SavedTimes;
-                    }
-                    catch (InvalidDataException) { return 0; }
-                });
+                getSlotSavedTimes: ReadSlotSavedTimes);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
             AddChild(worldTitleMenuOverlay);
@@ -455,7 +447,7 @@ public partial class Main
         pendingDismissWorldLoadFailure = false;
         worldDrawn = false;
         worldConfirmRequestId = Guid.Empty;
-        WorldConfirmSelectionIsYes = true;
+        WorldConfirmSelectionIsYes = false;
         pendingWorldConfirmDecision = null;
         pendingWorldAnyKey = false;
         pendingTitleKeys.Clear();

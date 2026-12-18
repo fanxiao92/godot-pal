@@ -118,6 +118,26 @@ public sealed class EquipmentMenuEquipTests
     }
 
     [Fact]
+    public void Opening_menu_reclaims_depleted_slots_in_a_full_bag_without_losing_reservations()
+    {
+        var inventory = new InventoryLiveState(Enumerable.Range(1, 256)
+            .Select(id => new InventorySlot(id, 2, 1)).ToArray());
+        var menu = Menu(inventory: inventory);
+        inventory.RemoveItem(1, 2);
+        inventory.RemoveItem(255, 2);
+        Assert.Equal(0, inventory.AddItem(257, 1));
+
+        menu.Open();
+
+        Assert.Equal(new InventorySlot(2, 2, 1), inventory.Slots[0]);
+        Assert.Equal(new InventorySlot(256, 2, 1), inventory.Slots[253]);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[254]);
+        Assert.Equal(1, inventory.AddItem(257, 1));
+        Assert.Equal(new InventorySlot(257, 1, 0), inventory.Slots[254]);
+        Assert.Equal(new InventorySlot(0, 0, 0), inventory.Slots[255]);
+    }
+
+    [Fact]
     public void Equipment_menu_page_filters_stock_and_eligibility_without_half_changes()
     {
         var menu = Menu();
