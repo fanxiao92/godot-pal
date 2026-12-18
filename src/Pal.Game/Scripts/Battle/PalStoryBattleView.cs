@@ -12,7 +12,19 @@ using Pal.Game.Resources;
 
 namespace Pal.Game.Battle;
 
-public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary }
+public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary, MiscMenu }
+
+/// <summary>Localized victory pages in PAL_BattleWon display order. Numeric fields use native digits.</summary>
+public abstract record StoryBattleSettlementPage(string Title)
+{
+    public sealed record Rewards(string ExperienceLabel, int Experience, string CashLabel, int Cash, string Currency)
+        : StoryBattleSettlementPage(ExperienceLabel);
+    public sealed record GrowthRow(string Label, int Before, int After, int? MaxBefore = null, int? MaxAfter = null);
+    public sealed record LevelUp(string Heading, IReadOnlyList<GrowthRow> Rows) : StoryBattleSettlementPage(Heading);
+    public sealed record HiddenGain(string Label, int Amount) : StoryBattleSettlementPage(Label);
+    public sealed record LearnedMagic(string RoleName, string Verb, string MagicName)
+        : StoryBattleSettlementPage(RoleName + Verb + MagicName);
+}
 
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect, ConfusedHitEffect }
 
@@ -24,7 +36,10 @@ public readonly record struct StoryBattleSpriteDrawEntry(
     Vector2 Position,
     short LayerOffset,
     int SortY,
-    int ColorShift);
+    int ColorShift)
+{
+    public int? SpriteId { get; init; }
+}
 
 /// <summary>Indexed native art and authored WORD labels. Main alone advances combat and presentation.</summary>
 public partial class PalStoryBattleView : Node2D
@@ -47,7 +62,11 @@ public partial class PalStoryBattleView : Node2D
     private string[] battlePlayerNames = [];
     private BattleHudCommand? activeHudCommand;
     private CheckedBattleVisualProfile visual = null!;
+    private NativeCampaignData? campaign;
+    private CheckedBattleVisualProfile.CheckedBattleVisualPlayer[] fighters = [];
     private CheckedBattleVisualTeam team = null!;
+    internal CheckedBattleVisualTeam ActiveTeam => team;
+    internal StoryEnemyIdleState[] EnemyIdle { get; private set; } = [];
     public int TextureReferenceCount => indexedNumberTextures.Count;
     public int IndexedTextureCount => (indexedBackground is not null ? 1 : 0)
         + indexedPlayerFrames.Count + indexedEnemyFrames.Count + indexedAttackEffects.Count
@@ -92,7 +111,7 @@ public partial class PalStoryBattleView : Node2D
     private PalUiSpriteSheet? uiSpriteSheet;
     private PalUiLutContext? hudLutContext;
     private PalBattleHudLayer? hudLayer;
-    private int targetArrowTick;
+    private uint hudTickMs;
     public bool HasNativeUiSprites => uiSpriteSheet is not null
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpritePlayerInfoBox)
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpriteBattleIconAttack);
@@ -146,7 +165,8 @@ public partial class PalStoryBattleView : Node2D
         int[] playerMaxHps,
         CheckedBattleVisualProfile visual,
         int enemyTeamId,
-        IReadOnlyList<string>? playerNames = null)
+        IReadOnlyList<string>? playerNames = null,
+        NativeCampaignData? campaign = null)
     {
         ArgumentNullException.ThrowIfNull(palette);
         ArgumentNullException.ThrowIfNull(words);
@@ -159,7 +179,9 @@ public partial class PalStoryBattleView : Node2D
         battlePlayerMaxHps = playerMaxHps;
         battlePlayerNames = playerNames?.ToArray() ?? [];
         this.visual = visual;
+        this.campaign = campaign;
         team = visual.Teams[enemyTeamId];
+        EnemyIdle = team.EnemySlots.Select(slot => new StoryEnemyIdleState(slot.IdleFrames, slot.IdleAnimSpeed)).ToArray();
 
         // All battle floating numbers and UI slices are indexed RG8 rendered via shared 256x1 LUT.
         foreach (var (color, group) in new[] { (StoryNumberColor.Yellow, visual.YellowNumberFrames),
@@ -187,29 +209,11 @@ public partial class PalStoryBattleView : Node2D
         PersistentBackgroundBakeCount = 0;
         indexedBackground = PalIndexedTextureFactory.CreateRg8FromIndices(team.Background.Width, team.Background.Height, battleBackgroundIndices, battleBackgroundAlpha);
 
-        for (int member = 0; member < visual.Players.Count; member++)
-        {
-            foreach (var frame in visual.Players[member].PlayerSprite.Frames)
-                indexedPlayerFrames[(member, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            for (int i = 0; i < visual.Players[member].AttackEffectFrames.Count; i++)
-            {
-                var frame = visual.Players[member].AttackEffectFrames[i];
-                indexedAttackEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            }
-            var preFrames = visual.Players[member].ResolvedPreMagicEffectFrames;
-            for (int i = 0; i < preFrames.Count; i++)
-            {
-                var frame = preFrames[i];
-                indexedPreMagicEffects[(member, i)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-            }
-        }
+        fighters = visual.Players.ToArray();
+        for (int member = 0; member < fighters.Length; member++) BindPlayerFrames(member);
 
         for (int slot = 0; slot < team.EnemySlots.Count; slot++)
-        {
-            if (team.EnemySlots[slot].IsEmpty) continue;
-            foreach (var frame in team.EnemySlots[slot].EnemySprite!.Frames)
-                indexedEnemyFrames[(slot, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
-        }
+            BindEnemyFrames(slot, team.EnemySlots[slot]);
 
         foreach (var kv in visual.FireEffectSprites)
             foreach (var frame in kv.Value.Frames)
@@ -253,6 +257,86 @@ public partial class PalStoryBattleView : Node2D
         }
     }
 
+    private void BindPlayerFrames(int member)
+    {
+        static ImageTexture Upload(PalFrame frame) => PalIndexedTextureFactory.CreateRg8FromIndices(
+            frame.Width, frame.Height, frame.Indices, frame.Alpha);
+        var fighter = fighters[member];
+        foreach (var frame in fighter.PlayerSprite.Frames) indexedPlayerFrames[(member, frame.Index)] = Upload(frame);
+        for (int i = 0; i < fighter.AttackEffectFrames.Count; i++)
+            indexedAttackEffects[(member, i)] = Upload(fighter.AttackEffectFrames[i]);
+        for (int i = 0; i < fighter.ResolvedPreMagicEffectFrames.Count; i++)
+            indexedPreMagicEffects[(member, i)] = Upload(fighter.ResolvedPreMagicEffectFrames[i]);
+    }
+
+    private void SyncPlayers(ClassicBattleView state)
+    {
+        for (int i = 0; i < state.Players.Count; i++)
+        {
+            var initial = visual.Players[i];
+            var current = fighters[i];
+            int sprite = state.Players[i].EffectiveBattleSprite ?? initial.PlayerSprite.SpriteId;
+            if (sprite == current.PlayerSprite.SpriteId) continue;
+            fighters[i] = sprite == initial.PlayerSprite.SpriteId ? initial
+                : campaign?.BindBattlePlayer(initial.RoleId, initial.PlayerPosition, sprite, visual.EffectSprite)
+                    ?? throw new InvalidDataException($"Missing battle sprite binding for fighter {sprite}.");
+            foreach (var frame in current.PlayerSprite.Frames) indexedPlayerFrames.Remove((i, frame.Index));
+            for (int j = 0; j < current.AttackEffectFrames.Count; j++) indexedAttackEffects.Remove((i, j));
+            for (int j = 0; j < current.ResolvedPreMagicEffectFrames.Count; j++) indexedPreMagicEffects.Remove((i, j));
+            BindPlayerFrames(i);
+        }
+    }
+
+    private void BindEnemyFrames(int slot, CheckedBattleVisualEnemySlot binding)
+    {
+        if (binding.IsEmpty) return;
+        foreach (var frame in binding.EnemySprite!.Frames)
+            indexedEnemyFrames[(slot, frame.Index)] = PalIndexedTextureFactory.CreateRg8FromIndices(frame.Width, frame.Height, frame.Indices, frame.Alpha);
+    }
+
+    internal void SyncEnemies(ClassicBattleView state)
+    {
+        int count = state.Enemies.Count;
+        bool expanded = count > team.EnemySlots.Count;
+        CheckedBattleVisualEnemySlot[]? slots = null;
+        for (int i = 0; i < count; i++)
+        {
+            var enemy = state.Enemies[i];
+            var previous = i < team.EnemySlots.Count ? team.EnemySlots[i] : null;
+            // Retain the dying target's sprite until its last hit has been presented.
+            if (previous is not null && (enemy.IsEmpty || enemy.Hp == 0)) continue;
+            // A standalone profile binds existing slots explicitly (including legal zero-frame chunks).
+            bool changed = previous is null || previous.IsEmpty || (campaign is not null && previous.TargetId != enemy.Id);
+            if (!changed && !expanded) continue;
+            if (slots is null)
+            {
+                slots = team.EnemySlots.ToArray();
+                if (expanded)
+                {
+                    Array.Resize(ref slots, count);
+                    var clocks = EnemyIdle;
+                    Array.Resize(ref clocks, count);
+                    EnemyIdle = clocks;
+                }
+            }
+            if (campaign is not null)
+                slots[i] = campaign.BindBattleEnemy(i, count - 1, enemy.IsEmpty ? null : enemy.Id);
+            else if (changed)
+            {
+                // Standalone authored profiles can divide an already bound enemy without a campaign.
+                var source = team.EnemySlots.FirstOrDefault(s => s.TargetId == enemy.Id && !s.IsEmpty)
+                    ?? throw new InvalidDataException($"Missing battle sprite binding for enemy {enemy.Id} in slot {i}.");
+                slots[i] = source with { EnemyPosition = previous?.EnemyPosition ?? source.EnemyPosition + new Vector2I(i * 28, i % 2 * 14) };
+            }
+            if (!changed) continue;
+            if (previous?.EnemySprite is { } oldSprite)
+                foreach (var frame in oldSprite.Frames) indexedEnemyFrames.Remove((i, frame.Index));
+            EnemyIdle[i] = new StoryEnemyIdleState(slots[i].IdleFrames, slots[i].IdleAnimSpeed);
+            BindEnemyFrames(i, slots[i]);
+        }
+        if (slots is not null) team = new CheckedBattleVisualTeam(team.TeamId, slots, team.Background);
+    }
+
     public void Present(ClassicBattleView combat, StoryBattlePresentation mode, IReadOnlyList<StoryEnemyIdleState> enemyIdle,
         StoryEnemyAttackSnapshot? enemyPresentation = null, StoryPlayerAttackSnapshot? playerPresentation = null,
         IReadOnlyList<StoryNumberDigit>? numberDigits = null, int? feedbackWord = null, int highlightedEnemySlot = 0,
@@ -265,9 +349,15 @@ public partial class PalStoryBattleView : Node2D
         string? commandMenuLabel = null,
         int highlightedAllySlot = 0,
         BattleHudCommand? activeCommand = null,
-        StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null)
+        StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
+        uint hudTickMs = 0,
+        StoryBattleSettlementPage? settlementPage = null)
     {
+        this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
+        SyncPlayers(combat);
+        SyncEnemies(combat);
+        if (enemyIdle.Count < combat.Enemies.Count) enemyIdle = EnemyIdle;
         idleFrames = enemyIdle.Select(idle => idle.Frame).ToArray();
         idleCounters = enemyIdle.Select(idle => (int)idle.Counter).ToArray();
         highlightedSlot = highlightedEnemySlot;
@@ -284,7 +374,8 @@ public partial class PalStoryBattleView : Node2D
         activeWavePhase = wavePhase;
         NumberDigits = numberDigits ?? Array.Empty<StoryNumberDigit>();
         FeedbackWord = feedbackWord;
-        SettlementLine = settlementLine;
+        SettlementPage = mode == StoryBattlePresentation.Settlement ? settlementPage : null;
+        SettlementLine = SettlementPage?.Title ?? settlementLine;
 
         ApplyPersistentBackgroundBakeIfDue();
         DispatchTriggeredSfx();
@@ -344,7 +435,8 @@ public partial class PalStoryBattleView : Node2D
 
     public IReadOnlyList<StoryNumberDigit> NumberDigits { get; private set; } = Array.Empty<StoryNumberDigit>();
     public int? FeedbackWord { get; private set; }
-    /// <summary>The current victory-settlement line (authored WORD labels plus numbers); null outside Settlement.</summary>
+    public StoryBattleSettlementPage? SettlementPage { get; private set; }
+    /// <summary>Current settlement title, or the legacy single-line presentation.</summary>
     public string? SettlementLine { get; private set; }
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
     public BattleHudLayoutSnapshot? HudLayout { get; private set; }
@@ -419,7 +511,7 @@ public partial class PalStoryBattleView : Node2D
             FeedbackWord = FeedbackWord,
             PartyPlayers = partyPlayers,
             PartyEnemies = partyEnemies,
-            SelectingPlayer = party ? combat.SelectingPlayerIndex : null,
+            SelectingPlayer = combat.SelectingPlayerIndex,
             EnemyVisible = IsEnemyVisible(0),
             PartyVisible = !combat.IsPartyHidden,
             BlowOffset = combat.BlowOffset,
@@ -470,9 +562,10 @@ public partial class PalStoryBattleView : Node2D
 
             bool isSelecting = combat.SelectingPlayerIndex == i
                 && mode is StoryBattlePresentation.AttackMenu or StoryBattlePresentation.TargetMenu
-                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu;
+                    or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
+                    or StoryBattlePresentation.MiscMenu;
             bool isSilenced = member.Statuses.Count > (int)BattleStatus.Silence && member.Statuses[(int)BattleStatus.Silence] > 0;
-            bool isPoisoned = member.PoisonIds.Count > 0;
+            bool isPoisoned = member.PoisonColor.HasValue;
             int boostSum = i < shown.PartyBoosts.Count ? shown.PartyBoosts[i] : 0;
 
             var activeStatuses = new List<BattleStatus>();
@@ -493,7 +586,7 @@ public partial class PalStoryBattleView : Node2D
                 IsSilenced: isSilenced,
                 IsPoisoned: isPoisoned,
                 BoostSum: boostSum,
-                ActiveStatuses: activeStatuses);
+                ActiveStatuses: activeStatuses) { PoisonColor = member.PoisonColor };
         }
 
         BattleHudMode hudMode = mode switch
@@ -514,6 +607,7 @@ public partial class PalStoryBattleView : Node2D
         {
             StoryBattlePresentation.MagicMenu => BattleHudCommand.Magic,
             StoryBattlePresentation.ItemMenu => BattleHudCommand.Item,
+            StoryBattlePresentation.MiscMenu => BattleHudCommand.Misc,
             StoryBattlePresentation.AllyTargetMenu => BattleHudCommand.Magic,
             _ => BattleHudCommand.Attack,
         };
@@ -521,7 +615,7 @@ public partial class PalStoryBattleView : Node2D
         string? submenuText = mode switch
         {
             StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
-                => CommandMenuLabel,
+                or StoryBattlePresentation.MiscMenu => CommandMenuLabel,
             StoryBattlePresentation.TargetMenu => !string.IsNullOrWhiteSpace(CommandMenuLabel)
                 ? CommandMenuLabel
                 : combat.Enemies.Count > 1
@@ -584,14 +678,14 @@ public partial class PalStoryBattleView : Node2D
                 if (!enemyDraw.Visible || !HasEnemySpriteFrames(slot)) continue;
                 entries.Add(new StoryBattleSpriteDrawEntry(
                     StoryBattleSpriteKind.Enemy, slot, enemyDraw.Frame, enemyDraw.Position,
-                    0, (int)MathF.Round(enemyDraw.Position.Y), enemyDraw.ColorShift));
+                    0, (int)MathF.Round(enemyDraw.Position.Y), enemyDraw.ColorShift) { SpriteId = team.EnemySlots[slot].EnemySprite!.SpriteId });
             }
         }
         else if (IsEnemyVisible(0) && HasEnemySpriteFrames(0))
         {
             entries.Add(new StoryBattleSpriteDrawEntry(
                 StoryBattleSpriteKind.Enemy, 0, ef, enemy,
-                0, (int)MathF.Round(enemy.Y), enemyShift));
+                0, (int)MathF.Round(enemy.Y), enemyShift) { SpriteId = team.EnemySlots[0].EnemySprite!.SpriteId });
         }
 
         // 2. Summon god OR Party players (battle.c:389-405; skip actors with 0-frame empty sprite)
@@ -611,14 +705,14 @@ public partial class PalStoryBattleView : Node2D
                     var memberDraw = partyPlayers[member];
                     entries.Add(new StoryBattleSpriteDrawEntry(
                         StoryBattleSpriteKind.Player, member, memberDraw.Frame, memberDraw.Position,
-                        0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift));
+                        0, (int)MathF.Round(memberDraw.Position.Y), memberDraw.ColorShift) { SpriteId = fighters[member].PlayerSprite.SpriteId });
                 }
             }
             else if (HasPlayerSpriteFrames(0))
             {
                 entries.Add(new StoryBattleSpriteDrawEntry(
                     StoryBattleSpriteKind.Player, 0, pf, player,
-                    0, (int)MathF.Round(player.Y), playerShift));
+                    0, (int)MathF.Round(player.Y), playerShift) { SpriteId = fighters[0].PlayerSprite.SpriteId });
             }
         }
 
@@ -735,15 +829,23 @@ public partial class PalStoryBattleView : Node2D
                 shown.NumberDigits,
                 arrows,
                 battleFont,
-                unchecked((uint)(targetArrowTick * 100)));
-            targetArrowTick++;
+                hudTickMs,
+                battleWords,
+                SettlementPage);
         }
     }
 
     private List<BattleTargetArrowDraw> BuildOverheadTargetArrows(StoryBattleDrawSnapshot shown)
     {
         var arrows = new List<BattleTargetArrowDraw>(2);
-        int arrowFrame = PalUiSpriteSheet.BattleTargetArrowStart + (targetArrowTick & 3);
+        int blink = (int)(hudTickMs / 100 & 1);
+        if (shown.PartyVisible && !shown.AutoBattle && shown.SelectingPlayer is int actor
+            && HudLayout!.StatusBoxes[actor].IsSelecting)
+        {
+            Vector2 origin = shown.PartyPlayers.Count == 0 ? shown.PlayerPosition : shown.PartyPlayers[actor].Position;
+            arrows.Add(new BattleTargetArrowDraw(68 + blink, origin - new Vector2(8, 74)));
+        }
+        int arrowFrame = PalUiSpriteSheet.BattleTargetArrowStart + 1 - blink;
         if (mode == StoryBattlePresentation.TargetMenu)
         {
             Vector2 targetPos;
@@ -786,7 +888,7 @@ public partial class PalStoryBattleView : Node2D
     }
 
     private bool HasPlayerSpriteFrames(int member) =>
-        member >= 0 && member < visual.Players.Count && visual.Players[member].PlayerSprite.Frames.Count > 0;
+        member >= 0 && member < fighters.Length && fighters[member].PlayerSprite.Frames.Count > 0;
 
     private bool HasEnemySpriteFrames(int slot) =>
         slot >= 0 && slot < team.EnemySlots.Count && team.EnemySlots[slot].EnemySprite is { Frames.Count: > 0 };
@@ -953,7 +1055,10 @@ public partial class PalStoryBattleView : Node2D
         indexedBackground = null;
         backgroundRg8Buffer.Dispose();
         indexedPlayerFrames.Clear();
+        fighters = [];
         indexedEnemyFrames.Clear();
+        EnemyIdle = [];
+        campaign = null;
         indexedAttackEffects.Clear();
         indexedPreMagicEffects.Clear();
         indexedFireEffects.Clear();
@@ -966,6 +1071,7 @@ public partial class PalStoryBattleView : Node2D
         NumberDigits = Array.Empty<StoryNumberDigit>();
         FeedbackWord = null;
         SettlementLine = null;
+        SettlementPage = null;
         HudLayout = null;
         battleFontGlyphCache = null;
         fleePresentation = null;

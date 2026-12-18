@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json.Nodes;
 using GdUnit4;
 using Godot;
 using Pal.Core.Battle;
 using Pal.Core.Dialogue;
 using Pal.Core.Events;
+using Pal.Core.State;
 using Pal.Game.Battle;
 using Pal.Game.Profiles;
 using Pal.Game.Tests.Synthetic;
@@ -24,6 +26,71 @@ public class CombatScriptBattleViewTests
     {
         public int NextInclusive(int from, int to) => from;
         public float NextInclusive(float from, float to) => from;
+    }
+
+    [TestCase]
+    public void Portrait_uses_last_highest_visible_poison_and_ignores_persistent_equipment_effects()
+    {
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var profile = fixture.Load();
+        var battle = ClassicBattleSession.CreateWithCombatScripts(new([new(0, 100, 100, 40, 20, 20)],
+            [new(7, 2, 90, 15, 10, 12, 1)]), new FixedRandom());
+        battle.BindMagicContext(new RuntimeObjectUnionTable([
+            new(0, ObjectUnionKind.Undetermined),
+            new(1, ObjectUnionKind.Poison, Poison: new(99, 0x10, 0, 0)),
+            new(2, ObjectUnionKind.Poison, Poison: new(3, 0x40, 0, 0)),
+            new(3, ObjectUnionKind.Poison, Poison: new(3, 0x72, 0, 0)),
+            new(4, ObjectUnionKind.Poison, Poison: new(1, 0x20, 0, 0))]), null);
+        var view = new PalStoryBattleView();
+        try
+        {
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>(), [100],
+                profile, profile.Teams.Keys.Single());
+            void Present() => view.Present(battle.Current, StoryBattlePresentation.Resolving, [new StoryEnemyIdleState(1, 1)]);
+            battle.ApplyPoisonToPlayer(0, 1);
+            Present();
+            AssertThat(view.HudLayer!.PoisonFaceCount).IsEqual(0);
+            battle.ApplyPoisonToPlayer(0, 2);
+            battle.ApplyPoisonToPlayer(0, 3);
+            battle.ApplyPoisonToPlayer(0, 4);
+            Present();
+            AssertThat(view.HudLayer.PoisonFaceCount).IsEqual(1);
+            AssertThat(view.HudLayout!.StatusBoxes[0].PoisonColor).IsEqual((byte)0x72);
+            battle.CurePoisonForPlayer(0, 3);
+            Present();
+            AssertThat(view.HudLayout!.StatusBoxes[0].PoisonColor).IsEqual((byte)0x40);
+        }
+        finally { view.ReleaseTextures(); view.Free(); }
+    }
+
+    [TestCase]
+    public void Simultaneous_status_words_draw_in_their_own_palette_slots_and_clear_on_recovery()
+    {
+        using var fixture = new NativeBattleVisualProfileFixture();
+        fixture.AddUiSprite();
+        var profile = fixture.Load();
+        var battle = ClassicBattleSession.CreateWithCombatScripts(new([new(0, 100, 100, 40, 20, 20)],
+            [new(7, 2, 90, 15, 10, 12, 1)]), new FixedRandom());
+        var view = new PalStoryBattleView();
+        try
+        {
+            view.Initialize(fixture.StoryPalette, SyntheticFont.Create(), new Dictionary<int, string>
+                { [29] = "C", [27] = "P", [28] = "S", [26] = "Q" }, [100], profile, profile.Teams.Keys.Single());
+            for (int status = 0; status < 4; status++)
+                battle.TrySetPlayerStatus(0, status, 2);
+            view.Present(battle.Current, StoryBattlePresentation.Resolving, [new StoryEnemyIdleState(1, 1)]);
+            var text = view.HudLayer!.TextBuffer;
+            AssertThat(text.DrawnGlyphCount).IsEqual(4);
+            AssertThat(text.GetPixel(127, 186).Index).IsEqual((byte)0x5F);
+            AssertThat(text.GetPixel(136, 179).Index).IsEqual((byte)0xBF);
+            AssertThat(text.GetPixel(146, 168).Index).IsEqual((byte)0x0E);
+            AssertThat(text.GetPixel(147, 187).Index).IsEqual((byte)0x3C);
+            battle.RemovePlayerStatus(0, (int)BattleStatus.Sleep);
+            view.Present(battle.Current, StoryBattlePresentation.Resolving, [new StoryEnemyIdleState(1, 1)]);
+            AssertThat(text.GetPixel(146, 168).Alpha).IsEqual((byte)0);
+        }
+        finally { view.ReleaseTextures(); view.Free(); }
     }
 
     private static TriggerEventCollection BuildCombatEvents()
@@ -109,6 +176,10 @@ public class CombatScriptBattleViewTests
             AssertThat(after.PartyBoosts.Count).IsEqual(1);
             AssertThat(after.PartyBoosts[0]).IsEqual(20);
             AssertThat(after.PartyEnemies.Count).IsEqual(3);
+            AssertThat(after.SortedSprites.Where(s => s.Kind == StoryBattleSpriteKind.Enemy)
+                .Select(s => s.SlotOrIndex).Order().ToArray()).IsEqual(new[] { 0, 1, 2 });
+            AssertThat(after.EnemyIdleFrames.Count).IsEqual(3);
+            AssertThat(view.Compositor!.BattleSpriteCount).IsEqual(3);
             AssertThat(after.PartyEnemies[0].Hp).IsEqual(30);
             AssertThat(after.PartyEnemies[1].Hp).IsEqual(30);
             AssertThat(after.PartyEnemies[2].Hp).IsEqual(30);

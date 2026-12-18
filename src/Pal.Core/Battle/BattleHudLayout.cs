@@ -24,8 +24,9 @@ public enum BattleHudCommand
 {
     Attack = 0,
     Magic = 1,
-    Item = 2,
+    Item = 2, // Submenu of Misc, never a separate quadrant.
     Misc = 3,
+    CooperativeMagic = 4,
 }
 
 public enum BattleHudMode
@@ -64,7 +65,10 @@ public sealed record BattleHudPlayerInput(
     bool IsSilenced,
     bool IsPoisoned,
     int BoostSum,
-    IReadOnlyList<BattleStatus> ActiveStatuses);
+    IReadOnlyList<BattleStatus> ActiveStatuses)
+{
+    public byte? PoisonColor { get; init; }
+}
 
 public sealed record BattleHudInput(
     BattleHudMode Mode,
@@ -105,7 +109,11 @@ public sealed record BattleHudStatusBoxLayout(
     bool IsPoisoned,
     bool IsDefending,
     string? StatusTag,
-    BattleHudStatusTone StatusTone);
+    BattleHudStatusTone StatusTone)
+{
+    public IReadOnlyList<BattleStatus> ActiveStatuses { get; init; } = [];
+    public byte? PoisonColor { get; init; }
+}
 
 public sealed record BattleHudBannerLayout(
     HudRect Bounds,
@@ -174,7 +182,8 @@ public static class BattleHudLayout
             bool selectingSilenced = input.SelectingPlayerIndex is int selIdx
                 && selIdx >= 0 && selIdx < input.Players.Count
                 && input.Players[selIdx].IsSilenced;
-            BattleHudCommand highlighted = input.AutoBattle ? BattleHudCommand.Misc : input.ActiveCommand;
+            BattleHudCommand highlighted = input.AutoBattle || input.ActiveCommand == BattleHudCommand.Item
+                ? BattleHudCommand.Misc : input.ActiveCommand;
 
             quadrants =
             [
@@ -193,17 +202,17 @@ public static class BattleHudLayout
                     IsHighlighted: highlighted == BattleHudCommand.Magic,
                     IsEnabled: !selectingSilenced),
                 new BattleHudQuadrantLayout(
-                    BattleHudCommand.Item,
+                    BattleHudCommand.CooperativeMagic,
                     new HudRect(56, 158, 26, 18),
-                    ShortLabel: "物",
-                    FallbackAscii: "ITM",
-                    IsHighlighted: highlighted == BattleHudCommand.Item,
+                    ShortLabel: "合",
+                    FallbackAscii: "COOP",
+                    IsHighlighted: highlighted == BattleHudCommand.CooperativeMagic,
                     IsEnabled: true),
                 new BattleHudQuadrantLayout(
                     BattleHudCommand.Misc,
                     new HudRect(29, 176, 26, 18),
-                    ShortLabel: input.AutoBattle ? "自" : "防",
-                    FallbackAscii: input.AutoBattle ? "AUT" : "DEF",
+                    ShortLabel: input.AutoBattle ? "自" : "杂",
+                    FallbackAscii: input.AutoBattle ? "AUT" : "MISC",
                     IsHighlighted: highlighted == BattleHudCommand.Misc,
                     IsEnabled: true),
             ];
@@ -258,7 +267,7 @@ public static class BattleHudLayout
                 IsPoisoned: p.IsPoisoned,
                 IsDefending: p.IsDefending,
                 StatusTag: statusTag,
-                StatusTone: statusTone);
+                StatusTone: statusTone) { PoisonColor = p.PoisonColor, ActiveStatuses = p.ActiveStatuses };
         }
 
         BattleHudBannerLayout? submenuBanner = commandMenuVisible && !string.IsNullOrWhiteSpace(input.SubmenuText)
