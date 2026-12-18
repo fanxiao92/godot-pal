@@ -111,6 +111,8 @@ public partial class PalStoryBattleView : Node2D
     private PalUiSpriteSheet? uiSpriteSheet;
     private PalUiLutContext? hudLutContext;
     private PalBattleHudLayer? hudLayer;
+    private BattleStealResult? shownLoot;
+    private (BattleHudBannerLayout Banner, PalUiBoxDrawPlan Box)? lootWindow;
     private uint hudTickMs;
     public bool HasNativeUiSprites => uiSpriteSheet is not null
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpritePlayerInfoBox)
@@ -351,7 +353,8 @@ public partial class PalStoryBattleView : Node2D
         BattleHudCommand? activeCommand = null,
         StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
         uint hudTickMs = 0,
-        StoryBattleSettlementPage? settlementPage = null)
+        StoryBattleSettlementPage? settlementPage = null,
+        IReadOnlyList<StoryBattleActorPose>? actionPoses = null, BattleStealResult? loot = null)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
@@ -379,7 +382,19 @@ public partial class PalStoryBattleView : Node2D
 
         ApplyPersistentBackgroundBakeIfDue();
         DispatchTriggeredSfx();
-        BuildDrawSnapshot();
+        BuildDrawSnapshot(actionPoses);
+        if (!ReferenceEquals(shownLoot, loot))
+        {
+            shownLoot = loot;
+            lootWindow = null;
+            if (loot is { Succeeded: true } && (loot.StolenItemId > 0 || loot.StolenCash > 0) && uiSpriteSheet is not null)
+            {
+                string reward = loot.StolenItemId > 0 ? battleWords[loot.StolenItemId] : $"{loot.StolenCash} {battleWords[10]}";
+                lootWindow = PalBattleHudLayer.LootBanner(uiSpriteSheet, battleFont, $"{battleWords[34]} {reward}");
+            }
+        }
+        if (lootWindow is { } window && HudLayout is not null)
+            HudLayout = HudLayout with { FeedbackBanner = window.Banner };
         SubmitToRouteCCompositor();
         QueueRedraw();
     }
@@ -441,10 +456,10 @@ public partial class PalStoryBattleView : Node2D
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
     public BattleHudLayoutSnapshot? HudLayout { get; private set; }
 
-    private void BuildDrawSnapshot()
+    private void BuildDrawSnapshot(IReadOnlyList<StoryBattleActorPose>? actionPoses)
     {
         // Either side can have multiple actors independently; scalar fields project actor zero.
-        bool party = combat.Players.Count > 1 || combat.Enemies.Count > 1;
+        bool party = combat.Players.Count > 1 || combat.Enemies.Count > 1 || actionPoses is { Count: > 0 };
         var action = combat.LastAction;
         var partyPlayers = party ? PlayerDraws(action) : Array.Empty<StoryActorDraw>();
         var partyEnemies = party ? EnemyDraws(action) : Array.Empty<StoryActorDraw>();
@@ -482,6 +497,22 @@ public partial class PalStoryBattleView : Node2D
         }
         if (party)
         {
+            if (actionPoses is not null)
+            {
+                foreach (var pose in actionPoses)
+                {
+                    var draws = pose.Side == ClassicBattleSide.Player ? partyPlayers : partyEnemies;
+                    var actor = draws[pose.Slot];
+                    draws[pose.Slot] = actor with
+                    {
+                        Position = actor.Position + pose.Offset,
+                        Frame = pose.Frame ?? actor.Frame,
+                        Hp = pose.DisplayedHp ?? actor.Hp,
+                        Visible = actor.Visible || (pose.Side == ClassicBattleSide.Enemy && pose.DisplayedHp.HasValue),
+                        ColorShift = pose.Shift != 0 ? pose.Shift : actor.ColorShift,
+                    };
+                }
+            }
             php = partyPlayers[0].Hp; ehp = partyEnemies[0].Hp;
             pf = partyPlayers[0].Frame; player = partyPlayers[0].Position; playerShift = partyPlayers[0].ColorShift;
             ef = partyEnemies[0].Frame; enemy = partyEnemies[0].Position; enemyShift = partyEnemies[0].ColorShift;
@@ -501,7 +532,8 @@ public partial class PalStoryBattleView : Node2D
             : (spellPresentation?.FadeStep ?? -1);
         int? activeSfx = spellPresentation?.TriggeredSoundId ?? castSegmentPresentation?.TriggeredSoundId;
 
-        var sortedSprites = BuildSortedSprites(party, partyPlayers, partyEnemies, pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, struckEnemies);
+        var sortedSprites = BuildSortedSprites(party, partyPlayers, partyEnemies, pf, ef, player, enemy, playerShift, enemyShift,
+            fx, fxPosition, struckEnemies, actionPoses?.FirstOrDefault(p => p.PreMagicEffectFrame.HasValue));
 
         DrawSnapshot = new(pf, ef, player, enemy, playerShift, enemyShift, fx, fxPosition, php, ehp, result, idleCounters[0])
         {
@@ -512,7 +544,7 @@ public partial class PalStoryBattleView : Node2D
             PartyPlayers = partyPlayers,
             PartyEnemies = partyEnemies,
             SelectingPlayer = combat.SelectingPlayerIndex,
-            EnemyVisible = IsEnemyVisible(0),
+            EnemyVisible = party ? partyEnemies[0].Visible : IsEnemyVisible(0),
             PartyVisible = !combat.IsPartyHidden,
             BlowOffset = combat.BlowOffset,
             AutoBattle = combat.AutoBattle,
@@ -665,7 +697,7 @@ public partial class PalStoryBattleView : Node2D
         int enemyShift,
         int? fx,
         Vector2 fxPosition,
-        IReadOnlyList<StoryStruckEnemy>? struckEnemies)
+        IReadOnlyList<StoryStruckEnemy>? struckEnemies, StoryBattleActorPose? preparation)
     {
         var entries = new List<StoryBattleSpriteDrawEntry>();
 
@@ -753,7 +785,8 @@ public partial class PalStoryBattleView : Node2D
             if (entries[i].ColorShift != 0) ordered.Add(entries[i]);
 
         // 4. Pre-magic startup effect (fight.c:2436, blitted over scene at caster position)
-        if (castSegmentPresentation is { PreMagicEffectFrame: int preFx, CasterPartyIndex: int casterIdx })
+        if ((castSegmentPresentation?.PreMagicEffectFrame ?? preparation?.PreMagicEffectFrame) is int preFx
+            && (castSegmentPresentation?.CasterPartyIndex ?? preparation?.Slot) is int casterIdx)
         {
             Vector2 casterPos = party && casterIdx < partyPlayers.Length
                 ? partyPlayers[casterIdx].Position
@@ -831,7 +864,7 @@ public partial class PalStoryBattleView : Node2D
                 battleFont,
                 hudTickMs,
                 battleWords,
-                SettlementPage);
+                SettlementPage, lootWindow?.Box);
         }
     }
 
@@ -1070,6 +1103,8 @@ public partial class PalStoryBattleView : Node2D
         dispatchedSfxIds.Clear();
         NumberDigits = Array.Empty<StoryNumberDigit>();
         FeedbackWord = null;
+        shownLoot = null;
+        lootWindow = null;
         SettlementLine = null;
         SettlementPage = null;
         HudLayout = null;

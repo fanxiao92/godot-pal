@@ -98,7 +98,17 @@ public sealed record StoryBattleSpellSnapshot(
     bool BackupScreenRequested,
     bool ShouldBakePersistentBackground,
     int? TriggeredSoundId,
-    bool IsCompleted);
+    bool IsCompleted)
+{
+    // The accepted spell is observable throughout preparation. No effect, sound, bake or
+    // checkpoint frame is due until the independent spell clock actually starts.
+    internal static StoryBattleSpellSnapshot Preparing(BattleMagicVisualSpec spec, int partyCount) => new(
+        spec.MagicObjectId, spec.Type, FireEffectId: -1, FireFrameIndex: -1, Anchors: [], LayerOffset: 0,
+        SummonChunkIndex: -1, SummonFrameIndex: -1, SummonPosition: Vector2.Zero, SummonColorShift: false,
+        BackgroundColorShift: 0, PlayerColorShifts: new int[partyCount], AddedWave: 0, ShakeOffsetY: 0,
+        FadeStep: -1, BackupScreenRequested: false, ShouldBakePersistentBackground: false,
+        TriggeredSoundId: null, IsCompleted: false);
+}
 
 /// <summary>
 /// Deterministic explicit-time driver for battle spell / cooperative / enemy / summon animations
@@ -115,6 +125,8 @@ public sealed class StoryBattleSpellPresentation
         SummonFadeIn,
         SummonSpriteAnim,
         SummonFollowUp,
+        SummonImpact,
+        SummonFadeOut,
         Completed
     }
 
@@ -137,6 +149,16 @@ public sealed class StoryBattleSpellPresentation
 
     public bool IsCompleted => stage == Stage.Completed;
     public int MagicObjectId => spec.MagicObjectId;
+    // Unlike the sprite index this does not wrap when the effect loops.
+    internal int EffectStep => stepIndex;
+    // Post-magic recoil and delay run with the summon still in the scene (fight.c:899-911).
+    internal const int SummonBackupPose = 4 + 5;
+    internal int? SummonImpactPose => stage switch
+    {
+        Stage.SummonImpact => stepIndex,
+        Stage.SummonFadeOut => SummonBackupPose + 1,
+        _ => null,
+    };
     public int CurrentFrameDurationMs => clock.FrameDurationMs;
     public StoryBattleSpellSnapshot Current { get; private set; }
 
@@ -195,15 +217,8 @@ public sealed class StoryBattleSpellPresentation
         if (stage == Stage.SummonFollowUp && followUpDriver is not null)
         {
             var inner = followUpDriver.Advance(nowMs);
-            if (followUpDriver.IsCompleted)
-            {
-                stage = Stage.Completed;
-                Current = inner with { BackgroundColorShift = 0, IsCompleted = true };
-            }
-            else
-            {
-                Current = inner with { BackgroundColorShift = spec.BackgroundColorShift };
-            }
+            if (followUpDriver.IsCompleted) BeginSummonImpact(nowMs);
+            else Current = WithSummon(inner);
             return Current;
         }
 
@@ -270,7 +285,7 @@ public sealed class StoryBattleSpellPresentation
                     }
                     else
                     {
-                        StartSummonFollowUpOrComplete(nowMs);
+                        StartSummonFollowUp(nowMs);
                         return Current;
                     }
                 }
@@ -281,18 +296,47 @@ public sealed class StoryBattleSpellPresentation
                 int summonSteps = spec.ComputeTotalFrames(spriteFrameCount);
                 if (stepIndex >= summonSteps)
                 {
-                    StartSummonFollowUpOrComplete(nowMs);
+                    StartSummonFollowUp(nowMs);
                     return Current;
                 }
                 break;
             }
+            case Stage.SummonImpact:
+                // BackupScreen schedules a copy of the submitted frame. Keep the outgoing
+                // scene for one battle pose before submitting the party as the fade target.
+                if (stepIndex > SummonBackupPose)
+                {
+                    stage = Stage.SummonFadeOut;
+                    stepIndex = 0;
+                    clock = StoryBattlePoseClock.StartForBattleFade(nowMs);
+                }
+                break;
+            case Stage.SummonFadeOut:
+                if (stepIndex >= BattleSpellFrameClock.BattleFadeTotalSteps) stage = Stage.Completed;
+                break;
         }
 
         Current = BuildSnapshot(nowMs, includeFrameZeroSound: false);
         return Current;
     }
 
-    private void StartSummonFollowUpOrComplete(uint nowMs)
+    private StoryBattleSpellSnapshot WithSummon(StoryBattleSpellSnapshot effect) => effect with
+    {
+        SummonChunkIndex = spec.SummonSpriteChunkIndex,
+        SummonFrameIndex = Math.Max(0, spriteFrameCount - 1),
+        SummonPosition = StoryBattleMagicAnchors.Resolve(spec, true, -1, playerPositions, enemyPositions)[0],
+        BackgroundColorShift = spec.BackgroundColorShift,
+    };
+
+    private void BeginSummonImpact(uint nowMs)
+    {
+        stage = Stage.SummonImpact;
+        stepIndex = 0;
+        clock = StoryBattlePoseClock.Start(nowMs);
+        Current = BuildSnapshot(nowMs, includeFrameZeroSound: false);
+    }
+
+    private void StartSummonFollowUp(uint nowMs)
     {
         if (spec.FollowUpVisual is { } followUp)
         {
@@ -307,13 +351,9 @@ public sealed class StoryBattleSpellPresentation
                 startedAtMs: nowMs,
                 baseScreenWave: baseScreenWave);
             stage = Stage.SummonFollowUp;
-            Current = followUpDriver.Current with { BackgroundColorShift = spec.BackgroundColorShift };
+            Current = WithSummon(followUpDriver.Current);
         }
-        else
-        {
-            stage = Stage.Completed;
-            Current = BuildSnapshot(nowMs, includeFrameZeroSound: false);
-        }
+        else BeginSummonImpact(nowMs);
     }
 
     private StoryBattleSpellSnapshot BuildSnapshot(uint nowMs, bool includeFrameZeroSound)
@@ -447,6 +487,13 @@ public sealed class StoryBattleSpellPresentation
                     TriggeredSoundId: sfx,
                     IsCompleted: false);
             }
+            case Stage.SummonImpact:
+                return WithSummon(StoryBattleSpellSnapshot.Preparing(spec, partyCount)) with
+                {
+                    BackupScreenRequested = stepIndex == SummonBackupPose,
+                };
+            case Stage.SummonFadeOut:
+                return StoryBattleSpellSnapshot.Preparing(spec, partyCount) with { FadeStep = stepIndex };
             case Stage.SummonSpriteAnim:
             {
                 var summonPos = StoryBattleMagicAnchors.Resolve(spec, true, -1, playerPositions, enemyPositions)[0];
