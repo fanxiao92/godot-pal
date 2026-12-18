@@ -132,6 +132,30 @@ public sealed class ExplorationMenuUseTests
     }
 
     [Fact]
+    public void Item_grid_pages_twenty_one_entries_and_clamps_to_the_short_last_row()
+    {
+        var stock = Enumerable.Range(300, 23).Select(id => new InventorySlot(id, 1, 0)).ToArray();
+        var (menu, _, _) = Menu(new InventoryLiveState(stock), wearsUsable: false, longList: true);
+        menu.Open();
+        menu.Press(ExplorationMenuKey.Down);
+        menu.Press(ExplorationMenuKey.Confirm);
+        menu.Press(ExplorationMenuKey.Down);
+        Assert.Equal(3, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Left);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.PageDown);
+        Assert.Equal(22, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.PageUp);
+        Assert.Equal(1, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Home);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.End);
+        menu.Press(ExplorationMenuKey.Right);
+        menu.Press(ExplorationMenuKey.Confirm);
+        Assert.Equal(322, menu.ItemTargetsView().ObjectId);
+    }
+
+    [Fact]
     public void Item_bitmap_word_binds_the_ball_chunk_identity_through_both_item_pages()
     {
         // #218: the authored binding carries rgObject item.wBitmap — the BALL chunk the item
@@ -285,7 +309,8 @@ public sealed class ExplorationMenuUseTests
 
     private static (ExplorationMenuSession menu, InventoryLiveState inventory, RoleLiveState roles) Menu(
         InventoryLiveState? inventory = null, bool noUseMenu = false, bool noInventory = false,
-        bool duplicateBinding = false, bool missingItemWord = false, int role1Hp = 95, bool wearsUsable = true)
+        bool duplicateBinding = false, bool missingItemWord = false, int role1Hp = 95, bool wearsUsable = true,
+        bool longList = false)
     {
         int[] role1Equipment = wearsUsable ? [901, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0];
         var roles = new RoleLiveState([Role(0, 100, [0, 0, 0, 0, 0, 0]), Role(1, role1Hp, role1Equipment)]);
@@ -317,6 +342,11 @@ public sealed class ExplorationMenuUseTests
             : duplicateBinding ? [new BattleUseMenuBinding(300, true, false, 37), new BattleUseMenuBinding(300, false, true, 41)]
             : [new BattleUseMenuBinding(300, true, false, 37), new BattleUseMenuBinding(301, true, true, 41),
                new BattleUseMenuBinding(901, false, false, 252)];
+        if (longList)
+        {
+            foreach (int id in Enumerable.Range(302, 21)) words[id] = $"I{id}";
+            useMenu = [.. useMenu!, .. Enumerable.Range(302, 21).Select(id => new BattleUseMenuBinding(id, true, false, 0))];
+        }
         int[][] grid = [[0, 0, 0, 0, 0, 0], role1Equipment, [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]];
         var equipmentObjects = new Dictionary<int, BattleEquipmentObject>
         {

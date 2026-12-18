@@ -149,6 +149,13 @@ public sealed class EquipmentMenuEquipTests
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
         Assert.Equal([(901, 0, 2, "头带", "头"), (902, 0, 1, "短剑", "头"), (904, 3, 1, "铁手套", "手")],
             menu.EquipItemsView().Select(row => (row.ObjectId, row.Part, row.Amount, row.Name, row.PartLabel)).ToArray());
+        menu.Press(ExplorationMenuKey.Up);
+        Assert.Equal(0, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Down);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Right);
+        Assert.Equal(2, menu.SelectedEquipItem);
+        menu.Press(ExplorationMenuKey.Home);
         // Role eligibility bits and current gear names per member (uigame.c player box).
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipRoles, menu.Mode);
@@ -172,7 +179,7 @@ public sealed class EquipmentMenuEquipTests
         menu.Open(); // the remembered main-menu cursor stays on the equipment entry
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipItems, menu.Mode);
-        menu.Press(ExplorationMenuKey.Down); // 902: role0-only head item
+        menu.Press(ExplorationMenuKey.Right); // 902: role0-only head item
         menu.Press(ExplorationMenuKey.Confirm);
         Assert.Equal(ExplorationMenuMode.EquipRoles, menu.Mode);
         menu.Press(ExplorationMenuKey.Confirm); // 大侠 eligible
@@ -213,7 +220,7 @@ public sealed class EquipmentMenuEquipTests
         menu.Press(ExplorationMenuKey.Cancel); // closed
         menu.Open();
         menu.Press(ExplorationMenuKey.Confirm); // remembered equipment entry
-        menu.Press(ExplorationMenuKey.Down); // 904: zero mask
+        menu.Press(ExplorationMenuKey.Right); // 904: zero mask
         menu.Press(ExplorationMenuKey.Confirm);
         menu.Press(ExplorationMenuKey.Down); // 小侠
         menu.Press(ExplorationMenuKey.Confirm);

@@ -89,7 +89,7 @@ public sealed record ExplorationSystemMenuLabels(
 
 /// <summary>Menu verbs as the fixed reference maps them (input.c: direction keys navigate,
 /// Search=confirm, Menu=cancel). The host translates its physical keys into these verbs.</summary>
-public enum ExplorationMenuKey { Up, Down, Left, Right, Confirm, Cancel }
+public enum ExplorationMenuKey { Up, Down, Left, Right, Confirm, Cancel, PageUp, PageDown, Home, End }
 
 /// <summary>Deliverable menu pages; #213 binds the read-only status page, #214 the equipment
 /// page and #215 the items page on the same session. Later operative pages arrive with their
@@ -624,18 +624,10 @@ public sealed class ExplorationMenuSession
                 break;
             case ExplorationMenuMode.EquipItems:
             {
-                // itemmenu.c PAL_ItemSelectMenu over the equipable stock: Up/Down wrap, Search
-                // confirms an item and kKeyMenu cancels back to the in-game menu. Only owned
-                // stock (amount > 0) is listed — the reference compresses depleted slots away.
                 var stock = Stock();
+                SelectedEquipItem = MoveGrid(SelectedEquipItem, stock.Count, key, ItemRowsPerPage);
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (stock.Count > 0) SelectedEquipItem = (SelectedEquipItem + stock.Count - 1) % stock.Count;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (stock.Count > 0) SelectedEquipItem = (SelectedEquipItem + 1) % stock.Count;
-                        break;
                     case ExplorationMenuKey.Confirm:
                         if (stock.Count == 0)
                         {
@@ -702,14 +694,9 @@ public sealed class ExplorationMenuSession
                 // clamps the remembered inventory cursor at both list ends (no wrap) and the
                 // cursor survives closes.
                 var rows = UseRows();
+                SelectedEquipItem = MoveGrid(SelectedEquipItem, rows.Count, key, ItemRowsPerPage);
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (SelectedEquipItem > 0) SelectedEquipItem--;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (SelectedEquipItem < rows.Count - 1) SelectedEquipItem++;
-                        break;
                     case ExplorationMenuKey.Confirm:
                         if (rows.Count == 0)
                         {
@@ -809,11 +796,8 @@ public sealed class ExplorationMenuSession
             }
             case ExplorationMenuMode.MagicList:
             {
-                // magicmenu.c PAL_MagicSelectionMenuUpdate: moves clamp at both list ends
-                // without wrap (the vertical grid-line width is the host word package's layout,
-                // 32/dwWordLength, which this pure projection does not own — each direction key
-                // steps one row with the reference's clamp); kKeySearch confirms enabled rows
-                // only and kKeyMenu returns 0.
+                // magicmenu.c PAL_MagicSelectionMenuUpdate: clamp the flat index, including
+                // when the destination column is missing from a short last row.
                 var rows = MagicRows();
                 if (rows.Count == 0)
                 {
@@ -827,15 +811,10 @@ public sealed class ExplorationMenuSession
                 for (int row = 0; row < rows.Count; row++)
                     if (rows[row].ObjectId == SelectedMagic) { index = row; break; }
                 if (index < 0) index = 0; // a missing/unset default lands on the first row
-                SelectedMagic = rows[index].ObjectId; // the cursor property always names its row
+                index = MoveGrid(index, rows.Count, key, MagicRowsPerPage);
+                SelectedMagic = rows[index].ObjectId;
                 switch (key)
                 {
-                    case ExplorationMenuKey.Up or ExplorationMenuKey.Left:
-                        if (index > 0) SelectedMagic = rows[index - 1].ObjectId;
-                        break;
-                    case ExplorationMenuKey.Down or ExplorationMenuKey.Right:
-                        if (index < rows.Count - 1) SelectedMagic = rows[index + 1].ObjectId;
-                        break;
                     case ExplorationMenuKey.Confirm:
                     {
                         var row = rows[index];
@@ -1275,6 +1254,21 @@ public sealed class ExplorationMenuSession
         if (rows.Count > 0 && !rows.Any(row => row.ObjectId == SelectedMagic))
             SelectedMagic = rows[0].ObjectId;
     }
+
+    public const int GridColumns = 3, ItemRowsPerPage = 7, MagicRowsPerPage = 5;
+
+    private static int MoveGrid(int index, int count, ExplorationMenuKey key, int pageRows) => Math.Clamp(key switch
+    {
+        ExplorationMenuKey.Up => index - GridColumns,
+        ExplorationMenuKey.Down => index + GridColumns,
+        ExplorationMenuKey.Left => index - 1,
+        ExplorationMenuKey.Right => index + 1,
+        ExplorationMenuKey.PageUp => index - GridColumns * pageRows,
+        ExplorationMenuKey.PageDown => index + GridColumns * pageRows,
+        ExplorationMenuKey.Home => 0,
+        ExplorationMenuKey.End => count - 1,
+        _ => index,
+    }, 0, Math.Max(0, count - 1));
 
     private BattleMagicMenuBinding MagicBinding(int objectId) =>
         magicMenu!.SingleOrDefault(binding => binding.ObjectId == objectId)
