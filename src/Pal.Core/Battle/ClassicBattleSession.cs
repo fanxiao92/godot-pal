@@ -835,6 +835,21 @@ public sealed partial class ClassicBattleSession
     private int PartyIndexOfRole(int? roleId) => roleId is { } role
         ? Array.FindIndex(players, p => p.RoleId == role) : -1;
 
+    private byte? PortraitPoisonColor(IReadOnlyList<int> ids)
+    {
+        int highest = 0;
+        byte color = 0xFF;
+        foreach (int id in ids)
+        {
+            // uibattle.c: later equal-level slots win; equipment and persistent poisons do not tint.
+            if (boundObjectTable?.GetPoison(id) is not { PoisonLevel: <= 3 } poison || poison.PoisonLevel < highest)
+                continue;
+            highest = poison.PoisonLevel;
+            color = unchecked((byte)poison.Color);
+        }
+        return color == 0xFF ? null : color;
+    }
+
     private void Publish()
     {
         Current = Current with
@@ -853,7 +868,7 @@ public sealed partial class ClassicBattleSession
                     BattleSpriteOverride = battleSpriteOverride[i], CooperativeMagic = cooperativeMagic[i],
                     Statuses = playerStatuses[i].Any(s => s != 0)
                         ? (IReadOnlyList<int>)Array.AsReadOnly(playerStatuses[i].ToArray()) : Array.Empty<int>(),
-                    PoisonIds = activePoisons };
+                    PoisonIds = activePoisons, PoisonColor = PortraitPoisonColor(activePoisons) };
             }).ToArray()),
             Enemies = Array.AsReadOnly(Enumerable.Range(0, enemyCount).Select(i => new ClassicBattleEnemyView(i, enemies[i].Id, enemyHp[i])
             {

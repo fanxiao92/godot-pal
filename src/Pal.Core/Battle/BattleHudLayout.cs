@@ -65,7 +65,10 @@ public sealed record BattleHudPlayerInput(
     bool IsSilenced,
     bool IsPoisoned,
     int BoostSum,
-    IReadOnlyList<BattleStatus> ActiveStatuses);
+    IReadOnlyList<BattleStatus> ActiveStatuses)
+{
+    public byte? PoisonColor { get; init; }
+}
 
 public sealed record BattleHudInput(
     BattleHudMode Mode,
@@ -106,7 +109,11 @@ public sealed record BattleHudStatusBoxLayout(
     bool IsPoisoned,
     bool IsDefending,
     string? StatusTag,
-    BattleHudStatusTone StatusTone);
+    BattleHudStatusTone StatusTone)
+{
+    public IReadOnlyList<BattleStatus> ActiveStatuses { get; init; } = [];
+    public byte? PoisonColor { get; init; }
+}
 
 public sealed record BattleHudBannerLayout(
     HudRect Bounds,
@@ -260,7 +267,7 @@ public static class BattleHudLayout
                 IsPoisoned: p.IsPoisoned,
                 IsDefending: p.IsDefending,
                 StatusTag: statusTag,
-                StatusTone: statusTone);
+                StatusTone: statusTone) { PoisonColor = p.PoisonColor, ActiveStatuses = p.ActiveStatuses };
         }
 
         BattleHudBannerLayout? submenuBanner = commandMenuVisible && !string.IsNullOrWhiteSpace(input.SubmenuText)

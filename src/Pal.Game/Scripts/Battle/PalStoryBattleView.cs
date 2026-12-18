@@ -475,7 +475,7 @@ public partial class PalStoryBattleView : Node2D
                     or StoryBattlePresentation.MagicMenu or StoryBattlePresentation.ItemMenu or StoryBattlePresentation.AllyTargetMenu
                     or StoryBattlePresentation.MiscMenu;
             bool isSilenced = member.Statuses.Count > (int)BattleStatus.Silence && member.Statuses[(int)BattleStatus.Silence] > 0;
-            bool isPoisoned = member.PoisonIds.Count > 0;
+            bool isPoisoned = member.PoisonColor.HasValue;
             int boostSum = i < shown.PartyBoosts.Count ? shown.PartyBoosts[i] : 0;
 
             var activeStatuses = new List<BattleStatus>();
@@ -496,7 +496,7 @@ public partial class PalStoryBattleView : Node2D
                 IsSilenced: isSilenced,
                 IsPoisoned: isPoisoned,
                 BoostSum: boostSum,
-                ActiveStatuses: activeStatuses);
+                ActiveStatuses: activeStatuses) { PoisonColor = member.PoisonColor };
         }
 
         BattleHudMode hudMode = mode switch
@@ -739,7 +739,8 @@ public partial class PalStoryBattleView : Node2D
                 shown.NumberDigits,
                 arrows,
                 battleFont,
-                hudTickMs);
+                hudTickMs,
+                battleWords);
         }
     }
 

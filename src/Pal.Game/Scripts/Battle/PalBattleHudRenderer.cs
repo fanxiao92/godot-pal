@@ -39,7 +39,7 @@ public partial class PalBattleHudLayer : Node2D
     private readonly PalUiBoxLayer boxLayer;
     private readonly PalIndexedDrawLayer defaultSliceLayer;
     private readonly PalIndexedDrawLayer dimmedSliceLayer;
-    private readonly PalIndexedDrawLayer poisonFaceLayer;
+    private readonly PalIndexedDrawLayer[] poisonFaceLayers = new PalIndexedDrawLayer[3];
     private readonly PalIndexedDrawLayer deadFaceLayer;
     private readonly PalIndexedTextBuffer textBuffer;
     private readonly TextureRect textRect;
@@ -84,13 +84,16 @@ public partial class PalBattleHudLayer : Node2D
         };
         AddChild(dimmedSliceLayer);
 
-        poisonFaceLayer = new PalIndexedDrawLayer
+        for (int i = 0; i < poisonFaceLayers.Length; i++)
         {
-            Name = "BattleHudPoisonFaces",
-            TextureFilter = TextureFilterEnum.Nearest,
-            Material = lutContext.CreateMaterial(monoColorIndex: PoisonMonoColorIndex),
-        };
-        AddChild(poisonFaceLayer);
+            poisonFaceLayers[i] = new PalIndexedDrawLayer
+            {
+                Name = $"BattleHudPoisonFace{i}",
+                TextureFilter = TextureFilterEnum.Nearest,
+                Material = lutContext.CreateMaterial(monoColorIndex: PoisonMonoColorIndex),
+            };
+            AddChild(poisonFaceLayers[i]);
+        }
 
         deadFaceLayer = new PalIndexedDrawLayer
         {
@@ -153,7 +156,7 @@ public partial class PalBattleHudLayer : Node2D
         boxLayer.Clear();
         defaultSliceLayer.Clear();
         dimmedSliceLayer.Clear();
-        poisonFaceLayer.Clear();
+        foreach (var layer in poisonFaceLayers) layer.Clear();
         deadFaceLayer.Clear();
         textBuffer.Clear();
         textBuffer.Commit();
@@ -166,7 +169,8 @@ public partial class PalBattleHudLayer : Node2D
         IReadOnlyList<StoryNumberDigit> floatingNumbers,
         IReadOnlyList<BattleTargetArrowDraw> targetArrows,
         PalDialogueFont? font,
-        uint blinkTickMs = 0)
+        uint blinkTickMs = 0,
+        IReadOnlyDictionary<int, string>? words = null)
     {
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
@@ -179,7 +183,7 @@ public partial class PalBattleHudLayer : Node2D
 
         var defaultSlices = new List<(Texture2D Texture, Vector2 Position)>();
         var dimmedSlices = new List<(Texture2D Texture, Vector2 Position)>();
-        var poisonFaces = new List<(Texture2D Texture, Vector2 Position)>();
+        foreach (var layer in poisonFaceLayers) layer.Clear();
         var deadFaces = new List<(Texture2D Texture, Vector2 Position)>();
         textBuffer.Clear();
 
@@ -204,7 +208,11 @@ public partial class PalBattleHudLayer : Node2D
                 EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices);
 
             foreach (var box in layout.StatusBoxes)
-                EmitStatusBox(box, uiSheet, indexedNumbers, defaultSlices, poisonFaces, deadFaces);
+            {
+                EmitStatusBox(box, uiSheet, indexedNumbers, defaultSlices, deadFaces);
+                if (!box.IsDead && font is not null && words is not null)
+                    DrawStatusWords(box, font, words);
+            }
 
             if (layout.SubmenuBanner is { } submenu)
                 EmitNineSliceBanner(submenu, uiSheet, font, HighlightTextPaletteIndex);
@@ -238,13 +246,11 @@ public partial class PalBattleHudLayer : Node2D
             }
         }
 
-        PoisonFaceCount = poisonFaces.Count;
         DeadFaceCount = deadFaces.Count;
 
         boxLayer.SetPlans(activeBoxPlans);
         defaultSliceLayer.SetCommands(defaultSlices.ToArray());
         dimmedSliceLayer.SetCommands(dimmedSlices.ToArray());
-        poisonFaceLayer.SetCommands(poisonFaces.ToArray());
         deadFaceLayer.SetCommands(deadFaces.ToArray());
         textBuffer.Commit();
     }
@@ -273,12 +279,29 @@ public partial class PalBattleHudLayer : Node2D
         }
     }
 
+    // PAL_PlayerInfoBox draws every active negative status, even when the portrait is also tinted.
+    private void DrawStatusWords(BattleHudStatusBoxLayout box, PalDialogueFont font, IReadOnlyDictionary<int, string> words)
+    {
+        foreach (var status in box.ActiveStatuses)
+        {
+            var (word, x, y, color) = status switch
+            {
+                BattleStatus.Confused => (29, 35, 19, 0x5F),
+                BattleStatus.Paralyzed => (27, 44, 12, 0xBF),
+                BattleStatus.Sleep => (28, 54, 1, 0x0E),
+                BattleStatus.Silence => (26, 55, 20, 0x3C),
+                _ => default,
+            };
+            if (word != 0 && words.TryGetValue(word, out var label))
+                textBuffer.DrawText(font, label, box.BoxBounds.X + x, 165 + y, (byte)color);
+        }
+    }
+
     private void EmitStatusBox(
         BattleHudStatusBoxLayout box,
         PalUiSpriteSheet uiSheet,
         IReadOnlyDictionary<(StoryNumberColor Color, int Digit), ImageTexture>? indexedNumbers,
         List<(Texture2D, Vector2)> defaultSlices,
-        List<(Texture2D, Vector2)> poisonFaces,
         List<(Texture2D, Vector2)> deadFaces)
     {
         var infoBoxSlice = uiSheet.GetSlice(SpritePlayerInfoBox);
@@ -292,7 +315,12 @@ public partial class PalBattleHudLayer : Node2D
         if (box.IsDead)
             deadFaces.Add((faceSlice.Texture, facePos));
         else if (box.IsPoisoned)
-            poisonFaces.Add((faceSlice.Texture, facePos));
+        {
+            var layer = poisonFaceLayers[box.PartyIndex];
+            ((ShaderMaterial)layer.Material).SetShaderParameter("mono_color_index", (int)(box.PoisonColor ?? PoisonMonoColorIndex));
+            layer.SetCommands([(faceSlice.Texture, facePos)]);
+            PoisonFaceCount++;
+        }
         else
             defaultSlices.Add((faceSlice.Texture, facePos));
 

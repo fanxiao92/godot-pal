@@ -174,6 +174,8 @@ public sealed record ClassicBattlePlayerView(int PartyIndex, int RoleId, int Hp,
     public bool IsDefending { get; init; }
     /// <summary>script.c 0x0031 temporary battle sprite override written into rgEquipmentEffect[kBodyPartExtra].</summary>
     public int BattleSpriteOverride { get; init; }
+    /// <summary>PAL_PlayerInfoBox portrait tint, or null for a normal portrait.</summary>
+    public byte? PoisonColor { get; init; }
     /// <summary>Effective cooperative magic object ID (PAL_GetPlayerCooperativeMagic: equipment override or base).</summary>
     public int CooperativeMagic { get; init; }
     /// <summary>Active 9-word status counters (indices per <see cref="BattleStatus"/>); empty when all zero.</summary>
