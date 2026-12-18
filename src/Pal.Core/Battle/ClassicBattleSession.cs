@@ -52,6 +52,7 @@ public sealed partial class ClassicBattleSession
     private Func<int, int, int>? runPlayerPoisonScript;
     private Func<int, int, int>? runEnemyPoisonScript;
     private BattleCooperativeMagicResult? lastCooperativeMagic;
+    private bool thisTurnCoop;
     private ClassicBattleQueueEntry[] queue = [];
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
@@ -71,7 +72,8 @@ public sealed partial class ClassicBattleSession
     // M8-9 combat script globals (battle.h / script.c).
     private int hidingTime;
     private int blowOffset;
-    private bool autoBattle;
+    private bool autoBattle; // gpGlobals->fAutoBattle, enabled by script
+    private bool autoAttack; // g_Battle.UI.fAutoAttack, toggled by the player
     private bool isEnemyMoving;
     private int movingPlayerIndex;
     private int? scriptBattleResult;
@@ -300,13 +302,20 @@ public sealed partial class ClassicBattleSession
         boundBattlefieldMagicEffects = battlefieldMagicEffects;
     }
 
+    // PAL_IsPlayerHealthy: the caster must be healthy too, not just two other members.
+    private bool CanContribute(int index) => CanCastMagic(index) && !IsPlayerDying(index)
+        && playerStatuses[index][StatusPuppet] == 0;
+
+    private bool CanCooperate(int caster) => !thisTurnCoop && cooperativeMagic[caster] != 0 && CanContribute(caster)
+        && Enumerable.Range(0, players.Length).Any(i => i != caster && CanContribute(i));
+
     /// <summary>Commits a cooperative magic action (合体技, fight.c:3856-4050) for the selecting party member.</summary>
     public void SelectCooperativeMagic(int partyIndex, int targetSlot = -1)
     {
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
-        if (cooperativeMagic[partyIndex] == 0)
-            throw new InvalidOperationException("This member has no cooperative magic configured.");
+        if (!CanCooperate(partyIndex))
+            throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
         if (targetSlot != AllTargets && (targetSlot < 0 || targetSlot >= enemyCount || enemyHp[targetSlot] == 0))
             throw new ArgumentOutOfRangeException(nameof(targetSlot));
         coopTargets[partyIndex] = targetSlot;
@@ -352,8 +361,8 @@ public sealed partial class ClassicBattleSession
     /// cancel reverts the newest committed member selection so that member selects again; the
     /// first selectable member has nothing editable above it and the request is a side-effect
     /// free no-op that publishes nothing. A committed flee never coexists with selection (it
-    /// commits every later member and starts the round), so clearing the target is the complete
-    /// revert; no item reservation exists in this domain yet.</summary>
+    /// commits every later member and starts the round). Clearing the item selection releases
+    /// the corresponding reservation without changing the inventory.</summary>
     public bool CancelSelection()
     {
         if (Current.Phase != ClassicBattlePhase.Selecting) throw new InvalidOperationException("This battle is not selecting an action.");
@@ -443,7 +452,12 @@ public sealed partial class ClassicBattleSession
         {
             int actor = entry.ActorIndex;
             movingPlayerIndex = actor;
-            if (pendingSecondStrike)
+            if (thisTurnCoop)
+            {
+                // A successful cast owns the rest of the party's turn, including forced actions.
+                actionIndex++;
+            }
+            else if (pendingSecondStrike)
             {
                 // fight.c:3628: second strike of kStatusDualAttack.
                 pendingSecondStrike = false;
@@ -497,17 +511,8 @@ public sealed partial class ClassicBattleSession
             }
             else if (coopTargets[actor] is int coopTarget)
             {
-                // fight.c:3370-3378: silenced player cannot cast cooperative magic -> fallback to attack.
-                if (playerStatuses[actor][StatusSilence] > 0)
-                {
-                    int fallbackTarget = canAttackAll[actor] ? AllTargets : ResolveLivingEnemySlot(coopTarget);
-                    if (fallbackTarget == AllTargets || fallbackTarget >= 0)
-                    {
-                        targets[actor] = fallbackTarget;
-                        PerformPhysicalStrikeOrStartDual(actor);
-                    }
-                    else actionIndex++;
-                }
+                if (!CanCooperate(actor))
+                    PerformFallback(actor, coopTarget, offensive: true);
                 else
                 {
                     ExecuteCooperativeMagic(actor, coopTarget, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
@@ -516,36 +521,20 @@ public sealed partial class ClassicBattleSession
             }
             else if (magicSelections[actor] is { } magicSel)
             {
-                // fight.c:3305-3349: silenced player cannot cast magic -> offensive falls back to physical
-                // attack, defensive/healing falls back to defend.
-                if (playerStatuses[actor][StatusSilence] > 0)
-                {
-                    if (!magicSel.IsDefensive)
-                    {
-                        int fallbackTarget = canAttackAll[actor] ? AllTargets : ResolveLivingEnemySlot(magicSel.TargetSlot);
-                        if (fallbackTarget == AllTargets || fallbackTarget >= 0)
-                        {
-                            targets[actor] = fallbackTarget;
-                            PerformPhysicalStrikeOrStartDual(actor);
-                        }
-                        else actionIndex++;
-                    }
-                    else
-                    {
-                        PerformDefend(actor);
-                        actionIndex++;
-                    }
-                }
-                else
-                {
-                    ExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot, magicSel.IsDefensive);
+                if (TryExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot, magicSel.IsDefensive))
                     actionIndex++;
-                }
+                else
+                    PerformFallback(actor, magicSel.TargetSlot, !magicSel.IsDefensive);
             }
             else if (itemSelections[actor] is { } itemSel)
             {
-                ExecutePlayerItem(actor, itemSel.ItemObjectId, itemSel.TargetSlot, itemSel.IsThrow);
-                actionIndex++;
+                if (boundInventory?.GetAmount(itemSel.ItemObjectId) == 0)
+                    PerformFallback(actor, itemSel.TargetSlot, itemSel.IsThrow);
+                else
+                {
+                    ExecutePlayerItem(actor, itemSel.ItemObjectId, itemSel.TargetSlot, itemSel.IsThrow);
+                    actionIndex++;
+                }
             }
             else if (scriptActions[actor] is { } scriptAct)
             {
@@ -599,6 +588,7 @@ public sealed partial class ClassicBattleSession
         }
         else
         {
+            bool hasHpSnapshot = false;
             // fight.c 1716: while party is hidden (iHidingTime > 0), enemy ready scripts and actions are skipped.
             if (hidingTime <= 0 && enemyHp[entry.ActorIndex] > 0)
             {
@@ -611,6 +601,7 @@ public sealed partial class ClassicBattleSession
                     // the post-action role-hook checks read it (PAL_BattlePostActionCheck fight.c:768-880,
                     // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
                     Array.Copy(playerHp, previousPlayerHp, playerHp.Length);
+                    hasHpSnapshot = true;
                     isEnemyMoving = true;
                     try
                     {
@@ -624,9 +615,13 @@ public sealed partial class ClassicBattleSession
                         {
                             EnemyAttackConfused(entry.ActorIndex);
                         }
-                        else if (!TryPerformEnemyMagic(entry.ActorIndex))
+                        else if (playerHp.Any(hp => hp > 0))
                         {
-                            AttackPlayer(entry.ActorIndex);
+                            // fight.c:4578 selects a living target before rolling magic, even for a party spell.
+                            int target;
+                            do { target = random.NextInclusive(0, players.Length - 1); } while (playerHp[target] == 0);
+                            if (!TryPerformEnemyMagic(entry.ActorIndex, target))
+                                AttackPlayer(entry.ActorIndex, target);
                         }
                     }
                     finally { isEnemyMoving = false; }
@@ -634,7 +629,7 @@ public sealed partial class ClassicBattleSession
             }
             actionIndex++;
             // fight.c 768-880: friend-death and dying role hooks pause the battle before outcome checks.
-            if (DetectRoleHook()) { Publish(); return true; }
+            if (hasHpSnapshot && !autoBattle && DetectRoleHook(entry.ActorIndex)) { Publish(); return true; }
             SettleRoundOrFinish();
             Publish();
             return true;
@@ -645,6 +640,20 @@ public sealed partial class ClassicBattleSession
         SettleRoundOrFinish();
         Publish();
         return true;
+    }
+
+    private void PerformFallback(int actor, int preferredSlot, bool offensive)
+    {
+        if (!offensive)
+        {
+            PerformDefend(actor);
+            actionIndex++;
+            return;
+        }
+        int target = canAttackAll[actor] ? AllTargets : ResolveLivingEnemySlot(preferredSlot);
+        if (!canAttackAll[actor] && target < 0) { actionIndex++; return; }
+        targets[actor] = target;
+        PerformPhysicalStrikeOrStartDual(actor);
     }
 
     private void PerformDefend(int partyIndex)
@@ -753,6 +762,7 @@ public sealed partial class ClassicBattleSession
         if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
         Array.Clear(targets);
         Array.Clear(coopTargets);
+        thisTurnCoop = false;
         Array.Clear(scriptActions);
         Array.Clear(magicSelections);
         Array.Clear(itemSelections);
@@ -761,14 +771,14 @@ public sealed partial class ClassicBattleSession
         Array.Clear(defending);
         queue = [];
         Current = Current with { Phase = ClassicBattlePhase.Selecting };
-        if (autoBattle) ApplyAutoBattleSelections();
+        if (autoBattle || autoAttack) ApplyAutoBattleSelections();
         CommitRoundWhenComplete();
     }
 
     /// <summary>fight.c 768-817 (friend death) then 820-880 (dying): at most one script per post-action
     /// check, scanning the party in order. The dying branch stops the whole check once a member
     /// crossed the threshold with a responsive coverer, even when it carries no script.</summary>
-    private bool DetectRoleHook()
+    private bool DetectRoleHook(int enemySlot)
     {
         if (pendingRoleHook is not null) return true;
         for (int i = 0; i < players.Length; i++)
@@ -784,11 +794,12 @@ public sealed partial class ClassicBattleSession
         for (int i = 0; i < players.Length; i++)
         {
             if (playerStatuses[i][StatusSleep] != 0 || playerStatuses[i][StatusConfused] != 0) continue;
-            if (playerHp[i] >= previousPlayerHp[i] || playerHp[i] == 0
-                || playerHp[i] >= Math.Min(100, players[i].MaxHp / 5)
-                || previousPlayerHp[i] < players[i].MaxHp / 5) continue;
+            if (playerHp[i] == 0 || !IsPlayerDying(i) || previousPlayerHp[i] < players[i].MaxHp / 5) continue;
             int coverer = PartyIndexOfRole(players[i].CoveredByRoleId);
-            if (coverer < 0 || playerHp[coverer] == 0 || Unresponsive(coverer)) continue;
+            if (coverer >= 0 && Unresponsive(coverer)) continue;
+            // fight.c:850 plays the voice before checking whether the coverer can run the script.
+            EmitBattleSfx(BattleSfxKind.PlayerDying, players[i].DyingSound, actorIndex: enemySlot, targetIndex: i);
+            if (coverer < 0 || playerHp[coverer] == 0) continue;
             int dyingScript = readRoleHookScript is null ? players[i].DyingScript
                 : readRoleHookScript(players[i], ClassicBattleHookKind.Dying);
             if (dyingScript != 0)
@@ -862,7 +873,7 @@ public sealed partial class ClassicBattleSession
                 ? Enumerable.Range(0, players.Length).Where(NeedsSelection).Select(i => (int?)i).FirstOrDefault() : null,
             HidingTime = hidingTime,
             BlowOffset = blowOffset,
-            AutoBattle = autoBattle,
+            AutoBattle = autoBattle || autoAttack,
             IsEnemyMoving = isEnemyMoving,
             MovingPlayerIndex = movingPlayerIndex,
             ScriptBattleResult = scriptBattleResult,
@@ -1009,11 +1020,9 @@ public sealed partial class ClassicBattleSession
         };
     }
 
-    private void AttackPlayer(int enemySlot)
+    private void AttackPlayer(int enemySlot, int target)
     {
         var enemy = enemies[enemySlot];
-        int target;
-        do { target = random.NextInclusive(0, players.Length - 1); } while (playerHp[target] == 0);
         var player = players[target];
         // fight.c 4540, 4938, 5056-5074, 5139: even a zero item rate draws 1..10 on a hit.
         bool evaded = random.NextInclusive(0, 16) >= 10;
@@ -1050,15 +1059,9 @@ public sealed partial class ClassicBattleSession
         else
             EmitBattleSfx(BattleSfxKind.EnemyCall, enemy.CallSound, actorIndex: enemySlot, targetIndex: target);
 
-        int previousPlayerHpVal = playerHp[target];
         playerHp[target] -= damage;
-        if (damage > 0 && previousPlayerHpVal > 0)
-        {
-            if (playerHp[target] == 0)
-                EmitBattleSfx(BattleSfxKind.PlayerDeath, player.DeathSound, actorIndex: enemySlot, targetIndex: target);
-            else if (playerHp[target] < Math.Min(100, player.MaxHp / 5))
-                EmitBattleSfx(BattleSfxKind.PlayerDying, player.DyingSound, actorIndex: enemySlot, targetIndex: target);
-        }
+        if (damage > 0 && playerHp[target] == 0)
+            EmitBattleSfx(BattleSfxKind.PlayerDeath, player.DeathSound, actorIndex: enemySlot, targetIndex: target);
         // fight.c 5139-5146: on a landed (non-covered, non-autoDefend) strike, roll wAttackEquivItemRate
         // against 1..10 and check player poison resistance against 1..100 before running item.wScriptOnUse.
         if (!evaded && enemy.AttackEquivItem != 0 && enemy.AttackEquivItemRate >= itemRateRoll)

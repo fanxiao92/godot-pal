@@ -358,7 +358,7 @@ public class RouteCUiFoundationTests
         var externalPalette = new PalLutPaletteController();
         var sharedLut = new PalUiLutContext(externalPalette);
         var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
-        var font = CreateSyntheticFont();
+        var font = CreateWideSyntheticFont("AB:");
         var display = new PalDialogueDisplay(sharedLut);
         try
         {
@@ -382,22 +382,39 @@ public class RouteCUiFoundationTests
             var centerReq = new TriggerDialogueRequest(
                 Guid.NewGuid(),
                 new TriggerDialogueContext("centerWindow", PortraitId: 0, Color: 0x4F, PlayingRng: false, DelayMilliseconds: 0),
-                [], content, new DialogueDisplaySession(content, 0x4F, 0));
+                [], content, new DialogueDisplaySession(content, 0x4F, 0, box: "centerWindow"));
             display.Start(centerReq, font, null, prompts, palette);
+            AssertThat(display.Current!.VisibleText).IsEqual("A");
+            AssertThat(display.GetNode<PalIndexedDrawLayer>("DialoguePromptLayer").CommandCount).IsEqual(0);
+            AssertThat(display.ActiveBoxPlans[0].BodyRect.Position).IsEqual(new Vector2I(156, 40));
+            AssertThat(display.LastTextOrigin).IsEqual(new Vector2I(168, 50));
             AssertThat(display.ActiveBoxPlans.Count).IsEqual(1);
             AssertThat(display.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
             AssertThat(ReferenceEquals(display.LutContext.ActiveLutTexture, externalPalette.LutTexture)).IsTrue();
 
+            var centered = new DialogueMessageBlock(1, 1, [DialogueMessagePart.FromText("A:")]);
+            var center = new DialogueDisplaySession(centered, 0x4F, 0, 0, "center");
+            center.Update(0, false, false);
+            display.Start(new TriggerDialogueRequest(Guid.NewGuid(), new("center", 0, 0x4F, false, 0),
+                [], centered, center), font, null, prompts, palette);
+            AssertThat(display.LastTextOrigin).IsEqual(new Vector2I(80, 40));
+            AssertThat(display.TextBuffer.GetPixel(88, 40).Index).IsEqual((byte)0x4F);
+            AssertThat(display.GetNode<PalIndexedDrawLayer>("DialoguePromptLayer").CommandCount).IsEqual(0);
+
             // 2. lower -> right-aligned portrait and lowered text origin
+            var lower = new DialogueMessageBlock(1, 1, [DialogueMessagePart.FromText("B:"), DialogueMessagePart.FromText("A")]);
             var lowerReq = new TriggerDialogueRequest(
                 Guid.NewGuid(),
                 new TriggerDialogueContext("lower", PortraitId: 1, Color: 0x4F, PlayingRng: false, DelayMilliseconds: 0),
-                [], content, new DialogueDisplaySession(content, 0x4F, 0));
+                [], lower, new DialogueDisplaySession(lower, 0x4F, 0, 0, "lower"));
             display.Start(lowerReq, font, portrait, prompts, palette);
             AssertThat(display.PortraitOnRight).IsTrue();
-            AssertThat(display.LastPortraitPosition.X).IsGreater(200);
-            AssertThat(display.LastPortraitPosition.Y).IsGreater(100);
-            AssertThat(display.LastTextOrigin.Y).IsGreater(100);
+            AssertThat(display.LastPortraitPosition).IsEqual(new Vector2I(246, 120));
+            AssertThat(display.LastTextOrigin).IsEqual(new Vector2I(20, 126));
+            AssertThat(display.TextBuffer.GetPixel(4, 108).Index).IsEqual((byte)0x8C);
+            display.Start(lowerReq with { Context = lowerReq.Context with { PortraitId = 0 } }, font, null, prompts, palette);
+            AssertThat(display.LastTextOrigin).IsEqual(new Vector2I(44, 126));
+            AssertThat(display.TextBuffer.GetPixel(12, 108).Index).IsEqual((byte)0x8C);
             AssertThat(display.ActiveBoxPlans.Count).IsEqual(0);
         }
         finally
@@ -525,7 +542,7 @@ public class RouteCUiFoundationTests
         };
         var roleSnap = new BattleRoleSnapshot(
             0, 1, 80, 100, 30, 50,
-            new BattleExperienceSnapshot(0, 1, 0),
+            new BattleExperienceSnapshot(12345, 1, 0),
             new Dictionary<string, BattleExperienceSnapshot>
             {
                 ["health"] = new(0, 1, 0), ["magic"] = new(0, 1, 0), ["attack"] = new(0, 1, 0),
@@ -542,7 +559,7 @@ public class RouteCUiFoundationTests
         var equip = BattleEquipmentState.Initialize(
             [[0, 0, 0, 160, 0, 0], new int[6], new int[6], new int[6], new int[6], new int[6]],
             equipObjects);
-        var growth = new Dictionary<int, ClassicBattleGrowthData> { [0] = new([0, 100, 200], []) };
+        var growth = new Dictionary<int, ClassicBattleGrowthData> { [0] = new([0, 54321, 60000], []) };
         var equipMenu = new[] { new BattleEquipMenuBinding(160, 3, 1) };
         var useMenu = new[] { new BattleUseMenuBinding(150, true, false, 10) };
         var menu = new ExplorationMenuSession(
@@ -575,8 +592,10 @@ public class RouteCUiFoundationTests
             // 1. MainMenu -> 0..8 nine-slice + cursor 69
             menu.Open();
             view.Present(menu, font, palette, itemBitmaps, nowMs: 250);
-            AssertThat(view.ActiveBoxPlans.Count).IsEqual(1);
+            AssertThat(view.ActiveBoxPlans.Count).IsEqual(2);
             AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle0Start);
+            AssertThat(view.ActiveBoxPlans[1].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
+            AssertThat(view.RenderedNumberDigitCount).IsEqual(1); // empty purse shows zero
             AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
 
             // 2. Status -> FBP 0 + RGM portrait + BALL gear + digits
@@ -585,7 +604,8 @@ public class RouteCUiFoundationTests
             AssertThat(view.ActiveFullscreenFbpId).IsEqual(0);
             AssertThat(view.RenderedPortraitCount).IsEqual(1);
             AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
-            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+            // Level 1, HP 80/100, MP 30/50, EXP 12345/54321 and five two-digit attributes.
+            AssertThat(view.RenderedNumberDigitCount).IsEqual(31); // 30 stat digits plus zero cash
             menu.Press(ExplorationMenuKey.Cancel);
 
             // 3. Items -> 9..17 list + cursor 69 + preview 70 + ScriptDesc description line
@@ -671,7 +691,7 @@ public class RouteCUiFoundationTests
             [ExplorationShopSession.ConfirmNoWord] = "NO",
             [ExplorationShopSession.ConfirmYesWord] = "YES",
         };
-        var cash = new CashLiveState(500);
+        var cash = new CashLiveState(654321);
         var inv = new InventoryLiveState([]);
         var roleSnap = new BattleRoleSnapshot(
             0, 1, 80, 100, 30, 50,
@@ -705,7 +725,7 @@ public class RouteCUiFoundationTests
             AssertThat(view.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.BoxStyle1Start);
             AssertThat(view.RenderedCursorFrame).IsEqual(PalUiSpriteSheet.CursorActive);
             AssertThat(view.HasItemPreviewBox70).IsTrue();
-            AssertThat(view.RenderedNumberDigitCount).IsGreater(0);
+            AssertThat(view.RenderedNumberDigitCount).IsEqual(7); // six cash digits and zero owned
             AssertThat(view.ConfirmBoxCount).IsEqual(0);
 
             shop.Press(ExplorationMenuKey.Confirm); // BuyConfirm -> side-by-side 44..46

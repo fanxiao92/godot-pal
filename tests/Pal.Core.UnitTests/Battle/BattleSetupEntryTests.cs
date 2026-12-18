@@ -140,7 +140,9 @@ public sealed class BattleSetupEntryTests
         Assert.Equal(frozen, BattleSetupJson.Serialize(copy));
         Assert.Equal(0x12345678u, random.CurrentState);
         Assert.True(copy.State.Script.AutoBattle);
-        Assert.False(BattleSession.StartHeadless(copy, data).Current.AutoBattle);
+        var started = BattleSession.StartHeadless(copy, data);
+        Assert.True(started.Current.AutoBattle);
+        Assert.Equal(ClassicBattlePhase.Resolving, started.Current.Phase);
         poisons.TryAddPoison(0, 44, 0, poisonLevel: 1);
         var unchanged = trigger.CaptureBattleSetup(data.DataVersion, seed.Configuration);
         Assert.True(unchanged.State.PoisonLevels.Count == 0, "World capture must omit unchanged fixed poison levels.");
@@ -920,13 +922,14 @@ public sealed class BattleSetupEntryTests
         setup = setup with { State = setup.State with { Script = setup.State.Script with { AutoBattle = globalAuto } } };
         string source = BattleSetupJson.Serialize(setup);
         var session = BattleSession.StartHeadless(setup, data);
-        Assert.False(session.Current.AutoBattle);
+        Assert.Equal(globalAuto, session.Current.AutoBattle);
+        Assert.Equal(globalAuto ? ClassicBattlePhase.Resolving : ClassicBattlePhase.Selecting, session.Current.Phase);
         session.SelectAutoBattle();
         Assert.True(session.Current.AutoBattle);
         Assert.True(session.State.Script.AutoBattle == globalAuto,
             "Combat auto controls must preserve the captured script-global auto flag.");
         session.DisableAutoBattle();
-        Assert.False(session.Current.AutoBattle);
+        Assert.Equal(globalAuto, session.Current.AutoBattle);
         Assert.True(session.State.Script.AutoBattle == globalAuto,
             "Combat auto controls must preserve the captured script-global auto flag.");
         Assert.Equal(source, BattleSetupJson.Serialize(setup));

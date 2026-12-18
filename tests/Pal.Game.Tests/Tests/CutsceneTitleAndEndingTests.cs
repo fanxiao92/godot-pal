@@ -106,6 +106,32 @@ public class CutsceneTitleAndEndingTests
         }
     }
 
+    [TestCase(Timeout = 15000)]
+    public void Ending_audio_keeps_selected_cd_track_across_the_first_transition()
+    {
+        var compositor = new Pal.Game.Rendering.PalOffscreenCompositor();
+        using var player = new PalCutscenePlayer(compositor, manifest: null, videoDirectory: "res://Assets/NonexistentVideos");
+        try
+        {
+            var audio = new Pal.Core.Audio.AudioStateMachine();
+            audio.SetAvailableCdTracks([12]);
+            var session = new EndingSequenceSession(0);
+            player.StartEnding(session, new IndexedCanvas64K(), audio, (_, _) => new Pal.Core.State.PaletteRgb[256]);
+            player.AdvanceEnding(deltaMs: 0, anyKeyPressed: false);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeOut);
+
+            player.AdvanceEnding(deltaMs: 10000, anyKeyPressed: false);
+            AssertThat(session.CurrentStep!.Kind).IsEqual(EndingStepKind.FadeIn);
+            AssertThat(audio.CdTrack).IsEqual(12);
+            AssertThat(audio.MusicId).IsEqual(0);
+        }
+        finally
+        {
+            compositor.Free();
+        }
+    }
+
     [TestCase(Timeout = 20000)]
     public void Wavy_cutscene_frame_routes_through_BgIndexViewport_before_BgWaveRect()
     {
@@ -1015,7 +1041,7 @@ public class CutsceneTitleAndEndingTests
 
             const string menuGlyphs =
                 "0123456789:/ *X-()%" +
-                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消" +
+                "状态装备物品仙术系统进度读取存储保存音乐音效主返回标题退出结束游戏新的开始旧的回忆确认取消金钱" +
                 "等级体力真气经验武术灵力防御身法吉运头戴身穿披挂手持脚穿佩戴是否持有价格使用一二三四五空档" +
                 "开关窗口全屏音量中文简体繁体英文李逍遥赵灵儿林月如阿奴" +
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";

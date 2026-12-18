@@ -614,7 +614,7 @@ public class FullscreenAndKeyConsistencyTests
             // Synthetic dialogue directory (for ItemScript showMessage 1)
             string glyphSource = string.Concat(
                 "0123456789:/ *X",
-                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运",
+                "状态装备物品仙术系统进度读取等级体力真气经验武术灵力防御身法吉运金钱一二三四五",
                 "头戴身穿披挂手持脚穿佩戴是否持有价格使用止血草李逍遥御剑术天剑测试对话",
                 "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
             var font = new PalDialogueFont { SourceIdentity = "m10-a12-synthetic-font" };
