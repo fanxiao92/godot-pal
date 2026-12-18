@@ -1617,8 +1617,6 @@ public partial class Main
             worldAppliedFadeToRedSpec = screenCursor.LastFadeToRedSpec;
             worldFadeToRedSession = presentedRed;
             worldFadeToRedLastTickMs = screenCursor.RedLastTick;
-            worldAppliedPaletteId = screenCursor.ActivePaletteId;
-            worldAppliedNightPalette = screenCursor.ActiveNightPalette;
         }
         screenCursor.Cutscenes?.Dispose();
         screenCursor.Cutscenes = null;
@@ -1637,6 +1635,9 @@ public partial class Main
             // Consume presentation time once at result publication, before Continue can arm another effect.
             dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
             ResumePresentedScreenAnimation(dynamicSession.World, screenCursor);
+            // Only receipt an actual 0x008B at publication, before the outer script can issue another.
+            if (screenCursor.AppliedSetPalette && dynamicSession.World.PendingPaletteApply is { } applied)
+                dynamicSession.World.AcknowledgePaletteApply(applied.Revision);
             if (screenCursor.FadeToRed is not null)
                 worldAppliedFadeToRedSpec = dynamicSession.World.LastFadeToRedSpec;
         }
@@ -1651,8 +1652,6 @@ public partial class Main
         {
             dynamicSession.World.WorldChanged -= CaptureCommittedScreen;
         }
-        if (screenCursor.PaletteApplyRevision >= 0)
-            dynamicSession.World.AcknowledgePaletteApply(screenCursor.PaletteApplyRevision);
 
         WorldBattlesCompleted++;
         LastWorldBattleOutcome = completion.Outcome;

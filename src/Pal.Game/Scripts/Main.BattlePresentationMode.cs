@@ -14,6 +14,7 @@ using Pal.Game.Logging;
 using Pal.Game.Rendering;
 using Pal.Game.Resources;
 using Pal.Game.Battle;
+using Pal.Game.UI;
 
 namespace Pal.Game;
 
@@ -87,11 +88,15 @@ public partial class Main
         worldUiLutContext = new PalUiLutContext(worldCompositor.Palette);
         var language = LoadWorldDialogueResources(selected.WorldDialogueDirectory, selected.Language, palette, worldUiLutContext, out var display);
         Display = display;
+        worldUiSpriteSheet = worldCampaign.LoadUiSpriteSheet();
         if (display is not null)
         {
-            display.BindResources(worldCampaign.LoadUiSpriteSheet(), worldCompositor.Palette);
+            display.BindResources(worldUiSpriteSheet, worldCompositor.Palette);
             AddChild(display);
         }
+        worldConfirmDialogView = new PalConfirmDialogView(worldUiLutContext);
+        worldConfirmDialogView.BindResources(worldUiSpriteSheet);
+        AddChild(worldConfirmDialogView);
         BattleSetup setup;
         BattleDataRepository data;
         if (presentationNativeMetadata is not null)

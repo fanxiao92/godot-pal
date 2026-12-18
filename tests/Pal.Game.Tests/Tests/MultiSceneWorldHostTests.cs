@@ -12,6 +12,7 @@ using Pal.Core.Events;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.State;
 using Pal.Game.Map;
 using Pal.Game.Resources;
 using static GdUnit4.Assertions;
@@ -201,15 +202,13 @@ public class MultiSceneWorldHostTests
         // Script program:
         // L0000: end keep
         // L0001: moveObject obj=1, dx=32, dy=0 (mutates Scene 1 obj 1 to X=176)
-        // L0002: changeScene 3 (switches to Scene 3 on map 2!)
-        // L0003: end keep
-        // L0004: changeScene 1 (switches back to Scene 1 on map 1!)
-        // L0005: end keep
+        // L0002..4: set just the second follower and switch to Scene 3 on map 2.
+        // L0005..7: clear followers and return to Scene 1 on map 1.
         using var fixture = new SyntheticNativeWorldFixture(
             scene1OnEnter: 0, scene1OnTeleport: 0,
             scene2OnEnter: 0, scene2OnTeleport: 0,
             scene3OnEnter: 0, scene3OnTeleport: 0,
-            obj1Trigger: 1, obj4Trigger: 4,
+            obj1Trigger: 1, obj4Trigger: 5,
             commandsJson: BuildSaveLoadCommandsJson());
 
         string saveRoot = "user://m8-world-saveload-" + Guid.NewGuid().ToString("N");
@@ -244,6 +243,7 @@ public class MultiSceneWorldHostTests
                 && host.Main.ActiveScene!.MapId == 1
                 && !host.Main.Dynamic.World.EnteringScene);
 
+            AssertThat(host.Main.Dynamic!.World.Followers.Count).IsEqual(0);
             var scene1ScopeBeforeLoad = host.Main.ActiveScene!;
             var scene1MapBeforeLoad = scene1ScopeBeforeLoad.MapScene;
 
@@ -256,6 +256,8 @@ public class MultiSceneWorldHostTests
             AssertThat(scene1ScopeBeforeLoad.IsDisposed).IsTrue();
             AssertThat(GodotObject.IsInstanceValid(scene1MapBeforeLoad)).IsFalse();
             AssertThat(host.Main.Dynamic!.World.AllObjects.Single(o => o.Id == 1).X).IsEqual(176);
+            AssertThat(host.Main.Dynamic.World.Followers.ToArray()).ContainsExactly(0, 21);
+            AssertThat(DrawnParty(host)).Contains(21);
             AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
 
             // Write a v1 save ("formatVersion": 1) into Slot 2 and try to load it -> fail-closed closable terminal!
@@ -743,6 +745,23 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Trigger_enabled_wait_reveals_the_new_scene_before_the_player_advances()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey");
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(3);
+            AssertThat(host.Main.Dynamic!.World.NeedToFadeIn).IsFalse();
+            AssertThat(host.Main.ActiveWorldTransition is { Spec.Kind: ScreenTransitionKind.FadeIn }).IsTrue();
+            await host.Wait(() => host.Main.ActiveWorldTransition is null, 600);
+            AssertThat((int)host.Main.WorldCompositor!.Palette.ActivePalette[0].G).IsEqual(40);
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+        }, (0x0050, """{"op":"fadeOut","delay":1}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":1,"updateGestures":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_enabled_wait_enters_the_new_scene_then_runs_touch_and_auto_before_resuming()
     {
         await RunVisualTrigger(async host =>
@@ -959,13 +978,15 @@ public class MultiSceneWorldHostTests
             node["source"] = JsonNode.Parse($$"""{"index":{{index}},"opcode":{{opcode}},"operands":[0,0,0]}""")!;
             cmds.Add(node);
         }
-        const int total = 6;
+        const int total = 8;
         Add(0, 0x0000, """{"op":"end","mode":"keep"}""", total);
         Add(1, 0x007D, """{"op":"moveObject","eventObjectId":1,"xOffset":32,"yOffset":0}""", total);
-        Add(2, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
-        Add(3, 0x0000, """{"op":"end","mode":"keep"}""", total);
-        Add(4, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
-        Add(5, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(2, 0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":21}""", total);
+        Add(3, 0x0059, """{"op":"changeScene","sceneId":3}""", total);
+        Add(4, 0x0000, """{"op":"end","mode":"keep"}""", total);
+        Add(5, 0x0098, """{"op":"setFollower","spriteNum0":0,"spriteNum1":0}""", total);
+        Add(6, 0x0059, """{"op":"changeScene","sceneId":1}""", total);
+        Add(7, 0x0000, """{"op":"end","mode":"keep"}""", total);
         return cmds.ToJsonString();
     }
 

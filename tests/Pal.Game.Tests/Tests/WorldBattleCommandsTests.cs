@@ -282,8 +282,53 @@ public class WorldBattleCommandsTests
         host.AssertHealthy();
     }
 
+    [TestCase("default", Timeout = 60000)]
+    [TestCase("yes", Timeout = 60000)]
+    [TestCase("cancel", Timeout = 60000)]
+    public async Task Battle_choice_starts_on_no_and_only_explicit_yes_takes_the_fallthrough(string input)
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"confirmNoJump","to":"L0005","next":"L0004","source":{"index":3,"opcode":10,"operands":[5,0,0]}},
+              {"label":"L0004","op":"waitForAnyKey","next":"L0005","source":{"index":4,"opcode":77,"operands":[0,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands, turnStartScript: 3);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
+            && host.Main.WorldBattle?.PendingPause?.Kind == "choice");
+        int parked = host.Updates;
+        await host.Wait(() => host.Updates > parked + 1);
+        var dialog = host.Main.WorldConfirmDialogView!;
+        AssertThat(dialog.IsShown).IsTrue();
+        AssertThat(dialog.SelectionIsYes).IsFalse();
+        if (input != "default")
+        {
+            host.Tap(Key.Right);
+            int moved = host.Updates;
+            await host.Wait(() => host.Updates > moved);
+            AssertThat(dialog.SelectionIsYes).IsTrue();
+        }
+        host.Tap(input == "cancel" ? Key.Escape : Key.Enter);
+        await host.Wait(() => host.Main.WorldBattle?.PendingPause?.Kind != "choice");
+        AssertThat(dialog.IsShown).IsFalse();
+        AssertThat(host.Main.WorldBattle?.PendingPause?.Kind == "waitForAnyKey").IsEqual(input == "yes");
+        if (input == "yes") host.Tap(Key.Space);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        host.AssertHealthy();
+    }
+
     [TestCase("palette", Timeout = 60000)]
     [TestCase("opening-palette", Timeout = 60000)]
+    [TestCase("opening-day-flag", Timeout = 60000)]
+    [TestCase("opening-set-palette", Timeout = 60000)]
     [TestCase("red", Timeout = 60000)]
     [TestCase("red-outer", Timeout = 60000)]
     [TestCase("red-dialog", Timeout = 60000)]
@@ -301,12 +346,20 @@ public class WorldBattleCommandsTests
               {"label":"L0007","op":"end","mode":"keep","next":null,"source":{"index":7,"opcode":0,"operands":[0,0,0]}}
             ]
             """)!.AsArray();
-        if (effect == "opening-palette")
+        bool startsAtNight = effect.StartsWith("opening-", StringComparison.Ordinal);
+        bool visibleNight = startsAtNight && effect != "opening-set-palette";
+        if (startsAtNight)
         {
             commands[1] = JsonNode.Parse("""{"label":"L0001","op":"useNightPalette","next":"L0002","source":{"index":1,"opcode":84,"operands":[0,0,0]}}""");
             commands[2] = JsonNode.Parse("""{"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}}""");
-            commands[5] = JsonNode.Parse("""{"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}}""");
-            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
+            commands[5] = JsonNode.Parse(effect switch
+            {
+                "opening-day-flag" => """{"label":"L0005","op":"useDayPalette","next":"L0006","source":{"index":5,"opcode":83,"operands":[0,0,0]}}""",
+                "opening-set-palette" => """{"label":"L0005","op":"setPalette","paletteId":0,"next":"L0006","source":{"index":5,"opcode":139,"operands":[0,0,0]}}""",
+                _ => """{"label":"L0005","op":"waitForAnyKey","next":"L0006","source":{"index":5,"opcode":77,"operands":[0,0,0]}}"""
+            });
+            if (effect == "opening-palette")
+                commands[6] = JsonNode.Parse("""{"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}}""");
         }
         bool redEffect = effect.StartsWith("red", StringComparison.Ordinal);
         if (redEffect)
@@ -334,7 +387,7 @@ public class WorldBattleCommandsTests
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
             var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
             var compositor = host.Main.WorldBattleView!.Compositor!;
-            if (effect == "opening-palette")
+            if (startsAtNight)
             {
                 AssertThat(host.Main.Dynamic.World.NightPalette).IsTrue();
                 AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
@@ -374,15 +427,18 @@ public class WorldBattleCommandsTests
             {
                 await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
                     && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
-                AssertThat(compositor.Palette.CopyActivePalette()[42] == new PaletteRgb(7, 8, 9))
-                    .OverrideFailureMessage("The private palette intent must be presented before the owned ACK.").IsTrue();
-                AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(effect == "opening-palette");
+                var expected = visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80);
+                AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(expected);
+                AssertThat(host.Main.WorldAppliedNightPalette).IsEqual(visibleNight);
+                AssertThat(host.Main.Dynamic.World.NightPalette).IsEqual(startsAtNight);
                 host.Tap(Key.Space);
                 await host.Wait(() => !host.Main.WorldBattleActive);
             }
             int returned = host.Updates;
             await host.Wait(() => host.Updates >= returned + 4);
-            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0) : new PaletteRgb(7, 8, 9));
+            AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(redEffect ? new PaletteRgb(125, 0, 0)
+                : visibleNight ? new PaletteRgb(7, 8, 9) : new PaletteRgb(126, 40, 80));
+            if (!redEffect) AssertThat(host.Main.Dynamic!.World.NightPalette).IsEqual(effect != "opening-day-flag");
             if (effect == "red-outer")
             {
                 var outerRed = host.Main.ActiveWorldTransition!;
@@ -1230,15 +1286,13 @@ public class WorldBattleCommandsTests
             bool rngDialogue = false,
             bool distinctNightPalette = false,
             Action<PalWorldRoleBaseline>? authorRole = null,
-            Action<Resource, string>? onSaved = null, bool startOnEnter = false)
+            Action<Resource, string>? onSaved = null, bool startOnEnter = false, int turnStartScript = 0)
         {
             this.onSaved = onSaved;
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
+            Save(Synthetic.SyntheticFont.Create(["御剑术"], FakeSha), "Dialogue/Dialogue/Font.tres");
             if (rngDialogue)
             {
-                var font = new PalDialogueFont { SourceIdentity = FakeSha };
-                font.Glyphs.Add(new PalDialogueGlyph { Codepoint = 'A', Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
-                Save(font, "Dialogue/Dialogue/Font.tres");
                 var language = new PalDialogueLanguage { Language = "zh-Hans", SourceIdentity = FakeSha };
                 language.Messages.Add(new PalDialogueMessageRange { StartMessageId = 1, EndMessageId = 1,
                     Entries = [new() { Text = "A" }, new() { Kind = PalDialogueMessageEntry.EntryKind.Clear }, new() { Text = "A" }] });
@@ -1367,8 +1421,8 @@ public class WorldBattleCommandsTests
                 ElementalResistance = new int[5],
             });
             campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = enemyTeamIds ?? [1] });
-            if (battleEndScript != 0)
-                campaign.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, 0, battleEndScript, 0, 0, 0] });
+            if (battleEndScript != 0 || turnStartScript != 0)
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [1, 0, turnStartScript, battleEndScript, 0, 0, 0] });
             campaign.Magics.Add(new PalCampaignMagic
             {
                 MagicId = 10, BaseDamage = 60, Elemental = 0, CostMp = 15,

@@ -174,6 +174,9 @@ public partial class PalBattleHudLayer : Node2D
         StoryBattleSettlementPage? settlementPage = null,
         PalUiBoxDrawPlan? feedbackBox = null)
     {
+        if (font is null && (settlementPage is not null || layout?.SettlementBanner is not null))
+            throw new InvalidDataException("Battle settlement text requires a dialogue font.");
+
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
         activeBoxPlans.Clear();
@@ -408,7 +411,7 @@ public partial class PalBattleHudLayer : Node2D
         if (font is null) return 0;
         int width = 0;
         foreach (var rune in text.EnumerateRunes())
-            if (font.HasGlyph(rune.Value)) width += font.GetGlyph(rune.Value).Width;
+            width += font.GetGlyph(rune.Value).Width;
         return width;
     }
 
@@ -513,9 +516,6 @@ public partial class PalBattleHudLayer : Node2D
     {
         if (font is null || string.IsNullOrEmpty(text))
             return;
-        foreach (var rune in text.EnumerateRunes())
-            if (!font.HasGlyph(rune.Value))
-                return;
         textBuffer.DrawText(font, text, x, y, colorIndex);
     }
 

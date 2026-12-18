@@ -50,7 +50,7 @@ public partial class Main
         public ScreenTransitionSession? FadeToRed;
         public uint RedLastTick;
         public bool PaletteChanged;
-        public int PaletteApplyRevision = -1;
+        public bool AppliedSetPalette;
         public int ActivePaletteId;
         public bool ActiveNightPalette;
         public bool NeedToFadeIn;
@@ -230,8 +230,8 @@ public partial class Main
                 ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.DayNight:
+                // 0x0053/0x0054 select the lighting for a later fade, not the visible LUT.
                 cursor.ActiveNightPalette = intent.NightPalette;
-                ApplyBattlePalette(cursor, compositor);
                 break;
             case BattleVisualIntentKind.FadeToRed:
                 cursor.Canvas.RemapWhiteForRedFade();
@@ -251,10 +251,12 @@ public partial class Main
     {
         if (cursor.NeedToFadeIn) return;
         compositor.SetRedFadeRemap(false);
-        compositor.Palette.SetPalette(BattlePalette(cursor.ActivePaletteId, cursor.ActiveNightPalette));
+        // 0x008B applies the day half without changing the selected day/night flag.
+        compositor.Palette.SetPalette(BattlePalette(cursor.ActivePaletteId, false));
+        cursor.AppliedSetPalette = true;
         cursor.PaletteChanged = true;
         worldAppliedPaletteId = cursor.ActivePaletteId;
-        worldAppliedNightPalette = cursor.ActiveNightPalette;
+        worldAppliedNightPalette = false;
         SyncWorldPaletteColorsFromLut();
     }
 
@@ -312,19 +314,14 @@ public partial class Main
     private bool HandlePrivateBattleAnyKey(InputEventKey key)
     {
         var cursor = WorldBattleMode == StoryBattlePresentation.HookDialogue ? worldBattleCursor : null;
-        bool choice = cursor?.ChoicePending == true;
+        if (cursor is { ChoicePending: true }) return HandleConfirmDialogInput(key, ref cursor.ChoiceDecision);
         bool rng = cursor?.Transition?.RngPlayback is not null;
-        if (!choice && cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
+        if (cursor?.Transition?.Kind != "waitForAnyKey" && !rng) return false;
         if (key.Pressed)
         {
             if (!key.Echo)
             {
-                if (choice)
-                {
-                    if (IsConfirmKey(key)) cursor!.ChoiceDecision = true;
-                    else if (IsCancelKey(key)) cursor!.ChoiceDecision = false;
-                }
-                else if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
+                if (rng) cursor!.RngSkip |= IsConfirmKey(key) || IsCancelKey(key);
                 else if (IsConfirmKey(key) || IsCancelKey(key)) cursor!.AnyKey = true;
             }
             GetViewport().SetInputAsHandled();
@@ -375,12 +372,7 @@ public partial class Main
                 if (sound.SoundId > 0 || sound.Kind == BattleSfxKind.EnemiesCleared)
                     audio?.PlaySound(sound.SoundId, AudioSoundSource.Battle, sound.Kind.ToString());
             if (item.Script?.Audio is { } intent) audio?.PresentScript(intent);
-            if (item.Script?.Visual is { } visual)
-            {
-                ConsumeBattleVisual(cursor, visual);
-                if (visual.Kind is BattleVisualIntentKind.Palette or BattleVisualIntentKind.DayNight)
-                    cursor.PaletteApplyRevision = Math.Max(0, cursor.PaletteApplyRevision) + 1;
-            }
+            if (item.Script?.Visual is { } visual) ConsumeBattleVisual(cursor, visual);
             cursor.EventSequence = item.Sequence;
         }
         if (!cursor.VictoryMusic && request.Session.Settlement is { } victory)
@@ -513,10 +505,18 @@ public partial class Main
             if (Display is not null) Display.ZIndex = 200;
             if (pause.Choice is not null)
             {
-                cursor.ChoicePending = true;
+                if (!cursor.ChoicePending)
+                {
+                    cursor.ChoicePending = true;
+                    WorldConfirmSelectionIsYes = false;
+                    ClearHeldExplorationDirections();
+                    SyncWorldConfirmView();
+                }
+                worldConfirmDialogView?.UpdateBlinkClock(now);
                 if (cursor.ChoiceDecision is not bool decision) return true;
                 cursor.ChoicePending = false;
                 cursor.ChoiceDecision = null;
+                worldConfirmDialogView?.HideDialog();
                 if (!session.SelectChoice(pause.Sequence, decision))
                     throw new InvalidOperationException("Battle choice receipt is stale.");
                 ConsumeBattleEvents(request, cursor, audio);

@@ -190,6 +190,32 @@ public sealed class PlayerSaveWorldRestorePlanTests
     }
 
     [Fact]
+    public void Second_only_follower_round_trips_without_requiring_a_sprite_for_the_empty_first_slot()
+    {
+        var campaign = CampaignFixture.Definition();
+        var bundle = DynamicEventWorld.CreateNewGame(campaign);
+        var script = new TriggerScriptSession(CampaignFixture.MutationEvents(), Language(), bundle.World);
+        script.StartAtAddress(3, 1);
+        Assert.Equal(TriggerScriptPhase.Completed, script.Phase);
+        Assert.True(bundle.World.AcknowledgePlayerSpriteReload());
+        var gate = new ExplorationSaveGate(bundle.RoleLiveState, bundle.InventoryLiveState, bundle.CashLiveState, bundle.World);
+        gate.NotifyProductionUpdateCommitted();
+        var menu = CampaignFixture.SystemSaveMenu(bundle.RoleLiveState);
+        var outcome = gate.TryCapture(gate.CreateRequest(), new ExplorationSaveActivity(null, null, null, menu),
+            1, 1, "campaign/m8@sha256:abcd");
+        Assert.True(outcome.Captured);
+        var decoded = PlayerSaveJson.Decode(PlayerSaveJson.EncodeToUtf8(outcome.Save!), "campaign/m8@sha256:abcd");
+        var restored = PlayerSaveWorldRestorePlan.BuildCampaignWorld(decoded,
+            new PlayerSaveCampaignRestoreContent(campaign,
+                new StaticSceneRules(CampaignFixture.Map(101), campaign.AllObjects.Take(2).ToArray()),
+                WorldFixture.LeaderIdentity(), new HashSet<int> { 101, 102 }, new HashSet<int> { 34 }),
+            PlayerSaveRestorePlan.Build(decoded, CampaignFixture.RoleContent()));
+        Assert.Equal([0, 34], restored.World.Followers);
+        Assert.Throws<InvalidDataException>(() => CampaignFixture.Save(followers: [34, 0]));
+        Assert.Throws<InvalidDataException>(() => CampaignFixture.Save(followers: [0, 0]));
+    }
+
+    [Fact]
     public void CreateNewGame_captures_and_round_trips_through_v2_json_and_campaign_restore()
     {
         var campaign = CampaignFixture.Definition();
@@ -619,7 +645,7 @@ public sealed class PlayerSaveWorldRestorePlanTests
         }
 
         public static TriggerEventCollection MutationEvents() => TriggerEventCollection.Parse("""
-            {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":3,"byteLength":24,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["campaign"]}
+            {"formatVersion":1,"profile":"faithful","source":{"archive":"SSS.MKF","chunk":4,"byteOrder":"little","instructionCount":5,"byteLength":40,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"files":["campaign"]}
             """, new Dictionary<string, string>
             {
                 ["campaign"] = """
@@ -628,7 +654,9 @@ public sealed class PlayerSaveWorldRestorePlanTests
                 "commands":[
                   {"label":"L0000","op":"raw","next":"L0001","source":{"index":0,"opcode":134,"operands":[0,0,0]}},
                   {"label":"L0001","op":"setState","eventObjectId":1,"state":9,"next":"L0002","source":{"index":1,"opcode":73,"operands":[1,9,0]}},
-                  {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}]}
+                  {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L0003","op":"setFollower","spriteNum0":0,"spriteNum1":34,"next":"L0004","source":{"index":3,"opcode":152,"operands":[0,34,0]}},
+                  {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}]}
                 """,
             });
 

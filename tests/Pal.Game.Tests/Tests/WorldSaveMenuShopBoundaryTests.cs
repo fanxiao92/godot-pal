@@ -113,8 +113,18 @@ public class WorldSaveMenuShopBoundaryTests
 
                 AssertThat(host.Main.SaveStorage!.SlotExists(1)).IsFalse();
                 AssertThat(host.Main.SaveStorage!.SlotExists(3)).IsFalse();
+                // Stay on the same list across a digit boundary: four empty slots plus 10.
+                for (int count = 2; count <= 10; count++)
+                {
+                    int before = host.UpdateCount;
+                    host.Tap(Key.Enter);
+                    await host.WaitFor(() => host.UpdateCount > before, "repeat save without closing the slot list");
+                }
+                AssertThat(host.Main.Menu!.Mode).IsEqual(ExplorationMenuMode.SystemMenu);
+                AssertThat(host.Main.MenuView!.RenderedNumberDigitCount).IsEqual(6);
                 // Make the counter distinct from both the slot number and this session's save count.
                 var save = PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(2)!, host.Main.SaveContentIdentity!);
+                AssertThat(save.SavedTimes).IsEqual(10);
                 var frequent = new PlayerSaveV2(save.FormatVersion, 2, 12345, save.ContentIdentity,
                     save.Roles, save.PartyRoleIds, save.Inventory, save.Cash, save.World);
                 AssertThat(host.Main.SaveStorage.WriteSlot(2, PlayerSaveJson.EncodeToUtf8(frequent)).Published).IsTrue();

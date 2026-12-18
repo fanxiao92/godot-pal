@@ -60,6 +60,7 @@ public partial class Main
     private WorldTransitionDriver? worldTriggerTransition;
     private WorldTransitionDriver? worldAutoTransition;
     private WorldTransitionDriver? worldSceneFadeIn;
+    private (TriggerSceneWaitRequest Request, int FramesRemaining)? worldSceneEntryWait;
     private ScreenTransitionSession? worldFadeToRedSession;
     private uint worldFadeToRedLastTickMs;
     private ScreenTransitionSpec? worldAppliedFadeToRedSpec;
@@ -127,8 +128,8 @@ public partial class Main
     /// <summary>Currently parked 0x000A confirm dialog request, if any.</summary>
     public TriggerConfirmRequest? PendingWorldConfirm => ActiveWorldTriggerScript?.PendingConfirm;
     /// <summary>True while a 0x000A confirm dialog is actively parked and awaiting Yes/No input.</summary>
-    public bool WorldConfirmDialogActive =>
-        ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
+    public bool WorldConfirmDialogActive => worldBattleCursor?.ChoicePending == true
+        || ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm, PendingConfirm: not null };
     /// <summary>Visible 98-style confirm box node for 0x000A prompts in canonical world mode.</summary>
     public PalConfirmDialogView? WorldConfirmDialogView => worldConfirmDialogView;
     /// <summary>Current cursor selection of the 0x000A confirm dialog (true = Yes, false = No).</summary>
@@ -466,42 +467,33 @@ public partial class Main
         }
 
         // 3. 0x000A confirm dialog owns direction, confirm, and cancel keys while parked
-        if (ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm })
+        return ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForConfirm }
+            && HandleConfirmDialogInput(key, ref pendingWorldConfirmDecision);
+    }
+
+    private bool HandleConfirmDialogInput(InputEventKey key, ref bool? decision)
+    {
+        for (int i = 0; i < DirectionKeys.Length; i++)
         {
-            for (int i = 0; i < DirectionKeys.Length; i++)
+            if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
+            if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
+            else
             {
-                if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
-                if (key.Pressed)
+                if (!key.Echo)
                 {
-                    if (!key.Echo)
-                    {
-                        WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
-                        SyncWorldConfirmView();
-                    }
-                    GetViewport().SetInputAsHandled();
+                    WorldConfirmSelectionIsYes = !WorldConfirmSelectionIsYes;
+                    SyncWorldConfirmView();
                 }
-                else
-                {
-                    dynamicSession?.Release((ExplorationKey)i);
-                }
-                return true;
-            }
-            if (key.Pressed && !key.Echo && IsConfirmKey(key))
-            {
-                pendingWorldConfirmDecision = WorldConfirmSelectionIsYes;
                 GetViewport().SetInputAsHandled();
-                return true;
-            }
-            if (key.Pressed && !key.Echo && IsCancelKey(key))
-            {
-                pendingWorldConfirmDecision = false;
-                GetViewport().SetInputAsHandled();
-                return true;
             }
             return true;
         }
-
-        return false;
+        if (key.Pressed && !key.Echo && (IsConfirmKey(key) || IsCancelKey(key)))
+        {
+            decision = IsConfirmKey(key) && WorldConfirmSelectionIsYes;
+            GetViewport().SetInputAsHandled();
+        }
+        return true;
     }
 
     private void ProcessWorldScene()
@@ -663,6 +655,8 @@ public partial class Main
             if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
                 throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
+            // A nested onEnter/touch script can park before the outer 0x0009 draws its first frame.
+            worldSceneEntryWait = dynamic.Trigger?.PendingSceneWait is { } wait ? (wait, wait.FramesRemaining) : null;
             worldDrawn = false;
             worldCompositor?.SetRedFadeRemap(false);
             WorldSceneSwitches++;
@@ -1190,13 +1184,14 @@ public partial class Main
             world.AcknowledgePaletteApply(paletteReq.Revision);
         }
 
-        // scene.c PAL_MakeScene (503-508): if fNeedToFadeIn is still armed after returning to clean exploration
-        // (e.g. 0x0050 fadeOut -> 0x0059 enterScene onto a scene with wScriptOnEnter == 0), restore target palette.
+        // scene.c PAL_MakeScene (503-508) also runs inside 0x0009. Its last frame may already
+        // have resumed the script onto a blocking opcode, without returning to exploration.
+        bool entryFrameDrawn = worldSceneEntryWait is { } entry && entry.Request.FramesRemaining < entry.FramesRemaining;
+        if (entryFrameDrawn) worldSceneEntryWait = null;
+        bool exploring = dynamicSession is { Phase: DynamicEventPhase.Exploring, Trigger: null, PendingTrigger: null };
         if (worldCompositor is not null
             && world.NeedToFadeIn
-            && dynamicSession!.Phase == DynamicEventPhase.Exploring
-            && dynamicSession.Trigger is null
-            && dynamicSession.PendingTrigger is null
+            && (exploring || entryFrameDrawn)
             && !world.EnteringScene
             && worldTriggerTransition is null
             && worldAutoTransition is null
@@ -1781,7 +1776,9 @@ public partial class Main
             MainLog.WorldSaveFailed(logger, pending.Slot, write.Reason ?? "unknown");
             return;
         }
-        worldSaveCount++;
+        worldSaveCount = outcome.Save!.SavedTimes;
+        if (worldSlotSavedTimes is not null)
+            worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
         MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
@@ -1831,6 +1828,7 @@ public partial class Main
         // Ensure follower & overridden party role sprites (0x0065) are loaded before building candidate scope
         foreach (int followerSid in save.World.Followers)
         {
+            if (followerSid == 0) continue; // Empty first slot of 0x0098(0, second).
             if (!manifest.ValidFollowerSprites.Contains(followerSid))
                 throw new InvalidDataException($"$.world.followers: follower sprite {followerSid} is not in the prepared follower closure.");
             _ = manifest.EnsureResidentSprite(followerSid, out _);
@@ -1910,6 +1908,7 @@ public partial class Main
         worldAppliedNightPalette = save.World.NightPalette;
         worldAppliedPartyCompositionVersion = newSession.World.PartyCompositionVersion;
         worldSceneFadeIn = null;
+        worldSceneEntryWait = null;
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldFadeToRedSession = null;
@@ -2090,6 +2089,7 @@ public partial class Main
         worldTriggerTransition = null;
         worldAutoTransition = null;
         worldSceneFadeIn = null;
+        worldSceneEntryWait = null;
         worldFadeToRedSession = null;
         worldAppliedFadeToRedSpec = null;
         worldWaveActive = false;

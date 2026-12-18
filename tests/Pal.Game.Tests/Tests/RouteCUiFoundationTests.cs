@@ -431,7 +431,7 @@ public class RouteCUiFoundationTests
         var externalPalette = new PalLutPaletteController();
         var sharedLut = new PalUiLutContext(externalPalette);
         var uiSheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
-        var font = CreateSyntheticFont();
+        var font = Synthetic.SyntheticFont.Create();
         var hud = new PalBattleHudLayer(sharedLut);
         try
         {
@@ -476,6 +476,7 @@ public class RouteCUiFoundationTests
             AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
             AssertThat(hud.ActiveBoxPlans[0].ForegroundCommands[0].FrameIndex).IsEqual(PalUiSpriteSheet.SingleLineLeft);
             AssertThat(hud.LevelUpArrowCount).IsEqual(1);
+            AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("A 升级".Length);
         }
         finally
         {
@@ -483,6 +484,31 @@ public class RouteCUiFoundationTests
             sharedLut.Dispose();
             externalPalette.Dispose();
         }
+    }
+
+    [TestCase("missing")]
+    [TestCase("duplicate")]
+    [TestCase("no-font")]
+    [TestCase("legacy")]
+    public void Battle_settlement_rejects_unrenderable_text_instead_of_silently_dropping_it(string fault)
+    {
+        using var palette = new PalLutPaletteController();
+        using var lut = new PalUiLutContext(palette);
+        var sheet = new PalUiSpriteSheet(CreateSyntheticUiSprite(71));
+        var font = CreateSyntheticFont(); // A and B only
+        if (fault == "duplicate") font.Glyphs.Add(Synthetic.SyntheticFont.CreateGlyph('B'));
+        var hud = new PalBattleHudLayer(lut);
+        try
+        {
+            var page = fault == "legacy" ? null
+                : new StoryBattleSettlementPage.LearnedMagic("A", "A", fault == "missing" ? "AZ" : "B");
+            var layout = BattleHudLayout.Compute(new BattleHudInput(
+                BattleHudMode.Settlement, [], null, BattleHudCommand.Attack, false, null, null, page?.Title ?? "AZ"));
+            AssertThrown(() => hud.Present(layout, sheet, null, [], [], fault == "no-font" ? null : font,
+                settlementPage: page)).IsInstanceOf<InvalidDataException>();
+            if (fault != "legacy") AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual(0);
+        }
+        finally { hud.Free(); }
     }
 
     [TestCase]

@@ -359,12 +359,17 @@ public sealed partial class ClassicBattleSession
         }
     }
 
-    internal void ApplySetupScriptMagics(BattleRoleSnapshot previous, BattleRoleSnapshot next)
+    internal void ApplySetupScriptCastingState(BattleRoleSnapshot previous, BattleRoleSnapshot next)
     {
-        if (previous.Magics.SequenceEqual(next.Magics)) return;
+        bool magicsChanged = !previous.Magics.SequenceEqual(next.Magics);
+        if (!magicsChanged && previous.Mp == next.Mp) return;
         int party = Array.FindIndex(players, player => player.RoleId == next.RoleId);
         if (party < 0) return;
-        players[party] = players[party] with { Magics = Array.AsReadOnly(next.Magics.ToArray()) };
+        if (magicsChanged)
+            players[party] = players[party] with { Magics = Array.AsReadOnly(next.Magics.ToArray()) };
+        // Enemy opening/ready scripts bypass InvokeCombatTriggerScript. Import the resulting
+        // word, not the delta, before selection or execution can read the old combat MP.
+        if (previous.Mp != next.Mp) SetRoleHookMp(party, next.Mp);
     }
 
     private void ExecuteEnemyAttackEquivItem(int itemObjectId, int targetPartyIndex)

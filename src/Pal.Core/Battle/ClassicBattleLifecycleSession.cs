@@ -400,7 +400,7 @@ public sealed class ClassicBattleLifecycleSession
             PrimaryExperience = ApplyExperienceChange(previous.PrimaryExperience, next.PrimaryExperience, merged.PrimaryExperience),
             HiddenExperience = hidden
         });
-        activeCombat!.ApplySetupScriptMagics(previous, next);
+        activeCombat!.ApplySetupScriptCastingState(previous, next);
         Current = View(activeCombat!.Current);
     }
 

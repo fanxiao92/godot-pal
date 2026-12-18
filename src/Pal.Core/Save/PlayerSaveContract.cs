@@ -506,8 +506,10 @@ public sealed class PlayerSaveWorld
             throw new InvalidDataException("$.world.chaseRange: expected a WORD (0..65535).");
         if (chaseSpeedChangeCycles is < 0 or > 65535)
             throw new InvalidDataException("$.world.chaseSpeedChangeCycles: expected a WORD (0..65535).");
-        if (followers is null || followers.Count > PlayerSaveContract.MaxFollowers || followers.Any(id => id is < 1 or > 65535))
-            throw new InvalidDataException($"$.world.followers: expected 0..{PlayerSaveContract.MaxFollowers} nonzero WORDs (1..65535).");
+        // 0x0098 may populate just the second slot. Its leading zero preserves the trail index.
+        if (followers is null || followers.Count > PlayerSaveContract.MaxFollowers
+            || followers.Any(id => id is < 0 or > 65535) || (followers.Count > 0 && followers[^1] == 0))
+            throw new InvalidDataException($"$.world.followers: expected 0..{PlayerSaveContract.MaxFollowers} WORDs; only the first of two slots may be empty.");
         if (trail is null || trail.Count != PlayerSaveContract.TrailLength || trail.Any(slot => slot is null))
             throw new InvalidDataException($"$.world.trail: expected exactly {PlayerSaveContract.TrailLength} non-null trail slots.");
         if (partyOffsetX is < -32768 or > 32767)

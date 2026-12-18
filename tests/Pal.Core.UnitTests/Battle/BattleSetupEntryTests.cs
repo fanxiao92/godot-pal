@@ -1868,6 +1868,42 @@ public sealed class BattleSetupEntryTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Enemy_mp_drain_prevents_selection_or_downgrades_an_already_queued_spell(bool opening)
+    {
+        var scripts = Scripts(
+            Command(1, 0x1C, "changeMp", new() { ["scope"] = 1, ["amount"] = -11 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 3, magicCost: 10,
+            enemy: new ClassicBattleEnemy(7, 0, 10000, 1, 1, 1000, 1)
+                { TurnStartScript = opening ? 1 : 0, ReadyScript = opening ? 0 : 1 });
+        setup = setup with { State = setup.State with
+        {
+            Roles = setup.State.Roles.Select(role => role with { Dexterity = 1 }).ToArray()
+        } };
+        var battle = BattleSession.StartHeadless(setup, data);
+        if (opening)
+        {
+            Assert.Equal(9, battle.Current.Players[0].Mp);
+            Assert.DoesNotContain(battle.QueryCommands(0).Options, o => o.Command.Kind == BattleCommandKind.Magic);
+        }
+        else
+        {
+            battle.SelectMagic(0, 40, 0);
+            Assert.True(battle.Advance());
+            Assert.Equal(ClassicBattleSide.Enemy, battle.Current.LastAction!.Attacker);
+            Assert.Equal(9, battle.Current.Players[0].Mp);
+            Assert.True(battle.Advance());
+            Assert.Equal(1, battle.Current.Players[0].Counts.Attack);
+            Assert.Null(battle.Current.LastAction!.MagicObjectId);
+        }
+        Assert.Equal(9, battle.State.Roles.Single(role => role.RoleId == 0).Mp);
+        Assert.Equal(20, battle.State.Roles.Single(role => role.RoleId == 5).Mp);
+    }
+
     [Fact]
     public void Opening_choice_resumes_before_selection_and_can_finish_without_an_action()
     {
@@ -2255,11 +2291,11 @@ public sealed class BattleSetupEntryTests
         TriggerEventCollection? scripts = null, int battleEndScript = 0, int magicScript = 0,
         int friendDeathScript = 0, ClassicBattleEnemy? enemy = null, int poisonEnemyScript = 0,
         int enemyObjectScript = 0, IReadOnlyList<int>? storeZeroItems = null, DialogueLanguagePackage? language = null,
-        bool includeShops = false)
+        bool includeShops = false, int magicCost = 0)
     {
         var active = Role(0) with { Magics = new[] { 40 }.Concat(new int[31]).ToArray() };
         var spectator = Role(5) with { Hp = 76, MagicPower = 321, Avatar = 987 };
-        var fixedMagic = new BattleMagicRecord(10, 100);
+        var fixedMagic = new BattleMagicRecord(10, 100, costMp: magicCost);
         var content = new TriggerBattleContent([active, spectator],
             [new ClassicBattlePlayer(0, active.Hp, active.MaxHp, 1000, 1000, 1000) { FriendDeathScript = friendDeathScript },
                 new ClassicBattlePlayer(5, spectator.Hp, spectator.MaxHp, 30, 20, 10) { FriendDeathScript = friendDeathScript }],
