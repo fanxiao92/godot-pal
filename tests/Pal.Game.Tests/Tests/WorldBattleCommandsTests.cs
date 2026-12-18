@@ -23,6 +23,21 @@ namespace Pal.Game.Tests;
 [TestCategory("MultiScene")]
 public class WorldBattleCommandsTests
 {
+    // The solo auto-attack fixture earns 80 EXP and crosses one hidden threshold.
+    private static async Task ConfirmAutoBattleRewards(MultiSceneWorldHostTests.WorldHost host)
+    {
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
+        var view = host.Main.WorldBattleView!;
+        AssertThat(view.SettlementPage is StoryBattleSettlementPage.Rewards { Experience: 80, Cash: 150 }).IsTrue();
+        var gain = host.Main.WorldBattle!.Settlement!.Growth.Single().HiddenGains.Single();
+        int entered = host.Updates;
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Updates > entered);
+        AssertThat(host.Main.WorldBattleMode).IsEqual(StoryBattlePresentation.Settlement);
+        AssertThat(view.SettlementPage is StoryBattleSettlementPage.HiddenGain page && page.Amount == gain.Amount).IsTrue();
+        host.Tap(Key.Enter);
+    }
+
     [TestCase(Timeout = 60000)]
     public async Task Presentation_waits_and_real_rng_skip_preserve_identical_owned_result()
     {
@@ -54,8 +69,7 @@ public class WorldBattleCommandsTests
             string fixedData = request.Data.ExportJson();
             AssertThat(accepted).IsEqual(BattleSetupJson.Serialize(request.Setup));
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey");
             int pause = request.Session.PendingPause!.Sequence;
             int parked = host.Updates;
@@ -323,8 +337,7 @@ public class WorldBattleCommandsTests
                     .OverrideFailureMessage("The accepted opening palette must be presented by the battle compositor.").IsTrue();
             }
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             ScreenTransitionSession? red = null;
             if (redEffect)
             {
@@ -423,8 +436,7 @@ public class WorldBattleCommandsTests
             int backups = compositor.BackupCount, screenRestores = compositor.RestoreCount;
             AssertThat(host.Main.Dynamic.World.NeedToFadeIn).IsEqual(fadeBeforeRng);
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "display"
                 && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
             AssertThat(canvas.Revision == 0 && !canvas.HasBackup && host.Main.WorldCutscenePlayer!.RngFramesPresented == 0)
@@ -520,8 +532,7 @@ public class WorldBattleCommandsTests
             var compositor = host.Main.WorldBattleView!.Compositor!;
             int backups = compositor.BackupCount, restores = compositor.RestoreCount;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => request.Session.PendingPause?.Kind == "waitForAnyKey"
                 && host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue);
             AssertThat(compositor.BackupCount == backups + 1 && compositor.RestoreCount == restores + 1
@@ -603,8 +614,7 @@ public class WorldBattleCommandsTests
             var session = host.Main.WorldBattle!;
             var request = host.Main.Dynamic!.Trigger!.PendingBattle!;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.HookDialogue
                 && session.PendingPause?.Kind == "waitForAnyKey");
             int waiting = session.PendingPause!.Sequence;
@@ -762,8 +772,7 @@ public class WorldBattleCommandsTests
             AssertThat(offline.Result!.Outcome).IsEqual(ClassicBattlePhase.Won);
             int automaticUpdates = host.Updates;
             host.Tap(Key.A);
-            await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement);
-            host.Tap(Key.Enter);
+            await ConfirmAutoBattleRewards(host);
             await host.Wait(() => !host.Main.WorldBattleActive);
             AssertThat(host.Updates - automaticUpdates).IsLessEqual(240);
             AssertThat(host.Main.LastWorldBattleOutcome).IsEqual(offline.Result.Outcome);

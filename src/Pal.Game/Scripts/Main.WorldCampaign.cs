@@ -54,7 +54,7 @@ public partial class Main
     private Vector2? worldBattleFleeOrigin;
     private int worldBattleFleePartyIndex = -1;
     private bool worldBattleFleeEscaped;
-    private List<string>? worldBattleSettlementLines;
+    private List<StoryBattleSettlementPage>? worldBattleSettlementPages;
     private int worldBattleSettlementStage;
     private uint worldBattleSettlementShownAt;
     private bool worldBattleSettlementPresented;
@@ -1066,17 +1066,18 @@ public partial class Main
             }
 
             case StoryBattlePresentation.Settlement:
-                if (confirm || unchecked(now - worldBattleSettlementShownAt) >= (worldBattleRequest.IsBoss ? 5500u : 3000u))
+                bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
+                if (confirm || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
                 {
                     worldBattleSettlementStage++;
-                    if (worldBattleSettlementStage < worldBattleSettlementLines!.Count)
+                    if (worldBattleSettlementStage < worldBattleSettlementPages!.Count)
                     {
                         worldBattleSettlementShownAt = now;
                         PresentWorldBattleSettlement();
                     }
                     else
                     {
-                        worldBattleSettlementLines = null;
+                        worldBattleSettlementPages = null;
                         HandleWorldBattleVictoryBoundary();
                         return true;
                     }
@@ -1149,7 +1150,7 @@ public partial class Main
         worldBattleMagicIndex = worldBattleItemIndex = worldBattleAllySlot = 0;
         worldBattleCustomFeedbackDuration = 0;
         worldBattleSettlementPresented = false;
-        worldBattleSettlementLines = null;
+        worldBattleSettlementPages = null;
         worldBattleTargetSlot = worldBattleCycle = 0;
         worldBattleDirection = BattleHudCommand.Attack;
         worldBattleFleeOrigin = null; worldBattleFleeEscaped = false;
@@ -1470,8 +1471,8 @@ public partial class Main
         if (!worldBattleSettlementPresented && lifecycle.Settlement is { } victory)
         {
             worldBattleSettlementPresented = true;
-            worldBattleSettlementLines = BuildWorldSettlementLines(victory);
-            if (worldBattleSettlementLines.Count > 0)
+            worldBattleSettlementPages = BuildWorldSettlementPages(victory);
+            if (worldBattleSettlementPages.Count > 0)
             {
                 worldBattleSettlementStage = 0;
                 worldBattleSettlementShownAt = worldBattleNow;
@@ -1495,26 +1496,56 @@ public partial class Main
             ? StoryBattlePresentation.AttackMenu : StoryBattlePresentation.Resolving;
     }
 
-    private List<string> BuildWorldSettlementLines(ClassicBattleVictorySettlement victory)
+    private List<StoryBattleSettlementPage> BuildWorldSettlementPages(ClassicBattleVictorySettlement victory)
     {
         var words = worldCampaign!.Words;
-        string WordOr(int id, string fallback) => words.TryGetValue(id, out string? v) ? v : fallback;
-        var lines = new List<string>();
+        string Label(int native, int fallback) => words.GetValueOrDefault(native, words[fallback]);
+        string level = Label(48, ExplorationMenuSession.LevelWord);
+        string up = Label(32, PalStoryBattleView.LevelUpWord);
+        string Stat(string track) => track switch
+        {
+            "health" => Label(49, ExplorationMenuSession.HpWord),
+            "magic" => Label(50, ExplorationMenuSession.MpWord),
+            "attack" => Label(51, ExplorationMenuSession.AttackPowerWord),
+            "magicPower" => Label(52, ExplorationMenuSession.MagicPowerWord),
+            "defense" => Label(53, ExplorationMenuSession.DefenseWord),
+            "dexterity" => Label(54, ExplorationMenuSession.DexterityWord),
+            "flee" => Label(55, ExplorationMenuSession.FleeRateWord),
+            _ => throw new InvalidDataException($"Unknown battle growth track '{track}'."),
+        };
+        var pages = new List<StoryBattleSettlementPage>();
         if (victory.ExperienceGranted > 0)
-            lines.Add($"{WordOr(PalStoryBattleView.ExpWord, "EXP")}:{victory.ExperienceGranted} {WordOr(PalStoryBattleView.CashWord, "CASH")}:{victory.CashGranted}");
-        var members = WorldBattleCombat.Players;
+            pages.Add(new StoryBattleSettlementPage.Rewards(Label(30, PalStoryBattleView.ExpWord), victory.ExperienceGranted,
+                Label(9, PalStoryBattleView.CashWord), victory.CashGranted, words.GetValueOrDefault(10, "")));
         foreach (var growth in victory.Growth)
         {
-            int member = 0;
-            for (int i = 0; i < members.Count; i++)
-                if (members[i].RoleId == growth.RoleId) { member = i + 1; break; }
-            if (member == 0) continue;
-            if (growth.LevelAfter > growth.LevelBefore)
-                lines.Add($"{WordOr(PalStoryBattleView.LevelUpWord, "LVUP")}:{member}:{growth.LevelAfter}");
+            string name = growth.NameWord > 0 && words.TryGetValue(growth.NameWord, out string? liveName)
+                ? liveName : words[worldCampaign.ResolveRoleNameWord(growth.RoleId)];
+            if (growth.BeforeLevelUp is { } before && growth.AfterLevelUp is { } after)
+            {
+                pages.Add(new StoryBattleSettlementPage.LevelUp(name + level + up,
+                [
+                    new(level, before.Level, after.Level),
+                    new(Stat("health"), before.Hp, after.Hp, before.MaxHp, after.MaxHp),
+                    new(Stat("magic"), before.Mp, after.Mp, before.MaxMp, after.MaxMp),
+                    new(Stat("attack"), before.Attack, after.Attack),
+                    new(Stat("magicPower"), before.MagicPower, after.MagicPower),
+                    new(Stat("defense"), before.Defense, after.Defense),
+                    new(Stat("dexterity"), before.Dexterity, after.Dexterity),
+                    new(Stat("flee"), before.FleeRate, after.FleeRate),
+                ]));
+            }
+            foreach (var gain in growth.HiddenGains)
+                pages.Add(new StoryBattleSettlementPage.HiddenGain(name + Stat(gain.Track) + up, gain.Amount));
             foreach (int magic in growth.LearnedMagics)
-                lines.Add($"{WordOr(PalStoryBattleView.LearnedMagicWord, "LEARN")}:{member}:{magic}");
+            {
+                // Use the authored object WORD, not a menu's synthetic Magic{id} placeholder.
+                string spell = worldCampaign.Data.GetWord(magic, SelectedLanguage ?? "zh-Hans");
+                if (string.IsNullOrWhiteSpace(spell)) spell = words[ExplorationMenuSession.MagicEntryWord];
+                pages.Add(new StoryBattleSettlementPage.LearnedMagic(name, Label(33, PalStoryBattleView.LearnedMagicWord), spell));
+            }
         }
-        return lines;
+        return pages;
     }
 
     private void PresentWorldBattleSettlement()
@@ -1524,7 +1555,7 @@ public partial class Main
             StoryBattlePresentation.Settlement,
             worldBattleEnemyIdle!,
             highlightedEnemySlot: worldBattleTargetSlot,
-            settlementLine: worldBattleSettlementLines![worldBattleSettlementStage],
+            settlementPage: worldBattleSettlementPages![worldBattleSettlementStage],
             baseScreenWave: worldBattleBaseScreenWave,
             wavePhase: worldBattleWavePhase);
     }
@@ -1670,7 +1701,7 @@ public partial class Main
         worldBattleFleeOrigin = null;
         worldBattleFleePartyIndex = -1;
         worldBattleFleeEscaped = false;
-        worldBattleSettlementLines = null;
+        worldBattleSettlementPages = null;
         worldBattleSettlementStage = 0;
         worldBattleSettlementPresented = false;
         worldBattleTargetSlot = 0;

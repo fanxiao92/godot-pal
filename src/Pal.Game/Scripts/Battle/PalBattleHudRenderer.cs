@@ -124,7 +124,7 @@ public partial class PalBattleHudLayer : Node2D
     }
 
     /// <summary>Validates that <paramref name="sheet"/> contains all required authentic battle UI slices
-    /// (0..8 submenu nine-slice, 18 player box, 19..39 digits/slash, 40..43 command icons, 44..46 single-line box,
+    /// (0..17 submenu and level-up nine-slices, 18 player box, 19..39 digits/slash, 40..43 command icons, 44..46 single-line box,
     /// 47 level-up arrow, 48..53 player faces, 66..69 target arrows). Fails closed on any missing frame
     /// without polluting runtime asset consumption probes.</summary>
     public static void ValidateRequiredBattleUiSlices(PalUiSpriteSheet sheet)
@@ -136,7 +136,7 @@ public partial class PalBattleHudLayer : Node2D
                 throw new InvalidDataException(
                     $"UI sprite {target.SpriteId} is missing required frame {frameIndex} (available frames: {target.FrameCount}).");
         }
-        for (int i = 0; i <= 8; i++) RequireFrame(sheet, i);
+        for (int i = 0; i <= 17; i++) RequireFrame(sheet, i);
         RequireFrame(sheet, SpritePlayerInfoBox);
         for (int i = 19; i <= 39; i++) RequireFrame(sheet, i);
         for (int i = 40; i <= 47; i++) RequireFrame(sheet, i);
@@ -170,7 +170,8 @@ public partial class PalBattleHudLayer : Node2D
         IReadOnlyList<BattleTargetArrowDraw> targetArrows,
         PalDialogueFont? font,
         uint blinkTickMs = 0,
-        IReadOnlyDictionary<int, string>? words = null)
+        IReadOnlyDictionary<int, string>? words = null,
+        StoryBattleSettlementPage? settlementPage = null)
     {
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
@@ -202,7 +203,26 @@ public partial class PalBattleHudLayer : Node2D
         }
 
         // 2. Native battle HUD (command icons, player info boxes, faces, HP/MP numbers, submenu/feedback/settlement boxes)
-        if (layout is not null && uiSheet is not null)
+        if (settlementPage is StoryBattleSettlementPage.Rewards rewards && uiSheet is not null && indexedNumbers is not null)
+        {
+            EmitAmount(rewards.ExperienceLabel, rewards.Experience, "", 60, uiSheet, font, indexedNumbers, defaultSlices);
+            EmitAmount(rewards.CashLabel, rewards.Cash, rewards.Currency, 105, uiSheet, font, indexedNumbers, defaultSlices);
+        }
+        else if (settlementPage is StoryBattleSettlementPage.LevelUp level && uiSheet is not null && indexedNumbers is not null)
+            EmitLevelTable(level, uiSheet, font, indexedNumbers, defaultSlices);
+        else if (settlementPage is StoryBattleSettlementPage.HiddenGain gain && uiSheet is not null && indexedNumbers is not null)
+            EmitAmount(gain.Label, gain.Amount, "", 60, uiSheet, font, indexedNumbers, defaultSlices);
+        else if (settlementPage is StoryBattleSettlementPage.LearnedMagic learned && uiSheet is not null)
+        {
+            int nameWidth = TextWidth(font, learned.RoleName), verbWidth = TextWidth(font, learned.Verb);
+            int width = nameWidth + verbWidth + TextWidth(font, learned.MagicName) + 16;
+            var box = SettlementLineBox(uiSheet, 105, width);
+            int x = (320 - width) / 2, y = box.GetCenter().Y - 8;
+            TryDrawBannerText(font, learned.RoleName, x, y, NormalTextPaletteIndex);
+            TryDrawBannerText(font, learned.Verb, x + nameWidth + 8, y, NormalTextPaletteIndex);
+            TryDrawBannerText(font, learned.MagicName, x + nameWidth + verbWidth + 16, y, 0x1B);
+        }
+        else if (layout is not null && uiSheet is not null)
         {
             if (layout.CommandMenuVisible)
                 EmitCommandIcons(layout, uiSheet, defaultSlices, dimmedSlices);
@@ -220,6 +240,7 @@ public partial class PalBattleHudLayer : Node2D
             if (layout.FeedbackBanner is { } feedback)
                 EmitSingleLineBanner(feedback, uiSheet, font, HighlightTextPaletteIndex);
 
+            // Legacy callers supply only a single localized banner, with no structured rows.
             if (layout.SettlementBanner is { } settlement)
             {
                 EmitSingleLineBanner(settlement, uiSheet, font, NormalTextPaletteIndex);
@@ -347,6 +368,80 @@ public partial class PalBattleHudLayer : Node2D
         }
     }
 
+    private Rect2I SettlementLineBox(PalUiSpriteSheet sheet, int y, int contentWidth)
+    {
+        int sides = sheet.GetSlice(PalUiSpriteSheet.SingleLineLeft).Width + sheet.GetSlice(PalUiSpriteSheet.SingleLineRight).Width;
+        int tile = sheet.GetSlice(PalUiSpriteSheet.SingleLineMid).Width;
+        int length = Math.Clamp((contentWidth + 24 - sides + tile - 1) / tile, 1, (320 - 12 - sides) / tile);
+        var plan = PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I((320 - sides - length * tile) / 2, y), length);
+        activeBoxPlans.Add(plan);
+        return plan.BodyRect;
+    }
+
+    private static int TextWidth(PalDialogueFont? font, string text)
+    {
+        if (font is null) return 0;
+        int width = 0;
+        foreach (var rune in text.EnumerateRunes())
+            if (font.HasGlyph(rune.Value)) width += font.GetGlyph(rune.Value).Width;
+        return width;
+    }
+
+    private void EmitAmount(string label, int amount, string currency, int y, PalUiSpriteSheet sheet, PalDialogueFont? font,
+        IReadOnlyDictionary<(StoryNumberColor Color, int Digit), ImageTexture> numbers, List<(Texture2D, Vector2)> slices)
+    {
+        int currencyWidth = TextWidth(font, currency);
+        int slots = Math.Max(5, amount.ToString(System.Globalization.CultureInfo.InvariantCulture).Length);
+        var box = SettlementLineBox(sheet, y, TextWidth(font, label) + 12 + slots * 6 + currencyWidth);
+        int top = y + (box.Size.Y - 16) / 2;
+        TryDrawBannerText(font, label, box.Position.X + 12, top, NormalTextPaletteIndex);
+        int right = box.End.X - 12 - currencyWidth;
+        RenderedNumberDigitCount += EmitRightAlignedNumber(amount, slots, right - slots * 6, top + 4, StoryNumberColor.Yellow, numbers, slices);
+        TryDrawBannerText(font, currency, right, top, NormalTextPaletteIndex);
+    }
+
+    private void EmitLevelTable(StoryBattleSettlementPage.LevelUp level, PalUiSpriteSheet sheet, PalDialogueFont? font,
+        IReadOnlyDictionary<(StoryNumberColor Color, int Digit), ImageTexture> numbers, List<(Texture2D, Vector2)> slices)
+    {
+        int titleWidth = TextWidth(font, level.Title);
+        var title = SettlementLineBox(sheet, 0, titleWidth);
+        TryDrawBannerText(font, level.Title, (320 - titleWidth) / 2, (title.Size.Y - 16) / 2, NormalTextPaletteIndex);
+
+        // Style 1 (9..17) has its own border dimensions. Leave room for two full WORD fractions.
+        int labelWidth = 0;
+        foreach (var row in level.Rows) labelWidth = Math.Max(labelWidth, TextWidth(font, row.Label));
+        const int start = PalUiSpriteSheet.BoxStyle1Start;
+        int sides = sheet.GetSlice(start).Width + sheet.GetSlice(start + 2).Width;
+        int ends = sheet.GetSlice(start).Height + sheet.GetSlice(start + 6).Height;
+        int tileWidth = sheet.GetSlice(start + 1).Width, tileHeight = sheet.GetSlice(start + 3).Height;
+        int columns = Math.Clamp((labelWidth + 184 - sides + tileWidth - 1) / tileWidth, 1, (308 - sides) / tileWidth);
+        int rows = (162 - ends) / tileHeight;
+        var plan = PalUiBoxDrawer.BuildNineSlicePlan(sheet, new Vector2I((320 - sides - columns * tileWidth) / 2, 32), rows, columns, style: 1);
+        activeBoxPlans.Add(plan);
+        var arrow = sheet.GetSlice(SpriteLevelUpArrow);
+        var slash = sheet.GetSlice(SpriteSlash);
+        int left = plan.BodyRect.End.X - 164;
+        int top = plan.BodyRect.Position.Y + (plan.BodyRect.Size.Y - 142) / 2;
+        for (int i = 0; i < level.Rows.Count; i++)
+        {
+            var row = level.Rows[i];
+            int y = top + 18 * i;
+            TryDrawBannerText(font, row.Label, plan.BodyRect.Position.X + 12, y, 0xBB);
+            EmitValue(row.Before, row.MaxBefore, left, y);
+            slices.Add((arrow.Texture, new Vector2(left + 70, y + 2)));
+            LevelUpArrowCount++;
+            EmitValue(row.After, row.MaxAfter, left + 86, y);
+        }
+
+        void EmitValue(int value, int? max, int x, int y)
+        {
+            RenderedNumberDigitCount += EmitRightAlignedNumber(value, 5, x, y + (max.HasValue ? 2 : 4), StoryNumberColor.Yellow, numbers, slices);
+            if (!max.HasValue) return;
+            slices.Add((slash.Texture, new Vector2(x + 30, y + 4)));
+            RenderedNumberDigitCount += EmitRightAlignedNumber(max.Value, 5, x + 36, y + 6, StoryNumberColor.Blue, numbers, slices);
+        }
+    }
+
     private void EmitNineSliceBanner(
         BattleHudBannerLayout banner,
         PalUiSpriteSheet uiSheet,
@@ -410,7 +505,7 @@ public partial class PalBattleHudLayer : Node2D
         right = 0;
     }
 
-    private static void EmitRightAlignedNumber(
+    private static int EmitRightAlignedNumber(
         int value,
         int maxDigits,
         int originX,
@@ -419,8 +514,8 @@ public partial class PalBattleHudLayer : Node2D
         IReadOnlyDictionary<(StoryNumberColor Color, int Digit), ImageTexture> numberTextures,
         List<(Texture2D, Vector2)> target)
     {
-        int clamped = Math.Clamp(value, 0, 9999);
-        Span<int> digits = stackalloc int[4];
+        int clamped = Math.Clamp(value, 0, maxDigits == 4 ? 9999 : int.MaxValue);
+        Span<int> digits = stackalloc int[10];
         int count = 0;
         do
         {
@@ -428,6 +523,7 @@ public partial class PalBattleHudLayer : Node2D
             clamped /= 10;
         } while (clamped > 0 && count < maxDigits);
 
+        int initialCount = target.Count;
         int startSlot = Math.Max(0, maxDigits - count);
         for (int i = 0; i < count; i++)
         {
@@ -435,6 +531,7 @@ public partial class PalBattleHudLayer : Node2D
             if (numberTextures.TryGetValue((color, digit), out var tex))
                 target.Add((tex, new Vector2(originX + (startSlot + i) * 6, originY)));
         }
+        return target.Count - initialCount;
     }
 
     protected override void Dispose(bool disposing)

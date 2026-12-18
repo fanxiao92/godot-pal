@@ -385,6 +385,84 @@ public class WorldBattleVisualClosureTests
     }
 
     [TestCase]
+    public async Task Victory_pages_render_rewards_growth_and_learned_words_in_order()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, enemyHealth: 10, victoryGrowth: true);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, language: "zh-Hans", battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.TargetMenu);
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.Settlement, maxFrames: 800);
+        var view = host.Main.WorldBattleView!;
+        var hud = view.HudLayer!;
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(2);
+        AssertThat(hud.ActiveBoxPlans.Select(p => p.BodyRect.Position.Y).ToArray()).IsEqual(new[] { 60, 105 });
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(8); // 120 EXP + 12345 cash
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("RewardCoins$".Length);
+        AssertThat(view.SettlementPage).IsEqual(new StoryBattleSettlementPage.Rewards("Reward", 120, "Coins", 12345, "$"));
+
+        async Task Advance()
+        {
+            var previous = view.SettlementPage;
+            host.Tap(Key.Enter);
+            await host.Wait(() => !host.Main.WorldBattleActive || view.SettlementPage != previous);
+        }
+        await Advance();
+        AssertThat(hud.LevelUpArrowCount).IsEqual(8);
+        AssertThat(view.SettlementLine).IsEqual("P1等级Up");
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(2);
+        AssertThat(hud.ActiveBoxPlans[1].ForegroundCommands[0].FrameIndex).IsEqual(9);
+        AssertThat(hud.ActiveBoxPlans[1].TotalRect.End.Y).IsLessEqual(200);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(45); // two levels, four fractions and ten stats
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1等级Up等级HP真气武术灵力防御身法吉运".Length);
+        var level = (StoryBattleSettlementPage.LevelUp)view.SettlementPage!;
+        AssertThat(level.Rows.Select(r => r.Label).ToArray()).IsEqual(new[] { "等级", "HP", "真气", "武术", "灵力", "防御", "身法", "吉运" });
+        AssertThat(level.Rows.Select(r => r.Before).ToArray()).IsEqual(new[] { 1, 100, 50, 100, 60, 50, 80, 99 });
+        var growth = host.Main.WorldBattle!.Settlement!.Growth.Single();
+        var after = growth.AfterLevelUp!;
+        AssertThat(level.Rows.Select(r => r.After).ToArray()).IsEqual(new[]
+            { 2, after.Hp, after.Mp, after.Attack, after.MagicPower, after.Defense, after.Dexterity, 101 });
+        AssertThat(level.Rows[1].MaxBefore!.Value).IsEqual(150);
+        AssertThat(level.Rows[1].MaxAfter!.Value).IsEqual(after.MaxHp);
+        AssertThat(level.Rows[2].MaxBefore!.Value).IsEqual(50);
+        AssertThat(level.Rows[2].MaxAfter!.Value).IsEqual(after.MaxMp);
+
+        await Advance();
+        AssertThat(view.SettlementLine).IsEqual("P1HPUp");
+        AssertThat(view.SettlementPage).IsEqual(new StoryBattleSettlementPage.HiddenGain("P1HPUp", growth.HiddenGains.Single().Amount));
+        AssertThat(hud.ActiveBoxPlans.Count).IsEqual(1);
+        AssertThat(hud.ActiveBoxPlans.Single().BodyRect.Position.Y).IsEqual(60);
+        AssertThat(hud.LevelUpArrowCount).IsEqual(0);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(1);
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1HPUp".Length);
+
+        await Advance();
+        AssertThat(view.SettlementLine).IsEqual("P1LearnSpellB");
+        AssertThat(hud.ActiveBoxPlans.Single().BodyRect.Position.Y).IsEqual(105);
+        AssertThat(hud.TextBuffer.DrawnGlyphCount).IsEqual("P1LearnSpellB".Length);
+        AssertThat(hud.RenderedNumberDigitCount).IsEqual(0);
+        var line = hud.ActiveBoxPlans.Single().BodyRect;
+        AssertThat(Enumerable.Range(line.Position.X, line.Size.X).Any(x =>
+            hud.TextBuffer.GetPixel(x, line.GetCenter().Y).Index == 0x1B)).IsTrue();
+
+        await Advance();
+        AssertThat(host.Main.WorldBattleActive).IsFalse();
+        AssertThat(host.Main.WorldBattlesCompleted).IsEqual(1);
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+    }
+
+    [TestCase]
     public async Task Trance_spell_reloads_the_casters_battle_sprite_on_script_success()
     {
         const string commands = """
@@ -797,7 +875,8 @@ public class WorldBattleVisualClosureTests
             int battlefieldScreenWave = 0,
             bool includeSummonSpell203 = false,
             int enemyTurnStart = 0,
-            int tranceScript = 0)
+            int tranceScript = 0,
+            bool victoryGrowth = false)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -906,7 +985,7 @@ public class WorldBattleVisualClosureTests
             campaign.Enemies.Add(new PalCampaignEnemy
             {
                 EnemyId = 1, IdleFrames = 1, IdleAnimSpeed = 1, AttackFrames = 1,
-                Health = enemyHealth, Exp = 50, Cash = 100, Level = 1,
+                Health = enemyHealth, Exp = victoryGrowth ? 120 : 50, Cash = victoryGrowth ? 12345 : 100, Level = 1,
                 AttackStrength = 15, Defense = 5, Dexterity = 5, FleeRate = 1,
                 MagicId = enemyMagicId, MagicRate = enemyMagicRate, MagicStrength = 25,
                 ElementalResistance = new int[5],
@@ -989,6 +1068,17 @@ public class WorldBattleVisualClosureTests
             campaign.WordsZhHans[101] = "Herb";
             campaign.WordsZhHans[201] = "SpellA";
             campaign.WordsZhHans[202] = "SpellB";
+            if (victoryGrowth)
+            {
+                campaign.Roles[0].LevelUpMagicLevels = [2];
+                campaign.Roles[0].LevelUpMagicIds = [202];
+                campaign.WordsDat[30] = "Reward";
+                campaign.WordsDat[9] = "Coins";
+                campaign.WordsDat[10] = "$";
+                campaign.WordsDat[32] = "Up";
+                campaign.WordsDat[33] = "Learn";
+                campaign.WordsDat[49] = "HP";
+            }
             Save(campaign, "CampaignData/PalCampaignData.tres");
 
             if (battlefieldFbps is { Count: > 0 })

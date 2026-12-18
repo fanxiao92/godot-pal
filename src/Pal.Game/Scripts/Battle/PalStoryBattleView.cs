@@ -14,6 +14,18 @@ namespace Pal.Game.Battle;
 
 public enum StoryBattlePresentation { AttackMenu, TargetMenu, Resolving, Feedback, HookDialogue, Settlement, MagicMenu, ItemMenu, AllyTargetMenu, RoundBoundary, MiscMenu }
 
+/// <summary>Localized victory pages in PAL_BattleWon display order. Numeric fields use native digits.</summary>
+public abstract record StoryBattleSettlementPage(string Title)
+{
+    public sealed record Rewards(string ExperienceLabel, int Experience, string CashLabel, int Cash, string Currency)
+        : StoryBattleSettlementPage(ExperienceLabel);
+    public sealed record GrowthRow(string Label, int Before, int After, int? MaxBefore = null, int? MaxAfter = null);
+    public sealed record LevelUp(string Heading, IReadOnlyList<GrowthRow> Rows) : StoryBattleSettlementPage(Heading);
+    public sealed record HiddenGain(string Label, int Amount) : StoryBattleSettlementPage(Label);
+    public sealed record LearnedMagic(string RoleName, string Verb, string MagicName)
+        : StoryBattleSettlementPage(RoleName + Verb + MagicName);
+}
+
 public enum StoryBattleSpriteKind { Enemy, Player, Summon, Magic, PreMagic, AttackEffect, ConfusedHitEffect }
 
 /// <summary>One Y-sorted battle sprite entry emitted in DrawSnapshot (battle.c:434-501).</summary>
@@ -338,7 +350,8 @@ public partial class PalStoryBattleView : Node2D
         int highlightedAllySlot = 0,
         BattleHudCommand? activeCommand = null,
         StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
-        uint hudTickMs = 0)
+        uint hudTickMs = 0,
+        StoryBattleSettlementPage? settlementPage = null)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
@@ -361,7 +374,8 @@ public partial class PalStoryBattleView : Node2D
         activeWavePhase = wavePhase;
         NumberDigits = numberDigits ?? Array.Empty<StoryNumberDigit>();
         FeedbackWord = feedbackWord;
-        SettlementLine = settlementLine;
+        SettlementPage = mode == StoryBattlePresentation.Settlement ? settlementPage : null;
+        SettlementLine = SettlementPage?.Title ?? settlementLine;
 
         ApplyPersistentBackgroundBakeIfDue();
         DispatchTriggeredSfx();
@@ -421,7 +435,8 @@ public partial class PalStoryBattleView : Node2D
 
     public IReadOnlyList<StoryNumberDigit> NumberDigits { get; private set; } = Array.Empty<StoryNumberDigit>();
     public int? FeedbackWord { get; private set; }
-    /// <summary>The current victory-settlement line (authored WORD labels plus numbers); null outside Settlement.</summary>
+    public StoryBattleSettlementPage? SettlementPage { get; private set; }
+    /// <summary>Current settlement title, or the legacy single-line presentation.</summary>
     public string? SettlementLine { get; private set; }
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
     public BattleHudLayoutSnapshot? HudLayout { get; private set; }
@@ -815,7 +830,8 @@ public partial class PalStoryBattleView : Node2D
                 arrows,
                 battleFont,
                 hudTickMs,
-                battleWords);
+                battleWords,
+                SettlementPage);
         }
     }
 
@@ -1055,6 +1071,7 @@ public partial class PalStoryBattleView : Node2D
         NumberDigits = Array.Empty<StoryNumberDigit>();
         FeedbackWord = null;
         SettlementLine = null;
+        SettlementPage = null;
         HudLayout = null;
         battleFontGlyphCache = null;
         fleePresentation = null;
