@@ -33,9 +33,9 @@ public partial class Main
     // 0x0007 world battle state
     private TriggerBattleRequest? worldBattleRequest;
     private CheckedBattleVisualProfile? worldBattleVisual;
-    private CheckedBattleVisualTeam? worldBattleTeam;
+    private CheckedBattleVisualTeam? worldBattleTeam => worldBattleView?.ActiveTeam;
     private PalStoryBattleView? worldBattleView;
-    private StoryEnemyIdleState[]? worldBattleEnemyIdle;
+    private StoryEnemyIdleState[]? worldBattleEnemyIdle => worldBattleView?.EnemyIdle;
     private StoryBattlePoseClock worldBattlePoseClock;
     private StoryBattlePoseClock worldBattleOuterClock;
     private bool worldBattleOuterDue;
@@ -847,6 +847,7 @@ public partial class Main
                 {
                     var before = WorldBattleCombat;
                     if (!ResolveBattleAction(worldBattleRequest, worldBattleCursor!, out before, out var previousAction)) break;
+                    worldBattleView!.SyncEnemies(WorldBattleCombat);
                     playersBefore = before.Players.Select(m => m.Hp).ToArray();
                     enemiesBefore = before.Enemies.Select(s => s.Hp).ToArray();
                     var fleeCandidate = WorldBattleCombat.LastFleeAttempt;
@@ -1102,7 +1103,6 @@ public partial class Main
     private void BeginNativeBattlePresentation(TriggerBattleRequest pending, Color[] palette,
         CheckedBattleVisualProfile visual, AudioStateMachine audio, Pal.Core.Cutscene.IndexedCanvas64K canvas, uint now)
     {
-        var team = visual.Teams[pending.EnemyTeamId];
         var maxHps = pending.Session.Current.Players.Select(player => player.MaxHp).ToArray();
         var playerNames = pending.Session.Current.Players.Select(player => player.RoleId).Select((roleId, idx) =>
         {
@@ -1122,7 +1122,7 @@ public partial class Main
                 maxHps,
                 visual,
                 pending.EnemyTeamId,
-                playerNames);
+                playerNames, worldCampaign);
         }
         catch { view.ReleaseTextures(); view.Free(); throw; }
         audio.EnterBattle();
@@ -1137,9 +1137,8 @@ public partial class Main
             NeedToFadeIn = dynamicSession?.World.NeedToFadeIn ?? false
         };
         worldBattleVisual = visual;
-        worldBattleTeam = team;
         worldBattleView = view;
-        worldBattleEnemyIdle = team.EnemySlots.Select(slot => new StoryEnemyIdleState(slot.IdleFrames, slot.IdleAnimSpeed)).ToArray();
+        view.SyncEnemies(pending.Session.Current);
         AdvanceWorldBattleEnemies(); AdvanceWorldBattleEnemies();
         worldBattleOuterClock = StoryBattlePoseClock.Start(now);
         worldBattleOuterDue = false;
@@ -1168,7 +1167,7 @@ public partial class Main
         Display?.SetProcess(false);
         if (worldCompositor is not null) worldCompositor.Visible = true;
         AddChild(view);
-        view.Present(pending.Session.Current, WorldBattleMode.Value, worldBattleEnemyIdle, highlightedEnemySlot: worldBattleTargetSlot,
+        view.Present(pending.Session.Current, WorldBattleMode.Value, view.EnemyIdle, highlightedEnemySlot: worldBattleTargetSlot,
             baseScreenWave: worldBattleBaseScreenWave, wavePhase: worldBattleWavePhase, hudTickMs: now);
     }
 
@@ -1657,8 +1656,6 @@ public partial class Main
         worldBattleCursor = null;
         worldBattleRequest = null;
         worldBattleVisual = null;
-        worldBattleTeam = null;
-        worldBattleEnemyIdle = null;
         worldBattleEnemyPresentation = null;
         worldBattleEnemyFriendlyFirePresentation = null;
         worldBattlePlayerPresentation = null;

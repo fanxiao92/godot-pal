@@ -359,6 +359,36 @@ public class WorldBattleVisualClosureTests
     }
 
     [TestCase]
+    public async Task Opening_summon_and_transformation_use_live_enemy_sprites_offsets_and_clocks_before_selection()
+    {
+        const string commands = """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0002","source":{"index":1,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"enemySummon","objectId":302,"count":1,"failTarget":null,"next":"L0004","source":{"index":3,"opcode":158,"operands":[302,1,0]}},
+              {"label":"L0004","op":"enemyTransform","objectId":302,"next":"L0005","source":{"index":4,"opcode":159,"operands":[302,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """;
+        using var fixture = new M14WorldFixture(1, commands, enemySpriteIds: [1, 2], enemyTurnStart: 3);
+        using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+            assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
+        await host.Wait(() => host.Main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => host.Main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        var view = host.Main.WorldBattleView!;
+        AssertThat(host.Main.WorldBattle!.Current.Enemies.Select(e => e.Id).ToArray()).IsEqual(new[] { 2, 2, 1 });
+        var enemies = view.DrawSnapshot.SortedSprites.Where(e => e.Kind == StoryBattleSpriteKind.Enemy)
+            .OrderBy(e => e.SlotOrIndex).ToArray();
+        AssertThat(enemies.Length).IsEqual(3);
+        AssertThat(enemies.Select(e => e.SpriteId ?? -1).ToArray()).IsEqual(new[] { 2, 2, 1 });
+        AssertThat(enemies.Select(e => (int)e.Position.Y).ToArray()).IsEqual(new[] { 113, 113, 120 });
+        AssertThat(view.Compositor!.BattleSpriteCount).IsEqual(4);
+        AssertThat(view.DrawSnapshot.EnemyIdleCounters[1]).IsGreater(0);
+    }
+
+    [TestCase]
     public void World_battle_enforces_conditional_fail_closed_for_battle_sprites_and_skips_legal_empty_abc_chunk_zero()
     {
         using var fixture = new M14WorldFixture(
@@ -709,7 +739,8 @@ public class WorldBattleVisualClosureTests
             bool includeMissingEnemy2Team3 = false,
             bool includeDialogueResources = false,
             int battlefieldScreenWave = 0,
-            bool includeSummonSpell203 = false)
+            bool includeSummonSpell203 = false,
+            int enemyTurnStart = 0)
         {
             Directory.CreateDirectory(ProjectSettings.GlobalizePath(RootUri));
 
@@ -835,11 +866,11 @@ public class WorldBattleVisualClosureTests
                 campaign.Objects.Add(new PalCampaignObject { ObjectId = 300, View = "enemy", RawWords = [0, 0, 0, 0, 0, 0, 0] });
                 campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 2, Enemies = [300] });
             }
-            if (includeMissingEnemy2Team3)
+            if (includeMissingEnemy2Team3 || enemyTurnStart != 0)
             {
                 campaign.Enemies.Add(new PalCampaignEnemy
                 {
-                    EnemyId = 2, IdleFrames = 1, IdleAnimSpeed = 1, AttackFrames = 1,
+                    EnemyId = 2, IdleFrames = 2, IdleAnimSpeed = 5, AttackFrames = 1, YPosOffset = 65529,
                     Health = 50, Exp = 10, Cash = 10, Level = 1,
                     AttackStrength = 5, Defense = 5, Dexterity = 5, FleeRate = 1,
                     ElementalResistance = new int[5],
@@ -847,7 +878,13 @@ public class WorldBattleVisualClosureTests
                 campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 3, Enemies = [2] });
             }
 
-            if (enemyBattleEndScript > 0)
+            if (enemyTurnStart != 0)
+            {
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 301, View = "enemy", RawWords = [1, 0, enemyTurnStart, 0, 0, 0, 0] });
+                campaign.Objects.Add(new PalCampaignObject { ObjectId = 302, View = "enemy", RawWords = [2, 0, 0, 0, 0, 0, 0] });
+                campaign.EnemyTeams.Add(new PalCampaignEnemyTeam { TeamId = 1, Enemies = [301, 0, 1] });
+            }
+            else if (enemyBattleEndScript > 0)
             {
                 // Enemy object 301 -> EnemyId=1, ScriptOnBattleEnd = enemyBattleEndScript
                 campaign.Objects.Add(new PalCampaignObject { ObjectId = 301, View = "enemy", RawWords = [1, 0, 0, enemyBattleEndScript, 0, 0, 0] });

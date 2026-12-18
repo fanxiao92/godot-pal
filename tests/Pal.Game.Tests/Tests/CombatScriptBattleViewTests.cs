@@ -176,6 +176,10 @@ public class CombatScriptBattleViewTests
             AssertThat(after.PartyBoosts.Count).IsEqual(1);
             AssertThat(after.PartyBoosts[0]).IsEqual(20);
             AssertThat(after.PartyEnemies.Count).IsEqual(3);
+            AssertThat(after.SortedSprites.Where(s => s.Kind == StoryBattleSpriteKind.Enemy)
+                .Select(s => s.SlotOrIndex).Order().ToArray()).IsEqual(new[] { 0, 1, 2 });
+            AssertThat(after.EnemyIdleFrames.Count).IsEqual(3);
+            AssertThat(view.Compositor!.BattleSpriteCount).IsEqual(3);
             AssertThat(after.PartyEnemies[0].Hp).IsEqual(30);
             AssertThat(after.PartyEnemies[1].Hp).IsEqual(30);
             AssertThat(after.PartyEnemies[2].Hp).IsEqual(30);
