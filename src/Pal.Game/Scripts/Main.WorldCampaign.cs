@@ -841,6 +841,7 @@ public partial class Main
                 }
                 ClassicBattleAction? presented = null;
                 BattleCooperativeMagicResult? cooperation = null;
+                (BattleStealResult Result, Vector2 Position)? theft = null;
                 ClassicBattleFleeAttempt? presentedFlee = null;
                 BattleSimulatedMagicEvent? presentedSimulated = null;
                 int[] playersBefore = [], enemiesBefore = [];
@@ -863,6 +864,11 @@ public partial class Main
                         presented = actionCandidate;
                         if (!ReferenceEquals(WorldBattleCombat.LastCooperativeMagic, previousAction.LastCooperativeMagic))
                             cooperation = WorldBattleCombat.LastCooperativeMagic;
+                        if (actionCandidate.Attacker == ClassicBattleSide.Player
+                            && WorldBattleCombat.LastStealResult is { EnemySlot: >= 0 } steal
+                            && !ReferenceEquals(steal, previousAction.LastStealResult)
+                            && steal.EnemySlot < worldBattleTeam!.EnemySlots.Count)
+                            theft = (steal, worldBattleTeam.EnemySlots[steal.EnemySlot].EnemyPosition);
                         break;
                     }
                     var simCandidate = WorldBattleCombat.LastSimulatedMagic;
@@ -926,7 +932,7 @@ public partial class Main
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
                 var magicVisualSpec = action.MagicObjectId is int magicObjectId
                     ? ResolveWorldMagicVisual(lifecycle, magicObjectId) : null;
-                if (magicVisualSpec is not null || action.ItemObjectId is not null)
+                if (magicVisualSpec is not null || action.ItemObjectId is not null || theft is not null)
                 {
                     worldBattleNumbers.BeginAction();
                     worldBattleFeedbackBorn = false;
@@ -937,7 +943,7 @@ public partial class Main
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
                         playersBefore, enemiesBefore, combat, magicVisualSpec, cooperation,
-                        worldBattleSpellWasEnemy ? worldBattleTeam!.EnemySlots[action.ActorIndex] : null);
+                        worldBattleSpellWasEnemy ? worldBattleTeam!.EnemySlots[action.ActorIndex] : null, theft);
                     if (!worldBattleSpellWasEnemy) AdvanceWorldBattleEnemies();
                     WorldBattleMode = StoryBattlePresentation.Feedback;
                     worldBattlePoseClock = StoryBattlePoseClock.Start(now);
@@ -1289,6 +1295,7 @@ public partial class Main
             escapePresentation: escapeSnap,
             spellPresentation: activeMode == StoryBattlePresentation.Feedback ? worldBattleAction?.Spell : null,
             actionPoses: activeMode == StoryBattlePresentation.Feedback ? worldBattleAction?.Poses : null,
+            loot: activeMode == StoryBattlePresentation.Feedback ? worldBattleAction?.Loot : null,
             baseScreenWave: worldBattleBaseScreenWave,
             wavePhase: worldBattleWavePhase,
             commandMenuLabel: BuildWorldBattleCommandMenuLabel(activeMode),

@@ -111,6 +111,8 @@ public partial class PalStoryBattleView : Node2D
     private PalUiSpriteSheet? uiSpriteSheet;
     private PalUiLutContext? hudLutContext;
     private PalBattleHudLayer? hudLayer;
+    private BattleStealResult? shownLoot;
+    private (BattleHudBannerLayout Banner, PalUiBoxDrawPlan Box)? lootWindow;
     private uint hudTickMs;
     public bool HasNativeUiSprites => uiSpriteSheet is not null
         && uiSpriteSheet.HasFrame(PalBattleHudLayer.SpritePlayerInfoBox)
@@ -352,7 +354,7 @@ public partial class PalStoryBattleView : Node2D
         StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
         uint hudTickMs = 0,
         StoryBattleSettlementPage? settlementPage = null,
-        IReadOnlyList<StoryBattleActorPose>? actionPoses = null)
+        IReadOnlyList<StoryBattleActorPose>? actionPoses = null, BattleStealResult? loot = null)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
@@ -381,6 +383,18 @@ public partial class PalStoryBattleView : Node2D
         ApplyPersistentBackgroundBakeIfDue();
         DispatchTriggeredSfx();
         BuildDrawSnapshot(actionPoses);
+        if (!ReferenceEquals(shownLoot, loot))
+        {
+            shownLoot = loot;
+            lootWindow = null;
+            if (loot is { Succeeded: true } && (loot.StolenItemId > 0 || loot.StolenCash > 0) && uiSpriteSheet is not null)
+            {
+                string reward = loot.StolenItemId > 0 ? battleWords[loot.StolenItemId] : $"{loot.StolenCash} {battleWords[10]}";
+                lootWindow = PalBattleHudLayer.LootBanner(uiSpriteSheet, battleFont, $"{battleWords[34]} {reward}");
+            }
+        }
+        if (lootWindow is { } window && HudLayout is not null)
+            HudLayout = HudLayout with { FeedbackBanner = window.Banner };
         SubmitToRouteCCompositor();
         QueueRedraw();
     }
@@ -850,7 +864,7 @@ public partial class PalStoryBattleView : Node2D
                 battleFont,
                 hudTickMs,
                 battleWords,
-                SettlementPage);
+                SettlementPage, lootWindow?.Box);
         }
     }
 
@@ -1089,6 +1103,8 @@ public partial class PalStoryBattleView : Node2D
         dispatchedSfxIds.Clear();
         NumberDigits = Array.Empty<StoryNumberDigit>();
         FeedbackWord = null;
+        shownLoot = null;
+        lootWindow = null;
         SettlementLine = null;
         SettlementPage = null;
         HudLayout = null;

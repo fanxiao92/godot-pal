@@ -24,7 +24,9 @@ public class BattleActionPresentationTests
               {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
               {"label":"L0002","op":"addItem","itemId":101,"count":1,"next":"L0003","source":{"index":2,"opcode":31,"operands":[101,1,0]}},
               {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
-              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+              {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0005","op":"stealFromEnemy","stealRate":10,"next":"L0006","source":{"index":5,"opcode":106,"operands":[10,0,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
             ]
             """)
         .WithEventObject1Trigger(1)
@@ -39,7 +41,8 @@ public class BattleActionPresentationTests
             MagicId = 30, BaseDamage = 25, CostMp = 10, Effect = 3, Type = (int)BattleMagicType.Normal,
         }));
 
-    private static async Task<List<StoryBattleDrawSnapshot>> PlayRound(SyntheticCampaignFixture fixture, Action<BattleSession> select)
+    private static async Task<List<StoryBattleDrawSnapshot>> PlayRound(SyntheticCampaignFixture fixture,
+        Action<BattleSession> select, Action<Main>? observe = null)
     {
         using var host = new MultiSceneWorldHostTests.WorldHost(fixture.CreateConfiguration(language: "en", battleSeed: 1));
         var main = host.Main;
@@ -52,7 +55,10 @@ public class BattleActionPresentationTests
         void Sample()
         {
             if (main.WorldBattleMode == StoryBattlePresentation.Feedback)
+            {
                 frames.Add(main.WorldBattleView!.DrawSnapshot);
+                observe?.Invoke(main);
+            }
         }
         main.UpdateCompleted += Sample;
         try
@@ -64,6 +70,81 @@ public class BattleActionPresentationTests
             return frames;
         }
         finally { main.UpdateCompleted -= Sample; }
+    }
+
+    private static SyntheticCampaignBuilder Theft(int item, int count) => Campaign()
+        .WithRoles(roles => { roles[1].Magics[0] = 300; roles[1].Dexterity = 500; })
+        .WithObjects(objects =>
+        {
+            objects.Single(o => o.ObjectId == 300).RawWords[2] = 5;
+            objects.Single(o => o.ObjectId == 101).RawWords[6] = 9;
+        })
+        .WithMagics(magics => magics.Single().BaseDamage = 0)
+        .WithWords("en", words => { words[34] = "Took"; words[101] = "Herb"; words[10] = "Coins"; })
+        .WithEnemies(enemies =>
+        {
+            enemies[0].StealItemId = item;
+            enemies[0].StealItemCount = count;
+            // Keep the follow-up action but isolate this round from physical MISS/CRIT banners.
+            enemies[0].MagicId = 0xFFFF;
+            enemies[0].MagicRate = 10;
+        });
+
+    private static void TrySteal(BattleSession battle)
+    {
+        battle.SelectDefend(0);
+        battle.SelectMagic(1, 300, 0);
+        battle.SelectItem(2, 101, 0);
+    }
+
+    [TestCase(101, 1, Timeout = 30000)]
+    [TestCase(0, 30, Timeout = 30000)]
+    [TestCase(0, 1, Timeout = 30000)]
+    public async Task Theft_shows_localized_loot_once_after_return_only_for_positive_gains(int item, int count)
+    {
+        using var fixture = Theft(item, count).Build();
+        var banners = new List<string?>();
+        BattleStealResult? result = null;
+        bool centered = false;
+        var frames = await PlayRound(fixture, TrySteal, main =>
+        {
+            result ??= main.WorldBattle!.Current.LastStealResult;
+            var view = main.WorldBattleView!;
+            banners.Add(view.HudLayout!.FeedbackBanner?.Text);
+            if (banners[^1] is not null)
+                centered |= view.HudLayer!.ActiveBoxPlans.Any(p => p.BodyRect.Position.Y == 40 && Math.Abs(p.BodyRect.GetCenter().X - 160) <= 1)
+                    && view.HudLayer.TextBuffer.DrawnGlyphCount > 0;
+        });
+        AssertThat(result?.Succeeded == true).IsTrue();
+        AssertThat(frames.Any(f => f.PartyPlayers[1].Frame == 10)).IsTrue();
+        if (item == 0 && count == 1)
+        {
+            AssertThat(result!.StolenCash).IsEqual(0);
+            AssertThat(banners.All(text => text is null)).IsTrue();
+            return;
+        }
+        string expected = item == 101 ? "Took Herb" : $"Took {result!.StolenCash} Coins";
+        int first = banners.FindIndex(text => text != null);
+        int last = banners.FindLastIndex(text => text != null);
+        AssertThat(first > frames.FindLastIndex(f => f.PartyPlayers[1].Frame == 10)).IsTrue();
+        AssertThat(banners.Skip(first).Take(last - first + 1).All(text => text == expected)).IsTrue();
+        AssertThat(centered).IsTrue();
+        AssertThat(last < frames.FindIndex(f => f.PartyPlayers[2].Frame == 5)).IsTrue();
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Empty_pockets_still_show_the_attempt_once_without_a_reward_banner()
+    {
+        using var fixture = Theft(101, 0).Build();
+        bool banner = false;
+        var frames = await PlayRound(fixture, TrySteal, main => banner |= main.WorldBattleView!.HudLayout!.FeedbackBanner != null);
+        var attempt = frames.Where(f => f.PartyPlayers[1].Frame == 10).ToArray();
+        AssertThat(attempt.Select(f => (int)f.PartyPlayers[1].Position.X).Distinct().ToArray())
+            .IsEqual(new[] { 172, 164, 155, 145, 134, 122, 121 });
+        AssertThat(attempt.Any(f => f.PartyPlayers[1].Position == new Vector2(122, 114) && f.EnemyColorShift == 6)).IsTrue();
+        AssertThat(frames.Zip(frames.Skip(1)).Count(pair => pair.First.PartyPlayers[1].Frame != 10 && pair.Second.PartyPlayers[1].Frame == 10)).IsEqual(1);
+        AssertThat(frames.FindIndex(f => f.PartyPlayers[2].Frame == 5) > frames.FindLastIndex(f => f.PartyPlayers[1].Frame == 10)).IsTrue();
+        AssertThat(banner).IsFalse();
     }
 
     [TestCase(false, Timeout = 30000)]

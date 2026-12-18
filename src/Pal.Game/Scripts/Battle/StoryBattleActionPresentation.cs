@@ -22,7 +22,8 @@ internal sealed class StoryBattleActionPresentation
     private readonly ClassicBattleView? combat;
     private int? enemyFrame;
     private readonly IReadOnlyList<Vector2I> origins;
-    private readonly int lead, tail;
+    private readonly int lead, tail, resultPose;
+    private readonly (BattleStealResult Result, Vector2 Position)? theft;
     private StoryBattlePoseClock clock;
     private StoryBattleSpellPresentation? spell;
 
@@ -32,14 +33,18 @@ internal sealed class StoryBattleActionPresentation
     public StoryBattleSpellSnapshot? Spell => clock.Pose < lead ? preparation : spell?.Current;
     public int[] PlayersBefore { get; }
     public int[] EnemiesBefore { get; }
-    public bool ResultVisible => spell is null && clock.Pose >= lead;
-    public bool IsCompleted => ResultVisible && clock.Pose >= lead + tail;
+    public BattleStealResult? Loot => ResultVisible && clock.Pose == resultPose
+        && theft is { Result: { Succeeded: true } result } && (result.StolenItemId > 0 || result.StolenCash > 0)
+        ? result : null;
+    public bool ResultVisible => spell is null && clock.Pose >= resultPose;
+    public bool IsCompleted => ResultVisible && clock.Pose >= resultPose + tail;
     public IReadOnlyList<StoryBattleActorPose> Poses { get; private set; } = [];
 
     public StoryBattleActionPresentation(uint now, Func<uint, StoryBattleSpellPresentation>? startSpell,
         IReadOnlyList<Vector2I> origins, int[] playersBefore, int[] enemiesBefore,
         ClassicBattleView? combat = null, BattleMagicVisualSpec? visual = null,
-        BattleCooperativeMagicResult? cooperation = null, CheckedBattleVisualEnemySlot? enemy = null)
+        BattleCooperativeMagicResult? cooperation = null, CheckedBattleVisualEnemySlot? enemy = null,
+        (BattleStealResult Result, Vector2 Position)? theft = null)
     {
         this.startSpell = startSpell;
         this.origins = origins;
@@ -72,6 +77,8 @@ internal sealed class StoryBattleActionPresentation
             lead = summon ? 7 : BattleMagicCastSegmentSpec.CanonicalPreMagicFrames;
             tail = 4 + 5;
         }
+        this.theft = theft;
+        resultPose = lead + (theft is not null ? 10 : 0);
         clock = StoryBattlePoseClock.Start(now);
         if (lead == 0) spell = startSpell?.Invoke(now);
         else if (visual is not null) preparation = StoryBattleSpellSnapshot.Preparing(visual, origins.Count);
@@ -81,6 +88,8 @@ internal sealed class StoryBattleActionPresentation
     // Return true only for a newly delivered fighter pose, never for a held render frame.
     public bool Advance(uint now)
     {
+        // The centered result window holds its own elapsed time, not 35 render updates.
+        if (Loot is not null && unchecked(now - clock.PoseStartedAt) < 1400u) return false;
         if (spell is not null)
         {
             int previous = spell.EffectStep;
@@ -114,7 +123,21 @@ internal sealed class StoryBattleActionPresentation
         }
         if (action is not { Attacker: ClassicBattleSide.Player } || combat is null) return;
         var poses = new List<StoryBattleActorPose>();
-        if (action is { ItemObjectId: not null, TargetsAlly: false })
+        if (theft is { } attempt && spell is null && clock.Pose >= lead)
+        {
+            int step = clock.Pose - lead;
+            if (step < 9)
+            {
+                int target = attempt.Result.EnemySlot;
+                int offset = (target - action.ActorIndex) * 8;
+                int moves = Math.Min(5, step);
+                int distance = moves * 8 + moves * (moves - 1) / 2 + (step > 5 ? 1 : 0);
+                Vector2 position = attempt.Position + new Vector2(64 - offset - distance, 22 + offset - 4 * moves);
+                poses.Add(new(ClassicBattleSide.Player, action.ActorIndex, position - (Vector2)origins[action.ActorIndex], 10));
+                if (step == 5) poses.Add(new(ClassicBattleSide.Enemy, target, Vector2.Zero, null, 6));
+            }
+        }
+        else if (action is { ItemObjectId: not null, TargetsAlly: false })
         {
             if (clock.Pose < lead + 4)
             {
@@ -147,7 +170,7 @@ internal sealed class StoryBattleActionPresentation
                     poses.Add(new(ClassicBattleSide.Player, i, Vector2.Zero, null, DisplayedHp: PlayersBefore[i]));
 
         // Keep only the struck slots bound through the three recoil poses and the return.
-        int hit = clock.Pose - lead;
+        int hit = clock.Pose - resultPose;
         if (hit < 4)
         {
             int x = !ResultVisible ? 0 : hit switch { 0 => -8, 1 => -4, 2 => -6, _ => 0 };

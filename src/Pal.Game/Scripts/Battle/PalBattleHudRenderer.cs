@@ -171,7 +171,8 @@ public partial class PalBattleHudLayer : Node2D
         PalDialogueFont? font,
         uint blinkTickMs = 0,
         IReadOnlyDictionary<int, string>? words = null,
-        StoryBattleSettlementPage? settlementPage = null)
+        StoryBattleSettlementPage? settlementPage = null,
+        PalUiBoxDrawPlan? feedbackBox = null)
     {
         lutContext.SetSelectedBlinkSlot(SelectedBlinkClock.ComputeSlot(blinkTickMs));
 
@@ -238,7 +239,15 @@ public partial class PalBattleHudLayer : Node2D
                 EmitNineSliceBanner(submenu, uiSheet, font, HighlightTextPaletteIndex);
 
             if (layout.FeedbackBanner is { } feedback)
-                EmitSingleLineBanner(feedback, uiSheet, font, HighlightTextPaletteIndex);
+            {
+                if (feedbackBox is null) EmitSingleLineBanner(feedback, uiSheet, font, HighlightTextPaletteIndex);
+                else
+                {
+                    activeBoxPlans.Add(feedbackBox);
+                    if (font is not null)
+                        textBuffer.DrawText(font, feedback.Text, feedback.TextBounds.X, feedback.TextBounds.Y, HighlightTextPaletteIndex);
+                }
+            }
 
             // Legacy callers supply only a single localized banner, with no structured rows.
             if (layout.SettlementBanner is { } settlement)
@@ -368,12 +377,28 @@ public partial class PalBattleHudLayer : Node2D
         }
     }
 
-    private Rect2I SettlementLineBox(PalUiSpriteSheet sheet, int y, int contentWidth)
+    internal static (BattleHudBannerLayout Banner, PalUiBoxDrawPlan Box) LootBanner(PalUiSpriteSheet sheet,
+        PalDialogueFont? font, string text)
+    {
+        int width = TextWidth(font, text);
+        var box = CenteredLineBox(sheet, 40, width);
+        var body = box.BodyRect;
+        var bounds = new HudRect(body.Position.X, body.Position.Y, body.Size.X, body.Size.Y);
+        var label = new HudRect((320 - width) / 2, body.GetCenter().Y - 8, width, 16);
+        return (new(bounds, label, text), box);
+    }
+
+    private static PalUiBoxDrawPlan CenteredLineBox(PalUiSpriteSheet sheet, int y, int contentWidth)
     {
         int sides = sheet.GetSlice(PalUiSpriteSheet.SingleLineLeft).Width + sheet.GetSlice(PalUiSpriteSheet.SingleLineRight).Width;
         int tile = sheet.GetSlice(PalUiSpriteSheet.SingleLineMid).Width;
         int length = Math.Clamp((contentWidth + 24 - sides + tile - 1) / tile, 1, (320 - 12 - sides) / tile);
-        var plan = PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I((320 - sides - length * tile) / 2, y), length);
+        return PalUiBoxDrawer.BuildSingleLinePlan(sheet, new Vector2I((320 - sides - length * tile) / 2, y), length);
+    }
+
+    private Rect2I SettlementLineBox(PalUiSpriteSheet sheet, int y, int contentWidth)
+    {
+        var plan = CenteredLineBox(sheet, y, contentWidth);
         activeBoxPlans.Add(plan);
         return plan.BodyRect;
     }
