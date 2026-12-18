@@ -243,7 +243,7 @@ public partial class Main
             _ => false
         };
         // A summoned follow-up has its own visual object; selectors retain the accepted action's identity.
-        if (!matched || (point.MagicObjectId is int magic && worldBattleSpellPresentation?.MagicObjectId != magic)) return;
+        if (!matched || (point.MagicObjectId is int magic && worldBattleAction?.MagicObjectId != magic)) return;
         if (point.Round is int round && presentationRequest!.Session.Current.Round != round) return;
         if (point.ActionOrdinal is int ordinal && presentationRequest!.Session.Events.Count(item =>
             item.Kind == "action" && item.Sequence <= BattlePresentationActionSequence) != ordinal) return;

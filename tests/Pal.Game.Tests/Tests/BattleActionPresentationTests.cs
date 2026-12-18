@@ -1,0 +1,91 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using GdUnit4;
+using Godot;
+using Pal.Core.Battle;
+using Pal.Core.Events;
+using Pal.Game.Battle;
+using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
+using static GdUnit4.Assertions;
+
+namespace Pal.Game.Tests;
+
+[TestSuite, RequireGodotRuntime]
+[TestCategory("Battle")]
+public class BattleActionPresentationTests
+{
+    private static SyntheticCampaignBuilder Campaign() => SyntheticCampaignFixture.Create()
+        .WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setParty","roleId0":1,"roleId1":2,"roleId2":3,"next":"L0002","source":{"index":1,"opcode":117,"operands":[1,2,3]}},
+              {"label":"L0002","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0003","source":{"index":2,"opcode":7,"operands":[1,0,0]}},
+              {"label":"L0003","op":"end","mode":"keep","next":null,"source":{"index":3,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """)
+        .WithEventObject1Trigger(1)
+        .WithEnemies(enemies => enemies[0].Health = 2000)
+        .WithFireEffects(3)
+        .WithObjects(objects => objects.Add(new PalCampaignObject
+        {
+            ObjectId = 300, View = "magic", RawWords = [30, 0, 0, 0, 0, 0, 0],
+        }))
+        .WithMagics(magics => magics.Add(new PalCampaignMagic
+        {
+            MagicId = 30, BaseDamage = 25, CostMp = 10, Effect = 3, Type = (int)BattleMagicType.Normal,
+        }));
+
+    private static async Task<List<StoryBattleDrawSnapshot>> PlayRound(SyntheticCampaignFixture fixture, Action<BattleSession> select)
+    {
+        using var host = new MultiSceneWorldHostTests.WorldHost(fixture.CreateConfiguration(language: "en", battleSeed: 1));
+        var main = host.Main;
+        await host.Wait(() => main.Dynamic is { Phase: DynamicEventPhase.Exploring });
+        host.Tap(Key.Enter);
+        await host.Wait(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu);
+        var battle = main.WorldBattle!;
+        int round = battle.Current.Round;
+        var frames = new List<StoryBattleDrawSnapshot>();
+        void Sample()
+        {
+            if (main.WorldBattleMode == StoryBattlePresentation.Feedback)
+                frames.Add(main.WorldBattleView!.DrawSnapshot);
+        }
+        main.UpdateCompleted += Sample;
+        try
+        {
+            select(battle);
+            while (battle.Current.SelectingPlayerIndex is int next) battle.SelectDefend(next);
+            await host.Wait(() => main.WorldBattleMode == StoryBattlePresentation.AttackMenu && battle.Current.Round > round, 2400);
+            frames.Add(main.WorldBattleView!.DrawSnapshot);
+            return frames;
+        }
+        finally { main.UpdateCompleted -= Sample; }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Cooperation_moves_only_actual_contributors_before_fire_and_returns_them_afterwards()
+    {
+        using var fixture = Campaign().WithRoles(roles =>
+        {
+            roles[0].CooperativeMagic = 300;
+            roles[1].Hp = 10;
+            roles[2].Hp = 25; // eligible before the cost, dying afterwards
+        }).Build();
+        var frames = await PlayRound(fixture, battle => battle.SelectCooperativeMagic(0, 0));
+        int fire = frames.FindIndex(frame => frame.ActiveSpell?.FireEffectId == 3);
+        AssertThat(fire >= 0).IsTrue();
+        AssertThat(frames.Take(fire).Any(frame => frame.PlayerPosition == new Vector2(184, 176))).IsTrue();
+        AssertThat(frames.Take(fire).Any(frame => frame.PlayerFrame == 5 && frame.PlayerColorShift == 6)).IsTrue();
+        AssertThat(frames[fire].PlayerPosition).IsEqual(new Vector2(208, 157));
+        AssertThat(frames[fire].PlayerFrame).IsEqual(6);
+        AssertThat(frames[fire].PartyPlayers[2].Position).IsEqual(new Vector2(260, 183));
+        AssertThat(frames[fire].PartyPlayers[2].Frame).IsEqual(5);
+        AssertThat(frames.Where(f => f.ActiveSpell != null).All(f => f.PartyPlayers[1].Frame != 5)).IsTrue();
+        AssertThat(frames.Skip(fire).Any(frame => frame.PlayerPosition == new Vector2(184, 176))).IsTrue();
+        AssertThat(frames[^1].PlayerPosition).IsEqual(new Vector2(180, 180));
+        AssertThat(frames[^1].PartyPlayers[2].Position).IsEqual(new Vector2(270, 146));
+    }
+}

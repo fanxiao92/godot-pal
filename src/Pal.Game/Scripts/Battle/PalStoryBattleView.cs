@@ -351,7 +351,8 @@ public partial class PalStoryBattleView : Node2D
         BattleHudCommand? activeCommand = null,
         StoryEnemyFriendlyFireSnapshot? enemyFriendlyFirePresentation = null,
         uint hudTickMs = 0,
-        StoryBattleSettlementPage? settlementPage = null)
+        StoryBattleSettlementPage? settlementPage = null,
+        IReadOnlyList<StoryBattleActorPose>? actionPoses = null)
     {
         this.hudTickMs = hudTickMs;
         this.combat = combat; this.mode = mode;
@@ -379,7 +380,7 @@ public partial class PalStoryBattleView : Node2D
 
         ApplyPersistentBackgroundBakeIfDue();
         DispatchTriggeredSfx();
-        BuildDrawSnapshot();
+        BuildDrawSnapshot(actionPoses);
         SubmitToRouteCCompositor();
         QueueRedraw();
     }
@@ -441,10 +442,10 @@ public partial class PalStoryBattleView : Node2D
     public StoryBattleDrawSnapshot DrawSnapshot { get; private set; }
     public BattleHudLayoutSnapshot? HudLayout { get; private set; }
 
-    private void BuildDrawSnapshot()
+    private void BuildDrawSnapshot(IReadOnlyList<StoryBattleActorPose>? actionPoses)
     {
         // Either side can have multiple actors independently; scalar fields project actor zero.
-        bool party = combat.Players.Count > 1 || combat.Enemies.Count > 1;
+        bool party = combat.Players.Count > 1 || combat.Enemies.Count > 1 || actionPoses is { Count: > 0 };
         var action = combat.LastAction;
         var partyPlayers = party ? PlayerDraws(action) : Array.Empty<StoryActorDraw>();
         var partyEnemies = party ? EnemyDraws(action) : Array.Empty<StoryActorDraw>();
@@ -482,6 +483,20 @@ public partial class PalStoryBattleView : Node2D
         }
         if (party)
         {
+            if (actionPoses is not null)
+            {
+                foreach (var pose in actionPoses)
+                {
+                    var draws = pose.Side == ClassicBattleSide.Player ? partyPlayers : partyEnemies;
+                    var actor = draws[pose.Slot];
+                    draws[pose.Slot] = actor with
+                    {
+                        Position = actor.Position + pose.Offset,
+                        Frame = pose.Frame ?? actor.Frame,
+                        ColorShift = pose.Shift != 0 ? pose.Shift : actor.ColorShift,
+                    };
+                }
+            }
             php = partyPlayers[0].Hp; ehp = partyEnemies[0].Hp;
             pf = partyPlayers[0].Frame; player = partyPlayers[0].Position; playerShift = partyPlayers[0].ColorShift;
             ef = partyEnemies[0].Frame; enemy = partyEnemies[0].Position; enemyShift = partyEnemies[0].ColorShift;
