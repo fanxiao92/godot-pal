@@ -579,6 +579,89 @@ public class MultiSceneWorldHostTests
     }
 
     [TestCase(Timeout = 60000)]
+    public async Task Ride_moves_the_mount_and_camera_but_keeps_the_party_seated_through_a_layer_change()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingMovement is not null);
+            var frames = new List<(int Camera, bool Walking, int Leader, int Partner, int RelativeX)>();
+            void Sample()
+            {
+                var plan = host.Main.WorldRenderPlan!;
+                if (plan.CameraX <= frames.Count * 8) return;
+                var partner = plan.Commands.Single(c => c.Source == SceneDrawSource.Leader && c.ResourceId == 2);
+                frames.Add((plan.CameraX, world.IsPartyWalking, plan.LeaderFrameIndex, partner.FrameIndex,
+                    world.PartyMemberPoses[0].X - world.Leader.X));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((8, false, 9, 7, 16), (16, false, 9, 7, 16),
+                (24, false, 9, 7, 16), (32, false, 9, 7, 16));
+            AssertThat(world.Objects[0].X).IsEqual(176);
+            AssertThat((int)world.Leader.Layer).IsEqual(16);
+        }, (0x0075, """{"op":"setParty","roleId0":1,"roleId1":2,"roleId2":0}"""),
+           (0x0046, """{"op":"setPartyPos","x":5,"y":7,"h":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":1,"gesture":4,"memberIndex":1}"""),
+           (0x0044, """{"op":"rideEventObject","x":6,"y":8,"h":0}"""),
+           (0x006E, """{"op":"moveParty","xOffset":0,"yOffset":0,"layerUnits":2}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_scroll_and_scene_fade_present_each_auto_step_on_the_same_update()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            var npc = world.Objects.Single(o => o.Id == 2);
+            int Left() => host.Main.WorldRenderPlan!.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2).Left;
+            int initial = Left();
+            var frames = new List<(int Camera, int Npc, int PaletteStep)>();
+            void Sample()
+            {
+                if (npc.X > 224 + frames.Count)
+                    frames.Add((host.Main.WorldRenderPlan!.CameraX, Left() - initial, host.Main.ActiveWorldTransition?.CurrentStep ?? 0));
+            }
+            host.Main.UpdateCompleted += Sample;
+            try { await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey"); }
+            finally { host.Main.UpdateCompleted -= Sample; }
+            AssertThat(frames.ToArray()).ContainsExactly((4, -3, 0), (8, -6, 0), (12, -9, 0),
+                (12, -8, 1), (12, -7, 2), (12, -6, 3), (12, -5, 4));
+            AssertThat(npc.X).IsEqual(231);
+            AssertThat((int)host.Main.WorldCompositor!.Palette.ActivePalette[0].G).IsEqual(30);
+        }, (0x0024, """{"op":"setAutoEntry","eventObjectId":2,"entry":5}"""),
+           (0x007F, """{"op":"moveViewport","xOffset":4,"yOffset":0,"frames":3}"""),
+           (0x0093, """{"op":"sceneFade","step":16}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":2,"xOffset":1,"yOffset":0}"""),
+           (0x0003, """{"op":"goto","to":"L0005","limit":0}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_fade_to_red_finishes_once_before_the_next_instruction()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            var world = host.Main.Dynamic!.World;
+            await host.Wait(() => host.Main.ActiveWorldTransition is { CurrentStep: > 0 });
+            var red = host.Main.ActiveWorldTransition!;
+            AssertThat(red.IsCompleted).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            AssertThat(world.NightPalette).IsFalse();
+            await host.Wait(() => red.CurrentStep >= 16);
+            AssertThat(world.NightPalette).IsFalse();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("fadeToRed");
+            await host.Wait(() => world.NightPalette);
+            AssertThat(red.CurrentStep).IsEqual(32);
+            AssertThat(ReferenceEquals(red, host.Main.ActiveWorldTransition)).IsTrue();
+            AssertThat(host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind).IsEqual("waitForAnyKey");
+        }, (0x004F, """{"op":"fadeToRed"}"""),
+           (0x0054, """{"op":"useNightPalette"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
     public async Task Trigger_fade_to_scene_replaces_an_older_backup_once_before_fading()
     {
         const string redraw = """{"op":"redraw","delayUnits":1,"updateGestures":0}""";
@@ -601,6 +684,37 @@ public class MultiSceneWorldHostTests
            (0x0065, """{"op":"setPlayerSprite","playerRole":0,"spriteNum":22,"reload":1}"""),
            (0x0005, redraw),
            (0x009B, """{"op":"fadeToScene"}"""));
+    }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Trigger_enabled_wait_enters_the_new_scene_then_runs_touch_and_auto_before_resuming()
+    {
+        await RunVisualTrigger(async host =>
+        {
+            await host.Wait(() => host.Main.ActiveWorldTriggerScript?.PendingTransition?.Kind == "waitForAnyKey");
+            var world = host.Main.Dynamic!.World;
+            AssertThat(host.Main.ActiveScene!.SceneId).IsEqual(3);
+            AssertThat(world.EnteringScene).IsFalse();
+            AssertThat(world.CurrentScene!.OnEnter).IsEqual(10);
+            var npc = world.Objects.Single();
+            AssertThat((npc.Id, npc.TriggerEntry, npc.AutoEntry, npc.X)).IsEqual((4, 14, 15, 145));
+            AssertThat(host.Main.WorldRenderPlan!.LeaderFrameIndex).IsEqual(7);
+            AssertThat(host.Main.ActiveWorldTriggerScript!.Caller).IsEqual(1);
+        }, (0x006D, """{"op":"setSceneScripts","sceneId":3,"onEnter":7,"onTeleport":0}"""),
+           (0x0059, """{"op":"changeScene","sceneId":3}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":9,"memberIndex":0}"""),
+           (0x0009, """{"op":"waitUpdate","frames":1,"runTriggers":1,"updateGestures":1}"""),
+           (0x004D, """{"op":"waitForAnyKey"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0040, """{"op":"setTriggerMode","eventObjectId":4,"mode":6}"""),
+           (0x0025, """{"op":"setTriggerEntry","eventObjectId":4,"entry":11}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0, """{"op":"end","mode":"keep"}"""),
+           (0x0015, """{"op":"setPartyFacing","direction":0,"gesture":7,"memberIndex":0}"""),
+           (0x0024, """{"op":"setAutoEntry","eventObjectId":4,"entry":14}"""),
+           (1, """{"op":"end","mode":"advance"}"""),
+           (0x007D, """{"op":"moveObject","eventObjectId":4,"xOffset":1,"yOffset":0}"""),
+           (0, """{"op":"end","mode":"keep"}"""));
     }
 
     [TestCase(Timeout = 60000)]

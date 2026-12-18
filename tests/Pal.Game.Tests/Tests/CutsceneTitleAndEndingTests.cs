@@ -28,7 +28,7 @@ namespace Pal.Game.Tests;
 /// - WIN95 intro sequence (1.avi/RNG 6 -> 2.avi/FBP 3+4+0x49+0x47 -> Main Menu FBP 2)
 ///   and Title Main Menu ("新的故事" New Game + "旧的回忆" 5-slot Load Save)
 /// - Zero-breaking direct world automation entry compatibility
-/// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003B-0x003D(RngWord!=0) / 0x0005 dialog RNG coordination
+/// - 0x0036/0x0037 RNG playback, 0x0076 clear screen, and 0x003C/0x003D RNG portraits / 0x0005 restoration
 /// - 0x00A0 ending completion: automation host emits EndingCompleted and stops without GetTree().Quit();
 ///   title-menu host emits EndingCompleted and returns to Title Main Menu.</summary>
 [TestSuite, RequireGodotRuntime, GodotExceptionMonitor]
@@ -477,8 +477,8 @@ public class CutsceneTitleAndEndingTests
         // Object 1 trigger (L0001):
         //   L0001: 0x0036 setPlayingRng(1)
         //   L0002: 0x0037 playRng(start=0, end=0, speed=16)  -> paints frame 0 & frame 1 onto 64KB CutsceneCanvas
-        //   L0003: 0x003B setDialog(box="center", rngWord=1) -> backs up CutsceneCanvas & enters PlayingRng=true
-        //   L0004: 0x0005 redraw(frames=1)                   -> restores CutsceneCanvas backup (RestoreRngBackup=true)
+        //   L0003: RNG portrait backs up the still frame.
+        //   L0004: restoring it must ignore the normal redraw delay.
         //   L0005: 0x0076 showFbp(fbpId=0xFFFF)              -> WIN95 clears CutsceneCanvas to 0 (ScreenClearRevision++)
         //   L0006: end keep
         using var world = new SyntheticCutsceneWorldFixture(
@@ -488,8 +488,8 @@ public class CutsceneTitleAndEndingTests
                 (0x0000, """{"op":"end","mode":"keep"}"""),
                 (0x0036, """{"op":"setPlayingRng","rngId":1}"""),
                 (0x0037, """{"op":"playRng","startFrame":0,"endFrame":0,"speed":16}"""),
-                (0x003B, """{"op":"setDialog","box":"center","color":0,"rngWord":1}"""),
-                (0x0005, """{"op":"redraw","delayUnits":1,"updateGestures":0}"""),
+                (0x003C, """{"op":"setDialog","box":"upper","portraitId":1,"color":0,"rngWord":1}"""),
+                (0x0005, """{"op":"redraw","delayUnits":100,"updateGestures":1}"""),
                 (0x0076, """{"op":"showFbp","fbpId":65535,"fade":0}"""),
                 (0x0000, """{"op":"end","mode":"keep"}""")));
         using var cutscenes = new SyntheticCutsceneFixture(outputUri: world.AssetRootUri + "/Cutscenes");
@@ -502,8 +502,11 @@ public class CutsceneTitleAndEndingTests
 
         // Trigger Object 1 to run the full RNG -> dialog backup -> 0x0005 restore -> 0x0076 clear chain
         host.Tap(Key.Enter);
-        await host.Wait(() => host.Main.Dynamic!.World.ScreenClearRevision >= 1
-            && host.Main.Dynamic.Trigger is null);
+        await host.Wait(() => host.Main.Dynamic!.World.ScreenRestoreRevision == 1);
+        int restoredAt = host.Updates;
+        await host.Wait(() => host.Updates > restoredAt);
+        AssertThat(host.Main.Dynamic!.World.ScreenClearRevision).IsEqual(1);
+        await host.Wait(() => host.Main.Dynamic.Trigger is null);
 
         host.AssertHealthy();
         AssertThat(host.Main.Dynamic!.World.CurrentPlayingRng).IsEqual(1);
@@ -1053,6 +1056,8 @@ public class CutsceneTitleAndEndingTests
                 font.Glyphs.Add(new PalDialogueGlyph { Codepoint = rune.Value, Width = 8, Height = 15, RowBytes = 1, Bitmap = new byte[15] });
             }
             SaveAt(assetRootUri + "/Dialogue/Dialogue/Font.tres", font);
+            SaveAt(assetRootUri + "/Dialogue/Dialogue/Portrait-001.tres",
+                Synthetic.SyntheticIndexedFrame.CreateDialogueImage(48, 48, 21, sha));
             SaveAt(assetRootUri + "/Dialogue/Dialogue/Language.zh-Hans.tres", new PalDialogueLanguage { FormatVersion = 1, Language = "zh-Hans", SourceIdentity = sha });
             for (int i = 0; i < 3; i++)
             {

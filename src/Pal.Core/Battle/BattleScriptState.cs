@@ -171,6 +171,7 @@ internal sealed class BattleScriptState
             case "fadeToRed":
                 context.SetFadedToRed();
                 RecordWorldEffect(command, context.Caller);
+                outcome = new(next, Transition: new(Guid.NewGuid(), command.Position, command.Op, 0));
                 break;
             case "setPlayingRng":
                 currentPlayingRng = command.Value;
@@ -187,8 +188,7 @@ internal sealed class BattleScriptState
             }
             case "redraw":
                 RecordWorldEffect(command, context.Caller);
-                outcome = new(next, Transition: new(Guid.NewGuid(), command.Position, command.Op,
-                    (command.Frames == 0 ? 1 : command.Frames) * 60, RestoreRngBackup: context.PlayingRng));
+                outcome = new(next, Transition: TriggerTransitionRequest.Redraw(command, context.PlayingRng));
                 break;
             case "fadeOut":
             case "fadeIn":

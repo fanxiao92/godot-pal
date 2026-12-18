@@ -11,9 +11,26 @@ internal sealed record PartyRideStep(PartyMovementValues Party, NpcMovementPose 
 /// <summary>The existing PAL party movement and gesture rules over independent value fields.</summary>
 internal static class PartyMovementRules
 {
-    internal static PartyMovementValues SetFollowers(PartyMovementValues party, int first, int second) =>
-        SyncMembers(party with { Followers = first == 0 && second == 0 ? [] :
-            Array.AsReadOnly(second > 0 ? new[] { first, second } : new[] { first }) }, true);
+    internal static PartyMovementValues SetFollowers(PartyMovementValues party, int first, int second)
+    {
+        // 0x0098 writes only non-zero slots. A second-only change leaves the first pose intact.
+        var members = party.Members.Where(p => !p.IsFollower).ToList();
+        int[] followers = second > 0 ? [first == 0 ? party.Followers.FirstOrDefault() : first, second]
+            : first > 0 ? [first] : [];
+        for (int i = 0; i < followers.Length; i++)
+        {
+            int slot = party.Roles.Count + i;
+            if (i == 0 && first == 0
+                && party.Members.FirstOrDefault(p => p.IsFollower && p.PartyIndex == slot) is { IsFollower: true } existing)
+            {
+                members.Add(existing);
+                continue;
+            }
+            var trail = party.Trail[3 + i];
+            members.Add(new(slot, true, followers[i], trail.X, trail.Y, trail.Direction, 0, 0));
+        }
+        return party with { Followers = Array.AsReadOnly(followers), Members = members.AsReadOnly() };
+    }
 
     internal static PartyMovementValues ShiftTrail(PartyMovementValues party, int x, int y, int direction)
     {
@@ -96,7 +113,7 @@ internal static class PartyMovementRules
     }
 
     internal static PartyRideStep RideTowards(PartyMovementValues party, NpcMovementPose mount,
-        int targetX, int targetY, int speed, StaticSceneRules? rules)
+        int targetX, int targetY, int speed)
     {
         int xOffset = targetX - party.X, yOffset = targetY - party.Y;
         if (xOffset == 0 && yOffset == 0) return new(party, mount, true, false);
@@ -106,7 +123,10 @@ internal static class PartyMovementRules
         int nextX = unchecked((short)(party.X + dx)), nextY = unchecked((short)(party.Y + dy));
         party = ShiftTrail(party, nextX, nextY, dir) with { X = nextX, Y = nextY, Direction = dir };
         mount = mount with { X = unchecked((ushort)(mount.X + dx)), Y = unchecked((ushort)(mount.Y + dy)) };
-        return new(Gestures(party, true, rules), mount, nextX == targetX && nextY == targetY, true);
+        // PAL_PartyRideEventObject moves the viewport, not the riders' screen positions or frames.
+        var riders = party.Members.Select(p => p with { X = p.X + dx, Y = p.Y + dy }).ToArray();
+        return new(party with { Members = Array.AsReadOnly(riders), Walking = false },
+            mount, nextX == targetX && nextY == targetY, true);
     }
 
     internal static PartyMovementValues MoveBy(PartyMovementValues party, int xOffset, int yOffset,
@@ -116,9 +136,11 @@ internal static class PartyMovementRules
         bool moved = xOffset != 0 || yOffset != 0;
         party = party with { X = unchecked((short)(party.X + xOffset)), Y = unchecked((short)(party.Y + yOffset)),
             Layer = unchecked((ushort)(layerUnits * 8)), StepPhase = moved ? (party.StepPhase + 1) % 4 : party.StepPhase };
-        return Gestures(party, moved, rules);
+        // 0x006E always shifts the trail, but only an actual move updates gestures.
+        return moved ? Gestures(party, true, rules) : party;
     }
-    internal static PartyMovementValues SyncMembers(PartyMovementValues party, bool preserveExistingPositions, bool gathered = false)
+    internal static PartyMovementValues SyncMembers(PartyMovementValues party, bool preserveExistingPositions,
+        bool gathered = false, int firstFollowerTrailSlot = 3)
     {
         if ((party.Roles.Count > 1 || party.Followers.Count > 0) && party.Trail.Count != 5)
             throw new InvalidDataException("Party member projection requires five captured trail slots.");
@@ -149,7 +171,7 @@ internal static class PartyMovementRules
 
         for (int fi = 0; fi < party.Followers.Count; fi++)
         {
-            int trailSlot = Math.Min(3 + fi, party.Trail.Count - 1);
+            int trailSlot = Math.Min(firstFollowerTrailSlot + fi, party.Trail.Count - 1);
             var trail = party.Trail[trailSlot];
             int x = gathered ? party.X : trail.X;
             int y = gathered ? party.Y : trail.Y;

@@ -521,7 +521,10 @@ public partial class Main
                         dialogue.Context.DelayMilliseconds, dialogue.Context.Box);
                     cursor.Display = new(Guid.NewGuid(), dialogue.Context,
                         [new(new("battle", "setup", pause.ScriptAddress), 0, 1)], dialogue.Content, display);
-                    var portrait = dialogue.Context.PortraitId == 0 ? null : dynamicPortraits![dialogue.Context.PortraitId];
+                    int portraitId = dialogue.Context.PortraitId;
+                    Resources.PalDialogueIndexedImage? portrait = null;
+                    if (portraitId != 0 && (dynamicPortraits is null || !dynamicPortraits.TryGetValue(portraitId, out portrait)))
+                        throw new System.IO.InvalidDataException($"Battle script {pause.ScriptAddress}: missing bound dialogue portrait {portraitId}.");
                     Display.Start(cursor.Display, dynamicFont!, portrait, dynamicPrompts!, dynamicPalette!);
                     Display.SetProcess(true);
                 }
@@ -553,7 +556,14 @@ public partial class Main
                     cursor.ResolvedScreenTransition = transition.ScreenTransition ?? ResolveBattleScreenTransition(cursor, transition);
                     cursor.ScreenTransitionResolved = true;
                 }
-                if (transition.Kind == "showCollectedItem")
+                if (transition.Kind == "fadeToRed")
+                {
+                    // The script's visual intent already started the only red-fade clock.
+                    if (cursor.FadeToRed is null)
+                        throw new InvalidOperationException("Battle red fade requires its visual intent.");
+                    if (!cursor.FadeToRed.IsCompleted) return true;
+                }
+                else if (transition.Kind == "showCollectedItem")
                 {
                     if (!StepCollectedItem(transition.Parameter, now, ref cursor.Deadline)) return true;
                     Display!.SetProcess(false);
@@ -577,7 +587,8 @@ public partial class Main
                 {
                     if (!StepBattleRng(request, cursor, rngPlayback, now)) return true;
                 }
-                else
+                // ConsumeBattleEvents already restored the RNG canvas. No map redraw delay applies.
+                else if (!transition.RestoreRngBackup)
                 {
                     if (cursor.Deadline == 0)
                     {

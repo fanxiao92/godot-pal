@@ -1402,6 +1402,8 @@ internal sealed class TriggerCommand(TriggerCommandSource source, string op, str
     internal int PortraitId { get; set; }
     internal int Color { get; set; }
     internal int RngWord { get; set; }
+    // text.c PAL_StartDialog: only an RNG portrait covers pixels that need restoring.
+    internal bool StartsRngDialog => RngWord != 0 && PortraitId != 0 && Box is "upper" or "lower";
     internal int MessageId { get; set; }
     internal int EnemyTeamId { get; set; }
     internal BattleSource BattleSource { get; set; }
