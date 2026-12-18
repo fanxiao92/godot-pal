@@ -268,6 +268,7 @@ public class WorldBattleCommandsTests
     [TestCase("opening-palette", Timeout = 60000)]
     [TestCase("red", Timeout = 60000)]
     [TestCase("red-outer", Timeout = 60000)]
+    [TestCase("red-dialog", Timeout = 60000)]
     public async Task Private_battle_palette_and_red_fade_finish_before_the_owned_world_publication(string effect)
     {
         var commands = JsonNode.Parse("""
@@ -300,7 +301,10 @@ public class WorldBattleCommandsTests
             commands[2] = JsonNode.Parse("""{"label":"L0002","op":"fadeToRed","next":"L0003","source":{"index":2,"opcode":79,"operands":[0,0,0]}}""");
             commands[3] = JsonNode.Parse("""{"label":"L0003","op":"delay","delayUnits":2,"next":"L0004","source":{"index":3,"opcode":133,"operands":[2,0,0]}}""");
         }
-        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5, distinctNightPalette: true);
+        if (effect == "red-dialog")
+            commands[6] = JsonNode.Parse("""{"label":"L0006","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0007","source":{"index":6,"opcode":65535,"operands":[1,0,0]}}""");
+        using var fixture = new SyntheticBattleCommandsFixture(1, commands.ToJsonString(), battleEndScript: 5,
+            rngDialogue: effect == "red-dialog", distinctNightPalette: true);
         using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
             assetRootUri: fixture.RootUri, titleMenu: false, battleSeed: 1));
         int previousMaxFps = Engine.MaxFps;
@@ -332,6 +336,18 @@ public class WorldBattleCommandsTests
                 red = host.Main.ActiveWorldTransition!;
                 AssertThat(red.IsCompleted).IsFalse();
                 AssertThat((red.Spec.StepCount, red.Spec.StepIntervalMs)).IsEqual((32, 75));
+                AssertThat(request.Session.PendingPause?.Kind).IsEqual("fadeToRed");
+                if (effect == "red-dialog")
+                {
+                    await host.Wait(() => request.Session.PendingPause?.Kind == "display");
+                    AssertThat(red.IsCompleted).IsTrue();
+                    int restores = host.Main.WorldDialogueBackgroundRestoreCount;
+                    await host.Wait(() => host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                    await host.Wait(() => host.Main.WorldDialogueBackgroundRestoreCount > restores
+                        && host.Main.Display?.Current?.Phase == Pal.Core.Dialogue.DialogueDisplayPhase.WaitingForAdvance);
+                    host.Tap(Key.Enter);
+                }
                 await host.Wait(() => !host.Main.WorldBattleActive);
                 AssertThat(red.IsCompleted).IsTrue();
                 AssertThat(compositor.Palette.CopyActivePalette()[42]).IsEqual(new PaletteRgb(125, 0, 0));

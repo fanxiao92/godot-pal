@@ -556,7 +556,14 @@ public partial class Main
                     cursor.ResolvedScreenTransition = transition.ScreenTransition ?? ResolveBattleScreenTransition(cursor, transition);
                     cursor.ScreenTransitionResolved = true;
                 }
-                if (transition.Kind == "showCollectedItem")
+                if (transition.Kind == "fadeToRed")
+                {
+                    // The script's visual intent already started the only red-fade clock.
+                    if (cursor.FadeToRed is null)
+                        throw new InvalidOperationException("Battle red fade requires its visual intent.");
+                    if (!cursor.FadeToRed.IsCompleted) return true;
+                }
+                else if (transition.Kind == "showCollectedItem")
                 {
                     if (!StepCollectedItem(transition.Parameter, now, ref cursor.Deadline)) return true;
                     Display!.SetProcess(false);
