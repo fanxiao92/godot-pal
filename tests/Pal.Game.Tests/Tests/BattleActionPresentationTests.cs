@@ -74,6 +74,27 @@ public class BattleActionPresentationTests
     });
 
     [TestCase(Timeout = 30000)]
+    public async Task Enemy_spell_reveals_damage_at_impact_and_recoils_only_the_struck_ally()
+    {
+        using var fixture = EnemyCast().Build();
+        var frames = await PlayRound(fixture, _ => { });
+        int fire = frames.FindLastIndex(f => f.ActiveSpell?.FireEffectId == 3);
+        AssertThat(fire >= 0).IsTrue();
+        var final = frames[^1].PartyPlayers;
+        int target = Enumerable.Range(0, 3).Single(i => final[i].Hp < 100);
+        AssertThat(frames.Take(fire + 1).All(f => f.PartyPlayers[target].Hp == 100 && f.NumberDigits.Count == 0)).IsTrue();
+        var impact = frames[fire + 1];
+        AssertThat(impact.PartyPlayers[target].Hp).IsEqual(final[target].Hp);
+        AssertThat(impact.PartyPlayers[target].Frame).IsEqual(4);
+        AssertThat(impact.PartyPlayers[target].ColorShift).IsEqual(6);
+        AssertThat(impact.NumberDigits.Count > 0).IsTrue();
+        var hits = frames.Skip(fire + 1).Select(f => f.PartyPlayers[target]);
+        AssertThat(hits.Any(p => p.Position == final[target].Position + new Vector2(6, 3) && p.ColorShift == 6)).IsTrue();
+        AssertThat(hits.Any(p => p.Position == final[target].Position + new Vector2(7, 3) && p.ColorShift == 0)).IsTrue();
+        AssertThat(frames.All(f => f.PartyPlayers.Where((_, i) => i != target).All(p => p.ColorShift == 0 && p.Frame != 4))).IsTrue();
+    }
+
+    [TestCase(Timeout = 30000)]
     public async Task Enemy_steps_forward_and_uses_its_magic_then_attack_frames_at_fire_delay()
     {
         using var fixture = EnemyCast().WithMagics(magics => magics[0].FireDelay = 2).Build();
@@ -86,6 +107,23 @@ public class BattleActionPresentationTests
         AssertThat(frames[fire].EnemyFrame).IsEqual(2);
         AssertThat(frames.First(f => f.ActiveSpell?.FireFrameIndex == 2).EnemyFrame).IsEqual(3);
         AssertThat(frames[^1].EnemyPosition).IsEqual(new Vector2(100, 120));
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Offensive_magic_holds_defeated_slot_through_flash_then_clears_it_without_hitting_other_slots()
+    {
+        using var fixture = Campaign().WithRoles(roles => roles[0].Magics[0] = 300)
+            .WithEnemies(enemies => enemies[0].Health = 1)
+            .WithEnemyTeams(teams => teams[0].Enemies = [1, 1]).Build();
+        var frames = await PlayRound(fixture, battle => battle.SelectMagic(0, 300, 0));
+        int fire = frames.FindLastIndex(f => f.ActiveSpell?.FireEffectId == 3);
+        AssertThat(fire >= 0).IsTrue();
+        AssertThat(frames[fire].EnemyVisible && frames[fire].DisplayedEnemyHp == 1).IsTrue();
+        var recoil = frames.Skip(fire + 1).TakeWhile(f => f.EnemyVisible).ToArray();
+        AssertThat(recoil.Select(f => (int)f.EnemyPosition.X).Distinct().ToArray()).IsEqual(new[] { 92, 96, 94, 100 });
+        AssertThat(recoil.Any(f => f.EnemyColorShift == 6 && f.EnemyPosition.X == 96 && f.DisplayedEnemyHp == 0)).IsTrue();
+        AssertThat(recoil.All(f => f.PartyEnemies[1].ColorShift == 0 && f.PartyEnemies[1].Position.X == 100)).IsTrue();
+        AssertThat(frames[^1].EnemyVisible).IsFalse();
     }
 
     [TestCase(Timeout = 30000)]

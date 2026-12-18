@@ -493,6 +493,8 @@ public partial class PalStoryBattleView : Node2D
                     {
                         Position = actor.Position + pose.Offset,
                         Frame = pose.Frame ?? actor.Frame,
+                        Hp = pose.DisplayedHp ?? actor.Hp,
+                        Visible = actor.Visible || (pose.Side == ClassicBattleSide.Enemy && pose.DisplayedHp.HasValue),
                         ColorShift = pose.Shift != 0 ? pose.Shift : actor.ColorShift,
                     };
                 }
@@ -528,7 +530,7 @@ public partial class PalStoryBattleView : Node2D
             PartyPlayers = partyPlayers,
             PartyEnemies = partyEnemies,
             SelectingPlayer = combat.SelectingPlayerIndex,
-            EnemyVisible = IsEnemyVisible(0),
+            EnemyVisible = party ? partyEnemies[0].Visible : IsEnemyVisible(0),
             PartyVisible = !combat.IsPartyHidden,
             BlowOffset = combat.BlowOffset,
             AutoBattle = combat.AutoBattle,

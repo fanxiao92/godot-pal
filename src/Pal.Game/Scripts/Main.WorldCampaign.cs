@@ -909,7 +909,7 @@ public partial class Main
                         var simulatedCombat = WorldBattleCombat;
                         worldBattleAction = new(now, tick => CreateWorldSpellPresentation(
                             simVisual, casterIsPlayer: true, targetSlot: simulated.TargetSlot, simulatedCombat, tick),
-                            worldBattleVisual!.PlayerOrigins(simulatedCombat.Players.Count));
+                            worldBattleVisual!.PlayerOrigins(simulatedCombat.Players.Count), playersBefore, enemiesBefore);
                         WorldBattleMode = StoryBattlePresentation.Feedback;
                         worldBattlePoseClock = StoryBattlePoseClock.Start(now);
                     }
@@ -928,15 +928,15 @@ public partial class Main
                     && ResolveWorldMagicVisual(lifecycle, magicObjectId) is { } magicVisualSpec)
                 {
                     worldBattleNumbers.BeginAction();
-                    worldBattleFeedbackBorn = true;
-                    EnqueueWorldHpDeltaNumbers(playersBefore, enemiesBefore, combat, playerOrigins, now);
+                    worldBattleFeedbackBorn = false;
                     worldBattleEnemyPresentation = null;
                     worldBattlePlayerPresentation = null;
                     worldBattleSpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
                     worldBattleAction = new(now, tick => CreateWorldSpellPresentation(
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
-                        action, magicVisualSpec, cooperation, worldBattleSpellWasEnemy ? worldBattleTeam!.EnemySlots[action.ActorIndex] : null);
+                        playersBefore, enemiesBefore, combat, magicVisualSpec, cooperation,
+                        worldBattleSpellWasEnemy ? worldBattleTeam!.EnemySlots[action.ActorIndex] : null);
                     if (!worldBattleSpellWasEnemy) AdvanceWorldBattleEnemies();
                     WorldBattleMode = StoryBattlePresentation.Feedback;
                     worldBattlePoseClock = StoryBattlePoseClock.Start(now);
@@ -1022,6 +1022,12 @@ public partial class Main
                 if (worldBattleAction is not null)
                 {
                     if (worldBattleAction.Advance(now)) AdvanceWorldBattleEnemies();
+                    if (!worldBattleFeedbackBorn && worldBattleAction.ResultVisible)
+                    {
+                        EnqueueWorldHpDeltaNumbers(worldBattleAction.PlayersBefore, worldBattleAction.EnemiesBefore,
+                            WorldBattleCombat, worldBattleVisual!.PlayerOrigins(WorldBattleCombat.Players.Count), now);
+                        worldBattleFeedbackBorn = true;
+                    }
                     if (worldBattleBaseScreenWave + (worldBattleAction.Spell?.AddedWave ?? 0) > 0)
                         worldBattleWavePhase = (worldBattleWavePhase + 1) & 0xFF;
                     if (!worldBattleAction.IsCompleted) break;
