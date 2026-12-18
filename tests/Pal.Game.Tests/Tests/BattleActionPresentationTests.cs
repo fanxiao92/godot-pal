@@ -26,7 +26,9 @@ public class BattleActionPresentationTests
               {"label":"L0003","op":"startBattle","enemyTeamId":1,"lossTarget":null,"isBoss":true,"fleeTarget":null,"next":"L0004","source":{"index":3,"opcode":7,"operands":[1,0,0]}},
               {"label":"L0004","op":"end","mode":"keep","next":"L0005","source":{"index":4,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0005","op":"stealFromEnemy","stealRate":10,"next":"L0006","source":{"index":5,"opcode":106,"operands":[10,0,0]}},
-              {"label":"L0006","op":"end","mode":"keep","next":null,"source":{"index":6,"opcode":0,"operands":[0,0,0]}}
+              {"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0007","op":"setStatusPlayer","status":0,"rounds":3,"next":"L0008","source":{"index":7,"opcode":45,"operands":[0,3,0]}},
+              {"label":"L0008","op":"end","mode":"keep","next":null,"source":{"index":8,"opcode":0,"operands":[0,0,0]}}
             ]
             """)
         .WithEventObject1Trigger(1)
@@ -70,6 +72,37 @@ public class BattleActionPresentationTests
             return frames;
         }
         finally { main.UpdateCompleted -= Sample; }
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task Confused_member_dashes_to_the_resolved_ally_and_returns_without_enemy_strike_effects()
+    {
+        using var fixture = Campaign().WithRoles(roles => roles[0].Dexterity = 500)
+            .WithObjects(objects => objects.Single(o => o.ObjectId == 101).RawWords = [0, 0, 7, 0, 0, 0, 9])
+            .WithEnemies(enemies => { enemies[0].MagicId = 0xFFFF; enemies[0].MagicRate = 10; }).Build();
+        ClassicBattleAction? strike = null;
+        var frames = await PlayRound(fixture, battle =>
+        {
+            battle.SelectItem(0, 101, 1);
+            battle.SelectAttack(1, 0);
+        }, main =>
+        {
+            if (main.WorldBattle!.Current.LastAction is { FriendlyFire: true } action) strike = action;
+        });
+        AssertThat(strike is { Attacker: ClassicBattleSide.Player, ActorIndex: 1, Damage: > 0 }).IsTrue();
+        int target = strike!.TargetIndex;
+        Vector2 home = frames[^1].PartyPlayers[target].Position;
+        Vector2 contact = home + new Vector2(30, 12);
+        int dash = frames.FindIndex(f => f.PartyPlayers[1].Position == contact && f.PartyPlayers[1].Frame == 8);
+        AssertThat(dash > 0).IsTrue();
+        AssertThat(frames[dash].PartyPlayers[target].Hp).IsEqual(100);
+        int flash = frames.FindIndex(f => f.PartyPlayers[1].Frame == 9 && f.PartyPlayers[target].ColorShift == 6);
+        AssertThat(flash > dash).IsTrue();
+        AssertThat(frames[flash].PartyPlayers[target].Position).IsEqual(home - new Vector2(12, 6));
+        AssertThat(frames[flash].PartyPlayers[1].Position).IsEqual(contact);
+        AssertThat(frames.Skip(flash + 1).Any(f => f.NumberDigits.Count > 0 && f.PartyPlayers[target].Hp == 100 - strike.Damage)).IsTrue();
+        AssertThat(frames.All(f => f.EffectFrame == null && f.EnemyColorShift == 0)).IsTrue();
+        AssertThat(frames[^1].PartyPlayers[1].Position).IsEqual(new Vector2(234, 170));
     }
 
     private static SyntheticCampaignBuilder Theft(int item, int count) => Campaign()

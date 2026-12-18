@@ -62,6 +62,11 @@ internal sealed class StoryBattleActionPresentation
             attackStart = 2 + (enemy.MagicFrames == 0 ? 1 : enemy.MagicFrames * enemy.ActWaitFrames);
             lead = attackStart + (fireDelay == 0 ? (enemy.AttackFrames + 1) * enemy.ActWaitFrames : 0);
         }
+        else if (action is { FriendlyFire: true })
+        {
+            lead = 4 + 2 + 5 + 2;
+            tail = 4 + 4;
+        }
         else if (action?.ItemObjectId is not null)
         {
             lead = action.TargetsAlly ? 4 + 13 : 4 + 2 + 8 + 2;
@@ -123,7 +128,9 @@ internal sealed class StoryBattleActionPresentation
         }
         if (action is not { Attacker: ClassicBattleSide.Player } || combat is null) return;
         var poses = new List<StoryBattleActorPose>();
-        if (theft is { } attempt && spell is null && clock.Pose >= lead)
+        if (action.FriendlyFire)
+            SampleAllyStrike(poses, action, combat.Players[action.TargetIndex], clock.Pose);
+        else if (theft is { } attempt && spell is null && clock.Pose >= lead)
         {
             int step = clock.Pose - lead;
             if (step < 9)
@@ -182,6 +189,20 @@ internal sealed class StoryBattleActionPresentation
             }
         }
         Poses = poses;
+    }
+
+    // The action already contains the randomly chosen living ally. Do not pick a new target.
+    private void SampleAllyStrike(List<StoryBattleActorPose> poses, ClassicBattleAction strike,
+        ClassicBattlePlayerView target, int pose)
+    {
+        if (pose >= 17) return;
+        int slot = strike.TargetIndex;
+        Vector2 dash = origins[slot] - origins[strike.ActorIndex] + new Vector2I(30, 12);
+        int frame = pose switch { 0 or 2 => 8, < 6 => 0, < 11 => 8, _ => 9 };
+        poses.Add(new(ClassicBattleSide.Player, strike.ActorIndex, pose < 6 ? Vector2.Zero : dash, frame));
+        int rest = StoryEnemyAttackPresentation.RestFrame(PlayersBefore[slot], target.MaxHp);
+        if (target.IsDefending && rest == 0) rest = 3;
+        poses.Add(new(ClassicBattleSide.Player, slot, pose < 11 ? Vector2.Zero : new(-12, -6), rest, pose == 12 ? 6 : 0));
     }
 
     private void SampleEnemyCast(CheckedBattleVisualEnemySlot caster, int pose)

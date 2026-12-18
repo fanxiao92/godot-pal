@@ -932,7 +932,8 @@ public partial class Main
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
                 var magicVisualSpec = action.MagicObjectId is int magicObjectId
                     ? ResolveWorldMagicVisual(lifecycle, magicObjectId) : null;
-                if (magicVisualSpec is not null || action.ItemObjectId is not null || theft is not null)
+                if (magicVisualSpec is not null || action.ItemObjectId is not null || theft is not null
+                    || action is { Attacker: ClassicBattleSide.Player, FriendlyFire: true })
                 {
                     worldBattleNumbers.BeginAction();
                     worldBattleFeedbackBorn = false;
