@@ -97,7 +97,7 @@ public sealed partial class ClassicBattleSession
     {
         int partyIndex = PartyIndexOfRole(roleId);
         if (partyIndex < 0) return false;
-        if (statField is not (17 or 18 or 19 or 20 or 21)) return false;
+        if (!BattleEquipmentState.SupportsStatBoost(statField)) return false;
         BoostRoleHookStat(partyIndex, statField, percent);
         return true;
     }
@@ -1016,7 +1016,7 @@ public sealed partial class ClassicBattleSession
                 var elemRes = new int[5];
                 for (int x = 0; x < 5; x++)
                     elemRes[x] = 100 + (x < player.ElementalResistance.Count ? player.ElementalResistance[x] : 0);
-                int poisonRes = 100 + player.PoisonResistance;
+                int poisonRes = 100 + EffectivePoisonResistance(i);
                 int sDamage = CalcMagicDamage(str, def, elemRes, poisonRes, 20, magicRec, boundBattlefieldMagicEffects);
                 int divisor = ((defending[i] ? 2 : 1) * (playerStatuses[i][StatusProtect] > 0 ? 2 : 1)) + (autoDefend[i] ? 1 : 0);
                 if (divisor > 0) sDamage /= divisor;

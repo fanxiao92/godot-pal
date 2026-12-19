@@ -34,7 +34,7 @@ public sealed partial class BattleEquipmentState
 {
     public const int RoleCount = 6;   // MAX_PLAYER_ROLES (palcommon.h)
     public const int SlotCount = 6;   // MAX_PLAYER_EQUIPMENTS (kBodyPartHead..kBodyPartWear)
-    public const int RegisterCount = SlotCount + 1; // kBodyPartExtra: numeric registers stay zero, nullable words stay unwritten
+    public const int RegisterCount = SlotCount + 1; // kBodyPartExtra follows the six worn slots.
     public const int StatusCount = 9; // kStatusAll
     internal const int PersistentStatusFloor = 1000; // PAL_RemovePlayerStatus keeps values above 999 (global.c:2297)
     internal const int GoodStatusFirstIndex = 5;     // bravery, protect, haste, dualAttack (global.h tagSTATUS)
@@ -383,9 +383,9 @@ public sealed partial class BattleEquipmentState
         int[] liveStatuses = live.Statuses.ToArray();
         gear[slotIndex] = 0;
         if (slotIndex == 3) liveStatuses[8] = 0; // kBodyPartHand / kStatusDualAttack, even temporary status.
-        // Prepare/freeze the record before mutating registers. These synchronous owners have no
-        // callbacks; after validation the remaining operations cannot fail for missing content.
-        roleLiveState.MergeSettledRoles([live with { Equipment = gear, Statuses = liveStatuses }]);
+        // This is a script write, not settlement: the battle lifecycle must see the cleared
+        // slot before its next action snapshot is published back to the live owner.
+        roleLiveState.UpdateRole(roleId, role => role with { Equipment = gear, Statuses = liveStatuses });
         ClearEffectRegister(roleId, slotIndex);
         if (slotIndex == 3) statuses[roleId, 8] = 0; // Do not resurrect it via the initialization overlay.
         else if (slotIndex == 5) partyPoisons.RemoveEquipmentPoisons(roleId); // kBodyPartWear.
@@ -481,7 +481,9 @@ public sealed partial class BattleEquipmentState
         return cooperativeMagic[roleId, registerIndex];
     }
 
-    /// <summary>WORD sum over the equipment effect registers (global.c:1760/1825/1861); the extra register stays zero in this slice.</summary>
+    internal static bool SupportsStatBoost(int field) => field is >= 17 and <= 22;
+
+    /// <summary>WORD sum over the equipment effect registers (global.c:1760/1825/1861).</summary>
     public int AttackBonus(int roleId) => Bonus(attack, roleId);
     public int DefenseBonus(int roleId) => Bonus(defense, roleId);
     public int DexterityBonus(int roleId) => Bonus(dexterity, roleId);

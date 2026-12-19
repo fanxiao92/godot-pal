@@ -1093,7 +1093,7 @@ public sealed partial class ClassicBattleSession
         if (!evaded && enemy.AttackEquivItem != 0 && enemy.AttackEquivItemRate >= itemRateRoll)
         {
             int poisonRoll = random.NextInclusive(1, 100);
-            if (player.PoisonResistance < poisonRoll)
+            if (EffectivePoisonResistance(target) < poisonRoll)
                 ExecuteEnemyAttackEquivItem(enemy.AttackEquivItem, target);
         }
         // A covered strike is not an evade: the coverer intercepted it (fight.c:4959-4973 keeps
@@ -1129,6 +1129,9 @@ public sealed partial class ClassicBattleSession
 
     /// <summary>global.c 1736-1886: the effective panel is the base plus every effect register (WORD sum).</summary>
     private static int EffectivePanel(int panel, int boost) => unchecked((ushort)(panel + boost));
+
+    private int EffectivePoisonResistance(int partyIndex) => battleEquipment?.EffectivePoisonResistance(
+        basePlayers[partyIndex].RoleId, basePlayers[partyIndex].PoisonResistance) ?? players[partyIndex].PoisonResistance;
 
     /// <summary>PAL_PlayerCanAttackAll (global.c 2048-2080): any non-zero equipment rgwAttackAll
     /// register over the seven effect registers grants the all-target attack.</summary>
@@ -1195,6 +1198,7 @@ public sealed partial class ClassicBattleSession
             19 => player.Defense * percent / 100,
             20 => player.Dexterity * percent / 100,
             21 => player.FleeRate * percent / 100,
+            22 => player.PoisonResistance * percent / 100,
             _ => throw new InvalidDataException($"Temporary stat boost field {statField} is not a supported panel word.")
         }));
         switch (statField)
@@ -1203,7 +1207,13 @@ public sealed partial class ClassicBattleSession
             case 18: boostMagicPower[partyIndex] = value; break;
             case 19: boostDefense[partyIndex] = value; break;
             case 20: boostDexterity[partyIndex] = value; break;
-            default: boostFlee[partyIndex] = value; break;
+            case 21: boostFlee[partyIndex] = value; break;
+            case 22:
+                if (battleEquipment is not null)
+                    battleEquipment.SetEffectRegisterField(player.RoleId, BattleEquipmentState.SlotCount, 22, value);
+                else
+                    players[partyIndex] = players[partyIndex] with { PoisonResistance = Math.Min(100, EffectivePanel(player.PoisonResistance, value)) };
+                break;
         }
         Publish();
     }
