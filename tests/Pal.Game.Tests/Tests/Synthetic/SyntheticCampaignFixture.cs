@@ -403,7 +403,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
             PartyRoleSpriteIds = spec.Roles.Select(r => r.SpriteNum).ToArray(),
             PartyRoleWalkFrames = spec.Roles.Select(r => r.WalkFrames).ToArray(),
             PartyRoleNameWords = Enumerable.Repeat(0, spec.Roles.Count).ToArray(),
-            FollowerSpriteIds = [],
+            FollowerSpriteIds = spec.FollowerSpriteIds,
             GlobalEventObjectsUri = $"{worldRoot}/GlobalEventObjects.tres",
             EventArchiveUri = $"{worldRoot}/EventArchive.tres",
             NewGameBaseline = baseline,
@@ -869,6 +869,7 @@ internal sealed class SyntheticCampaignSpec
     public Dictionary<int, HashSet<int>> BlockedCellsByMap { get; } = new();
     public SortedSet<int> PaletteIds { get; } = [0, 1, 3];
     public SortedSet<int> WorldSpriteIds { get; } = [1, 2, 3, 4, 5, 6, 10, 11];
+    public int[] FollowerSpriteIds { get; set; } = [];
     public List<PalGlobalEventObject> EventObjects { get; } =
     [
         new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 0, SpriteId = 10, SpriteFrames = 1 },
@@ -1039,6 +1040,13 @@ public sealed class SyntheticCampaignBuilder
     {
         spec.EventObjects.Clear();
         spec.EventObjects.AddRange(objects);
+        return this;
+    }
+
+    internal SyntheticCampaignBuilder WithFollowerSprites(params int[] spriteIds)
+    {
+        spec.FollowerSpriteIds = spriteIds;
+        spec.WorldSpriteIds.UnionWith(spriteIds);
         return this;
     }
 

@@ -436,6 +436,27 @@ public sealed class MovementChaseSpatialOpcodesTests
         Assert.Equal(3u, world.FrameNumber);
     }
 
+    [Theory]
+    [InlineData(0x000B, 160, 112, 156, 114)]
+    [InlineData(0x000B, 0, 112, 65532, 114)]
+    [InlineData(0x000B, 4, 32767, 0, 32769)]
+    [InlineData(0x0087, 32768, 65535, 32768, 65535)]
+    public void Npc_step_keeps_both_event_coordinates_as_words_even_when_only_animating(
+        int opcode, int x, int y, int expectedX, int expectedY)
+    {
+        var events = BuildEvents(3, cmds => SetCmd(cmds, 1, opcode, opcode == 0x000B
+            ? """{"op":"walkStep","direction":0}"""
+            : """{"op":"animateObject","eventObjectId":0}""", 3));
+        var npc = new SceneObject(1, (ushort)x, (ushort)y, 1, 0, 0, 42, 3, 0, 0, MinimalSprite(42));
+        var world = MakeWorld([npc]).World;
+        var trigger = new TriggerScriptSession(events, MinimalLanguage(), world);
+        trigger.StartAtAddress(1, 1);
+
+        Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
+        var moved = Assert.Single(world.Objects);
+        Assert.Equal((expectedX, expectedY, 1), (moved.X, moved.Y, moved.CurrentFrame));
+    }
+
     [Fact]
     public void WalkToSlow_0x0011_and_WalkToFast_0x007C_obey_dwFrameNum_parity_gate_while_WalkToFastest_0x0082_does_not()
     {

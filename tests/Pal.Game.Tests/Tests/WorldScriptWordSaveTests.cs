@@ -138,7 +138,7 @@ public class WorldScriptWordSaveTests
         host.AssertHealthy();
     }
 
-    private static async Task<PlayerSaveV2> Save(WorldBoundaryHost host, SyntheticCampaignFixture fixture)
+    internal static async Task SelectFirstSaveSlot(WorldBoundaryHost host)
     {
         await Press(host, Key.Escape);
         await Press(host, Key.Up);
@@ -146,12 +146,17 @@ public class WorldScriptWordSaveTests
         await Press(host, Key.Enter);
         AssertThat(host.Main.Menu!.SystemIntent).IsEqual(ExplorationSystemIntent.Save);
         AssertThat(host.Main.Menu.SelectedSaveSlot).IsEqual(1);
+    }
+
+    internal static async Task<PlayerSaveV2> Save(WorldBoundaryHost host, SyntheticCampaignFixture fixture)
+    {
+        await SelectFirstSaveSlot(host);
         await Press(host, Key.Enter);
         AssertThat(host.Main.SaveStorage!.SlotExists(1)).IsTrue();
         return PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(1)!, fixture.SourceIdentity);
     }
 
-    private static async Task LoadFromTitle(WorldBoundaryHost host)
+    internal static async Task LoadFromTitle(WorldBoundaryHost host)
     {
         host.Tap(Key.Enter);
         await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash, "title splash");
