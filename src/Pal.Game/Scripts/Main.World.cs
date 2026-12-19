@@ -1872,10 +1872,13 @@ public partial class Main
             ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
         }
-        catch
+        catch (Exception error)
         {
             candidateRandom.Dispose();
             candidateScope.Dispose();
+            // Equipment replay can change an object's pose after the initial restore plan passed.
+            if (error is MissingSceneObjectFrameException)
+                throw new InvalidDataException(error.Message, error);
             throw;
         }
 
