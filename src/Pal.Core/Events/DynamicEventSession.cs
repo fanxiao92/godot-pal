@@ -705,7 +705,9 @@ public sealed partial class DynamicEventWorld
 
     internal void TickChaseSpeedCycles()
     {
-        if (ChaseSpeedChangeCycles > 0 && --ChaseSpeedChangeCycles == 0)
+        // play.c: PAL_GameUpdate pre-decrements a WORD, including when it starts at zero.
+        ChaseSpeedChangeCycles = unchecked((ushort)(ChaseSpeedChangeCycles - 1));
+        if (ChaseSpeedChangeCycles == 0)
             ChaseRange = 1;
     }
 
