@@ -53,7 +53,6 @@ public partial class Main : Node2D
     private RoleLiveState? roleLiveState;
     private ExplorationMenuSession? menu;
     private PalMenuView? menuView;
-    private bool menuOpenPressed;
     private MenuFrameInputLatch pendingMenuInput;
     private (Key Physical, ExplorationMenuKey Verb)? heldMenuNavigation;
     internal ExplorationShopSession? shop;
@@ -292,9 +291,9 @@ public partial class Main : Node2D
                     pendingShopInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
-                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring } dynamic)
+                else if (dynamicSession is { Phase: DynamicEventPhase.Exploring })
                 {
-                    dynamic.PressSearch();
+                    pendingMenuInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
                 return;
@@ -307,15 +306,9 @@ public partial class Main : Node2D
             }
             if (key.Pressed && !key.Echo && IsCancelKey(key) && menu is not null && shop is not { Mode: not ExplorationShopMode.Closed })
             {
-                if (menu.Mode is not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
-                    or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess))
+                if (menu.Mode is not (ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess))
                 {
                     pendingMenuInput.Record(ExplorationMenuKey.Cancel);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (menu.Mode == ExplorationMenuMode.Closed)
-                {
-                    menuOpenPressed = true;
                     GetViewport().SetInputAsHandled();
                 }
             }

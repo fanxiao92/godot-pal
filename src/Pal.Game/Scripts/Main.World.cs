@@ -549,8 +549,14 @@ public partial class Main
         // 4. Advance Core session when menu is closed
         bool changed = false;
         bool restoredThisTick = false;
+        bool menuOpenPressed = false;
         if (menu is not { Mode: not ExplorationMenuMode.Closed })
         {
+            // PAL_StartFrame: menu wins over search. Resolve both edges before a search
+            // can be latched for a later world tick, but check menu eligibility after it.
+            var action = pendingMenuInput.ConsumeNext();
+            menuOpenPressed = action == ExplorationMenuKey.Cancel;
+            if (action == ExplorationMenuKey.Confirm) dynamic.PressSearch();
             changed = dynamic.Update(unchecked((uint)Time.GetTicksMsec()));
             if (world.PendingMapReload is not null && world.PendingSceneChange is null)
                 TryCommitPendingWorldTransitions();
@@ -596,7 +602,7 @@ public partial class Main
 
         // 6. Advance save gate boundary and apply menu input (Save/Load/Status)
         worldSaveGate!.NotifyProductionUpdateCommitted();
-        ApplyWorldMenuInput();
+        ApplyWorldMenuInput(menuOpenPressed);
         if (Failure is not null || WorldLoadFailureTerminal) return;
 
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
@@ -1347,7 +1353,7 @@ public partial class Main
         && dynamicSession is { BlocksSceneUpdates: false, Trigger: null, PendingTrigger: null }
         && dynamicSession.World is { PendingSceneChange: null, PendingMapReload: null, EnteringScene: false };
 
-    private void ApplyWorldMenuInput()
+    private void ApplyWorldMenuInput(bool menuOpenPressed)
     {
         if (worldManifest is null || menu is null) return;
         try
@@ -1438,7 +1444,6 @@ public partial class Main
         catch (InvalidDataException error) { Fail($"World menu failed: {error.Message}"); }
         finally
         {
-            menuOpenPressed = false;
             pendingMenuInput.Clear();
         }
     }
@@ -1949,7 +1954,6 @@ public partial class Main
         pendingWorldConfirmDecision = null;
         worldConfirmDialogView?.HideDialog();
         pendingWorldAnyKey = false;
-        menuOpenPressed = false;
         pendingMenuInput.Clear();
         ResetWorldCampaignSessionState();
         if (sceneChanged)

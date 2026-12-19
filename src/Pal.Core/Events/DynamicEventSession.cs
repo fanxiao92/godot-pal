@@ -1466,13 +1466,10 @@ public sealed partial class DynamicEventWorld
 
     /// <summary>play.c PAL_GameUpdate: every object with a nonzero vanish word counts it one step
     /// toward zero (negative counts up); objects skipped entirely this tick.</summary>
-    internal void CountVanishTimes(int startIndex = 0)
+    internal void CountVanishTimes()
     {
-        for (int i = startIndex; i < activeObjects.Count; i++)
-        {
-            var obj = activeObjects[i];
+        foreach (var obj in activeObjects)
             obj.VanishTime = ScriptWorldUpdateRules.CountVanishTime(obj.VanishTime);
-        }
     }
 
     /// <summary>play.c PAL_GameUpdate: a negative state (hidden by 0x0052) restores when the
@@ -1537,7 +1534,7 @@ public sealed class DynamicEventSession
     private bool searchPressed;
     private readonly ScriptUpdateClock updateClock = new();
     private uint returnDeadline;
-    private int? resumeVanishIndex;
+    private int? resumeTouchIndex;
     private readonly Stack<ParkedWait> parkedWaits = new();
     private enum ScenePass { Touch, Auto }
     private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
@@ -1683,9 +1680,9 @@ public sealed class DynamicEventSession
         if (world.PendingSceneChange is not { } pending) return false;
         ValidateSceneAutos(pending.TargetSceneId, world.AllObjects.Where(obj => world.IsObjectInCurrentScene(obj.Id)));
         if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
-        // An outer 0x0009 can still own the next tick. Never resume an old scene's vanish pass.
+        // An outer 0x0009 can still own the next tick. Never resume an old scene's touch pass.
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
-        resumeVanishIndex = null;
+        resumeTouchIndex = null;
         searchPressed = false;
         exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
         return true;
@@ -2012,7 +2009,7 @@ public sealed class DynamicEventSession
                         }
                         // Ordinary exploration first presents the interaction pose to the host.
                         PendingTrigger = CreateTriggerRequest(obj);
-                        resumeVanishIndex = i + 1;
+                        resumeTouchIndex = i + 1;
                         Phase = DynamicEventPhase.Trigger;
                         return false;
                     }
@@ -2031,7 +2028,12 @@ public sealed class DynamicEventSession
             ApplyWorld();
             return true;
         }
-        if (!RunTouchChecks(0) || world.EnteringScene || world.PendingMapReload is not null) return true;
+        return ContinueExploringTick(ticksMilliseconds, 0, onEnterRan);
+    }
+
+    private bool ContinueExploringTick(uint ticksMilliseconds, int nextObject, bool onEnterRan)
+    {
+        if (!RunTouchChecks(nextObject) || world.EnteringScene || world.PendingMapReload is not null) return true;
         RunAutoScripts(runTriggers: true);
         ApplyWorld();
         if (world.EnteringScene || world.PendingSceneChange is not null || world.PendingMapReload is not null
@@ -2151,21 +2153,23 @@ public sealed class DynamicEventSession
             else ResumeAutoFrame(outer.ObjectIndex);
             return;
         }
-        // PAL_GameUpdate(TRUE) resumes the interrupted object pass only after the outer
-        // touch call returns. Earlier objects already counted down before the host parked.
-        if (resumeVanishIndex is int next)
-        {
-            resumeVanishIndex = null;
-            if (!world.EnteringScene && world.PendingSceneChange is null)
-            {
-                world.CountVanishTimes(next);
-                ApplyWorld();
-            }
-        }
         Trigger = null;
         triggerWritesBackEntry = true;
         triggerOnEnterSceneId = null;
         PendingTrigger = null;
+        // Touch interrupts PAL_GameUpdate, unlike search at the end of PAL_StartFrame.
+        // Finish the same pass before a retained entry can trigger again next frame.
+        if (resumeTouchIndex is int next)
+        {
+            resumeTouchIndex = null;
+            if (!world.EnteringScene && world.PendingSceneChange is null)
+            {
+                searchPressed = false;
+                Phase = DynamicEventPhase.Exploring;
+                ContinueExploringTick(ticksMilliseconds, next, onEnterRan: false);
+                return;
+            }
+        }
         Phase = DynamicEventPhase.Returning;
         returnDeadline = unchecked(ticksMilliseconds + 50);
     }

@@ -460,6 +460,51 @@ public sealed class UnifiedEventVmTests
     }
 
     [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(2, 3)]
+    public void Touch_returns_resume_at_the_next_object_before_auto_and_movement(int entry, int nextEntry)
+    {
+        var events = BuildCollection(7, cmds =>
+        {
+            SetCmd(cmds, 2, 1, """{"op":"end","mode":"advance"}""", 7);
+            SetCmd(cmds, 4, 15, """{"op":"face","direction":3,"frame":0}""", 7);
+            SetCmd(cmds, 5, 15, """{"op":"face","direction":2,"frame":0}""", 7);
+        });
+        var before = new SceneObject(4, 288, 320, 1, 3, 0, 0, 0, 0, 0);
+        var touch = before with { Id = 5, X = 320, VanishTime = 0, TriggerMode = 4, TriggerEntry = (ushort)entry };
+        var rules = MakeRules(before, touch, touch with { Id = 6, TriggerEntry = (ushort)(entry == 0 ? 0 : 1) },
+            before with { Id = 7, VanishTime = -3 }, before with { Id = 8, VanishTime = 0, AutoEntry = 4 });
+        var session = new DynamicEventSession(rules, TestLeader(320, 320), events, Language(), 1, 0, 0);
+        var objects = session.World.Objects;
+        uint now = 0;
+        for (int round = 1; round <= 2; round++)
+        {
+            if (round == 2) session.Press(ExplorationKey.EastPrimary);
+            session.Update(now += 100);
+            if (entry != 0)
+            {
+                foreach (int caller in new[] { 5, 6 })
+                {
+                    var request = Assert.IsType<DynamicEventTriggerRequest>(session.PendingTrigger);
+                    Assert.Equal(caller, request.Caller);
+                    Assert.Equal(caller == 6 ? 1 : round == 1 ? entry : nextEntry, request.SourceAddress);
+                    Assert.Equal((3 - round, round - 4), (objects[0].VanishTime, objects[3].VanishTime));
+                    Assert.Equal((uint)round - 1, session.World.FrameNumber);
+                    session.StartTrigger(request.Id);
+                    session.Update(now += 100);
+                }
+            }
+            Assert.False(session.BlocksSceneUpdates);
+            Assert.Equal(nextEntry, objects[1].TriggerEntry);
+            Assert.Equal((3 - round, round - 3), (objects[0].VanishTime, objects[3].VanishTime));
+            Assert.Equal((round == 1 ? 3 : 2, 4 + round), (objects[4].Direction, objects[4].AutoEntry));
+            Assert.Equal((uint)round, session.World.FrameNumber);
+        }
+        Assert.Equal((336, 328), (session.World.Leader.X, session.World.Leader.Y));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void EnteringScene_without_onEnter_checks_Touch_then_Auto_on_the_first_tick(bool inTouchRange)
