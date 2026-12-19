@@ -1668,6 +1668,26 @@ public sealed partial class ClassicBattleSession
         Current = Current with { LastAction = record, LastActionTargets = Array.AsReadOnly([record]) };
     }
 
+    // fight.c:1616-1631 shares HP with the interpreter. The last strike hasn't been
+    // published yet, and a poison can affect the entire party, not just its caller.
+    private int RunRoundEndPlayerPoison(int entry, int roleId)
+    {
+        if (boundRoleLiveState is null) return runPlayerPoisonScript!(entry, roleId);
+        Span<int> before = stackalloc int[players.Length];
+        playerHp.AsSpan().CopyTo(before);
+        for (int i = 0; i < players.Length; i++)
+        {
+            int id = players[i].RoleId;
+            if (boundRoleLiveState.Roles.TryGetValue(id, out var role) && role.Hp != before[i])
+                boundRoleLiveState.SetField(id, 9, before[i]);
+        }
+        int next = runPlayerPoisonScript!(entry, roleId);
+        for (int i = 0; i < players.Length; i++)
+            if (boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var role) && role.Hp != before[i])
+                playerHp[i] = role.Hp;
+        return next;
+    }
+
     /// <summary>fight.c:1614-1662: end-of-round player poisons + status decrements, then enemy poisons + status decrements.</summary>
     private void SettleEndOfRoundPoisonsAndStatuses()
     {
@@ -1684,7 +1704,7 @@ public sealed partial class ClassicBattleSession
                     : (boundObjectTable?.GetScriptSlot(slot.PoisonId, 0) ?? 0);
                 if (scriptAddr != 0 && runPlayerPoisonScript is not null)
                 {
-                    int nextEntry = runPlayerPoisonScript(scriptAddr, roleId);
+                    int nextEntry = RunRoundEndPlayerPoison(scriptAddr, roleId);
                     if (useBound) boundPartyPoisons!.TryUpdateScriptEntry(roleId, j, nextEntry);
                     else playerPoisons[i][j] = slot with { ScriptEntry = nextEntry };
                     EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);

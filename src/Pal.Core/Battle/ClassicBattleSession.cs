@@ -734,11 +734,11 @@ public sealed partial class ClassicBattleSession
             Array.Clear(defending);
 
             // fight.c 1611-1664: run end-of-round player poisons + status decrements, then enemy
-            // poisons + status decrements, followed by victory/defeat settlement.
+            // poisons + status decrements. A wipe here can still be reversed by the
+            // turn-start scripts (fight.c:1664-1692) before the next frame checks loss.
             SettleEndOfRoundPoisonsAndStatuses();
             if (Completion is not null) return;
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
-            if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
 
             if (deferNextRound) { HasPendingNextRound = true; return; }
             BeginNextRound();
@@ -762,6 +762,13 @@ public sealed partial class ClassicBattleSession
         if (hidingTime > 0) hidingTime--;
         if (hidingTime == 0 && runEnemyScript is not null)
         {
+            // Only a zero-to-live transition during this scan can undo a death. A stale
+            // positive role snapshot must not revive a member whose combat HP is zero.
+            Span<bool> deadAtTurnStart = stackalloc bool[players.Length];
+            for (int i = 0; i < players.Length; i++)
+                deadAtTurnStart[i] = !opening && playerHp[i] == 0 && boundRoleLiveState is not null
+                    && boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var role) && role.Hp == 0;
+
             // fight.c:1664-1691 checks deaths before the scan. ApplyEnemyDamage clears IDs
             // immediately, so preserve eligibility only for this pass, not the script or object.
             Span<bool> presentAtTurnStart = stackalloc bool[MaxEnemies];
@@ -775,6 +782,10 @@ public sealed partial class ClassicBattleSession
                 // Only battle.c's pre-battle pass stops early. In fight.c a later slot can overwrite the result.
                 if (opening && Completion is not null) return;
             }
+            for (int i = 0; i < players.Length; i++)
+                if (deadAtTurnStart[i] && boundRoleLiveState is not null
+                    && boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var revived) && revived.Hp > 0)
+                    playerHp[i] = revived.Hp;
             if (Completion is not null) return;
         }
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
