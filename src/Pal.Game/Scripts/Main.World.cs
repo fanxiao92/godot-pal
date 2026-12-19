@@ -1493,6 +1493,9 @@ public partial class Main
         catch (InvalidDataException) { return 0; }
     }
 
+    private int[] ReadWorldSlotSavedTimes() => Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
+        .Select(ReadSlotSavedTimes).ToArray();
+
     private string ResolveSlotLabel(int index)
     {
         const int firstSlotWord = 43; // ui.h LOADMENU_LABEL_SLOT_FIRST
@@ -1537,11 +1540,10 @@ public partial class Main
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
-        // Refresh on entry only: presenting the blinking cursor must not decode saves every frame.
+        // Refresh on entry and save confirmation, not on every cursor blink.
         if (menu.Mode == ExplorationMenuMode.SystemMenu)
         {
-            worldSlotSavedTimes ??= Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
-                .Select(ReadSlotSavedTimes).ToArray();
+            worldSlotSavedTimes ??= ReadWorldSlotSavedTimes();
             worldSlotLabels ??= Enumerable.Range(0, PlayerSaveContract.SaveSlotCount).Select(ResolveSlotLabel).ToArray();
         }
         else worldSlotSavedTimes = null;
@@ -1759,8 +1761,19 @@ public partial class Main
     {
         var gate = worldSaveGate!;
         var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
+        // uigame.c reads all five slots at confirmation, not just the loaded save.
+        worldSlotSavedTimes = ReadWorldSlotSavedTimes();
+        int highest = worldSlotSavedTimes.Max();
+        // Until WORD rollover is decided, a full slot must not block lower-count sessions.
+        int previous = highest == ushort.MaxValue ? worldSaveCount : highest;
+        if (previous == ushort.MaxValue)
+        {
+            menu!.CompleteSave(pending.Id, succeeded: false);
+            MainLog.WorldSaveRejected(logger, pending.Slot, "saved-times-overflow");
+            return;
+        }
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
-            worldSaveCount + 1, worldManifest!.SaveContentIdentity);
+            previous + 1, worldManifest!.SaveContentIdentity);
         if (!outcome.Captured)
         {
             menu!.CompleteSave(pending.Id, succeeded: false);
@@ -1775,8 +1788,7 @@ public partial class Main
             return;
         }
         worldSaveCount = outcome.Save!.SavedTimes;
-        if (worldSlotSavedTimes is not null)
-            worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
+        worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
         MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
