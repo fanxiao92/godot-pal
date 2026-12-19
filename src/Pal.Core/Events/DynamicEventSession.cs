@@ -1541,7 +1541,8 @@ public sealed class DynamicEventSession
     private readonly Stack<ParkedWait> parkedWaits = new();
     private enum ScenePass { Touch, Auto }
     private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
-        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, ScenePass Pass, int ObjectIndex);
+        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, ScenePass Pass, int ObjectIndex,
+        (DynamicEventObject Owner, int NextEntry)? AutoReturn);
     private readonly Stack<(TriggerTransitionRequest Request, int ObjectId, TriggerScriptSession? Owner, int? ResumeIndex)> autoTransitions = new();
     private int? autoShopResumeIndex;
     private TriggerScriptSession? activeMenuScript;
@@ -2138,6 +2139,9 @@ public sealed class DynamicEventSession
         RecordSceneReturn(trigger, triggerWritesBackEntry, triggerOnEnterSceneId);
         if (parkedWaits.TryPop(out var outer))
         {
+            // play.c writes PAL_RunAutoScript's return to the original object after the call,
+            // even if the child changed that entry or ran with a different caller.
+            if (outer.AutoReturn is { } auto) auto.Owner.AutoEntry = auto.NextEntry;
             Trigger = outer.Trigger;
             triggerWritesBackEntry = outer.WritesBackEntry;
             triggerOnEnterSceneId = outer.OnEnterSceneId;
@@ -2193,7 +2197,8 @@ public sealed class DynamicEventSession
             var obj = world.Objects[i];
             // An auto instruction that owns an in-flight transition cannot run its successor yet.
             if (autoTransitions.Count > 0 && autoTransitions.Any(t => t.ObjectId == obj.Id)) continue;
-            if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
+            if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0
+                && !(parkedWaits.Count > 0 && parkedWaits.Any(wait => wait.AutoReturn?.Owner == obj)))
             {
                 var previous = Trigger;
                 obj.AutoEntry = RunAutoOneTick(obj, i);
@@ -2213,7 +2218,8 @@ public sealed class DynamicEventSession
         return true;
     }
 
-    private bool RunSceneScript(int target, int caller, ScenePass pass, int objectIndex, int? enterSceneId = null)
+    private bool RunSceneScript(int target, int caller, ScenePass pass, int objectIndex, int? enterSceneId = null,
+        (DynamicEventObject Owner, int NextEntry)? autoReturn = null)
     {
         var child = CreateTriggerSession();
         child.StartAtAddress(target, caller);
@@ -2224,7 +2230,7 @@ public sealed class DynamicEventSession
             return true;
         }
         if (Trigger is not null || PendingAutoTransition is { SceneFrameCount: > 0 })
-            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, pass, objectIndex));
+            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, pass, objectIndex, autoReturn));
         Trigger = child;
         PendingTrigger = null;
         triggerWritesBackEntry = writesBack;
@@ -2270,7 +2276,10 @@ public sealed class DynamicEventSession
                     if (target != 0)
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
-                        RunSceneScript(target, calleeCaller, ScenePass.Auto, objectIndex);
+                        bool inWait = Trigger?.PendingSceneWait is not null && PendingAutoTransition is null;
+                        if (!RunSceneScript(target, calleeCaller, ScenePass.Auto, objectIndex,
+                            autoReturn: inWait ? (obj, nextAddress) : null) && inWait)
+                            return obj.AutoEntry;
                     }
                     return nextAddress;
                 }
