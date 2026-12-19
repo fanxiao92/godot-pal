@@ -741,24 +741,31 @@ public sealed partial class ClassicBattleSession
     {
         if (!openingPending) return false;
         openingPending = false;
-        BeginNextRound();
+        BeginNextRound(opening: true);
         Publish();
         return true;
     }
 
-    private void BeginNextRound()
+    private void BeginNextRound(bool opening = false)
     {
         // fight.c 1670-1692: decrement hiding countdown; if not hidden, run enemy wScriptOnTurnStart.
         if (hidingTime > 0) hidingTime--;
         if (hidingTime == 0 && runEnemyScript is not null)
         {
+            // fight.c:1664-1691 checks deaths before the scan. ApplyEnemyDamage clears IDs
+            // immediately, so preserve eligibility only for this pass, not the script or object.
+            Span<bool> presentAtTurnStart = stackalloc bool[MaxEnemies];
+            for (int i = 0; i < MaxEnemies; i++)
+                presentAtTurnStart[i] = !opening && i < enemyCount && enemyObjectIds[i] != 0;
             for (int i = 0; i < enemyCount; i++)
             {
-                if (enemyObjectIds[i] == 0 || enemyHp[i] == 0) continue;
+                if (!presentAtTurnStart[i] && (enemyObjectIds[i] == 0 || enemyHp[i] == 0)) continue;
                 if (enemyTurnStartScripts[i] != 0)
                     enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
-                if (Completion is not null) return;
+                // Only battle.c's pre-battle pass stops early. In fight.c a later slot can overwrite the result.
+                if (opening && Completion is not null) return;
             }
+            if (Completion is not null) return;
         }
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
         if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
