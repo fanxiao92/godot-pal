@@ -21,6 +21,7 @@ namespace Pal.Game.Tests.E2E;
 /// </summary>
 public sealed partial class GameplayDriver
 {
+    internal UiQaPlan? UiQa { get; init; }
     private readonly Main main;
     private readonly PlaytestRunBudget runBudget;
     private readonly ISceneRunner runner;
@@ -445,6 +446,12 @@ public sealed partial class GameplayDriver
                 scenarioResult?.Assertions.Add($"[menu_cast_magic] objectId={magicObjId} roleSlot={action.TargetSlot}");
                 return null;
             }
+            case "ui_select_item" when UiQa is not null && action.ObjectId is int item:
+                await SelectUseItemAsync(item, stepDeadline);
+                return null;
+            case "ui_open_equipment" when UiQa is not null:
+                await OpenMenuPageAsync(ExplorationMenuPage.Equipment, stepDeadline);
+                return null;
             case "menu_equip_item":
             {
                 if (action.ObjectId is not int equipObjId || equipObjId <= 0)
@@ -546,6 +553,7 @@ public sealed partial class GameplayDriver
                     JsonSerializer.Serialize(snap, new JsonSerializerOptions { WriteIndented = true }) + "\n",
                     new UTF8Encoding(false));
                 string probeRelPath = Path.GetRelativePath(artifactsDir, probeFullPath).Replace('\\', '/');
+                UiQa?.Observe(main, snap, img, cmp, goldenDir);
 
                 DiagnosticBundleWriter.AppendCheckpoint(
                     artifactsDir,
@@ -1056,7 +1064,7 @@ public sealed partial class GameplayDriver
         }
     }
 
-    private async Task UseItemViaMenuAsync(int objectId, int targetPartyIndex, ulong stepDeadline)
+    private async Task SelectUseItemAsync(int objectId, ulong stepDeadline)
     {
         await OpenMenuPageAsync(ExplorationMenuPage.Items, stepDeadline);
         var menu = main.Menu!;
@@ -1067,7 +1075,12 @@ public sealed partial class GameplayDriver
         }
 
         await SelectGridObjectAsync(menu, menu.ItemsView().Select(r => (r.ObjectId, r.Enabled)).ToArray(), objectId, stepDeadline);
+    }
 
+    private async Task UseItemViaMenuAsync(int objectId, int targetPartyIndex, ulong stepDeadline)
+    {
+        await SelectUseItemAsync(objectId, stepDeadline);
+        var menu = main.Menu!;
         await tapKey(Key.Enter);
         for (int f = 0; f < 6 && menu.Mode == ExplorationMenuMode.Items; f++)
             await awaitFrame();

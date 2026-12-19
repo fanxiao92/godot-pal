@@ -135,6 +135,60 @@ public class E2EScenarioSuite
     }
 }
 
+// The graphical world starts touch scripts only after presenting the interaction pose.
+// Headless runs intentionally start them synchronously and cannot cover this boundary.
+[TestSuite, RequireGodotRuntime, TestCategory("E2E")]
+public class WorldTriggerDrawTests
+{
+    [TestCase]
+    public async Task Pending_touch_receives_a_real_draw_when_automatic_rendering_pauses()
+    {
+        AssertThat(DisplayServer.GetName()).IsNotEqual("headless");
+        // On entry enable a nearby touch event. Its script moves the party, then waits one tick.
+        using var fixture = new MultiSceneWorldHostTests.SyntheticNativeWorldFixture(
+            scene1OnEnter: 1, scene1OnTeleport: 0, scene2OnEnter: 0, scene2OnTeleport: 0,
+            scene3OnEnter: 0, scene3OnTeleport: 0, obj1Trigger: 3, obj4Trigger: 0, commandsJson: """
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setTriggerMode","eventObjectId":1,"mode":6,"next":"L0002","source":{"index":1,"opcode":64,"operands":[1,6,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":"L0003","source":{"index":2,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0003","op":"moveParty","xOffset":48,"yOffset":48,"layerUnits":0,"next":"L0004","source":{"index":3,"opcode":110,"operands":[48,48,0]}},
+              {"label":"L0004","op":"waitUpdate","frames":1,"runTriggers":0,"updateGestures":0,"next":"L0005","source":{"index":4,"opcode":9,"operands":[1,0,0]}},
+              {"label":"L0005","op":"end","mode":"keep","next":null,"source":{"index":5,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """);
+        bool automatic = RenderingServer.RenderLoopEnabled;
+        int draws = 0;
+        void OnDraw() => draws++;
+        try
+        {
+            RenderingServer.RenderLoopEnabled = false;
+            using var host = new MultiSceneWorldHostTests.WorldHost(GameSceneConfiguration.Create(
+                assetRootUri: fixture.AssetRootUri, titleMenu: false, language: "en",
+                saveDirectory: "user://trigger-draw-" + Guid.NewGuid().ToString("N")));
+            await host.Wait(() => host.Main.Dynamic?.PendingTrigger != null);
+            var session = host.Main.Dynamic!;
+            AssertThat(session.Trigger is null).IsTrue();
+            AssertThat(session.Current.Leader.Y).IsEqual(112);
+            RenderingServer.FramePostDraw += OnDraw;
+            Task NextUpdate() => host.Wait(() => true);
+            await YamlE2ERunner.AwaitWorldFrameAsync(host.Main, NextUpdate);
+            AssertThat(draws).IsEqual(1);
+            AssertThat(session.Trigger is not null).IsTrue();
+            await YamlE2ERunner.AwaitWorldFrameAsync(host.Main, NextUpdate);
+            AssertThat(draws).IsEqual(1);
+            RenderingServer.RenderLoopEnabled = automatic;
+            await host.Wait(() => session.PendingTrigger == null && session.Trigger == null);
+            AssertThat(session.Current.Leader.Y).IsEqual(160);
+        }
+        finally
+        {
+            RenderingServer.FramePostDraw -= OnDraw;
+            RenderingServer.RenderLoopEnabled = automatic;
+        }
+    }
+}
+
 /// <summary>
 /// Headless-safe smoke tests for YAML scenario parsing and GoldenComparator logic so Linux CI
 /// always verifies the E2E harness compiles and passes unit-level contracts without a GPU.

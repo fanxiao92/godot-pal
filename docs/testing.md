@@ -34,6 +34,33 @@
    - 环境变量 `PAL_ASSETS_PACK_DIR`
    - 默认路径：导出客户端为可执行文件同级目录；开发与测试环境为 `<worktree>/.artifacts/asset-packs`
 
+### UI QA
+
+本机专用。通过 `Pal.Build test ui-qa` 复用 GPU 锁、外部双包、分阶段预算、`FramePostDraw` 与资源消费检查；不进无版权 CI。使用独立存档命名空间，从新游戏正常输入到达各状态。标题和系统槽位只移动光标；物品、商店与装备会走客栈任务和购买流程。测试代码、状态编号和布局合同在 `tests/Pal.Game.Tests/E2E/UiQa{Plan,Audit}.cs`，不是对原版游戏流程的扩展。
+
+```bash
+make ui-qa ASSETS_PCK_DIR="<双包目录>"                       # 首次采集全部面板
+make ui-qa PANEL=status ARGS="--reject-status <本地错图.png>"  # 已配置双包时；错图漏检即失败
+make ui-qa-report FROM=.artifacts/ui-qa/<运行目录名>          # 离线重建，不重新判图或读取新的批准
+make ui-qa PANEL=shop ARGS="--strict"                         # 已登记基准后的日常增量检查
+```
+
+`OUT` 可指定 `.artifacts/ui-qa/` 下**不存在**的子目录，默认生成独立运行目录。面板改动先选相应 `PANEL`，共用字库、调色板、菜单输入或资源装载变动跑 `all`。单面板的统计只代表该范围。首批 43 个逻辑状态不是 43 张互不相同的图片：例如取消购买后应回到相同的商品画面；存档和读档意图分别校验。
+
+| PANEL | 覆盖 |
+|---|---|
+| `title` / `menu` | 标题两项和五个空进度槽；游戏内五个入口及金钱框 |
+| `status` / `equip` | 姓名、头像、属性、原始装备槽及项目扩展的右上角金钱；空背包、购入装备预览、角色选择与五维 |
+| `items` / `magic` | 空物品网格、剧情道具及其预览；单人仙术网格和真气栏 |
+| `system` / `slots` | 九项系统设置；存档、读档各五个光标位置 |
+| `shop` | 首行、确认否/是、取消返回、切换商品预览 |
+
+**核验顺序**：先看退出码、`run-summary.json` 和 TRX，遵守下文止损规则。再查看 `index.html`、`contact-sheet.png`、`coverage.json` 和 `issues.json`。`e2e.uiQa.status` 才是 UI 结论，外层 `passed` 仅表示当前命令满足采集条件。未到达 `uncovered`、布局或差异异常 `failed` 阻断；没有批准 `pending` 不算通过，`--strict` 时也阻断。仅有匹配的人工批准且检查无误才是 `passed`。中断时保留原始产物；`ui-observations.json` 在驱动输入前登记范围，每次截图后落盘。
+
+**人工确认**：逐项在本机打开原尺寸截图，对照参考布局，检查遮挡、文字与数字、图标、选择高亮和光标。确认正确后，按报告中该项的折叠说明，把 `screenshots/ui-qa/<Id>.png` 手动复制到 `.artifacts/goldens/ui-qa/`，同时手动新建同名 `<Id>.approved.json`。记录字段为 `Version: 1`、`Id`、`Language: zh-Hans`、`ContentIdentity`、`Sha256`，取自该次采集。仅放 PNG 不构成批准；不要自动复制或覆盖已有基准。复核后用新的 `--strict` 采集验证。高亮按真实闪烁周期的第一个色阶截图，每通道容差 2/255，整帧或任一关键区域差异大于 1% 即失败，基准副本与洋红差异图在 `review/`。此入口不支持 `--update-golden`。
+
+**本地视觉接口**：`local-review.json` v1 给出相对路径、截图哈希、目标状态与诊断，供未来本机模型读取；当前不启动模型、不联网、不采纳为批准依据。真实图片、双包、探针、报告及本机路径只留在忽略目录，不入库、不上传。
+
 ### 纯 .NET 只读辅助工具
 
 - **静态世界与脚本巡检**：`make inspect ARGS="..."` 零 Godot 锁、零落盘只读查询场景转移图、寻路/交互预检与全剧本语料（需 `--raw-dir` 或 `PAL_RAW_DATA_DIR`）。
@@ -47,7 +74,7 @@
 - **禁用自包含便携模式**：若 Godot 可执行文件同级存在 `_sc_` 或 `._sc_`，前门会立即 fail-closed 拒绝执行，避免绕过环境变量隔离。
 - **三层固定加锁序**（防止死锁与硬件竞态）：
   1. `engine`：worktree 级排他锁（覆盖全部 Godot / GdUnit / Pack 入口）；
-  2. `gpuSlot`（默认全局配额 `2`，可通过 `PAL_GPU_CONCURRENCY_LIMIT` 调整，仅限 `make e2e`）与 `referenceOracle`（全局独占，与全部 `gpuSlot` 双向严格互斥）；
+  2. `gpuSlot`（默认全局配额 `2`，可通过 `PAL_GPU_CONCURRENCY_LIMIT` 调整，包括 `make e2e` 和 `make ui-qa`）与 `referenceOracle`（全局独占，与全部 `gpuSlot` 双向严格互斥）；
   3. `goldenWrite`：全局独占写锁（仅限 `make e2e ARGS="--update-golden"`，常规只读比对不持锁）。
 
 ## 4. 验证结果核对与止损原则
