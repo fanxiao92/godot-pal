@@ -531,6 +531,7 @@ public class MultiSceneWorldHostTests
 
     private static SyntheticCampaignFixture DeferredSpriteCampaign(int role, bool preregistered, int reload, int replayEntry) =>
         SyntheticCampaignFixture.Create()
+        .WithStores(stores => { if (replayEntry == 7) stores.RemoveAll(row => row.StoreId == 0); })
         .WithRoles(roles =>
         {
             // Leave sprite 6 authored, but cold unless a default wearer registers it at startup.

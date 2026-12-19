@@ -233,8 +233,8 @@ public sealed class TriggerBattleContent
         if (stores is null || stores.Count == 0) return rows;
         foreach (var (store, index) in stores.Select((x, i) => (x, i)))
         {
-            if (store is null || store.StoreId is < 1 or > 65535 || !rows.TryAdd(store.StoreId, store))
-                throw new InvalidDataException($"$.stores[{index}]: store rows require unique WORD ids 1..65535.");
+            if (store is null || store.StoreId is < 0 or > 65535 || !rows.TryAdd(store.StoreId, store))
+                throw new InvalidDataException($"$.stores[{index}]: store rows require unique WORD ids 0..65535.");
             if (store.Items is null || store.Items.Count is < 1 or > 9)
                 throw new InvalidDataException($"$.stores[{index}].items: a store row lists 1..9 item WORDs (MAX_STORE_ITEM).");
             foreach (var (item, itemIndex) in store.Items.Select((x, i) => (x, i)))

@@ -212,6 +212,7 @@ public class WorldLoadRandomTests
 
     private static SyntheticCampaignFixture CreateCampaign(int first, int second, int store, int reload = 0, int searchRate = 50) =>
         SyntheticCampaignFixture.Create()
+            .WithStores(stores => { if (store == 0 && second == InstallAuto) stores.RemoveAll(row => row.StoreId == 0); })
             .WithObjects(objects =>
             {
                 objects.Add(new() { ObjectId = 160, View = "item", RawWords = [0, 0, 0, 1, 0, 0, 66] });

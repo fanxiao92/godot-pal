@@ -442,7 +442,7 @@ public partial class Main
                 {
                     bool acked = worldShopIsAuto
                         ? dynamicSession.AcknowledgeAutoShop(shopRequestId)
-                        : dynamicSession.Trigger?.AcknowledgeShop(shopRequestId) == true;
+                        : ActiveWorldTriggerScript?.AcknowledgeShop(shopRequestId) == true;
                     if (!acked)
                         throw new InvalidOperationException("Closed world shop does not match the active request.");
                     shopRequestId = Guid.Empty;
@@ -460,7 +460,7 @@ public partial class Main
 
             TriggerShopRequest? pending = null;
             bool isAuto = false;
-            if (dynamicSession.Trigger is { Phase: TriggerScriptPhase.WaitingForShop, PendingShopRequest: { } trigShop })
+            if (ActiveWorldTriggerScript is { Phase: TriggerScriptPhase.WaitingForShop, PendingShopRequest: { } trigShop })
             {
                 pending = trigShop;
             }
@@ -553,7 +553,7 @@ public partial class Main
 
         if (worldBattleRequest is null)
         {
-            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
+            if (dynamicSession is null || ActiveWorldTriggerScript is not { Phase: TriggerScriptPhase.WaitingForBattle, PendingBattle: { } pending })
                 return false;
             if (worldCampaign is null)
                 throw new InvalidDataException("World 0x0007 startBattle requires --campaign-data.");
@@ -578,6 +578,9 @@ public partial class Main
                 equipment: worldEquipment,
                 liveRoles: roleLiveState);
             BeginNativeBattlePresentation(pending, palette, visual, world.Audio, world.CutsceneCanvas, now);
+            // The suspended menu draws above battle. PresentWorldMenu restores it on actual return.
+            if (menuView is not null && ReferenceEquals(worldMenuScript?.PendingBattle, pending))
+                menuView.Visible = false;
             if (applyLighting)
             {
                 worldAppliedPaletteId = world.PaletteId;
@@ -1644,8 +1647,8 @@ public partial class Main
         dynamicSession.World.WorldChanged += CaptureCommittedScreen;
         try
         {
-            if (!dynamicSession!.Trigger!.AcknowledgeBattle(request.Id, completion,
-                    screenCursor.CanvasChanged ? screenCursor.Canvas : null))
+            if (ActiveWorldTriggerScript?.AcknowledgeBattle(request.Id, completion,
+                    screenCursor.CanvasChanged ? screenCursor.Canvas : null) != true)
                 throw new InvalidOperationException("World battle completion was not owned by the active trigger.");
         }
         finally
