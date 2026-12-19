@@ -196,6 +196,14 @@ public sealed partial class DynamicEventWorld
     internal StaticSceneRules ProjectRules(StaticSceneRules rules) =>
         rules.WithObjects(Objects.Select(DynamicEventSession.ObjectView)).WithPartyOffset(PartyOffsetX, PartyOffsetY);
     internal bool CollisionObjectsFollowWorld { get; set; }
+
+    // Later autos probe the live window even when a mutation doesn't request a redraw.
+    internal void RefreshCollisionObjects()
+    {
+        if (CollisionObjectsFollowWorld && ActiveRules is { } rules)
+            ActiveRules = ProjectRules(rules);
+    }
+
     /// <summary>Observable stub requests emitted by 0x0047 playSound.</summary>
     public IReadOnlyList<TriggerSoundRequest> SoundRequests => soundRequests.AsReadOnly();
     /// <summary>Last observable stub request emitted by 0x0077 stopMusic.</summary>
@@ -1212,10 +1220,12 @@ public sealed partial class DynamicEventWorld
         var obj = Require(objectId, null);
         var next = NpcMovementRules.Towards(new(obj.X, obj.Y, obj.Direction, obj.CurrentFrame),
             targetX, targetY, speed, obj.StepFrameCount);
+        bool snapped = !next.Stepped && (obj.X != next.Pose.X || obj.Y != next.Pose.Y);
         obj.X = next.Pose.X; obj.Y = next.Pose.Y; obj.Direction = next.Pose.Direction;
         obj.CurrentFrame = next.AnimatedFrame;
         if (next.Stepped) PublishWorldChanged();
         obj.CurrentFrame = next.Pose.Frame;
+        if (snapped) RefreshCollisionObjects();
         return next.Arrived;
     }
 
@@ -1609,8 +1619,9 @@ public sealed class DynamicEventSession
         this.enemyTemplates = enemyTemplates;
         this.battlefieldMagicEffectsResolver = battlefieldMagicEffectsResolver;
         this.world = world;
-        this.world.ActiveRules = rules;
-        exploration = new(world.ProjectRules(rules), world.Leader);
+        var initialRules = world.ProjectRules(rules);
+        world.ActiveRules = initialRules;
+        exploration = new(initialRules, world.Leader);
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
@@ -1986,6 +1997,7 @@ public sealed class DynamicEventSession
             {
                 (obj.State, obj.CurrentFrame) = ScriptWorldUpdateRules.RestoreNegativeState(
                     obj.State, obj.CurrentFrame, obj.X, obj.Y, world.ViewportX, world.ViewportY);
+                if (obj.State > 0) world.RefreshCollisionObjects();
             }
             else if (obj.State > 0 && obj.TriggerMode >= 4)
             {
