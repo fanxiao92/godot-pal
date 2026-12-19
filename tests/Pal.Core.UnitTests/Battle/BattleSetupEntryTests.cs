@@ -635,7 +635,7 @@ public sealed class BattleSetupEntryTests
     {
         var scripts = Scripts(
             Command(1, 0x1E, "changeCash", new() { ["amount"] = 7, ["to"] = "L0002" }),
-            Command(2, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 65535 }),
+            Command(2, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 1000 }),
             Command(3, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data, _) = Input(scripts, friendDeathScript: 1,
             enemy: new(7, 0, 1000, 1000, 0, 1000, 1));
@@ -668,6 +668,37 @@ public sealed class BattleSetupEntryTests
         var immediate = Play(false);
         Assert.Equal(delayed.EventHash, immediate.EventHash);
         Assert.Equal(JsonSerializer.Serialize(delayed), JsonSerializer.Serialize(immediate));
+    }
+
+    [Fact]
+    public void Friend_death_hook_with_word_max_damage_keeps_the_enemy_and_does_not_settle()
+    {
+        var scripts = Scripts(
+            Command(1, 0x1E, "changeCash", new() { ["amount"] = 7, ["to"] = "L0002" }),
+            Command(2, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 65535 }),
+            Command(3, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, friendDeathScript: 1,
+            enemy: new(7, 0, 1000, 1000, 0, 1000, 1) { Cash = 23, Experience = 17, DeathSound = 29 });
+        setup = setup with { State = setup.State with { PartyRoleIds = [0, 5],
+            Roles = setup.State.Roles.Select(role => role with { Hp = 100, Attack = 1, Defense = 0, Dexterity = 1,
+                CoveredByRoleId = role.RoleId == 0 ? 5 : 0 }).ToArray(),
+            Poisons = [setup.State.Poisons[0], new(5, Enumerable.Repeat(new PoisonSlot(0, 0), 16).ToArray())] } };
+        var battle = BattleSession.StartPresented(setup, data);
+        battle.SelectDefend(0);
+        battle.SelectDefend(1);
+        Assert.True(battle.Advance());
+        Assert.Equal(ClassicBattleHookKind.FriendDeath, battle.Current.PendingRoleHook!.Kind);
+        Assert.Equal(1000, battle.Current.EnemyHp);
+        Assert.Equal(123u, battle.State.Cash);
+        Assert.True(battle.Acknowledge(battle.PendingPause!.Sequence));
+        Assert.Null(battle.PendingPause);
+        Assert.Single(battle.Events, e => e.Script is { ScriptAddress: 2, Op: "inflictDamageToEnemy" });
+        Assert.Equal((1001, 7), (battle.Current.EnemyHp, battle.Current.Enemies[0].ObjectId));
+        Assert.Equal(130u, battle.State.Cash);
+        Assert.DoesNotContain(battle.Events.SelectMany(e => e.Sounds),
+            s => s.Kind is BattleSfxKind.EnemyDeath or BattleSfxKind.EnemiesCleared);
+        Assert.Null(battle.Settlement);
+        Assert.Null(battle.Result);
     }
 
     [Fact]
@@ -1656,7 +1687,7 @@ public sealed class BattleSetupEntryTests
         var scripts = Scripts(
             Command(1, 0x1A, "setPlayerStat", new() { ["roleOperand"] = 6, ["field"] = 0, ["value"] = 321 }),
             Command(2, 0x55, "addMagic", new() { ["magicId"] = 41, ["roleOperand"] = 6 }),
-            Command(3, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 65535 }),
+            Command(3, 0x21, "inflictDamageToEnemy", new() { ["scope"] = 1, ["damage"] = 1000 }),
             Command(4, 0, "end", new() { ["mode"] = "keep" }));
         var (setup, data, _) = Input(scripts, friendDeathScript: 1, enemy: new(7, 0, 1000, 1000, 0, 1000, 1));
         setup = setup with { State = setup.State with { PartyRoleIds = [0, 5],

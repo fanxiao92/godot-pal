@@ -76,9 +76,13 @@ public sealed partial class ClassicBattleSession
     {
         if (!IsValidEnemySlot(slot) || enemyHp[slot] == 0) return;
         enemyHp[slot] = Math.Max(0, enemyHp[slot] - Math.Max(0, damage));
-        if (enemyHp[slot] != 0) return;
+        if (enemyHp[slot] == 0) RetireDefeatedEnemy(slot, actorIndex);
+    }
 
+    private void RetireDefeatedEnemy(int slot, int actorIndex)
+    {
         // fight.c:748-757: retire the target, not its action identity or victory script.
+        enemyHp[slot] = 0;
         enemyObjectIds[slot] = 0;
         experienceGained += enemies[slot].Experience;
         cashGained += enemies[slot].Cash;
@@ -583,16 +587,12 @@ public sealed partial class ClassicBattleSession
     /// <summary>script.c 0x0021 inflictDamageToEnemy.</summary>
     public void InflictDamageToEnemy(int scope, int callerSlot, int damage)
     {
-        int dmg = unchecked((ushort)damage);
-        if (scope != 0)
+        // script.c:1035-1048 subtracts an unsigned operand before the signed KO check.
+        for (int slot = 0; slot < enemyCount; slot++)
         {
-            for (int i = 0; i < enemyCount; i++)
-                if (IsValidEnemySlot(i))
-                    ApplyEnemyDamage(i, dmg);
-        }
-        else if (IsValidEnemySlot(callerSlot))
-        {
-            ApplyEnemyDamage(callerSlot, dmg);
+            if ((scope == 0 && slot != callerSlot) || !IsValidEnemySlot(slot)) continue;
+            enemyHp[slot] = unchecked((ushort)(enemyHp[slot] - damage));
+            if (unchecked((short)enemyHp[slot]) <= 0) RetireDefeatedEnemy(slot, -1);
         }
         Publish();
     }
