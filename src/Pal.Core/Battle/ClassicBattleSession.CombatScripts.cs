@@ -254,7 +254,7 @@ public sealed partial class ClassicBattleSession
             }
         }
 
-        magicSelections[partyIndex] = (magicObjectId, normalizedTarget, isDefensive);
+        magicSelections[partyIndex] = (magicObjectId, normalizedTarget, magicObj is null ? isDefensive : !magicObj.IsUsableToEnemy);
         CommitRoundWhenComplete();
         EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: normalizedTarget);
         Publish();
@@ -381,7 +381,7 @@ public sealed partial class ClassicBattleSession
         writeObjectScriptSlot?.Invoke(itemObjectId, 0, nextEntry);
     }
 
-    private bool TryExecutePlayerMagic(int actor, int magicObjectId, int targetSlot, bool isDefensive)
+    private bool TryExecutePlayerMagic(int actor, int magicObjectId, int targetSlot)
     {
         var caster = players[actor];
         MagicObjectInfo? magicObj = boundObjectTable?.GetMagic(magicObjectId);
@@ -389,7 +389,8 @@ public sealed partial class ClassicBattleSession
         BattleMagicRecord? magicRec = boundMagicTable is not null && boundMagicTable.TryGet(magicNumber, out var rec) ? rec : null;
 
         int costMp = magicRec?.CostMp ?? 0;
-        // fight.c:3305-3349: a faster action can silence the caster or drain MP after selection.
+        // fight.c:3286-3349: a faster script can remove the selected object, silence the caster or drain MP.
+        if (caster.Magics.Count > 0 && !caster.Magics.Contains(magicObjectId)) return false;
         if (playerStatuses[actor][StatusSilence] > 0 || playerMp[actor] < costMp) return false;
         if (!autoBattle) playerMp[actor] -= costMp;
 
@@ -399,7 +400,8 @@ public sealed partial class ClassicBattleSession
         int scriptOnSuccess = boundObjectTable?.GetScriptSlot(magicObjectId, 0, boundObjectScriptOverrides) ?? 0;
         var records = new List<ClassicBattleAction>();
 
-        if (isDefensive)
+        // fight.c 4182: the effect follows the spell type, not the command's priority/fallback flag.
+        if (IsDefensiveMagic(magicObj, magicRec))
         {
             bool isTrance = magicRec is not null && (BattleMagicType)magicRec.Type == BattleMagicType.Trance;
             int successCaller = targetSlot != AllTargets

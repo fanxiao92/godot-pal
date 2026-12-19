@@ -54,6 +54,7 @@ public sealed partial class ClassicBattleSession
     private BattleCooperativeMagicResult? lastCooperativeMagic;
     private bool thisTurnCoop;
     private ClassicBattleQueueEntry[] queue = [];
+    private readonly bool[] queuedOrdinaryAction;
     private readonly IBattleRandom random;
     private readonly Func<ClassicBattlePlayer, ClassicBattleHookKind, int>? readRoleHookScript;
     private readonly bool combatScriptsEnabled;
@@ -194,6 +195,7 @@ public sealed partial class ClassicBattleSession
             || EquipmentGrantsAttackAll(p.RoleId, equipment)).ToArray();
         cooperativeMagic = players.Select(p => ResolveCooperativeMagic(p, equipment)).ToArray();
         targets = new int?[players.Length];
+        queuedOrdinaryAction = new bool[players.Length];
         coopTargets = new int?[players.Length];
         scriptActions = new (int, Action<ClassicBattleSession, int, int>, bool, bool)?[players.Length];
         magicSelections = new (int, int, bool)?[players.Length];
@@ -406,6 +408,9 @@ public sealed partial class ClassicBattleSession
         }
         for (int i = 0; i < players.Length; i++)
         {
+            // fight.c 1505-1528: a later puppet retains only what was actually queued, even at speed zero.
+            queuedOrdinaryAction[i] = CanSelectAction(i) && (targets[i] is not null || defendingSelection[i]
+                || fleeing[i] || magicSelections[i] is not null || itemSelections[i] is not null || scriptActions[i] is not null);
             // fight.c:1505-1517: dead, asleep, or paralyzed players get queue dexterity 0 without
             // drawing random (puppeted dead players also enter at dexterity 0 and auto-attack).
             if (playerHp[i] == 0 || playerStatuses[i][StatusSleep] > 0 || playerStatuses[i][StatusDisabled] > 0)
@@ -467,10 +472,9 @@ public sealed partial class ClassicBattleSession
                 CompletePlayerAction(actor);
                 actionIndex++;
             }
-            else if (playerHp[actor] == 0)
+            else if (playerHp[actor] == 0 && (playerStatuses[actor][StatusPuppet] == 0 || !queuedOrdinaryAction[actor]))
             {
-                // fight.c 1731-1737: a dead member without kStatusPuppet passes; a puppeted dead
-                // member auto-attacks enemies physically.
+                // fight.c 1731-1747: without a puppet pass; without a queued action default to attack.
                 if (playerStatuses[actor][StatusPuppet] > 0)
                 {
                     int autoTarget = canAttackAll[actor] ? AllTargets : FirstLivingEnemySlot();
@@ -486,12 +490,12 @@ public sealed partial class ClassicBattleSession
                     actionIndex++;
                 }
             }
-            else if (playerStatuses[actor][StatusSleep] > 0 || playerStatuses[actor][StatusDisabled] > 0)
+            else if (playerHp[actor] > 0 && (playerStatuses[actor][StatusSleep] > 0 || playerStatuses[actor][StatusDisabled] > 0))
             {
                 // fight.c 1738-1742: asleep or paralyzed player skips its turn (kBattleActionPass).
                 actionIndex++;
             }
-            else if (playerStatuses[actor][StatusConfused] > 0)
+            else if (playerHp[actor] > 0 && playerStatuses[actor][StatusConfused] > 0)
             {
                 // fight.c 1743-1747: confused player attacks a random living ally unless dying (pass).
                 if (!IsPlayerDying(actor))
@@ -523,7 +527,7 @@ public sealed partial class ClassicBattleSession
             }
             else if (magicSelections[actor] is { } magicSel)
             {
-                if (TryExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot, magicSel.IsDefensive))
+                if (TryExecutePlayerMagic(actor, magicSel.MagicObjectId, magicSel.TargetSlot))
                     actionIndex++;
                 else
                     PerformFallback(actor, magicSel.TargetSlot, !magicSel.IsDefensive);
