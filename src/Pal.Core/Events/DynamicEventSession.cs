@@ -1356,7 +1356,9 @@ public sealed partial class DynamicEventWorld
             return;
         if (fromEventObjectId == 0)
             throw new InvalidDataException($"{position}: setStateRange requires a 1-based object-ID range.");
-        for (int id = fromEventObjectId; id <= toEventObjectId; id++) Require(id, position).State = state;
+        // A bound scene can be sparse. Reject the first missing ID before changing even the valid prefix.
+        for (int id = fromEventObjectId; id <= toEventObjectId; id++) Require(id, position);
+        for (int id = fromEventObjectId; id <= toEventObjectId; id++) objectById[id].State = state;
         PublishWorldChanged();
     }
 

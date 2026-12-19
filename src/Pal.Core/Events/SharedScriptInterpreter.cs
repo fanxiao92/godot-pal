@@ -911,7 +911,7 @@ internal static class SharedScriptInterpreter
             }
             case "setState" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectState(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.State, command.Position);
+                    world.SetObjectState(CurrentObjectId(command.EventObjectId, caller), command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "hide" when world is not null:
@@ -920,7 +920,7 @@ internal static class SharedScriptInterpreter
                 return true;
             case "setTriggerMode" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetTriggerMode(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.TriggerModeWord, command.Position);
+                    world.SetTriggerMode(CurrentObjectId(command.EventObjectId, caller), command.TriggerModeWord, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setSceneScripts" when world is not null:
@@ -940,7 +940,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "setObjectPosition" when world is not null:
-                world.SetObjectPosition(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectPosition(CurrentObjectId(command.EventObjectId, caller),
                     command.TileX, command.TileY, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -950,12 +950,12 @@ internal static class SharedScriptInterpreter
                 return true;
             case "setTriggerEntry" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectEntry(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.Value, true, command.Position);
+                    world.SetObjectEntry(CurrentObjectId(command.EventObjectId, caller), command.Value, true, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setAutoEntry" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectEntry(command.EventObjectId == 0xffff ? caller : command.EventObjectId, command.Value, false, command.Position);
+                    world.SetObjectEntry(CurrentObjectId(command.EventObjectId, caller), command.Value, false, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setBattlefield" when world is not null:
@@ -1158,13 +1158,13 @@ internal static class SharedScriptInterpreter
                 return true;
             }
             case "setObjectPositionRelativeToParty" when world is not null:
-                world.SetObjectPositionRelativeToParty(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectPositionRelativeToParty(CurrentObjectId(command.EventObjectId, caller),
                     command.OffsetX, command.OffsetY, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setObjectFacing" when world is not null:
                 if (command.EventObjectId != 0)
-                    world.SetObjectFacing(command.EventObjectId == 0xffff ? caller : command.EventObjectId,
+                    world.SetObjectFacing(CurrentObjectId(command.EventObjectId, caller),
                         command.Direction, command.Frame, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1174,12 +1174,12 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "moveObject" when world is not null:
-                world.MoveObject(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.MoveObject(CurrentObjectId(command.EventObjectId, caller),
                     command.OffsetX, command.OffsetY, command.Position);
                 outcome = new(Next(command));
                 return true;
             case "setObjectLayer" when world is not null:
-                world.SetObjectLayer(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SetObjectLayer(CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1188,7 +1188,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(Next(command));
                 return true;
             case "syncState" when world is not null:
-                world.SyncState(caller, command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                world.SyncState(caller, CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position);
                 outcome = new(Next(command));
                 return true;
@@ -1268,7 +1268,7 @@ internal static class SharedScriptInterpreter
                 outcome = new(command.TargetAddress!.Value);
                 return true;
             case "stateMatchJump" when world is not null:
-                outcome = new(world.DoesObjectStateMatch(command.EventObjectId is 0 or 0xffff ? caller : command.EventObjectId,
+                outcome = new(world.DoesObjectStateMatch(CurrentObjectId(command.EventObjectId, caller),
                     command.State, command.Position) ? command.TargetAddress!.Value : Next(command));
                 return true;
             case "sceneMatchJump" when world is not null:
@@ -1505,6 +1505,13 @@ internal static class SharedScriptInterpreter
                 outcome = default;
                 return false;
         }
+    }
+
+    // script.c:624-639 folds only pCurrent's zero-based index, not wCurEventObjectID or the caller.
+    private static int CurrentObjectId(int operand, int caller)
+    {
+        if (operand is 0 or 0xffff) return caller;
+        return operand - 1 > 0x9000 ? operand - 0x9000 : operand;
     }
 
     private static bool TryReviveOne(

@@ -859,7 +859,6 @@ public sealed class TriggerEventCollection
                     command.TileX = EventJson.Word(node, "x");
                     command.TileY = EventJson.Word(node, "y");
                     command.Layer = EventJson.Word(node, "h");
-                    if (command.Layer is < 0 or > 1) throw new InvalidDataException("walkTo.h must be 0 or 1.");
                     break;
                 case "setState":
                     // script.c 0x0049: operand0 selects pCurrent (0/0xFFFF = caller); state is a SHORT.
@@ -902,7 +901,6 @@ public sealed class TriggerEventCollection
                     command.TileX = EventJson.Word(node, "x");
                     command.TileY = EventJson.Word(node, "y");
                     command.Layer = EventJson.Word(node, "h");
-                    if (command.Layer is < 0 or > 1) throw new InvalidDataException("setPartyPos.h must be 0 or 1.");
                     break;
                 case "setPartyFacing":
                     // script.c 0x0015: wPartyDirection and the member gesture are plain WORDs
