@@ -238,6 +238,56 @@ public sealed class SceneTransitionOpcodesTests
         Assert.Equal(TriggerScriptPhase.Completed, trigger.Phase);
     }
 
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(1, 5)]
+    [InlineData(0, 0xFFFE)]
+    [InlineData(1, 0xFFFE)]
+    public void CommitSceneChange_rejects_the_destination_auto_before_publishing_rules_or_detaching_sprites(int state, int entry)
+    {
+        var events = BuildEvents(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0049, $$$"""{"op":"setState","eventObjectId":2,"state":{{{state}}}}""", 6);
+            SetCmd(cmds, 2, 0x0024, $$$"""{"op":"setAutoEntry","eventObjectId":2,"entry":{{{entry}}}}""", 6);
+            SetCmd(cmds, 3, 0x0059, """{"op":"changeScene","sceneId":2}""", 6);
+            SetCmd(cmds, 5, 0x0032, """{"op":"raw"}""", 6);
+        });
+        var world = MakeCampaignWorld(scene1OnEnter: 1).World;
+        var session = new DynamicEventSession(world, world.ActiveRules!, events, MinimalLanguage());
+        var sprite = MinimalSprite(42);
+        world.AttachActiveSceneSprites(new Dictionary<int, SceneSprite> { [42] = sprite });
+        Assert.True(session.Update(100));
+        Assert.Equal(state, world.AllObjects.Single(o => o.Id == 2).State);
+        Assert.Equal(2, world.EffectiveSceneId);
+        var original = world.ActiveRules!;
+        int publications = 0;
+        world.WorldChanged += () => publications++;
+
+        var error = Assert.Throws<InvalidDataException>(() => session.CommitSceneChange(
+            new StaticSceneRules(MinimalMap(102), []), new Dictionary<int, SceneSprite>()));
+
+        Assert.Contains($"@{entry:X4}", error.Message);
+        if (entry == 0xFFFE) Assert.Contains("scene 2 object 2", error.Message);
+        Assert.Equal(1, world.SceneId);
+        Assert.Equal(0, publications);
+        Assert.Same(original, world.ActiveRules);
+        Assert.Equal(1, world.Objects.Single().Id);
+        Assert.Same(sprite, world.Objects.Single().Sprite);
+    }
+
+    [Fact]
+    public void Auto_entry_written_by_onEnter_reports_a_missing_instruction_at_first_execution()
+    {
+        var events = BuildEvents(3, cmds =>
+            SetCmd(cmds, 1, 0x0024, """{"op":"setAutoEntry","eventObjectId":1,"entry":65534}""", 3));
+        var world = MakeCampaignWorld(scene1OnEnter: 1).World;
+        var session = new DynamicEventSession(world, world.ActiveRules!, events, MinimalLanguage());
+
+        var error = Assert.Throws<InvalidDataException>(() => session.Update(100));
+        Assert.Contains("scene 1 object 1", error.Message);
+        Assert.Contains("@FFFE", error.Message);
+    }
+
     [Fact]
     public void CommitSceneChange_attaches_active_scene_sprites_and_clears_previous_scene_sprites()
     {

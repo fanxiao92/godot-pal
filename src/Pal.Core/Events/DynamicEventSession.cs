@@ -1614,7 +1614,7 @@ public sealed class DynamicEventSession
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
-        ValidateActiveSceneAutos();
+        ValidateSceneAutos(world.SceneId, world.Objects);
         EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
@@ -1664,29 +1664,29 @@ public sealed class DynamicEventSession
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
-        ValidateActiveSceneAutos();
+        ValidateSceneAutos(world.SceneId, world.Objects);
         EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
-    private void ValidateActiveSceneAutos()
+    private void ValidateSceneAutos(int sceneId, IEnumerable<DynamicEventObject> objects)
     {
-        foreach (var obj in world.Objects)
+        foreach (var obj in objects)
             if (obj.AutoEntry != 0)
-                ValidateAutoClosure(obj.AutoEntry, obj.Id);
+                ValidateAutoClosure(obj.AutoEntry, obj.Id, sceneId);
     }
 
-    /// <summary>Two-phase host receipt for 0x0059 PendingSceneChange: commits the new scene rules,
-    /// binds on-demand scene sprites, validates the new scene's auto scripts, and synchronizes exploration state.</summary>
+    /// <summary>Validate the pending 0x0059 object window before publishing rules or releasing old sprites.</summary>
     public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
+        if (world.PendingSceneChange is not { } pending) return false;
+        ValidateSceneAutos(pending.TargetSceneId, world.AllObjects.Where(obj => world.IsObjectInCurrentScene(obj.Id)));
         if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
         // An outer 0x0009 can still own the next tick. Never resume an old scene's vanish pass.
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
         resumeVanishIndex = null;
         searchPressed = false;
         exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
-        ValidateActiveSceneAutos();
         return true;
     }
 
@@ -1724,9 +1724,17 @@ public sealed class DynamicEventSession
         return true;
     }
 
+    private TriggerCommand AutoCommandAt(int address, int ownerObjectId, int sceneId)
+    {
+        // The collection covers every source address, but 0x0024 writes an unchecked WORD.
+        if (address < 0 || address >= events.InstructionCount)
+            throw new InvalidDataException($"Missing auto instruction @{address:X4} for scene {sceneId} object {ownerObjectId}.");
+        return events.CommandAt(address);
+    }
+
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
-    private void ValidateAutoClosure(int startAddress, int ownerObjectId)
+    private void ValidateAutoClosure(int startAddress, int ownerObjectId, int sceneId)
     {
         var pending = new Stack<int>();
         var visited = new HashSet<int>();
@@ -1744,7 +1752,7 @@ public sealed class DynamicEventSession
         while (pending.TryPop(out int address))
         {
             if (address == 0 || !visited.Add(address)) continue;
-            var command = events.CommandAt(address);
+            var command = AutoCommandAt(address, ownerObjectId, sceneId);
             if (command.IsContentOnly)
                 throw new InvalidDataException($"{command.Position}: content-only command '{command.Op}' is unsupported in auto context.");
             switch (command.Op)
@@ -2241,7 +2249,7 @@ public sealed class DynamicEventSession
         int address = obj.AutoEntry;
         while (address != 0)
         {
-            var command = events.CommandAt(address);
+            var command = AutoCommandAt(address, obj.Id, world.SceneId);
             switch (command.Op)
             {
                 case "end" when command.Mode == "keep":

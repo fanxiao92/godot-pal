@@ -636,6 +636,11 @@ public partial class Main
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
                 ValidateIndexedPlanTextures(candidate, previewPlan);
+
+                // The session checks the live destination auto entries before committing. Keep
+                // the old scope until that check succeeds, just as for the texture preview.
+                if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
+                    throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
             }
             catch
             {
@@ -645,9 +650,6 @@ public partial class Main
 
             // Phase 2: atomic swap & deterministic unload of old ActiveSceneScope
             SwapActiveSceneScope(candidate);
-
-            if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
-                throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
             // A nested onEnter/touch script can park before the outer 0x0009 draws its first frame.
             worldSceneEntryWait = dynamic.Trigger?.PendingSceneWait is { } wait ? (wait, wait.FramesRemaining) : null;
