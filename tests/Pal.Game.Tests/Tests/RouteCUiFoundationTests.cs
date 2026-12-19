@@ -657,6 +657,18 @@ public class RouteCUiFoundationTests
             AssertThat(view.RenderedBallBitmapCount).IsEqual(1);
             // Level 1, HP 80/100, MP 30/50, EXP 12345/54321 and five two-digit attributes.
             AssertThat(view.RenderedNumberDigitCount).IsEqual(31); // 30 stat digits plus zero cash
+            // Only slot 3 is occupied. The compacted list must not move it into slot 0.
+            AssertThat(view.TextBuffer.GetPixel(207, 172)).IsEqual(((byte)0xBE, (byte)255));
+            AssertThat(view.TextBuffer.GetPixel(195, 38).Alpha).IsEqual((byte)0);
+            AssertThat(view.TextBuffer.GetPixel(110, 8)).IsEqual(((byte)0x2C, (byte)255));
+            AssertThat(view.TextBuffer.GetPixel(110, 62).Alpha).IsEqual((byte)0);
+            foreach (int y in new[] { 6, 32, 54, 76, 98, 118, 138, 158, 178 })
+                AssertThat(view.TextBuffer.GetPixel(6, y)).IsEqual((PalMenuView.NormalTextPaletteIndex, (byte)255));
+            view.Present(menu, font, palette, itemBitmaps, cash: 654321);
+            AssertThat(view.RenderedNumberDigitCount).IsEqual(36);
+            AssertThat(view.TextBuffer.GetPixel(244, 8)).IsEqual((PalMenuView.NormalTextPaletteIndex, (byte)255));
+            AssertThat(view.TextBuffer.GetPixel(98, 176).Alpha).IsEqual((byte)0);
+            AssertThat(view.RenderedPortraitId is null).IsTrue();
             menu.Press(ExplorationMenuKey.Cancel);
 
             // 3. Items -> 9..17 list + cursor 69 + preview 70 + ScriptDesc description line

@@ -19,7 +19,7 @@ namespace Pal.Game.UI;
 /// - Item / magic list boxes: <c>gpSpriteUI 9..17</c> nine-slice + <c>69</c>/<c>67</c> cursors
 /// - 5 save slots: <c>gpSpriteUI 44..46</c> single-line boxes + yellow digits <c>19..28</c>
 /// - Status page: fullscreen <c>FBP 0</c> + <c>RGM</c> portrait + <c>BALL</c> gear icons + slash <c>39</c> / digits
-/// - Equip role page: fullscreen <c>FBP 1</c> + <c>BALL</c> icon + cyan digits <c>29..38</c> + <c>0..8</c> boxes
+/// - Equip role page: fullscreen <c>FBP 1</c> + <c>BALL</c> icon + cyan digits <c>56..65</c> + <c>0..8</c> boxes
 /// - Item preview box: <c>gpSpriteUI 70</c> + RG8 <c>BALL</c> bitmap
 /// - Item/magic descriptions: restricted read-only <c>ScriptDesc</c> text lines
 /// - Desktop system menu: unified native visuals with explicit <see cref="ExplorationSystemItemOrigin"/>
@@ -30,6 +30,12 @@ public sealed partial class PalMenuView : Node2D
     public const byte HighlightTextPaletteIndex = SelectedBlinkClock.SentinelPaletteIndex;
     public const byte DisabledTextPaletteIndex = 0x1A;
     public const int SpriteSlash = 39;
+
+    // palcfg.c: BALL starts one pixel inside each fixed FBP 0 box. Empty slots stay empty.
+    private static readonly (int X, int Y)[] StatusEquipIcons =
+    [
+        (190, 0), (248, 40), (252, 102), (202, 134), (142, 142), (82, 126),
+    ];
 
     private readonly PalUiLutContext lutContext;
     private readonly TextureRect fullscreenFbpRect;
@@ -63,6 +69,7 @@ public sealed partial class PalMenuView : Node2D
     public int? RenderedCursorFrame { get; private set; }
     public bool HasItemPreviewBox70 { get; private set; }
     public int RenderedPortraitCount { get; private set; }
+    public int? RenderedPortraitId { get; private set; }
     public int RenderedBallBitmapCount { get; private set; }
     public int RenderedNumberDigitCount { get; private set; }
     public int SelectedBlinkSlot { get; private set; }
@@ -196,6 +203,7 @@ public sealed partial class PalMenuView : Node2D
         RenderedCursorFrame = null;
         HasItemPreviewBox70 = false;
         RenderedPortraitCount = 0;
+        RenderedPortraitId = null;
         RenderedBallBitmapCount = 0;
         RenderedNumberDigitCount = 0;
         presentedItemBitmap = null;
@@ -270,23 +278,22 @@ public sealed partial class PalMenuView : Node2D
                 // Role RGM portrait
                 if (statusPortraitId is int pid && TryGetPortraitTexture(pid, out var portraitTex))
                 {
-                    slices.Add((portraitTex, new Vector2(110, 8)));
+                    slices.Add((portraitTex, new Vector2(110, 30)));
+                    RenderedPortraitId = pid;
                     RenderedPortraitCount++;
                 }
 
-                textBuffer.DrawText(font, view.Name, 110, 62, HighlightTextPaletteIndex);
-                textBuffer.DrawText(font, view.LevelLabel, 12, 12, NormalTextPaletteIndex);
-                EmitDigits(view.Level, 2, 54, 14, PalUiSpriteSheet.YellowDigitsStart, slices);
+                textBuffer.DrawText(font, view.Name, 110, 8, 0x2C);
+                textBuffer.DrawText(font, view.ExperienceLabel, 6, 6, NormalTextPaletteIndex);
+                EmitDigits(view.Experience, 5, 58, 6, PalUiSpriteSheet.YellowDigitsStart, slices);
+                EmitDigits(view.NextLevelExperience, 5, 58, 15, PalUiSpriteSheet.CyanDigitsStart, slices);
 
-                textBuffer.DrawText(font, view.HpLabel, 12, 32, NormalTextPaletteIndex);
-                EmitFraction(view.Hp, view.MaxHp, 48, 34, PalUiSpriteSheet.YellowDigitsStart, slices);
-
-                textBuffer.DrawText(font, view.MpLabel, 12, 52, NormalTextPaletteIndex);
-                EmitFraction(view.Mp, view.MaxMp, 48, 54, PalUiSpriteSheet.CyanDigitsStart, slices);
-
-                textBuffer.DrawText(font, view.ExperienceLabel, 12, 72, NormalTextPaletteIndex);
-                EmitFraction(view.Experience, view.NextLevelExperience, 48, 74, PalUiSpriteSheet.YellowDigitsStart, slices,
-                    digits: 5, maxDigitBase: PalUiSpriteSheet.CyanDigitsStart);
+                textBuffer.DrawText(font, view.LevelLabel, 6, 32, NormalTextPaletteIndex);
+                EmitDigits(view.Level, 2, 54, 35, PalUiSpriteSheet.YellowDigitsStart, slices);
+                textBuffer.DrawText(font, view.HpLabel, 6, 54, NormalTextPaletteIndex);
+                EmitStatusVital(view.Hp, view.MaxHp, 56, slices);
+                textBuffer.DrawText(font, view.MpLabel, 6, 76, NormalTextPaletteIndex);
+                EmitStatusVital(view.Mp, view.MaxMp, 78, slices);
 
                 (string Label, int Value)[] attrs =
                 [
@@ -298,30 +305,32 @@ public sealed partial class PalMenuView : Node2D
                 ];
                 for (int i = 0; i < attrs.Length; i++)
                 {
-                    int y = 96 + i * 18;
-                    textBuffer.DrawText(font, attrs[i].Label, 12, y, NormalTextPaletteIndex);
-                    EmitDigits(attrs[i].Value, 4, 58, y + 2, PalUiSpriteSheet.YellowDigitsStart, slices);
+                    int y = 98 + i * 20;
+                    textBuffer.DrawText(font, attrs[i].Label, 6, y, NormalTextPaletteIndex);
+                    EmitDigits(attrs[i].Value, 4, 42, y + 4, PalUiSpriteSheet.YellowDigitsStart, slices);
                 }
 
-                textBuffer.DrawText(font, cashLabel, 98, 176, NormalTextPaletteIndex);
-                EmitDigits((int)Math.Min(cash, 999999u), 6, 136, 178, PalUiSpriteSheet.YellowDigitsStart, slices);
+                // Project extension (#526): keep all six cash digits clear of the two bottom gear slots.
+                textBuffer.DrawText(font, cashLabel, 244, 8, NormalTextPaletteIndex);
+                EmitDigits((int)Math.Min(cash, 999999u), 6, 282, 12, PalUiSpriteSheet.YellowDigitsStart, slices);
 
-                // Equipped gear names + BALL bitmaps
-                for (int i = 0; i < view.Equipment.Count; i++)
+                foreach (var gear in view.Equipment)
                 {
-                    int y = 12 + i * 24;
-                    textBuffer.DrawText(font, view.Equipment[i].Name, 200, y, NormalTextPaletteIndex);
-                    if (TryResolveBallTexture(view.Equipment[i].ObjectId, out var ballTex))
+                    var (x, y) = StatusEquipIcons[gear.Part];
+                    if (TryResolveBallTexture(gear.ObjectId, out var ballTex))
                     {
-                        slices.Add((ballTex, new Vector2(174, y)));
+                        slices.Add((ballTex, new Vector2(x, y)));
                         RenderedBallBitmapCount++;
                     }
+                    int width = gear.Name.EnumerateRunes().Sum(rune => font.GetGlyph(rune.Value).Width);
+                    int nameX = Math.Min(x + 5, textBuffer.Width - width);
+                    textBuffer.DrawText(font, gear.Name, nameX, y + 38, 0xBE);
                 }
-                for (int i = 0; i < poisonRows.Length; i++)
+                for (int i = 0; i < poisonRows.Length && i < 8; i++)
                 {
                     var (name, info) = poisonRows[i];
                     byte color = info is null ? NormalTextPaletteIndex : unchecked((byte)(info.Color + 10));
-                    textBuffer.DrawText(font, name, 180, 160 + i * 16, color);
+                    textBuffer.DrawText(font, name, 185, 58 + i * 18, color);
                 }
                 break;
             }
@@ -635,6 +644,14 @@ public sealed partial class PalMenuView : Node2D
         EmitDigits(stats.Defense, 5, 234, 110, yellow, slices);
         EmitDigits(stats.Dexterity, 5, 234, 128, yellow, slices);
         EmitDigits(stats.FleeRate, 5, 234, 146, yellow, slices);
+    }
+
+    private void EmitStatusVital(int current, int max, int y, List<(Texture2D, Vector2)> slices)
+    {
+        EmitDigits(current, 4, 42, y, PalUiSpriteSheet.YellowDigitsStart, slices);
+        var slash = RequireUiSpriteSheet().GetSlice(SpriteSlash);
+        slices.Add((slash.Texture, new Vector2(65, y + 2)));
+        EmitDigits(max, 4, 63, y + 5, PalUiSpriteSheet.BlueDigitsStart, slices);
     }
 
     private void EmitFraction(int current, int max, int x, int y, int digitBase, List<(Texture2D, Vector2)> slices,
