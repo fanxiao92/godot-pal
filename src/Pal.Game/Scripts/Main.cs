@@ -249,6 +249,16 @@ public partial class Main : Node2D
             for (int i = 0; i < DirectionKeys.Length; i++)
             {
                 if (key.Keycode != DirectionKeys[i] || !key.IsAction(DirectionActions[i / 2])) continue;
+                if (shop is { Mode: not ExplorationShopMode.Closed })
+                {
+                    if (key.Pressed)
+                    {
+                        if (!key.Echo) pendingShopInput.Record(DirectionMenuKey(i / 2));
+                        GetViewport().SetInputAsHandled();
+                    }
+                    else dynamicSession?.Release((ExplorationKey)i);
+                    return;
+                }
                 if (menu is { Mode: ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess })
                 {
                     if (key.Pressed) GetViewport().SetInputAsHandled();
@@ -261,16 +271,6 @@ public partial class Main : Node2D
                     if (!key.Pressed) dynamicSession?.Release((ExplorationKey)i);
                     return;
                 }
-                if (shop is { Mode: not ExplorationShopMode.Closed })
-                {
-                    if (key.Pressed)
-                    {
-                        if (!key.Echo) pendingShopInput.Record(DirectionMenuKey(i / 2));
-                        GetViewport().SetInputAsHandled();
-                    }
-                    else dynamicSession?.Release((ExplorationKey)i);
-                    return;
-                }
                 if (dynamicSession is { } dynamic)
                 {
                     if (key.Pressed) dynamic.Press((ExplorationKey)i, key.Echo);
@@ -280,16 +280,17 @@ public partial class Main : Node2D
             }
             if (key.Pressed && !key.Echo && IsConfirmKey(key))
             {
+                if (shop is { Mode: not ExplorationShopMode.Closed })
+                {
+                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (menu is { Mode: ExplorationMenuMode.ItemScript or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess })
                     return;
                 if (menu is { Mode: not ExplorationMenuMode.Closed })
                 {
                     pendingMenuInput.Record(ExplorationMenuKey.Confirm);
-                    GetViewport().SetInputAsHandled();
-                }
-                else if (shop is { Mode: not ExplorationShopMode.Closed })
-                {
-                    pendingShopInput.Record(ExplorationMenuKey.Confirm);
                     GetViewport().SetInputAsHandled();
                 }
                 else if (dynamicSession is { Phase: DynamicEventPhase.Exploring } dynamic)

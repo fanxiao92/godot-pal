@@ -217,6 +217,7 @@ public class WorldSceneRevisitTests
 
     private static SyntheticCampaignFixture Campaign(int store, int owner = 3, int entry = 9, int remoteState = 1) =>
         SyntheticCampaignFixture.Create()
+        .WithStores(stores => { if (store == 0) stores.RemoveAll(row => row.StoreId == 0); })
         .WithObjects(items => items.Add(new() { ObjectId = 160, View = "item", RawWords = [0, 0, 0, 1, 0, 0, 66] }))
         .WithWords("en", words => words[160] = "Cap")
         .WithRoles(roles => roles[0].Equipment[0] = 160)
