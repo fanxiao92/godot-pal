@@ -334,12 +334,12 @@ public partial class Main
     }
 
     // =========================================================================
-    // 0x004E requestReload (both trigger & auto scripts)
+    // 0x004E requestReload (trigger, menu and auto scripts)
     // =========================================================================
 
     private void ObserveWorldLostReload()
     {
-        var req = dynamicSession?.Trigger?.PendingLostReload ?? dynamicSession?.PendingAutoLostReload;
+        var req = ActiveWorldTriggerScript?.PendingLostReload ?? dynamicSession?.PendingAutoLostReload;
         if (req is null || ReferenceEquals(req, worldLostReloadRequest)) return;
 
         worldLostReloadRequest = req;

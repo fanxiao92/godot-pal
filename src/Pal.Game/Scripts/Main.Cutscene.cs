@@ -441,6 +441,7 @@ public partial class Main
         menu = newMenu;
         lastAppliedMenuSettingsRevision = 0;
         FreeWorldMenuView();
+        ClearWorldMenuScript();
         WorldRenderPlan = initialPlan;
         WorldLoadFailureTerminal = false;
         WorldLoadFailure = null;
@@ -585,7 +586,8 @@ public partial class Main
         if (worldEndingRequest is null || worldCutscenePlayer is null) return;
         var finished = worldEndingRequest;
         worldEndingRequest = null;
-        _ = dynamicSession?.Trigger?.AcknowledgeEnding(finished.Id);
+        _ = ActiveWorldTriggerScript?.AcknowledgeEnding(finished.Id);
+        if (worldMenuScript is not null) ClearWorldMenuScript();
 
         WorldEndingCompleted = true;
         WorldEndingCompletedCount++;
@@ -647,9 +649,16 @@ public partial class Main
 
         if (worldEndingRequest is null)
         {
-            if (dynamicSession?.Trigger is not { Phase: TriggerScriptPhase.WaitingForEnding, PendingEnding: { } pending })
-                return false;
+            if (dynamicSession is null) return false;
+            var pending = ActiveWorldTriggerScript?.PendingEnding ?? dynamicSession.PendingAutoEnding;
+            if (pending is null) return false;
 
+            if (worldMenuScript is not null)
+            {
+                // The ending never returns to menu settlement. Keep only the script for its receipt.
+                menu = null;
+                FreeWorldMenuView();
+            }
             worldEndingRequest = pending;
             worldEndingLastTickMs = unchecked((uint)Time.GetTicksMsec());
             pendingWorldEndingAnyKey = false;
