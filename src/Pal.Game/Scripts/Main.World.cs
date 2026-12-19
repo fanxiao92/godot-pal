@@ -1840,6 +1840,8 @@ public partial class Main
         bool routeC = worldCompositor is not null;
         var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId);
         candidateScope.MapScene.Visible = false;
+        // Equipment replay can draw before a later item or auto-script validation rejects the load.
+        var candidateRandom = worldRandom!.Fork();
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
         StaticScenePlan restoredPlan;
@@ -1861,9 +1863,9 @@ public partial class Main
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles.Roles, roles.Equipment,
-                roles.Inventory, roles.Poisons, worldCandidate.World, worldRandom);
+                roles.Inventory, roles.Poisons, worldCandidate.World, candidateRandom);
             newSession = CreateWorldDynamicSession(
-                worldCandidate.World, candidateScope.Rules, manifest, language, worldRandom,
+                worldCandidate.World, candidateScope.Rules, manifest, language, candidateRandom,
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
@@ -1872,6 +1874,7 @@ public partial class Main
         }
         catch
         {
+            candidateRandom.Dispose();
             candidateScope.Dispose();
             throw;
         }
@@ -1913,6 +1916,8 @@ public partial class Main
         worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World, ActiveLoggerFactory);
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
+        worldRandom.Dispose();
+        worldRandom = candidateRandom;
         dynamicSession = newSession;
         audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
