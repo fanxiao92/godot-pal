@@ -410,7 +410,8 @@ public partial class Main
                     try { return storySaveStorage?.ReadSlot(slot) is not null; }
                     catch (InvalidDataException) { return false; }
                 },
-                paletteLoader: LoadWorldPaletteRgbOrDefault);
+                paletteLoader: LoadWorldPaletteRgbOrDefault,
+                getSlotSavedTimes: ReadSlotSavedTimes);
             worldTitleMenu.EnterMainMenu();
             SyncWorldTitleMenuOverlay();
             worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
