@@ -36,6 +36,7 @@ public sealed partial class ClassicBattleSession
     private readonly ClassicBattleCounts[] counts;
     private readonly int?[] targets;
     private readonly int?[] coopTargets;
+    private readonly bool[] skippedByCooperation;
     private readonly (int TargetSlot, Action<ClassicBattleSession, int, int> Execute, bool IsMagic, bool IsOffensiveMagic)?[] scriptActions;
     private readonly (int MagicObjectId, int TargetSlot, bool IsDefensive)?[] magicSelections;
     private readonly (int ItemObjectId, int TargetSlot, bool IsThrow)?[] itemSelections;
@@ -195,6 +196,7 @@ public sealed partial class ClassicBattleSession
         cooperativeMagic = players.Select(p => ResolveCooperativeMagic(p, equipment)).ToArray();
         targets = new int?[players.Length];
         coopTargets = new int?[players.Length];
+        skippedByCooperation = new bool[players.Length];
         scriptActions = new (int, Action<ClassicBattleSession, int, int>, bool, bool)?[players.Length];
         magicSelections = new (int, int, bool)?[players.Length];
         itemSelections = new (int, int, bool)?[players.Length];
@@ -304,7 +306,7 @@ public sealed partial class ClassicBattleSession
         boundBattlefieldMagicEffects = battlefieldMagicEffects;
     }
 
-    // PAL_IsPlayerHealthy: the caster must be healthy too, not just two other members.
+    // uibattle.c: selection requires a healthy caster. At execution only the count matters.
     private bool CanContribute(int index) => CanCastMagic(index) && !IsPlayerDying(index)
         && playerStatuses[index][StatusPuppet] == 0;
 
@@ -318,9 +320,14 @@ public sealed partial class ClassicBattleSession
         if (partyIndex != Current.SelectingPlayerIndex) throw new ArgumentOutOfRangeException(nameof(partyIndex));
         if (!CanCooperate(partyIndex))
             throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
-        if (targetSlot != AllTargets && (targetSlot < 0 || targetSlot >= enemyCount || enemyHp[targetSlot] == 0))
+        bool ally = boundObjectTable?.GetMagic(cooperativeMagic[partyIndex]) is { IsUsableToEnemy: false };
+        if (targetSlot != AllTargets && (targetSlot < 0 || (ally ? targetSlot >= players.Length : targetSlot >= enemyCount || enemyHp[targetSlot] == 0)))
             throw new ArgumentOutOfRangeException(nameof(targetSlot));
         coopTargets[partyIndex] = targetSlot;
+        // fight.c:1417-1424: keep queue draws, but a skipped command never becomes an attack,
+        // even if that member moves first or the cast later falls back. Forced actors still act.
+        for (int i = partyIndex + 1; i < players.Length; i++)
+            skippedByCooperation[i] = NeedsSelection(i);
         CommitRoundWhenComplete();
         EmitBattleSfx(BattleSfxKind.MenuConfirm, 0, actorIndex: partyIndex, targetIndex: targetSlot);
         Publish();
@@ -331,7 +338,7 @@ public sealed partial class ClassicBattleSession
         playerHp[partyIndex] > 0 && !Unresponsive(partyIndex);
 
     private bool NeedsSelection(int partyIndex) =>
-        CanSelectAction(partyIndex) && targets[partyIndex] is null && coopTargets[partyIndex] is null
+        !skippedByCooperation[partyIndex] && CanSelectAction(partyIndex) && targets[partyIndex] is null && coopTargets[partyIndex] is null
         && !fleeing[partyIndex] && !defendingSelection[partyIndex] && scriptActions[partyIndex] is null
         && magicSelections[partyIndex] is null && itemSelections[partyIndex] is null;
 
@@ -454,7 +461,7 @@ public sealed partial class ClassicBattleSession
         {
             int actor = entry.ActorIndex;
             movingPlayerIndex = actor;
-            if (thisTurnCoop)
+            if (thisTurnCoop || skippedByCooperation[actor])
             {
                 // A successful cast owns the rest of the party's turn, including forced actions.
                 actionIndex++;
@@ -466,6 +473,11 @@ public sealed partial class ClassicBattleSession
                 Strike(actor, secondStrike: true);
                 CompletePlayerAction(actor);
                 actionIndex++;
+            }
+            else if (playerHp[actor] == 0 && playerStatuses[actor][StatusPuppet] > 0 && coopTargets[actor] is int puppetTarget)
+            {
+                // A puppet raised after selection keeps its committed cast, but cannot contribute.
+                ResolveCooperativeMagic(actor, puppetTarget);
             }
             else if (playerHp[actor] == 0)
             {
@@ -513,13 +525,7 @@ public sealed partial class ClassicBattleSession
             }
             else if (coopTargets[actor] is int coopTarget)
             {
-                if (!CanCooperate(actor))
-                    PerformFallback(actor, coopTarget, offensive: true);
-                else
-                {
-                    ExecuteCooperativeMagic(actor, coopTarget, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
-                    actionIndex++;
-                }
+                ResolveCooperativeMagic(actor, coopTarget);
             }
             else if (magicSelections[actor] is { } magicSel)
             {
@@ -771,6 +777,7 @@ public sealed partial class ClassicBattleSession
         if (playerHp.All(hp => hp == 0)) { Finish(ClassicBattlePhase.Lost); return; }
         Array.Clear(targets);
         Array.Clear(coopTargets);
+        Array.Clear(skippedByCooperation);
         thisTurnCoop = false;
         Array.Clear(scriptActions);
         Array.Clear(magicSelections);

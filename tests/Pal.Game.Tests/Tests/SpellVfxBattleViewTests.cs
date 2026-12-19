@@ -500,7 +500,7 @@ public class SpellVfxBattleViewTests
             }
             // Commit cooperative magic turn in the live battle; formal World battle host must instantiate and step StoryBattleSpellPresentation!
             main.WorldBattle.SelectCooperativeMagic(0, 0);
-            main.WorldBattle.SelectDefend(1);
+            AssertThat(main.WorldBattle.Current.SelectingPlayerIndex.HasValue).IsFalse();
             AssertThat(main.WorldBattleSpellCompletions).IsEqual(0);
 
             uint spellDeadline = unchecked((uint)Time.GetTicksMsec()) + 10000u;

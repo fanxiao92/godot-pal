@@ -49,6 +49,7 @@ public partial class Main
     private int worldBattleFeedbackBeforeHp;
     private int[] worldBattleFeedbackEnemiesBefore = [];
     private bool worldBattleSpellWasEnemy;
+    private bool worldBattleCooperativeCast;
     private int worldBattleBaseScreenWave;
     private int worldBattleWavePhase;
     private Vector2? worldBattleFleeOrigin;
@@ -787,6 +788,12 @@ public partial class Main
                 if (cancel)
                 {
                     worldBattleCycle = 0;
+                    if (worldBattlePendingCommand == WorldBattlePendingTargetCommand.CooperativeMagic)
+                    {
+                        worldBattlePendingCommand = WorldBattlePendingTargetCommand.Attack;
+                        WorldBattleMode = StoryBattlePresentation.AttackMenu;
+                        break;
+                    }
                     WorldBattleMode = worldBattlePendingCommand == WorldBattlePendingTargetCommand.Magic
                         ? StoryBattlePresentation.MagicMenu : StoryBattlePresentation.ItemMenu;
                     break;
@@ -935,7 +942,7 @@ public partial class Main
                 var playerOrigins = worldBattleVisual!.PlayerOrigins(combat.Players.Count);
                 var magicVisualSpec = action.MagicObjectId is int magicObjectId
                     ? ResolveWorldMagicVisual(lifecycle, magicObjectId) : null;
-                if (magicVisualSpec is not null || action.ItemObjectId is not null || theft is not null
+                if (magicVisualSpec is not null || cooperation is not null || action.ItemObjectId is not null || theft is not null
                     || action is { Attacker: ClassicBattleSide.Player, FriendlyFire: true })
                 {
                     worldBattleNumbers.BeginAction();
@@ -943,6 +950,7 @@ public partial class Main
                     worldBattleEnemyPresentation = null;
                     worldBattlePlayerPresentation = null;
                     worldBattleSpellWasEnemy = action.Attacker == ClassicBattleSide.Enemy;
+                    worldBattleCooperativeCast = cooperation is not null;
                     worldBattleAction = new(now, magicVisualSpec is null ? null : tick => CreateWorldSpellPresentation(
                         magicVisualSpec, action.Attacker == ClassicBattleSide.Player,
                         action.AttackAll ? -1 : action.TargetIndex, combat, tick), playerOrigins,
@@ -1035,7 +1043,9 @@ public partial class Main
                     if (worldBattleAction.Advance(now)) AdvanceWorldBattleEnemies();
                     if (!worldBattleFeedbackBorn && worldBattleAction.ResultVisible)
                     {
-                        EnqueueWorldHpDeltaNumbers(worldBattleAction.PlayersBefore, worldBattleAction.EnemiesBefore,
+                        // fight.c:3980 backs up HP after cooperative payment. Keep the original
+                        // panel snapshot for staging, but don't float the party's cost as damage.
+                        EnqueueWorldHpDeltaNumbers(worldBattleCooperativeCast ? [] : worldBattleAction.PlayersBefore, worldBattleAction.EnemiesBefore,
                             WorldBattleCombat, worldBattleVisual!.PlayerOrigins(WorldBattleCombat.Players.Count), now);
                         worldBattleFeedbackBorn = true;
                     }

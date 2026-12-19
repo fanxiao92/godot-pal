@@ -172,7 +172,7 @@ public sealed class BattleCommandCatalogTests
         Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, 0));
         Assert.Throws<InvalidOperationException>(() => battle.Select(new(BattleCommandKind.CooperativeMagic, 0, all ? 0 : -1)));
         battle.Select(expected[1]);
-        battle.SelectDefend(1);
+        Assert.Null(battle.Current.SelectingPlayerIndex);
         Assert.True(battle.Advance());
         Assert.Equal(all ? 42 : 40, battle.Current.LastCooperativeMagic!.MagicObjectId);
         Assert.Equal(1, battle.Current.Players[0].Hp);

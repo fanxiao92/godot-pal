@@ -869,6 +869,39 @@ public sealed partial class ClassicBattleSession
 
         if (!CanCooperate(casterPartyIndex))
             throw new InvalidOperationException("Cooperative magic requires a healthy caster and partner.");
+        return CastCooperativeMagic(casterPartyIndex, targetSlot, CooperativeContributors(), objectTable, magicTable, battlefieldMagicEffects);
+    }
+
+    // Freeze contributors before paying HP: the cost itself can make a member dying.
+    private int[] CooperativeContributors() => Enumerable.Range(0, players.Length).Where(CanContribute).ToArray();
+
+    private void ResolveCooperativeMagic(int actor, int targetSlot)
+    {
+        var contributors = CooperativeContributors();
+        if (contributors.Length < 2)
+        {
+            // fight.c:3500-3506: a lost single enemy target cycles from the old slot, not slot zero.
+            if (!canAttackAll[actor] && targetSlot >= 0 && targetSlot < enemyCount && enemyHp[targetSlot] == 0
+                && boundObjectTable?.GetMagic(cooperativeMagic[actor]) is not { IsUsableToEnemy: false })
+            {
+                for (int offset = 1; offset < enemyCount; offset++)
+                {
+                    int slot = (targetSlot + offset) % enemyCount;
+                    if (!IsValidEnemySlot(slot) || enemyHp[slot] == 0) continue;
+                    targetSlot = slot;
+                    break;
+                }
+            }
+            PerformFallback(actor, targetSlot, offensive: true);
+            return;
+        }
+        CastCooperativeMagic(actor, targetSlot, contributors, boundObjectTable, boundMagicTable, boundBattlefieldMagicEffects);
+        actionIndex++;
+    }
+
+    private BattleCooperativeMagicResult CastCooperativeMagic(int casterPartyIndex, int targetSlot, int[] contributors,
+        RuntimeObjectUnionTable? objectTable, BattleMagicTable? magicTable, IReadOnlyList<int>? battlefieldMagicEffects)
+    {
         int magicObjectId = cooperativeMagic[casterPartyIndex];
 
         var effectiveObjectTable = objectTable ?? boundObjectTable;
@@ -882,9 +915,6 @@ public sealed partial class ClassicBattleSession
         thisTurnCoop = true;
         NotifyCooperativeMagic(casterPartyIndex, magicRec?.SoundId ?? 0);
 
-        // Freeze contributors before paying HP: the cost itself can make a member dying.
-        var contributors = Enumerable.Range(0, players.Length).Where(CanContribute).ToArray();
-
         int hpCost = magicRec?.CostMp ?? 0;
         int combinedStr = 0;
         foreach (int idx in contributors)
@@ -896,17 +926,24 @@ public sealed partial class ClassicBattleSession
         }
         int str = combinedStr / 4;
 
-        bool hitAll = targetSlot == AllTargets
-            || magicObj?.IsApplyToAll == true
-            || (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal);
-
-        int resolvedTarget = hitAll ? AllTargets : targetSlot;
-        if (!hitAll && (resolvedTarget < 0 || resolvedTarget >= enemyCount || !IsValidEnemySlot(resolvedTarget) || enemyHp[resolvedTarget] == 0))
+        // fight.c:3399-3409,3552-3573: the object flags select first, then the spell type
+        // can narrow a group to slot zero or expand a single selection to the whole enemy team.
+        int resolvedTarget = magicObj?.IsApplyToAll == true || targetSlot == AllTargets
+            ? AllTargets : ResolveLivingEnemySlot(targetSlot);
+        if (magicObj is not null && magicRec is not null)
         {
-            resolvedTarget = -1;
-            for (int i = 0; i < enemyCount; i++)
-                if (IsValidEnemySlot(i) && enemyHp[i] > 0) { resolvedTarget = i; break; }
+            resolvedTarget = (BattleMagicType)magicRec.Type switch
+            {
+                BattleMagicType.Normal or BattleMagicType.ApplyToPlayer or BattleMagicType.Trance
+                    when resolvedTarget == AllTargets => 0,
+                BattleMagicType.AttackAll or BattleMagicType.AttackWhole or BattleMagicType.AttackField
+                    or BattleMagicType.ApplyToParty or BattleMagicType.Summon => AllTargets,
+                _ => resolvedTarget
+            };
         }
+        else if (magicRec is not null && (BattleMagicType)magicRec.Type != BattleMagicType.Normal)
+            resolvedTarget = AllTargets;
+        bool hitAll = resolvedTarget == AllTargets;
 
         var damageBySlot = new Dictionary<int, int>();
         var actionRecords = new List<ClassicBattleAction>();
