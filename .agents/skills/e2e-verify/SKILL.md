@@ -13,6 +13,7 @@ Read only the reference needed for the active branch:
 
 - **Battle flow, solver triage, or battle presentation mode** -> [references/battle.md](references/battle.md)
 - **Scene exploration, YAML primitives, phases, or checkpoints** -> [references/exploration.md](references/exploration.md)
+- **UI panel acceptance, known-bad screenshots or manual baselines** -> [UI QA](../../../docs/testing.md#ui-qa). Run `make ui-qa PANEL=<panel>` in a fresh output directory; check `e2e.uiQa.status` separately from capture success. `make ui-qa-report FROM=<run>` is offline only. Leave all approvals to the human reviewer.
 - **Verification layering and local concurrency guide** -> [docs/testing.md](../../../docs/testing.md)
 
 ## Asset Mounting (Canonical External Read-Only `.pck`)

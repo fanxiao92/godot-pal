@@ -162,6 +162,8 @@ public static class PalCliApp
         else
         {
             var explicitOut = TryGetOptionValue(parseResult, globalOptions.Out, rawArgs, "--out");
+            // Parse errors bypass the executor's fresh-output guard. Never overwrite a prior UI run.
+            if (commandLabel is "test ui-qa" or "test ui-qa-report") explicitOut = null;
             artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, explicitOut, commandLabel);
         }
 

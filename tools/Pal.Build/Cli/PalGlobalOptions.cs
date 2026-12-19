@@ -115,7 +115,8 @@ public sealed class PalCommandExecutor
         Func<PalCommandContext, CancellationToken, Task> action,
         CancellationToken cancellationToken = default,
         Func<PalCommandContext, RunSummary, CancellationToken, Task>? onSummaryWritten = null,
-        string? defaultOutRelativePath = null)
+        string? defaultOutRelativePath = null,
+        string? freshOutputRoot = null)
     {
         var sw = Stopwatch.StartNew();
         var explicitRepoRoot = parseResult.GetValue(_globalOptions.RepoRoot);
@@ -126,6 +127,16 @@ public sealed class PalCommandExecutor
         LocalEnvLoader.Load(repoRoot);
 
         var effectiveOut = string.IsNullOrWhiteSpace(explicitOut) ? defaultOutRelativePath : explicitOut;
+        // Reject reuse before even the error summary can overwrite an earlier evidence bundle.
+        bool unsafeOutput = false;
+        if (freshOutputRoot != null)
+        {
+            string target = Path.GetFullPath(effectiveOut ?? freshOutputRoot, repoRoot);
+            string rel = Path.GetRelativePath(Path.Combine(repoRoot, freshOutputRoot), target);
+            unsafeOutput = Path.IsPathRooted(rel) || rel.Split(Path.DirectorySeparatorChar)[0] is "." or ".." ||
+                File.Exists(target) || Directory.Exists(target);
+            if (unsafeOutput) effectiveOut = null;
+        }
         var artifactsDir = RunSummaryWriter.ResolveArtifactsDirectory(repoRoot, effectiveOut, commandLabel);
         var context = new PalCommandContext
         {
@@ -142,6 +153,7 @@ public sealed class PalCommandExecutor
 
         try
         {
+            if (unsafeOutput) throw new InvalidOperationException($"Choose a new output directory under {freshOutputRoot}/.");
             await action(context, cancellationToken).ConfigureAwait(false);
         }
         catch (PalCliExitException ex)

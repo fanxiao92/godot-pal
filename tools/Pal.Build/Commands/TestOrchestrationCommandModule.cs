@@ -14,6 +14,7 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         RegisterIntegrationCommand(testCommand, executor);
         RegisterGameCommand(testCommand, executor);
         RegisterE2ECommand(testCommand, executor);
+        RegisterUiQaCommands(testCommand, executor);
         RegisterFullCommand(testCommand, "full", executor);
         RegisterFullCommand(testCommand, "all", executor);
 
@@ -178,6 +179,50 @@ public sealed class TestOrchestrationCommandModule : IPalCommandModule
         });
 
         testCommand.Subcommands.Add(cmd);
+    }
+
+    private static void RegisterUiQaCommands(Command testCommand, PalCommandExecutor executor)
+    {
+        var panel = new Option<string>("--panel") { DefaultValueFactory = _ => "all", Description = "UI panel to capture." };
+        panel.AcceptOnlyFromAmong("all", "title", "menu", "status", "equip", "shop", "system", "slots", "items", "magic");
+        var packs = new Option<string?>("--assets-pck-dir") { Description = "External read-only .pck directory." };
+        var godot = new Option<string?>("--godot-path") { Description = "Godot executable path." };
+        var reject = new Option<string?>("--reject-status") { Description = "Negative control: a local 320x200 incorrect status screenshot." };
+        var strict = new Option<bool>("--strict") { Description = "Fail also on any unapproved screenshot." };
+        var run = new Command("ui-qa", "Capture local real-GPU UI evidence; never writes goldens.")
+        {
+            Options = { panel, packs, godot, reject, strict }
+        };
+        run.SetAction((parse, ct) => executor.ExecuteAsync(parse, "test ui-qa", async (ctx, token) =>
+        {
+            string? bad = parse.GetValue(reject);
+            string scope = parse.GetValue(panel)!;
+            if (bad != null)
+            {
+                bad = Path.GetFullPath(bad, ctx.RepoRoot);
+                if (scope is not ("all" or "status") || !File.Exists(bad))
+                    throw new InvalidDataException("--reject-status requires a local PNG and the status or all panel.");
+            }
+            var opts = new E2ERunOptions(Gpu: true, UpdateGolden: false, Scenario: "ui-qa", Phase: null,
+                DevSnapshot: false, ResumeFrom: null, Filter: null, NoBuild: false, GodotPath: parse.GetValue(godot),
+                AssetsPckDir: parse.GetValue(packs), UiPanel: scope, RejectStatus: bad);
+            await TestOrchestrator.RunE2ETargetAsync(ctx, opts, token).ConfigureAwait(false);
+            UiQaReport.Publish(ctx, ctx.ArtifactsDir, parse.GetValue(strict));
+        }, ct, defaultOutRelativePath: $"{UiQaReport.OutputRoot}/{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}",
+            freshOutputRoot: UiQaReport.OutputRoot));
+        testCommand.Subcommands.Add(run);
+
+        var from = new Option<string>("--from") { Required = true, Description = "Existing UI QA evidence directory." };
+        var report = new Command("ui-qa-report", "Rebuild the local HTML view from observations, without Godot or reapproval.")
+        {
+            Options = { from }
+        };
+        report.SetAction((parse, ct) => executor.ExecuteAsync(parse, "test ui-qa-report", (ctx, _) =>
+        {
+            UiQaReport.Publish(ctx, Path.GetFullPath(parse.GetValue(from)!, ctx.RepoRoot), strict: false);
+            return Task.CompletedTask;
+        }, ct, defaultOutRelativePath: $"{UiQaReport.OutputRoot}/report-{Guid.NewGuid():N}", freshOutputRoot: UiQaReport.OutputRoot));
+        testCommand.Subcommands.Add(report);
     }
 
     private static void RegisterE2ECommand(Command testCommand, PalCommandExecutor executor)

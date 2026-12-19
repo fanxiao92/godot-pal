@@ -52,6 +52,9 @@ public static class YamlE2ERunner
         bool updateGolden,
         string commitSha)
     {
+        if (doc.Name == UiQaPlan.Scenario && (updateGolden || !doc.UsePolicyDriver || doc.RequireGolden ||
+            string.IsNullOrEmpty(OS.GetEnvironment("PAL_UI_QA_PANEL"))))
+            throw new InvalidOperationException("UI QA requires its read-only entry point: make ui-qa.");
         GameProjectMount.EnsureMounted(includeRealAssets: true);
         if (DisplayServer.GetName() == "headless")
             throw new InvalidOperationException("T3 E2E GPU runner requires a graphical renderer (DisplayServer is headless).");
@@ -117,6 +120,10 @@ public static class YamlE2ERunner
         if (session.CleanupSaveBefore && !string.IsNullOrWhiteSpace(session.SaveNamespace))
             CleanupSaveNamespace(session.SaveNamespace);
 
+        var uiQa = doc.Name == UiQaPlan.Scenario
+            ? new UiQaPlan(session, OS.GetEnvironment("PAL_UI_QA_PANEL"),
+                Path.GetDirectoryName(OS.GetEnvironment("PAL_E2E_SCENARIO_PATH"))!, artifactsDir)
+            : null;
         var config = BuildConfiguration(session);
         var main = new Main();
         int updates = 0;
@@ -172,10 +179,11 @@ public static class YamlE2ERunner
                 runBudget.Check(Time.GetTicksMsec());
             }
 
+            Func<Task> idleFrame = runner.AwaitIdleFrame;
             async Task AwaitFrame()
             {
                 AssertHealthy();
-                await runner.AwaitIdleFrame();
+                await AwaitWorldFrameAsync(main, idleFrame);
                 AssertHealthy();
             }
 
@@ -220,7 +228,11 @@ public static class YamlE2ERunner
                     defaultSaveNamespace: session.SaveNamespace,
                     defaultCheckpointDir: doc.CheckpointDir,
                     scenarioResult: result,
-                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main.GetViewport(), runner, dl));
+                    capturePostDrawAsync: dl => CaptureNextFramePostDrawAsync(main.GetViewport(), runner, dl,
+                        uiQa == null ? null : () => UiQaAudit.IsCapturePhase(main)))
+            {
+                UiQa = uiQa,
+            };
             if (doc.UsePolicyDriver)
             {
                 var effectiveSteps = ApplyDevResumeSlice(doc.Name, session.Name, session.Steps, artifactsDir);
@@ -716,14 +728,28 @@ public static class YamlE2ERunner
         }
     }
 
-    internal static async Task<Image> CaptureNextFramePostDrawAsync(Viewport viewport, ISceneRunner runner, ulong deadline)
+    internal static async Task AwaitWorldFrameAsync(Main main, Func<Task> idleFrame)
+    {
+        // Touch/search waits for Main's FramePostDraw callback. Process frames can continue
+        // without drawing; allow a normal draw first and never start the script ourselves.
+        var pending = main.Dynamic is { Trigger: null } session ? session.PendingTrigger : null;
+        await idleFrame();
+        if (pending != null && main.Dynamic is { Trigger: null } current && ReferenceEquals(current.PendingTrigger, pending))
+            RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
+    }
+
+    internal static async Task<Image> CaptureNextFramePostDrawAsync(Viewport viewport, ISceneRunner runner, ulong deadline,
+        Func<bool>? ready = null)
     {
         Image? captured = null;
         Exception? captureError = null;
         void OnPostDraw()
         {
             if (captured is not null || captureError is not null) return;
-            try { captured = viewport.GetTexture().GetImage(); }
+            try
+            {
+                if (ready == null || ready()) captured = viewport.GetTexture().GetImage();
+            }
             catch (Exception ex) { captureError = ex; }
         }
         RenderingServer.FramePostDraw += OnPostDraw;
@@ -741,6 +767,8 @@ public static class YamlE2ERunner
                 if (Time.GetTicksMsec() > deadline)
                     throw new TimeoutException("Timed out waiting for RenderingServer.FramePostDraw screenshot.");
                 await runner.AwaitIdleFrame();
+                if (ready != null && captured == null && captureError == null && ready())
+                    RenderingServer.ForceDraw(swapBuffers: false, frameStep: 0);
             }
             if (captureError is not null)
                 throw new InvalidOperationException("FramePostDraw screenshot readback failed.", captureError);

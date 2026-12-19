@@ -10,6 +10,7 @@ PLATFORM ?= auto
 DESTINATION ?=
 CATEGORY ?=
 SCENARIO ?=
+PANEL ?= all
 PHASE ?=
 FROM ?=
 FORMAT ?=
@@ -122,7 +123,7 @@ INT_PROJ_extract := tests/Pal.Extract.IntegrationTests/Pal.Extract.IntegrationTe
 INT_PROJ_solver := tests/Pal.BattleSolver.IntegrationTests/Pal.BattleSolver.IntegrationTests.csproj
 INT_PROJ_build := tests/Pal.Build.Tests/Pal.Build.Tests.csproj
 
-.PHONY: help lint unit integration game e2e full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
+.PHONY: help lint unit integration game e2e ui-qa ui-qa-report full report ci-dotnet ci-prepare ci-game lint-guard affected check-map check-arch check-ledger godot-install godot-install-templates godot-locate godot-import inspect solve-battle oracle sync-skills assets-prepare assets-pack assets-status assets-audit assets-inspect package-win64
 
 help:
 	$(info godot-pal cross-platform Makefile)
@@ -134,6 +135,8 @@ help:
 	$(info   make integration              Run integration tests (PROJECT=extract|solver|build|prepare))
 	$(info   make game                     Run Pal.Game.Tests under mandatory lint, engine lock, and user:// isolation)
 	$(info   make e2e                      Run real-GPU YAML end-to-end regression scenarios (SCENARIO=<name>, PHASE=<idx>))
+	$(info   make ui-qa                    Capture local UI review (PANEL=all|title|menu|status|equip|shop|system|slots|items|magic, ASSETS_PCK_DIR=<dir>))
+	$(info   make ui-qa-report             Rebuild local HTML and JSON from FROM=<ui-qa run dir>)
 	$(info   make full                     Run committable full suite (check-map + lint + unit + integration + game))
 	$(info   make report                   Render Markdown report from run-summary.json & TRX (FROM=<dir>, FORMAT=pr-comment|summary))
 	$(info   make ci-dotnet                Run CI Job 1 (guards + unit with coverage + pure-.NET integration + JUnit/summary))
@@ -201,6 +204,12 @@ check-ledger:
 
 game:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test game $(CATEGORY_ARG) $(FILTER_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
+
+ui-qa:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test ui-qa --panel "$(PANEL)" $(GODOT_PATH_ARG) $(ASSETS_PCK_DIR_ARG) $(OUT_ARG) $(ARGS)
+
+ui-qa-report:
+	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test ui-qa-report $(FROM_ARG)
 
 e2e:
 	$(DOTNET) run --project $(PAL_BUILD_PROJ) --configuration $(CONFIG) -- test e2e --gpu $(SCENARIO_ARG) $(PHASE_ARG) $(GODOT_PATH_ARG) $(OUT_ARG) $(ARGS)
