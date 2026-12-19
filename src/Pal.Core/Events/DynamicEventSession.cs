@@ -2381,9 +2381,9 @@ public sealed class DynamicEventSession
     {
         if (roleLiveState is not null && equipmentState is not null && objectTable is not null)
         {
-            TriggerScriptSession.UpdateAllEquipments(
+            TriggerScriptSession.ReplayEquipments(
                 events, language, objectTable, roleLiveState, equipmentState,
-                inventoryLiveState, partyPoisons, world, random);
+                inventoryLiveState, partyPoisons, world, random, cashLiveState, magicTable, _loggerFactory);
         }
     }
 
