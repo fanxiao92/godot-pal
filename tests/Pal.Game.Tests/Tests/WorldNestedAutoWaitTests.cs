@@ -267,7 +267,7 @@ public class WorldNestedAutoWaitTests
                 new PalGlobalEventObject { OwnerId = 3, X = 240, Y = 168, State = 1 });
     }
 
-    private static void InstallTwoFrameMovie(SyntheticCampaignFixture fixture)
+    internal static void InstallTwoFrameMovie(SyntheticCampaignFixture fixture)
     {
         var manifest = ResourceLoader.Load<PalCutsceneManifest>(fixture.CutsceneManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         string uri = manifest.RngMovieUris[0];
@@ -279,7 +279,7 @@ public class WorldNestedAutoWaitTests
         AssertThat(ResourceSaver.Save(manifest, fixture.CutsceneManifestUri)).IsEqual(Error.Ok);
     }
 
-    private static async Task Run(SyntheticCampaignFixture fixture, Func<WorldBoundaryHost, Task> check)
+    internal static async Task Run(SyntheticCampaignFixture fixture, Func<WorldBoundaryHost, Task> check)
     {
         string saves = $"user://nested-auto-{Guid.NewGuid():N}";
         try
