@@ -452,7 +452,6 @@ public partial class Main
         pendingWorldAnyKey = false;
         pendingTitleInput.Clear();
         pendingWorldEndingAnyKey = false;
-        menuOpenPressed = false;
         pendingMenuInput.Clear();
         WorldBattlesCompleted = 0;
         LastWorldBattleOutcome = null;

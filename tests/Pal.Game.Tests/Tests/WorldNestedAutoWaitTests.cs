@@ -267,7 +267,7 @@ public class WorldNestedAutoWaitTests
                 new PalGlobalEventObject { OwnerId = 3, X = 240, Y = 168, State = 1 });
     }
 
-    private static void InstallTwoFrameMovie(SyntheticCampaignFixture fixture)
+    internal static void InstallTwoFrameMovie(SyntheticCampaignFixture fixture)
     {
         var manifest = ResourceLoader.Load<PalCutsceneManifest>(fixture.CutsceneManifestUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
         string uri = manifest.RngMovieUris[0];
