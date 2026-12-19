@@ -65,6 +65,7 @@ public sealed partial class TriggerScriptSession
     internal Func<int, int, ClassicBattleSession, (int NextEntry, bool Success)>? SetupNestedRunner { get; set; }
     internal Func<int, int, int>? SetupPrivateNestedRunner { get; set; }
     internal Action? SetupEquipmentReplayer { get; set; }
+    private bool _isEquipmentReplay;
     internal Action? SetupRoleHookReceipt { get; set; }
     internal Action<TriggerCommandSource, string>? SetupInstructionObserved { get; set; }
     internal int? LastBattleOwnedReturnEntry { get; private set; }
@@ -373,7 +374,14 @@ public sealed partial class TriggerScriptSession
         PartyPoisonState? partyPoisons = null,
         DynamicEventWorld? world = null,
         IBattleRandom? random = null,
-        ILoggerFactory? loggerFactory = null)
+        ILoggerFactory? loggerFactory = null) =>
+        ReplayEquipments(events, language, objectTable, roleLiveState, equipmentState, inventoryLiveState,
+            partyPoisons, world, random, null, null, loggerFactory);
+
+    internal static void ReplayEquipments(TriggerEventCollection events, DialogueLanguagePackage language,
+        RuntimeObjectUnionTable objectTable, RoleLiveState roleLiveState, BattleEquipmentState equipmentState,
+        InventoryLiveState? inventoryLiveState, PartyPoisonState? partyPoisons, DynamicEventWorld? world,
+        IBattleRandom? random, CashLiveState? cashLiveState, BattleMagicTable? magicTable, ILoggerFactory? loggerFactory)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(language);
@@ -384,11 +392,14 @@ public sealed partial class TriggerScriptSession
         equipmentState.ClearAllEffectRegisters();
         equipmentState.SyncFromRoles(roleLiveState);
         var runner = world is not null
-            ? new TriggerScriptSession(events, language, world, inventoryLiveState: inventoryLiveState, random: random,
-                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable,
-                loggerFactory: loggerFactory)
-            : new TriggerScriptSession(events, language, inventoryLiveState: inventoryLiveState, random: random,
-                roleLiveState: roleLiveState, equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable);
+            ? new TriggerScriptSession(events, language, world, cashLiveState: cashLiveState,
+                inventoryLiveState: inventoryLiveState, random: random, roleLiveState: roleLiveState,
+                equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable, loggerFactory: loggerFactory)
+            : new TriggerScriptSession(events, language, cashLiveState: cashLiveState,
+                inventoryLiveState: inventoryLiveState, random: random, roleLiveState: roleLiveState,
+                equipmentState: equipmentState, partyPoisons: partyPoisons, objectTable: objectTable);
+        runner.MagicTable = magicTable;
+        runner._isEquipmentReplay = true;
 
         ReplayEquipmentRows(roleLiveState, item => objectTable.GetScriptSlot(item, 1, world?.ObjectScripts),
             (entry, role) => { runner.StartAtAddress(entry, role); return runner.ReturnEntry; },
@@ -756,7 +767,8 @@ public sealed partial class TriggerScriptSession
             hasEquipmentOwner: EquipmentState is not null,
             hasPoisonOwner: PartyPoisons is not null,
             hasCollectTransformItems: StoreZeroItems is { Count: > 0 },
-            hasBattle: ActiveBattle is not null, battleScriptState: _battleScriptState);
+            hasBattle: ActiveBattle is not null, battleScriptState: _battleScriptState,
+            missingReplayMagicTable: _isEquipmentReplay && MagicTable is null);
 
     internal sealed class EntryRequirementsCollector
     {
@@ -786,7 +798,8 @@ public sealed partial class TriggerScriptSession
         BattleEquipmentState? equipmentState = null, bool hasRemovalOwners = false, bool removalPartyMatchesWorld = true,
         DynamicEventWorld? world = null, int? caller = null, bool hasRandom = false,
         bool hasRoleOwner = false, bool hasEquipmentOwner = false, bool hasPoisonOwner = false,
-        bool hasCollectTransformItems = false, bool hasBattle = false, BattleScriptState? battleScriptState = null)
+        bool hasCollectTransformItems = false, bool hasBattle = false, BattleScriptState? battleScriptState = null,
+        bool missingReplayMagicTable = false)
     {
         bool rngAvailable = hasRandom || battleContent is not null;
         var sharedCaps = new SharedValidationCapabilities(
@@ -870,6 +883,9 @@ public sealed partial class TriggerScriptSession
                 throw new InvalidDataException($"{command.Position}: role hook caller {hookCaller} is not a battle participant.");
             if (battleScriptState is not null && command.Op is "requestReload" or "quitGame")
                 RejectPrivateExternalInput(command);
+            // 0x0088 must not spend shared cash without publishing the matching damage row.
+            if (command.Op == "setMagicBaseDamageByCash" && hasCashOwner && missingReplayMagicTable)
+                throw new InvalidDataException($"{command.Position}: setMagicBaseDamageByCash requires a magic table during equipment replay.");
             if (command.Op == "removeItem")
             {
                 if (!hasRemovalOwners)
@@ -1650,6 +1666,7 @@ public sealed partial class TriggerScriptSession
             : new TriggerScriptSession(_events, _language, Context.Color, CashLiveState, InventoryLiveState,
                 _battleRandom, _roleLiveState, EquipmentState, PartyPoisons, ObjectTable, StoreZeroItems);
         nested.MagicTable = MagicTable;
+        nested._isEquipmentReplay = _isEquipmentReplay;
         nested.EnemyTemplates = EnemyTemplates;
         nested.BattlefieldMagicEffects = BattlefieldMagicEffects;
         nested.BindBattle(ActiveBattle);
@@ -1681,7 +1698,8 @@ public sealed partial class TriggerScriptSession
         if (SetupEquipmentReplayer is not null) { SetupEquipmentReplayer(); return; }
         var roles = _roleLiveState ?? _world?.RoleLiveState;
         if (ObjectTable is not null && roles is not null && EquipmentState is not null)
-            UpdateAllEquipments(_events, _language, ObjectTable, roles, EquipmentState, InventoryLiveState, PartyPoisons, _world, _battleRandom);
+            ReplayEquipments(_events, _language, ObjectTable, roles, EquipmentState, InventoryLiveState,
+                PartyPoisons, _world, _battleRandom, CashLiveState, MagicTable, _loggerFactory);
     }
 
     /// <summary>script.c's wNextScriptEntry is local to each PAL_RunTriggerScript invocation: a
