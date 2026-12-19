@@ -41,6 +41,12 @@ public sealed class ExtractWorldCliTests : IDisposable
             2, 0, 1, 3,    // scene 3: map 2, onTeleport=1, range [3..4)
             0, 0, 0, 4);   // sentinel
 
+        WriteSceneArchive(eventObjects, scenes);
+        WriteOtherArchives();
+    }
+
+    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes)
+    {
         // 7 WIN95 OBJECT records (98 bytes, divisible by 14 not 12):
         // 0: player (nameWord=0), 1: item (store), 2: magic (rgwMagic), 3: enemy (enemyTeam),
         // 4: poison (0x0029), 5..6: undetermined.
@@ -66,6 +72,11 @@ public sealed class ExtractWorldCliTests : IDisposable
             0x0098, 20, 21, 0,
             0x008B, 1, 0, 0);
 
+        MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
+    }
+
+    private void WriteOtherArchives()
+    {
         // PLAYERROLES (450 WORDs = 900 bytes):
         // All 6 roles have walk sprites [1, 2, 3, 4, 5, 6] and levels [1, 2, 3, 4, 5, 6].
         var roleWords = new int[450];
@@ -86,7 +97,6 @@ public sealed class ExtractWorldCliTests : IDisposable
         byte[] enemy = new byte[70];
         byte[] enemyTeam = Words(3, 0xFFFF, 0, 0, 0); // enemy 3
 
-        MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
         MkfFixture.Write(input, "DATA.MKF", store, enemy, enemyTeam, Words(roleWords));
 
         byte[] compressedMap = Compress(map);
@@ -200,6 +210,41 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.True(scenes[0].GetProperty("selected").GetBoolean());
         Assert.True(scenes[1].GetProperty("selected").GetBoolean());
         Assert.False(scenes[2].GetProperty("selected").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(null, "scene 300 or its next object boundary is outside the table")]
+    [InlineData(1, null)]
+    [InlineData(2, "scene 300 object range is outside chunk 0")]
+    public async Task Scene_300_requires_a_successor_row_and_a_window_within_the_object_pool(
+        int? end, string? rejection)
+    {
+        // All 300 rows start at zero. Only a distinct successor can close the last window.
+        byte[] scenes = Enumerable.Repeat(Words(1, 0, 0, 0), 300).SelectMany(row => row).ToArray();
+        if (end.HasValue) scenes = [.. scenes, .. Words(0, 0, 0, end.Value)];
+        WriteSceneArchive(EventObject(100, 200, 1, 0, 1, 10), scenes);
+
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "300", "--no-preview");
+        if (rejection is not null)
+        {
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains(rejection, result.Stderr);
+            Assert.False(Directory.Exists(output));
+            return;
+        }
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var world = ReadJson("world-scenes.json");
+        Assert.Equal(300, world.RootElement.GetProperty("totalSceneCount").GetInt32());
+        Assert.Equal([300], IntArray(world.RootElement.GetProperty("selectedSceneIds")));
+        var last = Assert.Single(world.RootElement.GetProperty("scenes").EnumerateArray(),
+            scene => scene.GetProperty("selected").GetBoolean());
+        Assert.Equal(300, last.GetProperty("sceneId").GetInt32());
+        Assert.Equal(0, last.GetProperty("wEventObjectIndex").GetInt32());
+        Assert.Equal(1, last.GetProperty("nextEventObjectIndex").GetInt32());
+        using var objects = ReadJson("event-object.json");
+        Assert.Equal(1, objects.RootElement.GetProperty("records").GetArrayLength());
     }
 
     [Fact]
