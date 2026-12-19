@@ -13,6 +13,7 @@ public sealed class UnifiedEventVmTests
     private sealed class SequenceRandom(params int[] values) : IBattleRandom
     {
         private int _index;
+        public int Draws => _index;
         public int NextInclusive(int from, int to)
         {
             if (to <= from) return from;
@@ -153,6 +154,37 @@ public sealed class UnifiedEventVmTests
         Assert.True(session.AcknowledgeTransition(delay.Id));
         Assert.Equal(TriggerScriptPhase.Completed, session.Phase);
         Assert.Equal(7, session.Music?.MusicId);
+    }
+
+    [Theory]
+    [InlineData(101, 11)] // Never jumps, even at the maximum draw.
+    [InlineData(21, 11)]  // Reachable target not selected by 20.
+    [InlineData(20, 22)]  // Equality takes the jump.
+    public void RandomJump_checks_both_targets_before_drawing_but_executes_only_the_selected_one(int rate, int expectedMusic)
+    {
+        TriggerEventCollection Branch(string target, bool unsupported = false) => BuildCollection(6, cmds =>
+        {
+            SetCmd(cmds, 1, 0x0006, $$$"""{"op":"randomJump","rate":{{{rate}}},"to":"{{{target}}}"}""", 6);
+            SetCmd(cmds, 2, 0x0043, """{"op":"setMusic","musicId":11,"mode":0}""", 6);
+            if (unsupported) SetCmd(cmds, 4, 0x0032, """{"op":"raw"}""", 6);
+            else SetCmd(cmds, 4, 0x0043, """{"op":"setMusic","musicId":22,"mode":0}""", 6);
+        });
+
+        var missing = Assert.Throws<InvalidDataException>(() => Branch("L0099"));
+        Assert.Contains("dangling reference 'L0099'", missing.Message);
+        var random = new SequenceRandom(20);
+        var invalid = new TriggerScriptSession(Branch("L0004", unsupported: true), Language(), random: random);
+        var error = Assert.Throws<InvalidDataException>(() => invalid.Start("scene", "npc", 5));
+        Assert.Contains("@0004", error.Message);
+        Assert.Contains("raw", error.Message);
+        Assert.Null(invalid.Music);
+        Assert.Equal(0, random.Draws);
+
+        var valid = new TriggerScriptSession(Branch("L0004"), Language(), random: random);
+        valid.Start("scene", "npc", 5);
+        Assert.Equal(TriggerScriptPhase.Completed, valid.Phase);
+        Assert.Equal(expectedMusic, valid.Music?.MusicId);
+        Assert.Equal(1, random.Draws);
     }
 
     [Fact]
