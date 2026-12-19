@@ -440,7 +440,7 @@ internal static class SharedScriptInterpreter
             case "boostStat":
                 if (!caps.HasBattle && (!caps.HasRoleOwner || !caps.HasEquipmentOwner))
                     throw new InvalidDataException($"{command.Position}: boostStat requires explicit live-role and equipment owners (or battle role hook) in {contextLabel}.");
-                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (!BattleEquipmentState.SupportsStatBoost(command.StatField))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 pushSuccessor(Next(command));
                 return true;
@@ -499,6 +499,21 @@ internal static class SharedScriptInterpreter
                 return true;
             default:
                 return false;
+        }
+    }
+
+    private static void WriteRoleWord(RoleLiveState roles, BattleEquipmentState? equipment, int roleId, TriggerCommand command)
+    {
+        int field = command.StatField;
+        int slot = field - 11;
+        int worn = slot is >= 0 and < BattleEquipmentState.SlotCount ? roles.GetField(roleId, field) : 0;
+        if (command.Op == "incPlayerAttr") roles.AddField(roleId, field, command.Amount);
+        else roles.SetField(roleId, field, command.Amount);
+        // A direct slot clear is not an unequip command: no stock return or equipment script.
+        if (worn != 0 && roles.GetField(roleId, field) == 0 && equipment is not null && equipment.Equipment(roleId)[slot] == worn)
+        {
+            equipment.SetEquipmentSlotWord(roleId, slot, 0);
+            equipment.ClearEffectRegister(roleId, slot);
         }
     }
 
@@ -576,7 +591,7 @@ internal static class SharedScriptInterpreter
                 // script.c 0x0019: roleId = operand[2] == 0 ? caller : operand[2] - 1
                 int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;
                 if (roleId is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(roleId))
-                    roles.AddField(roleId, command.StatField, command.Amount);
+                    WriteRoleWord(roles, ctx.EquipmentState, roleId, command);
                 outcome = new(Next(command));
                 return true;
             }
@@ -590,7 +605,7 @@ internal static class SharedScriptInterpreter
                     if (equipPart >= 0 && equipPart < BattleEquipmentState.RegisterCount && ctx.EquipmentState is not null)
                         ctx.EquipmentState.SetEffectRegisterField(roleId, equipPart, command.StatField, command.Amount);
                     else if (roles.Roles.ContainsKey(roleId))
-                        roles.SetField(roleId, command.StatField, command.Amount);
+                        WriteRoleWord(roles, ctx.EquipmentState, roleId, command);
                 }
                 outcome = new(Next(command));
                 return true;
@@ -1313,7 +1328,7 @@ internal static class SharedScriptInterpreter
             case "boostStat":
             {
                 int roleId = command.RoleOperand == 0 ? caller : command.RoleOperand - 1;
-                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (!BattleEquipmentState.SupportsStatBoost(command.StatField))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 ctx.Battle?.BoostPlayerStatByRole(roleId, command.StatField, command.Amount);
                 if (ctx.EquipmentState is not null && roles is not null && roleId is >= 0 and < BattleEquipmentState.RoleCount && roles.Roles.ContainsKey(roleId))

@@ -1149,7 +1149,7 @@ public sealed partial class TriggerScriptSession
             }
             else if (command.Op == "boostStat" && item.Context == TriggerScriptContext.RoleHook)
             {
-                if (command.StatField is not (17 or 18 or 19 or 20 or 21))
+                if (!BattleEquipmentState.SupportsStatBoost(command.StatField))
                     throw new InvalidDataException($"{command.Position}: temporary stat boost field {command.StatField} is not a supported panel word.");
                 pending.Push(item with { Address = Next(command) });
             }
