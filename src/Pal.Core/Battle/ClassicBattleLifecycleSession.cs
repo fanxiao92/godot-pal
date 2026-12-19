@@ -435,7 +435,7 @@ public sealed class ClassicBattleLifecycleSession
             }
             if (combat.Phase == ClassicBattlePhase.Lost)
                 attachedAudio?.EnterBattleDefeat();
-            FinishSettlement();
+            FinishSettlement(combat.Phase);
         }
         else Current = View(combat);
     }
@@ -570,12 +570,13 @@ public sealed class ClassicBattleLifecycleSession
             role.Hp += (role.MaxHp - role.Hp) / 2;
             role.Mp += (role.MaxMp - role.Mp) / 2;
         }
-        FinishSettlement();
+        // PAL_StartBattle returns the main loop's result, not a word written inside PAL_BattleWon.
+        FinishSettlement(ClassicBattlePhase.Won);
     }
 
     /// <summary>PAL_BattleEnd (battle.c 1821-1830): clear timed statuses and low-level poisons
     /// after any victory scripts, before publishing the lifecycle completion.</summary>
-    private void FinishSettlement()
+    private void FinishSettlement(ClassicBattlePhase outcome)
     {
         foreach (var role in roles.Values)
             for (int i = 0; i < role.Statuses.Length; i++)
@@ -585,7 +586,7 @@ public sealed class ClassicBattleLifecycleSession
         if (combatScriptsEnabled && equipment is not null)
             for (int id = 0; id < BattleEquipmentState.RoleCount; id++)
                 equipment.SetEffectRegisterField(id, BattleEquipmentState.SlotCount, 22, 0);
-        var combat = activeCombat.Current;
+        var combat = activeCombat.Current with { Phase = outcome };
         lastEnemyStrikeRawDamage = activeCombat.LastEnemyStrikeRawDamage;
         // The terminal action may be recorded after release. Preserve DrainSfxEvents order
         // (combat before level-ups) without replaying sounds already sent to attached audio.
