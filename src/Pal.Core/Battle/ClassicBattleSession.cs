@@ -940,8 +940,7 @@ public sealed partial class ClassicBattleSession
         var player = players[partyIndex];
         int slot = targets[partyIndex]!.Value;
         // SelectAutoTargetFrom: fixed reference leaves iPrevEnemyTarget at its initial -1. The
-        // reference dual loop keeps the validated slot for its second strike even after the first
-        // strike kills it (fight.c:3628-3673); HP is simply not reduced below zero again.
+        // dual loop keeps the validated slot even when the first strike leaves exactly zero HP.
         if (!secondStrike)
         {
             while (enemyHp[slot] == 0) slot = (slot + 1) % enemyCount;
@@ -968,7 +967,10 @@ public sealed partial class ClassicBattleSession
             actorIndex: partyIndex,
             targetIndex: slot);
         EmitBattleSfx(BattleSfxKind.PlayerWeapon, player.WeaponSound, actorIndex: partyIndex, targetIndex: slot);
-        ApplyEnemyDamage(slot, damage, partyIndex);
+        // fight.c:3665 writes a WORD per strike; only :4419/:748 reads it as a SHORT.
+        enemyHp[slot] = unchecked((ushort)(enemyHp[slot] - damage));
+        if (!pendingSecondStrike && unchecked((short)enemyHp[slot]) <= 0)
+            RetireDefeatedEnemy(slot, partyIndex);
         var record = new ClassicBattleAction(Current.Round, ClassicBattleSide.Player, enemy.Id, damage, critical, false)
         { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
             DualAttack = playerStatuses[partyIndex][StatusDualAttack] > 0 };

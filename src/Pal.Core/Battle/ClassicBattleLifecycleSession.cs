@@ -587,6 +587,9 @@ public sealed class ClassicBattleLifecycleSession
                 equipment.SetEffectRegisterField(id, BattleEquipmentState.SlotCount, 22, 0);
         var combat = activeCombat.Current;
         lastEnemyStrikeRawDamage = activeCombat.LastEnemyStrikeRawDamage;
+        // The terminal action may be recorded after release. Preserve DrainSfxEvents order
+        // (combat before level-ups) without replaying sounds already sent to attached audio.
+        lifecycleSfxEvents.InsertRange(0, activeCombat.DrainSfxEvents());
         activeCombat = null;
         Current = View(combat);
         Completion = new(this);
