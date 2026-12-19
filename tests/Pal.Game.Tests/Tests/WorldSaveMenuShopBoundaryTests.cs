@@ -1,12 +1,17 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Dialogue;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Core.State;
+using Pal.Game.Cutscene;
+using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
@@ -19,6 +24,337 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldSaveMenuShopBoundaryTests
 {
+    [TestCase("dual", Timeout = 25000)]
+    [TestCase("unequip", Timeout = 25000)]
+    [TestCase("unequip-all", Timeout = 25000)]
+    [TestCase("unique", Timeout = 25000)]
+    [TestCase("known", Timeout = 25000)]
+    [TestCase("full", Timeout = 25000)]
+    [TestCase("depleted", Timeout = 25000)]
+    [TestCase("retained", Timeout = 25000)]
+    public async Task Script_inventory_survives_menu_and_title_reload(string scenario)
+    {
+        int item = scenario == "known" ? 101 : 100;
+        bool depleted = scenario is "depleted" or "retained";
+        InventorySlot[] expected = scenario == "full"
+            ? Enumerable.Range(300, 256).Select(id => new InventorySlot(id, 1, 0)).ToArray()
+            : [new InventorySlot(depleted ? 101 : item, 1, 0)];
+        using var fixture = InventoryCampaign(scenario);
+        string saveNs = $"user://inventory-reload-{Guid.NewGuid():N}";
+        string disk = ProjectSettings.GlobalizePath(saveNs);
+        try
+        {
+            string? menuError;
+            byte[] published;
+            using (var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", saveNs)))
+            {
+                await host.AwaitUpdates(1);
+                AssertThat(host.Main.WorldInventory!.Slots.All(s => s.ItemId == 0)).IsTrue();
+                AssertThat(host.Main.RoleLiveState!.Roles[0].Equipment[0]).IsEqual(0);
+                AssertThat(host.Main.WorldManifest!.ObjectTable[item].Kind).IsEqual(
+                    scenario is "unique" or "known" ? ObjectUnionKind.Item : ObjectUnionKind.Undetermined);
+                AssertThat(host.Main.RoleLiveState.Roles[0].Magics.Contains(item)).IsFalse();
+                await RunInventoryScript(host);
+                var occupied = host.Main.WorldInventory.Slots.Where(s => s.ItemId != 0).ToArray();
+                if (depleted)
+                    AssertThat(occupied).ContainsExactly(new InventorySlot(100, 0, 0), new InventorySlot(101, 1, 0));
+                else
+                    AssertThat(occupied).ContainsExactly(expected);
+                AssertThat(host.Main.RoleLiveState.Roles[0].Equipment[0]).IsEqual(0);
+
+                await SaveFirstSlot(host);
+                published = host.Main.SaveStorage!.ReadSlot(1)!;
+                var save = PlayerSaveJson.Decode(published, fixture.SourceIdentity);
+                AssertThat(save.SaveSlot).IsEqual(1);
+                AssertThat(save.SavedTimes).IsEqual(1);
+                AssertThat(save.World.SceneId).IsEqual(1);
+                AssertThat(save.Roles[0].Hp).IsEqual(93);
+                AssertThat(save.Roles[0].Equipment[0]).IsEqual(0);
+                AssertThat(save.Inventory.ToArray()).ContainsExactly(expected.Select(s => new PlayerSaveInventorySlot(s.ItemId, 1, 0)).ToArray());
+
+                // Opening the main menu already compresses depleted rows. Also exercise
+                // a valid v2 slot that still carries the pre-menu row, via both readers.
+                if (scenario == "retained")
+                {
+                    var retained = new PlayerSaveV2(save.FormatVersion, 1, save.SavedTimes, save.ContentIdentity,
+                        save.Roles, save.PartyRoleIds, [new(100, 0, 0), new(101, 1, 0)], save.Cash, save.World);
+                    published = PlayerSaveJson.EncodeToUtf8(retained);
+                    AssertThat(host.Main.SaveStorage.WriteSlot(1, published).Published).IsTrue();
+                    AssertThat(PlayerSaveJson.Decode(host.Main.SaveStorage.ReadSlot(1)!, fixture.SourceIdentity).Inventory[0])
+                        .IsEqual(new PlayerSaveInventorySlot(100, 0, 0));
+                }
+
+                var original = host.Main.Dynamic;
+                await SwitchToLoad(host);
+                host.Tap(Key.Enter);
+                await host.WaitFor(() => host.Main.WorldLoadFailureTerminal || host.Main.Menu?.Mode == ExplorationMenuMode.Closed,
+                    "menu load result");
+                menuError = host.Main.WorldLoadFailure;
+                if (menuError is null)
+                {
+                    AssertThat(ReferenceEquals(original, host.Main.Dynamic)).IsFalse();
+                    await CheckProgressAndWalk(host, expected);
+                }
+            }
+
+            // Still exercise the cold reader if the current session rejected the published bytes.
+            using var cold = new WorldBoundaryHost(fixture.CreateConfiguration("en", saveNs, titleMenu: true));
+            await OpenTitleSlots(cold);
+            AssertThat(cold.Main.SaveStorage!.ReadSlot(1)!.SequenceEqual(published)).IsTrue();
+            cold.Tap(Key.Enter);
+            await cold.WaitFor(() => cold.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing
+                || cold.Main.TitleMenuSnapshot.LastLoadError is not null, "title load result");
+            AssertThat((menuError, cold.Main.TitleMenuSnapshot!.LastLoadError)).IsEqual(((string?)null, (string?)null));
+            await CheckProgressAndWalk(cold, expected);
+        }
+        finally
+        {
+            if (Directory.Exists(disk)) Directory.Delete(disk, recursive: true);
+        }
+    }
+
+    [TestCase("missing", "slot-missing", Timeout = 25000)]
+    [TestCase("corrupt", "$ : the save is not well-formed JSON", Timeout = 25000)]
+    [TestCase("identity", "$.contentIdentity: the save is bound", Timeout = 25000)]
+    [TestCase("version", "$.formatVersion: expected exactly 2; version 1 is unsupported", Timeout = 25000)]
+    [TestCase("unproven", "$.inventory.itemId: item object 100 is not in the prepared item closure.", Timeout = 25000)]
+    public async Task Invalid_inventory_slot_preserves_session_and_title_can_reselect(string fault, string reason)
+    {
+        using var fixture = InventoryCampaign("known");
+        string saveNs = $"user://inventory-reject-{Guid.NewGuid():N}";
+        string disk = ProjectSettings.GlobalizePath(saveNs);
+        InventorySlot[] expected = [new(101, 1, 0)];
+        try
+        {
+            string menuError;
+            using (var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", saveNs)))
+            {
+                await host.AwaitUpdates(1);
+                await RunInventoryScript(host);
+                await SaveFirstSlot(host);
+                var storage = host.Main.SaveStorage!;
+                var copy = JsonNode.Parse(storage.ReadSlot(1)!)!;
+                copy["saveSlot"] = 2;
+                if (fault == "identity") copy["contentIdentity"] = new string('b', 64);
+                if (fault == "version") copy["formatVersion"] = 1;
+                if (fault == "unproven")
+                {
+                    // A real undetermined row, but this campaign only grants 101.
+                    copy["inventory"]![0]!["itemId"] = 100;
+                    copy["inventory"]![0]!["amount"] = 0;
+                }
+                if (fault != "missing")
+                    File.WriteAllText(ProjectSettings.GlobalizePath(storage.SlotPath(2)), fault == "corrupt" ? "{" : copy.ToJsonString());
+                AssertThat(storage.SlotExists(2)).IsEqual(fault != "missing");
+
+                var original = host.Main.Dynamic;
+                await SwitchToLoad(host);
+                host.Tap(Key.Down);
+                await host.WaitFor(() => host.Main.Menu!.SelectedSaveSlot == 2, "select rejected slot");
+                host.Tap(Key.Enter);
+                await host.WaitFor(() => host.Main.WorldLoadFailureTerminal || host.Main.Menu!.Mode == ExplorationMenuMode.Closed,
+                    "invalid menu load result");
+                AssertThat(host.Main.WorldLoadFailureTerminal).IsTrue();
+                menuError = host.Main.WorldLoadFailure!;
+                AssertThat(menuError.StartsWith(reason, StringComparison.Ordinal)).IsTrue();
+                host.Tap(Key.Escape);
+                await host.WaitFor(() => !host.Main.WorldLoadFailureTerminal, "dismiss load failure");
+                AssertThat(ReferenceEquals(original, host.Main.Dynamic)).IsTrue();
+                AssertThat(host.Main.WorldLoadFailure).IsNull();
+                foreach (var mode in new[] { ExplorationMenuMode.SystemItems, ExplorationMenuMode.MainMenu, ExplorationMenuMode.Closed })
+                {
+                    host.Tap(Key.Escape);
+                    await host.WaitFor(() => host.Main.Menu!.Mode == mode, "return to old game: " + mode);
+                }
+                await CheckProgressAndWalk(host, expected);
+            }
+
+            using var cold = new WorldBoundaryHost(fixture.CreateConfiguration("en", saveNs, titleMenu: true));
+            await OpenTitleSlots(cold);
+            cold.Tap(Key.Down);
+            await cold.WaitFor(() => cold.Main.TitleMenuSnapshot!.SelectedLoadSlot == 2, "select invalid title slot");
+            cold.Tap(Key.Enter);
+            await cold.WaitFor(() => cold.Main.TitleMenuSnapshot!.LastLoadError is not null
+                || cold.Main.TitleMenuSnapshot.Phase == TitleMenuPhase.Playing, "invalid title load result");
+            AssertThat(cold.Main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.LoadSlotSelect);
+            AssertThat(cold.Main.TitleMenuSnapshot.LastLoadError).IsEqual(menuError);
+            cold.Tap(Key.Up);
+            await cold.WaitFor(() => cold.Main.TitleMenuSnapshot!.SelectedLoadSlot == 1, "reselect good slot");
+            AssertThat(cold.Main.TitleMenuSnapshot.LastLoadError).IsNull();
+            cold.Tap(Key.Enter);
+            await cold.WaitFor(() => cold.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.Playing, "start from good slot");
+            await CheckProgressAndWalk(cold, expected);
+        }
+        finally
+        {
+            if (Directory.Exists(disk)) Directory.Delete(disk, recursive: true);
+        }
+    }
+
+    [TestCase(Timeout = 25000)]
+    public async Task Inventory_restore_requires_a_real_row_and_an_item_source_not_just_a_word()
+    {
+        using var fixture = InventoryCampaign("sources");
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://inventory-sources-{Guid.NewGuid():N}"));
+        await host.AwaitUpdates(1);
+        var manifest = host.Main.WorldManifest!;
+        var allowed = manifest.BuildSaveRestoreContent().ItemObjects;
+        AssertThat(allowed.Contains(94)).IsTrue(); // dual hint, count 0 grants one
+        AssertThat(allowed.Contains(95)).IsFalse(); // setPlayerStat in equip-effect mode
+        AssertThat(allowed.Contains(96)).IsFalse(); // wrong role and part
+        AssertThat(allowed.Contains(97)).IsFalse(); // only a negative add and a magic hint
+        AssertThat(allowed.Contains(98)).IsFalse(); // typed poison
+        AssertThat(allowed.Contains(99)).IsFalse(); // padded gap
+        AssertThat(allowed.Contains(100)).IsFalse(); // no source
+        AssertThat(allowed.Contains(65535)).IsFalse(); // beyond the prepared object table
+        host.AssertHealthy();
+    }
+
+    private static async Task RunInventoryScript(WorldBoundaryHost host)
+    {
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.RoleLiveState!.Roles[0].Hp == 93
+            && host.Main.Dynamic is { Trigger: null, BlocksSceneUpdates: false },
+            "inventory script finished and exploration resumed");
+    }
+
+    private static SyntheticCampaignFixture InventoryCampaign(string scenario)
+    {
+        var commands = new List<string>();
+        void Add(int opcode, string fields, string operands, bool last = false)
+        {
+            int index = commands.Count;
+            string next = last ? "null" : $"\"L{index + 1:D4}\"";
+            commands.Add($$$"""
+                {"label":"L{{{index:D4}}}",{{{fields}}},"next":{{{next}}},"source":{"index":{{{index}}},"opcode":{{{opcode}}},"operands":[{{{operands}}}]}}
+                """);
+        }
+        void Grant(int id, int count = 1) => Add(0x001F, $"\"op\":\"addItem\",\"itemId\":{id},\"count\":{count}", $"{id},{unchecked((ushort)count)},0");
+        void Forget(int id) => Add(0x0056, $"\"op\":\"removeMagic\",\"magicId\":{id},\"roleOperand\":1", $"{id},1,0");
+        void WriteStat(int field, int id) => Add(0x001A, $"\"op\":\"setPlayerStat\",\"field\":{field},\"value\":{id},\"roleOperand\":1", $"{field},{id},1");
+        void Unequip(int role, int part) => Add(0x0023, $"\"op\":\"removeEquipment\",\"playerRole\":{role},\"partWord\":{part}", $"{role},{part},0");
+
+        Add(0, "\"op\":\"end\",\"mode\":\"keep\"", "0,0,0");
+        switch (scenario)
+        {
+            case "sources":
+                WriteStat(11, 96);
+                Unequip(1, 1);
+                Unequip(0, 2);
+                Add(0x0018, "\"op\":\"equipItem\",\"equipPartWord\":11,\"itemId\":101", "11,101,0");
+                WriteStat(11, 95);
+                Unequip(0, 1);
+                Forget(94);
+                Grant(94, 0);
+                Forget(97);
+                Grant(97, -1);
+                foreach (int id in new[] { 98, 99, 65535 }) Grant(id);
+                break;
+            case "unequip":
+                WriteStat(11, 100);
+                Unequip(0, 1);
+                break;
+            case "unequip-all":
+                WriteStat(16, 100);
+                break;
+            case "known": Grant(101); break;
+            case "unique": Grant(100); break;
+            case "dual":
+            case "full":
+            case "depleted":
+            case "retained":
+                if (scenario == "full")
+                    foreach (int id in Enumerable.Range(300, 256)) Grant(id);
+                Forget(100);
+                Grant(100);
+                if (scenario is "depleted" or "retained")
+                {
+                    Grant(101);
+                    Grant(100, -1);
+                }
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(scenario));
+        }
+        Add(0x001B, "\"op\":\"changeHp\",\"scope\":1,\"amount\":-7", "1,65529,0");
+        if (scenario == "unequip-all") Unequip(0, 0);
+        Add(0, "\"op\":\"end\",\"mode\":\"keep\"", "0,0,0", last: true);
+        return SyntheticCampaignFixture.Create()
+            .WithCommandsJson("[" + string.Join(",", commands) + "]")
+            .WithScenes(scenes => scenes[0] = scenes[0] with { NextEventObjectIndex = 100 })
+            .WithEventObjects(Enumerable.Range(1, 100).Select(id => id == 1
+                ? new PalGlobalEventObject { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 1, SpriteId = 10, SpriteFrames = 1 }
+                : new PalGlobalEventObject { OwnerId = id }).ToArray())
+            .WithObjects(objects =>
+            {
+                objects.Add(new() { ObjectId = 100, View = "undetermined", RawWords = new int[7] });
+                if (scenario == "sources")
+                {
+                    foreach (int id in Enumerable.Range(94, 4))
+                        objects.Add(new() { ObjectId = id, View = "undetermined", RawWords = new int[7] });
+                    objects.Add(new() { ObjectId = 98, View = "poison", RawWords = new int[7] });
+                }
+                if (scenario == "full")
+                    foreach (int id in Enumerable.Range(300, 256))
+                        objects.Add(new() { ObjectId = id, View = "item", RawWords = new int[7] });
+            })
+            .WithWords("en", words => words[100] = "Token")
+            .Build();
+    }
+
+    private static async Task SaveFirstSlot(WorldBoundaryHost host)
+    {
+        host.Tap(Key.Escape);
+        await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.MainMenu, "main menu");
+        host.Tap(Key.Up);
+        await host.WaitFor(() => host.Main.Menu is { } menu && menu.Entries[menu.SelectedEntry].Page == ExplorationMenuPage.System, "system");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "system items");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu, "save slots");
+        host.Tap(Key.Enter);
+        await host.AwaitUpdates(1);
+        AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+    }
+
+    private static async Task SwitchToLoad(WorldBoundaryHost host)
+    {
+        host.Tap(Key.Escape);
+        await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemItems, "back to system");
+        host.Tap(Key.Down);
+        await host.WaitFor(() => host.Main.Menu?.SelectedSystemItem == 1, "load selected");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.Menu?.Mode == ExplorationMenuMode.SystemMenu
+            && host.Main.Menu.SystemIntent == ExplorationSystemIntent.Load, "load slots");
+    }
+
+    private static async Task OpenTitleSlots(WorldBoundaryHost host)
+    {
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.IntroTitleSplash, "title splash");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.MainMenu, "title menu");
+        host.Tap(Key.Down);
+        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame, "load game");
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => host.Main.TitleMenuSnapshot!.Phase == TitleMenuPhase.LoadSlotSelect, "title slots");
+    }
+
+    private static async Task CheckProgressAndWalk(WorldBoundaryHost host, InventorySlot[] expected)
+    {
+        AssertThat(host.Main.CurrentRecoverySlot).IsEqual(1);
+        AssertThat(host.Main.Dynamic!.World.SceneId).IsEqual(1);
+        AssertThat(host.Main.Dynamic.World.PartyRoles.ToArray()).ContainsExactly(0);
+        AssertThat(host.Main.RoleLiveState!.Roles[0].Hp).IsEqual(93);
+        AssertThat(host.Main.RoleLiveState.Roles[0].Equipment.ToArray()).ContainsExactly(0, 0, 0, 0, 0, 0);
+        AssertThat(host.Main.WorldInventory!.Slots.Take(expected.Length).ToArray()).ContainsExactly(expected);
+        AssertThat(host.Main.WorldInventory.Slots.Skip(expected.Length).All(s => s == new InventorySlot(0, 0, 0))).IsTrue();
+        AssertThat(host.Main.Exploration!.Leader.X).IsEqual((short)160);
+        host.Press(Key.Right);
+        await host.WaitFor(() => host.Main.Exploration.Leader.X > 160, "walk east after load");
+        host.Release(Key.Right);
+        host.AssertHealthy();
+    }
+
     [TestCase(Timeout = 25000)]
     public async Task System_save_browse_cancel_writes_nothing_then_confirm_saves_and_fresh_main_restores()
     {

@@ -42,8 +42,8 @@ internal static class NpcMovementRules
 
     internal static NpcMovementPose Step(NpcMovementPose pose, int direction, int speed, int spriteFrames)
     {
-        int x = unchecked((short)(pose.X + (direction is 0 or 1 ? -2 : 2) * speed));
-        int y = unchecked((short)(pose.Y + (direction is 1 or 2 ? -1 : 1) * speed));
+        int x = unchecked((ushort)(pose.X + (direction is 0 or 1 ? -2 : 2) * speed));
+        int y = unchecked((ushort)(pose.Y + (direction is 1 or 2 ? -1 : 1) * speed));
         int frame = spriteFrames > 0 ? unchecked((ushort)(pose.Frame + 1)) % spriteFrames : pose.Frame;
         return new(x, y, direction, frame);
     }

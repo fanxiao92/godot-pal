@@ -1541,7 +1541,8 @@ public sealed class DynamicEventSession
     private readonly Stack<ParkedWait> parkedWaits = new();
     private enum ScenePass { Touch, Auto }
     private sealed record ParkedWait(TriggerScriptSession? Trigger, bool WritesBackEntry,
-        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, ScenePass Pass, int ObjectIndex);
+        int? OnEnterSceneId, DynamicEventTriggerRequest? Request, ScenePass Pass, int ObjectIndex,
+        (DynamicEventObject Owner, int NextEntry)? AutoReturn);
     private readonly Stack<(TriggerTransitionRequest Request, int ObjectId, TriggerScriptSession? Owner, int? ResumeIndex)> autoTransitions = new();
     private int? autoShopResumeIndex;
     private TriggerScriptSession? activeMenuScript;
@@ -1614,7 +1615,7 @@ public sealed class DynamicEventSession
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
-        ValidateActiveSceneAutos();
+        ValidateSceneAutos(world.SceneId, world.Objects);
         EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
@@ -1664,29 +1665,29 @@ public sealed class DynamicEventSession
         input = new(exploration);
         world.WorldChanged += ApplyWorld;
         world.CollisionObjectsFollowWorld = true;
-        ValidateActiveSceneAutos();
+        ValidateSceneAutos(world.SceneId, world.Objects);
         EventsLog.DynamicEventSessionStarted(_logger, world.SceneId, world.Objects.Count);
     }
 
-    private void ValidateActiveSceneAutos()
+    private void ValidateSceneAutos(int sceneId, IEnumerable<DynamicEventObject> objects)
     {
-        foreach (var obj in world.Objects)
+        foreach (var obj in objects)
             if (obj.AutoEntry != 0)
-                ValidateAutoClosure(obj.AutoEntry, obj.Id);
+                ValidateAutoClosure(obj.AutoEntry, obj.Id, sceneId);
     }
 
-    /// <summary>Two-phase host receipt for 0x0059 PendingSceneChange: commits the new scene rules,
-    /// binds on-demand scene sprites, validates the new scene's auto scripts, and synchronizes exploration state.</summary>
+    /// <summary>Validate the pending 0x0059 object window before publishing rules or releasing old sprites.</summary>
     public bool CommitSceneChange(StaticSceneRules newSceneRules, IReadOnlyDictionary<int, SceneSprite>? activeSceneSprites = null)
     {
         ArgumentNullException.ThrowIfNull(newSceneRules);
+        if (world.PendingSceneChange is not { } pending) return false;
+        ValidateSceneAutos(pending.TargetSceneId, world.AllObjects.Where(obj => world.IsObjectInCurrentScene(obj.Id)));
         if (!world.CommitSceneChange(newSceneRules, activeSceneSprites)) return false;
         // An outer 0x0009 can still own the next tick. Never resume an old scene's vanish pass.
         Phase = Trigger is null ? DynamicEventPhase.Exploring : DynamicEventPhase.Trigger;
         resumeVanishIndex = null;
         searchPressed = false;
         exploration.ReplaceRules(world.ProjectRules(newSceneRules), world.Leader);
-        ValidateActiveSceneAutos();
         return true;
     }
 
@@ -1724,9 +1725,17 @@ public sealed class DynamicEventSession
         return true;
     }
 
+    private TriggerCommand AutoCommandAt(int address, int ownerObjectId, int sceneId)
+    {
+        // The collection covers every source address, but 0x0024 writes an unchecked WORD.
+        if (address < 0 || address >= events.InstructionCount)
+            throw new InvalidDataException($"Missing auto instruction @{address:X4} for scene {sceneId} object {ownerObjectId}.");
+        return events.CommandAt(address);
+    }
+
     /// <summary>Preflight the reachable auto closure with no production state and no randomness:
     /// unsupported dynamic actions reject before the first update tick.</summary>
-    private void ValidateAutoClosure(int startAddress, int ownerObjectId)
+    private void ValidateAutoClosure(int startAddress, int ownerObjectId, int sceneId)
     {
         var pending = new Stack<int>();
         var visited = new HashSet<int>();
@@ -1744,7 +1753,7 @@ public sealed class DynamicEventSession
         while (pending.TryPop(out int address))
         {
             if (address == 0 || !visited.Add(address)) continue;
-            var command = events.CommandAt(address);
+            var command = AutoCommandAt(address, ownerObjectId, sceneId);
             if (command.IsContentOnly)
                 throw new InvalidDataException($"{command.Position}: content-only command '{command.Op}' is unsupported in auto context.");
             switch (command.Op)
@@ -2130,6 +2139,9 @@ public sealed class DynamicEventSession
         RecordSceneReturn(trigger, triggerWritesBackEntry, triggerOnEnterSceneId);
         if (parkedWaits.TryPop(out var outer))
         {
+            // play.c writes PAL_RunAutoScript's return to the original object after the call,
+            // even if the child changed that entry or ran with a different caller.
+            if (outer.AutoReturn is { } auto) auto.Owner.AutoEntry = auto.NextEntry;
             Trigger = outer.Trigger;
             triggerWritesBackEntry = outer.WritesBackEntry;
             triggerOnEnterSceneId = outer.OnEnterSceneId;
@@ -2185,7 +2197,8 @@ public sealed class DynamicEventSession
             var obj = world.Objects[i];
             // An auto instruction that owns an in-flight transition cannot run its successor yet.
             if (autoTransitions.Count > 0 && autoTransitions.Any(t => t.ObjectId == obj.Id)) continue;
-            if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0)
+            if (i != resumeAfterInstruction && obj.State > 0 && obj.VanishTime == 0 && obj.AutoEntry != 0
+                && !(parkedWaits.Count > 0 && parkedWaits.Any(wait => wait.AutoReturn?.Owner == obj)))
             {
                 var previous = Trigger;
                 obj.AutoEntry = RunAutoOneTick(obj, i);
@@ -2205,7 +2218,8 @@ public sealed class DynamicEventSession
         return true;
     }
 
-    private bool RunSceneScript(int target, int caller, ScenePass pass, int objectIndex, int? enterSceneId = null)
+    private bool RunSceneScript(int target, int caller, ScenePass pass, int objectIndex, int? enterSceneId = null,
+        (DynamicEventObject Owner, int NextEntry)? autoReturn = null)
     {
         var child = CreateTriggerSession();
         child.StartAtAddress(target, caller);
@@ -2216,7 +2230,7 @@ public sealed class DynamicEventSession
             return true;
         }
         if (Trigger is not null || PendingAutoTransition is { SceneFrameCount: > 0 })
-            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, pass, objectIndex));
+            parkedWaits.Push(new(Trigger, triggerWritesBackEntry, triggerOnEnterSceneId, PendingTrigger, pass, objectIndex, autoReturn));
         Trigger = child;
         PendingTrigger = null;
         triggerWritesBackEntry = writesBack;
@@ -2241,7 +2255,7 @@ public sealed class DynamicEventSession
         int address = obj.AutoEntry;
         while (address != 0)
         {
-            var command = events.CommandAt(address);
+            var command = AutoCommandAt(address, obj.Id, world.SceneId);
             switch (command.Op)
             {
                 case "end" when command.Mode == "keep":
@@ -2262,7 +2276,10 @@ public sealed class DynamicEventSession
                     if (target != 0)
                     {
                         int calleeCaller = command.EventObjectId != 0 ? command.EventObjectId : obj.Id;
-                        RunSceneScript(target, calleeCaller, ScenePass.Auto, objectIndex);
+                        bool inWait = Trigger?.PendingSceneWait is not null && PendingAutoTransition is null;
+                        if (!RunSceneScript(target, calleeCaller, ScenePass.Auto, objectIndex,
+                            autoReturn: inWait ? (obj, nextAddress) : null) && inWait)
+                            return obj.AutoEntry;
                     }
                     return nextAddress;
                 }
@@ -2373,9 +2390,9 @@ public sealed class DynamicEventSession
     {
         if (roleLiveState is not null && equipmentState is not null && objectTable is not null)
         {
-            TriggerScriptSession.UpdateAllEquipments(
+            TriggerScriptSession.ReplayEquipments(
                 events, language, objectTable, roleLiveState, equipmentState,
-                inventoryLiveState, partyPoisons, world, random);
+                inventoryLiveState, partyPoisons, world, random, cashLiveState, magicTable, _loggerFactory);
         }
     }
 

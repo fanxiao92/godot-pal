@@ -636,6 +636,11 @@ public partial class Main
                 var previewRules = candidate.Rules.WithObjects(previewObjects);
                 var previewPlan = BuildWorldRenderPlanFor(worldManifest!, previewRules, world, dynamic.Current.Leader);
                 ValidateIndexedPlanTextures(candidate, previewPlan);
+
+                // The session checks the live destination auto entries before committing. Keep
+                // the old scope until that check succeeds, just as for the texture preview.
+                if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
+                    throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
             }
             catch
             {
@@ -645,9 +650,6 @@ public partial class Main
 
             // Phase 2: atomic swap & deterministic unload of old ActiveSceneScope
             SwapActiveSceneScope(candidate);
-
-            if (!dynamic.CommitSceneChange(candidate.Rules, candidate.SceneSprites))
-                throw new InvalidOperationException($"Failed to commit scene change to scene {targetSceneId}.");
 
             // A nested onEnter/touch script can park before the outer 0x0009 draws its first frame.
             worldSceneEntryWait = dynamic.Trigger?.PendingSceneWait is { } wait ? (wait, wait.FramesRemaining) : null;
@@ -1491,6 +1493,9 @@ public partial class Main
         catch (InvalidDataException) { return 0; }
     }
 
+    private int[] ReadWorldSlotSavedTimes() => Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
+        .Select(ReadSlotSavedTimes).ToArray();
+
     private string ResolveSlotLabel(int index)
     {
         const int firstSlotWord = 43; // ui.h LOADMENU_LABEL_SLOT_FIRST
@@ -1535,11 +1540,10 @@ public partial class Main
             ? ResolveStatusPortraitId(menu.StatusMemberIndex)
             : null;
         uint nowMs = (uint)Math.Max(0, Time.GetTicksMsec());
-        // Refresh on entry only: presenting the blinking cursor must not decode saves every frame.
+        // Refresh on entry and save confirmation, not on every cursor blink.
         if (menu.Mode == ExplorationMenuMode.SystemMenu)
         {
-            worldSlotSavedTimes ??= Enumerable.Range(PlayerSaveContract.FirstSlot, PlayerSaveContract.SaveSlotCount)
-                .Select(ReadSlotSavedTimes).ToArray();
+            worldSlotSavedTimes ??= ReadWorldSlotSavedTimes();
             worldSlotLabels ??= Enumerable.Range(0, PlayerSaveContract.SaveSlotCount).Select(ResolveSlotLabel).ToArray();
         }
         else worldSlotSavedTimes = null;
@@ -1757,8 +1761,19 @@ public partial class Main
     {
         var gate = worldSaveGate!;
         var activity = new ExplorationSaveActivity(null, dynamicSession?.Trigger, Display?.Session, menu);
+        // uigame.c reads all five slots at confirmation, not just the loaded save.
+        worldSlotSavedTimes = ReadWorldSlotSavedTimes();
+        int highest = worldSlotSavedTimes.Max();
+        // Until WORD rollover is decided, a full slot must not block lower-count sessions.
+        int previous = highest == ushort.MaxValue ? worldSaveCount : highest;
+        if (previous == ushort.MaxValue)
+        {
+            menu!.CompleteSave(pending.Id, succeeded: false);
+            MainLog.WorldSaveRejected(logger, pending.Slot, "saved-times-overflow");
+            return;
+        }
         var outcome = gate.TryCapture(gate.CreateRequest(), activity, pending.Slot,
-            worldSaveCount + 1, worldManifest!.SaveContentIdentity);
+            previous + 1, worldManifest!.SaveContentIdentity);
         if (!outcome.Captured)
         {
             menu!.CompleteSave(pending.Id, succeeded: false);
@@ -1773,8 +1788,7 @@ public partial class Main
             return;
         }
         worldSaveCount = outcome.Save!.SavedTimes;
-        if (worldSlotSavedTimes is not null)
-            worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
+        worldSlotSavedTimes[pending.Slot - PlayerSaveContract.FirstSlot] = worldSaveCount;
         CurrentRecoverySlot = pending.Slot;
         menu!.CompleteSave(pending.Id, succeeded: true);
         MainLog.WorldSaveCompleted(logger, pending.Slot, dynamicSession!.World.SceneId, worldSaveCount);
@@ -1840,6 +1854,8 @@ public partial class Main
         bool routeC = worldCompositor is not null;
         var candidateScope = ActiveSceneScope.Load(manifest, targetSceneId, effectiveMapId);
         candidateScope.MapScene.Visible = false;
+        // Equipment replay can draw before a later item or auto-script validation rejects the load.
+        var candidateRandom = worldRandom!.Fork();
         DynamicEventSession newSession;
         ExplorationMenuSession newMenu;
         StaticScenePlan restoredPlan;
@@ -1861,18 +1877,22 @@ public partial class Main
             var language = worldDialogueLanguage ?? new DialogueLanguagePackage(SelectedLanguage ?? "zh-Hans", []);
             TriggerScriptSession.UpdateAllEquipments(
                 manifest.Events, language, manifest.ObjectTable, roles.Roles, roles.Equipment,
-                roles.Inventory, roles.Poisons, worldCandidate.World, worldRandom);
+                roles.Inventory, roles.Poisons, worldCandidate.World, candidateRandom);
             newSession = CreateWorldDynamicSession(
-                worldCandidate.World, candidateScope.Rules, manifest, language, worldRandom,
+                worldCandidate.World, candidateScope.Rules, manifest, language, candidateRandom,
                 roles.Cash, roles.Inventory, roles.Equipment, roles.Poisons);
 
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
         }
-        catch
+        catch (Exception error)
         {
+            candidateRandom.Dispose();
             candidateScope.Dispose();
+            // Equipment replay can change an object's pose after the initial restore plan passed.
+            if (error is MissingSceneObjectFrameException)
+                throw new InvalidDataException(error.Message, error);
             throw;
         }
 
@@ -1913,6 +1933,8 @@ public partial class Main
         worldSaveGate = new ExplorationSaveGate(roles.Roles, roles.Inventory, roles.Cash, newSession.World, ActiveLoggerFactory);
         worldSaveCount = save.SavedTimes;
         CurrentRecoverySlot = slot;
+        worldRandom.Dispose();
+        worldRandom = candidateRandom;
         dynamicSession = newSession;
         audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;

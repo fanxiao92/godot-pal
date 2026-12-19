@@ -1,5 +1,11 @@
 namespace Pal.Core.Exploration;
 
+public sealed class MissingSceneObjectFrameException : InvalidOperationException
+{
+    internal MissingSceneObjectFrameException(int objectId, int spriteId, int frameIndex)
+        : base($"Object {objectId} sprite {spriteId} is missing frame {frameIndex}.") { }
+}
+
 // Pure static subset of SDLPal scene.c/map.c. Metadata is snapshotted; neither query advances state.
 public sealed class StaticSceneRules
 {
@@ -109,7 +115,7 @@ public sealed class StaticSceneRules
             }
             int index = obj.Direction * obj.SpriteFrames + current;
             if (!obj.Sprite.Frames.TryGetValue(index, out var objectFrame))
-                throw new InvalidOperationException($"Object {obj.Id} sprite {obj.Sprite.SpriteId} is missing frame {index}.");
+                throw new MissingSceneObjectFrameException(obj.Id, obj.Sprite.SpriteId, index);
             int x = Pack(obj.X) - cameraX - objectFrame.Width / 2;
             int y = Pack(obj.Y) - cameraY + obj.Layer * 8 + 9;
             int vy = y - objectFrame.Height - obj.Layer * 8 + 2;

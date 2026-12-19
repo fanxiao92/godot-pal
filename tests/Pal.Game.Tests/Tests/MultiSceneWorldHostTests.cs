@@ -13,8 +13,10 @@ using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
 using Pal.Core.State;
+using Pal.Game.Cutscene;
 using Pal.Game.Map;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -290,6 +292,275 @@ public class MultiSceneWorldHostTests
             CleanupNamespace(saveRoot);
         }
     }
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_keeps_deferred_leader_drawable_after_confirm() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.DeferredLeader, Key.Enter);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_keeps_deferred_leader_drawable_after_cancel() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.DeferredLeader, Key.Escape);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_warms_a_non_party_sprite_without_changing_the_leader() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.NonParty);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_does_not_apply_a_preregistered_deferred_sprite() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.Preregistered);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_keeps_an_explicitly_reloaded_sprite() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.Reloaded);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Rejected_same_scene_load_of_an_unsupported_version_never_warms_the_sprite() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.UnsupportedVersion);
+
+    [TestCase(Timeout = 60000)]
+    public async Task Successful_same_scene_load_swaps_scopes_and_displays_the_deferred_sprite() =>
+        await ContinueAfterSameSceneLoad(SpriteLoadCase.SafeReplay);
+
+    private enum SpriteLoadCase { DeferredLeader, NonParty, Preregistered, Reloaded, UnsupportedVersion, SafeReplay }
+
+    private static async Task ContinueAfterSameSceneLoad(SpriteLoadCase scenario, Key dismiss = Key.Enter)
+    {
+        int role = scenario == SpriteLoadCase.NonParty ? 1 : 0;
+        bool preregistered = scenario == SpriteLoadCase.Preregistered;
+        bool reload = scenario == SpriteLoadCase.Reloaded;
+        int oldSprite = reload ? 6 : 1;
+        int replayEntry = scenario == SpriteLoadCase.SafeReplay ? 6 : 7;
+        using var fixture = DeferredSpriteCampaign(role, preregistered, reload ? 1 : 0, replayEntry);
+        string saveRoot = $"user://same-scene-{fixture.Guid}";
+        try
+        {
+            using (var host = new WorldHost(fixture.CreateConfiguration(language: "en", saveDirectory: saveRoot)))
+            {
+                await SaveSpriteChange(host, fixture, role, preregistered, oldSprite, replayEntry);
+                if (scenario == SpriteLoadCase.SafeReplay)
+                    await LoadIntoNewScope(host);
+                else
+                    await RejectAndResume(host, dismiss, oldSprite, preregistered || reload, scenario == SpriteLoadCase.UnsupportedVersion);
+                int resumedSprite = scenario == SpriteLoadCase.SafeReplay ? 6 : oldSprite;
+                await InvestigateAndSaveAgain(host, fixture, resumedSprite, role, replayEntry);
+            }
+            using var reopened = new WorldHost(fixture.CreateConfiguration(language: "en", saveDirectory: saveRoot, titleMenu: true));
+            await ReopenSecondSlot(reopened);
+            AssertResumedProgress(reopened, role);
+        }
+        finally { CleanupNamespace(saveRoot); }
+    }
+
+    private static async Task SaveSpriteChange(WorldHost host, SyntheticCampaignFixture fixture,
+        int role, bool preregistered, int oldSprite, int replayEntry)
+    {
+        await host.Wait(() => host.Updates > 1 && !host.Main.Dynamic!.World.EnteringScene);
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        var manifest = main.WorldManifest!;
+        AssertThat(manifest.SaveContentIdentity).IsEqual(fixture.SourceIdentity);
+        AssertThat(world.PartyRoles.ToArray()).ContainsExactly(0);
+        AssertThat(main.ActiveScene!.SceneSprites.ContainsKey(6)).IsFalse();
+        AssertThat(manifest.ResidentSceneSprites.ContainsKey(6)).IsEqual(preregistered);
+        AssertReplacementRegistration(main, preregistered);
+
+        host.Tap(Key.Enter);
+        await host.Wait(() => world.ObjectScripts.GetValueOrDefault((160, 1)) == replayEntry
+            && main.Dynamic is { Trigger: null, BlocksSceneUpdates: false });
+        AssertThat(world.PlayerSpriteNumbers[role]).IsEqual(6);
+        AssertThat(world.PendingPlayerSpriteReload).IsFalse();
+        AssertThat(DrawnParty(host)).ContainsExactly(oldSprite);
+        await SaveSlotViaMenu(host, 1);
+        var save = PlayerSaveJson.Decode(main.SaveStorage!.ReadSlot(1)!, fixture.SourceIdentity);
+        AssertThat(save.World.SceneId).IsEqual(1);
+        AssertThat(save.Roles.Single(r => r.RoleId == role).SpriteNum).IsEqual(6);
+        AssertThat(save.World.ObjectScripts.Single(s => s.ObjectId == 160 && s.SlotIndex == 1).Entry).IsEqual(replayEntry);
+        AssertThat(manifest.ResidentSceneSprites.ContainsKey(6)).IsEqual(preregistered || oldSprite == 6);
+        AssertReplacementRegistration(main, preregistered || oldSprite == 6);
+    }
+
+    private static void AssertReplacementRegistration(Main main, bool registered)
+    {
+        // Manifest residency alone does not prove this scope can serve the replacement's standing frame.
+        var replacement = main.WorldRenderPlan!.Commands.Single(c => c.Source == SceneDrawSource.Leader)
+            with { ResourceId = 6, FrameIndex = 0 };
+        if (registered) AssertThat(main.ActiveScene!.IndexedTextureFor(replacement)).IsNotNull();
+        else AssertThrown(() => main.ActiveScene!.IndexedTextureFor(replacement)).IsInstanceOf<InvalidDataException>();
+    }
+
+    private static async Task LoadIntoNewScope(WorldHost host)
+    {
+        var main = host.Main;
+        var scope = main.ActiveScene!;
+        var world = main.Dynamic!.World;
+        await LoadSlotViaMenu(host, 1);
+        await host.Wait(() => main.WorldLoadFailureTerminal || main.Menu!.Mode == ExplorationMenuMode.Closed);
+        AssertThat(main.WorldLoadFailure).IsNull();
+        AssertThat(scope.IsDisposed).IsTrue();
+        AssertThat(ReferenceEquals(main.ActiveScene, scope)).IsFalse();
+        AssertThat(ReferenceEquals(main.Dynamic!.World, world)).IsFalse();
+        AssertThat((main.Dynamic.World.SceneId, main.ActiveScene!.MapId)).IsEqual((1, 1));
+        AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+        AssertThat(main.WorldManifest!.ResidentSceneSprites.ContainsKey(6)).IsTrue();
+        AssertReplacementRegistration(main, registered: true);
+        AssertThat(DrawnParty(host)).ContainsExactly(6);
+    }
+
+    private static async Task RejectAndResume(WorldHost host, Key dismiss, int oldSprite, bool registered, bool earlyRejection)
+    {
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        var scope = main.ActiveScene!;
+        int textures = scope.IndexedTextureCount;
+        if (earlyRejection)
+        {
+            // Change only the version of the published slot; keep the same source and valid sprite.
+            var storage = main.SaveStorage!;
+            var payload = JsonNode.Parse(storage.ReadSlot(1)!)!;
+            payload["formatVersion"] = 1;
+            var file = Godot.FileAccess.Open(storage.SlotPath(1), Godot.FileAccess.ModeFlags.Write);
+            try { file!.StoreBuffer(JsonSerializer.SerializeToUtf8Bytes(payload)); }
+            finally { file?.Close(); }
+        }
+        await LoadSlotViaMenu(host, 1);
+        await host.Wait(() => main.WorldLoadFailureTerminal || main.Menu!.Mode == ExplorationMenuMode.Closed);
+        AssertThat(main.WorldLoadFailureTerminal).IsTrue();
+        AssertThat(main.WorldLoadFailure!).Contains(earlyRejection ? "$.formatVersion" : "showBuyMenu store 0 is not authored");
+        AssertThat(main.WorldManifest!.ResidentSceneSprites.ContainsKey(6)).IsEqual(!earlyRejection);
+        AssertThat(ReferenceEquals(main.ActiveScene, scope)).IsTrue();
+        AssertThat(scope.IsDisposed).IsFalse();
+        AssertThat(scope.IndexedTextureCount).IsEqual(textures);
+        AssertThat(ReferenceEquals(main.Dynamic!.World, world)).IsTrue();
+        AssertThat(world.Objects.Single(o => o.Id == 1).AutoEntry).IsEqual(0);
+        AssertThat(world.PendingPlayerSpriteReload).IsFalse();
+        AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+        AssertReplacementRegistration(main, registered);
+
+        host.Tap(dismiss);
+        await host.Wait(() => !main.WorldLoadFailureTerminal);
+        AssertThat(main.WorldLoadFailure).IsNull();
+        AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.SystemMenu);
+        foreach (var mode in new[] { ExplorationMenuMode.SystemItems, ExplorationMenuMode.MainMenu, ExplorationMenuMode.Closed })
+        {
+            host.Tap(Key.Escape);
+            await host.Wait(() => main.Menu.Mode == mode);
+        }
+        uint frame = world.FrameNumber;
+        var previous = main.WorldRenderPlan;
+        StaticScenePlan? first = null;
+        await host.Wait(() => !ReferenceEquals(previous, main.WorldRenderPlan) && (first ??= main.WorldRenderPlan) is not null);
+        AssertThat(world.FrameNumber).IsNotEqual(frame);
+        AssertThat(ReferenceEquals(main.ActiveScene, scope)).IsTrue();
+        var leader = first!.Commands.Single(c => c.Source == SceneDrawSource.Leader);
+        AssertThat((leader.ResourceId, leader.FrameIndex)).IsEqual((oldSprite, 0));
+        AssertThat(scope.IndexedTextureFor(leader)).IsNotNull();
+        host.AssertHealthy();
+    }
+
+    private static async Task InvestigateAndSaveAgain(WorldHost host, SyntheticCampaignFixture fixture,
+        int resumedSprite, int role, int replayEntry)
+    {
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        var scope = main.ActiveScene!;
+        AssertThat(world.PartyRoles.ToArray()).ContainsExactly(0);
+        AssertThat(world.PlayerSpriteNumbers[role]).IsEqual(6);
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)160, (short)112));
+        host.Hold(Key.Right);
+        try { await host.Wait(() => world.Leader.X != 160); }
+        finally { host.Release(Key.Right); }
+        await host.Wait(() => !world.IsPartyWalking);
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
+        AssertThat(DrawnParty(host)).ContainsExactly(resumedSprite);
+
+        // Object 2 blocks the next step. Searching it hides it and restores the safe equipment entry.
+        var target = world.Objects.Single(o => o.Id == 2);
+        AssertThat(target.State).IsEqual(2);
+        AssertThat(world.ObjectScripts[(160, 1)]).IsEqual(replayEntry);
+        host.Tap(Key.Enter);
+        await host.Wait(() => target.State == 0 && main.Dynamic is { Trigger: null, BlocksSceneUpdates: false });
+        AssertThat(world.ObjectScripts[(160, 1)]).IsEqual(3);
+        AssertThat(DrawnParty(host)).ContainsExactly(resumedSprite);
+        await SaveSlotViaMenu(host, 2);
+        var save = PlayerSaveJson.Decode(main.SaveStorage!.ReadSlot(2)!, fixture.SourceIdentity);
+        AssertThat(save.World.ObjectScripts.Single(s => s.ObjectId == 160 && s.SlotIndex == 1).Entry).IsEqual(3);
+        AssertThat(save.World.Objects.Single(o => o.ObjectId == 2).State).IsEqual(0);
+        await LoadSlotViaMenu(host, 2);
+        await host.Wait(() => main.WorldLoadFailureTerminal || main.Menu!.Mode == ExplorationMenuMode.Closed);
+        AssertThat(main.WorldLoadFailure).IsNull();
+        AssertThat(scope.IsDisposed).IsTrue();
+        AssertResumedProgress(host, role);
+    }
+
+    private static async Task ReopenSecondSlot(WorldHost host)
+    {
+        var main = host.Main;
+        while (main.TitleMenuSnapshot!.Phase != TitleMenuPhase.MainMenu)
+        {
+            var phase = main.TitleMenuSnapshot.Phase;
+            host.Tap(Key.Enter);
+            await host.Wait(() => main.TitleMenuSnapshot!.Phase != phase);
+        }
+        host.Tap(Key.Down);
+        await host.Wait(() => main.TitleMenuSnapshot!.SelectedOption == TitleMenuOption.LoadGame);
+        host.Tap(Key.Enter);
+        await host.Wait(() => main.TitleMenuSnapshot!.Phase == TitleMenuPhase.LoadSlotSelect);
+        AssertThat(main.TitleMenuSnapshot.SlotOccupied[1]).IsTrue();
+        host.Tap(Key.Down);
+        await host.Wait(() => main.TitleMenuSnapshot!.SelectedLoadSlot == 2);
+        host.Tap(Key.Enter);
+        await host.Wait(() => main.TitleMenuSnapshot is { Phase: TitleMenuPhase.Playing } or { LastLoadError: not null });
+        AssertThat(main.TitleMenuSnapshot.LastLoadError).IsNull();
+        AssertThat(main.TitleMenuSnapshot.Phase).IsEqual(TitleMenuPhase.Playing);
+    }
+
+    private static void AssertResumedProgress(WorldHost host, int role)
+    {
+        var main = host.Main;
+        var world = main.Dynamic!.World;
+        AssertThat(main.CurrentRecoverySlot).IsEqual(2);
+        AssertThat((world.SceneId, main.ActiveScene!.MapId)).IsEqual((1, 1));
+        AssertThat(world.PartyRoles.ToArray()).ContainsExactly(0);
+        AssertThat((world.Leader.X, world.Leader.Y)).IsEqual(((short)176, (short)120));
+        AssertThat(world.Objects.Single(o => o.Id == 2).State).IsEqual(0);
+        AssertThat(world.ObjectScripts[(160, 1)]).IsEqual(3);
+        AssertThat(world.PlayerSpriteNumbers[role]).IsEqual(6);
+        AssertThat(DrawnParty(host)).ContainsExactly(role == 0 ? 6 : 1);
+        host.AssertHealthy();
+    }
+
+    private static SyntheticCampaignFixture DeferredSpriteCampaign(int role, bool preregistered, int reload, int replayEntry) =>
+        SyntheticCampaignFixture.Create()
+        .WithRoles(roles =>
+        {
+            // Leave sprite 6 authored, but cold unless a default wearer registers it at startup.
+            if (!preregistered) roles[5].SpriteNum = 5;
+            roles[0].Equipment[5] = 160;
+        })
+        .WithObjects(items => items.Add(new() { ObjectId = 160, View = "item", RawWords = [0, 0, 0, 3, 0, 0, 2114] }))
+        .WithWords("en", words => words[160] = "Charm")
+        .WithEventObjects(
+            new() { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 1, SpriteId = 10, SpriteFrames = 1 },
+            new() { OwnerId = 2, X = 192, Y = 128, State = 2, TriggerMode = 1, TriggerEntry = 4, SpriteId = 11, SpriteFrames = 1 })
+        // The first search redirects the equipped item's replay entry: L0006 ends safely, whereas
+        // L0007 installs an auto call whose shop is rejected during candidate session validation.
+        .WithCommandsJson($$$"""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setPlayerSprite","playerRole":{{{role}}},"spriteNum":6,"reload":{{{reload}}},"next":"L0002","source":{"index":1,"opcode":101,"operands":[{{{role}}},6,{{{reload}}}]}},
+              {"label":"L0002","op":"setObjectScript","objectId":160,"slotIndex":1,"value":{{{replayEntry}}},"next":"L0003","source":{"index":2,"opcode":144,"operands":[160,{{{replayEntry}}},1]}},
+              {"label":"L0003","op":"end","mode":"keep","next":"L0004","source":{"index":3,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0004","op":"setObjectScript","objectId":160,"slotIndex":1,"value":3,"next":"L0005","source":{"index":4,"opcode":144,"operands":[160,3,1]}},
+              {"label":"L0005","op":"setState","eventObjectId":2,"state":0,"next":"L0006","source":{"index":5,"opcode":73,"operands":[2,0,0]}},
+              {"label":"L0006","op":"end","mode":"keep","next":"L0007","source":{"index":6,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0007","op":"setAutoEntry","eventObjectId":1,"entry":9,"next":"L0008","source":{"index":7,"opcode":36,"operands":[1,9,0]}},
+              {"label":"L0008","op":"end","mode":"keep","next":"L0009","source":{"index":8,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0009","op":"call","to":"L0011","eventObjectId":0,"next":"L0010","source":{"index":9,"opcode":4,"operands":[11,0,0]}},
+              {"label":"L0010","op":"end","mode":"keep","next":"L0011","source":{"index":10,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0011","op":"showBuyMenu","storeId":0,"next":"L0012","source":{"index":11,"opcode":38,"operands":[0,0,0]}},
+              {"label":"L0012","op":"end","mode":"keep","next":null,"source":{"index":12,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """).Build();
 
     [TestCase(Timeout = 60000)]
     public async Task Non_equipable_starting_equipment_initializes_and_waitForAnyKey_blocks_until_key_press()
@@ -855,14 +1126,7 @@ public class MultiSceneWorldHostTests
         var menu = host.Main.Menu!;
         host.Tap(Key.Escape);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.MainMenu);
-        // MainMenu entries: 0=Status, 1=System
-        if (menu.SelectedEntry != 1)
-        {
-            host.Tap(Key.Down);
-            await host.Wait(() => menu.SelectedEntry == 1);
-        }
-        host.Tap(Key.Enter);
-        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemItems);
+        await OpenSystemItems(host, menu);
         // SystemItems: 0=Save, 1=Load
         if (menu.SelectedSystemItem != 0)
         {
@@ -894,18 +1158,24 @@ public class MultiSceneWorldHostTests
         }
     }
 
+    private static async Task OpenSystemItems(WorldHost host, ExplorationMenuSession menu)
+    {
+        // System follows the optional equipment, items and magic entries. Up wraps from Status.
+        if (menu.Entries[menu.SelectedEntry].Page != ExplorationMenuPage.System)
+        {
+            host.Tap(Key.Up);
+            await host.Wait(() => menu.Entries[menu.SelectedEntry].Page == ExplorationMenuPage.System);
+        }
+        host.Tap(Key.Enter);
+        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemItems);
+    }
+
     private static async Task LoadSlotViaMenu(WorldHost host, int slot)
     {
         var menu = host.Main.Menu!;
         host.Tap(Key.Escape);
         await host.Wait(() => menu.Mode == ExplorationMenuMode.MainMenu);
-        if (menu.SelectedEntry != 1)
-        {
-            host.Tap(Key.Down);
-            await host.Wait(() => menu.SelectedEntry == 1);
-        }
-        host.Tap(Key.Enter);
-        await host.Wait(() => menu.Mode == ExplorationMenuMode.SystemItems);
+        await OpenSystemItems(host, menu);
         if (menu.SelectedSystemItem != 1)
         {
             host.Tap(Key.Down);

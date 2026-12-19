@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Microsoft.Extensions.Logging;
 using Pal.Core.Dialogue;
 using Pal.Core.Exploration;
 using Pal.Game.Resources;
@@ -237,10 +238,10 @@ public class WorldInputAndDialogueBoundaryTests
         public Main Main { get; }
         public int UpdateCount { get; private set; }
 
-        public WorldBoundaryHost(GameSceneConfiguration config)
+        public WorldBoundaryHost(GameSceneConfiguration config, ILoggerFactory? loggerFactory = null)
         {
             Main = new Main();
-            Main.Configure(config);
+            Main.Configure(config, loggerFactory);
             Main.UpdateCompleted += OnUpdated;
             runner = ISceneRunner.Load(Main, autoFree: true);
             AssertHealthy();
