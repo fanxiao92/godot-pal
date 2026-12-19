@@ -60,6 +60,48 @@ public sealed class CampaignClosureAuditorTests
         Assert.Contains("PASS", summaryText);
     }
 
+    [Theory]
+    [InlineData(0, false, false)]
+    [InlineData(0, false, true)]
+    [InlineData(0, true, false)]
+    [InlineData(3, false, false)]
+    [InlineData(3, false, true)]
+    [InlineData(3, true, false)]
+    public void AuditFromChunks_requires_nonempty_fire_effects_including_zero(ushort effect, bool empty, bool prepared)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Magics, 0, effect);
+        var availability = fixture.CompleteAvailability with { HasBattleFireEffect = id => id == 1 || (id == effect && prepared) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "fire.mkf" && id == effect && empty),
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5)
+                || (arch == "fire.mkf" && id == effect && !empty));
+        Assert.Equal(empty || prepared, report.Passed);
+        var fire = report.Categories.Single(c => c.Category == "battleFireEffects");
+        Assert.Equal(empty ? 0 : 1, fire.RequiredCount);
+        Assert.Equal(prepared ? 1 : 0, fire.FoundCount);
+        Assert.Equal(empty || prepared ? Array.Empty<int>() : new[] { (int)effect }, fire.MissingIds);
+    }
+
+    [Theory]
+    [InlineData(0, null)]
+    [InlineData(0, false)]
+    [InlineData(65535, true)] // Only the summon row references zero; it uses a fighter sprite.
+    public void AuditFromChunks_skips_fire_zero_without_a_known_nonempty_ordinary_effect(ushort effect, bool? nonempty)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Magics, 0, effect);
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, fixture.CompleteAvailability,
+            isArchiveChunkNonEmpty: nonempty.HasValue ? (arch, id) => arch == "fire.mkf" && id == 0 && nonempty.Value : null);
+        var fire = report.Categories.Single(c => c.Category == "battleFireEffects");
+        Assert.Equal((0, 0), (fire.RequiredCount, fire.FoundCount));
+        Assert.Empty(fire.MissingIds);
+    }
+
     [Fact]
     public void AuditFromChunks_detects_missing_references_across_domains()
     {

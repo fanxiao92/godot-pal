@@ -1021,13 +1021,17 @@ public sealed partial class ClassicBattleSession
             strike /= division;
             if (strike <= 0) strike = 1;
             int previousHp = enemyHp[slot];
-            int remainingHp = Math.Max(0, (int)(previousHp - strike));
-            ApplyEnemyDamage(slot, previousHp - remainingHp, partyIndex);
+            enemyHp[slot] = Math.Max(0, (int)(previousHp - strike));
             records.Add(new(Current.Round, ClassicBattleSide.Player, enemy.Id, previousHp - enemyHp[slot], critical, false)
             { ActorIndex = partyIndex, TargetIndex = slot, SecondStrike = secondStrike,
                 AttackAll = true, DualAttack = dualAttack });
             division *= 2;
         }
+        // fight.c:4419,741-757: retire once in formation order, not in strike order.
+        if (!pendingSecondStrike)
+            for (int slot = 0; slot < enemyCount; slot++)
+                if (enemyHp[slot] == 0 && enemyObjectIds[slot] != 0 && pendingAttackAllTargets.Contains(slot))
+                    RetireDefeatedEnemy(slot, partyIndex);
         Current = Current with { LastAction = records[^1], LastActionTargets = Array.AsReadOnly(records.ToArray()) };
     }
 

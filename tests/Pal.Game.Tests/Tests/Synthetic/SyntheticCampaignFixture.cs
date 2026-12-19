@@ -380,6 +380,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
                 Mp = role.Mp,
                 Equipment = role.Equipment.ToArray(),
                 AttackStrength = role.AttackStrength,
+                AttackAll = role.AttackAll,
                 MagicStrength = role.MagicStrength,
                 Defense = role.Defense,
                 Dexterity = role.Dexterity,

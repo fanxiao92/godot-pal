@@ -641,6 +641,7 @@ public static partial class CampaignClosureAuditor
     {
         ArgumentNullException.ThrowIfNull(availability);
         isArchiveChunkPresentAndEmpty ??= (_, _) => false;
+        bool hasChunkProbe = isArchiveChunkNonEmpty is not null;
         isArchiveChunkNonEmpty ??= (_, _) => true;
 
         if (eventObjectsRaw.Length % 32 != 0)
@@ -857,7 +858,9 @@ public static partial class CampaignClosureAuditor
                 int summonEffect = StrictJson.Int(row, "summonEffect");
                 requiredFighterSprites.Add(summonEffect + 10);
             }
-            else if (effect > 0 && effect != 0xFFFF)
+            // fight.c:2640-2646 reads FIRE 0 too, but the default probe is not evidence of a nonempty chunk.
+            else if ((effect > 0 && effect != 0xFFFF)
+                || (effect == 0 && hasChunkProbe && isArchiveChunkNonEmpty("fire.mkf", 0)))
             {
                 requiredFireEffects.Add(effect);
             }
