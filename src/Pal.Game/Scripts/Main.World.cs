@@ -35,6 +35,7 @@ public partial class Main
 {
     private NativeWorldManifest? worldManifest;
     private ActiveSceneScope? worldActiveScene;
+    private Action? worldMapReloadHandler;
     private PalOffscreenCompositor? worldCompositor;
     private OriginalBattleRandom? worldRandom;
     private BattleEquipmentState? worldEquipment;
@@ -226,7 +227,7 @@ public partial class Main
             SaveContentIdentity = manifest.SaveContentIdentity;
             storySaveStorage = saveStorage;
             SelectedLanguage = selected.Language;
-            dynamicSession = session;
+            BindWorldSession(session);
             menu = worldMenu;
             lastAppliedMenuSettingsRevision = 0;
             worldConfirmDialogView = confirmView;
@@ -259,6 +260,7 @@ public partial class Main
         }
         catch
         {
+            UnbindWorldMapReload();
             UnbindWorldDialogueDisplay();
             ReleaseWorldCampaign();
             ReleaseWorldCutsceneAndTitle();
@@ -608,6 +610,41 @@ public partial class Main
         // 7. Re-render active scene if anything changed (preserve 0x008E restore overlay on the tick it fired)
         if (changed || visualReloaded)
             RenderWorldScene(clearRestoreOverlay: !restoredThisTick);
+    }
+
+    private void BindWorldSession(DynamicEventSession session)
+    {
+        UnbindWorldMapReload();
+        dynamicSession = session;
+        var world = session.World;
+        var observed = world.PendingMapReload;
+        bool committing = false;
+
+        // 0099(FFFF) publishes before the next instruction or auto object reads terrain.
+        // Only a fresh request belongs to this notification: a battle result publishes its
+        // own batch while PendingBattle is still set, and must keep the normal host receipt.
+        void OnWorldChanged()
+        {
+            if (committing || dynamicSession != session || world.PendingMapReload is not { } reload
+                || ReferenceEquals(observed, reload)) return;
+            observed = reload;
+            if (ActiveWorldTriggerScript?.PendingBattle is not null || world.PendingSceneChange is not null
+                || reload.SceneId != world.SceneId || reload.SceneId != worldActiveScene?.SceneId) return;
+
+            committing = true;
+            try { TryCommitPendingWorldTransitions(); }
+            finally { committing = false; }
+        }
+
+        worldMapReloadHandler = OnWorldChanged;
+        world.WorldChanged += worldMapReloadHandler;
+    }
+
+    private void UnbindWorldMapReload()
+    {
+        if (dynamicSession is not null && worldMapReloadHandler is not null)
+            dynamicSession.World.WorldChanged -= worldMapReloadHandler;
+        worldMapReloadHandler = null;
     }
 
     private bool TryCommitPendingWorldTransitions()
@@ -1940,7 +1977,7 @@ public partial class Main
         CurrentRecoverySlot = slot;
         worldRandom.Dispose();
         worldRandom = candidateRandom;
-        dynamicSession = newSession;
+        BindWorldSession(newSession);
         audioHost?.Bind(newSession.World.Audio, audioHost.Manifest);
         menu = newMenu;
         lastAppliedMenuSettingsRevision = 0;
@@ -2067,6 +2104,7 @@ public partial class Main
 
     private void ReleaseWorld()
     {
+        UnbindWorldMapReload();
         if (worldRendererSubscribed)
         {
             RenderingServer.FramePostDraw -= StartWorldAfterSceneDraw;

@@ -436,7 +436,7 @@ public partial class Main
         CurrentRecoverySlot = null;
         WorldSceneSwitches = 0;
         WorldMapReloads = 0;
-        dynamicSession = newSession;
+        BindWorldSession(newSession);
         audioHost?.Bind(world.Audio, audioHost.Manifest);
         menu = newMenu;
         lastAppliedMenuSettingsRevision = 0;
