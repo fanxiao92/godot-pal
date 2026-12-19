@@ -37,6 +37,7 @@ public sealed class NativeWorldManifest
     /// <summary>Total cached resident sprite RG8 indexed texture hits reused across scenes.</summary>
     public int ResidentIndexedTextureCacheHits { get; private set; }
 
+    private readonly int archiveObjectCount;
     private readonly Dictionary<int, PalSprite> residentPalSprites;
     private readonly Dictionary<int, SceneSprite> residentSceneSprites;
     private readonly Dictionary<(int PaletteId, bool Night), PaletteRgb[]> paletteRgbCache = new();
@@ -64,6 +65,7 @@ public sealed class NativeWorldManifest
         Manifest = manifest;
         Events = events;
         ObjectTable = objectTable;
+        archiveObjectCount = objectTable.Count;
         Campaign = campaign;
         ScenesById = scenesById;
         MapsById = mapsById;
@@ -324,6 +326,13 @@ public sealed class NativeWorldManifest
                     break;
             }
         }
+        // A conflicting script hint must not promote the union view. Only accept actual
+        // archive rows or WIN95 campaign rows, never gaps padded by BuildObjectTable.
+        foreach (int id in Events.EnumerateInventorySources(Campaign))
+            if (ObjectTable.TryGet(id, out var row) && row is { Kind: ObjectUnionKind.Undetermined }
+                && (id < archiveObjectCount || row.RawWords is { Count: 7 }))
+                itemObjects.Add(id);
+
         foreach (var role in Campaign.InitialRoles)
         {
             foreach (int m in role.Magics)
