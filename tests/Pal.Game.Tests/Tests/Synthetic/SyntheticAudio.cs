@@ -31,8 +31,8 @@ public static class SyntheticAudio
         data[2] = 0x00; // melodic mode
         BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x08, 2), headerSize);
         BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x0C, 2), patternOffset);
-        // Delay 1 tick (param=0x01, cmd=0x00), then end-of-track (param=0x00, cmd=0x80).
-        data[patternOffset + 0] = 0x01;
+        // Exactly one update per pass, with no delay debt on the next loop.
+        data[patternOffset + 0] = 14;
         data[patternOffset + 1] = 0x00;
         data[patternOffset + 2] = 0x00;
         data[patternOffset + 3] = 0x80;

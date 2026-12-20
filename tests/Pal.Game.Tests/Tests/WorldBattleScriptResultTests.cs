@@ -1,3 +1,5 @@
+using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -135,7 +137,8 @@ public class WorldBattleScriptResultTests
         AssertThat(track.SampleRate).IsEqual(SyntheticAudio.DefaultRixSampleRate);
         byte[] bytes = track.RixBytes;
         AssertThat(bytes.SequenceEqual(SyntheticAudio.CreateMinimalRixBytes())).IsTrue();
-        bytes[^4] = RixSequencer.TickRateHz; // one second, still a single silent delay and end marker
+        // One second (70 updates) needs both delay bytes.
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(^4), 14 * RixSequencer.TickRateHz);
         AssertThat(RixSequencer.Validate(bytes).PatternByteLength).IsEqual(4);
         track.RixBytes = bytes;
         AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);

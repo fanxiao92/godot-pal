@@ -7,6 +7,7 @@ public sealed record RixTrackInfo(
     int InstrumentCount,
     int PatternByteLength);
 
+/// <summary>TotalTicksPerPass counts actual 70 Hz updates in the returned pass, not raw RIX delay units.</summary>
 public sealed record RixRenderedAudio(
     int SampleRate,
     int Channels,
@@ -27,6 +28,7 @@ public static class RixSequencer
 {
     public const int OutputSampleRate = Opl2Synth.DefaultSampleRate; // 22050 Hz
     public const int TickRateHz = 70;
+    private const int DelayUnitsPerTick = 14;
     public const int SamplesPerTick = OutputSampleRate / TickRateHz; // 315 samples/tick exact
     private const int MinimumHeaderBytes = 14;
     private const int InstrumentByteLength = 64;
@@ -43,12 +45,14 @@ public static class RixSequencer
         return new RixTrackInfo(header.RhythmMode, instrumentCount, rixBytes.Length - header.PatternOffset);
     }
 
+    /// <summary>Returns the warm pass. The cap counts 70 Hz updates per pass; signed delay carry can change the second pass length.</summary>
     public static RixRenderedAudio RenderTwoPassLoop(
         ReadOnlySpan<byte> rixBytes,
         int sampleRate = OutputSampleRate,
         int maxTicksPerPass = TickRateHz * 600) =>
         Render(rixBytes, twoPassLoop: true, sampleRate: sampleRate, maxTicksPerPass: maxTicksPerPass);
 
+    /// <summary>Each of at most maxTicksPerPass updates produces sampleRate / 70 whole frames, with no fractional frame carry.</summary>
     public static RixRenderedAudio Render(
         ReadOnlySpan<byte> rixBytes,
         bool twoPassLoop = true,
@@ -74,6 +78,7 @@ public static class RixSequencer
         for (int i = 0; i < channelStates.Length; i++)
             channelStates[i] = new ChannelSeqState();
 
+        int delayRemainder = 0;
         // Pass 1: warm-up (or final output when twoPassLoop == false).
         (short[] pass1Samples, int pass1Ticks) = RunPass(
             patternBytes,
@@ -82,6 +87,7 @@ public static class RixSequencer
             synth,
             channelStates,
             ref rhythmReg,
+            ref delayRemainder,
             sampleRate,
             maxTicksPerPass,
             captureSamples: !twoPassLoop);
@@ -109,6 +115,7 @@ public static class RixSequencer
             synth,
             channelStates,
             ref rhythmReg,
+            ref delayRemainder,
             sampleRate,
             maxTicksPerPass,
             captureSamples: true);
@@ -189,6 +196,19 @@ public static class RixSequencer
     private static ushort ReadWord(ReadOnlySpan<byte> slice, int wordBase, int index) =>
         BinaryPrimitives.ReadUInt16LittleEndian(slice.Slice((wordBase + index) * 2, 2));
 
+    // int_08h_entry consumes 14 units per successful update. A nonpositive balance
+    // advances directly to the next event, including after a seamless rewind.
+    internal static int ConsumeDelay(int delay, ref int remainder)
+    {
+        remainder += delay;
+        if (remainder <= 0)
+            return 0;
+
+        int ticks = (remainder + DelayUnitsPerTick - 1) / DelayUnitsPerTick;
+        remainder -= ticks * DelayUnitsPerTick;
+        return ticks;
+    }
+
     private static (short[] Samples, int TotalTicks) RunPass(
         ReadOnlySpan<byte> patternBytes,
         RixInstrument[] instruments,
@@ -196,13 +216,13 @@ public static class RixSequencer
         Opl2Synth synth,
         ChannelSeqState[] channels,
         ref byte rhythmReg,
+        ref int delayRemainder,
         int sampleRate,
         int maxTicksPerPass,
         bool captureSamples)
     {
         var output = captureSamples ? new List<short>(16384) : null;
-        double sampleRemainder = 0.0;
-        double samplesPerTickExact = (double)sampleRate / TickRateHz;
+        int samplesPerTick = sampleRate / TickRateHz;
         int totalTicks = 0;
 
         int pos = 0;
@@ -214,22 +234,16 @@ public static class RixSequencer
 
             if (command < 0x80)
             {
-                int delayTicks = param | (command << 8);
-                if (delayTicks <= 0)
-                    continue;
-
-                if (totalTicks + delayTicks > maxTicksPerPass)
-                    delayTicks = maxTicksPerPass - totalTicks;
-
-                if (delayTicks <= 0)
-                    break;
-
-                totalTicks += delayTicks;
-                double exactSamples = delayTicks * samplesPerTickExact + sampleRemainder;
-                int sampleCount = (int)Math.Floor(exactSamples);
-                sampleRemainder = exactSamples - sampleCount;
-
-                RenderChunk(synth, sampleCount, output);
+                int ticks = ConsumeDelay(param | (command << 8), ref delayRemainder);
+                int remaining = maxTicksPerPass - totalTicks;
+                if (ticks > remaining)
+                {
+                    // A forced cut discards the unplayed delay, not a natural loop boundary.
+                    ticks = remaining;
+                    delayRemainder = 0;
+                }
+                totalTicks += ticks;
+                RenderChunk(synth, checked(ticks * samplesPerTick), output);
                 if (totalTicks >= maxTicksPerPass)
                     break;
                 continue;
