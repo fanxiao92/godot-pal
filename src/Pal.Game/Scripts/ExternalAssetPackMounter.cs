@@ -26,6 +26,14 @@ public static class ExternalAssetPackMounter
             executableDir,
             worktreeLocalPackDir);
 
+        // The shipped process starts with a bare shell. Godot merges new packs into res://
+        // and cannot unmount them, so even a single old or loose sprite could satisfy a later gate.
+        const string root = ExternalAssetPackPolicy.CanonicalAssetRootUri;
+        if (DirAccess.DirExistsAbsolute(root) || Directory.Exists(ProjectSettings.GlobalizePath(root)))
+            throw new InvalidDataException(
+                $"Unexpected content at '{root}' before mounting external packs. " +
+                "Remove loose assets and restart with a clean game shell.");
+
         return MountLocation(location);
     }
 
@@ -56,8 +64,15 @@ public static class ExternalAssetPackMounter
             locationExists,
             topLevelFiles);
 
+        string? baseSignature = null;
         foreach (ExternalAssetPackEntry entry in plan.Packs)
         {
+            // LoadResourcePack overlays res://. An earlier pack must never supply the next base manifest.
+            if (entry.Required && baseSignature is not null && ResourceLoader.Exists(entry.ManifestUri))
+                throw new InvalidDataException(
+                    $"Manifest '{entry.ManifestUri}' already exists before mounting '{entry.PackFileName}'. " +
+                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate both packs together.");
+
             string fullPath = Path.Combine(location.LocationPath, entry.PackFileName);
             if (!ProjectSettings.LoadResourcePack(fullPath, replaceFiles: true))
                 throw new InvalidDataException(ExternalAssetPackPolicy.FormatLoadPackFailure(location, entry, fullPath));
@@ -78,6 +93,14 @@ public static class ExternalAssetPackMounter
             }
 
             ExternalAssetPackPolicy.ValidateManifest(entry, snapshot, manifestExists);
+            if (entry.Required)
+            {
+                baseSignature ??= snapshot!.PrepareSignature;
+                if (!string.Equals(baseSignature, snapshot!.PrepareSignature, StringComparison.Ordinal))
+                    throw new InvalidDataException(
+                        $"External asset pack '{entry.PackFileName}' has a mismatched PrepareSignature. " +
+                        $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate both packs together.");
+            }
         }
 
         return plan;

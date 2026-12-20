@@ -179,7 +179,16 @@ public partial class Main
             var palette = compositor.Palette.CopyActiveColors();
             var uiLut = new PalUiLutContext(compositor.Palette);
 
-            scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
+            try
+            {
+                scope = ActiveSceneScope.Load(manifest, world.SceneId, overrideMapId: null);
+            }
+            catch (InvalidDataException error) when (manifest.ScenesById.TryGetValue(world.SceneId, out var scene))
+            {
+                throw new InvalidDataException(
+                    $"Initial scene={world.SceneId}, map={scene.MapId}: {error.Message}. " +
+                    $"Re-run `{ExternalAssetPackPolicy.PrepareCommandHint}` to regenerate the packs.", error);
+            }
             scope.MapScene.Visible = false;
             world.AttachActiveSceneSprites(scope.SceneSprites);
 
