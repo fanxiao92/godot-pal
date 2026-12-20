@@ -30,6 +30,17 @@ public class SpriteDecoderTests
     }
 
     [Fact]
+    public void TryDecodeFrame_charges_the_terminal_alias_to_the_remaining_pixel_budget()
+    {
+        byte[] sprite = [3, 0, 6, 0, 6, 0, 1, 0, 1, 0, 1, 11, 1, 0, 1, 0, 1, 22];
+        Assert.Equal(2, SpriteDecoder.GetFrameCount(sprite));
+        Assert.True(SpriteDecoder.TryDecodeFrame(sprite, 2, out var alias, maxPixels: 1, allowTrailingData: true));
+        Assert.Equal((2, 12), (alias!.FrameIndex, alias.SourceOffset));
+        Assert.Throws<InvalidDataException>(() => SpriteDecoder.TryDecodeFrame(sprite, 2, out _, maxPixels: 0, allowTrailingData: true));
+        Assert.False(SpriteDecoder.TryDecodeFrame(sprite, 3, out _, allowTrailingData: true));
+    }
+
+    [Fact]
     public void DecodeFrame_applies_only_the_exact_reference_known_offset_repair()
     {
         var sprite = new byte[0x844A];

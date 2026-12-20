@@ -45,7 +45,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         WriteOtherArchives();
     }
 
-    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes, int paletteId = 1)
+    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes, int paletteId = 1, int? gesture = null)
     {
         // 7 WIN95 OBJECT records (98 bytes, divisible by 14 not 12):
         // 0: player (nameWord=0), 1: item (store), 2: magic (rgwMagic), 3: enemy (enemyTeam),
@@ -65,17 +65,17 @@ public sealed class ExtractWorldCliTests : IDisposable
         // 0: end keep
         // 1: applyPoisonToPlayer (objectId=4)
         // 2: setFollower (spriteNum0=20, spriteNum1=21)
-        // 3: setPalette
+        // 3: setPalette or setObjectGesture
         byte[] script = Words(
             0x0000, 0, 0, 0,
             0x0029, 0, 4, 0,
             0x0098, 20, 21, 0,
-            0x008B, paletteId, 0, 0);
+            gesture.HasValue ? 0x0014 : 0x008B, gesture ?? paletteId, 0, 0);
 
         MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
     }
 
-    private void WriteOtherArchives()
+    private void WriteOtherArchives(byte[]? eventSprite = null)
     {
         // PLAYERROLES (450 WORDs = 900 bytes):
         // All 6 roles have walk sprites [1, 2, 3, 4, 5, 6] and levels [1, 2, 3, 4, 5, 6].
@@ -109,6 +109,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         for (int i = 0; i < mgoChunks.Length; i++) mgoChunks[i] = [];
         foreach (int id in new[] { 1, 2, 3, 4, 5, 6, 10, 11, 12, 20, 21 })
             mgoChunks[id] = compressedSprite;
+        if (eventSprite is not null) mgoChunks[10] = Compress(eventSprite);
         MkfFixture.Write(input, "MGO.MKF", mgoChunks);
 
         // PAT chunks 0 (day+night 1536 bytes) and 1 (day-only 768 bytes).
@@ -324,6 +325,31 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.Equal(1, objects.RootElement.GetProperty("records").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData(6, false, 0, 22)] // Script-only alias of frame 1.
+    [InlineData(6, false, 1, 22)] // Also referenced by the initial direction.
+    [InlineData(9, true, 0, 33)]  // Distinct image after the two nominal frames.
+    [InlineData(0, false, 0, 0)]
+    [InlineData(9, false, 0, 0)]  // End of buffer.
+    public async Task Extract_world_exports_only_decodable_script_frame_slots_without_extending_the_cycle(
+        int lastWord, bool thirdImage, int direction, int expectedPixel)
+    {
+        byte[] sprite = [3, 0, 6, 0, (byte)lastWord, 0, 1, 0, 1, 0, 1, 11, 1, 0, 1, 0, 1, 22];
+        WriteOtherArchives(thirdImage ? [.. sprite, 1, 0, 1, 0, 1, 33] : sprite);
+        WriteSceneArchive(Words(0, 144, 120, 0, 3, 0, 1, 1, 10, 2, direction, 0, 0, 0, 0, 0),
+            Words(1, 0, 0, 0, 0, 0, 0, 1), gesture: 2);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "1", "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var document = ReadJson("sprites/10.json");
+        Assert.Equal(2, document.RootElement.GetProperty("frameCount").GetInt32());
+        var frames = document.RootElement.GetProperty("frames").EnumerateArray().ToArray();
+        Assert.Equal(expectedPixel == 0 ? new[] { 0, 1 } : [0, 1, 2], frames.Select(f => f.GetProperty("index").GetInt32()));
+        Assert.Equal(expectedPixel != 0, File.Exists(Path.Combine(output, "sprites", "10", "2.png")));
+        if (expectedPixel != 0)
+            Assert.Equal((byte)expectedPixel, Assert.Single(frames[2].GetProperty("indices").GetBytesFromBase64()));
+    }
+
     [Fact]
     public async Task Extract_world_without_no_preview_renders_preview_png_for_each_unique_map()
     {
@@ -425,6 +451,25 @@ public sealed class ExtractWorldCliTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("1", 0xFFFF, true)] // Only the hot swap references map 2 in this selection.
+    [InlineData("all", 0xFFFF, true)]
+    [InlineData("1,3", 0xFFFF, true)] // Scene 3 already uses map 2.
+    [InlineData("1", 0, true)]
+    [InlineData("1", 1, true)]
+    [InlineData("1", 3, false)]
+    public async Task Extract_world_includes_the_current_scene_reload_map_in_a_subset(string scenes, int target, bool included)
+    {
+        WriteDynamicAndEndingFixture(input, includeMap4: true, includeAllEndingPalettes: true, target);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", scenes, "--no-preview");
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var manifest = ReadJson("manifest.json");
+        var ids = IntArray(manifest.RootElement.GetProperty("deduplication").GetProperty("uniqueMapIds"));
+        Assert.Equal(included ? 1 : 0, ids.Count(id => id == 2));
+        Assert.Equal(included, File.Exists(Path.Combine(output, "maps", "2", "tiles.json")));
+    }
+
     [Fact]
     public async Task Extract_world_reports_missing_dynamic_map_and_ending_palette_diagnostics()
     {
@@ -451,7 +496,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.False(Directory.Exists(missingPatOut));
     }
 
-    private void WriteDynamicAndEndingFixture(string targetInput, bool includeMap4, bool includeAllEndingPalettes)
+    private void WriteDynamicAndEndingFixture(string targetInput, bool includeMap4, bool includeAllEndingPalettes, int? reloadScene = null)
     {
         byte[] eventObjects =
         [
@@ -477,7 +522,7 @@ public sealed class ExtractWorldCliTests : IDisposable
             0x0000, 0, 0, 0,
             0x0029, 0, 4, 0,
             0x008B, 1, 0, 0,
-            0x0099, 0, 3, 0,   // current scene -> dynamic map 3
+            0x0099, reloadScene ?? 0, reloadScene.HasValue ? 2 : 3, 0,
             0x0099, 3, 4, 0,   // scene 3 -> dynamic map 4
             0x00A0, 0, 0, 0);  // WIN95 ending trigger -> requires palettes 0, 4, 5, 8
         var roleWords = new int[450];

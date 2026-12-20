@@ -61,6 +61,48 @@ public sealed class CampaignClosureAuditorTests
     }
 
     [Theory]
+    [InlineData(5, true, false)]
+    [InlineData(5, false, false)]
+    [InlineData(5, false, true)]
+    [InlineData(0, true, false)]
+    public void AuditFromChunks_reports_missing_nonzero_dialogue_portraits_even_for_empty_chunks(
+        ushort portrait, bool empty, bool prepared)
+    {
+        var fixture = BuildSynthetic300SceneFixture(upperPortrait: portrait);
+        var availability = fixture.CompleteAvailability with { HasPortrait = id => id is 3 or 6 || (id == 5 && prepared) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "rgm.mkf" && id == portrait && empty),
+            isArchiveChunkNonEmpty: (arch, id) => (arch == "mgo.mkf" && id == 71) || (arch == "fbp.mkf" && id is 0 or 1 or 3 or 4 or 5)
+                || (arch == "rgm.mkf" && availability.HasPortrait(id)));
+        var portraits = report.Categories.Single(c => c.Category == "portraits");
+        Assert.Equal(portrait == 0 || prepared ? Array.Empty<int>() : new[] { 5 }, portraits.MissingIds);
+        Assert.Equal(portrait == 0 ? 2 : 3, portraits.RequiredCount);
+        Assert.Equal(portrait == 0 || prepared, report.Passed);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 3, 0)] // Role only.
+    [InlineData(5, 6, 7, 3)] // Unreferenced.
+    [InlineData(5, 6, 6, 3)] // Lower dialogue.
+    [InlineData(0, 3, 3, 1)] // Lower and role.
+    [InlineData(3, 3, 3, 1)] // Both dialogues and role, counted once.
+    public void AuditFromChunks_only_exempts_empty_portraits_without_dialogue_references(
+        ushort upper, ushort lower, int emptyId, int required)
+    {
+        var fixture = BuildSynthetic300SceneFixture(upper, lower);
+        var availability = fixture.CompleteAvailability with { HasPortrait = id => id != emptyId && fixture.CompleteAvailability.HasPortrait(id) };
+        var report = CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects, fixture.Scripts, fixture.Stores, fixture.Enemies,
+            fixture.EnemyTeams, fixture.Roles, fixture.Magics, fixture.BattleFields, true, availability,
+            isArchiveChunkPresentAndEmpty: (arch, id) => (arch == "mus.mkf" && id == 3) || (arch == "rgm.mkf" && id == emptyId));
+        var portraits = report.Categories.Single(c => c.Category == "portraits");
+        Assert.Equal(required, portraits.RequiredCount);
+        Assert.Equal(emptyId == upper || emptyId == lower ? new[] { emptyId } : Array.Empty<int>(), portraits.MissingIds);
+    }
+
+    [Theory]
     [InlineData(0, false, false)]
     [InlineData(0, false, true)]
     [InlineData(0, true, false)]
@@ -256,7 +298,7 @@ public sealed class CampaignClosureAuditorTests
         byte[] BattleFields,
         CampaignClosureAvailability CompleteAvailability);
 
-    private static SyntheticFixture BuildSynthetic300SceneFixture()
+    private static SyntheticFixture BuildSynthetic300SceneFixture(ushort upperPortrait = 5, ushort lowerPortrait = 6)
     {
         byte[] eventObjects = new byte[2 * 32];
         WriteWord(eventObjects, 0 * 32 + 16, 10);
@@ -279,8 +321,8 @@ public sealed class CampaignClosureAuditorTests
             (0x0098, 20, 0, 0),
             (0x0065, 0, 21, 0),
             (0x008B, 2, 0, 0),
-            (0x003C, 5, 0, 0),
-            (0x003D, 6, 0, 0),
+            (0x003C, upperPortrait, 0, 0),
+            (0x003D, lowerPortrait, 0, 0),
             (0xFFFF, 100, 0, 0),
             (0xFFFF, 200, 0, 0),
             (0x0043, 2, 0, 0),

@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
+using Pal.Extract;
 using Pal.Game.Battle;
 using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
@@ -22,10 +23,15 @@ public class WorldImmediateMapReloadTests
     [TestCase(65535, 2, false, Timeout = 20000)]
     [TestCase(1, 1, false, Timeout = 20000)]
     [TestCase(1, 2, true, Timeout = 20000)]
+    [TestCase(0, 1, false, Timeout = 20000)]
     public async Task Search_places_and_branches_on_the_map_loaded_by_the_previous_instruction(
         int scene, int blockedMap, bool placed)
     {
-        using var fixture = TwoMaps(blockedMap).WithEventObject1Trigger(1).WithCommandsJson($$$"""
+        // No second scene can supply map 2: only the selected-scene exporter sees this instruction.
+        byte[] reload = [0x99, 0, (byte)scene, (byte)(scene >> 8), 2, 0, 0, 0];
+        var maps = WorldBundleExporter.CollectDynamicMapIds(reload, new HashSet<int> { 1 });
+        using var fixture = SyntheticCampaignFixture.Create().WithDynamicMaps(maps).WithBlockedCell(blockedMap, SouthCell)
+            .WithEventObject1Trigger(1).WithCommandsJson($$$"""
             [
               {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
               {"label":"L0001","op":"changeSceneMap","sceneId":{{{scene}}},"mapNum":2,"next":"L0002","source":{"index":1,"opcode":153,"operands":[{{{scene}}},2,0]}},
@@ -41,8 +47,9 @@ public class WorldImmediateMapReloadTests
         var world = main.Dynamic!.World;
         await host.WaitFor(() => world.FrameNumber > 0, "first exploration frame");
         host.Tap(Key.Enter);
-        await host.WaitFor(() => main.WorldCash!.Cash > 0, "0084 success or failure branch");
-        AssertThat(world.Scenes[1].MapId).IsEqual(2);
+        await host.WaitFor(() => main.Failure is not null || main.WorldCash!.Cash > 0, "0084 success or failure branch");
+        host.AssertHealthy();
+        AssertThat(world.Scenes[1].MapId).IsEqual(scene == 0 ? 1 : 2);
         AssertThat(main.WorldMapReloads).IsEqual(scene == 65535 ? 1 : 0);
         AssertThat(main.ActiveScene!.MapId).IsEqual(scene == 65535 ? 2 : 1);
         var item = world.Objects[1];

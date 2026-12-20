@@ -775,7 +775,8 @@ public static partial class CampaignClosureAuditor
         for (int roleId = 0; roleId < MaxPlayerRoles; roleId++)
         {
             int avatar = (int)StrictJson.Word(roleBaseline["avatar"]![roleId]);
-            if (avatar > 0) requiredPortraits.Add(avatar);
+            // Only role avatars may skip empty chunks. Never remove an explicit 003C/003D reference.
+            if (avatar > 0 && !isArchiveChunkPresentAndEmpty("rgm.mkf", avatar)) requiredPortraits.Add(avatar);
 
             int battleSprite = (int)StrictJson.Word(roleBaseline["battleSprite"]![roleId]);
             requiredFighterSprites.Add(battleSprite);
@@ -892,7 +893,6 @@ public static partial class CampaignClosureAuditor
         requiredMaps.RemoveWhere(id => isArchiveChunkPresentAndEmpty("map.mkf", id));
         requiredSprites.RemoveWhere(id => isArchiveChunkPresentAndEmpty("mgo.mkf", id));
         requiredPalettes.RemoveWhere(id => isArchiveChunkPresentAndEmpty("pat.mkf", id));
-        requiredPortraits.RemoveWhere(id => isArchiveChunkPresentAndEmpty("rgm.mkf", id));
         requiredBgm.RemoveWhere(id => isArchiveChunkPresentAndEmpty("mus.mkf", id));
         requiredSfx.RemoveWhere(id => isArchiveChunkPresentAndEmpty("sounds.mkf", id));
         requiredRng.RemoveWhere(id => isArchiveChunkPresentAndEmpty("rng.mkf", id));

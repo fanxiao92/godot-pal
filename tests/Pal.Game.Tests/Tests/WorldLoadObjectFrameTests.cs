@@ -7,6 +7,8 @@ using Godot;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
 using Pal.Core.Save;
+using Pal.Extract;
+using Pal.Game.Resources;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
@@ -17,6 +19,54 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldLoadObjectFrameTests
 {
+    [TestCase(6, false, 0, true, Timeout = 20000)]  // Offset alias.
+    [TestCase(9, true, 0, true, Timeout = 20000)]   // Distinct third image.
+    [TestCase(0, false, 0, false, Timeout = 20000)] // Empty terminal slot.
+    [TestCase(9, false, 0, false, Timeout = 20000)] // End of buffer.
+    [TestCase(6, false, 1, false, Timeout = 20000)] // Frame 3 is outside even the extended table.
+    public async Task First_script_frame_uses_the_addressable_slot_not_the_animation_length(
+        int lastWord, bool thirdImage, int frame, bool drawable)
+    {
+        using var fixture = SyntheticCampaignFixture.Create().WithEventObjects(
+            new() { OwnerId = 1, X = 144, Y = 120, State = 1, TriggerMode = 1, TriggerEntry = 1, SpriteId = 10, SpriteFrames = 1 },
+            new() { OwnerId = 2, X = 224, Y = 160, State = 1, SpriteId = 11, SpriteFrames = 2 })
+            .WithCommandsJson($$$"""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setObjectFacing","eventObjectId":2,"direction":1,"frame":{{{frame}}},"next":"L0002","source":{"index":1,"opcode":22,"operands":[2,1,{{{frame}}}]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """).Build();
+        byte[] raw = [3, 0, 6, 0, (byte)lastWord, 0, 1, 0, 1, 0, 1, 11, 1, 0, 1, 0, 1, 22];
+        if (thirdImage) raw = [.. raw, 1, 0, 1, 0, 1, 33];
+        var sprite = new PalSprite { SpriteId = 11, FrameCount = SpriteDecoder.GetFrameCount(raw), DecodedByteLength = raw.Length };
+        for (int i = 0; i <= 2; i++)
+        {
+            if (!SpriteDecoder.TryDecodeFrame(raw, i, out var image)) continue;
+            sprite.Frames.Add(new PalFrame { Index = i, SourceOffset = image!.SourceOffset, Width = image.Width,
+                Height = image.Height, Indices = image.Pixels, Alpha = image.Alpha });
+        }
+        AssertThat(ResourceSaver.Save(sprite, $"{fixture.RootUri}/World/Sprites/Sprite-11.tres")).IsEqual(Error.Ok);
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", $"user://script-frame-{fixture.Guid}"));
+        var main = host.Main;
+        await host.AwaitUpdates(1);
+        var obj = main.Dynamic!.World.Objects[1];
+        AssertThat(main.WorldRenderPlan!.Commands.Single(c => c.ObjectId == 2).FrameIndex).IsEqual(0);
+        AssertThat(main.ActiveScene!.SceneSprites[11].FrameCount).IsEqual(2);
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.Failure is not null || obj.Direction == 1, "first scripted facing update");
+        AssertThat((obj.Direction, obj.CurrentFrame)).IsEqual((1, frame));
+        if (!drawable)
+        {
+            AssertThat(main.Failure!).Contains($"Object 2 sprite 11 is missing frame {2 + frame}.");
+            return;
+        }
+        host.AssertHealthy();
+        var draw = main.WorldRenderPlan!.Commands.Single(c => c.ObjectId == 2);
+        AssertThat((draw.ResourceId, draw.FrameIndex)).IsEqual((11, 2));
+        AssertThat(main.ActiveScene!.IndexedTextureFor(draw)).IsNotNull();
+    }
+
     [TestCase("visible", 4, false, Timeout = 25000)]
     [TestCase("offscreen", 4, false, Timeout = 25000)]
     [TestCase("hidden", 4, true, Timeout = 25000)]

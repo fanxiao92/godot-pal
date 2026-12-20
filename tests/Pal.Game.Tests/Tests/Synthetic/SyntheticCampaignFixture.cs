@@ -306,7 +306,7 @@ public sealed class SyntheticCampaignFixture : IDisposable
         PalPalette defaultPalette = palettesById[0];
 
         var mapsById = new Dictionary<int, PalMap>();
-        foreach (int mapId in spec.Scenes.Select(s => s.MapId).Distinct().Order())
+        foreach (int mapId in spec.Scenes.Select(s => s.MapId).Union(spec.DynamicMapIds).Order())
         {
             spec.BlockedCellsByMap.TryGetValue(mapId, out HashSet<int>? blockedCells);
             mapsById[mapId] = SaveMap(rootUri, mapId, blockedCells);
@@ -867,6 +867,7 @@ internal sealed class SyntheticCampaignSpec
     [
         new SyntheticSceneSpec(SceneId: 1, MapId: 1, WEventObjectIndex: 0, NextEventObjectIndex: 2, SpriteIds: [10, 11]),
     ];
+    public HashSet<int> DynamicMapIds { get; } = [];
     public Dictionary<int, HashSet<int>> BlockedCellsByMap { get; } = new();
     public SortedSet<int> PaletteIds { get; } = [0, 1, 3];
     public SortedSet<int> WorldSpriteIds { get; } = [1, 2, 3, 4, 5, 6, 10, 11];
@@ -1061,6 +1062,12 @@ public sealed class SyntheticCampaignBuilder
     public SyntheticCampaignBuilder WithAdditionalScene(SyntheticSceneSpec scene)
     {
         spec.Scenes.Add(scene);
+        return this;
+    }
+
+    internal SyntheticCampaignBuilder WithDynamicMaps(IEnumerable<int> mapIds)
+    {
+        spec.DynamicMapIds.UnionWith(mapIds);
         return this;
     }
 
