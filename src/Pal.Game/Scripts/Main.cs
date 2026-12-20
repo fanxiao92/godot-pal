@@ -238,6 +238,13 @@ public partial class Main : Node2D
         {
             if (HandlePrivateBattleAnyKey(key)) return;
             if (HandleWorldInput(key)) return;
+            if (shop is { Mode: ExplorationShopMode.SellList } && ExtraMenuKey(key.Keycode) is { } sellKey
+                && sellKey is ExplorationMenuKey.PageUp or ExplorationMenuKey.PageDown or ExplorationMenuKey.Home or ExplorationMenuKey.End)
+            {
+                if (key.Pressed && !key.Echo) pendingShopInput.Record(sellKey);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (menu is { Mode: not (ExplorationMenuMode.Closed or ExplorationMenuMode.ItemScript
                 or ExplorationMenuMode.MagicOnUse or ExplorationMenuMode.MagicOnSuccess) }
                 && ExtraMenuKey(key.Keycode) is { } navigation)

@@ -10,6 +10,8 @@ public sealed class InventoryLiveState
     public const int Capacity = 256;
     private readonly InventorySlot[] slots = new InventorySlot[Capacity];
     public IReadOnlyList<InventorySlot> Slots { get; }
+    // iCurInvMenuItem is transient, shared by selectors of this bag, never part of a slot snapshot.
+    internal int SelectedSlot { get; set; }
     internal void RestoreFrom(InventoryLiveState source) => Array.Copy(source.slots, slots, Capacity);
 
     public InventoryLiveState(IReadOnlyList<InventorySlot> initialItems)
@@ -99,6 +101,9 @@ public sealed class InventoryLiveState
         if (!found) return 0;
         int remaining = slot.Amount + amount;
         slots[index] = slot with { Amount = Math.Max(0, remaining) };
+        // global.c:1165 checks the physical successor before repacking or appending worn rows.
+        if (remaining == 0 && index == SelectedSlot && index > 0 && index + 1 < Capacity && slots[index + 1].Amount == 0)
+            SelectedSlot--;
         return remaining < 0 ? remaining : 1;
     }
 
