@@ -319,9 +319,14 @@ public partial class Main
                     GetViewport().SetInputAsHandled();
                     return true;
                 }
-                if (WorldBattleAutoBattle && WorldBattleMode is StoryBattlePresentation.Resolving or StoryBattlePresentation.Feedback)
+                if (WorldBattleAutoBattle && WorldBattleMode is StoryBattlePresentation.Resolving
+                    or StoryBattlePresentation.Feedback or StoryBattlePresentation.RoundBoundary)
                 {
-                    worldBattleRequest.Session.DisableAutoBattle();
+                    var session = worldBattleRequest.Session;
+                    if (session.PendingPause is { Category: not BattlePauseCategory.RoundBoundary })
+                        worldBattleCursor!.CancelAutoAttack = true;
+                    else if (session.Result is null && session.Settlement is null)
+                        session.DisableAutoBattle();
                     GetViewport().SetInputAsHandled();
                     return true;
                 }
@@ -550,6 +555,7 @@ public partial class Main
     private bool ProcessWorldBattleIfActive()
     {
         if (dynamicSession is null && worldBattleRequest is null) return false;
+        uint previousTick = worldBattleNow;
         uint now = worldBattleNow = BattleUpdateTick();
 
         if (worldBattleRequest is null)
@@ -1100,6 +1106,8 @@ public partial class Main
                 bool bossRewards = worldBattleRequest.IsBoss && worldBattleSettlementPages![worldBattleSettlementStage] is StoryBattleSettlementPage.Rewards;
                 if (confirm || unchecked(now - worldBattleSettlementShownAt) >= (bossRewards ? 5500u : 3000u))
                 {
+                    MainLog.WorldBattleSettlementPageAdvanced(logger, worldBattleSettlementStage, confirm,
+                        worldBattleSettlementShownAt, previousTick, now);
                     worldBattleSettlementStage++;
                     if (worldBattleSettlementStage < worldBattleSettlementPages!.Count)
                     {

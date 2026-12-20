@@ -143,6 +143,13 @@ internal static partial class MainLog
     public static partial void WorldBattleStarted(ILogger logger, int enemyTeamId, bool isBoss, string partyRoles);
 
     [LoggerMessage(
+        EventName = "WorldBattleSettlementPageAdvanced",
+        Level = LogLevel.Debug,
+        Message = "Battle settlement page advanced: PageIndex={PageIndex}, Confirmed={Confirmed}, ShownAt={ShownAt}, PreviousTick={PreviousTick}, CurrentTick={CurrentTick}")]
+    public static partial void WorldBattleSettlementPageAdvanced(
+        ILogger logger, int pageIndex, bool confirmed, uint shownAt, uint previousTick, uint currentTick);
+
+    [LoggerMessage(
         EventName = "WorldBattleCompleted",
         Level = LogLevel.Information,
         Message = "World battle completed: EnemyTeamId={EnemyTeamId}, Outcome={Outcome}, ExperienceGranted={ExperienceGranted}, CashGranted={CashGranted}")]

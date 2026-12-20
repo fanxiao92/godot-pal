@@ -17,6 +17,7 @@ public sealed class BattleSession
     private readonly int? autoContinueUntilRound;
     private readonly List<BattleInput> inputs = new();
     private readonly Dictionary<int, bool> choices = new();
+    private readonly HashSet<int> autoAttackCancellations = [];
     private BattleExecution execution;
     private int acknowledged;
     private bool completionLogged;
@@ -107,7 +108,16 @@ public sealed class BattleSession
     public void SelectItem(int partyIndex, int itemObjectId, int targetSlot = -1, bool isThrow = false) =>
         Select(new(isThrow ? BattleCommandKind.ThrowItem : BattleCommandKind.UseItem, partyIndex, targetSlot, itemObjectId));
     public void SelectAutoBattle() => Submit(new("auto"));
-    public void DisableAutoBattle() => Submit(new("manual"));
+    public void DisableAutoBattle()
+    {
+        if (PendingPause is { Category: BattlePauseCategory.RoundBoundary } boundary)
+        {
+            // Replay must cancel before selecting the next round, not as a later command.
+            if (execution.PlayerAutoAttack) autoAttackCancellations.Add(boundary.Sequence);
+            return;
+        }
+        Submit(new("manual"));
+    }
     public bool CancelSelection() => Submit(new("cancel"));
     public bool Advance() => PendingPause is null && Result is null && Submit(new("advance"));
 
@@ -132,7 +142,7 @@ public sealed class BattleSession
     private BattleExecution StartExecution(ILoggerFactory executionLoggerFactory)
     {
         var replay = new BattleExecution(setup, repository, acknowledged, enablePresentationPauses, choices,
-            captureEventStates, autoContinueUntilRound, executionLoggerFactory);
+            captureEventStates, autoContinueUntilRound, executionLoggerFactory, autoAttackCancellations);
         try
         {
             replay.RunOpeningScripts();

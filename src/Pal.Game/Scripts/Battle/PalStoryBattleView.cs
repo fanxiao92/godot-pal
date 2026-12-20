@@ -519,8 +519,7 @@ public partial class PalStoryBattleView : Node2D
         }
         else
         {
-            if (combat.BlowOffset != 0)
-                enemy += new Vector2(combat.BlowOffset, combat.BlowOffset / 2);
+            enemy += EnemyBlowShift();
             ApplySinglePlayerSpellOrCastOverrides(ref pf, ref player, ref playerShift);
         }
 
@@ -628,7 +627,7 @@ public partial class PalStoryBattleView : Node2D
             StoryBattlePresentation.MagicMenu => BattleHudMode.MagicMenu,
             StoryBattlePresentation.ItemMenu => BattleHudMode.ItemMenu,
             StoryBattlePresentation.AllyTargetMenu => BattleHudMode.AllyTargetMenu,
-            StoryBattlePresentation.Resolving => BattleHudMode.Resolving,
+            StoryBattlePresentation.Resolving or StoryBattlePresentation.RoundBoundary => BattleHudMode.Resolving,
             StoryBattlePresentation.Feedback => BattleHudMode.Feedback,
             StoryBattlePresentation.HookDialogue => BattleHudMode.HookDialogue,
             StoryBattlePresentation.Settlement => BattleHudMode.Settlement,
@@ -1028,9 +1027,14 @@ public partial class PalStoryBattleView : Node2D
         return draws;
     }
 
+    // fight.c:2901-2909,3060-3068: enemy magic can blow the party, not the caster.
+    // The signed script register is not a persistent displacement after that spell.
+    private Vector2 EnemyBlowShift() => combat.LastAction is { Attacker: ClassicBattleSide.Enemy, MagicObjectId: not null }
+        ? Vector2.Zero : new Vector2(combat.BlowOffset, combat.BlowOffset / 2);
+
     private StoryActorDraw[] EnemyDraws(ClassicBattleAction? action)
     {
-        var blowShift = combat.BlowOffset != 0 ? new Vector2(combat.BlowOffset, combat.BlowOffset / 2) : Vector2.Zero;
+        var blowShift = EnemyBlowShift();
         var draws = new StoryActorDraw[combat.Enemies.Count];
         for (int i = 0; i < draws.Length; i++)
         {
