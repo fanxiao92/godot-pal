@@ -16,19 +16,19 @@ public sealed class RixStreamPlayer
     private readonly RixSequencer.RixInstrument[] instruments;
     private readonly bool rhythmMode;
     private readonly int sampleRate;
-    private readonly double samplesPerTickExact;
+    private readonly int samplesPerTick;
     private readonly Opl2Synth synth;
     private readonly RixSequencer.ChannelSeqState[] channels;
 
     private byte rhythmReg;
     private int pos;
-    private int pendingSamples;
-    private double sampleRemainder;
+    private long pendingSamples;
+    private int delayRemainder;
     private bool loop;
     private bool isFinished;
     private long totalSamplesRendered;
     private int loopWrapCount;
-    private int ticksInCurrentPass;
+    private bool passProducedSamples;
 
     public RixStreamPlayer(
         ReadOnlySpan<byte> rixBytes,
@@ -46,7 +46,7 @@ public sealed class RixStreamPlayer
         patternBytes = rixBytes[header.PatternOffset..].ToArray();
         rhythmMode = header.RhythmMode;
         this.sampleRate = sampleRate;
-        samplesPerTickExact = (double)sampleRate / RixSequencer.TickRateHz;
+        samplesPerTick = sampleRate / RixSequencer.TickRateHz;
         this.loop = loop;
 
         synth = new Opl2Synth(sampleRate);
@@ -90,11 +90,11 @@ public sealed class RixStreamPlayer
 
         pos = 0;
         pendingSamples = 0;
-        sampleRemainder = 0.0;
+        delayRemainder = 0;
         isFinished = false;
         totalSamplesRendered = 0;
         loopWrapCount = 0;
-        ticksInCurrentPass = 0;
+        passProducedSamples = false;
     }
 
     /// <summary>Renders up to <paramref name="destination"/>.Length mono 16-bit PCM samples.
@@ -108,7 +108,7 @@ public sealed class RixStreamPlayer
         {
             if (pendingSamples > 0)
             {
-                int chunk = Math.Min(pendingSamples, destination.Length - written);
+                int chunk = (int)Math.Min(pendingSamples, destination.Length - written);
                 synth.RenderSamples(destination.Slice(written, chunk));
                 written += chunk;
                 pendingSamples -= chunk;
@@ -151,21 +151,13 @@ public sealed class RixStreamPlayer
 
             if (command < 0x80)
             {
-                int delayTicks = param | (command << 8);
-                if (delayTicks <= 0)
+                int ticks = RixSequencer.ConsumeDelay(param | (command << 8), ref delayRemainder);
+                pendingSamples = (long)ticks * samplesPerTick;
+                if (pendingSamples == 0)
                     continue;
 
-                ticksInCurrentPass += delayTicks;
-                double exactSamples = delayTicks * samplesPerTickExact + sampleRemainder;
-                int sampleCount = (int)Math.Floor(exactSamples);
-                sampleRemainder = exactSamples - sampleCount;
-
-                if (sampleCount > 0)
-                {
-                    pendingSamples = sampleCount;
-                    return true;
-                }
-                continue;
+                passProducedSamples = true;
+                return true;
             }
 
             int opcode = command & 0xF0;
@@ -210,15 +202,16 @@ public sealed class RixStreamPlayer
         if (!loop)
             return false;
 
-        // Guard against degenerate zero-tick RIX patterns looping infinitely without producing samples.
-        if (ticksInCurrentPass <= 0)
+        // A short pass may be absorbed by signed delay carry. Stop if a whole pass
+        // produced nothing, including at rates below one frame per 70 Hz update.
+        if (!passProducedSamples)
         {
             AudioLog.RixDegenerateZeroTickLoop(_logger, loopWrapCount);
             return false;
         }
 
         pos = 0;
-        ticksInCurrentPass = 0;
+        passProducedSamples = false;
         loopWrapCount++;
         return true;
     }

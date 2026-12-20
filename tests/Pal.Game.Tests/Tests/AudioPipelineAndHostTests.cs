@@ -178,7 +178,7 @@ public class AudioPipelineAndHostTests
             Directory.CreateDirectory(Path.Combine(input, "bgm"));
             Directory.CreateDirectory(Path.Combine(input, "sfx"));
 
-            byte[] rixBytes = BuildSyntheticRix();
+            byte[] rixBytes = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000); // Eight updates per loop.
             byte[] sfxWav = EncodeMono16Wav(22050, 1102, 880.0);
             File.WriteAllBytes(Path.Combine(input, "bgm", "bgm_0005.rix"), rixBytes);
             File.WriteAllBytes(Path.Combine(input, "sfx", "sfx_0045.wav"), sfxWav);
@@ -268,11 +268,78 @@ public class AudioPipelineAndHostTests
         }
     }
 
-    private static byte[] BuildSyntheticRix()
+    [TestCase(Timeout = 15000)]
+    public async Task PalAudioHost_waits_at_511_free_frames_then_submits_the_next_512_before_underrun()
+    {
+        using var fixture = SyntheticCampaignFixture.Create().Build();
+        var data = ResourceLoader.Load<PalCampaignData>(fixture.CampaignDataUri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(data.ObjectVariant).IsEqual("win95");
+        var manifest = NativeAudioManifest.Load(fixture.AudioManifestUri);
+        string uri = manifest.BgmTracksById[1].StreamUri;
+        var track = ResourceLoader.Load<PalRixTrack>(uri, cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+        AssertThat(track.SourceSha256).IsEqual(data.SourceSha256);
+        AssertThat(track.SampleRate).IsEqual(49716);
+        // 46 silent updates, then one audible update: 32660 + 710 frames.
+        track.RixBytes = BuildSyntheticRix(644, 0x9000, 0xB07F, 0xC03C, 14, 0x8000);
+        AssertThat(ResourceSaver.Save(track, uri)).IsEqual(Error.Ok);
+        var state = new AudioStateMachine();
+        var host = new PalAudioHost();
+        using var runner = ISceneRunner.Load(host, autoFree: true);
+        await runner.AwaitIdleFrame();
+        host.Bind(state, manifest);
+        state.ApplySetMusic(1, 1);
+
+        // Advance the actual generator explicitly, without racing the Dummy mixer.
+        AudioServer.Lock();
+        try
+        {
+            host.Sync(0.0);
+            var playback = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            var generator = (AudioStreamGenerator)host.BgmPlayer.Stream;
+            AssertThat(generator.MixRate).IsEqual(49716f);
+            float scale = AudioServer.GetMixRate() / generator.MixRate;
+            // Initial fill is 63 complete chunks (32256 frames). No further chunk fits.
+            AssertThat(playback.GetFramesAvailable()).IsEqual(511);
+            int skips = playback.GetSkips();
+            host.Sync(0.0);
+            AssertThat(playback.GetFramesAvailable()).IsEqual(511);
+            Vector2[] lead = playback.MixAudio(scale, 2048);
+            AssertThat(lead.Length).IsEqual(2048);
+            AssertThat(lead.All(frame => frame == Vector2.Zero)).IsTrue();
+            AssertThat(playback.PushBuffer(new Vector2[playback.GetFramesAvailable() - 512])).IsTrue();
+            AssertThat(playback.GetFramesAvailable()).IsEqual(512);
+            host.Sync(0.0);
+            AssertThat(playback.GetFramesAvailable()).IsEqual(0);
+            AssertThat(playback.GetSkips()).IsEqual(skips);
+            AssertThat(host.GetSnapshot().BgmPlayerPlaying).IsTrue();
+
+            // The accepted block crosses note-on. Only a separate over-read causes skips.
+            Vector2[] mixed = playback.MixAudio(scale, 65536);
+            AssertThat(mixed.Any(frame => frame.X != 0 && frame.X == frame.Y)).IsTrue();
+            AssertThat(playback.GetSkips() > skips).IsTrue();
+            int available = playback.GetFramesAvailable();
+            host.Sync(0.0);
+            // 602 source frames remain: one full block and one padded final block.
+            AssertThat(available - playback.GetFramesAvailable()).IsEqual(1024);
+
+            state.ApplySetMusic(2, 0);
+            host.Sync(0.0);
+            AssertThat(host.GetSnapshot().CurrentBgmId).IsEqual(2);
+            AssertThat(host.GetSnapshot().BgmLoop).IsTrue();
+            var loop = (AudioStreamGeneratorPlayback)host.BgmPlayer.GetStreamPlayback();
+            AssertThat(loop.GetInstanceId() != playback.GetInstanceId()).IsTrue();
+            AssertThat(loop.GetFramesAvailable()).IsEqual(511);
+        }
+        finally
+        {
+            AudioServer.Unlock();
+        }
+    }
+
+    private static byte[] BuildSyntheticRix(params ushort[] patternWords)
     {
         const int insOffset = 0x10;
         const int insSize = 64;
-        ushort[] patternWords = [0x9000, 0xB07F, 0xC03C, 0x0008, 0x8000];
         int patternOffset = insOffset + insSize;
         byte[] data = new byte[patternOffset + patternWords.Length * 2];
         data[0] = 0xAA;
@@ -514,7 +581,7 @@ public class AudioPipelineAndHostTests
         {
             string archives = Directory.CreateDirectory(Path.Combine(root, "mkf")).FullName;
             string package = Path.Combine(root, "export");
-            byte[] rix = BuildSyntheticRix();
+            byte[] rix = BuildSyntheticRix(0x9000, 0xB07F, 0xC03C, 112, 0x8000);
             byte[] wav = EncodeMono16Wav(22050, 22050, 880.0);
             WriteSingleTrackArchive(Path.Combine(archives, "MUS.MKF"), 5, rix);
             WriteSingleTrackArchive(Path.Combine(archives, "Sounds.mkf"), 45, wav);
