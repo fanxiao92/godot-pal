@@ -55,6 +55,53 @@ public sealed class AudioPrepareProcessTests : IDisposable
         Assert.Equal(before, Snapshot(Input));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Editor_validates_each_rix_signature_even_when_the_digest_matches(bool corruptSecond)
+    {
+        Directory.CreateDirectory(Path.Combine(Input, "bgm"));
+        // One silent instrument, one tick, end. Only the second signature varies.
+        byte[] first = new byte[84];
+        first[0] = 0xAA;
+        first[1] = 0x55;
+        first[8] = 16;
+        first[12] = 80;
+        first[80] = 1;
+        first[83] = 0x80;
+        byte[] second = [.. first];
+        if (corruptSecond) second[0] = 0;
+
+        object WriteTrack(int id, byte[] bytes)
+        {
+            string rixPath = $"bgm/bgm_{id:D4}.rix";
+            File.WriteAllBytes(Path.Combine(Input, rixPath), bytes);
+            string digest = Sha256Hex(bytes);
+            return new { id, rixPath, format = "rix", sampleRate = 22050, sourceArchive = "mus.mkf",
+                sourceSha256 = digest, rixSha256 = digest };
+        }
+
+        File.WriteAllText(Path.Combine(Input, "audio-manifest.json"), JsonSerializer.Serialize(new
+        {
+            formatVersion = 2, command = "export-audio",
+            bgm = new[] { WriteTrack(5, first), WriteTrack(9, second) }
+        }));
+        var result = await Editor("--audio-input", Input, "--audio-output", output);
+        if (!corruptSecond)
+        {
+            Assert.True(result.ExitCode == 0, result.Text);
+            Assert.Contains(Marker + "bgm=2;sfx=0;", result.Text);
+            Assert.Equal(new[] { "Bgm/bgm_0005.res", "Bgm/bgm_0009.res", "PalAudioManifest.tres" }, Files(output));
+            return;
+        }
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.DoesNotContain(Marker, result.Text);
+        Assert.False(Directory.Exists(output));
+        Assert.Contains("Invalid RIX magic signature", result.Text);
+        Assert.Contains("mus.mkf: chunk 9: Invalid RIX magic signature", result.Text);
+    }
+
     [Fact]
     public async Task Editor_rejects_corrupted_wav_sha256_and_cleans_up_partial_output()
     {
