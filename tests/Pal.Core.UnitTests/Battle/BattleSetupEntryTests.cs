@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Pal.Core.Tests;
 
-public sealed class BattleSetupEntryTests
+public sealed partial class BattleSetupEntryTests
 {
     [Theory]
     [InlineData(null, false, BattleSource.Story, BattleGoal.Win)]
