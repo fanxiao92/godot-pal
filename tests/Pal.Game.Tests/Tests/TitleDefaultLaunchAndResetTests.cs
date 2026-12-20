@@ -132,7 +132,7 @@ public class TitleDefaultLaunchAndResetTests
             var config = GameSceneConfiguration.Create(
                 assetRootUri: world.AssetRootUri,
                 titleMenu: true,
-                saveDirectory: saveNs);
+                saveDirectory: saveNs, battleSeed: 1);
 
             using var host = new ResetTestHost(config);
             host.AssertHealthy();
@@ -393,6 +393,7 @@ public class TitleDefaultLaunchAndResetTests
                 Rgb = Enumerable.Range(0, 768).Select(i => (byte)(i & 255)).ToArray(),
             };
             Save(pal0Day, "Palettes/Palette-0.tres");
+            Save(Synthetic.SyntheticPalette.CreateResource(1), "Palettes/Palette-1.tres");
 
             var map1 = SaveMap(1);
             var sprites = new Dictionary<int, PalSprite>();
@@ -480,6 +481,7 @@ public class TitleDefaultLaunchAndResetTests
                 NewGameBaseline = baseline,
             };
             manifest.PaletteUris[0] = RootUri + "/Palettes/Palette-0.tres";
+            manifest.PaletteUris[1] = RootUri + "/Palettes/Palette-1.tres";
             manifest.Maps.Add(new PalWorldMapRecord { MapId = 1, MapResourceUri = RootUri + "/Maps/Map-1.tres", TilesResourceUri = RootUri + "/Tiles/Tiles-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 1, MapId = 1, WScriptOnEnter = 0, WScriptOnTeleport = 0, WEventObjectIndex = 0, NextEventObjectIndex = 1, Selected = true, SpriteIds = [10], SceneResourceUri = RootUri + "/Scenes/Scene-1.tres" });
             manifest.Scenes.Add(new PalWorldSceneRecord { SceneId = 2, MapId = 1, WScriptOnEnter = scene2OnEnter, WScriptOnTeleport = 0, WEventObjectIndex = 1, NextEventObjectIndex = 1, Selected = true, SpriteIds = [], SceneResourceUri = RootUri + "/Scenes/Scene-2.tres" });

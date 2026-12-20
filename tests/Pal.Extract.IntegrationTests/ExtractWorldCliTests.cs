@@ -45,7 +45,7 @@ public sealed class ExtractWorldCliTests : IDisposable
         WriteOtherArchives();
     }
 
-    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes)
+    private void WriteSceneArchive(byte[] eventObjects, byte[] scenes, int paletteId = 1)
     {
         // 7 WIN95 OBJECT records (98 bytes, divisible by 14 not 12):
         // 0: player (nameWord=0), 1: item (store), 2: magic (rgwMagic), 3: enemy (enemyTeam),
@@ -65,12 +65,12 @@ public sealed class ExtractWorldCliTests : IDisposable
         // 0: end keep
         // 1: applyPoisonToPlayer (objectId=4)
         // 2: setFollower (spriteNum0=20, spriteNum1=21)
-        // 3: setPalette (paletteId=1)
+        // 3: setPalette
         byte[] script = Words(
             0x0000, 0, 0, 0,
             0x0029, 0, 4, 0,
             0x0098, 20, 21, 0,
-            0x008B, 1, 0, 0);
+            0x008B, paletteId, 0, 0);
 
         MkfFixture.Write(input, "SSS.MKF", eventObjects, scenes, objectTable, [], script);
     }
@@ -285,6 +285,34 @@ public sealed class ExtractWorldCliTests : IDisposable
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("extract-world --input", help.Stdout);
         Assert.Contains("--no-preview", help.Stdout);
+    }
+
+    [Theory]
+    [InlineData(0, 0, true)]   // No ending or script requires the empty splash palette.
+    [InlineData(1, 0, false)]
+    [InlineData(9, 0, false)]
+    [InlineData(1, 767, false)]
+    [InlineData(1, 768, true)]
+    [InlineData(1, 769, false)]
+    [InlineData(1, 1535, false)]
+    public async Task Extract_world_requires_the_day_palette_referenced_by_setPalette(int paletteId, int splashBytes, bool accepted)
+    {
+        WriteSceneArchive(EventObject(100, 200, 1, 0, 1, 10), Words(1, 3, 0, 0, 0, 0, 0, 1), paletteId);
+        MkfFixture.Write(input, "PAT.MKF", new byte[768], new byte[splashBytes], [], new byte[768], [], [], [], [], []);
+        var result = await CliProcess.Run(directory, "extract-world",
+            "--input", input, "--output", output, "--scenes", "all", "--no-preview");
+        if (!accepted)
+        {
+            Assert.Equal(1, result.ExitCode);
+            Assert.Contains($"pat.mkf: chunk {paletteId}", result.Stderr);
+            Assert.False(Directory.Exists(output));
+            return;
+        }
+
+        Assert.True(result.ExitCode == 0, result.Stderr);
+        using var manifest = ReadJson("manifest.json");
+        int[] palettes = IntArray(manifest.RootElement.GetProperty("deduplication").GetProperty("uniquePaletteIds"));
+        Assert.Equal(paletteId == 0 ? new[] { 0, 3 } : new[] { 0, 1, 3 }, palettes);
     }
 
     [Fact]

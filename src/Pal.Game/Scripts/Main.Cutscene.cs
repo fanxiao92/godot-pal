@@ -180,7 +180,7 @@ public partial class Main
                     try { return saveStorage.ReadSlot(slot) is not null; }
                     catch (InvalidDataException) { return false; }
                 },
-                paletteLoader: LoadWorldPaletteRgbOrDefault,
+                paletteLoader: LoadTitlePalette,
                 getSlotSavedTimes: ReadSlotSavedTimes);
             worldTitleMenuOverlay = new PalTitleMenuOverlay(worldUiLutContext!);
             worldTitleMenuOverlay.BindResources(dynamicFont, worldUiSpriteSheet);
@@ -195,6 +195,16 @@ public partial class Main
             worldTitleMenu = null;
             worldTitleMenuOverlay = null;
         }
+    }
+
+    private PaletteRgb[]? LoadTitlePalette(int paletteId, bool night)
+    {
+        if (paletteId == PalTitleMenuController.TitleSplashPaletteId && !worldManifest!.Manifest.PaletteUris.ContainsKey(paletteId))
+        {
+            MainLog.TitleSplashPaletteMissing(logger, paletteId);
+            return null;
+        }
+        return LoadWorldPaletteRgbOrDefault(paletteId, night);
     }
 
     private void SyncWorldTitleMenuOverlay()
@@ -635,7 +645,7 @@ public partial class Main
                 try { return storySaveStorage?.ReadSlot(slot) is not null; }
                 catch (InvalidDataException) { return false; }
             },
-            paletteLoader: LoadWorldPaletteRgbOrDefault);
+            paletteLoader: LoadTitlePalette);
         worldTitleMenu.EnterMainMenu();
         SyncWorldTitleMenuOverlay();
         worldTitleLastTickMs = unchecked((uint)Time.GetTicksMsec());
