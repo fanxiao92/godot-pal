@@ -402,7 +402,11 @@ public sealed class ExplorationMenuSession
     public int StatusMemberIndex { get; private set; }
     /// <summary>The remembered equip item-list cursor (gpGlobals->iCurInvMenuItem); it survives closes
     /// and clamps to the current stock list, which shrinks as equips consume the last copies.</summary>
-    public int SelectedEquipItem { get; private set; }
+    public int SelectedEquipItem
+    {
+        get => inventory?.SelectedSlot ?? 0;
+        private set => inventory!.SelectedSlot = value;
+    }
     /// <summary>The object selected in the equip role page (uigame.c wItem/wLastUnequippedItem).</summary>
     public int EquipSelection { get; private set; }
     /// <summary>The equip role-selection cursor (uigame.c iCurrentPlayer); it starts at member 0 on entry.</summary>
