@@ -87,6 +87,7 @@ public class DialogueLanguageCliTests
             Assert.Equal(1, missing.ExitCode);
             Assert.Contains("m_eng.slf", missing.Stderr);
             Assert.Empty(missing.Stdout);
+            Assert.False(Directory.Exists(Path.Combine(root, "missing")));
 
             await File.WriteAllTextAsync(Path.Combine(input, "m_eng.slf"), "[BEGIN MESSAGE] 61\ninvalid\n[END MESSAGE] 60\n");
             var malformed = await CliProcess.Run(root, ["extract-dialogue", "--input", input, "--reference", reference, "--output", Path.Combine(root, "invalid")]);

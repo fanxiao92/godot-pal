@@ -102,6 +102,22 @@ public sealed class CampaignClosureAuditorTests
         Assert.Empty(fire.MissingIds);
     }
 
+    [Theory]
+    [InlineData(12, 9, "byte length 168 is divisible by both")]
+    [InlineData(15, 7, "object 7 is referenced both as item")]
+    [InlineData(8, 0, "enemy view evidence object 8 is outside the 8-record table")]
+    public void AuditFromChunks_rejects_invalid_object_evidence_before_claiming_closure(
+        int records, ushort learned, string reason)
+    {
+        var fixture = BuildSynthetic300SceneFixture();
+        WriteWord(fixture.Roles, 192 * 2, learned);
+        var error = Assert.Throws<InvalidDataException>(() => CampaignClosureAuditor.AuditFromChunks(
+            fixture.EventObjects, fixture.Scenes, fixture.Objects[..(records * 14)], fixture.Scripts,
+            fixture.Stores, fixture.Enemies, fixture.EnemyTeams, fixture.Roles, fixture.Magics,
+            fixture.BattleFields, true, fixture.CompleteAvailability));
+        Assert.Contains(reason, error.Message);
+    }
+
     [Fact]
     public void AuditFromChunks_detects_missing_references_across_domains()
     {

@@ -223,6 +223,7 @@ public sealed class NativeCampaignData
         if (data.Roles is null || data.Roles.Count == 0)
             throw new InvalidDataException($"{sourceIdentity}: PalCampaignData requires at least one role.");
 
+        data.ValidateEnemyTeamObjectReferences();
         var rolesById = new Dictionary<int, PalCampaignRole>();
         foreach (var r in data.Roles)
         {

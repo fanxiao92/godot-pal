@@ -120,6 +120,83 @@ public sealed class ExtractWorldCliTests : IDisposable
         MkfFixture.Write(input, "PAT.MKF", pat0, pat1);
     }
 
+    private void WriteWin95Campaign(int recordCount, int learned)
+    {
+        // MAP and MGO already contain YJ2. The other four probes must skip a short chunk.
+        foreach (string name in new[] { "ABC.MKF", "F.MKF", "FBP.MKF", "FIRE.MKF" })
+            MkfFixture.Write(input, name, [1, 2, 3], Compress(Sprite));
+        byte[] objects = new byte[recordCount * 14];
+        Words(0, 37, 0, 0, 0, 0, 32).CopyTo(objects, 14);
+        Words(1, 0, 0, 0, 0, 0, 1).CopyTo(objects, 28);
+        MkfFixture.Write(input, "SSS.MKF", EventObject(100, 200, 0, 0, 1, 10),
+            Words(1, 0, 0, 0, 0, 0, 0, 1), objects, [1, 2, 3], new byte[8]);
+        var roles = new int[450];
+        for (int r = 0; r < 6; r++)
+        {
+            roles[12 + r] = r + 1;
+            roles[36 + r] = 1;
+            roles[384 + r] = 3;
+        }
+        roles[192] = learned;
+        var enemies = new int[4 * 35];
+        enemies[11] = 75;
+        enemies[3 * 35 + 11] = 40;
+        MkfFixture.Write(input, "DATA.MKF", Words(1, 0, 0, 0, 0, 0, 0, 0, 0), Words(enemies),
+            Words(3, 0xFFFF, 0, 0, 0), Words(roles), new byte[64], new byte[12], new byte[20],
+            [], [], [], [], new byte[40], [], new byte[100], new byte[200]);
+    }
+
+    [Theory]
+    [InlineData(7, 2, null)]
+    [InlineData(6, 2, "byte length 84 is divisible by both")]
+    [InlineData(7, 1, "object 1 is referenced both as item")]
+    [InlineData(3, 2, "enemy view evidence object 3 is outside the 3-record table")]
+    public async Task World_and_campaign_keep_the_same_object_boundary_with_six_windows_signatures(
+        int recordCount, int learned, string? rejection)
+    {
+        WriteWin95Campaign(recordCount, learned);
+        string campaign = Path.Combine(directory, "campaign");
+        var worldResult = await CliProcess.Run(directory, "extract-world", "--input", input, "--output", output, "--scenes", "all", "--no-preview");
+        var campaignResult = await CliProcess.Run(directory, "export-campaign-data", "--input", input, "--output", campaign);
+        foreach (var result in new[] { worldResult, campaignResult })
+        {
+            Assert.Empty(result.Stdout);
+            Assert.True(result.ExitCode == (rejection is null ? 0 : 1), result.Stderr);
+            if (rejection is not null) Assert.Contains(rejection, result.Stderr);
+        }
+        if (rejection is not null)
+        {
+            Assert.False(Directory.Exists(output));
+            Assert.False(Directory.Exists(campaign));
+            return;
+        }
+        using var world = ReadJson("object.json");
+        using var data = JsonDocument.Parse(File.ReadAllText(Path.Combine(campaign, "campaign-data.json")));
+        Assert.Equal("win95", data.RootElement.GetProperty("objectVariant").GetString());
+        foreach (var rows in new[] { world.RootElement.GetProperty("records"), data.RootElement.GetProperty("objects") })
+        {
+            Assert.Equal("item", rows[1].GetProperty("view").GetString());
+            Assert.Equal("magic", rows[2].GetProperty("view").GetString());
+            Assert.Equal("enemy", rows[3].GetProperty("view").GetString());
+        }
+    }
+
+    [Theory]
+    [InlineData(3, "header is truncated")]
+    [InlineData(23, "offset table extends beyond end of file")]
+    [InlineData(-1, "chunk 4: offset exceeds end of file")]
+    public async Task Campaign_refuses_preexisting_truncation_without_publishing(int length, string reason)
+    {
+        WriteWin95Campaign(7, 2);
+        using (var sss = File.OpenWrite(Path.Combine(input, "SSS.MKF")))
+            sss.SetLength(length < 0 ? sss.Length - 1 : length);
+        var result = await CliProcess.Run(directory, "export-campaign-data", "--input", input, "--output", output);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Empty(result.Stdout);
+        Assert.Contains("SSS.MKF: " + reason, result.Stderr);
+        Assert.False(Directory.Exists(output));
+    }
+
     [Fact]
     public async Task Extract_world_all_deduplicates_maps_sprites_and_palettes_and_exports_baseline_and_object_scripts()
     {

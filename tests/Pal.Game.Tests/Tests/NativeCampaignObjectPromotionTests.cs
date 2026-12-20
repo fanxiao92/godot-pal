@@ -101,6 +101,45 @@ public class NativeCampaignObjectPromotionTests
         AssertThat(campaign.BattleContent.MagicMenu.Any(m => m.ObjectId == 901)).IsFalse();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Exported_team_requires_the_enemy_object_even_with_a_live_same_number_template(bool removeMiddleRow)
+    {
+        var data = new PalCampaignData
+        {
+            Profile = "faithful-campaign",
+            ObjectVariant = "win95",
+            Roles = { new PalCampaignRole { RoleId = 0, Level = 1, Hp = 100, MaxHp = 100 } },
+            Enemies =
+            {
+                new PalCampaignEnemy { EnemyId = 1, Health = 40 },
+                new PalCampaignEnemy { EnemyId = 2, Health = 75 },
+            },
+            EnemyTeams = { new PalCampaignEnemyTeam { TeamId = 16, Enemies = [0, 1, 65535, 0, 0] } },
+            Objects =
+            {
+                new PalCampaignObject { ObjectId = 0, RawWords = new int[7] },
+                new PalCampaignObject { ObjectId = 2, RawWords = new int[7] },
+                new PalCampaignObject { ObjectId = 1, View = "enemy", RawWords = [2, 0, 11, 12, 13, 0, 0] },
+                new PalCampaignObject { ObjectId = 3, RawWords = new int[7] },
+            },
+        };
+        if (removeMiddleRow) data.Objects.RemoveAt(2);
+
+        string result;
+        try
+        {
+            var campaign = NativeCampaignData.FromResource(data, "test://team", "zh-Hans");
+            var enemy = campaign.BattleContent.EnemyTeams[16][1];
+            result = $"{enemy.Id}:{enemy.Hp}:{enemy.TurnStartScript}/{enemy.BattleEndScript}/{enemy.ReadyScript}";
+        }
+        catch (System.IO.InvalidDataException error)
+        {
+            result = error.Message;
+        }
+        AssertThat(result).IsEqual(removeMiddleRow ? "Enemy team 16 slot 1 references missing object 1." : "2:75:11/12/13");
+    }
+
     [TestCase(Timeout = 10000)]
     public void Signed_word_enemy_and_magic_fields_decode_twos_complement_negatives()
     {
