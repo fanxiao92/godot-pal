@@ -251,6 +251,7 @@ public sealed class ExplorationMenuSession
     private readonly IReadOnlyDictionary<int, ClassicBattleGrowthData> growth;
     private readonly IReadOnlyDictionary<int, string> words;
     private readonly PartyPoisonState? poisons;
+    private readonly IReadOnlyList<int>? livePartyRoleIds;
     private readonly IReadOnlyDictionary<int, BattleEquipMenuBinding>? equipMenu;
     private readonly IReadOnlyDictionary<int, BattleEquipmentObject>? equipmentObjects;
     private readonly InventoryLiveState? inventory;
@@ -320,6 +321,9 @@ public sealed class ExplorationMenuSession
         }
         Entries = Array.AsReadOnly(entries.ToArray());
         Party = Array.AsReadOnly(party.ToArray());
+        // A partial menu may bind a larger poison table. Only follow a matching live roster.
+        if (poisons is not null && poisons.PartyRoleIds.SequenceEqual(Party.Select(member => member.RoleId)))
+            livePartyRoleIds = poisons.PartyRoleIds;
         if (entries.Any(entry => entry.Page == ExplorationMenuPage.System))
         {
             // #227: the system layer's SAVE/LOAD item rows (uigame.c PAL_SystemMenu) resolve now —
@@ -470,7 +474,7 @@ public sealed class ExplorationMenuSession
     /// <summary>The system layer's item rows: SAVE (0) and LOAD (1), plus desktop audio/title/quit rows when enabled.</summary>
     public int SystemItemCount => hasExtendedSystemItems ? 9 : 2;
     public IReadOnlyList<ExplorationMenuEntry> Entries { get; }
-    public IReadOnlyList<ExplorationMenuMember> Party { get; }
+    public IReadOnlyList<ExplorationMenuMember> Party { get; private set; }
 
     public string EntryLabel(int index)
     {
@@ -1101,13 +1105,35 @@ public sealed class ExplorationMenuSession
             // nothing and equipped-only objects keep their copies.
             inventory!.RemoveItem(binding.ObjectId, 1);
         PendingItemUse = null;
-        if (binding.ApplyToAll)
+        if (binding.ApplyToAll || !RefreshPartyAfterScript())
         {
             // play.c: the apply-to-all branch returns from PAL_GameUseItem after its one run;
             // the in-game menu path then closes the whole menu (uigame.c case 3 'goto out').
             Mode = ExplorationMenuMode.Closed;
         }
-        else Mode = ExplorationMenuMode.ItemTargets;
+        else
+        {
+            if (SelectedUseRole >= Party.Count) SelectedUseRole = 0;
+            Mode = ExplorationMenuMode.ItemTargets;
+        }
+    }
+
+    // 0075 resets the live poison roster before returning. A new role needs the host's
+    // authored panel data; finish the receipt but leave the menu closed for its rebuild.
+    private bool RefreshPartyAfterScript()
+    {
+        if (livePartyRoleIds is null || livePartyRoleIds.SequenceEqual(Party.Select(member => member.RoleId))) return true;
+        var members = new List<ExplorationMenuMember>();
+        foreach (int id in livePartyRoleIds)
+        {
+            var member = Party.FirstOrDefault(candidate => candidate.RoleId == id);
+            if (member is null) return false;
+            members.Add(member);
+        }
+        if (members.Count == 0) return false;
+        Party = members.AsReadOnly();
+        if (SelectedMagicCaster >= Party.Count) SelectedMagicCaster = 0;
+        return true;
     }
 
     /// <summary>The caster-select rows (uigame.c PAL_InGameMagicMenu's PAL_ReadMenu items): the
@@ -1162,13 +1188,16 @@ public sealed class ExplorationMenuSession
         if (Mode != ExplorationMenuMode.MagicOnUse || PendingMagicUse is not { } cast || cast.Id != requestId)
             throw new InvalidOperationException("The pending magic use does not match the completed script call.");
         PendingMagicUse = null;
-        if (!onUseSucceeded)
+        // uigame.c:810-824 reads both slots again, not the role IDs captured at confirmation.
+        // A missing slot has no safe caller: cancel the unstarted second script only.
+        if (!onUseSucceeded || (livePartyRoleIds is { } party && (SelectedMagicCaster >= party.Count
+                || (!cast.ApplyToAll && SelectedMagicTarget >= party.Count))))
         {
-            if (cast.ApplyToAll) EnterMagicList();
-            else Mode = ExplorationMenuMode.MagicTargets;
+            ReturnFromMagic(cast, exhausted: false);
             return;
         }
-        PendingMagicSuccess = cast;
+        PendingMagicSuccess = !cast.ApplyToAll && livePartyRoleIds is not null
+            ? cast with { TargetRoleId = livePartyRoleIds[SelectedMagicTarget] } : cast;
         Mode = ExplorationMenuMode.MagicOnSuccess;
     }
 
@@ -1183,20 +1212,25 @@ public sealed class ExplorationMenuSession
         if (Mode != ExplorationMenuMode.MagicOnSuccess || PendingMagicSuccess is not { } cast || cast.Id != requestId)
             throw new InvalidOperationException("The pending magic success does not match the completed script call.");
         var binding = MagicBinding(cast.ObjectId);
+        if (livePartyRoleIds is not null && SelectedMagicCaster < livePartyRoleIds.Count)
+            cast = cast with { CasterRoleId = livePartyRoleIds[SelectedMagicCaster] };
         var caster = roles.Roles[cast.CasterRoleId];
         if (onSuccessSucceeded)
             roles.SetVitals(cast.CasterRoleId, caster.Hp, unchecked((ushort)(caster.Mp - binding.CostMp)));
         PendingMagicSuccess = null;
-        if (cast.ApplyToAll)
-        {
-            EnterMagicList();
-            return;
-        }
         // uigame.c 824-834: the exhaustion cancel (wPlayer = MENUITEM_VALUE_CANCELLED) is nested
         // inside the on-success branch's deduction, so only a successful, deducted cast can
         // end the target loop by exhaustion; every other run reopens the target select — even
         // when an executed script already spent the caster's live MP below the cost.
-        if (onSuccessSucceeded && roles.Roles[cast.CasterRoleId].Mp < binding.CostMp) EnterMagicList();
+        ReturnFromMagic(cast, onSuccessSucceeded && roles.Roles[cast.CasterRoleId].Mp < binding.CostMp);
+    }
+
+    private void ReturnFromMagic(ExplorationMenuMagicCast cast, bool exhausted)
+    {
+        bool missingCaster = livePartyRoleIds is not null && SelectedMagicCaster >= livePartyRoleIds.Count;
+        if (!RefreshPartyAfterScript()) Mode = ExplorationMenuMode.Closed;
+        else if (missingCaster && Party.Count > 1) Mode = ExplorationMenuMode.MagicCasters;
+        else if (missingCaster || cast.ApplyToAll || exhausted || SelectedMagicTarget >= Party.Count) EnterMagicList();
         else Mode = ExplorationMenuMode.MagicTargets;
     }
 

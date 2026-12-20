@@ -1197,11 +1197,15 @@ public partial class Main
         var world = dynamicSession!.World;
         bool visualChanged = SyncWorldPlayerSprites(world);
 
-        // 0x0075 setParty: refresh exploration menu member list whenever party composition changes
-        if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion)
+        // A parked menu owns its request until the script returns, even across 0075.
+        // Keep the version outstanding so a new member can be bound after the receipt.
+        if (world.PartyCompositionVersion != worldAppliedPartyCompositionVersion && worldMenuScript is null)
         {
             worldAppliedPartyCompositionVersion = world.PartyCompositionVersion;
-            if (roleLiveState is not null && worldEquipment is not null && worldPoisons is not null && worldInventory is not null)
+            bool resumed = menu is { Mode: ExplorationMenuMode.ItemTargets or ExplorationMenuMode.MagicTargets
+                or ExplorationMenuMode.MagicCasters or ExplorationMenuMode.MagicList }
+                && world.PartyRoles.SequenceEqual(menu.Party.Select(member => member.RoleId));
+            if (!resumed && roleLiveState is not null && worldEquipment is not null && worldPoisons is not null && worldInventory is not null)
             {
                 FreeWorldMenuView();
                 menu = BuildWorldMenu(world.PartyRoles, roleLiveState, worldEquipment, worldPoisons, worldInventory);
