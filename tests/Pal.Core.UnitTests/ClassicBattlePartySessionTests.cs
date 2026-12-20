@@ -807,15 +807,53 @@ public sealed class ClassicBattlePartySessionTests
         // Hit set {2, 0}: slot 2 takes 42 and dies exactly; slot 0 takes the /2 strike 21.
         Assert.Equal(new[] { 2, 0 }, session.Current.LastActionTargets.Select(r => r.TargetIndex).ToArray());
         Assert.Equal(new[] { 42, 21 }, session.Current.LastActionTargets.Select(r => r.Damage).ToArray());
-        Assert.Equal(7, session.ExperienceGained);
-        Assert.Equal(4, session.CashGained);
+        Assert.Equal((0, 7), (session.Current.Enemies[2].Hp, session.Current.Enemies[2].ObjectId));
+        Assert.Equal((0, 0), (session.ExperienceGained, session.CashGained));
+        Assert.DoesNotContain(session.PendingSfxEvents, e => e.Kind == BattleSfxKind.EnemyDeath);
         Assert.True(session.ResolveNextAction()); // the second strike keeps the frozen set
         Assert.Equal(new[] { 2, 0 }, session.Current.LastActionTargets.Select(r => r.TargetIndex).ToArray());
         Assert.Equal(new[] { 0, 21 }, session.Current.LastActionTargets.Select(r => r.Damage).ToArray());
-        Assert.Equal(7, session.ExperienceGained); // the corpse strike never counts a second KO
+        Assert.Equal(0, session.Current.Enemies[2].ObjectId);
+        Assert.Equal((7, 4), (session.ExperienceGained, session.CashGained));
+        Assert.Equal(2, Assert.Single(session.PendingSfxEvents, e => e.Kind == BattleSfxKind.EnemyDeath).TargetIndex);
         Assert.Equal(new[] { 58, 0, 0, 0, 0 }, session.Current.Enemies.Select(e => e.Hp).ToArray());
         Assert.False(session.Current.Enemies[2].IsEmpty); // the killed real enemy keeps its identity
         Assert.Equal(new ClassicBattleCounts(1, 2), session.Current.Players[0].Counts);
+        random.AssertExhausted();
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Attack_all_retires_each_defeated_enemy_in_slot_order_after_the_last_strike(bool dual, bool survivor)
+    {
+        var enemy = Definition().Enemies[0];
+        var definition = new ClassicBattleDefinition(
+            [new(1, 200, 200, 40, 20, 100) { Equipment = [0, 0, 0, 170, 0, 0] }],
+            [enemy with { Hp = dual ? 22 : 11, Experience = 3, Cash = 5, DeathSound = 29 },
+             enemy with { Hp = survivor ? 100 : 21, Experience = 7, Cash = 11, DeathSound = 17 },
+             enemy with { Hp = 42, Experience = 13, Cash = 19, DeathSound = 23 }, EmptyEnemy()]);
+        var draws = Enumerable.Repeat(F(.9f, 1.1f, 1), 4).Concat(Enumerable.Repeat(I(0, 5, 1), dual ? 2 : 1));
+        var random = new ScriptedRandom(draws.Append(I(2, 3, 2)));
+        var session = new ClassicBattleSession(definition, random, AttackAllEquipment(dual));
+        session.SelectAttackAll(0);
+        Assert.True(session.ResolveNextAction());
+        if (dual)
+        {
+            Assert.Equal((0, 0), (session.ExperienceGained, session.CashGained));
+            Assert.DoesNotContain(session.PendingSfxEvents, e => e.Kind is BattleSfxKind.EnemyDeath or BattleSfxKind.EnemiesCleared);
+            Assert.True(session.ResolveNextAction());
+        }
+        Assert.Equal(new[] { 2, 1, 0 }, session.Current.LastActionTargets.Select(h => h.TargetIndex));
+        Assert.Equal(0, session.Current.LastAction!.TargetIndex);
+        var sounds = session.PendingSfxEvents.Where(e => e.Kind is BattleSfxKind.EnemyDeath or BattleSfxKind.EnemiesCleared);
+        Assert.Equal(survivor ? new[] { 29, 23 } : new[] { 29, 17, 23, 0 }, sounds.Select(e => e.SoundId));
+        Assert.Equal(survivor ? new[] { 0, 2 } : new[] { 0, 1, 2 }, sounds.Where(e => e.Kind == BattleSfxKind.EnemyDeath).Select(e => e.TargetIndex));
+        Assert.Equal(survivor ? (16, 24) : (23, 35), (session.ExperienceGained, session.CashGained));
+        Assert.Equal(survivor ? ClassicBattlePhase.Resolving : ClassicBattlePhase.Won, session.Current.Phase);
+        Assert.Equal(new[] { 0, survivor ? 7 : 0, 0, 0 }, session.Current.Enemies.Select(e => e.ObjectId));
         random.AssertExhausted();
     }
 
