@@ -27,33 +27,17 @@ public class WorldChaseBlockerTests
     public async Task First_chase_reads_the_new_or_restored_window(bool restored, bool floating)
     {
         using var fixture = Campaign(restored, floating);
-        string saves = $"user://chase-window-{Guid.NewGuid():N}";
-        try
+        var frames = await CaptureFrames(fixture, restored, chaseFrame: 1);
+        var first = frames[0];
+        if (restored)
         {
-            if (restored) await PrepareSlot(fixture, saves);
-            using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", saves, titleMenu: restored));
-            if (restored)
-            {
-                await CheckRestored(host, floating);
-                return;
-            }
-            var world = host.Main.Dynamic!.World;
-            AssertThat(world.EnteringScene).IsTrue();
-            AssertThat(world.Objects[0].State).IsEqual(2);
-            AssertThat(world.Objects[1].AutoEntry).IsEqual(2);
-            int publications = 0;
-            void Observe() => publications++;
-            world.WorldChanged += Observe;
-            try { await host.WaitFor(() => world.Objects[1].AutoEntry != 2, "first 004C"); }
-            finally { world.WorldChanged -= Observe; }
-            AssertThat(publications).IsEqual(1);
-            await CheckOutcome(host, !floating, (96, 80));
+            AssertThat(first.Entering).IsFalse();
+            AssertThat(first.Blocker).IsEqual((464, 296, 2));
+            AssertThat(frames[2].Marker).IsEqual(floating ? (0, 0, 0) : (496, 328, 1));
         }
-        finally
-        {
-            string path = ProjectSettings.GlobalizePath(saves);
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-        }
+        else AssertThat(first.Publications).IsEqual(1);
+        CheckOutcome(first, !floating, restored ? (448, 288) : (96, 80));
+        CheckMarker(first, frames[1], frames[2], !floating);
     }
 
     [TestCase("snap", false, Timeout = 20000)]
@@ -63,21 +47,16 @@ public class WorldChaseBlockerTests
     public async Task Earlier_auto_moves_before_the_first_chase_draw(string move, bool floating)
     {
         using var fixture = Campaign(false, floating, move);
-        await WorldNestedAutoWaitTests.Run(fixture, async host =>
-        {
-            var world = host.Main.Dynamic!.World;
-            await host.WaitFor(() => world.FrameNumber >= 1, "ordinary preparation frame");
-            var blocker = world.Objects[0];
-            AssertThat(world.FrameNumber).IsEqual(1u);
-            AssertThat((blocker.X, blocker.Y, blocker.AutoEntry)).IsEqual(move == "snap" ? (464, 312, 11) : (456, 292, 11));
-            AssertThat(world.Objects[1].AutoEntry).IsEqual(2);
-            await host.WaitFor(() => world.FrameNumber >= 2, "first chase after movement");
-            AssertThat(world.FrameNumber).IsEqual(2u);
-            AssertThat((blocker.X, blocker.Y, blocker.AutoEntry)).IsEqual(move == "step" ? (460, 294, 12) : (464, 296, 12));
-            AssertThat(((int)world.Leader.X, (int)world.Leader.Y)).IsEqual((512, 320));
-            AssertThat(host.Main.Dynamic.BlocksSceneUpdates).IsFalse();
-            await CheckOutcome(host, !floating, (448, 288));
-        });
+        var frames = await CaptureFrames(fixture, restored: false, chaseFrame: 2);
+        var prep = frames[0];
+        var chase = frames[1];
+        AssertThat((prep.Blocker.X, prep.Blocker.Y, prep.BlockerEntry)).IsEqual(move == "snap" ? (464, 312, 11) : (456, 292, 11));
+        AssertThat(prep.Owner.Entry).IsEqual(2);
+        AssertThat((chase.Blocker.X, chase.Blocker.Y, chase.BlockerEntry)).IsEqual(move == "step" ? (460, 294, 12) : (464, 296, 12));
+        AssertThat(chase.Leader).IsEqual((512, 320));
+        AssertThat(chase.BlocksSceneUpdates).IsFalse();
+        CheckOutcome(chase, !floating, (448, 288));
+        CheckMarker(chase, frames[2], frames[3], !floating);
     }
 
     [TestCase(false, Timeout = 20000)]
@@ -85,19 +64,14 @@ public class WorldChaseBlockerTests
     public async Task Offscreen_restoration_controls_the_visible_marker(bool floating)
     {
         using var fixture = Campaign(false, floating, "restore");
-        await WorldNestedAutoWaitTests.Run(fixture, async host =>
-        {
-            var world = host.Main.Dynamic!.World;
-            var blocker = world.Objects[0];
-            var chaser = world.Objects[1];
-            await host.WaitFor(() => world.FrameNumber >= 1, "vanish countdown reached zero");
-            AssertThat((world.FrameNumber, blocker.State, blocker.VanishTime, chaser.AutoEntry)).IsEqual((1u, -2, 0, 2));
-            await host.WaitFor(() => world.FrameNumber >= 2, "offscreen blocker restored before the chase");
-            AssertThat((world.FrameNumber, blocker.X, blocker.Y, blocker.State)).IsEqual((2u, 688, 328, 2));
-            AssertThat((chaser.X, chaser.Y, chaser.AutoEntry)).IsEqual(floating ? (696, 332, 3) : (704, 336, 3));
-            AssertThat(host.Main.WorldRenderPlan!.Commands.Any(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2)).IsFalse();
-            await CheckMarker(host, !floating);
-        });
+        var frames = await CaptureFrames(fixture, restored: false, chaseFrame: 2);
+        var prep = frames[0];
+        var chase = frames[1];
+        AssertThat((prep.Blocker.State, prep.VanishTime, prep.Owner.Entry)).IsEqual((-2, 0, 2));
+        AssertThat(chase.Blocker).IsEqual((688, 328, 2));
+        AssertThat(chase.Owner).IsEqual(floating ? (696, 332, 3) : (704, 336, 3));
+        AssertThat(chase.Plan.Commands.Any(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2)).IsFalse();
+        CheckMarker(chase, frames[2], frames[3], !floating);
     }
 
     private static async Task PrepareSlot(SyntheticCampaignFixture fixture, string saves)
@@ -121,12 +95,43 @@ public class WorldChaseBlockerTests
     }
 
     private sealed record Sample(uint Frame, bool Entering, (int X, int Y, int State) Blocker,
-        (int X, int Y, int Entry) Owner, (int X, int Y, int State) Marker, StaticScenePlan Plan);
+        int BlockerEntry, int VanishTime, (int X, int Y, int Entry) Owner, (int X, int Y, int State) Marker,
+        (int X, int Y) Leader, bool BlocksSceneUpdates, int Publications, StaticScenePlan Plan);
 
-    private static async Task CheckRestored(WorldBoundaryHost host, bool floating)
+    private static async Task<IReadOnlyList<Sample>> CaptureFrames(SyntheticCampaignFixture fixture, bool restored, uint chaseFrame)
     {
+        string saves = $"user://chase-window-{Guid.NewGuid():N}";
+        try
+        {
+            if (restored) await PrepareSlot(fixture, saves);
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration("en", saves, titleMenu: restored));
+            return await ObserveChase(host, restored, chaseFrame);
+        }
+        finally
+        {
+            string path = ProjectSettings.GlobalizePath(saves);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+    }
+
+    private static async Task<IReadOnlyList<Sample>> ObserveChase(WorldBoundaryHost host, bool restored, uint chaseFrame)
+    {
+        uint markerFrame = chaseFrame + 2;
         var main = host.Main;
-        var titleSession = main.Dynamic;
+        var titleSession = restored ? main.Dynamic : null;
+        var initial = restored ? null : main.Dynamic!.World;
+        if (initial is not null)
+        {
+            AssertThat(initial.FrameNumber).IsEqual(0u);
+            if (chaseFrame == 1)
+            {
+                AssertThat(initial.EnteringScene).IsTrue();
+                AssertThat(initial.Objects[0].State).IsEqual(2);
+                AssertThat(initial.Objects[1].AutoEntry).IsEqual(2);
+            }
+        }
+        int publications = 0;
+        void Observe() => publications++;
         var samples = new List<Sample>();
         void Capture()
         {
@@ -137,73 +142,60 @@ public class WorldChaseBlockerTests
             var owner = world.Objects[1];
             var marker = world.Objects[3];
             samples.Add(new(world.FrameNumber, world.EnteringScene, (blocker.X, blocker.Y, blocker.State),
-                (owner.X, owner.Y, owner.AutoEntry), (marker.X, marker.Y, marker.State), main.WorldRenderPlan!));
+                blocker.AutoEntry, blocker.VanishTime, (owner.X, owner.Y, owner.AutoEntry), (marker.X, marker.Y, marker.State),
+                (world.Leader.X, world.Leader.Y), current.BlocksSceneUpdates, publications, main.WorldRenderPlan!));
         }
+        // Even the first await can span multiple world frames. Subscribe before yielding.
+        if (initial is not null) initial.WorldChanged += Observe;
         main.UpdateCompleted += Capture;
         try
         {
-            await LoadFromTitle(host);
-            await host.WaitFor(() => main.Dynamic!.World.FrameNumber >= 3, "three restored world frames");
+            if (restored) await LoadFromTitle(host);
+            await host.WaitFor(() => main.Dynamic!.World.FrameNumber >= markerFrame, "chase, 0083 branch and 0084 marker");
         }
-        finally { main.UpdateCompleted -= Capture; }
+        finally
+        {
+            main.UpdateCompleted -= Capture;
+            if (initial is not null) initial.WorldChanged -= Observe;
+        }
+        host.AssertHealthy();
         // A title receipt and the first scene update can share one production completion.
         AssertThat(samples.Count > 0).IsTrue();
-        int start = samples[0].Frame == 0 ? 1 : 0;
-        if (start == 1) AssertThat(samples[0].Owner).IsEqual((448, 288, 2));
-        AssertThat(samples.Count >= start + 3).IsTrue();
-        var first = samples[start];
-        var branch = samples[start + 1];
-        var last = samples[start + 2];
-        AssertThat((first.Frame, branch.Frame, last.Frame)).IsEqual((1u, 2u, 3u));
-        AssertThat(first.Entering).IsFalse();
-        AssertThat(first.Blocker).IsEqual((464, 296, 2));
-        AssertThat(first.Owner).IsEqual(floating ? (456, 292, 3) : (448, 288, 3));
-        var draw = first.Plan.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2);
-        AssertThat((draw.Left, draw.SortY)).IsEqual(floating ? (96, 93) : (88, 89));
-        AssertThat(branch.Owner.Entry).IsEqual(floating ? 6 : 4);
-        AssertThat(branch.Marker.State).IsEqual(0);
-        AssertThat(last.Owner.Entry).IsEqual(floating ? 6 : 5);
-        AssertThat(last.Marker).IsEqual(floating ? (0, 0, 0) : (496, 328, 1));
-        var placed = last.Plan.Commands.SingleOrDefault(c => c.Source == SceneDrawSource.Object && c.ObjectId == 4);
-        AssertThat(placed is not null).IsEqual(!floating);
-        if (!floating) AssertThat((placed!.ResourceId, placed.Left, placed.SortY)).IsEqual((11, 136, 129));
+        if (restored && samples[0].Frame == 0)
+        {
+            AssertThat(samples[0].Owner).IsEqual((448, 288, 2));
+            samples.RemoveAt(0);
+        }
+        AssertThat(samples.Count >= markerFrame).IsTrue();
+        for (int i = 0; i < markerFrame; i++)
+            AssertThat(samples[i].Frame).IsEqual((uint)i + 1);
+        return samples;
     }
 
-    private static async Task CheckOutcome(WorldBoundaryHost host, bool blocked, (int X, int Y) start)
+    private static void CheckOutcome(Sample chase, bool blocked, (int X, int Y) start)
     {
-        var main = host.Main;
-        var world = main.Dynamic!.World;
-        var chaser = world.Objects[1];
         var expected = blocked ? start : (start.X + 8, start.Y + 4);
-        AssertThat((chaser.X, chaser.Y, chaser.AutoEntry)).IsEqual((expected.Item1, expected.Item2, 3));
-        var draw = main.WorldRenderPlan!.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2);
+        AssertThat(chase.Owner).IsEqual((expected.Item1, expected.Item2, 3));
+        var draw = chase.Plan.Commands.Single(c => c.Source == SceneDrawSource.Object && c.ObjectId == 2);
         AssertThat((draw.Left, draw.SortY)).IsEqual(blocked ? (88, 89) : (96, 93));
-        await CheckMarker(host, blocked);
     }
 
-    private static async Task CheckMarker(WorldBoundaryHost host, bool blocked)
+    private static void CheckMarker(Sample chase, Sample branch, Sample last, bool blocked)
     {
-        var main = host.Main;
-        var world = main.Dynamic!.World;
-        var chaser = world.Objects[1];
-        var marker = world.Objects[3];
-        uint frame = world.FrameNumber;
-        await host.WaitFor(() => world.FrameNumber != frame, "0083 measures displacement");
-        AssertThat(world.FrameNumber).IsEqual(frame + 1);
-        AssertThat(chaser.AutoEntry).IsEqual(blocked ? 4 : 6);
-        AssertThat(marker.State).IsEqual(0);
-        await host.WaitFor(() => world.FrameNumber != frame + 1, "0084 places the marker only on success");
-        AssertThat(world.FrameNumber).IsEqual(frame + 2);
-        AssertThat(chaser.AutoEntry).IsEqual(blocked ? 5 : 6);
-        AssertThat(marker.State).IsEqual(blocked ? 1 : 0);
-        var placed = main.WorldRenderPlan!.Commands.SingleOrDefault(c => c.Source == SceneDrawSource.Object && c.ObjectId == 4);
+        AssertThat(branch.Frame).IsEqual(chase.Frame + 1);
+        AssertThat(branch.Owner.Entry).IsEqual(blocked ? 4 : 6);
+        AssertThat(branch.Marker.State).IsEqual(0);
+        AssertThat(branch.Plan.Commands.Any(c => c.Source == SceneDrawSource.Object && c.ObjectId == 4)).IsFalse();
+        AssertThat(last.Frame).IsEqual(chase.Frame + 2);
+        AssertThat(last.Owner.Entry).IsEqual(blocked ? 5 : 6);
+        AssertThat(last.Marker.State).IsEqual(blocked ? 1 : 0);
+        var placed = last.Plan.Commands.SingleOrDefault(c => c.Source == SceneDrawSource.Object && c.ObjectId == 4);
         AssertThat(placed is not null).IsEqual(blocked);
         if (blocked)
         {
-            AssertThat((marker.X, marker.Y)).IsEqual((world.Leader.X - 16, world.Leader.Y + 8));
+            AssertThat((last.Marker.X, last.Marker.Y)).IsEqual((last.Leader.X - 16, last.Leader.Y + 8));
             AssertThat((placed!.ResourceId, placed.Left, placed.SortY)).IsEqual((11, 136, 129));
         }
-        host.AssertHealthy();
     }
 
     private static SyntheticCampaignFixture Campaign(bool restored, bool floating, string? move = null)

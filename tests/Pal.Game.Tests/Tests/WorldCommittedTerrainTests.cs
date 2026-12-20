@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -144,16 +145,36 @@ public class WorldCommittedTerrainTests
         AssertThat(main.WorldCash!.Cash).IsEqual(wall ? 13u : 7u);
 
         // State 1 is non-blocking. The same cell must now agree for real directional input.
-        uint frame = world.FrameNumber;
-        host.Press(Key.Down);
-        await host.WaitFor(() => world.FrameNumber != frame, "first south step on the committed terrain");
-        host.Release(Key.Down);
-        AssertThat(((int)world.Leader.X, (int)world.Leader.Y)).IsEqual(wall ? (192, 144) : (176, 152));
-        host.Press(Key.Right);
-        await host.WaitFor(() => world.Leader.Direction == 3, "free east step after placement");
-        host.Release(Key.Right);
-        AssertThat(((int)world.Leader.X, (int)world.Leader.Y)).IsEqual(wall ? (208, 152) : (192, 160));
+        await CheckStep(Key.Down, 0, wall ? (192, 144) : (176, 152), !wall, "first south step on the committed terrain");
+        await CheckStep(Key.Right, 3, wall ? (208, 152) : (192, 160), true, "free east step after placement");
         AssertThat(main.WorldCash.Cash).IsEqual(wall ? 13u : 7u);
+
+        async Task CheckStep(Key key, int direction, (int X, int Y) expected, bool walking, string reason)
+        {
+            uint start = world.FrameNumber;
+            uint last = start;
+            var steps = new List<(uint Frame, int X, int Y, int Direction, bool Walking)>();
+            void Capture()
+            {
+                if (world.FrameNumber == last || steps.Count == 2) return;
+                last = world.FrameNumber;
+                var leader = world.Leader;
+                steps.Add((last - start, leader.X, leader.Y, leader.Direction, session.Current.IsWalking));
+                // WaitFor can resume after several world ticks. Release on the first, even against a wall.
+                if (steps.Count == 1) host.Release(key);
+            }
+            main.UpdateCompleted += Capture;
+            try
+            {
+                host.Press(key);
+                await host.WaitFor(() => steps.Count == 2, reason);
+            }
+            finally { main.UpdateCompleted -= Capture; }
+
+            AssertThat(steps[0]).IsEqual((1u, expected.X, expected.Y, direction, walking));
+            AssertThat(steps[1]).IsEqual((2u, expected.X, expected.Y, direction, false));
+            AssertThat(((int)world.Leader.X, (int)world.Leader.Y)).IsEqual(expected);
+        }
     }
 
     private static SyntheticCampaignFixture Campaign(bool wall, string before, bool hot = false)
