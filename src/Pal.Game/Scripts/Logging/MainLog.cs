@@ -162,6 +162,12 @@ internal static partial class MainLog
     public static partial void TitleMenuStarted(ILogger logger, string phase, string cutsceneManifest);
 
     [LoggerMessage(
+        EventName = "TitleSplashPaletteMissing",
+        Level = LogLevel.Warning,
+        Message = "Skipping title splash: day palette {PaletteId} is absent from the world manifest.")]
+    public static partial void TitleSplashPaletteMissing(ILogger logger, int paletteId);
+
+    [LoggerMessage(
         EventName = "TitleNewGameStarted",
         Level = LogLevel.Information,
         Message = "Title new game started: SceneId={SceneId}, MapId={MapId}")]

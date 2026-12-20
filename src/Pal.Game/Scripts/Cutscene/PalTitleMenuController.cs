@@ -76,7 +76,7 @@ public sealed class PalTitleMenuController
     private readonly Func<int, int>? getSlotSavedTimes;
     private readonly Func<string, bool> tryStartVideo;
     private readonly Func<bool, bool> updateVideo;
-    private readonly Func<int, bool, PaletteRgb[]>? paletteLoader;
+    private readonly Func<int, bool, PaletteRgb[]?>? paletteLoader;
     private readonly List<string> aviFallbacks = new();
 
     private const int SplashFrameMs = 85;
@@ -109,7 +109,7 @@ public sealed class PalTitleMenuController
         Func<int, bool> isSlotOccupied,
         Func<string, bool>? tryStartVideo = null,
         Func<bool, bool>? updateVideo = null,
-        Func<int, bool, PaletteRgb[]>? paletteLoader = null,
+        Func<int, bool, PaletteRgb[]?>? paletteLoader = null,
         Func<int, int>? getSlotSavedTimes = null)
     {
         this.player = player ?? throw new ArgumentNullException(nameof(player));
@@ -397,9 +397,15 @@ public sealed class PalTitleMenuController
         }
         aviFallbacks.Add("2.avi");
 
+        splashPalette = paletteLoader?.Invoke(TitleSplashPaletteId, false);
+        // PAL_SplashScreen returns before starting music or waiting for input if PAT 1 is absent.
+        if (paletteLoader is not null && splashPalette is null)
+        {
+            EnterMainMenu();
+            return;
+        }
         Phase = TitleMenuPhase.IntroTitleSplash;
         ActivePaletteId = TitleSplashPaletteId;
-        splashPalette = paletteLoader?.Invoke(ActivePaletteId, false);
         ApplySplashBrightness();
         var upper = player.Manifest?.LoadFbpImage(TitleSplashFbpPrimaryId);
         var lower = player.Manifest?.LoadFbpImage(TitleSplashFbpSecondaryId);
@@ -415,7 +421,8 @@ public sealed class PalTitleMenuController
     {
         ActivePaletteId = paletteId;
         if (paletteLoader is not null)
-            compositor.Palette.SetPalette(paletteLoader(paletteId, false));
+            compositor.Palette.SetPalette(paletteLoader(paletteId, false)
+                ?? throw new InvalidOperationException($"Required title palette {paletteId} is absent."));
     }
 
     private void ApplySplashBrightness()
