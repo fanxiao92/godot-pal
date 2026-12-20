@@ -361,7 +361,7 @@ public partial class PrepareCampaignData : Node
                 wordsDatRawHex[id] = RequiredString(w, "rawHex");
             }
 
-            return new PalCampaignData
+            var campaign = new PalCampaignData
             {
                 FormatVersion = formatVersion,
                 Profile = profile,
@@ -386,6 +386,8 @@ public partial class PrepareCampaignData : Node
                 WordsDat = wordsDat,
                 WordsDatRawHex = wordsDatRawHex,
             };
+            campaign.ValidateEnemyTeamObjectReferences();
+            return campaign;
         }
     }
 

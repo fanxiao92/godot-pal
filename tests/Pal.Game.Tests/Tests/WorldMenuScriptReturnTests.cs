@@ -1,11 +1,17 @@
 using System;
+using System.Buffers.Binary;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using GdUnit4;
 using Godot;
 using Pal.Core.Battle;
 using Pal.Core.Menu;
+using Pal.Extract;
 using Pal.Game.Battle;
+using Pal.Game.Cutscene;
+using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
@@ -17,6 +23,80 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldMenuScriptReturnTests
 {
+    [TestCase("zh-Hans", "合成草", "测试术", Timeout = 20000)]
+    [TestCase("en", "Mint", "Pulse", Timeout = 20000)]
+    public async Task Prepared_win95_words_prices_and_learned_magic_reach_new_game(string language, string item, string magic)
+    {
+        static void Word(byte[] bytes, int index, ushort value) =>
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(index * 2), value);
+
+        var objects = new byte[7 * 14];
+        Word(objects, 7 + 1, 37);
+        Word(objects, 7 + 6, 32);
+        Word(objects, 14, 1);
+        Word(objects, 14 + 2, 5); // On success, reuse the shop's one-coin continuation.
+        Word(objects, 14 + 3, 6); // On use, end without granting a coin.
+        Word(objects, 14 + 6, 1);
+        var stores = new byte[36];
+        Word(stores, 9, 1);
+        var roles = new byte[900];
+        for (ushort r = 0; r < 6; r++)
+        {
+            Word(roles, 6 + r, r);
+            Word(roles, 12 + r, (ushort)(r + 1));
+            Word(roles, 36 + r, 1);
+            Word(roles, 42 + r, 100);
+            Word(roles, 48 + r, 50);
+            Word(roles, 54 + r, 100);
+            Word(roles, 60 + r, 50);
+            Word(roles, 384 + r, 3);
+        }
+        Word(roles, 192, 2);
+        var magics = new byte[64];
+        Word(magics, 16 + 12, 8);
+        var document = CampaignDataExporter.BuildFromChunks(objects, null, stores, new byte[70], new byte[10], roles,
+            magics, new byte[12], new byte[20], new byte[40], new byte[100], new byte[200], [],
+            "[BEGIN WORDS]\n1=合成草\n2=测试术\n[END WORDS]"u8.ToArray(),
+            "[BEGIN WORDS]\n1=Mint\n2=Pulse\n[END WORDS]"u8.ToArray());
+        CampaignDataExporter.ValidateDocument(document);
+        string json = document.ToJsonString();
+        string identity = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+        var campaign = PrepareCampaignData.ParseCampaignData(json, identity);
+        AssertThat(campaign.ObjectVariant).IsEqual("win95");
+        using var fixture = ShopCampaign(1, false).WithSourceIdentity(identity)
+            .WithRoles(rows => { rows.Clear(); rows.AddRange(campaign.Roles); }).Build();
+        AssertThat(ResourceSaver.Save(campaign, fixture.CampaignDataUri)).IsEqual(Error.Ok);
+        string saves = $"user://prepared-{fixture.Guid}";
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language, saves, titleMenu: true,
+            battleSeed: 1, settingsPath: saves + "/settings.json"));
+        var main = host.Main;
+        await Press(host, Key.Enter);
+        AssertThat(main.TitleMenuSnapshot!.Phase).IsEqual(TitleMenuPhase.MainMenu);
+        await Press(host, Key.Enter);
+        await host.WaitFor(() => main.Dynamic is { BlocksSceneUpdates: false, World.EnteringScene: false }
+            && main.ActiveWorldTransition is null, "new game accepts search");
+        AssertThat(main.SelectedLanguage).IsEqual(language);
+        await Press(host, Key.Enter);
+        await host.WaitFor(() => main.Shop?.Mode == ExplorationShopMode.BuyList, "open prepared store");
+        AssertThat(main.Shop!.BuyRowsView()[0].Name).IsEqual(item);
+        await BuyAndClose(host, 1, 37);
+        await host.WaitFor(() => main.WorldCash!.Cash == 264 && !main.Dynamic!.BlocksSceneUpdates, "shop continuation");
+
+        await Press(host, Key.Escape);
+        var menu = main.Menu!;
+        await Press(host, Key.Down);
+        AssertThat(menu.Entries[menu.SelectedEntry].Page).IsEqual(ExplorationMenuPage.Magic);
+        await Press(host, Key.Enter);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicList);
+        AssertThat(menu.MagicListView().Single().Name).IsEqual(magic);
+        await Press(host, Key.Enter);
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MagicTargets);
+        AssertThat(main.RoleLiveState!.Roles[0].Mp).IsEqual(50);
+        await Press(host, Key.Enter);
+        AssertThat(main.RoleLiveState.Roles[0].Mp).IsEqual(42);
+        AssertThat(main.WorldCash!.Cash).IsEqual(265u);
+    }
+
     [TestCase(0, false, 201, 20)]
     [TestCase(1, false, 101, 100)]
     [TestCase(0, true, 201, 20)]

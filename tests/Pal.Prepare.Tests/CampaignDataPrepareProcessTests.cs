@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json.Nodes;
 using Pal.Extract;
 using Xunit;
 
@@ -75,6 +76,27 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
         Assert.False(Directory.Exists(output));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Editor_rejects_missing_team_object_before_publishing_even_with_a_live_template(bool truncate)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(Source))!.AsObject();
+        var objects = document["objects"]!.AsArray();
+        if (truncate)
+            while (objects.Count > 8) objects.RemoveAt(objects.Count - 1);
+        else
+            objects.RemoveAt(8);
+        File.WriteAllText(Source, document.ToJsonString());
+        Directory.CreateDirectory(output);
+
+        var result = await Editor("--campaign-input", Input, "--campaign-output", output);
+        Assert.True(result.ExitCode == 1, result.Text);
+        Assert.Contains("Enemy team 0 slot 0 references missing object 8.", result.Text);
+        Assert.DoesNotContain(Marker, result.Text);
+        Assert.Empty(Directory.GetFileSystemEntries(output));
+    }
+
     [Fact]
     public async Task Editor_rejects_malformed_json_without_partial_publication()
     {
@@ -102,7 +124,9 @@ public sealed class CampaignDataPrepareProcessTests : IDisposable
 
         byte[] stores = new byte[2 * 18];
         WriteWord(stores, 0, 7);
-        byte[] enemies = new byte[2 * 70];
+        byte[] enemies = new byte[9 * 70];
+        WriteWord(enemies, 11, 75); // object 8 names template 0
+        WriteWord(enemies, 8 * 35 + 11, 40); // same-number template must not substitute for object 8
         WriteWord(enemies, 34, 6); // collectValue
         byte[] teams = new byte[2 * 10];
         WriteWord(teams, 0, 8);

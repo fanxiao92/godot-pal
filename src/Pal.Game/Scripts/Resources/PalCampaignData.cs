@@ -35,6 +35,27 @@ public partial class PalCampaignData : Resource
     [Export] public Dictionary<int, string> WordsDat { get; set; } = new();
     [Export] public Dictionary<int, string> WordsDatRawHex { get; set; } = new();
 
+    internal void ValidateEnemyTeamObjectReferences()
+    {
+        // Exported teams name OBJECT records, never direct enemy templates with the same number.
+        if (Profile != "faithful-campaign" || EnemyTeams is null) return;
+        var objectIds = new System.Collections.Generic.HashSet<int>();
+        if (Objects is not null)
+            foreach (var obj in Objects)
+                if (obj is not null) objectIds.Add(obj.ObjectId);
+
+        foreach (var team in EnemyTeams)
+        {
+            if (team?.Enemies is null) continue;
+            for (int slot = 0; slot < team.Enemies.Length; slot++)
+            {
+                int id = team.Enemies[slot];
+                if (id is 0 or 0xFFFF || objectIds.Contains(id)) continue;
+                throw new System.IO.InvalidDataException($"Enemy team {team.TeamId} slot {slot} references missing object {id}.");
+            }
+        }
+    }
+
     public Vector2I GetEnemyPosition(int slot, int maxEnemyIndex)
     {
         int index = slot * 5 + maxEnemyIndex;
