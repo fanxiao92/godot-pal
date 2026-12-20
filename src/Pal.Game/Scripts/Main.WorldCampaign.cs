@@ -441,7 +441,11 @@ public partial class Main
         {
             if (shop is { Mode: not ExplorationShopMode.Closed })
             {
-                if (pendingShopInput.ConsumeNext() is { } key)
+                var action = pendingShopInput.ConsumeNext();
+                bool frameEndMenu = action == ExplorationMenuKey.Cancel && shop.Mode == ExplorationShopMode.BuyList
+                    && worldShopIsAuto && dynamicSession.PendingAutoShopRequest is { IsBuy: true } request
+                    && request.Id == shopRequestId && ActiveWorldTriggerScript is null && dynamicSession.PendingAutoTransition is null;
+                if (action is { } key)
                     shop.Press(key);
 
                 if (shop.Mode == ExplorationShopMode.Closed)
@@ -456,6 +460,10 @@ public partial class Main
                     FreeWorldShopView();
                     if (Display is not null) BindDynamicDisplay();
                     MainLog.WorldShopClosed(logger);
+                    // PAL_StartFrame still sees kKeyMenu after a direct auto buy list returns.
+                    // Touch scripts clear it instead. Open once without queuing another key.
+                    if (frameEndMenu && WorldMenuOpenableState())
+                        ApplyWorldMenuInput(menuOpenPressed: true);
                 }
                 else
                 {

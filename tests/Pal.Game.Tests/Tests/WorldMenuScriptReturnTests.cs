@@ -40,8 +40,13 @@ public class WorldMenuScriptReturnTests
         AssertThat((request.IsBuy, request.StoreId, request.Position.SourceAddress)).IsEqual((true, store, 4));
         bool Receipt(Guid id) => auto ? session.AcknowledgeAutoShop(id) : script!.AcknowledgeShop(id);
         AssertThat(Receipt(Guid.NewGuid())).IsFalse();
-        await BuyAndClose(host, item, price);
+        await BuyAndClose(host, item, price, auto);
         AssertThat(Receipt(request.Id)).IsFalse();
+        if (auto)
+        {
+            await Press(host, Key.Escape);
+            AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+        }
         await host.WaitFor(() => main.WorldCash!.Cash == 301u - price && !session.BlocksSceneUpdates, "one post-shop coin");
         await host.AwaitUpdates(2);
         AssertThat(session.PendingAutoShopRequest).IsNull();
@@ -307,7 +312,7 @@ public class WorldMenuScriptReturnTests
         AssertThat(main.WorldInventory.GetAmount(202)).IsEqual(1);
     }
 
-    private static async Task BuyAndClose(WorldBoundaryHost host, int item, int price)
+    private static async Task BuyAndClose(WorldBoundaryHost host, int item, int price, bool auto = false)
     {
         var main = host.Main;
         var shop = main.Shop!;
@@ -324,7 +329,10 @@ public class WorldMenuScriptReturnTests
         AssertThat(shop.Mode).IsEqual(ExplorationShopMode.BuyList);
         AssertThat(main.WorldCash.Cash).IsEqual((uint)(300 - price));
         AssertThat(main.WorldInventory.GetAmount(item)).IsEqual(1);
-        await Press(host, Key.Escape);
+        if (auto)
+            await WorldMenuInputOwnershipTests.CancelBuyList(host, true, item, 1, (uint)(300 - price));
+        else
+            await Press(host, Key.Escape);
         AssertThat(shop.Mode).IsEqual(ExplorationShopMode.Closed);
         AssertThat(main.ShopView).IsNull();
     }
