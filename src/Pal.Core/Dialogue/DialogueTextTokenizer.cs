@@ -17,6 +17,8 @@ public static class DialogueTextTokenizer
         for (int index = 0; index < text.Length; index++)
         {
             if (text[index] == '\\' && index + 1 < text.Length) { index++; continue; }
+            if (text[index] == '$' && text.Length - index >= 3) { index += 2; continue; }
+            if (text[index] == '~') break;
             if (text[index] == ')') frame = 1;
             else if (text[index] == '(') frame = 2;
         }
@@ -51,26 +53,38 @@ public static class DialogueTextTokenizer
                 case ')':
                 case '(': continue;
                 case '~':
-                    // TEXT_DisplayText: unlike '$', multiply before integer division, then end the line.
-                    int units = 0;
-                    for (int digit = 0; digit < 2 && index < text.Length && char.IsAsciiDigit(text[index]); digit++)
-                        units = units * 10 + text[index++] - '0';
                     return new DialogueTextLine(Array.AsReadOnly(tokens.ToArray()), color, delay, GetPromptFrame(text))
                     {
-                        AutoAdvanceMilliseconds = units * 80 / 7
+                        AutoAdvanceMilliseconds = ReadDelay(text, index, value)
                     };
                 case '$':
-                    if (index + 1 >= text.Length || !char.IsAsciiDigit(text[index]) || !char.IsAsciiDigit(text[index + 1]))
-                        throw new InvalidDataException("The '$' delay control requires exactly two decimal digits.");
-                    int sourceDelay = (text[index] - '0') * 10 + text[index + 1] - '0';
+                    if (text.Length - index < 2 || text[index] is '+' or '-' || char.IsWhiteSpace(text[index]))
+                        throw new InvalidDataException("The '$' delay control requires two following characters and does not support signs or leading whitespace.");
+                    // TEXT_DisplayText reads the whole decimal prefix, but steps past only two characters.
+                    delay = ReadDelay(text, index, value);
                     index += 2;
-                    delay = sourceDelay * 10 / 7 * 8;
                     continue;
                 default:
                     tokens.Add(new DialogueTextToken(value.ToString(), color, delay)); continue;
             }
         }
         return new DialogueTextLine(Array.AsReadOnly(tokens.ToArray()), color, delay, GetPromptFrame(text));
+    }
+
+    private static int ReadDelay(string text, int index, char control)
+    {
+        try
+        {
+            int units = 0;
+            while (index < text.Length && char.IsAsciiDigit(text[index]))
+                units = checked(units * 10 + (text[index++] - '0'));
+            // Only '$' truncates to whole ticks before converting to milliseconds.
+            return control == '$' ? checked(units * 10 / 7 * 8) : checked(units * 80 / 7);
+        }
+        catch (OverflowException exception)
+        {
+            throw new InvalidDataException("Dialogue delay exceeds the supported integer range.", exception);
+        }
     }
 
     private static int Toggle(int current, int selected) => current == selected ? DefaultColor : selected;
