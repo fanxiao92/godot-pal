@@ -41,6 +41,27 @@ public sealed class BattleTurnStartScriptTests
     }
 
     [Theory]
+    [InlineData(1000, 100u)]
+    [InlineData(1001, 140u)]
+    public void Opening_only_continues_the_scan_if_the_last_word_is_still_prebattle(int word, uint cash)
+    {
+        var battle = Start(1, 4,
+            (0x89, """{"op":"setBattleResult","result":1}"""),
+            (0x89, $$"""{"op":"setBattleResult","result":{{word}}}"""),
+            (0, Keep),
+            (0x1E, """{"op":"changeCash","amount":40,"to":"L0005"}"""),
+            (0, Keep));
+        Assert.Equal(word, battle.Current.ScriptBattleResult);
+        Assert.Equal(cash, battle.State.Cash);
+        Assert.Null(battle.Result);
+        Assert.Equal(0x12345678u, battle.RandomState);
+        battle.SelectAttack(0, 0);
+        Assert.True(battle.Advance());
+        Assert.Equal(0, battle.Current.Enemies[0].Hp);
+        Assert.Equal(1, battle.Current.Enemies[1].Hp);
+    }
+
+    [Theory]
     [InlineData(false, ClassicBattlePhase.Lost, 1, 21)]
     [InlineData(true, ClassicBattlePhase.Escaped, 65535, 22)]
     public void Later_turn_runs_the_second_slot_after_loss_before_delivering_the_final_result(
@@ -63,6 +84,26 @@ public sealed class BattleTurnStartScriptTests
         Assert.Equal(word, result.ScriptResultWord);
         Assert.Equal(new[] { (1, 0), (4, 1), (2, 0), (5, 1) },
             result.ScriptOutcomes.Select(s => (s.ScriptAddress, s.Caller)));
+    }
+
+    [Fact]
+    public void Later_turn_last_slot_can_resume_after_the_first_slot_forced_a_loss()
+    {
+        var battle = Start(1, 4,
+            (1, AdvanceEntry),
+            (0x89, """{"op":"setBattleResult","result":1}"""),
+            (0, Keep),
+            (1, AdvanceEntry),
+            (0x89, """{"op":"setBattleResult","result":1000}"""),
+            (0, Keep));
+        battle.SelectDefend(0);
+        ContinueAfterActions(battle);
+        Assert.Null(battle.Result);
+        Assert.Equal(1000, battle.Current.ScriptBattleResult);
+        battle.SelectAttack(0, 1);
+        Assert.True(battle.Advance());
+        Assert.Equal(2, battle.Current.Round);
+        Assert.Equal(0, battle.Current.Enemies[1].Hp);
     }
 
     [Theory]

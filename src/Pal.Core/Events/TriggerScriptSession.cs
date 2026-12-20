@@ -196,7 +196,8 @@ public sealed partial class TriggerScriptSession
     public int? LastTransformedItemId { get; private set; }
     /// <summary>Optional explicitly bound in-battle session (takes precedence alongside PendingBattle).</summary>
     private ClassicBattleSession? _boundBattle;
-    public ClassicBattleSession? ActiveBattle => _boundBattle ?? _setupLifecycle?.ActiveCombat;
+    private ClassicBattleSession.ScriptResultScope _standaloneResult;
+    public ClassicBattleSession? ActiveBattle => _standaloneResult.Owner ?? _boundBattle ?? _setupLifecycle?.ActiveCombat;
     /// <summary>Optional mutable lprgMagic table consumed by 0x0042/0x0057/0x0066/0x0088.</summary>
     public BattleMagicTable? MagicTable { get; set; }
     /// <summary>Optional lprgEnemy template table consumed by 0x0064/0x009E/0x009F.</summary>
@@ -213,13 +214,20 @@ public sealed partial class TriggerScriptSession
     public int RunBattleScript(int scriptAddress, int caller, ClassicBattleSession battle)
     {
         ArgumentNullException.ThrowIfNull(battle);
+        if (BlocksSceneUpdates) throw new InvalidOperationException("A trigger call is already active.");
         var previous = _boundBattle;
         _boundBattle = battle;
+        _standaloneResult = new(battle);
         try
         {
             StartAtAddress(scriptAddress, caller);
             battle.ActivatePendingHiding();
             return ReturnEntry;
+        }
+        catch
+        {
+            ReleaseStandaloneResult();
+            throw;
         }
         finally
         {
@@ -1320,7 +1328,35 @@ public sealed partial class TriggerScriptSession
                 ? entry : kind == ClassicBattleHookKind.FriendDeath ? player.FriendDeathScript : player.DyingScript;
     }
 
+    private void ReleaseStandaloneResult()
+    {
+        _standaloneResult.Dispose();
+        _standaloneResult = default;
+    }
+
     private void Continue()
+    {
+        if (_standaloneResult.Owner is null)
+        {
+            RunCommands();
+            return;
+        }
+        // An acknowledgement resumes this same invocation. Suspension is not a return.
+        try
+        {
+            RunCommands();
+            if (Phase != TriggerScriptPhase.Completed) return;
+            _standaloneResult.Complete();
+        }
+        catch
+        {
+            ReleaseStandaloneResult();
+            throw;
+        }
+        ReleaseStandaloneResult();
+    }
+
+    private void RunCommands()
     {
         while (true)
         {

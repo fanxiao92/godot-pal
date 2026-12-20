@@ -461,6 +461,7 @@ public sealed partial class ClassicBattleSession
         if (Current.Phase == ClassicBattlePhase.RoleHook)
             throw new InvalidOperationException("A role hook is pending; acknowledge it before advancing the battle.");
         if (Current.Phase != ClassicBattlePhase.Resolving) return false;
+        using var results = new ScriptResultScope(this);
         var entry = queue[actionIndex];
         if (entry.Side == ClassicBattleSide.Player)
         {
@@ -606,6 +607,7 @@ public sealed partial class ClassicBattleSession
             {
                 if (runEnemyScript is not null && enemyReadyScripts[entry.ActorIndex] != 0)
                     enemyReadyScripts[entry.ActorIndex] = runEnemyScript(enemyReadyScripts[entry.ActorIndex], entry.ActorIndex);
+                SettleScriptOutcome();
                 if (Completion is not null) { Publish(); return true; }
                 if (enemyHp[entry.ActorIndex] > 0 && hidingTime <= 0)
                 {
@@ -725,6 +727,7 @@ public sealed partial class ClassicBattleSession
 
     private void SettleRoundOrFinish()
     {
+        SettleScriptOutcome();
         if (Completion is not null || HasPendingNextRound) return;
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) Finish(ClassicBattlePhase.Won);
         else if (playerHp.All(hp => hp == 0)) Finish(ClassicBattlePhase.Lost);
@@ -736,7 +739,7 @@ public sealed partial class ClassicBattleSession
             // fight.c 1611-1664: run end-of-round player poisons + status decrements, then enemy
             // poisons + status decrements. A wipe here can still be reversed by the
             // turn-start scripts (fight.c:1664-1692) before the next frame checks loss.
-            SettleEndOfRoundPoisonsAndStatuses();
+            using (new ScriptResultScope(this)) SettleEndOfRoundPoisonsAndStatuses();
             if (Completion is not null) return;
             if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
 
@@ -750,8 +753,8 @@ public sealed partial class ClassicBattleSession
     internal bool RunOpeningScripts()
     {
         if (!openingPending) return false;
-        openingPending = false;
         BeginNextRound(opening: true);
+        openingPending = false;
         Publish();
         return true;
     }
@@ -762,6 +765,7 @@ public sealed partial class ClassicBattleSession
         if (hidingTime > 0) hidingTime--;
         if (hidingTime == 0 && runEnemyScript is not null)
         {
+            using var results = new ScriptResultScope(this);
             // Only a zero-to-live transition during this scan can undo a death. A stale
             // positive role snapshot must not revive a member whose combat HP is zero.
             Span<bool> deadAtTurnStart = stackalloc bool[players.Length];
@@ -780,12 +784,13 @@ public sealed partial class ClassicBattleSession
                 if (enemyTurnStartScripts[i] != 0)
                     enemyTurnStartScripts[i] = runEnemyScript(enemyTurnStartScripts[i], i);
                 // Only battle.c's pre-battle pass stops early. In fight.c a later slot can overwrite the result.
-                if (opening && Completion is not null) return;
+                if (opening && (pendingScriptOutcome is not null || scriptBattleResult == 1000)) break;
             }
             for (int i = 0; i < players.Length; i++)
                 if (deadAtTurnStart[i] && boundRoleLiveState is not null
                     && boundRoleLiveState.Roles.TryGetValue(players[i].RoleId, out var revived) && revived.Hp > 0)
                     playerHp[i] = revived.Hp;
+            SettleScriptOutcome();
             if (Completion is not null) return;
         }
         if (Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0)) { Finish(ClassicBattlePhase.Won); return; }
@@ -842,6 +847,7 @@ public sealed partial class ClassicBattleSession
 
     private bool Hook(ClassicBattleRoleHook hook)
     {
+        pendingScriptOutcome = null;
         pendingRoleHook = hook;
         Current = Current with { Phase = ClassicBattlePhase.RoleHook, PendingRoleHook = hook };
         return true;
@@ -1329,6 +1335,9 @@ public sealed partial class ClassicBattleSession
 
     private void Finish(ClassicBattlePhase outcome)
     {
+        // fight.c:810-815,873-878 restores OnGoing on return from either role hook.
+        // Keep the raw script word, but let the receipt check survivors before settling.
+        if (pendingRoleHook is not null) return;
         if (outcome == ClassicBattlePhase.Won && Enumerable.Range(0, enemyCount).All(i => enemyHp[i] == 0))
             EmitBattleSfx(BattleSfxKind.EnemiesCleared, BattleSfxIds.EnemiesCleared);
         Current = Current with { Phase = outcome };

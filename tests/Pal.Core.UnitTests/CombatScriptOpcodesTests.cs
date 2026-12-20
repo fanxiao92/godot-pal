@@ -143,6 +143,48 @@ public sealed class CombatScriptOpcodesTests
         Assert.Equal(ClassicBattlePhase.Won, battle.Current.Phase);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Standalone_nested_result_waits_for_the_outer_choice_before_committing(bool resume)
+    {
+        var events = BuildEvents(8, cmds =>
+        {
+            SetCmd(cmds, 1, 4, """{"op":"call","to":"L0005","eventObjectId":1}""", 8);
+            SetCmd(cmds, 2, 10, """{"op":"confirmNoJump","to":"L0004"}""", 8);
+            SetCmd(cmds, 3, 0x89, """{"op":"setBattleResult","result":1000}""", 8);
+            SetCmd(cmds, 5, 0x89, """{"op":"setBattleResult","result":1}""", 8);
+        });
+        var battle = ClassicBattleSession.CreateWithCombatScripts(new([MakePlayer()], [MakeEnemy()]), new FixedRandom());
+        var session = new TriggerScriptSession(events, Language(), random: new FixedRandom());
+        session.RunBattleScript(1, 0, battle);
+        Assert.Equal(1, battle.Current.ScriptBattleResult);
+        Assert.Null(battle.Completion);
+        var choice = session.PendingConfirm!;
+        Assert.True(session.AcknowledgeConfirm(choice.Id, resume));
+        Assert.False(session.AcknowledgeConfirm(choice.Id, resume));
+        Assert.Equal(resume ? 1000 : 1, battle.Current.ScriptBattleResult);
+        if (resume)
+        {
+            Assert.Null(battle.Completion);
+            battle.SelectAttack(0, 0);
+            Assert.True(battle.ResolveNextAction());
+            Assert.Equal(ClassicBattleSide.Enemy, battle.Current.LastAction!.Attacker);
+            Assert.Equal(100, battle.Current.EnemyHp);
+            Assert.Null(battle.Completion);
+            Assert.True(battle.ResolveNextAction());
+            Assert.Equal(ClassicBattleSide.Player, battle.Current.LastAction!.Attacker);
+            Assert.True(battle.Current.EnemyHp < 100);
+        }
+        else
+        {
+            Assert.Equal(ClassicBattlePhase.Lost, battle.Completion!.Outcome);
+            Assert.Null(battle.Current.SelectingPlayerIndex);
+            Assert.False(battle.ResolveNextAction());
+            Assert.Throws<InvalidOperationException>(() => battle.SelectAttack(0, 0));
+        }
+    }
+
     [Fact]
     public void Group1_playerFlee_0x003A_escapes_normal_battle_and_jumps_on_boss()
     {

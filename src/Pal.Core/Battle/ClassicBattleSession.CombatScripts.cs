@@ -121,8 +121,7 @@ public sealed partial class ClassicBattleSession
     {
         if (isBossBattle) return false;
         EmitBattleSfx(BattleSfxKind.PlayerEscape, BattleSfxIds.Escape, actorIndex: movingPlayerIndex);
-        Finish(ClassicBattlePhase.Escaped);
-        Publish();
+        WriteScriptOutcome(ClassicBattlePhase.Escaped);
         return true;
     }
 
@@ -565,25 +564,64 @@ public sealed partial class ClassicBattleSession
         }
     }
 
-    /// <summary>script.c 0x0089 setBattleResult: stores raw BATTLERESULT word and settles terminal outcomes.</summary>
+    private ClassicBattlePhase? pendingScriptOutcome;
+    private bool deferScriptOutcome;
+
+    // Actions and turn scans own their nested scripts. A standalone invocation owns
+    // its result until it actually returns, including across dialogue/choice pauses.
+    internal readonly struct ScriptResultScope : IDisposable
+    {
+        internal ClassicBattleSession? Owner { get; }
+
+        internal ScriptResultScope(ClassicBattleSession battle)
+        {
+            if (battle.deferScriptOutcome) return;
+            Owner = battle;
+            battle.deferScriptOutcome = true;
+        }
+
+        internal void Complete()
+        {
+            if (Owner?.pendingScriptOutcome is null) return;
+            Owner.SettleScriptOutcome();
+            Owner.Publish();
+        }
+
+        public void Dispose()
+        {
+            if (Owner is null) return;
+            Owner.pendingScriptOutcome = null;
+            Owner.deferScriptOutcome = false;
+        }
+    }
+
+    /// <summary>script.c:2563 stores the word; battle.c:774 checks the last write, not each instruction.</summary>
     public void SetScriptBattleResult(int resultWord)
     {
-        int word = unchecked((ushort)resultWord);
-        scriptBattleResult = word;
-        switch (word)
+        scriptBattleResult = unchecked((ushort)resultWord);
+        WriteScriptOutcome(scriptBattleResult switch
         {
-            case 0: // kBattleResultTerminated
-            case 3: // kBattleResultWon
-                Finish(ClassicBattlePhase.Won);
-                break;
-            case 1: // kBattleResultLost
-                Finish(ClassicBattlePhase.Lost);
-                break;
-            case 0xFFFF: // kBattleResultFleed
-                Finish(ClassicBattlePhase.Escaped);
-                break;
-        }
+            0 or 3 => ClassicBattlePhase.Won,
+            1 => ClassicBattlePhase.Lost,
+            0xFFFF => ClassicBattlePhase.Escaped,
+            1000 => null,
+            1001 when openingPending => null,
+            _ => pendingScriptOutcome
+        });
+    }
+
+    private void WriteScriptOutcome(ClassicBattlePhase? outcome)
+    {
+        pendingScriptOutcome = outcome;
+        if (!deferScriptOutcome) SettleScriptOutcome();
         Publish();
+    }
+
+    private void SettleScriptOutcome()
+    {
+        if (pendingScriptOutcome is not { } outcome) return;
+        pendingScriptOutcome = null;
+        Finish(outcome);
     }
 
     /// <summary>script.c 0x0021 inflictDamageToEnemy.</summary>
@@ -1248,9 +1286,7 @@ public sealed partial class ClassicBattleSession
     public void EnemyEscape()
     {
         EmitBattleSfx(BattleSfxKind.EnemyEscape, BattleSfxIds.Escape);
-        scriptBattleResult = 0;
-        Finish(ClassicBattlePhase.Won);
-        Publish();
+        SetScriptBattleResult(0);
     }
 
     /// <summary>script.c 0x006B blowAwayEnemies: g_Battle.iBlow = (SHORT)strength.</summary>
@@ -1708,6 +1744,7 @@ public sealed partial class ClassicBattleSession
                     if (useBound) boundPartyPoisons!.TryUpdateScriptEntry(roleId, j, nextEntry);
                     else playerPoisons[i][j] = slot with { ScriptEntry = nextEntry };
                     EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    SettleScriptOutcome();
                     if (Completion is not null) return;
                 }
             }
@@ -1736,6 +1773,7 @@ public sealed partial class ClassicBattleSession
                     int nextEntry = enemyPoisonRunner(scriptAddr, i);
                     enemyPoisons[i][j] = slot with { ScriptEntry = nextEntry };
                     EmitBattleSfx(BattleSfxKind.PoisonTick, 0, targetIndex: i);
+                    SettleScriptOutcome();
                     if (Completion is not null) return;
                     if (enemyHp[i] == 0) break;
                 }
