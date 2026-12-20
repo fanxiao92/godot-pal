@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -11,7 +12,10 @@ using Pal.Core.Events;
 using Pal.Core.Menu;
 using Pal.Game.Audio;
 using Pal.Game.Cutscene;
+using Pal.Game.Tests.Synthetic;
+using Pal.Tests.Fixtures;
 using static GdUnit4.Assertions;
+using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 
 namespace Pal.Game.Tests;
 
@@ -273,6 +277,347 @@ public class DesktopSettingsAndAudioMenuTests
             }
             CleanupUserDirectory(settingsDir);
             CleanupUserDirectory(saveRoot);
+        }
+    }
+
+    [TestCase(false, 2, "", "", Timeout = 20000)]
+    [TestCase(true, 2, "", "", Timeout = 20000)]
+    [TestCase(false, 3, ".tmp", "temp-open", Timeout = 20000)]
+    [TestCase(true, 3, ".tmp", "temp-open", Timeout = 20000)]
+    [TestCase(false, 5, ".bak", "backup-rename", Timeout = 20000)]
+    [TestCase(true, 5, ".bak", "backup-rename", Timeout = 20000)]
+    [TestCase(true, 3, "", "", Timeout = 20000)]
+    [TestCase(true, 5, "", "", Timeout = 20000)]
+    [TestCase(true, 2, ".tmp", "temp-open", Timeout = 20000)]
+    [TestCase(true, 4, "", "", Timeout = 20000)]
+    [TestCase(true, 6, "", "", Timeout = 20000)]
+    public async Task System_audio_edit_changes_only_its_row_and_cancel_neither_retries_nor_reverts(
+        bool fractional, int row, string blocker, string reason)
+    {
+        using var run = new SettingsRun();
+        var original = fractional ? new DesktopSettings(0.625, 0.375, 0.125) : new DesktopSettings(0.63, 0.38, 0.13);
+        var (key, edited, label) = row switch
+        {
+            2 => (Key.Enter, original with { MusicMuted = true }, "MUSIC: OFF"),
+            3 => (Key.Enter, original with { SoundMuted = true }, "SOUND: OFF"),
+            4 => (Key.Right, original with { MasterVolume = 0.73 }, "MASTER: 73%"),
+            5 => (Key.Right, original with { BgmVolume = 0.48 }, "BGM: 48%"),
+            6 => (Key.Right, original with { SfxVolume = 0.23 }, "SFX: 23%"),
+            _ => throw new ArgumentOutOfRangeException(nameof(row)),
+        };
+        AssertThat(run.Storage.Save(original)).IsEqual(new DesktopSettingsWriteResult(true, null));
+        byte[] before = File.ReadAllBytes(run.Path);
+        bool blocked = blocker.Length != 0;
+        if (blocked)
+        {
+            Directory.CreateDirectory(run.Path + blocker);
+            File.WriteAllText(run.Path + blocker + "/marker", "keep");
+        }
+
+        using var logs = new FakeLoggerFactory();
+        using (var host = new WorldBoundaryHost(run.Config, logs))
+        {
+            var main = host.Main;
+            await host.WaitFor(() => main.Dynamic!.World.FrameNumber > 0, "first exploration update");
+            await Tap(host, Key.Escape, Key.Up, Key.Enter);
+            AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.SystemItems);
+            AssertApplied(main, original);
+            AssertThat(main.MenuView!.SystemItemLines.Skip(4).Take(3).ToArray())
+                .ContainsExactly("MASTER: 63%", "BGM: 38%", "SFX: 13%");
+            await Tap(host, Key.Escape);
+            AssertThat(main.Menu.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+            AssertThat(logs.Events.Any(e => e.EventId.Name is "DesktopSettingsSaved" or "DesktopSettingsSaveFailed")).IsFalse();
+            AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(before)).IsTrue();
+
+            await Tap(host, Key.Enter);
+            for (int i = 0; i < row; ++i) await Tap(host, Key.Down);
+            AssertThat(main.Menu.SelectedSystemItem).IsEqual(row);
+            await Tap(host, key);
+            AssertApplied(main, edited);
+            AssertThat(main.MenuView.SystemItemLines[row]).IsEqual(label);
+            var receipt = logs.Events.Single(e => e.EventId.Name is "DesktopSettingsSaved" or "DesktopSettingsSaveFailed");
+            AssertThat(receipt.EventId.Name).IsEqual(blocked ? "DesktopSettingsSaveFailed" : "DesktopSettingsSaved");
+            if (blocked)
+            {
+                AssertThat(receipt.Properties["Reason"]).IsEqual(reason);
+                AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(before)).IsTrue();
+                AssertThat(File.ReadAllText(run.Path + blocker + "/marker")).IsEqual("keep");
+                Directory.Delete(run.Path + blocker, recursive: true);
+            }
+            AssertThat(run.Storage.Load()).IsEqual(blocked ? original : edited);
+            AssertThat(File.Exists(run.Path + ".tmp") || File.Exists(run.Path + ".bak")).IsFalse();
+
+            // The directory is writable again: Escape must not retry a failed edit.
+            logs.Clear();
+            await Tap(host, Key.Escape);
+            AssertThat(main.Menu.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+            await Tap(host, Key.Enter);
+            AssertThat(main.MenuView.SystemItemLines[row]).IsEqual(label);
+            for (int i = row; i < 8; ++i) await Tap(host, Key.Down);
+            await AssertQuitRequest(host, logs);
+            AssertApplied(main, edited);
+            var previousAudio = main.AudioHost!.StateMachine;
+            await Tap(host, Key.Up, Key.Enter);
+            AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+            AssertThat(ReferenceEquals(previousAudio, main.AudioHost.StateMachine)).IsFalse();
+            AssertApplied(main, edited);
+            AssertThat(logs.Events.Any(e => e.EventId.Name is "DesktopSettingsSaved" or "DesktopSettingsSaveFailed")).IsFalse();
+            AssertThat(main.SaveStorage!.SlotExists(1)).IsFalse();
+        }
+
+        using var restarted = new WorldBoundaryHost(run.Config, logs);
+        await restarted.WaitFor(() => restarted.Main.Dynamic!.World.FrameNumber > 0, "restart exploration");
+        AssertApplied(restarted.Main, blocked ? original : edited);
+        logs.Clear();
+        await Tap(restarted, Key.Escape, Key.Up, Key.Enter, Key.Up);
+        await AssertQuitRequest(restarted, logs);
+    }
+
+    private static async Task AssertQuitRequest(WorldBoundaryHost host, FakeLoggerFactory logs)
+    {
+        int quits = 0;
+        void Quit() => quits++;
+        host.Main.QuitRequested += Quit;
+        try { await Tap(host, Key.Enter); }
+        finally { host.Main.QuitRequested -= Quit; }
+        AssertThat(quits).IsEqual(1);
+        AssertThat(logs.Events.Single(e => e.EventId.Name == "QuitRequestedFromMenu").Properties["Source"]).IsEqual("system-menu");
+        AssertThat(logs.Events.Any(e => e.EventId.Name is "DesktopSettingsSaved" or "DesktopSettingsSaveFailed")).IsFalse();
+    }
+
+    [TestCase("valid", "")]
+    [TestCase("missing-key", "")]
+    [TestCase("wrong-type", "invalid-bgmVolume")]
+    [TestCase("clamped", "")]
+    [TestCase("no-trailing-space", "")]
+    [TestCase("inside-value", "invalid-json")]
+    [TestCase("empty", "empty-file")]
+    public void Startup_applies_only_complete_settings_objects_from_disk(string input, string reason)
+    {
+        using var run = new SettingsRun();
+        // These are actual file lengths, not a simulated short return from GetBuffer.
+        const string valid = """{"musicMuted":true,"masterVolume":0.6,"bgmVolume":0.4,"sfxVolume":0.25}""";
+        string json = input switch
+        {
+            "valid" => valid + " \r\n",
+            "no-trailing-space" => valid,
+            "inside-value" => valid[..^2],
+            "missing-key" => """{"musicMuted":true,"masterVolume":0.6,"sfxVolume":0.25}""",
+            "wrong-type" => """{"musicMuted":true,"masterVolume":0.6,"bgmVolume":"0.4","sfxVolume":0.25}""",
+            "clamped" => """{"musicMuted":true,"masterVolume":1.2,"bgmVolume":-0.1,"sfxVolume":0.25}""",
+            "empty" => "",
+            _ => throw new ArgumentOutOfRangeException(nameof(input)),
+        };
+        var expected = input switch
+        {
+            "valid" or "no-trailing-space" => new DesktopSettings(0.6, 0.4, 0.25, MusicMuted: true),
+            "missing-key" => new DesktopSettings(0.6, 1, 0.25, MusicMuted: true),
+            "clamped" => new DesktopSettings(1, 0, 0.25, MusicMuted: true),
+            _ => new DesktopSettings(1, 1, 1),
+        };
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        File.WriteAllBytes(run.Path, bytes);
+        AssertThat(run.Storage.TryLoad(out var loaded, out var failure)).IsEqual(reason.Length == 0);
+        AssertThat(failure ?? "").IsEqual(reason);
+        AssertThat(loaded).IsEqual(expected);
+        using var host = new WorldBoundaryHost(run.Config);
+        AssertApplied(host.Main, expected);
+        AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(bytes)).IsTrue();
+    }
+
+    [TestCase(",\"sfxVolume\":0.5", "", 0.5)]
+    [TestCase("", "", 1.0)]
+    [TestCase(",\"sfxVolume\":2", "", 1.0)]
+    [TestCase(",\"sfxVolume\":0.5x", "invalid-json", 1.0)]
+    [TestCase(",\"sfxVolume\":\"0.5\"", "invalid-sfxVolume", 1.0)]
+    public void Zero_music_gain_survives_missing_or_clamped_sound_but_not_document_rejection(
+        string soundField, string reason, double sound)
+    {
+        using var run = new SettingsRun();
+        File.WriteAllText(run.Path, "{\"bgmVolume\":0" + soundField + "}");
+        bool valid = reason.Length == 0;
+        var expected = new DesktopSettings(1, valid ? 0 : 1, sound);
+        AssertThat(run.Storage.TryLoad(out var loaded, out var failure)).IsEqual(valid);
+        AssertThat(failure ?? "").IsEqual(reason);
+        AssertThat(loaded).IsEqual(expected);
+        using var host = new WorldBoundaryHost(run.Config);
+        AssertApplied(host.Main, expected);
+    }
+
+    [TestCase]
+    public void Exclusive_reader_denial_falls_back_without_overwriting_the_next_startup_source()
+    {
+        using var run = new SettingsRun();
+        var original = new DesktopSettings(0.5, SoundMuted: true);
+        AssertThat(run.Storage.Save(original).Published).IsTrue();
+        byte[] before = File.ReadAllBytes(run.Path);
+        using (File.Open(run.Path, FileMode.Open, System.IO.FileAccess.Read, FileShare.None))
+        {
+            // Native readers need not participate in advisory locks on Unix.
+            bool read = run.Storage.TryLoad(out var loaded, out var reason);
+            if (OperatingSystem.IsWindows())
+            {
+                AssertThat(read).IsFalse();
+                AssertThat(reason).IsEqual("open-failed");
+            }
+            else if (!read) AssertThat(reason is "open-failed" or "missing").IsTrue();
+            GD.Print($"Exclusive settings read: loaded={read}, reason={reason}");
+            var expected = read ? original : DesktopSettings.Default;
+            AssertThat(loaded).IsEqual(expected);
+            using var host = new WorldBoundaryHost(run.Config);
+            AssertApplied(host.Main, expected);
+        }
+        AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(before)).IsTrue();
+        using var restarted = new WorldBoundaryHost(run.Config);
+        AssertApplied(restarted.Main, original);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Restart_reads_only_the_primary_even_with_valid_pending_and_backup_files(bool published)
+    {
+        using var run = new SettingsRun();
+        var previous = new DesktopSettings(0.25, MusicMuted: true);
+        var next = new DesktopSettings(0.75, SoundMuted: true);
+        AssertThat(run.Storage.Save(previous).Published).IsTrue();
+        var oldBytes = File.ReadAllBytes(run.Path);
+        var newBytes = DesktopSettingsStorage.EncodeToUtf8(next);
+        File.WriteAllBytes(run.Path + ".tmp", newBytes);
+        File.Move(run.Path, run.Path + ".bak");
+        if (published) File.Move(run.Path + ".tmp", run.Path);
+
+        AssertThat(run.Storage.TryLoad(out var settings, out var reason)).IsEqual(published);
+        AssertThat(reason ?? "").IsEqual(published ? "" : "missing");
+        var expected = published ? next : new DesktopSettings(1, 1, 1);
+        AssertThat(settings).IsEqual(expected);
+        using var host = new WorldBoundaryHost(run.Config);
+        AssertApplied(host.Main, expected);
+        AssertThat(File.Exists(run.Path)).IsEqual(published);
+        AssertThat(File.Exists(run.Path + ".tmp")).IsEqual(!published);
+        AssertThat(File.ReadAllBytes(published ? run.Path : run.Path + ".tmp").SequenceEqual(newBytes)).IsTrue();
+        AssertThat(File.ReadAllBytes(run.Path + ".bak").SequenceEqual(oldBytes)).IsTrue();
+    }
+
+    [TestCase(Timeout = 20000)]
+    public async Task Read_only_primary_can_start_and_edit_receipt_matches_replacement_on_this_filesystem()
+    {
+        using var run = new SettingsRun();
+        var original = new DesktopSettings(0.5, MusicMuted: true);
+        var edited = original with { MusicMuted = false };
+        AssertThat(run.Storage.Save(original).Published).IsTrue();
+        byte[] before = File.ReadAllBytes(run.Path);
+        using var logs = new FakeLoggerFactory();
+        try
+        {
+            new FileInfo(run.Path).IsReadOnly = true;
+            using (var host = new WorldBoundaryHost(run.Config, logs))
+            {
+                await host.WaitFor(() => host.Main.Dynamic!.World.FrameNumber > 0, "read-only startup");
+                AssertApplied(host.Main, original);
+                await Tap(host, Key.Escape, Key.Up, Key.Enter, Key.Down, Key.Down, Key.Escape);
+                AssertThat(new FileInfo(run.Path).IsReadOnly).IsTrue();
+                AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(before)).IsTrue();
+                await Tap(host, Key.Enter, Key.Enter);
+                AssertApplied(host.Main, edited);
+            }
+            // Read-only file attributes are not a directory ACL: replacement may still succeed.
+            bool replaced = !File.ReadAllBytes(run.Path).SequenceEqual(before);
+            var receipt = logs.Events.Single(e => e.EventId.Name is "DesktopSettingsSaved" or "DesktopSettingsSaveFailed");
+            AssertThat(receipt.EventId.Name).IsEqual(replaced ? "DesktopSettingsSaved" : "DesktopSettingsSaveFailed");
+            if (!replaced) AssertThat(receipt.Properties["Reason"]).IsEqual("backup-rename");
+            AssertThat(File.Exists(run.Path + ".tmp")).IsFalse();
+            bool backup = File.Exists(run.Path + ".bak");
+            if (backup) AssertThat(File.ReadAllBytes(run.Path + ".bak").SequenceEqual(before)).IsTrue();
+            GD.Print($"Read-only primary: receipt={receipt.EventId.Name}, replaced={replaced}, backup={backup}");
+            var current = replaced ? edited : original;
+            using (var restarted = new WorldBoundaryHost(run.Config))
+                AssertApplied(restarted.Main, current);
+
+            // Isolate a subsequent overwrite with a read-only backup, not a read-only primary.
+            new FileInfo(run.Path).IsReadOnly = false;
+            string backupPath = run.Path + ".bak";
+            if (!backup) File.WriteAllBytes(backupPath, before);
+            new FileInfo(backupPath).IsReadOnly = true;
+            byte[] prior = File.ReadAllBytes(run.Path);
+            var next = current with { SfxVolume = 0.25 };
+            var write = run.Storage.Save(next);
+            GD.Print($"Read-only backup: published={write.Published}, reason={write.Reason}, backup={File.Exists(backupPath)}");
+            AssertThat(File.Exists(run.Path + ".tmp")).IsFalse();
+            if (write.Published)
+            {
+                AssertThat(write.Reason).IsNull();
+                AssertThat(File.Exists(backupPath)).IsFalse();
+                AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(DesktopSettingsStorage.EncodeToUtf8(next))).IsTrue();
+            }
+            else
+            {
+                AssertThat(write.Reason).IsEqual("backup-rename");
+                AssertThat(File.ReadAllBytes(run.Path).SequenceEqual(prior)).IsTrue();
+                AssertThat(File.ReadAllBytes(backupPath).SequenceEqual(before)).IsTrue();
+            }
+            using var final = new WorldBoundaryHost(run.Config);
+            AssertApplied(final.Main, write.Published ? next : current);
+        }
+        finally
+        {
+            foreach (string path in new[] { run.Path, run.Path + ".bak" })
+                if (File.Exists(path)) new FileInfo(path).IsReadOnly = false;
+        }
+    }
+
+    private static void AssertApplied(Main main, DesktopSettings expected)
+    {
+        AssertThat(main.DesktopSettings).IsEqual(expected);
+        var audio = main.AudioHost!;
+        AssertThat((audio.MasterVolume, audio.BgmVolume, audio.SfxVolume)).IsEqual((expected.MasterVolume, expected.BgmVolume, expected.SfxVolume));
+        AssertThat((audio.MusicMuted, audio.SoundMuted)).IsEqual((expected.MusicMuted, expected.SoundMuted));
+        var snapshot = main.AudioSnapshot!;
+        AssertThat((snapshot.MusicEnabled, snapshot.SoundEnabled)).IsEqual((!expected.MusicMuted, !expected.SoundMuted));
+        AssertThat(main.Menu!.SystemAudioSettings).IsEqual(new ExplorationSystemAudioSettings(
+            expected.MusicMuted, expected.SoundMuted, expected.MasterVolumePercent, expected.BgmVolumePercent, expected.SfxVolumePercent));
+    }
+
+    private static async Task Tap(WorldBoundaryHost host, params Key[] keys)
+    {
+        foreach (Key key in keys)
+        {
+            host.Tap(key);
+            await host.AwaitUpdates(1);
+            host.AssertHealthy();
+        }
+    }
+
+    private sealed class SettingsRun : IDisposable
+    {
+        private readonly SyntheticCampaignFixture fixture = SyntheticCampaignFixture.Create().Build();
+        private readonly string root;
+        private readonly float busDb = AudioServer.BusCount > 0 ? AudioServer.GetBusVolumeDb(0) : 0;
+        private readonly bool muted = AudioServer.BusCount > 0 && AudioServer.IsBusMute(0);
+        public DesktopSettingsStorage Storage { get; }
+        public string Path => ProjectSettings.GlobalizePath(Storage.SettingsPath);
+        public GameSceneConfiguration Config { get; }
+
+        public SettingsRun()
+        {
+            root = $"user://settings-641-{fixture.Guid}";
+            Directory.CreateDirectory(ProjectSettings.GlobalizePath(root));
+            Storage = new DesktopSettingsStorage(root + "/settings.json");
+            Config = fixture.CreateConfiguration("en", root + "/saves", battleSeed: 1, settingsPath: Storage.SettingsPath);
+        }
+
+        public void Dispose()
+        {
+            if (AudioServer.BusCount > 0)
+            {
+                AudioServer.SetBusMute(0, muted);
+                AudioServer.SetBusVolumeDb(0, busDb);
+            }
+            var errors = new System.Collections.Generic.List<Exception>();
+            try { CleanupUserDirectory(root); }
+            catch (Exception error) { errors.Add(error); }
+            try { fixture.Dispose(); }
+            catch (Exception error) { errors.Add(error); }
+            if (errors.Count != 0) throw new AggregateException(errors);
         }
     }
 
