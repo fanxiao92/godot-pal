@@ -6,6 +6,7 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Exploration;
 using Pal.Core.Menu;
+using Pal.Core.Save;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
@@ -16,7 +17,99 @@ namespace Pal.Game.Tests;
 [TestCategory("World")]
 public class WorldLoadRandomTests
 {
-    private const int Draw = 12, InstallAuto = 16, RequireCash = 23;
+    private const int Draw = 12, InstallAuto = 16, RequireCash = 23, SwitchMusic = 29;
+
+    [TestCase("missing", Timeout = 25000)]
+    [TestCase("wrong id", Timeout = 25000)]
+    [TestCase("cached", Timeout = 25000)]
+    [TestCase("cold", Timeout = 25000)]
+    [TestCase("unlisted", Timeout = 25000)]
+    public async Task Load_binds_the_replayed_track_or_keeps_the_playable_world_and_random_stream(string scenario)
+    {
+        bool unlisted = scenario == "unlisted";
+        using var fixture = CreateCampaign(Draw, SwitchMusic, 0, replayTrack: unlisted ? 7 : 2);
+        string saves = $"user://world-load-track-{Guid.NewGuid():N}";
+        try
+        {
+            using var host = new WorldBoundaryHost(fixture.CreateConfiguration(language: "en", saveDirectory: saves,
+                battleSeed: 0, settingsPath: $"{saves}/settings.json"));
+            await host.AwaitUpdates(1);
+            await Search(host);
+            await SaveBothAndSelectFirstForLoad(host);
+            var main = host.Main;
+            var scene = main.ActiveScene!;
+            var session = main.Dynamic!;
+            var menu = main.Menu!;
+            var audio = main.AudioHost!;
+            var manifest = audio.Manifest!;
+            AssertThat(main.AudioSnapshot!.BgmStreamUri).EndsWith("/bgm_0001.res");
+            AssertThat(manifest.CachedBgmCount).IsEqual(1);
+            string uri = manifest.BgmTracksById[2].StreamUri;
+            if (scenario == "cached") AssertThat(manifest.LoadBgmRixTrack(2)!.TrackId).IsEqual(2);
+            if (scenario is "missing" or "cached") File.Delete(ProjectSettings.GlobalizePath(uri));
+            if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(3), uri)).IsEqual(Error.Ok);
+
+            // The second equipment script switches tracks after the first has drawn at random.
+            var saved = PlayerSaveJson.Decode(main.SaveStorage!.ReadSlot(1)!, fixture.SourceIdentity);
+            AssertThat(saved.World.Music!.MusicId).IsEqual(1);
+            var oldPlan = main.WorldRenderPlan;
+            await Press(host, Key.Enter);
+            bool rejected = scenario is "missing" or "wrong id";
+            AssertThat(main.WorldLoadFailureTerminal).IsEqual(rejected);
+            AssertThat(menu.PendingLoad).IsNull();
+            if (rejected)
+            {
+                AssertThat(main.WorldLoadFailure!).Contains(uri);
+                AssertThat(main.WorldLoadFailure!).Contains(scenario == "missing" ? "missing native BGM" : "TrackId mismatch (3 != 2)");
+            }
+            AssertThat(ReferenceEquals(main.Menu, menu)).IsEqual(rejected);
+            AssertThat(main.CurrentRecoverySlot).IsEqual(rejected ? 2 : 1);
+            AssertThat(scene.IsDisposed).IsEqual(!rejected);
+            AssertThat(ReferenceEquals(main.ActiveScene, scene)).IsEqual(rejected);
+            AssertThat(ReferenceEquals(main.Dynamic, session)).IsEqual(rejected);
+            AssertThat(ReferenceEquals(audio.StateMachine, main.Dynamic!.World.Audio)).IsTrue();
+            AssertThat(manifest.CachedBgmCount).IsEqual(rejected || unlisted ? 1 : 2);
+            var snapshot = main.AudioSnapshot!;
+            AssertThat(snapshot.CurrentBgmId).IsEqual(unlisted ? 7 : rejected ? 1 : 2);
+            AssertThat(snapshot.BgmUsesRixSynth).IsEqual(!unlisted);
+            if (unlisted) AssertThat(snapshot.BgmStreamUri).IsNull();
+            else AssertThat(snapshot.BgmStreamUri).EndsWith(rejected ? "/bgm_0001.res" : "/bgm_0002.res");
+            if (rejected)
+            {
+                AssertThat(ReferenceEquals(main.WorldRenderPlan, oldPlan)).IsTrue();
+                await Press(host, Key.Enter);
+                AssertThat(main.WorldLoadFailure).IsNull();
+                AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.SystemMenu);
+                await Press(host, Key.Escape);
+                await Press(host, Key.Escape);
+                await Press(host, Key.Escape);
+            }
+            AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+            var plan = main.WorldRenderPlan!;
+            await host.WaitFor(() => !ReferenceEquals(main.WorldRenderPlan, plan), "first exploration redraw");
+            AssertThat(main.WorldRenderPlan!.Commands.Any(c => c.Source == SceneDrawSource.Leader)).IsTrue();
+            await Search(host);
+            AssertThat(main.WorldCash!.Cash).IsEqual(rejected ? 310u : 301u);
+            if (rejected)
+            {
+                AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(2), uri)).IsEqual(Error.Ok);
+                await SaveBothAndSelectFirstForLoad(host);
+                await Press(host, Key.Enter);
+                AssertThat(main.WorldLoadFailure).IsNull();
+                AssertThat(main.Menu!.Mode).IsEqual(ExplorationMenuMode.Closed);
+                AssertThat(scene.IsDisposed).IsTrue();
+                AssertThat(main.CurrentRecoverySlot).IsEqual(1);
+                AssertThat(main.WorldCash!.Cash).IsEqual(310u);
+                AssertThat(main.AudioSnapshot!.BgmStreamUri).IsEqual(uri);
+            }
+            host.AssertHealthy();
+        }
+        finally
+        {
+            string path = ProjectSettings.GlobalizePath(saves);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+    }
 
     [TestCase("browse only", Draw, InstallAuto, 0, Timeout = 25000)]
     [TestCase("first item rejects", RequireCash, InstallAuto, 0, Timeout = 25000)]
@@ -193,8 +286,9 @@ public class WorldLoadRandomTests
     {
         var menu = host.Main.Menu!;
         await Press(host, Key.Escape);
-        await Press(host, Key.Up); // System
+        if (menu.Entries[menu.SelectedEntry].Page != ExplorationMenuPage.System) await Press(host, Key.Up);
         await Press(host, Key.Enter);
+        if (menu.SelectedSystemItem != 0) await Press(host, Key.Up);
         await Press(host, Key.Enter); // Save
         AssertThat(menu.SystemIntent).IsEqual(ExplorationSystemIntent.Save);
         await Press(host, Key.Enter);
@@ -210,7 +304,7 @@ public class WorldLoadRandomTests
         AssertThat(menu.SelectedSaveSlot).IsEqual(1);
     }
 
-    private static SyntheticCampaignFixture CreateCampaign(int first, int second, int store, int reload = 0, int searchRate = 50) =>
+    private static SyntheticCampaignFixture CreateCampaign(int first, int second, int store, int reload = 0, int searchRate = 50, int replayTrack = 2) =>
         SyntheticCampaignFixture.Create()
             .WithStores(stores => { if (store == 0 && second == InstallAuto) stores.RemoveAll(row => row.StoreId == 0); })
             .WithObjects(objects =>
@@ -220,7 +314,7 @@ public class WorldLoadRandomTests
             })
             .WithWords("en", words => { words[160] = "Cap"; words[161] = "Ring"; })
             .WithRoles(roles => { roles[0].Equipment[0] = 160; roles[0].Equipment[1] = 161; })
-            .WithEventObject1Trigger(3)
+            .WithEventObject1Trigger(second == SwitchMusic ? 31 : 3)
             // Initial equipment entries 1/2 are safe. Only the first search rewrites them;
             // subsequent searches run the random cash branch at 7, not the equipment scripts.
             .WithCommandsJson($$$"""
@@ -253,7 +347,11 @@ public class WorldLoadRandomTests
                   {"label":"L0019","op":"randomJump","rate":50,"to":"L001C","next":"L001A","source":{"index":25,"opcode":6,"operands":[50,28,0]}},
                   {"label":"L001A","op":"setPlayerSprite","playerRole":0,"spriteNum":2,"reload":{{{reload}}},"next":"L001B","source":{"index":26,"opcode":101,"operands":[0,2,{{{reload}}}]}},
                   {"label":"L001B","op":"end","mode":"advance","next":"L001C","source":{"index":27,"opcode":1,"operands":[0,0,0]}},
-                  {"label":"L001C","op":"end","mode":"keep","next":null,"source":{"index":28,"opcode":0,"operands":[0,0,0]}}
+                  {"label":"L001C","op":"end","mode":"keep","next":"L001D","source":{"index":28,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L001D","op":"setMusic","musicId":{{{replayTrack}}},"mode":0,"next":"L001E","source":{"index":29,"opcode":67,"operands":[{{{replayTrack}}},0,0]}},
+                  {"label":"L001E","op":"end","mode":"keep","next":"L001F","source":{"index":30,"opcode":0,"operands":[0,0,0]}},
+                  {"label":"L001F","op":"setMusic","musicId":1,"mode":0,"next":"L0020","source":{"index":31,"opcode":67,"operands":[1,0,0]}},
+                  {"label":"L0020","op":"goto","to":"L0003","limit":0,"next":null,"source":{"index":32,"opcode":3,"operands":[3,0,0]}}
                 ]
                 """)
             .Build();

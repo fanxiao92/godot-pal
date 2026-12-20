@@ -17,6 +17,8 @@ using Pal.Game.Audio;
 using Pal.Game.Editor;
 using Pal.Game.Profiles;
 using Pal.Game.Resources;
+using Pal.Game.Tests.Synthetic;
+using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
 using static GdUnit4.Assertions;
 
 namespace Pal.Game.Tests;
@@ -31,6 +33,96 @@ namespace Pal.Game.Tests;
 [TestCategory("Audio")]
 public class AudioPipelineAndHostTests
 {
+    [TestCase("unlisted", Timeout = 25000)]
+    [TestCase("cold", Timeout = 25000)]
+    [TestCase("cached", Timeout = 25000)]
+    [TestCase("missing", Timeout = 25000)]
+    [TestCase("wrong id", Timeout = 25000)]
+    public async Task World_switch_reads_registered_Rix_on_demand_and_releases_the_failed_host(string scenario)
+    {
+        var builder = SyntheticCampaignFixture.Create().WithEventObject1Trigger(1).WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"setMusic","musicId":1,"mode":0,"next":"L0002","source":{"index":1,"opcode":67,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"advance","next":"L0003","source":{"index":2,"opcode":1,"operands":[0,0,0]}},
+              {"label":"L0003","op":"setMusic","musicId":7,"mode":0,"next":"L0004","source":{"index":3,"opcode":67,"operands":[7,0,0]}},
+              {"label":"L0004","op":"end","mode":"keep","next":null,"source":{"index":4,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """);
+        bool listed = scenario != "unlisted";
+        if (listed) builder.WithBgmTracks(7);
+        using var fixture = builder.Build();
+        string saves = $"user://world-switch-track-{Guid.NewGuid():N}";
+        var config = fixture.CreateConfiguration("en", saves, battleSeed: 0, settingsPath: $"{saves}/settings.json");
+        try
+        {
+            string uri = $"{fixture.RootUri}/Audio/Bgm/bgm_0007.res";
+            using (var host = new WorldBoundaryHost(config))
+            {
+                await StartFirstTrack(host);
+                var main = host.Main;
+                var scene = main.ActiveScene!;
+                var audio = main.AudioHost!;
+                var player = audio.BgmPlayer;
+                var manifest = audio.Manifest!;
+                AssertThat(manifest.HasBgm(7)).IsEqual(listed);
+                AssertThat(manifest.CachedBgmCount).IsEqual(1);
+                if (scenario == "cached") AssertThat(manifest.LoadBgmRixTrack(7)!.TrackId).IsEqual(7);
+                if (scenario is "missing" or "cached") File.Delete(ProjectSettings.GlobalizePath(uri));
+                if (scenario == "wrong id") AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(8), uri)).IsEqual(Error.Ok);
+
+                host.Tap(Key.Enter);
+                await host.WaitFor(() => main.Failure is not null || main.AudioSnapshot?.CurrentBgmId == 7, "second search switches music");
+                if (scenario is not ("missing" or "wrong id"))
+                {
+                    host.AssertHealthy();
+                    var snapshot = main.AudioSnapshot!;
+                    AssertThat(snapshot.BgmStreamLoaded).IsEqual(listed);
+                    AssertThat(snapshot.BgmUsesRixSynth).IsEqual(listed);
+                    if (listed) AssertThat(snapshot.BgmStreamUri).IsEqual(uri);
+                    else AssertThat(snapshot.BgmStreamUri).IsNull();
+                    AssertThat(manifest.CachedBgmCount).IsEqual(listed ? 2 : 1);
+                    await host.AwaitUpdates(1);
+                    return;
+                }
+
+                AssertThat(main.Failure!).Contains("Exploration update failed: " + uri);
+                AssertThat(main.Failure!).Contains(scenario == "missing" ? "missing native BGM" : "TrackId mismatch (8 != 7)");
+                AssertThat(manifest.CachedBgmCount).IsEqual(1);
+                AssertThat(main.WorldLoadFailureTerminal).IsFalse();
+                AssertThat(main.ProcessMode).IsEqual(Node.ProcessModeEnum.Disabled);
+                AssertThat(main.ActiveScene).IsNull();
+                AssertThat(scene.IsDisposed).IsTrue();
+                AssertThat(main.WorldRenderPlan).IsNull();
+                AssertThat(main.AudioHost).IsNull();
+                AssertThat(GodotObject.IsInstanceValid(audio)).IsFalse();
+                AssertThat(GodotObject.IsInstanceValid(player)).IsFalse();
+            }
+
+            AssertThat(ResourceSaver.Save(SyntheticAudio.CreateRixTrack(7), uri)).IsEqual(Error.Ok);
+            using var restarted = new WorldBoundaryHost(config);
+            await StartFirstTrack(restarted);
+            restarted.Tap(Key.Enter);
+            await restarted.WaitFor(() => restarted.Main.AudioSnapshot?.BgmStreamUri == uri, "fresh host plays repaired track");
+            AssertThat(restarted.Main.AudioSnapshot!.BgmUsesRixSynth).IsTrue();
+            restarted.AssertHealthy();
+        }
+        finally
+        {
+            string path = ProjectSettings.GlobalizePath(saves);
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+
+        static async Task StartFirstTrack(WorldBoundaryHost host)
+        {
+            await host.AwaitUpdates(1);
+            host.Tap(Key.Enter);
+            await host.WaitFor(() => host.Main.AudioSnapshot?.CurrentBgmId == 1 && !host.Main.Dynamic!.BlocksSceneUpdates,
+                "first search starts music and returns to exploration");
+            AssertThat(host.Main.AudioSnapshot!.BgmStreamUri).EndsWith("/bgm_0001.res");
+        }
+    }
+
     [TestCase(Timeout = 15000)]
     public void PrepareAudio_and_NativeAudioManifest_roundtrip_preserves_pcm_and_seamless_loop_bounds()
     {
