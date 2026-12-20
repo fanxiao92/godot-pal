@@ -64,6 +64,15 @@ internal readonly record struct SharedExecutionOutcome(
 /// TriggerScriptSession (PAL_RunTriggerScript) and DynamicEventSession (PAL_RunAutoScript).</summary>
 internal static class SharedScriptInterpreter
 {
+    // 0075 uses one-based role words. Validate the whole command before publishing any party change.
+    internal static int[] ResolveParty(int role0, int role1, int role2)
+    {
+        int[] words = [role0, role1, role2];
+        if (words.Any(word => word is < 0 or > 6))
+            throw new InvalidDataException("setParty requires role words in 0..6.");
+        return words.Where(word => word != 0).Select(word => word - 1).Distinct().DefaultIfEmpty(0).ToArray();
+    }
+
     internal static readonly OpcodeCapability[] SharedCapabilities =
     [
         new(0x000B, "walkStep", OpcodeSupportLevel.Full, "World"),

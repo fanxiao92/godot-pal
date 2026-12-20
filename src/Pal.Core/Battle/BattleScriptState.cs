@@ -243,9 +243,7 @@ internal sealed class BattleScriptState
                 break;
             case "setParty":
             {
-                int[] nextParty = new[] { command.Role0, command.Role1, command.Role2 }
-                    .Where(role => role != 0).Select(role => role - 1).Distinct().ToArray();
-                if (nextParty.Length == 0) nextParty = [0];
+                int[] nextParty = SharedScriptInterpreter.ResolveParty(command.Role0, command.Role1, command.Role2);
                 context.PartyPoisons?.ResetForPartyChange(nextParty);
                 PartyRoles = Array.AsReadOnly(nextParty);
                 LeaderRoleId = nextParty[0];

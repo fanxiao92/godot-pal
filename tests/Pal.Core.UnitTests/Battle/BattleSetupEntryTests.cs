@@ -404,6 +404,21 @@ public sealed partial class BattleSetupEntryTests
     }
 
     [Fact]
+    public void Script_setParty_rejects_an_invalid_suffix_before_committing_a_world_effect()
+    {
+        var scripts = Scripts(
+            Command(1, 0x75, "setParty", new() { ["roleId0"] = 6, ["roleId1"] = 0, ["roleId2"] = 7 }),
+            Command(2, 0, "end", new() { ["mode"] = "keep" }));
+        var (setup, data, _) = Input(scripts, magicScript: 1);
+        var battle = BattleSession.StartHeadless(setup, data);
+        battle.SelectMagic(0, 40, 0);
+        Assert.Throws<InvalidDataException>(() => { battle.Advance(); });
+        Assert.Null(battle.Result);
+        Assert.Equal([0], setup.State.PartyRoleIds);
+        Assert.Equal(new PoisonSlot(44, 9), setup.State.Poisons[0].Slots[15]);
+    }
+
+    [Fact]
     public void Script_setParty_deduplicates_repeated_role_slots_preserving_order()
     {
         var scripts = Scripts(

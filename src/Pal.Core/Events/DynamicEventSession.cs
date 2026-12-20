@@ -1319,14 +1319,13 @@ public sealed partial class DynamicEventWorld
         PublishWorldChanged();
     }
 
-    /// <summary>script.c 0x0075: replace the party with operand+1 roles (0 = empty); the empty
+    /// <summary>script.c 0x0075: replace the party with operand-1 roles (0 = empty); the empty
     /// party keeps role0 (the reference's Dream 2.11 behavior). Distinct order-preserving
     /// roles keep poison/equipment/battle role-id invariants valid on repeated slots (e.g. L4125 [5,6,5]).
     /// Arms PendingPlayerSpriteReload and bumps PartyCompositionVersion so hosts reload sprites and refresh party menus.</summary>
     internal void SetParty(int role0, int role1, int role2)
     {
-        var roles = new[] { role0, role1, role2 }.Where(r => r != 0).Select(r => r - 1).Distinct().ToArray();
-        PartyRoles = Array.AsReadOnly(roles.Length > 0 ? roles : [0]);
+        PartyRoles = Array.AsReadOnly(SharedScriptInterpreter.ResolveParty(role0, role1, role2));
         RequestPlayerSpriteReload();
         PartyCompositionVersion++;
         SyncPartyMemberPosesFromTrail(preserveExistingPositions: true);
