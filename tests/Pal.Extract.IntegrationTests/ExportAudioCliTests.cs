@@ -84,6 +84,52 @@ public class ExportAudioCliTests
         Assert.Equal(new short[] { -1000, 0, 1000 }, sfx2Decoded.Samples);
     }
 
+    [Theory]
+    [InlineData("stereo16", "sounds.mkf: chunk 1: Unsupported WAV channel count 2")]
+    [InlineData("mono24", "sounds.mkf: chunk 1: Unsupported WAV bit depth 24")]
+    [InlineData("rix", "mus.mkf: chunk 1: Invalid RIX magic signature: 0x00 0x55")]
+    public async Task Export_audio_rejects_only_selected_invalid_chunks_without_publishing_the_good_prefix(
+        string kind, string diagnostic)
+    {
+        using var workspace = new TempWorkspace();
+        byte[] rix = BuildSyntheticRix(rhythmMode: false, note: 0x3C, ticks: 8);
+        byte[] secondRix = [.. rix];
+        if (kind == "rix") secondRix[0] = 0;
+        byte[] mono = BuildWav16(22050, [-1000, 1000]);
+        byte[] secondWav = kind switch
+        {
+            "stereo16" => BuildRawWav(1, 2, 22050, 16, [1, 0, 2, 0]),
+            "mono24" => BuildRawWav(1, 1, 22050, 24, [1, 0, 0, 2, 0, 0]),
+            _ => mono
+        };
+        MkfFixture.Write(workspace.Input, "MUS.MKF", rix, secondRix);
+        MkfFixture.Write(workspace.Input, "Sounds.mkf", mono, secondWav);
+
+        foreach (string selection in new[] { "all", "1" })
+        {
+            string output = Path.Combine(workspace.Root, selection);
+            var rejected = await CliProcess.Run(workspace.Root, "export-audio",
+                "--input", workspace.Input, "--output", output,
+                "--bgm-ids", selection, "--sfx-ids", selection);
+            Assert.Equal(1, rejected.ExitCode);
+            Assert.Contains("Audio export failed: " + diagnostic, rejected.Stderr);
+            Assert.False(Directory.Exists(output));
+        }
+
+        var accepted = await CliProcess.Run(workspace.Root, "export-audio",
+            "--input", workspace.Input, "--output", workspace.Output,
+            "--bgm-ids", "0", "--sfx-ids", "0");
+        Assert.Equal(0, accepted.ExitCode);
+        Assert.Empty(accepted.Stderr);
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(workspace.Output, "audio-manifest.json")))!;
+        Assert.Equal(0, Assert.Single(manifest["bgm"]!.AsArray())!["id"]!.GetValue<int>());
+        Assert.Equal(0, Assert.Single(manifest["sfx"]!.AsArray())!["id"]!.GetValue<int>());
+        Assert.Equal(rix, File.ReadAllBytes(Path.Combine(workspace.Output, "bgm", "bgm_0000.rix")));
+        Assert.Equal(mono, File.ReadAllBytes(Path.Combine(workspace.Output, "sfx", "sfx_0000.wav")));
+        Assert.False(File.Exists(Path.Combine(workspace.Output, "bgm", "bgm_0001.rix")));
+        Assert.False(File.Exists(Path.Combine(workspace.Output, "sfx", "sfx_0001.wav")));
+    }
+
     [Fact]
     public async Task Export_audio_subset_exports_only_requested_bgm_and_sfx_ids()
     {

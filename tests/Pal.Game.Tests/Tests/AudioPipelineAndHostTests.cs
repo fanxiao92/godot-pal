@@ -13,6 +13,7 @@ using Godot;
 using Pal.Core.Audio;
 using Pal.Core.Battle;
 using Pal.Core.State;
+using Pal.Extract;
 using Pal.Game.Audio;
 using Pal.Game.Editor;
 using Pal.Game.Profiles;
@@ -407,6 +408,78 @@ public class AudioPipelineAndHostTests
         AssertThat(sSfx.RecentSfxEvents[1].Tag).IsEqual("BattleUiReady");
         AssertThat(sSfx.RecentSfxEvents[1].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[0].PoolSlot);
         AssertThat(sSfx.RecentSfxEvents[2].PoolSlot).IsNotEqual(sSfx.RecentSfxEvents[1].PoolSlot);
+    }
+
+    [TestCase(Timeout = 30000)]
+    public async Task World_entry_submits_exported_rix_and_mono_pcm_on_the_first_audio_update()
+    {
+        // PrepareAudio requires a fresh output under res://Assets; use the audio world's isolated root.
+        using var world = new AudioWorldFixture(1, 5, BuildFiveAudioOpcodesCommands());
+        string id = Guid.NewGuid().ToString("N");
+        string root = Path.Combine(Path.GetTempPath(), "pal-world-audio-" + id);
+        string saves = "user://world-audio-" + id;
+        try
+        {
+            string archives = Directory.CreateDirectory(Path.Combine(root, "mkf")).FullName;
+            string package = Path.Combine(root, "export");
+            byte[] rix = BuildSyntheticRix();
+            byte[] wav = EncodeMono16Wav(22050, 22050, 880.0);
+            WriteSingleTrackArchive(Path.Combine(archives, "MUS.MKF"), 5, rix);
+            WriteSingleTrackArchive(Path.Combine(archives, "Sounds.mkf"), 45, wav);
+            var all = new AudioIdSelection(AudioSelectionMode.All, []);
+            AudioExporter.Export(archives, package, all, all);
+            string output = ProjectSettings.GlobalizePath(world.AssetRootUri + "/Audio");
+            Directory.Delete(output, recursive: true); // Remove only the fixture's default synthetic audio.
+            var prepared = PrepareAudio.Prepare(package, output);
+
+            var config = GameSceneConfiguration.Create(world.AssetRootUri, titleMenu: false, language: "en",
+                saveDirectory: saves, settingsPath: saves + "/settings.json", battleSeed: 19);
+            AssertThat(prepared.ManifestUri).IsEqual(config.AudioManifest);
+            using var worldHost = new MultiSceneWorldHostTests.WorldHost(config);
+            PalAudioHostSnapshot? first = null;
+            int freeFrames = int.MaxValue;
+            await worldHost.Wait(() =>
+            {
+                // The independent setBattleMusic command marks the entry script, not playback success.
+                if (first is not null) return true;
+                if (worldHost.Main.AudioSnapshot is not { BattleMusicId: 11 } snapshot) return false;
+                first = snapshot;
+                if (snapshot.BgmPlayerPlaying && worldHost.Main.AudioHost!.BgmPlayer.GetStreamPlayback() is AudioStreamGeneratorPlayback playback)
+                    freeFrames = playback.GetFramesAvailable();
+                return true;
+            });
+            worldHost.AssertHealthy();
+            var audio = worldHost.Main.AudioHost!;
+            AssertThat(first!.CurrentBgmId).IsEqual(5);
+            AssertThat(first.BgmStreamUri).IsEqual(world.AssetRootUri + "/Audio/Bgm/bgm_0005.res");
+            AssertThat(first.BgmUsesRixSynth).IsTrue();
+            AssertThat(first.BgmPlayerPlaying).IsTrue();
+            var generator = (AudioStreamGenerator)audio.BgmPlayer.Stream;
+            var empty = (AudioStreamGeneratorPlayback)generator.InstantiatePlayback();
+            AssertThat(freeFrames).IsLess(empty.GetFramesAvailable());
+            AssertThat(first.TotalSfxDispatched).IsEqual(1L);
+            AssertThat(first.ActiveSfxVoiceCount).IsEqual(1);
+            var sound = first.RecentSfxEvents.Single();
+            AssertThat(sound.SoundId).IsEqual(45);
+            AssertThat(sound.StreamUri).IsEqual(world.AssetRootUri + "/Audio/Sfx/sfx_0045.res");
+            var stream = (AudioStreamWav)audio.SfxPlayers[sound.PoolSlot].Stream;
+            AssertThat(stream.Stereo).IsFalse();
+            AssertThat(stream.Data.AsSpan().SequenceEqual(wav.AsSpan(44))).IsTrue();
+        }
+        finally
+        {
+            CleanUserDir(saves);
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    private static void WriteSingleTrackArchive(string path, int id, byte[] payload)
+    {
+        using var writer = new BinaryWriter(File.Create(path));
+        int start = (id + 2) * sizeof(int);
+        for (int i = 0; i <= id; i++) writer.Write(start);
+        writer.Write(start + payload.Length);
+        writer.Write(payload);
     }
 
     [TestCase(Timeout = 30000)]
