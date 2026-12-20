@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using Pal.Extract;
 using Xunit;
 
 namespace Pal.Prepare.Tests;
@@ -63,7 +64,24 @@ public sealed class DialoguePrepareProcessTests : IDisposable
         Assert.DoesNotContain("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
     }
 
-    private void WriteDialoguePackage(int[] portraitChunks, bool legacySingleOnly)
+    [Fact]
+    public async Task Editor_preserves_unique_status_and_description_glyphs_from_the_four_class_union()
+    {
+        const string zh = "[BEGIN WORDS]\n36=甲\n[END WORDS]\n[BEGIN MESSAGE] 61\nA药\n[END MESSAGE] 62";
+        const string en = "[BEGIN WORDS]\n36=Hero\n[END WORDS]\n[BEGIN MESSAGE] 61\nA\n[END MESSAGE] 62";
+        var glyphs = DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en).Order().Select(cp => cp < 256
+            ? new { codepoint = cp, source = "ISO", width = 8, height = 15, rowBytes = 1, bitmap = new string('1', 30) }
+            : new { codepoint = cp, source = "Unifont", width = 16, height = 16, rowBytes = 2, bitmap = new string('2', 64) });
+        WriteDialoguePackage([59], legacySingleOnly: false, glyphs: glyphs.ToArray(), chineseMessage: "A药");
+        var result = await Editor("--prepare-input", Input, "--prepare-output", output);
+        Assert.True(result.ExitCode == 0, result.Text);
+        Assert.Contains("PAL_PREPARE_DIALOGUE_NATIVE", result.Text);
+        var lines = File.ReadAllLines(Path.Combine(output, "Dialogue", "Font.tres"));
+        foreach (char ch in "甲吉运A药")
+            Assert.Single(lines, line => line == $"Codepoint = {(int)ch}");
+    }
+
+    private void WriteDialoguePackage(int[] portraitChunks, bool legacySingleOnly, object[]? glyphs = null, string chineseMessage = "A")
     {
         File.WriteAllText(Path.Combine(Input, "index.json"), JsonSerializer.Serialize(new
         {
@@ -85,7 +103,7 @@ public sealed class DialoguePrepareProcessTests : IDisposable
                     {
                         startMessageId = 61,
                         endMessageId = 62,
-                        entries = new object[] { new { kind = "text", text = "A" } },
+                        entries = new object[] { new { kind = "text", text = lang == "zh-Hans" ? chineseMessage : "A" } },
                     },
                 },
             }));
@@ -98,7 +116,7 @@ public sealed class DialoguePrepareProcessTests : IDisposable
                 new { file = "ascii.h", role = "ISO", sha256 = new string('2', 64) },
                 new { file = "fontglyph.h", role = "Unifont", sha256 = new string('3', 64) },
             },
-            glyphs = new object[]
+            glyphs = glyphs ?? new object[]
             {
                 new { codepoint = (int)'A', source = "ISO", width = 8, height = 15, rowBytes = 1, bitmap = new string('0', 30) },
             },

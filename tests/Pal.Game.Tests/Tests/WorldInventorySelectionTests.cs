@@ -5,7 +5,9 @@ using GdUnit4;
 using Godot;
 using Pal.Core.Events;
 using Pal.Core.Menu;
+using Pal.Extract;
 using Pal.Game.Resources;
+using Pal.Game.UI;
 using Pal.Game.Tests.Synthetic;
 using static GdUnit4.Assertions;
 using static Pal.Game.Tests.WorldInputAndDialogueBoundaryTests;
@@ -409,6 +411,143 @@ public class WorldInventorySelectionTests
             AssertThat(host.Main.WorldCash!.Cash).IsEqual(0u);
         }
         finally { host.Main.UpdateCompleted -= Capture; }
+    }
+
+    [TestCase(0, "吉运", Timeout = 25000)]
+    [TestCase(99, "吉运", Timeout = 25000)]
+    [TestCase(60018, "身法", Timeout = 25000)]
+    public async Task Menu_font_union_draws_status_then_the_selected_items_read_only_description(int suppliedWord, string label)
+    {
+        using var fixture = MenuFontCampaign(suppliedWord);
+        var font = InstallMenuFont(fixture, suppliedWord);
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration(saveDirectory: $"user://menu-font-{fixture.Guid}", battleSeed: 1));
+        await host.AwaitUpdates(1);
+        var main = host.Main;
+        var bag = main.WorldInventory!;
+        bag.AddItem(101, 1);
+        bag.AddItem(201, 1);
+        await OpenPage(host, ExplorationMenuPage.Status);
+        var status = main.Menu!.StatusView();
+        AssertThat(status.Name).IsEqual("甲");
+        AssertThat(status.FleeRateLabel).IsEqual(label);
+        AssertThat(main.MenuView!.RenderedPortraitCount).IsEqual(1);
+        foreach (char ch in label)
+            AssertThat(font.GetGlyph(ch).Width).IsEqual(16);
+        var ink = (PalMenuView.NormalTextPaletteIndex, (byte)255);
+        AssertThat(main.MenuView.TextBuffer.GetPixel(13, 170)).IsEqual(ink);
+        AssertThat(main.MenuView.TextBuffer.GetPixel(29, 170)).IsEqual(ink);
+        await Tap(host, Key.Escape);
+        AssertThat(main.MenuView).IsNull();
+
+        await OpenPage(host, ExplorationMenuPage.Items);
+        var view = main.MenuView!;
+        AssertThat(view.RenderedDescriptionLines).ContainsExactly(MenuDescription);
+        AssertThat(font.GetGlyph('A').Width).IsEqual(8);
+        AssertThat(font.GetGlyph('药').Width).IsEqual(16);
+        // 75 + 30 * 8 = 315: only the first five columns of 药 fit on the last scanline segment.
+        AssertThat(view.TextBuffer.GetPixel(319, 152)).IsEqual(ink);
+        AssertThat(view.TextBuffer.GetPixel(0, 153).Alpha).IsEqual((byte)0);
+        await Tap(host, Key.Right);
+        AssertThat(main.Menu.SelectedEquipItem).IsEqual(1);
+        AssertThat(view.RenderedDescriptionLines.Count).IsEqual(0);
+        AssertThat(view.TextBuffer.GetPixel(319, 152).Alpha).IsEqual((byte)0);
+        await Tap(host, Key.Escape);
+        AssertThat(main.Menu.Mode).IsEqual(ExplorationMenuMode.Closed);
+        AssertThat(main.MenuView).IsNull();
+        AssertThat(bag.GetAmount(101)).IsEqual(1);
+    }
+
+    [TestCase]
+    public void Missing_menu_font_file_rejects_the_campaign_before_opening_the_world()
+    {
+        using var fixture = MenuFontCampaign(0);
+        string path = $"{fixture.DialogueDirectoryUri}/Font.tres";
+        System.IO.File.Delete(ProjectSettings.GlobalizePath(path));
+        var main = new Main();
+        main.Configure(fixture.CreateConfiguration(saveDirectory: $"user://menu-font-{fixture.Guid}", battleSeed: 1));
+        using var runner = ISceneRunner.Load(main, autoFree: true);
+        AssertThat(main.Failure!).Contains($"but missing: {path}");
+        AssertThat(main.Dynamic).IsNull();
+        AssertThat(main.MenuView).IsNull();
+    }
+
+    [TestCase("missing", "Dialogue font has no glyph for U+5409.")]
+    [TestCase("duplicate", "Dialogue font has duplicate glyphs for U+5409.")]
+    [TestCase("truncated", "Dialogue glyph U+5409 has invalid bitmap dimensions.")]
+    [TestCase("description", "Dialogue font has no glyph for U+836F.")]
+    public async Task Damaged_menu_font_rejects_only_when_the_affected_page_is_confirmed(string fault, string diagnostic)
+    {
+        using var fixture = MenuFontCampaign(0, supplyOtherLabels: false);
+        var font = InstallMenuFont(fixture, 0);
+        var glyph = font.GetGlyph(fault == "description" ? '药' : '吉');
+        if (fault == "duplicate") font.Glyphs.Add(SyntheticFont.CreateGlyph(glyph.Codepoint));
+        else if (fault == "truncated") glyph.Bitmap = glyph.Bitmap[..^1];
+        else font.Glyphs.Remove(glyph);
+        string path = $"{fixture.DialogueDirectoryUri}/Font.tres";
+        AssertThat(ResourceSaver.Save(font, path)).IsEqual(Error.Ok);
+
+        using var host = new WorldBoundaryHost(fixture.CreateConfiguration(saveDirectory: $"user://menu-font-{fixture.Guid}", battleSeed: 1));
+        await host.AwaitUpdates(1);
+        var main = host.Main;
+        main.WorldInventory!.AddItem(101, 1);
+        if (fault == "description")
+        {
+            await OpenPage(host, ExplorationMenuPage.Status);
+            AssertThat(main.Menu!.StatusView().FleeRateLabel).IsEqual("吉运");
+            await Tap(host, Key.Escape);
+        }
+        await Tap(host, Key.Escape);
+        if (fault == "description") await Tap(host, Key.Down);
+        var menu = main.Menu!;
+        AssertThat(menu.Mode).IsEqual(ExplorationMenuMode.MainMenu);
+        AssertThat(menu.Entries[menu.SelectedEntry].Page).IsEqual(fault == "description" ? ExplorationMenuPage.Items : ExplorationMenuPage.Status);
+        int before = host.UpdateCount;
+        host.Tap(Key.Enter);
+        await host.WaitFor(() => main.Failure is not null || host.UpdateCount > before, "menu confirmation");
+        AssertThat(main.Failure!).IsEqual($"World menu failed: {path}: {diagnostic}");
+        AssertThat(main.MenuView).IsNull();
+    }
+
+    private static readonly string MenuDescription = new string('A', 30) + "药";
+
+    private static SyntheticCampaignFixture MenuFontCampaign(int suppliedWord, bool supplyOtherLabels = true) => SyntheticCampaignFixture.Create()
+        .WithCommandsJson("""
+            [
+              {"label":"L0000","op":"end","mode":"keep","next":"L0001","source":{"index":0,"opcode":0,"operands":[0,0,0]}},
+              {"label":"L0001","op":"showDialog","messageId":1,"descriptionLineWord":0,"next":"L0002","source":{"index":1,"opcode":65535,"operands":[1,0,0]}},
+              {"label":"L0002","op":"end","mode":"keep","next":null,"source":{"index":2,"opcode":0,"operands":[0,0,0]}}
+            ]
+            """)
+        .WithRoles(roles => roles[0].NameWord = 36)
+        .WithPortraits(0)
+        .WithObjects(objects => objects.Single(o => o.ObjectId == 101).RawWords = [1, 100, 0, 0, 0, 1, 33])
+        .WithDialogueMessages("zh-Hans", messages => messages.Single().Entries.Single().Text = MenuDescription)
+        .WithWords("zh-Hans", words =>
+        {
+            words[36] = "甲";
+            if (supplyOtherLabels) words[37] = "状态装备物品仙术系统金钱等级体力真气经验武术灵力防御身法运";
+            if (suppliedWord != 0) words[suppliedWord] = suppliedWord == 99 ? "吉" : "身法";
+        }).Build();
+
+    private static PalDialogueFont InstallMenuFont(SyntheticCampaignFixture fixture, int suppliedWord)
+    {
+        string Slf(string language)
+        {
+            var data = ResourceLoader.Load<PalDialogueLanguage>($"{fixture.DialogueDirectoryUri}/Language.{language}.tres",
+                cacheMode: ResourceLoader.CacheMode.IgnoreDeep);
+            var words = string.Join("\n", data.Words.Select(pair => $"{pair.Key}={pair.Value}"));
+            string message = data.Messages.Single().Entries.Single().Text;
+            return $"[BEGIN WORDS]\n{words}\n[END WORDS]\n[BEGIN MESSAGE] 1\n{message}\n[END MESSAGE] 1";
+        }
+        string zh = Slf("zh-Hans"), en = Slf("en");
+        AssertThat((zh + en).Contains('吉')).IsEqual(suppliedWord == 99);
+        AssertThat((zh + en).Contains("60018=")).IsEqual(suppliedWord == 60018);
+        // SyntheticFont.Create already includes 吉. Only materialize codepoints selected by extraction.
+        var font = new PalDialogueFont { SourceIdentity = fixture.SourceIdentity };
+        foreach (int cp in DialogueLanguageExporter.CollectFourClassFontCodepoints(zh, en))
+            font.Glyphs.Add(SyntheticFont.CreateGlyph(cp));
+        AssertThat(ResourceSaver.Save(font, $"{fixture.DialogueDirectoryUri}/Font.tres")).IsEqual(Error.Ok);
+        return font;
     }
 
     private static SyntheticCampaignFixture BagCampaign(bool worn, bool full = false) => GridCampaignBuilder(2, false)
