@@ -1940,6 +1940,8 @@ public partial class Main
             restoredPlan = BuildWorldRenderPlan(manifest, candidateScope, newSession);
             ValidateIndexedPlanTextures(candidateScope, restoredPlan);
             newMenu = BuildWorldMenu(roles.PartyRoleIds, roles.Roles, roles.Equipment, roles.Poisons, roles.Inventory);
+            // Equipment replay may have selected a different track than the one in the save.
+            audioHost?.ValidateCandidateBgm(newSession.World.Audio);
         }
         catch (Exception error)
         {

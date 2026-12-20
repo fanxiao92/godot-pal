@@ -304,9 +304,25 @@ public partial class PalAudioHost : Node
         wav.LoopMode = loop ? AudioStreamWav.LoopModeEnum.Forward : AudioStreamWav.LoopModeEnum.Disabled;
     }
 
+    private static int BgmStreamId(AudioStateSnapshot core) =>
+        core.CdTrack is int track ? CdTrackBase + track : core.MusicId;
+
+    // Bind runs Sync(0): resolve only the current stream, not a pending fade target.
+    internal void ValidateCandidateBgm(AudioStateMachine candidate)
+    {
+        if (Manifest is null) return;
+        candidate.SetAvailableCdTracks(EnumerateCdTracks(Manifest));
+        int streamId = BgmStreamId(candidate.GetSnapshot());
+        if (streamId <= 0 || !Manifest.BgmTracksById.TryGetValue(streamId, out var record)) return;
+        if (NativeAudioManifest.IsRixTrack(record))
+            Manifest.LoadBgmRixTrack(streamId);
+        else
+            Manifest.LoadBgmStream(streamId);
+    }
+
     private void ApplyBgmState(AudioStateSnapshot core)
     {
-        int streamId = core.CdTrack is int track ? CdTrackBase + track : core.MusicId;
+        int streamId = BgmStreamId(core);
         bool loop = core.CdTrack is > 0 || core.Loop;
         if (streamId == activeBgmId && loop != activeBgmLoop)
         {
