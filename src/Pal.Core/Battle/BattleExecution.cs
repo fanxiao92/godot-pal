@@ -28,6 +28,8 @@ internal sealed class BattleExecution
     private readonly IReadOnlyDictionary<int, bool> choiceDecisions;
     private readonly bool captureEventStates;
     private readonly int? autoContinueUntilRound;
+    private readonly IReadOnlySet<int>? autoAttackCancellations;
+    private ClassicBattleView? beforePoison;
     private int pauseCount;
     private int caller, lastCaller;
     private readonly BattleScriptState scriptState;
@@ -35,13 +37,15 @@ internal sealed class BattleExecution
 
     internal BattleExecution(BattleSetup setup, BattleDataRepository repository, int acknowledged = 0,
         bool enablePresentationPauses = false, IReadOnlyDictionary<int, bool>? choiceDecisions = null,
-        bool captureEventStates = true, int? autoContinueUntilRound = null, ILoggerFactory? loggerFactory = null)
+        bool captureEventStates = true, int? autoContinueUntilRound = null, ILoggerFactory? loggerFactory = null,
+        IReadOnlySet<int>? autoAttackCancellations = null)
     {
         ArgumentNullException.ThrowIfNull(setup);
         ArgumentNullException.ThrowIfNull(repository);
         // BattleSession owns the detached, validated BattleSetup snapshot; BattleExecution never mutates it.
         this.setup = setup;
         this.acknowledged = acknowledged;
+        this.autoAttackCancellations = autoAttackCancellations;
         this.enablePresentationPauses = enablePresentationPauses;
         this.choiceDecisions = choiceDecisions ?? new Dictionary<int, bool>();
         this.captureEventStates = captureEventStates;
@@ -79,9 +83,7 @@ internal sealed class BattleExecution
             boundEquipmentBattleSpriteIds: data.Content.BoundEquipmentBattleSpriteIds,
             loggerFactory: loggerFactory);
         lifecycle.BindMagicContext(data.Objects, magics, data.BattlefieldMagicEffects);
-        lifecycle.BindPoisonContext(poisons,
-            (address, role) => RunScript(address, role, lifecycle.ActiveCombat!).NextEntry,
-            (address, slot) => RunScript(address, slot, lifecycle.ActiveCombat!).NextEntry);
+        lifecycle.BindPoisonContext(poisons, RunPoisonScript, RunPoisonScript);
         lifecycle.BindCommandContext(inventory,
             (address, scriptCaller) => RunScript(address, scriptCaller, lifecycle.ActiveCombat!),
             (objectId, slot, entry) => objectScripts[(objectId, slot)] = entry,
@@ -151,6 +153,7 @@ internal sealed class BattleExecution
     internal BattleMagicVisualSpec? ProjectMagicVisual(int objectId) => data.Objects is { } objects
         ? BattleMagicVisualProjector.Project(objectId, objects, magics) : null;
     public BattlePause? PendingPause { get; private set; }
+    internal bool PlayerAutoAttack => lifecycle.ActiveCombat?.PlayerAutoAttack == true;
     public ClassicBattleView Current => lifecycle.Current.Combat;
     public BattleStateSnapshot State => CaptureState();
     internal uint RandomState => random.CurrentState;
@@ -181,7 +184,12 @@ internal sealed class BattleExecution
 
     public bool Advance()
     {
-        if (Result is not null || !lifecycle.ResolveNextAction()) return false;
+        if (Result is not null) return false;
+        try
+        {
+            if (!lifecycle.ResolveNextAction()) return false;
+        }
+        finally { beforePoison = null; }
         roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
         Record("action");
         while (lifecycle.Current.Combat.PendingRoleHook is { } hook)
@@ -199,6 +207,7 @@ internal sealed class BattleExecution
         if (lifecycle.HasPendingNextRound)
         {
             Pause(BattlePauseKinds.RoundBoundary, 0);
+            if (autoAttackCancellations?.Contains(pauseCount) == true) lifecycle.DisableAutoBattle();
             lifecycle.ContinueNextRound();
             roles.MergeSettledRoles(lifecycle.Current.Roles.Values.ToArray());
             Record("roundContinued");
@@ -285,6 +294,15 @@ internal sealed class BattleExecution
         return (trigger.ReturnEntry, trigger.ScriptSuccess);
     }
 
+    private int RunPoisonScript(int address, int target)
+    {
+        var combat = lifecycle.ActiveCombat!;
+        if (enablePresentationPauses && beforePoison is null && combat.Current.LastAction is { } strike
+            && !ReferenceEquals(strike, events.LastOrDefault(e => e.Kind == "action")?.Combat.LastAction))
+            beforePoison = combat.CaptureCombatView();
+        return RunScript(address, target, combat).NextEntry;
+    }
+
     private void ReplayEquipments()
     {
         if (data.Objects is null) return;
@@ -357,7 +375,10 @@ internal sealed class BattleExecution
         int? scriptCaller = null)
     {
         var pause = new BattlePause(++pauseCount, kind, address, segment, dialogue, transition, scriptCaller ?? caller);
-        events.Add(new(events.Count + 1, "pause", Current, captureEventStates ? CaptureState() : setup.State,
+        // Only Display can preview the unrecorded last strike. State stays at the actual
+        // pause; the canonical action (and its hash) still includes the poison tick.
+        var shown = dialogue is not null && beforePoison is not null ? beforePoison : Current;
+        events.Add(new(events.Count + 1, "pause", shown, captureEventStates ? CaptureState() : setup.State,
             Array.Empty<BattleSfxEvent>(), pause));
         bool canAutoContinue = autoContinueUntilRound is int maxRound
             && (kind != BattlePauseKinds.RoundBoundary || Current.Round < maxRound);

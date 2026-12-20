@@ -641,8 +641,8 @@ public sealed class CombatScriptOpcodesTests
         // Round 1: player defends; enemy ReadyScript (BlowOffset=15) + TurnStartScript (BlowOffset=27) execute via lifecycle.
         Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
         lifecycle.SelectDefend(0);
-        Assert.True(lifecycle.ResolveNextAction()); // player defend
-        Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
+        Assert.True(lifecycle.ResolveNextAction()); // player defend resets iBlow before action validation
+        Assert.Equal(0, lifecycle.Current.Combat.BlowOffset);
         Assert.True(lifecycle.ResolveNextAction()); // enemy ready script + attack + round-end turn-start script
         Assert.Equal(27, lifecycle.Current.Combat.BlowOffset);
         Assert.Equal(ClassicBattlePhase.Selecting, lifecycle.Current.Combat.Phase);

@@ -77,6 +77,7 @@ public sealed partial class ClassicBattleSession
     private int blowOffset;
     private bool autoBattle; // gpGlobals->fAutoBattle, enabled by script
     private bool autoAttack; // g_Battle.UI.fAutoAttack, toggled by the player
+    internal bool PlayerAutoAttack => autoAttack;
     private bool isEnemyMoving;
     private int movingPlayerIndex;
     private int? scriptBattleResult;
@@ -467,7 +468,10 @@ public sealed partial class ClassicBattleSession
         {
             int actor = entry.ActorIndex;
             movingPlayerIndex = actor;
-            if (thisTurnCoop || skippedByCooperation[actor])
+            // fight.c:3608 resets iBlow on entry, not between strikes of a dual attack.
+            bool skipped = thisTurnCoop || skippedByCooperation[actor];
+            if (!skipped && !pendingSecondStrike) blowOffset = 0;
+            if (skipped)
             {
                 // A successful cast owns the rest of the party's turn, including forced actions.
                 actionIndex++;
@@ -611,6 +615,8 @@ public sealed partial class ClassicBattleSession
                 if (Completion is not null) { Publish(); return true; }
                 if (enemyHp[entry.ActorIndex] > 0 && hidingTime <= 0)
                 {
+                    // fight.c:1719-1724,4576: each actual enemy move begins after its ready script.
+                    blowOffset = 0;
                     // PAL_BattleBackupStat (fight.c:595) snapshots party HP before the enemy action; only
                     // the post-action role-hook checks read it (PAL_BattlePostActionCheck fight.c:768-880,
                     // fCheckPlayers=TRUE after enemy attack actions, never after player actions).
@@ -895,9 +901,9 @@ public sealed partial class ClassicBattleSession
         return color == 0xFF ? null : color;
     }
 
-    private void Publish()
-    {
-        Current = Current with
+    private void Publish() => Current = CaptureCombatView();
+
+    internal ClassicBattleView CaptureCombatView() => Current with
         {
             PlayerHp = playerHp[0], EnemyHp = enemyHp[0], Counts = counts[0],
             Players = Array.AsReadOnly(players.Select((p, i) =>
@@ -942,7 +948,6 @@ public sealed partial class ClassicBattleSession
             LastCooperativeMagic = lastCooperativeMagic,
             LastStealResult = lastStealResult
         };
-    }
 
     /// <summary>One strike of the member's attack action: the single-target branch
     /// (fight.c 3624-3673) or the all-target branch (fight.c 3686-3735) by the committed selection.</summary>
